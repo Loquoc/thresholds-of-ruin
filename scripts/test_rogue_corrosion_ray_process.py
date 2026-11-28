@@ -122,11 +122,9 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         else:
             self.fail("Single-actor boundary did not settle within 24 read-only attempts")
         self.flush_save()
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            records = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 UNION ALL "
-                                 "SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _,frame in records]
-        entries = [r["record"]["entry"] for r in payloads if "record" in r]
+            entries = [r["entry"] for r in read_records(db)]
         (self.directory/"low-wall-journal.json").write_text(json.dumps(entries,indent=2))
         starts = [r for r in entries if r.get("actor") == 3
                   and r["content"]["type"] == "intention_started"]
@@ -186,10 +184,9 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         self.assertIsNone(self.act(snake,{"type":"wait"})["error"])
         after = self.advance_until(clients,lambda frames: combat(frames[0])["dead"] or observation(frames[0])["ready"],allow_dead=True)
         self.flush_save()
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            records=db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads=[json.loads(frame[24:]) for _,frame in records]
-        entries=[row["record"]["entry"] for row in payloads if "record" in row]
+            entries = [r["entry"] for r in read_records(db)]
         (self.directory/"alternate-dragon-journal.json").write_text(json.dumps(entries,indent=2), encoding="utf-8")
         started=[row["content"]["action"] for row in entries if row.get("actor")==3 and row["content"]["type"]=="intention_started"]
         self.assertTrue(started,"ordinary waits must actually execute an autonomous Dragon choice")
@@ -292,11 +289,9 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         self.assertTrue(combat(after[0])["dead"])
         self.assertFalse(combat(after[1])["dead"])
         self.flush_save()
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            records = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 UNION ALL "
-                                 "SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _,frame in records]
-        entries = [r["record"]["entry"] for r in payloads if "record" in r]
+            entries = [r["entry"] for r in read_records(db)]
         (self.directory/"cross-flight-journal.json").write_text(json.dumps(entries,indent=2),encoding="utf-8")
         starts = [r for r in entries if r.get("actor") == 3 and r["content"]["type"] == "intention_started"]
         self.assertEqual([r["tick"] for r in starts],[0,158])

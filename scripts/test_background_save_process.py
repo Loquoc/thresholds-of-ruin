@@ -8,6 +8,7 @@ import sys
 import time
 import unittest
 
+from checkpoint_payload import encode_package_index, read_package_index, read_records
 from process_harness import ProcessTestCase, package_path
 
 
@@ -52,9 +53,9 @@ class BackgroundSaveProcesses(ProcessTestCase):
         player.stop()
         server.stop()
         with sqlite3.connect(self.save) as db:
-            chunks = db.execute("SELECT chunk,bytes FROM package ORDER BY chunk").fetchall()
-        self.assertEqual([chunk for chunk, _ in chunks], [0])
-        text = chunks[0][1].decode("utf-8")
+            raw_index = read_package_index(db)
+        self.assertIsNotNone(raw_index)
+        text = raw_index.decode("utf-8")
         self.assertIn('"id":1', text)
         self.assertIn('"start":[1,1,0]', text)
         self.assertIn('"zone":null,', text)
@@ -70,7 +71,8 @@ class BackgroundSaveProcesses(ProcessTestCase):
                 corrupted = self.directory / f"{name}.db"
                 shutil.copyfile(self.save, corrupted)
                 with sqlite3.connect(corrupted) as db:
-                    db.execute("UPDATE package SET bytes=? WHERE chunk=0", [malformed.encode("utf-8")])
+                    db.execute("UPDATE package SET payload=? WHERE slot=1",
+                               [encode_package_index(malformed.encode("utf-8"))])
                 before = corrupted.read_bytes()
                 rejected = self.launch("tor-server", ["--listen", "127.0.0.1:0",
                     "--save", corrupted, "--scenario", package_path("two-room")], separate_stderr=True)
@@ -139,15 +141,14 @@ class BackgroundSaveProcesses(ProcessTestCase):
         self.assertIs(type(note["state"]["observation"]["tick"]), str)
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
         with sqlite3.connect(self.save) as db:
-            records = [json.loads(frame[24:])["record"] for (frame,) in
-                       db.execute("SELECT frame FROM journal WHERE sequence>0 ORDER BY sequence")]
+            records = read_records(db)
         self.assertEqual([record["entry"]["content"]["type"] for record in records],
                          ["intention_admitted", "intention_started", "annotation"])
         for record in records:
             self.assertIs(type(record["entry"]["actor"]), int)
             self.assertIs(type(record["entry"]["tick"]), int)
             self.assertIsInstance(record["entry"]["branch"], str)
-            if record["receipt"] is not None:
+            if record.get("receipt") is not None:
                 self.assertIs(type(record["receipt"]["actor"]), int)
                 self.assertIsInstance(record["receipt"]["branch"], str)
         self.assertEqual(records[0]["receipt"]["command"]["action"], {"type": "wait"})
@@ -207,9 +208,8 @@ class BackgroundSaveProcesses(ProcessTestCase):
         self.assertIsNone(self.request(client, {"type": "save"})["error"])
         barrier.assert_released()
         with sqlite3.connect(self.save) as db:
-            records = [json.loads(frame[24:])["record"] for (frame,) in
-                       db.execute("SELECT frame FROM journal WHERE sequence > 0 ORDER BY sequence")]
-        admissions = [r for r in records if r["receipt"] and
+            records = read_records(db)
+        admissions = [r for r in records if r.get("receipt") and
                       r["receipt"]["command"].get("action") == {"type": "move", "direction": "east"}]
         admission, = admissions
         self.assertTrue(admission["receipt"]["request_id"])

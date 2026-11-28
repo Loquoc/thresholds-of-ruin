@@ -140,7 +140,7 @@ fn loaded_and_detached_restore_reject_corrupted_trap_effect_references() {
     let bytes = serde_json::to_value(&valid).unwrap();
     assert!(valid.restore(game.content().clone()).is_ok());
     let mut corrupted = bytes;
-    corrupted["world"]["traps"][0][1]["kind"]["slot"] = "missing_slot".into();
+    corrupted["world"]["traps"][0][4]["kind"]["slot"] = "missing_slot".into();
     let saved: crate::RegionRecordData = serde_json::from_value(corrupted).unwrap();
     assert_eq!(
         saved.restore(game.content().clone()),
@@ -148,7 +148,7 @@ fn loaded_and_detached_restore_reject_corrupted_trap_effect_references() {
     );
 
     let mut world = serde_json::to_value(&*game.world).unwrap();
-    world["traps"][0][1]["kind"]["slot"] = "missing_slot".into();
+    world["traps"][0][4]["kind"]["slot"] = "missing_slot".into();
     game.world = Shared::new(serde_json::from_value(world).unwrap());
     let mut shared = SharedState::default();
     let snapshot = game.checkpoint(&mut shared);

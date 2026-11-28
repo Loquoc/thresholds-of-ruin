@@ -506,8 +506,42 @@ pub(crate) enum Witness {
 
 pub(crate) type ChildKey = (Location, [i64; 3], Location);
 impl RegionKey for ChildKey {
+    type Compact = (i32, i32, i32, [i64; 3], u64, i32, i32, i32);
     fn region(&self) -> RegionId {
         self.0.region
+    }
+    fn to_compact(&self) -> Self::Compact {
+        (
+            self.0.position.x,
+            self.0.position.y,
+            self.0.position.z,
+            self.1,
+            self.2.region.0,
+            self.2.position.x,
+            self.2.position.y,
+            self.2.position.z,
+        )
+    }
+    fn from_compact(region: RegionId, (ax, ay, az, delta, cr, cx, cy, cz): Self::Compact) -> Self {
+        (
+            Location {
+                region,
+                position: tor_world::Position {
+                    x: ax,
+                    y: ay,
+                    z: az,
+                },
+            },
+            delta,
+            Location {
+                region: RegionId(cr),
+                position: tor_world::Position {
+                    x: cx,
+                    y: cy,
+                    z: cz,
+                },
+            },
+        )
     }
 }
 

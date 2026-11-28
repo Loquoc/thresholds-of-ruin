@@ -3,11 +3,20 @@
 use super::*;
 use std::borrow::Cow;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum ActionResolution {
+    #[default]
     Unchanged,
-    MoveEscape { hold: tor_simulation::HoldId },
+    MoveEscape {
+        hold: tor_simulation::HoldId,
+    },
+}
+
+impl ActionResolution {
+    pub(crate) fn is_unchanged(&self) -> bool {
+        matches!(self, Self::Unchanged)
+    }
 }
 
 impl<'de> Deserialize<'de> for ActionResolution {

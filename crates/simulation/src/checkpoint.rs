@@ -260,11 +260,24 @@ pub struct SharedState {
     actor_records: record_pool::Pool<ActorRecord>,
     ai_records: record_pool::Pool<crate::ai::Ai>,
     // Call-local hints only: canonical record contents and indices remain the
-    // authority. Weak identities prevent ABA without retaining actor payloads.
+    // authority. Weak identities prevent ABA without retaining payloads.
     #[serde(skip)]
     actor_capture_sources: BTreeMap<ActorId, (tor_world::SharedIdentity<Actor>, usize)>,
     #[serde(skip)]
     ai_capture_sources: BTreeMap<ActorId, usize>,
+    #[serde(skip)]
+    world_capture_sources: BTreeMap<usize, (tor_world::SharedIdentity<World>, usize)>,
+    #[serde(skip)]
+    navigation_capture_sources: BTreeMap<usize, (tor_world::SharedIdentity<Navigation>, usize)>,
+    #[serde(skip)]
+    explored_map_capture_sources: BTreeMap<usize, usize>,
+    #[serde(skip)]
+    item_capture_sources:
+        BTreeMap<usize, (tor_world::SharedIdentity<BTreeMap<ItemId, Item>>, usize)>,
+    #[serde(skip)]
+    actor_directory_buckets: BTreeMap<u64, Vec<usize>>,
+    #[serde(skip)]
+    explored_map_owner_buckets: BTreeMap<u64, Vec<usize>>,
     intentions: crate::intention::checkpoint::Pool,
     /// Identical lifecycle states (with their identity directories) across
     /// rewind boundaries are encoded once.
@@ -401,7 +414,137 @@ mod explored_map_owners {
     }
 }
 
+fn hash_actor_directory(directory: &BTreeMap<ActorId, usize>) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    directory.len().hash(&mut hasher);
+    for (&actor, &index) in directory {
+        actor.0.hash(&mut hasher);
+        index.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn intern_actor_directory(
+    pool: &mut Vec<BTreeMap<ActorId, usize>>,
+    buckets: &mut BTreeMap<u64, Vec<usize>>,
+    directory: BTreeMap<ActorId, usize>,
+) -> usize {
+    if buckets.is_empty() && !pool.is_empty() {
+        for (index, existing) in pool.iter().enumerate() {
+            buckets
+                .entry(hash_actor_directory(existing))
+                .or_default()
+                .push(index);
+        }
+    }
+    let hash = hash_actor_directory(&directory);
+    if let Some(index) = buckets
+        .get(&hash)
+        .and_then(|indices| indices.iter().copied().find(|&i| pool[i] == directory))
+    {
+        return index;
+    }
+    let index = pool.len();
+    pool.push(directory);
+    buckets.entry(hash).or_default().push(index);
+    index
+}
+
 impl SharedState {
+    fn capture_world(&mut self, world: &Shared<World>) -> usize {
+        let ptr = std::ptr::from_ref::<World>(world) as usize;
+        if let Some((source, index)) = self.world_capture_sources.get(&ptr) {
+            if source.matches(world) {
+                return *index;
+            }
+        }
+        let index = self
+            .worlds
+            .iter()
+            .position(|existing| existing == &**world)
+            .unwrap_or_else(|| {
+                self.worlds.push((**world).clone());
+                self.worlds.len() - 1
+            });
+        self.world_capture_sources
+            .insert(ptr, (world.weak_identity(), index));
+        index
+    }
+
+    fn capture_navigation(&mut self, navigation: &Shared<Navigation>) -> usize {
+        let ptr = std::ptr::from_ref::<Navigation>(navigation) as usize;
+        if let Some((source, index)) = self.navigation_capture_sources.get(&ptr) {
+            if source.matches(navigation) {
+                return *index;
+            }
+        }
+        let index = self
+            .navigation
+            .iter()
+            .position(|existing| existing == &**navigation)
+            .unwrap_or_else(|| {
+                self.navigation.push((**navigation).clone());
+                self.navigation.len() - 1
+            });
+        self.navigation_capture_sources
+            .insert(ptr, (navigation.weak_identity(), index));
+        index
+    }
+
+    fn capture_explored_map(&mut self, map: &Shared<ExploredMap>) -> usize {
+        let ptr = std::ptr::from_ref::<ExploredMap>(map) as usize;
+        if let Some(&index) = self.explored_map_capture_sources.get(&ptr) {
+            return index;
+        }
+        let index = self
+            .explored_maps
+            .iter()
+            .position(|existing| existing.shares_storage(map) || existing == map)
+            .unwrap_or_else(|| {
+                self.explored_maps.push(map.clone());
+                self.explored_maps.len() - 1
+            });
+        self.explored_map_capture_sources.insert(ptr, index);
+        index
+    }
+
+    fn capture_items(&mut self, items: &crate::item_store::ItemStore) -> usize {
+        let ptr = std::ptr::from_ref::<BTreeMap<ItemId, Item>>(items) as usize;
+        if let Some((source, index)) = self.item_capture_sources.get(&ptr) {
+            if items.matches_identity(source) {
+                return *index;
+            }
+        }
+        let index = self
+            .items
+            .iter()
+            .position(|existing| existing == &**items)
+            .unwrap_or_else(|| {
+                self.items.push((**items).clone());
+                self.items.len() - 1
+            });
+        self.item_capture_sources
+            .insert(ptr, (items.weak_identity(), index));
+        index
+    }
+
+    fn capture_actor_directory(&mut self, directory: BTreeMap<ActorId, usize>) -> usize {
+        intern_actor_directory(
+            &mut self.actors,
+            &mut self.actor_directory_buckets,
+            directory,
+        )
+    }
+
+    fn capture_explored_map_owners(&mut self, owners: BTreeMap<ActorId, usize>) -> usize {
+        intern_actor_directory(
+            &mut self.explored_map_owners,
+            &mut self.explored_map_owner_buckets,
+            owners,
+        )
+    }
+
     fn capture_actor(&mut self, id: ActorId, actor: &Shared<Actor>) -> usize {
         if let Some((source, index)) = self.actor_capture_sources.get(&id) {
             if source.matches(actor) {
@@ -539,6 +682,12 @@ impl SharedState {
     fn clear_capture_memos(&mut self) {
         self.actor_capture_sources.clear();
         self.ai_capture_sources.clear();
+        self.world_capture_sources.clear();
+        self.navigation_capture_sources.clear();
+        self.explored_map_capture_sources.clear();
+        self.item_capture_sources.clear();
+        self.actor_directory_buckets.clear();
+        self.explored_map_owner_buckets.clear();
     }
 
     /// Prepare a decoded pool for strict canonical-shape serialization using the
@@ -654,6 +803,13 @@ pub struct RestoreContext<'a> {
     spatial_roots: BTreeMap<usize, Shared<crate::spatial_scope::registry::Registry>>,
     content: Arc<Content>,
     worlds: BTreeMap<usize, Shared<World>>,
+    /// Structurally valid worlds (including loaded traps under pinned `content`)
+    /// mapped to their highest door identity, if any. Because `World::checkpoint_valid`
+    /// only varies with `next_door_id` via `door.id < next_door_id`, later boundaries
+    /// sharing the same immutable pool entry recheck that bound in O(1).
+    validated_worlds: BTreeMap<usize, Option<u64>>,
+    #[cfg(test)]
+    world_validations: usize,
     chart_history: crate::chart_history::RestoreCache,
     validated_chart_worlds: BTreeSet<usize>,
     navigation: BTreeMap<usize, Shared<Navigation>>,
@@ -746,6 +902,9 @@ impl<'a> RestoreContext<'a> {
             spatial_roots: BTreeMap::new(),
             content,
             worlds: BTreeMap::new(),
+            validated_worlds: BTreeMap::new(),
+            #[cfg(test)]
+            world_validations: 0,
             chart_history: crate::chart_history::RestoreCache::default(),
             validated_chart_worlds: BTreeSet::new(),
             navigation: BTreeMap::new(),
@@ -781,6 +940,27 @@ impl<'a> RestoreContext<'a> {
     #[cfg(test)]
     pub(crate) fn population_plan_validation_count(&self) -> usize {
         self.population_plan_validations
+    }
+
+    #[cfg(test)]
+    pub(crate) fn world_validation_count(&self) -> usize {
+        self.world_validations
+    }
+
+    fn world_checkpoint_valid(&mut self, index: usize, game: &Game) -> bool {
+        if let Some(&max_door_id) = self.validated_worlds.get(&index) {
+            return max_door_id.is_none_or(|max| max < game.next_door_id);
+        }
+        #[cfg(test)]
+        {
+            self.world_validations += 1;
+        }
+        if !game.world.checkpoint_valid(game.next_door_id) || !game.loaded_traps_valid() {
+            return false;
+        }
+        self.validated_worlds
+            .insert(index, game.world.max_door_id());
+        true
     }
 
     fn activation_state_valid(&mut self, game: &Game, index: Option<usize>) -> bool {
@@ -1040,14 +1220,7 @@ impl Game {
                 && !self.event_observations_open(),
             "a private host candidate must settle and seal events before checkpoint capture"
         );
-        let worlds = &mut shared.worlds;
-        let world = worlds
-            .iter()
-            .position(|w| w == &*self.world)
-            .unwrap_or_else(|| {
-                worlds.push((*self.world).clone());
-                worlds.len() - 1
-            });
+        let world = shared.capture_world(&self.world);
         let chart_history = shared.chart_history.capture(
             &self.chart_history,
             &mut shared.worlds,
@@ -1061,18 +1234,16 @@ impl Game {
         let explored_map_owners: BTreeMap<_, _> = self
             .explored_maps
             .iter()
-            .map(|(actor, map)| {
-                let index = shared
-                    .explored_maps
-                    .iter()
-                    .position(|existing| existing.shares_storage(map) || existing == map)
-                    .unwrap_or_else(|| {
-                        shared.explored_maps.push(map.clone());
-                        shared.explored_maps.len() - 1
-                    });
-                (*actor, index)
-            })
+            .map(|(actor, map)| (*actor, shared.capture_explored_map(map)))
             .collect();
+        let navigation = self
+            .navigation
+            .iter()
+            .map(|(actor, navigation)| (*actor, shared.capture_navigation(navigation)))
+            .collect();
+        let explored_maps = shared.capture_explored_map_owners(explored_map_owners);
+        let actors = shared.capture_actor_directory(actor_records);
+        let items = shared.capture_items(&self.items);
         Snapshot {
             spatial: shared.spatial.capture_snapshot(&self.spatial_registry),
             chart_history,
@@ -1088,47 +1259,12 @@ impl Game {
             event_receipts: self.event_receipts.clone(),
             physics: self.physics.clone(),
             world,
-            navigation: self
-                .navigation
-                .iter()
-                .map(|(actor, navigation)| {
-                    let index = shared
-                        .navigation
-                        .iter()
-                        .position(|n| n == &**navigation)
-                        .unwrap_or_else(|| {
-                            shared.navigation.push((**navigation).clone());
-                            shared.navigation.len() - 1
-                        });
-                    (*actor, index)
-                })
-                .collect(),
-            explored_maps: shared
-                .explored_map_owners
-                .iter()
-                .position(|owners| owners == &explored_map_owners)
-                .unwrap_or_else(|| {
-                    shared.explored_map_owners.push(explored_map_owners);
-                    shared.explored_map_owners.len() - 1
-                }),
+            navigation,
+            explored_maps,
             seed: self.seed,
             tick: self.tick,
-            actors: shared
-                .actors
-                .iter()
-                .position(|actors| actors == &actor_records)
-                .unwrap_or_else(|| {
-                    shared.actors.push(actor_records);
-                    shared.actors.len() - 1
-                }),
-            items: shared
-                .items
-                .iter()
-                .position(|items| items == &*self.items)
-                .unwrap_or_else(|| {
-                    shared.items.push((*self.items).clone());
-                    shared.items.len() - 1
-                }),
+            actors,
+            items,
             next_actor_id: self.next_actor_id,
             next_item_id: self.next_item_id,
             next_door_id: self.next_door_id,
@@ -1407,7 +1543,7 @@ impl Game {
         {
             return Err(PersistError::ExploredMap);
         }
-        if !game.world.checkpoint_valid(game.next_door_id) || !game.loaded_traps_valid() {
+        if !context.world_checkpoint_valid(snapshot.world, &game) {
             return Err(PersistError::World);
         }
         if !game.loaded_holds_valid() {
@@ -1916,9 +2052,9 @@ mod navigation_regions {
             edges: Vec::new(),
             instances: Vec::new(),
         };
-        let mut places = BTreeMap::new();
-        let mut cells = BTreeMap::new();
-        let mut edges = BTreeMap::new();
+        let mut places = crate::navigation_map::RegionPoolIndex::default();
+        let mut cells = crate::navigation_map::RegionPoolIndex::default();
+        let mut edges = crate::navigation_map::RegionPoolIndex::default();
         let mut edge_pool = Vec::new();
         let mut cell_pool = Vec::new();
         for map in navigation {

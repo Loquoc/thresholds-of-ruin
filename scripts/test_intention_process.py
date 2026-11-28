@@ -177,11 +177,12 @@ class IntentionProcesses(ProcessTestCase):
             self.assertDisclosedStateEqual(reset["state"], result["state"])
             first = reset
             watched = snapshot(observer)
+        from checkpoint_payload import read_base, read_journal_entries
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
         with sqlite3.connect(self.save) as db:
-            frames = db.execute("SELECT frame FROM journal UNION ALL SELECT frame FROM history").fetchall()
+            dumped = json.dumps({"base": read_base(db), "entries": read_journal_entries(db)})
         for stream in [first["context"]["stream"], watched["context"]["stream"]]:
-            self.assertFalse(any(stream.encode() in frame for (frame,) in frames))
+            self.assertNotIn(stream, dumped)
         player.stop()
         observer.stop()
         server.stop()
@@ -205,24 +206,23 @@ class IntentionProcesses(ProcessTestCase):
         self.assertEqual(observed["intentions"], [])
         self.assertFalse(observed["has_control"])
         boundary = self.request(watcher, {"type": "snapshot"})
+        from checkpoint_payload import read_records
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
         with sqlite3.connect(self.save) as db:
-            rows = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history ORDER BY sequence").fetchall()
-        records = [json.loads(frame[24:])["record"] for _, frame in rows]
+            records = read_records(db)
         admissions = [record for record in records
             if record["entry"]["content"]["type"] == "autonomous_intention_admitted"]
         self.assertGreater(len(admissions), 0)
         for admission in admissions:
             entry = admission["entry"]
-            self.assertIsNone(admission["receipt"])
+            self.assertIsNone(admission.get("receipt"))
             self.assertEqual(entry["actor"], 2)
             self.assertEqual(entry["audience"], "private")
             self.assertEqual(entry["author"], {"type": "backend", "component": "scheduler"})
             executions = [record for record in records
                 if record["entry"]["content"].get("admission") == entry["id"]]
             self.assertEqual(len(executions), 1)
-            self.assertIsNone(executions[0]["receipt"])
+            self.assertIsNone(executions[0].get("receipt"))
             self.assertEqual(executions[0]["entry"]["content"]["type"], "intention_started")
             self.assertEqual(executions[0]["entry"]["content"]["intention"],
                              entry["content"]["intention"])

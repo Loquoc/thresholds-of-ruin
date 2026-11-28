@@ -9,6 +9,9 @@ use std::io::{self, Write};
 pub(crate) const LIMIT: usize = tor_simulation::checkpoint::ARCHIVE_BYTE_LIMIT;
 const HEADER: &[u8; 8] = b"TORC\x01\x00\x00\x00";
 const OVERHEAD: usize = 12;
+/// Balanced zlib level: materially smaller checkpoints and faster decompression
+/// than level 1 while keeping background encoding latency low.
+const CHECKPOINT_COMPRESSION: Compression = Compression::new(4);
 
 /// Only the encoder's own size bounds establish a permanent capacity failure.
 /// Writer, serialization and resource errors remain unclassified/retryable.
@@ -74,14 +77,14 @@ pub(crate) fn write_json<T: Serialize, W: Write>(value: &T, output: W) -> io::Re
     write_limited(value, output, LIMIT)
 }
 fn write_limited<T: Serialize, W: Write>(value: &T, output: W, limit: usize) -> io::Result<W> {
-    write_encoding(value, output, limit, Compression::fast())
+    write_encoding(value, output, limit, CHECKPOINT_COMPRESSION)
 }
 
 pub(crate) fn write_json_classified<T: Serialize, W: Write>(
     value: &T,
     output: W,
 ) -> Result<W, EncodeError> {
-    write_encoding_classified(value, output, LIMIT, Compression::fast())
+    write_encoding_classified(value, output, LIMIT, CHECKPOINT_COMPRESSION)
 }
 
 /// A reduced actual-process fault-injection ceiling. It can never expand the
@@ -91,7 +94,7 @@ pub(super) fn write_json_classified_with_limit<T: Serialize, W: Write>(
     output: W,
     limit: usize,
 ) -> Result<W, EncodeError> {
-    write_encoding_classified(value, output, limit.min(LIMIT), Compression::fast())
+    write_encoding_classified(value, output, limit.min(LIMIT), CHECKPOINT_COMPRESSION)
 }
 
 #[cfg(test)]
@@ -166,50 +169,62 @@ fn write_json_input<T: Serialize, W: Write>(
     Ok(bytes)
 }
 
-pub(crate) fn decode(bytes: &[u8]) -> io::Result<Vec<u8>> {
-    if bytes.len() < OVERHEAD || bytes.len() > LIMIT || &bytes[..HEADER.len()] != HEADER {
+pub(super) fn compress_zlib(raw: &[u8]) -> io::Result<Vec<u8>> {
+    let mut encoder = ZlibEncoder::new(Vec::with_capacity(raw.len() / 2), CHECKPOINT_COMPRESSION);
+    encoder.write_all(raw)?;
+    encoder.finish()
+}
+
+pub(super) fn decompress_zlib_bounded(
+    mut input: &[u8],
+    declared: usize,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
+    if declared > limit {
         return Err(invalid());
     }
-    let declared =
-        u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().map_err(|_| invalid())?) as usize;
-    if declared > LIMIT {
-        return Err(invalid());
-    }
-    let mut input = &bytes[HEADER.len()..bytes.len() - 4];
     let mut decoder = Decompress::new(true);
-    let mut decoded = Vec::with_capacity(declared.min(8192));
+    // Size the initial buffer from the compressed input rather than trusting
+    // `declared`, so malformed inputs cannot trigger an upfront multi-MiB allocation.
+    let initial = input
+        .len()
+        .saturating_mul(4)
+        .clamp(4096, 256 * 1024)
+        .min(declared);
+    let mut decoded = Vec::new();
+    decoded.try_reserve_exact(initial).map_err(|_| invalid())?;
     loop {
-        // One excess byte detects expansion beyond the declaration without
-        // permitting the compressed stream to allocate an unbounded payload.
-        let remaining = (declared + 1).saturating_sub(decoded.len());
-        if remaining == 0 {
-            return Err(invalid());
-        }
-        let mut buffer = [0; 8192];
-        let room = remaining.min(buffer.len());
         let before_in = decoder.total_in();
         let before_out = decoder.total_out();
-        let status = decoder
-            .decompress(input, &mut buffer[..room], FlushDecompress::None)
-            .map_err(|_| invalid())?;
+        let status = if decoded.len() < declared {
+            if decoded.len() == decoded.capacity() {
+                let next_cap = decoded.capacity().max(4096).saturating_mul(2).min(declared);
+                decoded
+                    .try_reserve_exact(next_cap - decoded.len())
+                    .map_err(|_| invalid())?;
+            }
+            // Decompress directly into spare Vec capacity, bounded by `declared`.
+            decoder
+                .decompress_vec(input, &mut decoded, FlushDecompress::None)
+                .map_err(|_| invalid())?
+        } else {
+            // One excess byte detects expansion beyond `declared` without
+            // allocating beyond the declared ceiling.
+            let mut overflow = [0u8; 1];
+            let status = decoder
+                .decompress(input, &mut overflow, FlushDecompress::None)
+                .map_err(|_| invalid())?;
+            if decoder.total_out() > before_out {
+                return Err(invalid());
+            }
+            status
+        };
         let consumed = (decoder.total_in() - before_in) as usize;
         let produced = (decoder.total_out() - before_out) as usize;
         input = &input[consumed..];
-        if produced > declared.saturating_sub(decoded.len()) {
+        if decoded.len() > declared {
             return Err(invalid());
         }
-        let needed = decoded.len() + produced;
-        if needed > decoded.capacity() {
-            let capacity = decoded
-                .capacity()
-                .saturating_mul(2)
-                .max(needed)
-                .min(declared);
-            decoded
-                .try_reserve_exact(capacity - decoded.len())
-                .map_err(|_| invalid())?;
-        }
-        decoded.extend_from_slice(&buffer[..produced]);
         if status == Status::StreamEnd {
             return if input.is_empty() && decoded.len() == declared {
                 Ok(decoded)
@@ -221,6 +236,15 @@ pub(crate) fn decode(bytes: &[u8]) -> io::Result<Vec<u8>> {
             return Err(invalid());
         }
     }
+}
+
+pub(crate) fn decode(bytes: &[u8]) -> io::Result<Vec<u8>> {
+    if bytes.len() < OVERHEAD || bytes.len() > LIMIT || &bytes[..HEADER.len()] != HEADER {
+        return Err(invalid());
+    }
+    let declared =
+        u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().map_err(|_| invalid())?) as usize;
+    decompress_zlib_bounded(&bytes[HEADER.len()..bytes.len() - 4], declared, LIMIT)
 }
 
 #[cfg(test)]
@@ -238,7 +262,7 @@ pub(super) fn write_json_classified_with_test_limit<T: Serialize, W: Write>(
     output: W,
     limit: usize,
 ) -> Result<W, EncodeError> {
-    write_encoding_classified(value, output, limit, Compression::fast())
+    write_encoding_classified(value, output, limit, CHECKPOINT_COMPRESSION)
 }
 
 #[cfg(test)]
@@ -501,5 +525,26 @@ mod tests {
         for bytes in malformed {
             assert!(decode(&bytes).is_err());
         }
+    }
+
+    #[test]
+    fn streaming_decode_grows_across_multiple_chunks_and_rejects_excess_expansion() {
+        // Exceeds the 256 KiB initial decode buffer so growth and exact-end checks run.
+        let value: Vec<String> = (0..12_000)
+            .map(|i| format!("cell-{i:05}-appearance-stone-floor"))
+            .collect();
+        let raw = serde_json::to_vec(&value).unwrap();
+        assert!(raw.len() > 300 * 1024);
+        let encoded = write_json(&value, Vec::new()).unwrap();
+        assert_eq!(decode(&encoded).unwrap(), raw);
+        // Under-declaring by 1 byte must hit the 1-byte overflow probe and fail closed.
+        let mut under_declared = encoded.clone();
+        let n = under_declared.len();
+        under_declared[n - 4..].copy_from_slice(&((raw.len() - 1) as u32).to_le_bytes());
+        assert!(decode(&under_declared).is_err());
+        // Over-declaring by 1 byte must fail closed at StreamEnd.
+        let mut over_declared = encoded;
+        over_declared[n - 4..].copy_from_slice(&((raw.len() + 1) as u32).to_le_bytes());
+        assert!(decode(&over_declared).is_err());
     }
 }

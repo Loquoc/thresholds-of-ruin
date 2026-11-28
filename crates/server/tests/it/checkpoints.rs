@@ -360,7 +360,11 @@ fn checkpoint_rotates_replay_tail_without_losing_history_or_retry_results() {
         .unwrap();
     assert!(active < 4);
     let retained: i64 = conn
-        .query_row("SELECT count(*) FROM history", [], |r| r.get(0))
+        .query_row(
+            "SELECT coalesce(sum(last_seq - first_seq + 1), 0) FROM history",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(active + retained, 10);
 }
@@ -458,8 +462,8 @@ fn checkpoints_preserve_private_notes_forks_and_the_complete_rewind_window() {
     // An independent full replay of identical retained records is the oracle.
     let replay_path = dir.path().join("full-replay.db");
     std::fs::copy(&path, &replay_path).unwrap();
-    let conn = rusqlite::Connection::open(&replay_path).unwrap();
-    conn.execute_batch("BEGIN; INSERT INTO journal SELECT * FROM history; DELETE FROM history; DELETE FROM checkpoint; COMMIT;").unwrap();
+    let mut conn = rusqlite::Connection::open(&replay_path).unwrap();
+    crate::support::uncompact_history(&mut conn);
     drop(conn);
     let mut full = Engine::open(&replay_path, Scenario::two_room(0)).unwrap();
     let mut resumed = Engine::open(&path, Scenario::two_room(0)).unwrap();
@@ -568,7 +572,7 @@ fn damaged_or_misidentified_checkpoint_fails_closed_without_falling_back() {
             "sequence" => "UPDATE checkpoint SET sequence=sequence+1",
             "missing" => "DELETE FROM checkpoint",
             "oversized" => "UPDATE checkpoint SET payload=zeroblob(67108865)",
-            "history_gap" => "DELETE FROM history WHERE sequence=1",
+            "history_gap" => "DELETE FROM history WHERE first_seq=1",
             "old_format" => "PRAGMA user_version=6",
             _ => unreachable!(),
         })

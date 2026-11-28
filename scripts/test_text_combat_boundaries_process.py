@@ -146,32 +146,20 @@ class TextCombatBoundaryProcesses(ProcessTestCase):
         return text, welcome
 
     def admissions(self, kind="intention_admitted"):
+        from checkpoint_payload import KIND_RECORD, KIND_WIZARD_MARKER, read_journal_entries
         self.flush_save()
         with closing(sqlite3.connect(self.save.resolve().as_uri() + "?mode=ro", uri=True)) as database:
-            rows = database.execute(
-                "SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence"
-            ).fetchall()
+            entries = read_journal_entries(database)
         records = []
-        for sequence, frame in rows:
+        for _, frame_kind, payload in entries:
             # The current persisted contract has exactly two non-base journal
             # kinds: ordinary records (1) and the permanent wizard marker (2).
             # Never silently skip an unexpected or malformed record envelope.
-            self.assertGreaterEqual(len(frame), 24)
-            self.assertEqual(frame[:4], b"TORJ")
-            self.assertEqual(int.from_bytes(frame[4:6], "little"), 6)
-            self.assertEqual(int.from_bytes(frame[8:16], "little"), sequence)
-            self.assertEqual(int.from_bytes(frame[16:20], "little"), len(frame) - 24)
-            frame_kind = int.from_bytes(frame[6:8], "little")
-            self.assertIn(frame_kind, (1, 2), "Unknown persisted journal frame kind")
-            payload = json.loads(frame[24:])
-            self.assertEqual(payload["generation"], 0)
-            if frame_kind == 2:
-                self.assertEqual(set(payload), {"save_id", "generation", "wizard_game"})
-                self.assertIs(payload["wizard_game"], True)
+            self.assertIn(frame_kind, (KIND_RECORD, KIND_WIZARD_MARKER), "Unknown persisted journal frame kind")
+            if frame_kind == KIND_WIZARD_MARKER:
+                self.assertIs(payload, True)
             else:
-                self.assertEqual(set(payload), {"save_id", "generation", "record"})
-                records.append(payload["record"])
+                records.append(payload)
         return [record["entry"] for record in records
                 if record["entry"]["actor"] == 1
                 and record["entry"]["content"]["type"] == kind]

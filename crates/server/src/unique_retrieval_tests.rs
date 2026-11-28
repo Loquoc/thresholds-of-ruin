@@ -562,9 +562,16 @@ fn retrieval_summaries_are_required_exact_private_pre_and_post_states() {
             .as_object_mut()
             .unwrap()
             .remove(field);
+        let omitted: Archive = serde_json::from_value(missing).unwrap();
         assert!(
-            serde_json::from_value::<Archive>(missing).is_err(),
-            "missing {field}"
+            Engine::replay(omitted.clone(), None, None).is_err(),
+            "replay must reject missing {field}"
+        );
+        let disk = Checkpoint::capture(&engine)
+            .encode("omitted-retrieval-summary", omitted.records.len() as u64);
+        assert!(
+            disk.restore(omitted).is_err(),
+            "checkpoint must reject missing {field}"
         );
         for part in ["initialized", "entry_count", "placement_count", "item"] {
             let mut value = serde_json::to_value(&engine.archive).unwrap();

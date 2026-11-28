@@ -324,12 +324,9 @@ class AsciiHudPickupProcesses(ProcessTestCase):
 
         # The acknowledged native release plus durable admission count catches repeats.
         self.flush_save()
+        from checkpoint_payload import read_records
         with sqlite3.connect(self.save) as db:
-            records = db.execute(
-                "SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 "
-                "ORDER BY sequence").fetchall()
-        records = [json.loads(blob[24:])["record"] for _, blob in records]
+            records = read_records(db)
         admissions = [record for record in records
                       if record["entry"]["content"]["type"] == "intention_admitted"]
         self.assertEqual(len(admissions), 1, "one native g must admit exactly one take")

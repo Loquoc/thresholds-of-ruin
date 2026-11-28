@@ -6,7 +6,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[serde(deny_unknown_fields)]
 struct Instance {
     geometry: usize,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     doors: BTreeMap<Location, Door>,
 }
 

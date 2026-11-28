@@ -55,32 +55,72 @@ pub struct RegionSlice {
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::checkpoint_map"
+        with = "crate::checkpoint_map::exit_map"
     )]
     named_stairs: BTreeMap<(Location, Direction), NamedAnchor>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     named_anchors: BTreeMap<String, Position>,
     region: Region,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     chamber: Option<Extent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     gravity: Option<[i32; 3]>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     doors: BTreeMap<Location, Door>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     secret_doors: BTreeMap<Location, Concealment>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     traps: BTreeMap<Location, Trap>,
     /// Outgoing links with their crossing rotations.
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::slice_passages"
+    )]
     passages: BTreeMap<(Location, Direction), (Passage, u8)>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeSet::is_empty",
+        with = "crate::checkpoint_map::exit_set"
+    )]
     physical_vertical: BTreeSet<(Location, Direction)>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeSet::is_empty",
+        with = "crate::checkpoint_map::exit_set"
+    )]
     solid_boundaries: BTreeSet<(Location, Direction)>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     cell_gravity: BTreeMap<Location, [i32; 3]>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     terrain: BTreeMap<Location, Terrain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     lighting: Option<crate::lighting::RegionLight>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     place_hints: BTreeMap<Location, String>,
 }
 

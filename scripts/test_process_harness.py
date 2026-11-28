@@ -344,6 +344,8 @@ class SaveBarriers(unittest.TestCase):
 
 
 class DurableFloorReceipts(unittest.TestCase):
+    SAVE_ID = "00000000-0000-4000-8000-000000000001"
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -351,21 +353,41 @@ class DurableFloorReceipts(unittest.TestCase):
         self.harness.save = Path(directory.name) / "receipts.db"
         with closing(sqlite3.connect(self.harness.save)) as db:
             db.execute("CREATE TABLE journal (sequence INTEGER PRIMARY KEY, frame BLOB)")
-            db.execute("CREATE TABLE history (sequence INTEGER PRIMARY KEY, frame BLOB)")
+            db.execute(
+                "CREATE TABLE history (first_seq INTEGER PRIMARY KEY, last_seq INTEGER NOT NULL, payload BLOB NOT NULL)"
+            )
             db.commit()
 
     def append(self, sequence, payload):
-        # Exercise extraction from framed JSON, not the backend's framing checks.
-        frame = bytes(24) + json.dumps(payload).encode("utf-8")
+        from checkpoint_payload import KIND_BASE, KIND_RECORD, KIND_WIZARD_MARKER, encode_frame
+        if sequence == 0:
+            body = json.dumps({"save_id": self.SAVE_ID, "archive": payload["archive"]}).encode("utf-8")
+            frame = encode_frame(b"TORB", KIND_BASE, 0, body)
+        elif "record" in payload:
+            body = json.dumps(payload["record"]).encode("utf-8")
+            frame = encode_frame(b"TORJ", KIND_RECORD, sequence, body, context=self.SAVE_ID.encode("utf-8"))
+        else:
+            frame = encode_frame(b"TORJ", KIND_WIZARD_MARKER, sequence, b"true", context=self.SAVE_ID.encode("utf-8"))
         with closing(sqlite3.connect(self.harness.save)) as db:
             db.execute("INSERT INTO journal VALUES (?, ?)", (sequence, frame))
             db.commit()
 
     def compact(self, sequence):
-        # Production checkpoint transactions move covered frames unchanged.
+        from checkpoint_payload import decode_frame, encode_history_segment
         with closing(sqlite3.connect(self.harness.save)) as db:
-            db.execute("INSERT INTO history SELECT * FROM journal WHERE sequence>0 AND sequence<=?",
-                       (sequence,))
+            rows = db.execute(
+                "SELECT sequence, frame FROM journal WHERE sequence>0 AND sequence<=? ORDER BY sequence",
+                (sequence,),
+            ).fetchall()
+            first_seq, last_seq = rows[0][0], rows[-1][0]
+            entries = []
+            for seq, frame in rows:
+                _, kind, _, _, raw = decode_frame(
+                    frame, magic=b"TORJ", sequence=seq, context=self.SAVE_ID.encode("utf-8")
+                )
+                entries.append((kind, raw))
+            segment = encode_history_segment(entries, first_seq, last_seq, self.SAVE_ID)
+            db.execute("INSERT INTO history VALUES (?, ?, ?)", (first_seq, last_seq, segment))
             db.execute("DELETE FROM journal WHERE sequence>0 AND sequence<=?", (sequence,))
             db.commit()
 

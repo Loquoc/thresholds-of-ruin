@@ -483,9 +483,7 @@ fn replacement_with_health_work_survives_checkpoint_tail_journal_retry_and_rewin
     let journal_path = directory.path().join("health-replacement-journal.db");
     std::fs::copy(&path, &journal_path).unwrap();
     let connection = rusqlite::Connection::open(&journal_path).unwrap();
-    connection
-        .execute_batch("BEGIN; INSERT INTO journal SELECT * FROM history; DELETE FROM history; DELETE FROM checkpoint; COMMIT;")
-        .unwrap();
+    crate::storage::uncompact_history_for_test(&connection);
     drop(connection);
     let mut resumed = Engine::open(&path, scenario.clone()).unwrap();
     let mut journal = Engine::open(&journal_path, scenario).unwrap();

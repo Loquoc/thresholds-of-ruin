@@ -256,11 +256,13 @@ fn roaming_decision_work_records_growing_personal_history_without_extra_route_se
             let mut shared = tor_simulation::checkpoint::SharedState::default();
             let saved = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
             let shared = serde_json::to_value(shared).unwrap();
-            let history = shared["ai_records"]
+            let history: usize = shared["ai_records"]
                 [saved["combat"]["ai"]["3"].as_u64().unwrap() as usize]["visits"]
                 .as_array()
                 .unwrap()
-                .len();
+                .iter()
+                .map(|group| group[1].as_array().unwrap().len())
+                .sum();
             assert!(history <= decisions);
             if decisions > 0 {
                 assert!(history > 0, "roaming records its own visited locations");
@@ -303,7 +305,9 @@ fn player_actions_share_loaded_ai_histories_after_bounded_mature_roaming() {
                     shared["ai_records"][ai.as_u64().unwrap() as usize]["visits"]
                         .as_array()
                         .unwrap()
-                        .len()
+                        .iter()
+                        .map(|group| group[1].as_array().unwrap().len())
+                        .sum::<usize>()
                 })
                 .collect();
             assert_eq!(histories.len(), 4);

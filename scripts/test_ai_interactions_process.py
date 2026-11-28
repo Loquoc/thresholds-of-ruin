@@ -106,11 +106,9 @@ class AiInteractionProcesses(ProcessTestCase):
             self.assertEqual([link["escalation"] for link in links],
                              [0, 0, 1, 1, 2, 2, 3, 3],
                              "each later autonomous strike advances the retained hold once")
+            from checkpoint_payload import read_records
             with closing(sqlite3.connect(self.save)) as db:
-                records = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                    "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-            payloads = [json.loads(frame[24:]) for _, frame in records]
-            entries = [p["record"]["entry"] for p in payloads if "record" in p]
+                entries = [r["entry"] for r in read_records(db)]
             starts = [e for e in entries if e.get("actor") == 3
                       and e["content"]["type"] == "intention_started"]
             self.assertEqual([e["tick"] for e in starts], list(range(0, 1200, 200)))
@@ -187,11 +185,9 @@ class AiInteractionProcesses(ProcessTestCase):
         self.completed_idle_wait(player)
         saved = saved_state()
         self.assertEqual(saved["actors"]["3"]["location"], root)
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            frames = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _, frame in frames]
-        entries = [row["record"]["entry"] for row in payloads if "record" in row]
+            entries = [r["entry"] for r in read_records(db)]
         starts = [row for row in entries if row.get("actor") == 3
                   and row.get("content", {}).get("type") == "intention_started"]
         self.assertTrue(starts)
@@ -292,11 +288,9 @@ class AiInteractionProcesses(ProcessTestCase):
                 arrived = saved
                 break
         self.assertIsNotNone(arrived, "the retained point must be reached and retired")
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            frames = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _, frame in frames]
-        entries = [row["record"]["entry"] for row in payloads if "record" in row]
+            entries = [r["entry"] for r in read_records(db)]
         explorer = [row for row in entries if row["actor"] == 3 and "event" in row["content"]]
         destination_event = {"region": destination["region"], **destination["position"]}
         arrival = next(i for i, row in enumerate(explorer)
@@ -327,16 +321,14 @@ class AiInteractionProcesses(ProcessTestCase):
             source.backup(target)
         # Existing full-journal replay selection: original frames move verbatim
         # from history to journal; no checkpoint remains. The save owns sources.
+        from checkpoint_payload import read_journal_entries, uncompact_history
         with closing(sqlite3.connect(self.save)) as db:
             with db:
-                frames = db.execute("SELECT sequence,frame FROM journal UNION ALL "
-                    "SELECT sequence,frame FROM history ORDER BY sequence").fetchall()
+                entries = read_journal_entries(db)
                 self.assertGreater(db.execute("SELECT count(*) FROM history").fetchone()[0], 0)
                 self.assertEqual(db.execute("SELECT count(*) FROM checkpoint").fetchone()[0], 1)
-                db.execute("INSERT INTO journal(sequence,frame) SELECT sequence,frame FROM history")
-                db.execute("DELETE FROM history")
-                db.execute("DELETE FROM checkpoint")
-                self.assertEqual(db.execute("SELECT sequence,frame FROM journal ORDER BY sequence").fetchall(), frames)
+                uncompact_history(db)
+                self.assertEqual(read_journal_entries(db), entries)
         self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", wizard=True, seed=None)
         player, replayed = self.client()
         self.assertEqual(replayed["state"]["observation"], expected_observation)
@@ -419,11 +411,9 @@ class AiInteractionProcesses(ProcessTestCase):
         self.flush_save()
         # Read accepted journal evidence only after the save barrier, never to
         # steer a player. Ignore non-record metadata frames explicitly.
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            frames = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _, frame in frames]
-        entries = [row["record"]["entry"] for row in payloads if "record" in row]
+            entries = [r["entry"] for r in read_records(db)]
         seeker = [entry for entry in entries if entry["actor"] == 3 and "event" in entry["content"]]
         first = seeker[0]["content"]["event"]
         self.assertEqual(first["type"], "moved")
@@ -499,11 +489,9 @@ class AiInteractionProcesses(ProcessTestCase):
         bystander.stop()
         player.stop()
         self.flush_save()
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            frames = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _, frame in frames]
-        entries = [row["record"]["entry"] for row in payloads if "record" in row]
+            entries = [r["entry"] for r in read_records(db)]
         seeker = [row for row in entries if row["actor"] == 3 and "event" in row["content"]]
         taken = [row for row in seeker if row["content"]["event"]["type"] == "taken"]
         self.assertEqual(len(taken), expected, "reserve one known dose, never invent another interest")
@@ -588,11 +576,9 @@ class AiInteractionProcesses(ProcessTestCase):
         player.stop()
         self.flush_save()
         # Accepted execution, not offered actions or diagnostic steering.
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            frames = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _, frame in frames]
-        entries = [row["record"]["entry"] for row in payloads if "record" in row]
+            entries = [r["entry"] for r in read_records(db)]
         seeker = [row for row in entries if row["actor"] == 3 and "event" in row["content"]]
         self.assertEqual(seeker[0]["content"]["action"],
             {"type": "take", "item": 1001 if bow_home else 1002, "quantity": 1 if bow_home else 6})

@@ -22,7 +22,7 @@ fn navigation_heavy_checkpoints_have_compact_storage_payloads() {
 #[test]
 fn generated_records_commit_atomically_without_a_checkpoint() {
     let mut conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("CREATE TABLE journal(sequence INTEGER PRIMARY KEY,frame BLOB); CREATE TABLE history(sequence INTEGER PRIMARY KEY,frame BLOB); CREATE TABLE regions(record INTEGER PRIMARY KEY,frame BLOB);").unwrap();
+    conn.execute_batch("CREATE TABLE journal(sequence INTEGER PRIMARY KEY,frame BLOB); CREATE TABLE history(first_seq INTEGER PRIMARY KEY,last_seq INTEGER NOT NULL,payload BLOB NOT NULL); CREATE TABLE regions(record INTEGER PRIMARY KEY,frame BLOB);").unwrap();
     let entry = Pending {
         attachment: None,
         sequence: 1,
@@ -32,14 +32,16 @@ fn generated_records_commit_atomically_without_a_checkpoint() {
         regions: (1..=9).map(|id| (id, vec![id as u8])).collect(),
     };
     let batch = vec![entry];
-    assert!(commit_batch(&mut conn, &batch, None, None, |_, stage| {
-        if stage == "after_generated_regions" {
-            Err(storage_failure())
-        } else {
-            Ok(())
-        }
-    })
-    .is_err());
+    assert!(
+        commit_batch(&mut conn, "test-save", &batch, None, None, |_, stage| {
+            if stage == "after_generated_regions" {
+                Err(storage_failure())
+            } else {
+                Ok(())
+            }
+        })
+        .is_err()
+    );
     assert_eq!(
         conn.query_row("SELECT count(*) FROM regions", [], |row| row
             .get::<_, i64>(0))
@@ -52,8 +54,8 @@ fn generated_records_commit_atomically_without_a_checkpoint() {
             .unwrap(),
         0
     );
-    commit_batch(&mut conn, &batch, None, None, |_, _| Ok(())).unwrap();
-    commit_batch(&mut conn, &batch, None, None, |_, _| Ok(())).unwrap();
+    commit_batch(&mut conn, "test-save", &batch, None, None, |_, _| Ok(())).unwrap();
+    commit_batch(&mut conn, "test-save", &batch, None, None, |_, _| Ok(())).unwrap();
     assert_eq!(
         conn.query_row("SELECT count(*) FROM regions", [], |row| row
             .get::<_, i64>(0))
@@ -62,50 +64,32 @@ fn generated_records_commit_atomically_without_a_checkpoint() {
     );
     let mut conflict = batch;
     conflict[0].regions[0].1 = vec![99];
-    assert!(commit_batch(&mut conn, &conflict, None, None, |_, _| Ok(())).is_err());
+    assert!(commit_batch(&mut conn, "test-save", &conflict, None, None, |_, _| Ok(())).is_err());
 }
 
 #[test]
-fn acquisition_package_chunks_preserve_bounds_order_and_types() {
+fn acquisition_package_index_preserves_bounds_and_types() {
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("CREATE TABLE package(chunk INTEGER PRIMARY KEY, bytes BLOB NOT NULL)")
-        .unwrap();
-    conn.execute(
-        "INSERT INTO package VALUES (0, zeroblob(?1))",
-        [PACKAGE_CHUNK as i64],
+    conn.execute_batch(
+        "CREATE TABLE package(slot INTEGER PRIMARY KEY CHECK(slot=1), payload BLOB NOT NULL)",
     )
     .unwrap();
-    let (count, bytes) = read_package_chunks(&conn).unwrap();
-    assert_eq!(count, 1);
-    assert_eq!(bytes.len(), PACKAGE_CHUNK);
+    assert_eq!(read_package_index(&conn).unwrap(), None);
+    let sample = vec![b'x'; 4096];
+    let encoded = encode_package(&sample).unwrap();
+    assert!(encoded.len() < sample.len());
+    conn.execute("INSERT INTO package VALUES (1, ?1)", [&encoded])
+        .unwrap();
+    assert_eq!(read_package_index(&conn).unwrap(), Some(sample));
     for statement in [
-        "UPDATE package SET bytes='wrong type'",
-        "UPDATE package SET bytes=zeroblob(0)",
-        "UPDATE package SET bytes=zeroblob(1),chunk=1",
+        "UPDATE package SET payload='wrong type'",
+        "UPDATE package SET payload=zeroblob(0)",
     ] {
         conn.execute(statement, []).unwrap();
         let before = SAVED_BYTES_COPIED.with(std::cell::Cell::get);
-        assert!(read_package_chunks(&conn).is_err(), "{statement}");
+        assert!(read_package_index(&conn).is_err(), "{statement}");
         assert_eq!(SAVED_BYTES_COPIED.with(std::cell::Cell::get), before);
     }
-    conn.execute("DELETE FROM package", []).unwrap();
-    let maximum = (crate::scenario_package::MAX_INDEX_BYTES as usize).div_ceil(PACKAGE_CHUNK);
-    for chunk in 0..maximum {
-        conn.execute("INSERT INTO package VALUES (?1, x'20')", [chunk as i64])
-            .unwrap();
-    }
-    assert_eq!(
-        read_package_chunks(&conn).unwrap(),
-        (maximum, vec![b' '; maximum])
-    );
-    conn.execute("INSERT INTO package VALUES (?1, x'20')", [maximum as i64])
-        .unwrap();
-    let before = SAVED_BYTES_COPIED.with(std::cell::Cell::get);
-    assert!(read_package_chunks(&conn).is_err());
-    assert_eq!(
-        SAVED_BYTES_COPIED.with(std::cell::Cell::get) - before,
-        maximum
-    );
 }
 
 #[test]
@@ -121,7 +105,8 @@ fn acquisition_unknown_copied_region_rejects_without_changing_save() {
     engine.flush().unwrap();
     drop(engine);
     let conn = connection(&path).unwrap();
-    conn.execute("INSERT INTO region_sources VALUES (999999, 'unused')", [])
+    let encoded = encode_source(999999, "unused").unwrap();
+    conn.execute("INSERT INTO region_sources VALUES (999999, ?1)", [encoded])
         .unwrap();
     drop(conn);
     let before = std::fs::read(&path).unwrap();
@@ -139,7 +124,7 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
                 "CREATE TABLE journal(sequence INTEGER PRIMARY KEY, frame BLOB);
-                 CREATE TABLE history(sequence INTEGER PRIMARY KEY, frame BLOB);
+                 CREATE TABLE history(first_seq INTEGER PRIMARY KEY, last_seq INTEGER NOT NULL, payload BLOB NOT NULL);
                  CREATE TABLE regions(record INTEGER PRIMARY KEY, frame BLOB);
                  CREATE TABLE checkpoint(slot INTEGER PRIMARY KEY, sequence INTEGER, payload BLOB, checksum INTEGER);",
             ).unwrap();
@@ -163,7 +148,14 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
                     [(MAX_PAYLOAD + 25) as i64],
                 )
                 .unwrap();
-                commit_batch(&mut conn, &[pending], None, None, |_, _| Ok(()))
+                commit_batch(
+                    &mut conn,
+                    "test-save",
+                    &[pending],
+                    None,
+                    None,
+                    |_, _| Ok(()),
+                )
             }
             "region" => {
                 conn.execute(
@@ -171,9 +163,14 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
                     [(codec::MAX_REGION + 25) as i64],
                 )
                 .unwrap();
-                commit_batch(&mut conn, &[], Some((1, &[0])), Some(&regions), |_, _| {
-                    Ok(())
-                })
+                commit_batch(
+                    &mut conn,
+                    "test-save",
+                    &[],
+                    Some((1, &[0])),
+                    Some(&regions),
+                    |_, _| Ok(()),
+                )
             }
             _ => {
                 conn.execute(
@@ -181,7 +178,14 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
                     [(MAX_CHECKPOINT + 1) as i64],
                 )
                 .unwrap();
-                commit_batch(&mut conn, &[], Some((1, &[0])), None, |_, _| Ok(()))
+                commit_batch(
+                    &mut conn,
+                    "test-save",
+                    &[],
+                    Some((1, &[0])),
+                    None,
+                    |_, _| Ok(()),
+                )
             }
         };
         assert!(result.is_err(), "{kind}");
@@ -197,11 +201,12 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
 fn acquisition_sources_use_utf8_byte_limits_before_copying() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(
-        "CREATE TABLE region_sources(region INTEGER PRIMARY KEY, source TEXT NOT NULL)",
+        "CREATE TABLE region_sources(region INTEGER PRIMARY KEY, source BLOB NOT NULL)",
     )
     .unwrap();
     let mut text = "é".repeat(crate::scenario_package::MAX_REGION_BYTES as usize / 2);
-    conn.execute("INSERT INTO region_sources VALUES (1, ?1)", [&text])
+    let encoded = encode_source(1, &text).unwrap();
+    conn.execute("INSERT INTO region_sources VALUES (1, ?1)", [&encoded])
         .unwrap();
     let mut reader = SourceReader {
         path: PathBuf::new(),
@@ -214,32 +219,38 @@ fn acquisition_sources_use_utf8_byte_limits_before_copying() {
     assert!(reader.read(2).unwrap().is_none());
     assert_eq!(reader.read(1).unwrap().as_deref(), Some(text.as_str()));
     text.push('!');
+    assert!(encode_source(1, &text).is_err());
     reader
         .conn
         .as_ref()
         .unwrap()
-        .execute("UPDATE region_sources SET source=?1", [&text])
+        .execute(
+            "UPDATE region_sources SET source=zeroblob(?1)",
+            [(crate::scenario_package::MAX_REGION_BYTES as usize + FRAME_HEADER_LEN + 1) as i64],
+        )
         .unwrap();
     let before = SAVED_BYTES_COPIED.with(std::cell::Cell::get);
     assert!(
         reader.read(1).is_err(),
-        "source bytes, rather than codepoints, must be bounded"
+        "oversized source blobs must reject before copying"
     );
     assert_eq!(SAVED_BYTES_COPIED.with(std::cell::Cell::get), before);
 }
 
 #[test]
-fn acquisition_oversized_package_chunk_rejects_before_copying() {
+fn acquisition_oversized_package_rejects_before_copying() {
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("CREATE TABLE package(chunk INTEGER PRIMARY KEY, bytes BLOB NOT NULL)")
-        .unwrap();
+    conn.execute_batch(
+        "CREATE TABLE package(slot INTEGER PRIMARY KEY CHECK(slot=1), payload BLOB NOT NULL)",
+    )
+    .unwrap();
     conn.execute(
-        "INSERT INTO package VALUES (0, zeroblob(?1))",
-        [(PACKAGE_CHUNK + 1) as i64],
+        "INSERT INTO package VALUES (1, zeroblob(?1))",
+        [(crate::scenario_package::MAX_INDEX_BYTES as usize + FRAME_HEADER_LEN + 1) as i64],
     )
     .unwrap();
     let before = SAVED_BYTES_COPIED.with(std::cell::Cell::get);
-    assert!(read_package_chunks(&conn).is_err());
+    assert!(read_package_index(&conn).is_err());
     assert_eq!(SAVED_BYTES_COPIED.with(std::cell::Cell::get), before);
 }
 
@@ -265,6 +276,16 @@ fn oversized_region_rows_reject_before_copying_owned_bytes() {
         0,
         "an invalid oversized row must not allocate a Rust-owned frame"
     );
+}
+
+fn save_id_from(conn: &Connection) -> String {
+    let raw: Vec<u8> = conn
+        .query_row("SELECT frame FROM journal WHERE sequence=0", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let payload = decode_base(&raw).unwrap();
+    strict::<Base>(&payload).unwrap().save_id
 }
 
 fn checkpoint_fixture(path: &Path) -> (Vec<u8>, tor_protocol::StateView) {
@@ -321,14 +342,22 @@ fn region_rows_commit_with_their_checkpoint_and_are_collected_after() {
             .unwrap()
     };
     let mut conn = connection(&path).unwrap();
+    let save_id = save_id_from(&conn);
     let commit = |conn: &mut Connection, regions: &RegionWrite, stage: &str| {
-        commit_batch(conn, &[], Some((4, &bytes)), Some(regions), |_, at| {
-            if at == stage {
-                Err(storage_failure())
-            } else {
-                Ok(())
-            }
-        })
+        commit_batch(
+            conn,
+            &save_id,
+            &[],
+            Some((4, &bytes)),
+            Some(regions),
+            |_, at| {
+                if at == stage {
+                    Err(storage_failure())
+                } else {
+                    Ok(())
+                }
+            },
+        )
     };
     // A failure anywhere in the transaction leaves no row behind.
     let first = write(&[7], vec![(7, row.clone())]);
@@ -384,16 +413,22 @@ fn checkpoint_transaction_failures_and_uncertain_commits_are_retryable() {
         let path = directory.path().join("fault.db");
         let (bytes, expected) = checkpoint_fixture(&path);
         let mut conn = connection(&path).unwrap();
-        assert!(
-            commit_batch(&mut conn, &[], Some((4, &bytes)), None, |_, at| {
+        let save_id = save_id_from(&conn);
+        assert!(commit_batch(
+            &mut conn,
+            &save_id,
+            &[],
+            Some((4, &bytes)),
+            None,
+            |_, at| {
                 if at == stage {
                     Err(storage_failure())
                 } else {
                     Ok(())
                 }
-            })
-            .is_err()
-        );
+            }
+        )
+        .is_err());
         drop(conn);
         let recovered = Engine::open(&path, Scenario::two_room(0)).unwrap();
         assert_eq!(recovered.state(ActorId(1)).unwrap(), expected, "{stage}");
@@ -403,7 +438,10 @@ fn checkpoint_transaction_failures_and_uncertain_commits_are_retryable() {
         );
         drop(recovered);
         let mut conn = connection(&path).unwrap();
-        commit_batch(&mut conn, &[], Some((4, &bytes)), None, |_, _| Ok(())).unwrap();
+        commit_batch(&mut conn, &save_id, &[], Some((4, &bytes)), None, |_, _| {
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(
             conn.query_row("SELECT count(*) FROM checkpoint", [], |r| r
                 .get::<_, i64>(0))
@@ -411,8 +449,12 @@ fn checkpoint_transaction_failures_and_uncertain_commits_are_retryable() {
             1
         );
         assert_eq!(
-            conn.query_row("SELECT count(*) FROM history", [], |r| r.get::<_, i64>(0))
-                .unwrap(),
+            conn.query_row(
+                "SELECT coalesce(sum(last_seq - first_seq + 1), 0) FROM history",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap(),
             4
         );
     }
@@ -436,9 +478,11 @@ fn checkpoint_crash_child() {
         Err(_) => (4, None),
     };
     let mut conn = connection(path).unwrap();
+    let save_id = save_id_from(&conn);
     conn.execute_batch("PRAGMA cache_size=1").unwrap();
     commit_batch(
         &mut conn,
+        &save_id,
         &[],
         Some((sequence, &bytes)),
         regions.as_ref(),
@@ -1103,15 +1147,15 @@ fn admitted_source_inputs_are_readable_before_sqlite_commit() {
 
 #[test]
 fn crc_and_frame_corruption() {
-    assert_eq!(crc32c(b"123456789".iter().copied()), 0xe3069283);
-    let bytes = frame(1, 1, &serde_json::json!({"test":1})).unwrap();
+    assert_eq!(crc32c(b"123456789"), 0xe3069283);
+    let bytes = encode_journal(KIND_RECORD, 1, "save-id", &serde_json::json!({"test":1})).unwrap();
     for index in 0..bytes.len() {
         let mut bad = bytes.clone();
         bad[index] ^= 1;
-        assert!(decode(&bad, 1).is_err(), "byte {index}");
+        assert!(decode_journal(&bad, 1, "save-id").is_err(), "byte {index}");
     }
     for cut in 0..bytes.len() {
-        assert!(decode(&bytes[..cut], 1).is_err());
+        assert!(decode_journal(&bytes[..cut], 1, "save-id").is_err());
     }
 }
 #[test]
@@ -1119,7 +1163,7 @@ fn uncertain_commit_retry_reconciles_bytes_and_never_overwrites() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = connection(&dir.path().join("retry.db")).unwrap();
     conn.execute_batch(
-            "CREATE TABLE journal(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL) STRICT; CREATE TABLE history(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL) STRICT;",
+            "CREATE TABLE journal(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL) STRICT; CREATE TABLE history(first_seq INTEGER PRIMARY KEY,last_seq INTEGER NOT NULL,payload BLOB NOT NULL) STRICT;",
         )
         .unwrap();
     let mut batch = vec![Pending {
@@ -1130,15 +1174,15 @@ fn uncertain_commit_retry_reconciles_bytes_and_never_overwrites() {
         bytes: vec![1, 2, 3],
         queued: Instant::now(),
     }];
-    commit_batch(&mut conn, &batch, None, None, |_, _| Ok(())).unwrap();
-    commit_batch(&mut conn, &batch, None, None, |_, _| Ok(())).unwrap();
+    commit_batch(&mut conn, "test-save", &batch, None, None, |_, _| Ok(())).unwrap();
+    commit_batch(&mut conn, "test-save", &batch, None, None, |_, _| Ok(())).unwrap();
     assert_eq!(
         conn.query_row("SELECT count(*) FROM journal", [], |r| r.get::<_, i64>(0))
             .unwrap(),
         1
     );
     batch[0].bytes[0] = 9;
-    assert!(commit_batch(&mut conn, &batch, None, None, |_, _| Ok(())).is_err());
+    assert!(commit_batch(&mut conn, "test-save", &batch, None, None, |_, _| Ok(())).is_err());
     assert_eq!(
         conn.query_row("SELECT frame FROM journal", [], |r| r.get::<_, Vec<u8>>(0))
             .unwrap(),
@@ -1178,7 +1222,11 @@ fn copied(conn: &Connection) -> (i64, Vec<(i64, String)>) {
     let sources = conn
         .prepare("SELECT region,source FROM region_sources ORDER BY region")
         .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map([], |r| {
+            let region: i64 = r.get(0)?;
+            let blob: Vec<u8> = r.get(1)?;
+            Ok((region, decode_source(&blob, region as u64).unwrap()))
+        })
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
@@ -1215,8 +1263,9 @@ fn region_files_commit_with_the_record_that_needs_them_and_are_written_once() {
     let path = directory.path().join("sources.db");
     checkpoint_fixture(&path);
     let mut conn = connection(&path).unwrap();
+    let save_id = save_id_from(&conn);
     let commit = |conn: &mut Connection, entry: Pending, stage: &str| {
-        commit_batch(conn, &[entry], None, None, |_, at| {
+        commit_batch(conn, &save_id, &[entry], None, None, |_, at| {
             if at == stage {
                 Err(storage_failure())
             } else {
@@ -1244,9 +1293,11 @@ fn sources_crash_child() {
     };
     let stage = std::env::var("TOR_SOURCES_TEST_STAGE").unwrap();
     let mut conn = connection(Path::new(&path)).unwrap();
+    let save_id = save_id_from(&conn);
     conn.execute_batch("PRAGMA cache_size=1").unwrap();
     commit_batch(
         &mut conn,
+        &save_id,
         &[copying_record(&"id = 1\n".repeat(4096))],
         None,
         None,
@@ -1290,4 +1341,34 @@ fn process_death_while_copying_region_files_keeps_each_record_with_its_files() {
         assert_eq!(records, i64::from(committed), "{stage}");
         assert_eq!(sources.len(), usize::from(committed), "{stage}");
     }
+}
+
+#[test]
+fn checkpoint_rotation_and_region_gc_reclaim_freelist_pages_automatically() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("reclaimed.db");
+    let policy = SavePolicy {
+        checkpoint_interval: 16,
+        ..SavePolicy::default()
+    };
+    let mut engine = Engine::open_with_policy(&path, corridor(), policy).unwrap();
+    walk(&mut engine, crate::journal::Direction::East, TO_HALL_4);
+    engine.flush().unwrap();
+    let expected = engine.state(ActorId(1)).unwrap();
+    drop(engine);
+    let conn = connection(&path).unwrap();
+    let auto_vacuum: i64 = conn
+        .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+        .unwrap();
+    let freelist: i64 = conn
+        .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+        .unwrap();
+    drop(conn);
+    assert_eq!(auto_vacuum, 1, "new saves enable FULL auto_vacuum");
+    assert_eq!(
+        freelist, 0,
+        "checkpoint rotation and region GC must leave zero dead freelist pages"
+    );
+    let reopened = Engine::open(&path, Scenario::two_room(0)).unwrap();
+    assert_eq!(reopened.state(ActorId(1)).unwrap(), expected);
 }

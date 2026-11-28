@@ -220,13 +220,19 @@ fn lawful_added_missing_rotated_exits_and_foreign_wall_do_not_invent_source_even
     let package = source_package(true, false);
     let (world, registry) = captured(&package);
     let from = loc(1, [6, 2, 0]);
-    let key = json!([from, Direction::East]);
+    let same_exit = |row: &Value| {
+        row[0] == from.region.0
+            && row[1] == from.position.x
+            && row[2] == from.position.y
+            && row[3] == from.position.z
+            && row[4] == json!(Direction::East)
+    };
     assert_eq!(world.crossing_rotation(from, Direction::East), 0);
     let removed = changed_world(&world, |value| {
         for field in ["passages", "rotations"] {
             let rows = value[field].as_array_mut().unwrap();
             let before = rows.len();
-            rows.retain(|row| row[0] != key);
+            rows.retain(|row| !same_exit(row));
             assert_eq!(rows.len() + 1, before);
         }
     });
@@ -237,9 +243,9 @@ fn lawful_added_missing_rotated_exits_and_foreign_wall_do_not_invent_source_even
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|row| row[0] == key)
+            .find(|row| same_exit(row))
             .unwrap();
-        row[1] = json!(1);
+        row[5] = json!(1);
     });
     // Canonical source frames are metadata, not a claim that captured joins
     // were never lawfully changed. Structural World authority is independent.
@@ -292,12 +298,19 @@ fn genuine_opened_traps_and_other_structurally_valid_apertures_need_no_source_ev
     for mutation in ["destination", "identity", "location"] {
         let mut forged = changed_world(&closed, |value| {
             let trap = &mut value["traps"][0];
-            assert_eq!(trap[0], json!(from));
-            assert_eq!(trap[1]["id"], 1);
+            assert_eq!(trap[0], from.region.0);
+            assert_eq!(trap[1], from.position.x);
+            assert_eq!(trap[2], from.position.y);
+            assert_eq!(trap[3], from.position.z);
+            assert_eq!(trap[4]["id"], 1);
             match mutation {
-                "destination" => trap[1]["kind"]["destination"]["name"] = json!("other_landing"),
-                "identity" => trap[1]["id"] = json!(9),
-                "location" => trap[0] = json!(loc(1, [4, 2, 0])),
+                "destination" => trap[4]["kind"]["destination"]["name"] = json!("other_landing"),
+                "identity" => trap[4]["id"] = json!(9),
+                "location" => {
+                    trap[1] = json!(4);
+                    trap[2] = json!(2);
+                    trap[3] = json!(0);
+                }
                 _ => unreachable!(),
             }
         });
@@ -360,14 +373,22 @@ fn opened_trap_endpoints_use_saved_world_invariants_when_the_other_region_is_det
             "retained reverse Up aperture is structurally valid without a resident source trap",
         );
     let forged = changed_world(&below_only, |value| {
-        let key = json!([to, Direction::Up]);
         let row = value["passages"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|row| row[0] == key)
+            .find(|row| {
+                row[0] == to.region.0
+                    && row[1] == to.position.x
+                    && row[2] == to.position.y
+                    && row[3] == to.position.z
+                    && row[4] == json!(Direction::Up)
+            })
             .unwrap();
-        row[1]["to"] = json!(loc(1, [4, 2, 0]));
+        row[5] = json!(1);
+        row[6] = json!(4);
+        row[7] = json!(2);
+        row[8] = json!(0);
     });
     assert!(forged.historical_checkpoint_valid());
     HistoricalSourceAudit::new(Some(&package), SEED)

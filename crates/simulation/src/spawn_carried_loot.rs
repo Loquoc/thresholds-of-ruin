@@ -119,12 +119,6 @@ impl<'de> Deserialize<'de> for CarriedLootDecision {
     }
 }
 
-pub(super) fn read_pools<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<BTreeMap<String, PreparedCarriedItemPool>, D::Error> {
-    bounded_map::<_, _, _, MAX_CARRIED_ITEM_POOLS>(d)
-}
-
 impl PreparedItemChoice {
     pub(super) fn valid(&self, game: &Game) -> bool {
         let low = self.quantity.resolve(Some(1));

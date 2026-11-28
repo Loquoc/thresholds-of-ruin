@@ -161,7 +161,7 @@ fn damaged_committed_frames_fail_closed_and_preserve_evidence() {
         "missing",
         "unknown",
         "identity",
-        "generation",
+        "frame_version",
     ] {
         let dir = tempdir().unwrap();
         let path = dir.path().join("game.db");
@@ -169,6 +169,7 @@ fn damaged_committed_frames_fail_closed_and_preserve_evidence() {
         act(&mut engine, "one");
         drop(engine);
         let conn = rusqlite::Connection::open(&path).unwrap();
+        let save_id = support::save_id_of(&conn);
         let mut bytes: Vec<u8> = conn
             .query_row("SELECT frame FROM journal WHERE sequence=1", [], |r| {
                 r.get(0)
@@ -181,20 +182,26 @@ fn damaged_committed_frames_fail_closed_and_preserve_evidence() {
                     .unwrap();
             }
             "length" => bytes.resize(1024 * 1024 + 25, 0),
+            "frame_version" => {
+                bytes[4..6].copy_from_slice(&6u16.to_le_bytes());
+            }
             _ => {
-                let mut payload: serde_json::Value = serde_json::from_slice(&bytes[24..]).unwrap();
+                let mut payload: serde_json::Value =
+                    serde_json::from_slice(&support::decode_frame_payload(&bytes)).unwrap();
+                let mut target_id = save_id.clone();
                 match damage {
                     "missing" => {
-                        payload["record"].as_object_mut().unwrap().remove("receipt");
+                        payload.as_object_mut().unwrap().remove("receipt");
                     }
                     "unknown" => {
-                        payload["record"]["extra"] = true.into();
+                        payload["extra"] = true.into();
                     }
-                    "identity" => payload["save_id"] = uuid::Uuid::new_v4().to_string().into(),
-                    "generation" => payload["generation"] = 1.into(),
+                    "identity" => {
+                        target_id = uuid::Uuid::new_v4().to_string();
+                    }
                     _ => unreachable!(),
                 }
-                bytes = support::frame(1, &payload);
+                bytes = support::frame(1, Some(&target_id), &payload);
             }
         }
         if damage != "gap" {

@@ -6,16 +6,47 @@ use tor_world::{Direction, Location, RegionId, Shared};
 
 /// Implementations must sort first by region; snapshot decoding checks global order.
 pub(crate) trait RegionKey: Ord + Clone {
+    type Compact: Serialize + for<'de> Deserialize<'de>;
     fn region(&self) -> RegionId;
+    fn to_compact(&self) -> Self::Compact;
+    fn from_compact(region: RegionId, compact: Self::Compact) -> Self;
 }
 impl RegionKey for Location {
+    type Compact = (i32, i32, i32);
     fn region(&self) -> RegionId {
         self.region
     }
+    fn to_compact(&self) -> Self::Compact {
+        (self.position.x, self.position.y, self.position.z)
+    }
+    fn from_compact(region: RegionId, (x, y, z): Self::Compact) -> Self {
+        Self {
+            region,
+            position: tor_world::Position { x, y, z },
+        }
+    }
 }
 impl RegionKey for (Location, Direction) {
+    type Compact = (i32, i32, i32, Direction);
     fn region(&self) -> RegionId {
         self.0.region
+    }
+    fn to_compact(&self) -> Self::Compact {
+        (
+            self.0.position.x,
+            self.0.position.y,
+            self.0.position.z,
+            self.1,
+        )
+    }
+    fn from_compact(region: RegionId, (x, y, z, direction): Self::Compact) -> Self {
+        (
+            Location {
+                region,
+                position: tor_world::Position { x, y, z },
+            },
+            direction,
+        )
     }
 }
 
@@ -92,19 +123,32 @@ impl<K: RegionKey, V: Clone> RegionMap<K, V> {
         }
     }
 }
+/// Call-local deduplication index for pooled navigation regions.
+/// Allocation pointers stay valid because `pool` retains strong `Shared` clones
+/// for the entire capture call; structural equality handles distinct allocations.
+#[derive(Default)]
+pub(crate) struct RegionPoolIndex {
+    by_region: BTreeMap<RegionId, Vec<usize>>,
+    by_ptr: BTreeMap<usize, usize>,
+}
+
 // Checkpoint tables share whole source-region maps across navigation instances.
 // References are ordered by region, independent of insertion or pointer identity.
 impl<K: RegionKey, V: PartialEq> RegionMap<K, V> {
     pub(crate) fn checkpoint_regions(
         &self,
         pool: &mut Vec<Self>,
-        lookup: &mut BTreeMap<RegionId, Vec<usize>>,
+        lookup: &mut RegionPoolIndex,
     ) -> Vec<usize> {
         self.regions
             .iter()
             .map(|(region, map)| {
-                let candidates = lookup.entry(*region).or_default();
-                if let Some(index) = candidates.iter().copied().find(|&index| {
+                let ptr = std::ptr::from_ref::<BTreeMap<K, V>>(map) as usize;
+                if let Some(&index) = lookup.by_ptr.get(&ptr) {
+                    return index;
+                }
+                let candidates = lookup.by_region.entry(*region).or_default();
+                let index = if let Some(index) = candidates.iter().copied().find(|&index| {
                     let existing = &pool[index].regions[region];
                     map.shares_storage(existing) || map == existing
                 }) {
@@ -116,7 +160,9 @@ impl<K: RegionKey, V: PartialEq> RegionMap<K, V> {
                     });
                     candidates.push(index);
                     index
-                }
+                };
+                lookup.by_ptr.insert(ptr, index);
+                index
             })
             .collect()
     }
@@ -143,20 +189,51 @@ impl<K: RegionKey, V: PartialEq> RegionMap<K, V> {
         Some(Self { regions })
     }
 }
-// Each pooled region uses a strictly ordered flat key/value sequence.
-impl<K: RegionKey + Serialize, V: Serialize> Serialize for RegionMap<K, V> {
+// Each region bucket encodes its region ID once, followed by strictly ordered
+// region-local compact keys paired with their values.
+impl<K: RegionKey, V: Serialize> Serialize for RegionMap<K, V> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.iter())
+        struct Bucket<'a, K: RegionKey, V: Serialize>(&'a BTreeMap<K, V>);
+        impl<K: RegionKey, V: Serialize> Serialize for Bucket<'_, K, V> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_seq(self.0.iter().map(|(key, value)| (key.to_compact(), value)))
+            }
+        }
+        serializer.collect_seq(
+            self.regions
+                .iter()
+                .map(|(region, bucket)| (region.0, Bucket(bucket))),
+        )
     }
 }
-impl<'de, K: RegionKey + Deserialize<'de>, V: Clone + Deserialize<'de>> Deserialize<'de>
-    for RegionMap<K, V>
-{
+impl<'de, K: RegionKey, V: Clone + Deserialize<'de>> Deserialize<'de> for RegionMap<K, V> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let entries: BTreeMap<K, V> = tor_world::checkpoint_map::deserialize(deserializer)?;
-        let mut result = Self::default();
-        result.extend(entries);
-        Ok(result)
+        let groups = Vec::<(u64, Vec<(K::Compact, V)>)>::deserialize(deserializer)?;
+        let mut regions = BTreeMap::new();
+        let mut previous_region = None;
+        for (region_id, rows) in groups {
+            let region = RegionId(region_id);
+            if previous_region.is_some_and(|before| before >= region) || rows.is_empty() {
+                return Err(serde::de::Error::custom(
+                    "region map buckets must be nonempty, unique, and ordered",
+                ));
+            }
+            let mut bucket = BTreeMap::new();
+            let mut previous_key: Option<K> = None;
+            for (compact, value) in rows {
+                let key = K::from_compact(region, compact);
+                if previous_key.as_ref().is_some_and(|before| before >= &key) {
+                    return Err(serde::de::Error::custom(
+                        "region map keys must be unique and ordered",
+                    ));
+                }
+                previous_key = Some(key.clone());
+                bucket.insert(key, value);
+            }
+            regions.insert(region, Shared::new(bucket));
+            previous_region = Some(region);
+        }
+        Ok(Self { regions })
     }
 }
 
@@ -178,7 +255,7 @@ mod tests {
         let mut deleted = after.clone();
         deleted.remove(&key(2));
         let mut pool = Vec::new();
-        let mut lookup = BTreeMap::new();
+        let mut lookup = RegionPoolIndex::default();
         let snapshots: Vec<_> = [&before, &after, &deleted]
             .into_iter()
             .map(|map| map.checkpoint_regions(&mut pool, &mut lookup))

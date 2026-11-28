@@ -22,8 +22,9 @@ class ClientResponsivenessProcesses(ProcessTestCase):
         initial = self.ascii_frame(window, lambda f: f["has_control"] and not f["busy"])
         tick = int(initial["state"]["observation"]["tick"])
         initial_entries = {entry["id"] for entry in initial["history"]}
+        from checkpoint_payload import read_max_sequence
         with sqlite3.connect(self.save) as db:
-            sequence = db.execute("SELECT max(sequence) FROM (SELECT sequence FROM journal UNION ALL SELECT sequence FROM history)").fetchone()[0]
+            sequence = read_max_sequence(db)
         key = self.native_keys(window)
         with self.held_save_writer() as barrier:
             key("period", True)

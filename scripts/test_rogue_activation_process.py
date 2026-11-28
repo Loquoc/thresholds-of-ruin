@@ -11,7 +11,7 @@ import subprocess
 import tomllib
 import unittest
 
-from checkpoint_payload import crc32c, decode_checkpoint_payload
+from checkpoint_payload import KIND_REGION, crc32c, decode_checkpoint_payload, decode_frame
 from process_harness import ProcessTestCase, ROOT, hit_die_counts, inspect_save
 from process_work_budget import ProcessWorkBudget
 from rogue_activation_candidate import conditional_bands, create_candidate, population_shape
@@ -77,10 +77,8 @@ class RogueActivationCandidateProcesses(ProcessTestCase):
             lifecycle = shared["lifecycles"][game["lifecycle"]]
             for record in lifecycle["detached"].values():
                 frame = database.execute("SELECT frame FROM regions WHERE record=?", (record,)).fetchone()[0]
-                self.assertEqual(frame[:4], b"TORR")
-                self.assertEqual(len(frame) - 24, int.from_bytes(frame[16:20], "little"))
-                self.assertEqual(crc32c(frame[4:20] + frame[24:]), int.from_bytes(frame[20:24], "little"))
-                detached = json.loads(frame[24:])
+                _, _, _, _, raw = decode_frame(frame, magic=b"TORR", kind=KIND_REGION, sequence=record)
+                detached = json.loads(raw)
                 for key in ("actors", "items"):
                     self.assertFalse(set(saved[key]) & set(detached[key]), "Owned identity cannot be duplicated")
                     saved[key].update(detached[key])

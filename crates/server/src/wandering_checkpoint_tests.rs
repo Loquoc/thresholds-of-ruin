@@ -148,8 +148,8 @@ fn large_rogue_prebirth_clocks_preserve_every_boundary_with_one_immutable_plan()
     );
     let immutable_bytes = serde_json::to_vec(&states[0]).unwrap().len();
     assert!(
-        immutable_bytes * clocks.len() > crate::storage::checkpoint_codec::LIMIT,
-        "fixture must reproduce the former whole-state-pool overflow, not just small-state dedup"
+        immutable_bytes > 50_000 && immutable_bytes * clocks.len() > bytes.len() * 4,
+        "fixture must exercise the real pooled Rogue plan and prove clock separation avoids duplicating it per boundary"
     );
     assert!(bytes.len() < crate::storage::checkpoint_codec::LIMIT);
     let disk: DiskCheckpoint = serde_json::from_value(saved.clone()).unwrap();

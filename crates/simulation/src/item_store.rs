@@ -299,6 +299,17 @@ impl ItemStore {
     pub fn shares_storage(&self, other: &Self) -> bool {
         self.entries.shares_storage(&other.entries)
     }
+
+    pub(crate) fn weak_identity(&self) -> tor_world::SharedIdentity<BTreeMap<ItemId, Item>> {
+        self.entries.weak_identity()
+    }
+
+    pub(crate) fn matches_identity(
+        &self,
+        identity: &tor_world::SharedIdentity<BTreeMap<ItemId, Item>>,
+    ) -> bool {
+        identity.matches(&self.entries)
+    }
 }
 
 // Buckets have disjoint identities. Merge their ordered iterators without an

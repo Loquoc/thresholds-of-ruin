@@ -13,6 +13,9 @@ import time
 import unittest
 from contextlib import closing
 
+from checkpoint_payload import (
+    encode_package_index, encode_region_source, read_package_index, read_region_sources,
+)
 from process_harness import ProcessTestCase, TOKEN, SPECTATOR_TOKEN, WIZARD_TOKEN, package_path
 
 
@@ -54,7 +57,7 @@ class StreamingFixture:
 
     def copied_inputs(self):
         with closing(sqlite3.connect(self.save)) as db:
-            return db.execute("SELECT region,source FROM region_sources ORDER BY region").fetchall()
+            return read_region_sources(db)
 
 
     def saved_corridor(self, *, compiled, checkpoint_interval=4):
@@ -171,8 +174,7 @@ class StreamingFixture:
 class StreamingProcesses(StreamingFixture, ProcessTestCase):
     def test_saved_inputs_without_a_bundle_resume_after_sources_are_deleted(self):
         package, far = self.saved_corridor(compiled=False)
-        for region, text in self.copied_inputs():
-            compiled = json.loads(text)
+        for region, compiled in self.copied_inputs():
             self.assertEqual(compiled["format"], 10)
             self.assertEqual(compiled["region"]["id"], region)
         shutil.rmtree(package)
@@ -208,10 +210,11 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
         # terrain without reading the original construction input again.
         moved, _ = self.relocated_compiled_corridor(checkpoint_interval=0)
         with closing(sqlite3.connect(self.save)) as db:
-            region, text = db.execute("SELECT region,source FROM region_sources ORDER BY region LIMIT 1").fetchone()
-            compiled = json.loads(text)
+            region, compiled = read_region_sources(db)[0]
             compiled["region"]["name"] = "tampered compiled input"
-            db.execute("UPDATE region_sources SET source=? WHERE region=?", (json.dumps(compiled), region))
+            raw = json.dumps(compiled, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            db.execute("UPDATE region_sources SET source=? WHERE region=?",
+                       (encode_region_source(region, raw, compress=True), region))
             db.commit()
         # The intact moved bundle must never mask a corrupt save-owned input.
         self.refuse_resume("Compiled region input hash mismatch", scenario=moved)
@@ -225,14 +228,13 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
         player.stop()
         server.stop()
         with sqlite3.connect(self.save) as db:
-            rows = db.execute("SELECT chunk,bytes FROM package ORDER BY chunk").fetchall()
-            self.assertEqual(len(rows), 1)
-            chunk, raw = rows[0]
-            self.assertEqual(chunk, 0)
+            raw = read_package_index(db)
+            self.assertIsNotNone(raw)
             # Valid JSON with identical facts/hash after parsing; only the
-            # stored chunk's byte bound is violated.
-            padded = raw + b" " * (512 * 1024 + 1 - len(raw))
-            db.execute("UPDATE package SET bytes=?1 WHERE chunk=0", (padded,))
+            # stored package index's byte bound is violated.
+            padded = raw + b" " * (64 * 1024 * 1024 + 1 - len(raw))
+            db.execute("UPDATE package SET payload=?1 WHERE slot=1",
+                       (encode_package_index(padded, compress=True),))
         before = self.save.read_bytes()
         rejected = self.launch("tor-server", ["--listen", "127.0.0.1:0", "--save", self.save])
         try:

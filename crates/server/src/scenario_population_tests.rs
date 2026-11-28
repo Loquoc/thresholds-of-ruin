@@ -390,8 +390,9 @@ fn carried_stock_compiles_every_pool_with_the_ordinary_item_adapter() {
                 pool["choices"][position]["quantity"],
                 json!({"kind":"fixed","quantity":quantity})
             );
+            let spec_index = pool["choices"][position]["spec"].as_u64().unwrap() as usize;
             assert_eq!(
-                pool["choices"][position]["spec"],
+                encoded["item_specs"][spec_index],
                 serde_json::to_value(expected).unwrap()
             );
         }

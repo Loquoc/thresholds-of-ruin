@@ -13,11 +13,13 @@ mod birth_food;
 use birth_food::BirthFoodClock;
 #[path = "spawn_carried_loot.rs"]
 mod carried_loot;
+#[path = "population_plan_codec.rs"]
+mod population_plan_codec;
 #[path = "room_cluster.rs"]
 mod room_cluster;
 #[path = "wandering_population.rs"]
 mod wandering_population;
-use carried_loot::{read_pools, BirthStockContext};
+use carried_loot::BirthStockContext;
 pub use carried_loot::{
     CarriedLoot, CarriedLootDecision, CarryChance, PreparedCarriedItemPool,
     MAX_CARRIED_ITEM_CHOICES, MAX_CARRIED_ITEM_POOLS,
@@ -90,13 +92,21 @@ pub(crate) struct ScenarioPolicy {
     selected_character: Option<ActorId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PopulationPlan {
     pub protagonist: ActorId,
     pub carried_item_pools: BTreeMap<String, PreparedCarriedItemPool>,
-    #[serde(deserialize_with = "read_profiles")]
     pub profiles: BTreeMap<String, PopulationProfile>,
+}
+impl Serialize for PopulationPlan {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        population_plan_codec::serialize(self, serializer)
+    }
+}
+impl<'de> Deserialize<'de> for PopulationPlan {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        population_plan_codec::deserialize(deserializer)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -468,25 +478,6 @@ impl<'de> Deserialize<'de> for ScenarioPolicy {
         })
     }
 }
-impl<'de> Deserialize<'de> for PopulationPlan {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Fields {
-            protagonist: ActorId,
-            #[serde(deserialize_with = "read_pools")]
-            carried_item_pools: BTreeMap<String, PreparedCarriedItemPool>,
-            #[serde(deserialize_with = "read_profiles")]
-            profiles: BTreeMap<String, PopulationProfile>,
-        }
-        let fields: Fields = crate::bounded::named_map(deserializer)?;
-        Ok(Self {
-            protagonist: fields.protagonist,
-            carried_item_pools: fields.carried_item_pools,
-            profiles: fields.profiles,
-        })
-    }
-}
 impl<'de> Deserialize<'de> for PopulationProfile {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -730,11 +721,6 @@ fn read_attempts<'de, D: serde::Deserializer<'de>>(
     Ok(crate::bounded::Bounded::<PlacementDecision, { MAX_ATTEMPTS as usize }>::deserialize(d)?.0)
 }
 
-fn read_profiles<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<BTreeMap<String, PopulationProfile>, D::Error> {
-    bounded_map::<_, _, _, MAX_PROFILES>(d)
-}
 fn read_scopes<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Shared<BTreeMap<String, Shared<PreparedScope>>>, D::Error> {

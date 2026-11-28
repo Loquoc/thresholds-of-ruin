@@ -175,58 +175,150 @@ pub fn play(engine: &mut Engine, action: Action) -> Result<CommandResult, Failur
     act(engine, action)
 }
 
-/// Fixture encoder intentionally independent of production decoding.
-pub fn frame(sequence: u64, value: &Value) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(if sequence == 0 { b"TORB" } else { b"TORJ" });
-    bytes.extend_from_slice(&6u16.to_le_bytes());
-    bytes.extend_from_slice(&(if sequence == 0 { 0u16 } else { 1u16 }).to_le_bytes());
-    bytes.extend_from_slice(&sequence.to_le_bytes());
-    let payload = serde_json::to_vec(value).unwrap();
-    bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+fn crc32c_slices(slices: &[&[u8]]) -> u32 {
     let mut crc = !0u32;
-    for b in bytes[4..].iter().chain(&payload) {
-        crc ^= u32::from(*b);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0x82f63b78 & 0u32.wrapping_sub(crc & 1));
+    for slice in slices {
+        for &b in *slice {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0x82f63b78 & 0u32.wrapping_sub(crc & 1));
+            }
         }
     }
-    bytes.extend_from_slice(&(!crc).to_le_bytes());
-    bytes.extend(payload);
+    !crc
+}
+
+/// Fixture encoder intentionally independent of production decoding (Frame Format 7, raw).
+pub fn frame(sequence: u64, save_id: Option<&str>, value: &Value) -> Vec<u8> {
+    frame_with_kind(
+        sequence,
+        if sequence == 0 { 0 } else { 1 },
+        save_id,
+        &serde_json::to_vec(value).unwrap(),
+    )
+}
+
+pub fn frame_with_kind(sequence: u64, kind: u8, save_id: Option<&str>, payload: &[u8]) -> Vec<u8> {
+    let magic = match kind {
+        0 => b"TORB",
+        1 | 2 => b"TORJ",
+        6 => b"TORS",
+        _ => panic!("unsupported test frame kind {kind}"),
+    };
+    let mut bytes = Vec::with_capacity(24 + payload.len());
+    bytes.extend_from_slice(magic);
+    bytes.extend_from_slice(&7u16.to_le_bytes());
+    bytes.push(kind);
+    bytes.push(0u8); // raw encoding
+    bytes.extend_from_slice(&sequence.to_le_bytes());
+    bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    let crc = match save_id {
+        Some(id) if sequence > 0 => crc32c_slices(&[id.as_bytes(), &bytes[4..20], payload]),
+        _ => crc32c_slices(&[&bytes[4..20], payload]),
+    };
+    bytes.extend_from_slice(&crc.to_le_bytes());
+    bytes.extend_from_slice(payload);
     bytes
 }
-pub fn read(path: impl AsRef<Path>) -> Value {
-    tor_server::inspect_save(path).unwrap()
+
+pub fn source_frame(region: u64, text: &str) -> Vec<u8> {
+    frame_with_kind(region, 6, None, text.as_bytes())
 }
-pub fn write(path: impl AsRef<Path>, mut archive: Value) {
-    let mut conn = rusqlite::Connection::open(path).unwrap();
+
+pub fn decode_frame_payload(bytes: &[u8]) -> Vec<u8> {
+    assert!(bytes.len() >= 24);
+    let encoding = bytes[7];
+    let body = &bytes[24..];
+    match encoding {
+        0 => body.to_vec(),
+        1 => {
+            use std::io::Read;
+            let mut out = Vec::new();
+            flate2::read::ZlibDecoder::new(body)
+                .read_to_end(&mut out)
+                .unwrap();
+            out
+        }
+        other => panic!("unexpected frame encoding {other}"),
+    }
+}
+
+pub fn save_id_of(conn: &rusqlite::Connection) -> String {
     let base: Vec<u8> = conn
         .query_row("SELECT frame FROM journal WHERE sequence=0", [], |r| {
             r.get(0)
         })
         .unwrap();
-    let base: Value = serde_json::from_slice(&base[24..]).unwrap();
-    let id = &base["save_id"];
-    let records = archive["records"].take();
-    archive["records"] = json!([]);
+    let base: Value = serde_json::from_slice(&decode_frame_payload(&base)).unwrap();
+    base["save_id"].as_str().unwrap().to_owned()
+}
+
+/// Unpack all compressed `TORH` history segments back into individual `journal` frames
+/// and delete `history` and `checkpoint` for independent full-replay oracle tests.
+pub fn uncompact_history(conn: &mut rusqlite::Connection) {
+    let save_id = save_id_of(conn);
+    let segments: Vec<(i64, i64, Vec<u8>)> = {
+        let mut stmt = conn
+            .prepare("SELECT first_seq, last_seq, payload FROM history ORDER BY first_seq")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let tx = conn.transaction().unwrap();
+    for (first_seq, last_seq, payload) in segments {
+        let raw = decode_frame_payload(&payload);
+        let mut offset = 0usize;
+        let mut seq = first_seq as u64;
+        while offset < raw.len() {
+            let kind = raw[offset];
+            let len = u32::from_le_bytes(raw[offset + 1..offset + 5].try_into().unwrap()) as usize;
+            offset += 5;
+            let entry_bytes = &raw[offset..offset + len];
+            offset += len;
+            tx.execute(
+                "INSERT INTO journal(sequence, frame) VALUES (?1, ?2)",
+                rusqlite::params![
+                    seq as i64,
+                    frame_with_kind(seq, kind, Some(&save_id), entry_bytes)
+                ],
+            )
+            .unwrap();
+            seq += 1;
+        }
+        assert_eq!(seq - 1, last_seq as u64);
+    }
+    tx.execute("DELETE FROM history", []).unwrap();
+    tx.execute("DELETE FROM checkpoint", []).unwrap();
+    tx.commit().unwrap();
+}
+
+pub fn read(path: impl AsRef<Path>) -> Value {
+    tor_server::inspect_save(path).unwrap()
+}
+pub fn write(path: impl AsRef<Path>, mut archive: Value) {
+    let mut conn = rusqlite::Connection::open(path).unwrap();
+    let id = save_id_of(&conn);
+    let records = archive
+        .as_object_mut()
+        .unwrap()
+        .remove("records")
+        .unwrap_or_else(|| json!([]));
     let tx = conn.transaction().unwrap();
     tx.execute("DELETE FROM journal", []).unwrap();
+    tx.execute("DELETE FROM history", []).unwrap();
+    tx.execute("DELETE FROM checkpoint", []).unwrap();
     tx.execute(
         "INSERT INTO journal VALUES (0,?1)",
-        [frame(
-            0,
-            &json!({"save_id":id,"generation":0,"archive":archive}),
-        )],
+        [frame(0, None, &json!({"save_id": id, "archive": archive}))],
     )
     .unwrap();
     for (i, record) in records.as_array().unwrap().iter().enumerate() {
         let seq = i as u64 + 1;
         tx.execute(
             "INSERT INTO journal VALUES (?1,?2)",
-            rusqlite::params![
-                seq as i64,
-                frame(seq, &json!({"save_id":id,"generation":0,"record":record}))
-            ],
+            rusqlite::params![seq as i64, frame(seq, Some(&id), record)],
         )
         .unwrap();
     }
