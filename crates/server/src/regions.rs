@@ -210,6 +210,73 @@ impl RegionAcquisitionProfile {
     }
 }
 
+/// Precomputed overlap lookup for horizon and preload closure.
+#[derive(Clone, Debug, Default)]
+struct OverlapIndex {
+    group_of: BTreeMap<RegionId, usize>,
+    groups: Vec<Vec<RegionId>>,
+    ranges: Vec<tor_world::OverlapRange>,
+}
+
+impl OverlapIndex {
+    fn new(overlaps: &[tor_world::Overlap], ranges: Vec<tor_world::OverlapRange>) -> Self {
+        let mut group_of = BTreeMap::new();
+        let mut groups = Vec::new();
+        for group in tor_world::overlap_groups(overlaps) {
+            let id = groups.len();
+            let members: Vec<RegionId> = group.into_iter().collect();
+            for &member in &members {
+                group_of.insert(member, id);
+            }
+            groups.push(members);
+        }
+        Self {
+            group_of,
+            groups,
+            ranges,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.ranges.is_empty()
+    }
+
+    fn for_each_partner(&self, region: RegionId, mut visit: impl FnMut(RegionId)) {
+        if let Some(&id) = self.group_of.get(&region) {
+            for &member in &self.groups[id] {
+                if member != region {
+                    visit(member);
+                }
+            }
+            return;
+        }
+        for range in &self.ranges {
+            if let Some(other) = range
+                .partner_of_source(region)
+                .or_else(|| range.partner_of_derived(region))
+            {
+                visit(other);
+            }
+        }
+    }
+
+    /// Close `regions` under coexisting plane overlaps without scanning unrelated groups.
+    fn expand(&self, regions: &mut BTreeSet<RegionId>) {
+        if self.is_empty() || regions.is_empty() {
+            return;
+        }
+        let mut added = Vec::new();
+        for &region in regions.iter() {
+            self.for_each_partner(region, |partner| {
+                if !regions.contains(&partner) {
+                    added.push(partner);
+                }
+            });
+        }
+        regions.extend(added);
+    }
+}
+
 /// Durable records kept in memory besides those not yet on disk.
 const CACHED_RECORDS: usize = 32;
 
@@ -222,11 +289,8 @@ pub(crate) struct Regions {
     index: crate::scenario_package::PackageIndex,
     seed: u64,
     catalog: RegionCatalog,
-    /// Regions that are the same place on several planes, which are active
-    /// and loaded together.
-    overlap_groups: Arc<Vec<BTreeSet<RegionId>>>,
-    /// Region runs that are the same place, for generated families.
-    overlap_ranges: Arc<Vec<tor_world::OverlapRange>>,
+    /// Precomputed overlap lookup for regions that are the same place on several planes.
+    overlaps: Arc<OverlapIndex>,
     streaming: Streaming,
     resident: BTreeMap<RecordId, Shared<RegionRecord>>,
     /// Records known to be on disk; only these may leave memory.
@@ -308,10 +372,13 @@ impl Regions {
         seed: u64,
         streaming: Streaming,
     ) -> Result<Self, Failure> {
+        let overlaps = OverlapIndex::new(
+            &package.package_overlaps(seed)?,
+            package.package_overlap_ranges()?,
+        );
         Ok(Self {
             catalog: RegionCatalog::from_package_seed(&package, seed)?,
-            overlap_groups: Arc::new(tor_world::overlap_groups(&package.package_overlaps(seed)?)),
-            overlap_ranges: Arc::new(package.package_overlap_ranges()?),
+            overlaps: Arc::new(overlaps),
             index: package.index(seed)?,
             package,
             seed,
@@ -433,7 +500,23 @@ impl Regions {
         };
         work.regions_expanded = plan.expanded_regions;
         work.links_examined = plan.examined_links;
-        for region in plan.activate {
+        let base_activate = plan.activate;
+        let mut overlap_extra = BTreeSet::new();
+        if !self.overlaps.is_empty() {
+            for &region in &base_activate {
+                self.overlaps.for_each_partner(region, |partner| {
+                    if !loaded.contains(&partner) && !base_activate.contains(&partner) {
+                        overlap_extra.insert(partner);
+                    }
+                });
+            }
+        }
+        for region in base_activate
+            .iter()
+            .copied()
+            .chain(overlap_extra.iter().copied())
+        {
+            let from_overlap = overlap_extra.contains(&region);
             if let Some(owner) = self.index.group_owner(region.0) {
                 if matches!(game.region_state(region), None | Some(RegionState::Unbuilt)) {
                     let job = Job::Group(RegionId(owner));
@@ -445,6 +528,9 @@ impl Regions {
             }
             match game.region_state(region) {
                 Some(RegionState::Unbuilt) => work.jobs.push(Job::Build(region)),
+                None if from_overlap && self.catalog.region(region).is_some() => {
+                    work.jobs.push(Job::Build(region));
+                }
                 Some(RegionState::Detached) => {
                     if let Some(id) = game.detached_record(region) {
                         if !self.resident.contains_key(&id) {
@@ -510,25 +596,9 @@ impl Regions {
             t.active.extend(within(active));
             t.loaded.extend(within(loaded));
         }
-        for group in self.overlap_groups.iter() {
-            if group.iter().any(|region| t.active.contains(region)) {
-                t.active.extend(group.iter().copied());
-            }
-            if group.iter().any(|region| t.loaded.contains(region)) {
-                t.loaded.extend(group.iter().copied());
-            }
-        }
-        for range in self.overlap_ranges.iter() {
-            let partner = |region: &RegionId| {
-                range
-                    .partner_of_source(*region)
-                    .or_else(|| range.partner_of_derived(*region))
-            };
-            let active: Vec<_> = t.active.iter().filter_map(partner).collect();
-            let loaded: Vec<_> = t.loaded.iter().filter_map(partner).collect();
-            t.active.extend(active.iter().copied());
-            t.loaded.extend(active.into_iter().chain(loaded));
-        }
+        self.overlaps.expand(&mut t.active);
+        self.overlaps.expand(&mut t.loaded);
+        t.loaded.extend(t.active.iter().copied());
         t
     }
 
@@ -652,6 +722,7 @@ impl Regions {
             })
             .filter_map(|region| self.index.group_owner(region.0))
             .collect();
+        let mut built_cache = BTreeMap::new();
         let result = loop {
             for owner in std::mem::take(&mut groups) {
                 let started = self.acquisition.as_ref().map(|_| Instant::now());
@@ -696,6 +767,7 @@ impl Regions {
                 let mut store = Pending {
                     regions: self,
                     made: &mut staged,
+                    built: &mut built_cache,
                 };
                 if next
                     .register_generated_regions(batch.records, &mut store)
@@ -712,6 +784,7 @@ impl Regions {
             let mut store = Pending {
                 regions: self,
                 made: &mut staged,
+                built: &mut built_cache,
             };
             let result = next.transition_regions_counted_deferred(&t, &mut store);
             if result.is_err() {
@@ -828,9 +901,11 @@ impl Regions {
         record: Shared<RegionRecord>,
     ) -> Option<Shared<RegionRecord>> {
         let mut made = vec![(id, record)];
+        let mut built = BTreeMap::new();
         Pending {
             regions: self,
             made: &mut made,
+            built: &mut built,
         }
         .get(id)
     }
@@ -945,10 +1020,12 @@ impl RecordStore for Regions {
 }
 
 /// A candidate command's view of the store: records it makes stay here
-/// until the command publishes.
+/// until the command publishes, and newly built regions are retained across
+/// transition retries so preloaded builds are never discarded and rebuilt.
 struct Pending<'a> {
     regions: &'a mut Regions,
     made: &'a mut Vec<(RecordId, Shared<RegionRecord>)>,
+    built: &'a mut BTreeMap<RegionId, RegionRecord>,
 }
 
 impl RecordStore for Pending<'_> {
@@ -965,7 +1042,12 @@ impl RecordStore for Pending<'_> {
         }
     }
     fn build(&mut self, region: RegionId) -> Option<RegionRecord> {
-        self.regions.build(region)
+        if let Some(cached) = self.built.get(&region) {
+            return Some(cached.clone());
+        }
+        let record = self.regions.build(region)?;
+        self.built.insert(region, record.clone());
+        Some(record)
     }
     fn unbuilt(&mut self, region: RegionId) -> Option<tor_simulation::UnbuiltRegion> {
         self.regions.unbuilt(region)

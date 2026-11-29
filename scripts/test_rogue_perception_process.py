@@ -234,11 +234,9 @@ class RoguePerceptionProcesses(ProcessTestCase):
         self.assertGreater(u64(combat(after)["hp"]),0)
         self.assertLess(u64(combat(after)["hp"]),18)
         self.flush_save()
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            rows = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 UNION ALL "
-                              "SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _,frame in rows]
-        entries = [row["record"]["entry"] for row in payloads if "record" in row]
+            entries = [r["entry"] for r in read_records(db)]
         (self.directory/"xeroc-continuation-journal.json").write_text(json.dumps(entries,indent=2),encoding="utf-8")
         starts = [entry for entry in entries if entry.get("actor") == 3
                   and entry["content"]["type"] == "intention_started"]
@@ -249,7 +247,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
             "invocation":{"aim":{"kind":"actor_target","target":1},"weapon":{"kind":"default"}},
             "supplies":{"kind":"carried"}})
         self.assertTrue(any(end == {"actor":3,"intention":attack["intention"],"kind":"resolved"}
-                            for entry in entries for end in entry["intention_ends"]))
+                            for entry in entries for end in entry.get("intention_ends", [])))
         player.stop(save=False)
         server.stop(save=False)
 
@@ -335,11 +333,9 @@ class RoguePerceptionProcesses(ProcessTestCase):
         if blocked:
             self.assertFalse(any(row["name"] == "medusa" for row in observation(final)["visible_actors"]))
         self.flush_save()
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
-            rows = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 UNION ALL "
-                              "SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence").fetchall()
-        payloads = [json.loads(frame[24:]) for _, frame in rows]
-        entries = [row["record"]["entry"] for row in payloads if "record" in row]
+            entries = [r["entry"] for r in read_records(db)]
         (self.directory / "medusa-journal.json").write_text(json.dumps(entries, indent=2), encoding="utf-8")
         starts = [(entry["tick"], entry["content"]["action"]) for entry in entries
                   if entry.get("actor") == 3 and entry["content"]["type"] == "intention_started"]

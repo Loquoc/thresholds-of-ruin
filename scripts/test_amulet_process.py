@@ -252,16 +252,12 @@ class AmuletProcesses(ProcessTestCase):
 
     def retrieval_receipts(self, player):
         """Audit committed decisions; never return private terrain to the driver."""
+        from checkpoint_payload import read_records
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
-        entries = list(inspect_save(self.save)["initial_retrievals"])
+        entries = list(inspect_save(self.save).get("initial_retrievals", []))
         with closing(sqlite3.connect(self.save.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            rows = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                              "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 "
-                              "ORDER BY sequence").fetchall()
-        for _, frame in rows:
-            payload = json.loads(frame[24:])
-            if "record" in payload:
-                entries.extend(payload["record"]["retrievals"])
+            for record in read_records(db):
+                entries.extend(record.get("retrievals", []))
         return entries
 
     def bound_authority(self, player):

@@ -91,21 +91,30 @@ pub(super) fn write(
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err(invalid_archive());
     }
-    let existing = conn.query_row(
-        "SELECT CASE WHEN typeof(bytes)='blob' AND octet_length(bytes)<=?2 THEN bytes END FROM attachments WHERE entry=?1",
-        params![entry, MAX_BYTES as i64],
-        |row| Ok(saved_blob(row, 0, MAX_BYTES)? == bytes.as_ref()),
-    ).optional().map_err(saved_row_failure)?;
-    match existing {
-        Some(true) => Ok(()),
-        Some(false) => Err(invalid_archive()),
-        None => conn
-            .execute(
-                "INSERT INTO attachments(entry,bytes) VALUES (?1,?2)",
-                params![entry, bytes.as_ref()],
-            )
-            .map(|_| ())
-            .map_err(|_| storage_failure()),
+    let inserted = conn
+        .prepare_cached("INSERT OR IGNORE INTO attachments(entry,bytes) VALUES (?1,?2)")
+        .and_then(|mut statement| statement.execute(params![entry, bytes.as_ref()]))
+        .map_err(|_| storage_failure())?;
+    if inserted == 1 {
+        return Ok(());
+    }
+    // Row already exists (uncertain-commit retry): verify exact bytes without
+    // copying an oversized stored blob into Rust memory.
+    let matches = conn
+        .prepare_cached(
+            "SELECT CASE WHEN typeof(bytes)='blob' AND octet_length(bytes)<=?2 THEN bytes END \
+             FROM attachments WHERE entry=?1",
+        )
+        .and_then(|mut statement| {
+            statement.query_row(params![entry, MAX_BYTES as i64], |row| {
+                Ok(saved_blob(row, 0, MAX_BYTES)? == bytes.as_ref())
+            })
+        })
+        .map_err(saved_row_failure)?;
+    if matches {
+        Ok(())
+    } else {
+        Err(invalid_archive())
     }
 }
 
@@ -118,11 +127,18 @@ pub(super) fn hydrate(conn: &Connection, record: &mut Record) -> Result<(), Fail
     if metadata.byte_len == 0 || metadata.byte_len as usize > MAX_BYTES {
         return Err(invalid_archive());
     }
-    let bytes = conn.query_row(
-        "SELECT CASE WHEN typeof(bytes)='blob' AND octet_length(bytes)=?2 AND octet_length(bytes)<=?3 THEN bytes END FROM attachments WHERE entry=?1",
-        params![record.entry.id.0, metadata.byte_len, MAX_BYTES as i64],
-        |row| copy_saved_blob(row, 0, MAX_BYTES),
-    ).map_err(|_| invalid_archive())?;
+    let bytes = conn
+        .prepare_cached(
+            "SELECT CASE WHEN typeof(bytes)='blob' AND octet_length(bytes)=?2 AND octet_length(bytes)<=?3 THEN bytes END \
+             FROM attachments WHERE entry=?1",
+        )
+        .and_then(|mut statement| {
+            statement.query_row(
+                params![record.entry.id.0, metadata.byte_len, MAX_BYTES as i64],
+                |row| copy_saved_blob(row, 0, MAX_BYTES),
+            )
+        })
+        .map_err(|_| invalid_archive())?;
     validate(metadata, &bytes)?;
     record.attachment = Some(bytes.into());
     Ok(())
@@ -158,7 +174,7 @@ mod tests {
 
     fn database() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE journal(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL); CREATE TABLE history(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL); CREATE TABLE attachments(entry TEXT PRIMARY KEY,bytes BLOB NOT NULL) STRICT;").unwrap();
+        conn.execute_batch("CREATE TABLE journal(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL); CREATE TABLE history(first_seq INTEGER PRIMARY KEY,last_seq INTEGER NOT NULL,payload BLOB NOT NULL) STRICT; CREATE TABLE attachments(entry TEXT PRIMARY KEY,bytes BLOB NOT NULL) STRICT;").unwrap();
         conn
     }
 
@@ -173,14 +189,16 @@ mod tests {
             sources: vec![],
             queued: Instant::now(),
         }];
-        assert!(commit_batch(&mut conn, &batch, None, None, |_, stage| {
-            if stage == "after_append" {
-                Err(storage_failure())
-            } else {
-                Ok(())
-            }
-        })
-        .is_err());
+        assert!(
+            commit_batch(&mut conn, "test-save", &batch, None, None, |_, stage| {
+                if stage == "after_append" {
+                    Err(storage_failure())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
         for table in ["attachments", "journal"] {
             assert_eq!(
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row
@@ -189,14 +207,14 @@ mod tests {
                 0
             );
         }
-        commit_batch(&mut conn, &batch, None, None, |_, _| Ok(())).unwrap();
-        commit_batch(&mut conn, &batch, None, None, |_, _| Ok(())).unwrap();
+        commit_batch(&mut conn, "test-save", &batch, None, None, |_, _| Ok(())).unwrap();
+        commit_batch(&mut conn, "test-save", &batch, None, None, |_, _| Ok(())).unwrap();
         let bytes: Vec<u8> = conn
             .query_row("SELECT bytes FROM attachments", [], |row| row.get(0))
             .unwrap();
         assert_eq!(bytes, b"  exact\n\x1b[31mtext");
         batch[0].attachment.as_mut().unwrap().1 = Arc::from(&b"changed"[..]);
-        assert!(commit_batch(&mut conn, &batch, None, None, |_, _| Ok(())).is_err());
+        assert!(commit_batch(&mut conn, "test-save", &batch, None, None, |_, _| Ok(())).is_err());
         assert_eq!(
             conn.query_row("SELECT bytes FROM attachments", [], |row| row
                 .get::<_, Vec<u8>>(0))

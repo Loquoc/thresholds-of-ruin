@@ -53,11 +53,37 @@ impl std::fmt::Display for FingerprintError {
         })
     }
 }
+/// Buffers tiny serde_json tokens on the stack before feeding `DefaultHasher`,
+/// avoiding one SipHash call per punctuation byte while keeping exact byte counts.
 struct Fingerprint {
     hash: DefaultHasher,
+    buffer: [u8; 512],
+    buffered: usize,
     bytes: usize,
     limit: usize,
     capacity: bool,
+}
+impl Fingerprint {
+    fn new(limit: usize) -> Self {
+        Self {
+            hash: DefaultHasher::new(),
+            buffer: [0; 512],
+            buffered: 0,
+            bytes: 0,
+            limit,
+            capacity: false,
+        }
+    }
+    fn flush_buffer(&mut self) {
+        if self.buffered > 0 {
+            self.hash.write(&self.buffer[..self.buffered]);
+            self.buffered = 0;
+        }
+    }
+    fn finish(mut self) -> (u64, usize) {
+        self.flush_buffer();
+        (self.hash.finish(), self.bytes)
+    }
 }
 impl io::Write for Fingerprint {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -65,11 +91,23 @@ impl io::Write for Fingerprint {
             self.capacity = true;
             return Err(io::Error::other("checkpoint record exceeds capacity"));
         }
-        self.hash.write(bytes);
         self.bytes += bytes.len();
+        if bytes.len() <= self.buffer.len() - self.buffered {
+            self.buffer[self.buffered..self.buffered + bytes.len()].copy_from_slice(bytes);
+            self.buffered += bytes.len();
+        } else {
+            self.flush_buffer();
+            if bytes.len() >= self.buffer.len() {
+                self.hash.write(bytes);
+            } else {
+                self.buffer[..bytes.len()].copy_from_slice(bytes);
+                self.buffered = bytes.len();
+            }
+        }
         Ok(bytes.len())
     }
     fn flush(&mut self) -> io::Result<()> {
+        self.flush_buffer();
         Ok(())
     }
 }
@@ -80,18 +118,13 @@ fn fingerprint_with_limit(
     value: &impl Serialize,
     limit: usize,
 ) -> Result<(u64, usize), FingerprintError> {
-    let mut writer = Fingerprint {
-        hash: DefaultHasher::new(),
-        bytes: 0,
-        limit,
-        capacity: false,
-    };
+    let mut writer = Fingerprint::new(limit);
     let encoded = serde_json::to_writer(&mut writer, value);
     if writer.capacity {
         return Err(FingerprintError::Capacity);
     }
     encoded.map_err(|_| FingerprintError::Serialization)?;
-    Ok((writer.hash.finish(), writer.bytes))
+    Ok(writer.finish())
 }
 impl<T: Serialize + Eq, const LIMIT: usize> Pool<T, LIMIT> {
     pub(super) fn insert(&mut self, record: T) -> usize {

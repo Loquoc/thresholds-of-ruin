@@ -690,7 +690,7 @@ mod tests {
             assert_eq!(decoded, world);
             assert!(decoded.checkpoint_valid(1));
             let mut invalid = encoded;
-            let destination = &mut invalid["traps"][0][1]["kind"]["destination"];
+            let destination = &mut invalid["traps"][0][4]["kind"]["destination"];
             assert_eq!(
                 *destination,
                 serde_json::json!({"region":2, "name":"landing"})
@@ -716,7 +716,7 @@ mod tests {
             assert_eq!(decoded, slice);
             assert!(decoded.valid());
             let mut invalid = encoded;
-            let destination = &mut invalid["traps"][0][1]["kind"]["destination"];
+            let destination = &mut invalid["traps"][0][4]["kind"]["destination"];
             assert_eq!(
                 *destination,
                 serde_json::json!({"region":2, "name":"landing"})

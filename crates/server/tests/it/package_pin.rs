@@ -222,22 +222,26 @@ fn artifact_directory(package: &Path) -> std::path::PathBuf {
 }
 
 fn corrupt_saved_input(save: &Path, region: u64) {
-    let region = i64::try_from(region).unwrap();
+    let region_id = i64::try_from(region).unwrap();
     let connection = rusqlite::Connection::open(save).unwrap();
-    let text: String = connection
+    let raw: Vec<u8> = connection
         .query_row(
             "SELECT source FROM region_sources WHERE region=?1",
-            [region],
+            [region_id],
             |row| row.get(0),
         )
         .unwrap();
-    let mut input: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut input: serde_json::Value =
+        serde_json::from_slice(&support::decode_frame_payload(&raw)).unwrap();
     input["region"]["name"] = serde_json::Value::String("tampered compiled input".into());
     assert_eq!(
         connection
             .execute(
                 "UPDATE region_sources SET source=?1 WHERE region=?2",
-                rusqlite::params![serde_json::to_string(&input).unwrap(), region]
+                rusqlite::params![
+                    support::source_frame(region, &serde_json::to_string(&input).unwrap()),
+                    region_id
+                ]
             )
             .unwrap(),
         1

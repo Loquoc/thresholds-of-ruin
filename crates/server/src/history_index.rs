@@ -15,9 +15,16 @@ pub(crate) struct HistoryIndex {
     entries: BTreeMap<EntryId, usize>,
     intentions: BTreeMap<tor_simulation::IntentionId, usize>,
     travel_steps: BTreeMap<EntryId, usize>,
-    resolutions: BTreeMap<(String, tor_simulation::IntentionId), usize>,
-    ends: BTreeMap<(String, tor_simulation::IntentionId), usize>,
+    resolutions: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
+    ends: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
     branches: BTreeMap<String, BTreeMap<ActorId, Scope>>,
+}
+
+fn branch_mut<'a, V: Default>(map: &'a mut BTreeMap<String, V>, branch: &str) -> &'a mut V {
+    if !map.contains_key(branch) {
+        map.insert(branch.to_owned(), V::default());
+    }
+    map.get_mut(branch).expect("branch inserted")
 }
 
 impl HistoryIndex {
@@ -43,16 +50,16 @@ impl HistoryIndex {
         if record.entry.audience != Audience::Actor {
             return;
         }
-        for (recipient, _) in record.historic_cues() {
-            if recipient == record.entry.actor {
-                continue;
-            }
-            let scope = self
-                .branches
-                .entry(record.entry.branch.0.clone())
-                .or_default()
-                .entry(recipient)
-                .or_default();
+        let mut cues = record
+            .historic_cues()
+            .filter(|(recipient, _)| *recipient != record.entry.actor)
+            .peekable();
+        if cues.peek().is_none() {
+            return;
+        }
+        let actors = branch_mut(&mut self.branches, &record.entry.branch.0);
+        for (recipient, _) in cues {
+            let scope = actors.entry(recipient).or_default();
             if scope.public.last() != Some(&position) {
                 scope.public.push(position);
             }
@@ -70,9 +77,11 @@ impl HistoryIndex {
             "unique journal identity"
         );
         self.entries.insert(entry.id.clone(), position);
-        for end in &entry.intention_ends {
-            self.ends
-                .insert((entry.branch.0.clone(), end.intention), position);
+        if !entry.intention_ends.is_empty() {
+            let branch_ends = branch_mut(&mut self.ends, &entry.branch.0);
+            for end in &entry.intention_ends {
+                branch_ends.insert(end.intention, position);
+            }
         }
         if let crate::journal::JournalContent::IntentionStarted { intention, .. }
         | crate::journal::JournalContent::IntentionFailed { intention, .. }
@@ -80,8 +89,7 @@ impl HistoryIndex {
         | crate::journal::JournalContent::IntentionContinuationFailed { intention, .. } =
             entry.content
         {
-            self.resolutions
-                .insert((entry.branch.0.clone(), intention), position);
+            branch_mut(&mut self.resolutions, &entry.branch.0).insert(intention, position);
         }
         if let crate::journal::JournalContent::TravelIntentionAdmitted { journey, .. } =
             &entry.content
@@ -108,20 +116,17 @@ impl HistoryIndex {
         if entry.content.private_advancement() {
             return;
         }
-        let scope = self
-            .branches
-            .entry(entry.branch.0.clone())
-            .or_default()
+        let scope = branch_mut(&mut self.branches, &entry.branch.0)
             .entry(entry.actor)
             .or_default();
         if entry.audience == Audience::Actor {
             scope.public.push(position);
         } else if let Author::User { user } | Author::Frontend { user, .. } = &entry.author {
-            scope
-                .private
-                .entry(user.clone())
-                .or_default()
-                .push(position);
+            if let Some(entries) = scope.private.get_mut(user) {
+                entries.push(position);
+            } else {
+                scope.private.insert(user.clone(), vec![position]);
+            }
         }
     }
 
@@ -142,7 +147,10 @@ impl HistoryIndex {
         branch: &BranchId,
         id: tor_simulation::IntentionId,
     ) -> Option<usize> {
-        self.resolutions.get(&(branch.0.clone(), id)).copied()
+        self.resolutions
+            .get(&branch.0)
+            .and_then(|resolutions| resolutions.get(&id))
+            .copied()
     }
 
     pub fn intention_end(
@@ -150,7 +158,10 @@ impl HistoryIndex {
         branch: &BranchId,
         id: tor_simulation::IntentionId,
     ) -> Option<usize> {
-        self.ends.get(&(branch.0.clone(), id)).copied()
+        self.ends
+            .get(&branch.0)
+            .and_then(|ends| ends.get(&id))
+            .copied()
     }
 
     /// Returns chronological positions plus whether an older visible page exists.

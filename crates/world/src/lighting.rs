@@ -7,8 +7,15 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub(crate) struct RegionLight {
     pub(crate) default: bool,
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_light_cells",
+        with = "crate::checkpoint_map::position_map::shared"
+    )]
     pub(crate) cells: Shared<BTreeMap<Position, bool>>,
+}
+fn no_light_cells(cells: &Shared<BTreeMap<Position, bool>>) -> bool {
+    cells.is_empty()
 }
 impl Default for RegionLight {
     fn default() -> Self {

@@ -227,20 +227,15 @@ class LivingDungeonAwarenessProcesses(ProcessTestCase):
         # read_rows requires all positive rows through a checkpoint to live in
         # history, and all rows to live in journal when no checkpoint exists.
         # Move the original frames verbatim; never rewrite accepted actions.
+        from checkpoint_payload import read_journal_entries, uncompact_history
         with closing(sqlite3.connect(self.save)) as database:
             with database:
-                frames = database.execute(
-                    "SELECT sequence,frame FROM journal UNION ALL "
-                    "SELECT sequence,frame FROM history ORDER BY sequence"
-                ).fetchall()
+                entries = read_journal_entries(database)
                 self.assertGreater(database.execute("SELECT count(*) FROM history").fetchone()[0], 0)
                 self.assertEqual(database.execute("SELECT count(*) FROM checkpoint").fetchone()[0], 1)
-                database.execute("INSERT INTO journal(sequence,frame) SELECT sequence,frame FROM history")
-                database.execute("DELETE FROM history")
-                database.execute("DELETE FROM checkpoint")
-                self.assertEqual(database.execute(
-                    "SELECT sequence,frame FROM journal ORDER BY sequence"
-                ).fetchall(), frames, "full replay must preserve every original frame byte")
+                uncompact_history(database)
+                self.assertEqual(read_journal_entries(database), entries,
+                                 "full replay must preserve every original journal record")
                 self.assertEqual(database.execute("SELECT count(*) FROM history").fetchone()[0], 0)
                 self.assertEqual(database.execute("SELECT count(*) FROM checkpoint").fetchone()[0], 0)
         self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)

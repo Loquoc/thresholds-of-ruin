@@ -22,11 +22,14 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **78**, save format **75**, scenario format **38**,
+**Current formats:** protocol **78**, save format **76**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 75 pins
-random teleport scroll replay on authored levels and retains the verified host
-rollback records from the prior archive.
+Unsupported identities are rejected rather than migrated. Save format 76 adopts
+Frame Format 7 (bounded zlib framing across `TORB`/`TORR`/`TORH`/`TORP`/`TORS`,
+`save_id`-bound CRC32C without per-row JSON wrappers, and compressed rotated
+`TORH` history segments), pools duplicate population actors and item specs,
+encodes world geometry and region navigation maps as strictly ordered tuples,
+and omits empty default archive and record fields.
 Identification results remain available in the turn and History. Protocol 78
 adds the `return_plane` action and `plane_returned` event for
 [coexisting planes](reference/planes.md), and still delivers the rollback
@@ -41,7 +44,7 @@ creature records include explicit Health-roll policy, stable HD/purchase ownersh
 body snapshots and pending-return state; authored content can register body forms.
 
 Independent compiled inputs are RulesInput **27**, ContentPackage **35** and
-RegionInput **10**. Physical TORB/TORJ/TORR framing is **6**, TORC **1**; rooms **2**,
+RegionInput **10**. Physical TORB/TORJ/TORR/TORH/TORP/TORS framing is **7**, TORC **1**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 **`tor-arena-run-v6`**. Other guides link here instead of duplicating version lists.
 

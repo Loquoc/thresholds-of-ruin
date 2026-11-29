@@ -54,11 +54,10 @@ class TravelJournalProcesses(ProcessTestCase):
         self.assertEqual(len(actions), 5)
         self.assertTrue(all(entry["author"] == {"type": "backend", "component": "scheduler"}
                             for entry in actions))
+        from checkpoint_payload import read_records
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
         with sqlite3.connect(self.save) as db:
-            rows = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history ORDER BY sequence").fetchall()
-        records = [json.loads(frame[24:])["record"] for _, frame in rows]
+            records = read_records(db)
         admissions = [record for record in records
                       if record["entry"]["content"]["type"] == "travel_intention_admitted"]
         self.assertEqual(len(admissions), 5)
@@ -66,7 +65,7 @@ class TravelJournalProcesses(ProcessTestCase):
         visible_ids = {entry["id"] for entry in boundary["history"]}
         for admission in admissions:
             entry = admission["entry"]
-            self.assertIsNone(admission["receipt"])
+            self.assertIsNone(admission.get("receipt"))
             self.assertEqual(entry["actor"], 1)
             self.assertEqual(entry["audience"], "private")
             self.assertEqual(entry["author"], {"type": "backend", "component": "scheduler"})
@@ -76,7 +75,7 @@ class TravelJournalProcesses(ProcessTestCase):
                           if record["entry"]["content"].get("admission") == entry["id"]]
             self.assertEqual(len(executions), 1)
             execution = executions[0]
-            self.assertIsNone(execution["receipt"])
+            self.assertIsNone(execution.get("receipt"))
             self.assertEqual(execution["entry"]["content"]["type"], "intention_started")
             self.assertEqual(execution["entry"]["content"]["intention"], entry["content"]["intention"])
             self.assertEqual(execution["entry"]["content"]["action"], entry["content"]["action"])

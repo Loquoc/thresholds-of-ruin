@@ -356,24 +356,61 @@ pub struct RegionRecord {
     impacts: Vec<Impact>,
 }
 
+fn shared_map_is_empty<K, V>(map: &Shared<BTreeMap<K, V>>) -> bool {
+    map.is_empty()
+}
+
 /// Independent stored region shape. Creature definitions are never repeated here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegionRecordData {
     world: RegionSlice,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     actors: BTreeMap<ActorId, ActorRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     stamps: BTreeMap<ActorId, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ai: BTreeMap<ActorId, Ai>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     navigation: BTreeMap<ActorId, Navigation>,
-    #[serde(with = "crate::checkpoint::explored_actor_maps")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint::explored_actor_maps"
+    )]
     explored_maps: BTreeMap<ActorId, Shared<ExploredMap>>,
-    #[serde(with = "crate::chart_history::local_owners")]
+    #[serde(
+        default,
+        skip_serializing_if = "shared_map_is_empty",
+        with = "crate::chart_history::local_owners"
+    )]
     chart_history: Shared<BTreeMap<ActorId, crate::chart_history::Owner>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     items: BTreeMap<ItemId, Item>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     displaced: BTreeSet<ActorId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     impacts: Vec<Impact>,
 }
 impl RegionRecord {
+    /// Construct an empty region record directly from an unlinked [`RegionSlice`],
+    /// avoiding temporary [`Game`]/[`tor_world::World`] allocation for empty derived plane regions.
+    pub fn from_empty_slice(world: RegionSlice) -> Self {
+        crate::diagnostics::plane_empty_shadow_build();
+        Self {
+            world,
+            actors: BTreeMap::new(),
+            stamps: BTreeMap::new(),
+            ai: BTreeMap::new(),
+            navigation: BTreeMap::new(),
+            explored_maps: BTreeMap::new(),
+            chart_history: Shared::new(BTreeMap::new()),
+            items: BTreeMap::new(),
+            displaced: BTreeSet::new(),
+            impacts: Vec::new(),
+        }
+    }
+
     pub fn historical_chart_authorities(
         &self,
     ) -> impl Iterator<
@@ -1395,17 +1432,29 @@ impl Game {
         if !self.world.has_overlaps() {
             return;
         }
-        let mut added = 0;
-        for region in t.active.clone() {
-            for member in self.world.overlap_group(region) {
-                added += usize::from(t.active.insert(member));
-                t.loaded.insert(member);
-            }
+        let mut add_active = Vec::new();
+        for &region in &t.active {
+            self.world.for_each_overlap_member(region, |member| {
+                if !t.active.contains(&member) {
+                    add_active.push(member);
+                }
+            });
         }
-        for region in t.loaded.clone() {
-            for member in self.world.overlap_group(region) {
-                added += usize::from(t.loaded.insert(member));
-            }
+        let mut added = 0;
+        for member in add_active {
+            added += usize::from(t.active.insert(member));
+            t.loaded.insert(member);
+        }
+        let mut add_loaded = Vec::new();
+        for &region in &t.loaded {
+            self.world.for_each_overlap_member(region, |member| {
+                if !t.loaded.contains(&member) {
+                    add_loaded.push(member);
+                }
+            });
+        }
+        for member in add_loaded {
+            added += usize::from(t.loaded.insert(member));
         }
         crate::diagnostics::plane_coactivated(added);
     }
@@ -2731,7 +2780,15 @@ mod explored_map_tests {
         let value = serde_json::to_value(RegionRecordData::capture(&record)).unwrap();
         let mut missing = value.clone();
         missing.as_object_mut().unwrap().remove("explored_maps");
-        assert!(serde_json::from_value::<RegionRecordData>(missing).is_err());
+        let empty: RegionRecordData = serde_json::from_value(missing).unwrap();
+        assert!(empty.explored_maps.is_empty());
+        assert!(serde_json::to_value(&empty)
+            .unwrap()
+            .get("explored_maps")
+            .is_none());
+        let mut malformed_empty = value.clone();
+        malformed_empty["explored_maps"] = serde_json::json!({});
+        assert!(serde_json::from_value::<RegionRecordData>(malformed_empty).is_err());
         let mut dangling = value.clone();
         dangling["explored_maps"]["owners"][0][1] = serde_json::json!(999);
         assert!(serde_json::from_value::<RegionRecordData>(dangling).is_err());

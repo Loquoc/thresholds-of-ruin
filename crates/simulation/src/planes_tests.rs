@@ -504,3 +504,136 @@ fn only_magical_weapons_harm_across_the_planes() {
         "an enchantment counts, known or not"
     );
 }
+
+#[test]
+fn plane_channel_and_empty_shadow_counters_record_actual_work() {
+    let (mut game, actor) = game(Some(0));
+    creature(&mut game, actor);
+    let bystander = game
+        .spawn_actor(cell(1, 3, 1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    creature(&mut game, bystander);
+
+    // On the material plane (no outgoing channels), observing records no channel work.
+    let before = crate::diagnostics::work_counts();
+    let material_views = game.plane_channel_views(actor);
+    let after = crate::diagnostics::work_counts();
+    assert!(material_views.is_empty());
+    assert_eq!(after.plane_channel_cells, before.plane_channel_cells);
+    assert_eq!(
+        after.plane_channel_actor_scans,
+        before.plane_channel_actor_scans
+    );
+
+    // On the Ethereal plane (with a mirror channel to material), channel cells
+    // and scanned actors are counted accurately.
+    game.shift_actor(actor, ShiftRequest::to(ETHEREAL)).unwrap();
+    let before = crate::diagnostics::work_counts();
+    let views = game.plane_channel_views(actor);
+    let after = crate::diagnostics::work_counts();
+    assert_eq!(views.len(), 1);
+    assert_eq!(
+        after.plane_channel_cells - before.plane_channel_cells,
+        views[0].cells.len()
+    );
+    assert!(!views[0].cells.is_empty());
+    assert!(after.plane_channel_actor_scans > before.plane_channel_actor_scans);
+
+    // Empty-slice fast path records its own build counter.
+    let before = crate::diagnostics::work_counts();
+    let meta = Region {
+        id: RegionId(99),
+        name: "Shadow".into(),
+        bounds: Extent::new(4, 4, 2).unwrap(),
+    };
+    let _record = crate::RegionRecord::from_empty_slice(
+        tor_world::RegionSlice::empty_box(meta, Some([0, 0, 0]), true).unwrap(),
+    );
+    let after = crate::diagnostics::work_counts();
+    assert_eq!(
+        after.plane_empty_shadow_builds - before.plane_empty_shadow_builds,
+        1
+    );
+}
+
+#[test]
+fn channel_queries_filter_by_target_plane_and_avoid_duplicate_observation_passes() {
+    let (mut game, ghost) = game(Some(0));
+    creature(&mut game, ghost);
+    game.shift_actor(ghost, ShiftRequest::to(ETHEREAL)).unwrap();
+
+    // One material bystander (on channel.to, inside overlap) and two extra
+    // Ethereal peers (same plane as ghost) plus one material actor outside the overlap.
+    let victim = game
+        .spawn_actor(cell(1, 3, 1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    creature(&mut game, victim);
+    for x in [4, 5] {
+        let peer = game
+            .spawn_actor(cell(2, x, 1), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        creature(&mut game, peer);
+    }
+
+    // plane_channel_views scans only actors on channel.to (victim), never same-plane peers.
+    let before = crate::diagnostics::work_counts();
+    let views = game.plane_channel_views(ghost);
+    let after = crate::diagnostics::work_counts();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].actors.len(), 1);
+    assert_eq!(views[0].actors[0].actor, victim);
+    assert_eq!(
+        after.plane_channel_actor_scans - before.plane_channel_actor_scans,
+        1,
+        "only actors on the channel's target plane are scanned"
+    );
+
+    // observe() reuses view.plane echoes rather than running plane_channel_views twice.
+    let before = crate::diagnostics::work_counts();
+    let observed = game.observe(ghost).unwrap();
+    let after = crate::diagnostics::work_counts();
+    assert!(observed.visible_actors.iter().any(|seen| seen.id == victim));
+    assert_eq!(
+        after.plane_channel_cells - before.plane_channel_cells,
+        views[0].cells.len(),
+        "observe must project channel cells once, not twice"
+    );
+    assert_eq!(
+        after.plane_channel_actor_scans - before.plane_channel_actor_scans,
+        1
+    );
+
+    // Single-subject cross_plane_sees_actor does zero channel cell materialization
+    // and probes only the single target.
+    let before = crate::diagnostics::work_counts();
+    let disclosure = game.actor_disclosure(ghost, victim).unwrap();
+    let after = crate::diagnostics::work_counts();
+    assert_eq!(disclosure, crate::perception::ActorDisclosure::Creature);
+    assert_eq!(after.plane_channel_cells, before.plane_channel_cells);
+    assert_eq!(
+        after.plane_channel_actor_scans - before.plane_channel_actor_scans,
+        1
+    );
+
+    // cross_plane_perceived_actors matches cross_plane_rows without building ChannelCells.
+    let before = crate::diagnostics::work_counts();
+    let perceived = game.cross_plane_perceived_actors(ghost);
+    let after = crate::diagnostics::work_counts();
+    assert_eq!(perceived, vec![victim]);
+    assert_eq!(after.plane_channel_cells, before.plane_channel_cells);
+    assert_eq!(
+        after.plane_channel_actor_scans - before.plane_channel_actor_scans,
+        1
+    );
+
+    // A material actor outside the overlap box (x=5 > 3) has no counterpart on Ethereal.
+    let outside = game
+        .spawn_actor(cell(1, 5, 1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    creature(&mut game, outside);
+    assert_eq!(
+        game.actor_disclosure(ghost, outside).unwrap(),
+        crate::perception::ActorDisclosure::Hidden
+    );
+    assert_eq!(game.cross_plane_perceived_actors(ghost), vec![victim]);
+}

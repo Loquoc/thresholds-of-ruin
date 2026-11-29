@@ -386,12 +386,14 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 with closing(connect(save)) as db, db:
                     if not failure:
                         db.execute('create table journal(sequence, frame)')
-                        db.execute('create table history(sequence, frame)')
+                        db.execute('create table history(first_seq, last_seq, payload)')
                         db.execute('create table checkpoint(sequence, payload)')
+                        from checkpoint_payload import KIND_BASE, encode_frame
                         archive = {'branch': 'exact', 'initial_activations': [],
                                    'scenario': {'package': {'selected': 1}}}
                         db.execute('insert into journal values (0, ?)',
-                                   (b'x' * 24 + json.dumps({'archive': archive}).encode(),))
+                                   (encode_frame(b'TORB', KIND_BASE, 0,
+                                                 json.dumps({'save_id': 'test', 'archive': archive}).encode()),))
                 opened = []
                 def tracked(*args, **kwargs):
                     db = connect(*args, **kwargs)

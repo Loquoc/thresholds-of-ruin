@@ -51,12 +51,9 @@ class PopulationGrowthProcesses(ProcessTestCase):
 
     def saved_records(self):
         self.flush_save()
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as database:
-            rows = database.execute(
-                "SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 "
-                "ORDER BY sequence").fetchall()
-        return [json.loads(frame[24:])["record"] for _, frame in rows]
+            return read_records(database)
 
     def saved_creature(self, actor):
         self.flush_save()
@@ -279,7 +276,7 @@ class PopulationGrowthProcesses(ProcessTestCase):
         self.assertEqual(suspended["entry"]["content"]["type"], "intention_changed")
         self.assertEqual(suspended["entry"]["content"]["change"], "suspended")
         self.assertEqual(suspended["entry"]["content"]["admission"], queued[0]["entry_id"])
-        self.assertIsNone(suspended["receipt"])
+        self.assertIsNone(suspended.get("receipt"))
         # Resume the original saved intention through ordinary client controls;
         # admitting another move would mask loss/replacement of that identity.
         start = len(player.transcript)

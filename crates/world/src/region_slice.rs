@@ -55,36 +55,114 @@ pub struct RegionSlice {
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::checkpoint_map"
+        with = "crate::checkpoint_map::exit_map"
     )]
     named_stairs: BTreeMap<(Location, Direction), NamedAnchor>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     named_anchors: BTreeMap<String, Position>,
     region: Region,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     chamber: Option<Extent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     gravity: Option<[i32; 3]>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     doors: BTreeMap<Location, Door>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     secret_doors: BTreeMap<Location, Concealment>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     traps: BTreeMap<Location, Trap>,
     /// Outgoing links with their crossing rotations.
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::slice_passages"
+    )]
     passages: BTreeMap<(Location, Direction), (Passage, u8)>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeSet::is_empty",
+        with = "crate::checkpoint_map::exit_set"
+    )]
     physical_vertical: BTreeSet<(Location, Direction)>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeSet::is_empty",
+        with = "crate::checkpoint_map::exit_set"
+    )]
     solid_boundaries: BTreeSet<(Location, Direction)>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     cell_gravity: BTreeMap<Location, [i32; 3]>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     terrain: BTreeMap<Location, Terrain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     lighting: Option<crate::lighting::RegionLight>,
-    #[serde(with = "crate::checkpoint_map")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map::location_map"
+    )]
     place_hints: BTreeMap<Location, String>,
 }
 
 impl RegionSlice {
+    /// Construct an empty, unlinked box region slice (e.g. a derived plane
+    /// shadow with no walls, doors, traps, passages or cell overrides) without
+    /// building and detaching a temporary [`World`].
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::InvalidEndpoint`] if `gravity` is present and not a valid
+    /// world gravity vector.
+    pub fn empty_box(
+        region: Region,
+        gravity: Option<[i32; 3]>,
+        lit: bool,
+    ) -> Result<Self, WorldError> {
+        if gravity.is_some_and(|vector| !crate::topology::valid_gravity(vector)) {
+            return Err(WorldError::InvalidEndpoint);
+        }
+        Ok(Self {
+            named_stairs: BTreeMap::new(),
+            named_anchors: BTreeMap::new(),
+            region,
+            chamber: None,
+            gravity,
+            doors: BTreeMap::new(),
+            secret_doors: BTreeMap::new(),
+            traps: BTreeMap::new(),
+            passages: BTreeMap::new(),
+            physical_vertical: BTreeSet::new(),
+            solid_boundaries: BTreeSet::new(),
+            cell_gravity: BTreeMap::new(),
+            terrain: BTreeMap::new(),
+            lighting: (!lit).then(|| crate::lighting::RegionLight {
+                default: false,
+                cells: Shared::default(),
+            }),
+            place_hints: BTreeMap::new(),
+        })
+    }
+
     /// The region identity carried by this payload's metadata.
     pub fn id(&self) -> RegionId {
         self.region.id

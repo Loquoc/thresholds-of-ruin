@@ -319,3 +319,65 @@ fn generated_family_regions_have_shadows_in_the_family_block() {
     let reopened = Engine::open(&path, support::load("planes-generated", 7)).unwrap();
     assert_eq!(region(&reopened), Some(shadow - 2));
 }
+
+#[test]
+fn planes_and_scripts_pool_in_checkpoints_and_reopen_from_checkpoint_and_tail() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("planes-checkpoint.db");
+    let mut engine = Engine::open_with_policy(
+        &path,
+        support::load("planes", 7),
+        tor_server::SavePolicy {
+            checkpoint_interval: 2,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Walk east, wait at the altar (script shifts to Ethereal), glide west,
+    // return to material, and wait once more so both checkpoint and active tail
+    // exercise pooled PlaneState/ScriptState and compact PlaneTopology.
+    act(
+        &mut engine,
+        Action::Move {
+            direction: Direction::East,
+        },
+    )
+    .unwrap();
+    act(&mut engine, Action::Wait).unwrap();
+    assert_eq!(region(&engine), Some(GREY_NAVE));
+    act(
+        &mut engine,
+        Action::Move {
+            direction: Direction::West,
+        },
+    )
+    .unwrap();
+    act(&mut engine, Action::ReturnPlane).unwrap();
+    assert_eq!(region(&engine), Some(NAVE));
+    // Waiting again on the altar triggers the altar script on the active tail
+    // after the checkpoint, shifting back to GREY_NAVE (or staying on NAVE if
+    // the glide moved off the altar). Both checkpoint+tail and journal-only
+    // replay must reproduce the exact final region and observation.
+    act(&mut engine, Action::Wait).unwrap();
+    engine.flush().unwrap();
+    assert!(engine.save_status().checkpoint_sequence > 0);
+    let expected_region = region(&engine);
+    let expected_obs = engine.observation(CHARACTER).unwrap();
+    drop(engine);
+
+    let reopened = Engine::open(&path, support::load("planes", 7)).unwrap();
+    assert!(reopened.recovery_profile().checkpoint_sequence > 0);
+    assert_eq!(region(&reopened), expected_region);
+    assert_eq!(reopened.observation(CHARACTER).unwrap(), expected_obs);
+
+    // Independent journal-only replay must produce the exact same state.
+    let journal_path = dir.path().join("planes-journal-only.db");
+    std::fs::copy(&path, &journal_path).unwrap();
+    let mut conn = rusqlite::Connection::open(&journal_path).unwrap();
+    support::uncompact_history(&mut conn);
+    drop(conn);
+    let replayed = Engine::open(&journal_path, support::load("planes", 7)).unwrap();
+    assert_eq!(replayed.recovery_profile().checkpoint_sequence, 0);
+    assert_eq!(region(&replayed), expected_region);
+    assert_eq!(replayed.observation(CHARACTER).unwrap(), expected_obs);
+}

@@ -226,11 +226,11 @@ finally:
                              env={**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "TOR_SERVER_TOKEN": TOKEN},
                              capture_output=True, text=True, timeout=40)
         self.assertEqual(run.returncode, 0, run.stderr)
+        from checkpoint_payload import read_records
         self.flush_save(actor=1)
         with sqlite3.connect(self.save) as db:
-            records = [json.loads(frame[24:])["record"] for (frame,) in
-                       db.execute("SELECT frame FROM journal WHERE sequence > 0 ORDER BY sequence")]
-        admission, = [r for r in records if r["receipt"] and
+            records = read_records(db)
+        admission, = [r for r in records if r.get("receipt") and
                       r["receipt"]["command"].get("action") == {"type": "wait"}]
         self.assertEqual(admission["receipt"]["request_id"], run.stdout.strip())
         execution, = [r["entry"]["content"] for r in records

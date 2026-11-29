@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import unittest
 
+from checkpoint_payload import encode_region_source, read_region_sources
 from process_harness import ProcessTestCase, ROOT
 
 
@@ -33,10 +34,9 @@ class CompiledInputProcesses(ProcessTestCase):
         player.stop()
         server.stop()
         with sqlite3.connect(self.save) as db:
-            saved = db.execute("SELECT region,source FROM region_sources ORDER BY region").fetchall()
+            saved = read_region_sources(db)
         self.assertLess(len(saved), 7, "unvisited authored chunks stay lazy")
-        for region, text in saved:
-            compiled = json.loads(text)
+        for region, compiled in saved:
             self.assertEqual(compiled["format"], 10)
             self.assertEqual(compiled["region"]["id"], region)
         shutil.rmtree(package)
@@ -107,10 +107,11 @@ class CompiledInputProcesses(ProcessTestCase):
         player.stop()
         server.stop()
         with sqlite3.connect(self.save) as db:
-            row = db.execute("SELECT region,source FROM region_sources ORDER BY region LIMIT 1").fetchone()
-            value = json.loads(row[1])
+            region, value = read_region_sources(db)[0]
             value["region"]["name"] = "corrupted compiled input"
-            db.execute("UPDATE region_sources SET source=? WHERE region=?", (json.dumps(value), row[0]))
+            raw = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            db.execute("UPDATE region_sources SET source=? WHERE region=?",
+                       (encode_region_source(region, raw, compress=True), region))
         before = self.save.read_bytes()
         rejected = self.launch("tor-server", ["--listen", "127.0.0.1:0", "--save", self.save])
         self.assertNotEqual(rejected.child.wait(timeout=15), 0)
@@ -124,13 +125,14 @@ class CompiledInputProcesses(ProcessTestCase):
         player.stop()
         server.stop()
         with sqlite3.connect(self.save) as db:
-            row = db.execute("SELECT region,source FROM region_sources ORDER BY region LIMIT 1").fetchone()
-            value = json.loads(row[1])
+            region, value = read_region_sources(db)[0]
             self.assertEqual(value["format"], 10)
             current_format = value["format"]
             value["format"] = current_format - 1
             self.assertNotEqual(value["format"], current_format)
-            db.execute("UPDATE region_sources SET source=? WHERE region=?", (json.dumps(value), row[0]))
+            raw = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            db.execute("UPDATE region_sources SET source=? WHERE region=?",
+                       (encode_region_source(region, raw, compress=True), region))
         before = self.save.read_bytes()
         rejected = self.launch("tor-server", ["--listen", "127.0.0.1:0", "--save", self.save])
         self.assertNotEqual(rejected.child.wait(timeout=15), 0)

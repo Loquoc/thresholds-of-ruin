@@ -42,15 +42,15 @@ class SurvivalDiagnosticsProcesses(ProcessTestCase):
         return checkpoint
 
     def independent_anchor(self):
+        from checkpoint_payload import KIND_RECORD, read_journal_entries
         with sqlite3.connect(self.save) as database:
             sequence, payload = database.execute("SELECT sequence, payload FROM checkpoint").fetchone()
-            latest = database.execute("SELECT sequence, frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence, frame FROM history WHERE sequence>0 "
-                "ORDER BY sequence DESC LIMIT 1").fetchone()
+            entries = read_journal_entries(database)
         checkpoint = json.loads(decode_checkpoint_payload(payload))
         self.assertEqual(sequence, checkpoint["record_count"])
+        latest = entries[-1] if entries else None
         self.assertEqual(latest[0] if latest else 0, sequence)
-        entry = json.loads(latest[1][24:])["record"]["entry"] if latest else None
+        entry = latest[2]["entry"] if latest and latest[1] == KIND_RECORD else None
         return {"lineage": inspect_save(self.save)["branch"],
                 "branch": checkpoint["current_branch"], "history_sequence": sequence,
                 "entry_id": entry["id"] if entry else None, "tick": checkpoint["game"]["tick"]}

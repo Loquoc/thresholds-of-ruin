@@ -24,11 +24,10 @@ pub(crate) mod codec;
 #[path = "journal_lock.rs"]
 mod journal_lock;
 pub(crate) use journal_lock::JournalLock;
-#[path = "save_schema.rs"]
-pub(crate) mod schema;
-pub(crate) use codec::frame;
 #[path = "storage_attachments.rs"]
 mod attachments;
+#[path = "save_schema.rs"]
+pub(crate) mod schema;
 use attachments::AttachmentWrite;
 use codec::region_frame;
 
@@ -191,7 +190,11 @@ fn admit_region_record(record: &tor_simulation::RegionRecord) -> Result<(), Fail
 }
 
 pub use codec::MAX_PAYLOAD;
-use codec::{crc32c, decode, decode_region, strict};
+use codec::{
+    crc32c, decode_base, decode_history_segment, decode_journal, decode_package, decode_region,
+    decode_source, encode_base, encode_history_segment, encode_journal, encode_package,
+    encode_source, strict, FRAME_HEADER_LEN, KIND_RECORD, KIND_WIZARD_MARKER, MAX_HISTORY_SEGMENT,
+};
 
 const MAX_CHECKPOINT: usize = checkpoint_codec::LIMIT;
 const APP_ID: i64 = 0x544f524a;
@@ -267,13 +270,6 @@ fn saved_text<'row>(row: &'row rusqlite::Row<'_>, column: usize) -> rusqlite::Re
             Box::new(error),
         )
     })
-}
-
-fn copy_saved_text(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<String> {
-    let text = saved_text(row, column)?.to_owned();
-    #[cfg(test)]
-    SAVED_BYTES_COPIED.with(|count| count.set(count.get() + text.len()));
-    Ok(text)
 }
 
 fn saved_row_failure(error: rusqlite::Error) -> Failure {
@@ -402,24 +398,14 @@ pub struct SaveStatus {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Envelope<T> {
-    save_id: String,
-    generation: u64,
-    record: T,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Marker {
-    save_id: String,
-    generation: u64,
-    wizard_game: bool,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Base {
     save_id: String,
-    generation: u64,
     archive: Archive,
+}
+#[derive(Serialize)]
+struct BaseRef<'a> {
+    save_id: &'a str,
+    archive: &'a Archive,
 }
 
 /// Region record rows a checkpoint's transaction writes, and the rows it
@@ -445,17 +431,20 @@ fn read_region_row(
     id: tor_simulation::RecordId,
     content: Arc<tor_simulation::creatures::Content>,
 ) -> Result<Option<tor_simulation::RegionRecord>, Failure> {
-    let bytes: Option<Vec<u8>> = conn
-        .query_row(
-            "SELECT CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?2 THEN frame END FROM regions WHERE record=?1",
-            params![id.0 as i64, (codec::MAX_REGION + 24) as i64],
-            |r| copy_saved_blob(r, 0, codec::MAX_REGION + 24),
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?2 THEN frame END \
+             FROM regions WHERE record=?1",
         )
+        .map_err(saved_row_failure)?;
+    let decoded: Option<Result<tor_simulation::RegionRecord, Failure>> = statement
+        .query_row(params![id.0 as i64, (codec::MAX_REGION + 24) as i64], |r| {
+            let bytes = saved_blob(r, 0, codec::MAX_REGION + 24)?;
+            Ok(decode_region(bytes, id.0, content.clone()))
+        })
         .optional()
         .map_err(saved_row_failure)?;
-    bytes
-        .map(|bytes| decode_region(&bytes, id.0, content))
-        .transpose()
+    decoded.transpose()
 }
 /// Test witness for the exact current detached record; uses the production
 /// bounded framing/CRC/schema/content decoder, never an alternate JSON reader.
@@ -465,8 +454,7 @@ pub(crate) fn test_read_region_record(
     id: tor_simulation::RecordId,
     content: Arc<tor_simulation::creatures::Content>,
 ) -> Result<Option<tor_simulation::RegionRecord>, Failure> {
-    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(saved_row_failure)?;
+    let conn = read_only_connection(path)?;
     read_region_row(&conn, id, content)
 }
 
@@ -530,24 +518,35 @@ impl SourceReader {
         // Never hold input ownership while waiting for SQLite. A known ID
         // without pending bytes has committed, so absence is corruption.
         if self.conn.is_none() {
-            self.conn = Some(connection(&self.path)?);
+            self.conn = Some(read_only_connection(&self.path)?);
         }
-        let input: Option<String> = self.conn
+        let max_source =
+            (crate::scenario_package::MAX_REGION_BYTES as usize + FRAME_HEADER_LEN) as i64;
+        let decoded: Option<Result<String, Failure>> = self
+            .conn
             .as_ref()
             .unwrap()
-            .query_row(
-                "SELECT CASE WHEN typeof(source)='text' AND octet_length(source)<=?2 THEN source END FROM region_sources WHERE region=?1",
-                params![region as i64, crate::scenario_package::MAX_REGION_BYTES as i64],
-                |r| copy_saved_text(r, 0),
+            .prepare_cached(
+                "SELECT CASE WHEN typeof(source)='blob' AND octet_length(source)<=?2 THEN source END \
+                 FROM region_sources WHERE region=?1",
             )
-            .optional()
+            .and_then(|mut statement| {
+                statement
+                    .query_row(params![region as i64, max_source], |r| {
+                        let bytes = saved_blob(r, 0, max_source as usize)?;
+                        Ok(decode_source(bytes, region))
+                    })
+                    .optional()
+            })
             .map_err(saved_row_failure)?;
-        input.map(|input| Some(Arc::from(input))).ok_or_else(|| {
-            Failure::new(
+        match decoded {
+            Some(Ok(input)) => Ok(Some(Arc::from(input))),
+            Some(Err(error)) => Err(error),
+            None => Err(Failure::new(
                 tor_protocol::ErrorCode::StorageFailure,
                 &format!("The save's compiled region {region} is missing"),
-            )
-        })
+            )),
+        }
     }
 }
 /// Reads region rows on a connection of its own, opened on first use.
@@ -563,7 +562,7 @@ impl RegionReader {
         id: tor_simulation::RecordId,
     ) -> Result<Option<tor_simulation::RegionRecord>, Failure> {
         if self.conn.is_none() {
-            self.conn = Some(connection(&self.path)?);
+            self.conn = Some(read_only_connection(&self.path)?);
         }
         read_region_row(self.conn.as_ref().unwrap(), id, self.content.clone())
     }
@@ -573,32 +572,55 @@ fn connection(path: &Path) -> Result<Connection, Failure> {
     conn.busy_timeout(Duration::from_secs(2))
         .map_err(|_| storage_failure())?;
     conn.execute_batch(
-        "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;",
+        "PRAGMA trusted_schema=OFF; \
+         PRAGMA journal_mode=DELETE; \
+         PRAGMA synchronous=EXTRA; \
+         PRAGMA temp_store=MEMORY; \
+         PRAGMA cache_size=-8192;",
     )
     .map_err(|_| storage_failure())?;
     Ok(conn)
 }
-/// Copy compiled region inputs into the save. Each is written once; a retry must
-/// match it exactly.
+fn read_only_connection(path: &Path) -> Result<Connection, Failure> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| storage_failure())?;
+    conn.busy_timeout(Duration::from_secs(2))
+        .map_err(|_| storage_failure())?;
+    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;")
+        .map_err(|_| storage_failure())?;
+    Ok(conn)
+}
+/// Copy compiled region inputs into the save as compressed `TORS` frames.
+/// Each is written once; a retry must match its exact decoded content.
 fn write_sources(tx: &Connection, sources: &[(u64, Arc<str>)]) -> Result<(), Failure> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let mut insert = tx
+        .prepare_cached("INSERT OR IGNORE INTO region_sources(region,source) VALUES (?1,?2)")
+        .map_err(|_| storage_failure())?;
+    let mut check = tx
+        .prepare_cached(
+            "SELECT CASE WHEN typeof(source)='blob' AND octet_length(source)<=?2 THEN source END \
+             FROM region_sources WHERE region=?1",
+        )
+        .map_err(|_| storage_failure())?;
+    let max_source = (crate::scenario_package::MAX_REGION_BYTES as usize + FRAME_HEADER_LEN) as i64;
     for (region, text) in sources {
-        let existing: Option<bool> = tx
-            .query_row(
-                "SELECT CASE WHEN typeof(source)='text' AND octet_length(source)<=?2 THEN source END FROM region_sources WHERE region=?1",
-                params![*region as i64, crate::scenario_package::MAX_REGION_BYTES as i64],
-                |r| Ok(saved_text(r, 0)? == text.as_ref()),
-            )
-            .optional()
-            .map_err(saved_row_failure)?;
-        match existing {
-            Some(true) => {}
-            Some(_) => return Err(invalid_archive()),
-            None => {
-                tx.execute(
-                    "INSERT INTO region_sources(region,source) VALUES (?1,?2)",
-                    params![*region as i64, &**text],
-                )
-                .map_err(|_| storage_failure())?;
+        let encoded = encode_source(*region, text)?;
+        let inserted = insert
+            .execute(params![*region as i64, encoded])
+            .map_err(|_| storage_failure())?;
+        if inserted == 0 {
+            let matches = check
+                .query_row(params![*region as i64, max_source], |r| {
+                    let existing = saved_blob(r, 0, max_source as usize)?;
+                    Ok(decode_source(existing, *region)
+                        .is_ok_and(|decoded| decoded == text.as_ref()))
+                })
+                .map_err(saved_row_failure)?;
+            if !matches {
+                return Err(invalid_archive());
             }
         }
     }
@@ -613,10 +635,222 @@ fn fits_queue(pending: usize, record: usize, copied: usize, max: usize) -> bool 
     let with_record = pending.saturating_add(record);
     with_record <= max && (pending == 0 || with_record.saturating_add(copied) <= max)
 }
-/// The package index is kept in chunks under the frame limit.
-const PACKAGE_CHUNK: usize = 512 * 1024;
+fn history_entry_matches(
+    tx: &Connection,
+    sequence: u64,
+    expected_frame: &[u8],
+    save_id: &str,
+) -> Result<Option<bool>, Failure> {
+    let max_seg = (MAX_HISTORY_SEGMENT + FRAME_HEADER_LEN) as i64;
+    let row: Option<(i64, i64, Result<bool, Failure>)> = tx
+        .prepare_cached(
+            "SELECT first_seq,last_seq,\
+             CASE WHEN typeof(payload)='blob' AND octet_length(payload)<=?2 THEN payload END \
+             FROM history WHERE first_seq<=?1 AND last_seq>=?1",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_row(params![sequence as i64, max_seg], |r| {
+                    let first: i64 = r.get(0)?;
+                    let last: i64 = r.get(1)?;
+                    let payload = saved_blob(r, 2, max_seg as usize)?;
+                    let check = (|| {
+                        let (exp_kind, exp_raw) =
+                            decode_journal(expected_frame, sequence, save_id)?;
+                        let (buf, ranges) =
+                            decode_history_segment(payload, first as u64, last as u64, save_id)?;
+                        let index = (sequence - first as u64) as usize;
+                        let (kind, range) = ranges.get(index).ok_or_else(invalid_archive)?;
+                        Ok(*kind == exp_kind && &buf[range.clone()] == exp_raw.as_ref())
+                    })();
+                    Ok((first, last, check))
+                })
+                .optional()
+        })
+        .map_err(saved_row_failure)?;
+    match row {
+        Some((_, _, res)) => res.map(Some),
+        None => Ok(None),
+    }
+}
+fn append_journal_entries(
+    tx: &Connection,
+    entries: &[Pending],
+    save_id: &str,
+) -> Result<(), Failure> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let max_history: i64 = tx
+        .prepare_cached("SELECT coalesce(max(last_seq), 0) FROM history")
+        .and_then(|mut statement| statement.query_row([], |row| row.get(0)))
+        .map_err(|_| storage_failure())?;
+    let mut insert = tx
+        .prepare_cached("INSERT OR IGNORE INTO journal(sequence,frame) VALUES (?1,?2)")
+        .map_err(|_| storage_failure())?;
+    let mut check_journal = tx
+        .prepare_cached(
+            "SELECT CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?2 THEN frame END \
+             FROM journal WHERE sequence=?1",
+        )
+        .map_err(|_| storage_failure())?;
+    let max_frame = (MAX_PAYLOAD + FRAME_HEADER_LEN) as i64;
+    for entry in entries {
+        let seq = entry.sequence as i64;
+        if seq > max_history {
+            // Fast path: sequence cannot exist in `history`. Insert directly and
+            // reconcile against `journal` only on an uncertain-commit retry.
+            let inserted = insert
+                .execute(params![seq, entry.bytes])
+                .map_err(|_| storage_failure())?;
+            if inserted == 0 {
+                let matches = check_journal
+                    .query_row(params![seq, max_frame], |r| {
+                        Ok(saved_blob(r, 0, max_frame as usize)? == entry.bytes.as_slice())
+                    })
+                    .map_err(saved_row_failure)?;
+                if !matches {
+                    return Err(invalid_archive());
+                }
+            }
+        } else {
+            // Rare uncertain-commit retry of a sequence already rotated into a
+            // compressed `TORH` history segment (or still present in `journal`).
+            match history_entry_matches(tx, entry.sequence, &entry.bytes, save_id)? {
+                Some(true) => {}
+                Some(false) => return Err(invalid_archive()),
+                None => {
+                    let inserted = insert
+                        .execute(params![seq, entry.bytes])
+                        .map_err(|_| storage_failure())?;
+                    if inserted == 0 {
+                        let matches = check_journal
+                            .query_row(params![seq, max_frame], |r| {
+                                Ok(saved_blob(r, 0, max_frame as usize)? == entry.bytes.as_slice())
+                            })
+                            .map_err(saved_row_failure)?;
+                        if !matches {
+                            return Err(invalid_archive());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+/// Pack all active journal rows `1..=sequence` into one compressed `TORH`
+/// history segment, chunking cleanly if a single rotation would exceed the
+/// segment byte ceiling.
+fn rotate_history(tx: &Connection, sequence: u64, save_id: &str) -> Result<(), Failure> {
+    let max_frame = (MAX_PAYLOAD + FRAME_HEADER_LEN) as i64;
+    let rows: Vec<(u64, u8, Vec<u8>)> = {
+        let mut statement = tx
+            .prepare_cached(
+                "SELECT sequence,CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?2 THEN frame END \
+                 FROM journal WHERE sequence>0 AND sequence<=?1 ORDER BY sequence",
+            )
+            .map_err(|_| storage_failure())?;
+        let mapped = statement
+            .query_map(params![sequence as i64, max_frame], |r| {
+                let seq: i64 = r.get(0)?;
+                let bytes = saved_blob(r, 1, max_frame as usize)?;
+                Ok((seq, bytes.to_vec()))
+            })
+            .map_err(saved_row_failure)?;
+        let mut out = Vec::new();
+        for row in mapped {
+            let (seq, frame) = row.map_err(saved_row_failure)?;
+            let seq = u64::try_from(seq).map_err(|_| invalid_archive())?;
+            let (kind, raw) = decode_journal(&frame, seq, save_id)?;
+            out.push((seq, kind, raw.into_owned()));
+        }
+        out
+    };
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let max_history: u64 = u64::try_from(
+        tx.prepare_cached("SELECT coalesce(max(last_seq), 0) FROM history")
+            .and_then(|mut s| s.query_row([], |r| r.get::<_, i64>(0)))
+            .map_err(|_| storage_failure())?,
+    )
+    .map_err(|_| invalid_archive())?;
+    let mut insert = tx
+        .prepare_cached("INSERT INTO history(first_seq,last_seq,payload) VALUES (?1,?2,?3)")
+        .map_err(|_| storage_failure())?;
+    let mut expected = max_history.checked_add(1).ok_or_else(invalid_archive)?;
+    let mut chunk_start = 0usize;
+    let mut chunk_bytes = 0usize;
+    for (index, (seq, _, payload)) in rows.iter().enumerate() {
+        if *seq != expected {
+            return Err(invalid_archive());
+        }
+        expected = expected.checked_add(1).ok_or_else(invalid_archive)?;
+        let entry_bytes = 5 + payload.len();
+        if chunk_bytes > 0 && chunk_bytes + entry_bytes > MAX_HISTORY_SEGMENT {
+            let slice = &rows[chunk_start..index];
+            let first = slice.first().unwrap().0;
+            let last = slice.last().unwrap().0;
+            let refs: Vec<(u8, &[u8])> = slice
+                .iter()
+                .map(|(_, kind, raw)| (*kind, raw.as_slice()))
+                .collect();
+            let segment = encode_history_segment(first, last, save_id, &refs)?;
+            insert
+                .execute(params![first as i64, last as i64, segment])
+                .map_err(|_| storage_failure())?;
+            chunk_start = index;
+            chunk_bytes = 0;
+        }
+        chunk_bytes += entry_bytes;
+    }
+    let slice = &rows[chunk_start..];
+    let first = slice.first().unwrap().0;
+    let last = slice.last().unwrap().0;
+    let refs: Vec<(u8, &[u8])> = slice
+        .iter()
+        .map(|(_, kind, raw)| (*kind, raw.as_slice()))
+        .collect();
+    let segment = encode_history_segment(first, last, save_id, &refs)?;
+    insert
+        .execute(params![first as i64, last as i64, segment])
+        .map_err(|_| storage_failure())?;
+    Ok(())
+}
+fn collect_unreferenced_regions(
+    tx: &Connection,
+    entries: &[Pending],
+    keep: Option<&BTreeSet<u64>>,
+) -> Result<(), Failure> {
+    let mut entry_regions = BTreeSet::new();
+    for entry in entries {
+        for &(record, _) in &entry.regions {
+            entry_regions.insert(record);
+        }
+    }
+    let stored: Vec<i64> = tx
+        .prepare_cached("SELECT record FROM regions")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()
+        })
+        .map_err(|_| storage_failure())?;
+    let mut delete = tx
+        .prepare_cached("DELETE FROM regions WHERE record=?1")
+        .map_err(|_| storage_failure())?;
+    for id in stored {
+        let record = id as u64;
+        if !keep.is_some_and(|keep| keep.contains(&record)) && !entry_regions.contains(&record) {
+            delete.execute([id]).map_err(|_| storage_failure())?;
+        }
+    }
+    Ok(())
+}
 fn commit_batch(
     conn: &mut Connection,
+    save_id: &str,
     entries: &[Pending],
     checkpoint: Option<(u64, &[u8])>,
     regions: Option<&RegionWrite>,
@@ -634,30 +868,7 @@ fn commit_batch(
     if entries.iter().any(|e| !e.sources.is_empty()) {
         fault(&tx, "after_sources")?;
     }
-    for entry in entries {
-        // Retrying an uncertain commit reconciles exact stored bytes. A conflicting
-        // sequence is never overwritten and no request can execute twice.
-        let existing: Option<bool> = tx
-            .query_row(
-                "SELECT CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?2 THEN frame END FROM journal WHERE sequence=?1
-                 UNION ALL SELECT CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?2 THEN frame END FROM history WHERE sequence=?1",
-                params![entry.sequence as i64, (MAX_PAYLOAD + 24) as i64],
-                |r| Ok(saved_blob(r, 0, MAX_PAYLOAD + 24)? == entry.bytes.as_slice()),
-            )
-            .optional()
-            .map_err(saved_row_failure)?;
-        match existing {
-            Some(true) => {}
-            Some(_) => return Err(invalid_archive()),
-            None => {
-                tx.execute(
-                    "INSERT INTO journal(sequence,frame) VALUES (?1,?2)",
-                    params![entry.sequence as i64, entry.bytes],
-                )
-                .map_err(|_| storage_failure())?;
-            }
-        }
-    }
+    append_journal_entries(&tx, entries, save_id)?;
     fault(&tx, "after_append")?;
     if let Some((sequence, bytes)) = checkpoint {
         // Rows are written before the checkpoint naming them, in the same
@@ -665,12 +876,17 @@ fn commit_batch(
         write_region_rows(&tx, regions.map(|r| r.rows.as_slice()).unwrap_or_default())?;
         fault(&tx, "after_regions")?;
         let current: Option<(i64, bool)> = tx
-            .query_row(
-                "SELECT sequence,CASE WHEN typeof(payload)='blob' AND octet_length(payload)<=?1 THEN payload END FROM checkpoint WHERE slot=1",
-                [MAX_CHECKPOINT as i64],
-                |r| Ok((r.get(0)?, saved_blob(r, 1, MAX_CHECKPOINT)? == bytes)),
+            .prepare_cached(
+                "SELECT sequence,CASE WHEN typeof(payload)='blob' AND octet_length(payload)<=?1 THEN payload END \
+                 FROM checkpoint WHERE slot=1",
             )
-            .optional()
+            .and_then(|mut statement| {
+                statement
+                    .query_row([MAX_CHECKPOINT as i64], |r| {
+                        Ok((r.get(0)?, saved_blob(r, 1, MAX_CHECKPOINT)? == bytes))
+                    })
+                    .optional()
+            })
             .map_err(saved_row_failure)?;
         if current
             .as_ref()
@@ -678,50 +894,21 @@ fn commit_batch(
         {
             return Err(invalid_archive());
         }
-        tx.execute(
-            "INSERT OR REPLACE INTO checkpoint VALUES (1,?1,?2,?3)",
-            params![
-                sequence as i64,
-                bytes,
-                i64::from(crc32c(bytes.iter().copied()))
-            ],
-        )
-        .map_err(|_| storage_failure())?;
+        tx.prepare_cached("INSERT OR REPLACE INTO checkpoint VALUES (1,?1,?2,?3)")
+            .and_then(|mut statement| {
+                statement.execute(params![sequence as i64, bytes, i64::from(crc32c(bytes))])
+            })
+            .map_err(|_| storage_failure())?;
         fault(&tx, "after_checkpoint")?;
-        tx.execute(
-            "INSERT INTO history SELECT * FROM journal WHERE sequence>0 AND sequence<=?1",
-            [sequence as i64],
-        )
-        .map_err(|_| storage_failure())?;
+        rotate_history(&tx, sequence, save_id)?;
         fault(&tx, "after_history")?;
-        tx.execute(
-            "DELETE FROM journal WHERE sequence>0 AND sequence<=?1",
-            [sequence as i64],
-        )
-        .map_err(|_| storage_failure())?;
+        tx.prepare_cached("DELETE FROM journal WHERE sequence>0 AND sequence<=?1")
+            .and_then(|mut statement| statement.execute([sequence as i64]))
+            .map_err(|_| storage_failure())?;
         fault(&tx, "after_rotation")?;
         // Delete rows the new checkpoint doesn't refer to. Record identities
         // are never reused, so nothing will refer to them again.
-        let keep = regions.map(|r| &r.keep);
-        let stored: Vec<i64> = tx
-            .prepare("SELECT record FROM regions")
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |r| r.get(0))?
-                    .collect::<Result<_, _>>()
-            })
-            .map_err(|_| storage_failure())?;
-        for id in stored {
-            if !keep.is_some_and(|keep| keep.contains(&(id as u64)))
-                && !entries
-                    .iter()
-                    .flat_map(|entry| &entry.regions)
-                    .any(|(record, _)| *record == id as u64)
-            {
-                tx.execute("DELETE FROM regions WHERE record=?1", [id])
-                    .map_err(|_| storage_failure())?;
-            }
-        }
+        collect_unreferenced_regions(&tx, entries, regions.map(|r| &r.keep))?;
         fault(&tx, "after_gc")?;
     }
     fault(&tx, "before_commit")?;
@@ -732,24 +919,34 @@ fn commit_batch(
 /// Immutable rows use exact retry reconciliation, including journal-only
 /// transactions that publish a generated batch before the next checkpoint.
 fn write_region_rows(conn: &Connection, rows: &[(u64, Vec<u8>)]) -> Result<(), Failure> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut insert = conn
+        .prepare_cached("INSERT OR IGNORE INTO regions(record,frame) VALUES (?1,?2)")
+        .map_err(|_| storage_failure())?;
+    let mut check = conn
+        .prepare_cached(
+            "SELECT CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?2 THEN frame END \
+             FROM regions WHERE record=?1",
+        )
+        .map_err(|_| storage_failure())?;
+    let max_frame = (codec::MAX_REGION + 24) as i64;
     for (id, frame) in rows {
         if *id == 0 || *id > i64::MAX as u64 {
             return Err(invalid_archive());
         }
-        let existing: Option<bool> = conn.query_row(
-            "SELECT CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?2 THEN frame END FROM regions WHERE record=?1",
-            params![*id as i64, (codec::MAX_REGION + 24) as i64],
-            |row| Ok(saved_blob(row,0,codec::MAX_REGION+24)? == frame.as_slice()),
-        ).optional().map_err(saved_row_failure)?;
-        match existing {
-            Some(true) => {}
-            Some(false) => return Err(invalid_archive()),
-            None => {
-                conn.execute(
-                    "INSERT INTO regions(record,frame) VALUES (?1,?2)",
-                    params![*id as i64, frame],
-                )
-                .map_err(|_| storage_failure())?;
+        let inserted = insert
+            .execute(params![*id as i64, frame])
+            .map_err(|_| storage_failure())?;
+        if inserted == 0 {
+            let matches = check
+                .query_row(params![*id as i64, max_frame], |row| {
+                    Ok(saved_blob(row, 0, codec::MAX_REGION + 24)? == frame.as_slice())
+                })
+                .map_err(saved_row_failure)?;
+            if !matches {
+                return Err(invalid_archive());
             }
         }
     }
@@ -778,20 +975,25 @@ fn read_checkpoint(conn: &Connection) -> Result<Option<DiskCheckpoint>, Failure>
     if count != 1 {
         return Err(invalid_archive());
     }
-    let (sequence, bytes, checksum): (i64, Vec<u8>, u32) = conn
+    let (sequence, decoded): (i64, Result<Vec<u8>, Failure>) = conn
         .query_row(
-            "SELECT sequence,CASE WHEN typeof(payload)='blob' AND octet_length(payload)<=?1 THEN payload END,checksum FROM checkpoint WHERE slot=1",
+            "SELECT sequence,CASE WHEN typeof(payload)='blob' AND octet_length(payload)<=?1 THEN payload END,checksum \
+             FROM checkpoint WHERE slot=1",
             [MAX_CHECKPOINT as i64],
-            |r| Ok((r.get(0)?, copy_saved_blob(r, 1, MAX_CHECKPOINT)?, r.get(2)?)),
+            |r| {
+                let sequence: i64 = r.get(0)?;
+                let bytes = saved_blob(r, 1, MAX_CHECKPOINT)?;
+                let checksum: u32 = r.get(2)?;
+                let decoded = if sequence <= 0 || bytes.is_empty() || crc32c(bytes) != checksum {
+                    Err(invalid_archive())
+                } else {
+                    checkpoint_codec::decode(bytes).map_err(|_| invalid_archive())
+                };
+                Ok((sequence, decoded))
+            },
         )
         .map_err(|_| invalid_archive())?;
-    if sequence <= 0 || bytes.is_empty() {
-        return Err(invalid_archive());
-    }
-    if crc32c(bytes.iter().copied()) != checksum {
-        return Err(invalid_archive());
-    }
-    let decoded = checkpoint_codec::decode(&bytes).map_err(|_| invalid_archive())?;
+    let decoded = decoded?;
     let checkpoint: DiskCheckpoint = strict(&decoded)?;
     if checkpoint.sequence != sequence as u64 {
         return Err(invalid_archive());
@@ -817,7 +1019,7 @@ type Loaded = (
     Option<DiskCheckpoint>,
     BTreeSet<u64>,
 );
-fn load(path: &Path) -> Result<Loaded, Failure> {
+fn validate_sqlite_header(path: &Path) -> Result<(std::fs::File, u64), Failure> {
     // Refuse JSON and other formats without letting SQLite change the input.
     let mut file = std::fs::File::open(path).map_err(|_| storage_failure())?;
     let mut header = [0u8; 18];
@@ -832,7 +1034,14 @@ fn load(path: &Path) -> Result<Loaded, Failure> {
     if !(512..=65536).contains(&page_size) || !page_size.is_power_of_two() {
         return Err(invalid_archive());
     }
-    let conn = connection(path).map_err(|_| invalid_archive())?;
+    Ok((file, page_size))
+}
+
+fn verify_database_integrity(
+    conn: &Connection,
+    file: &std::fs::File,
+    page_size: u64,
+) -> Result<(), Failure> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(|_| invalid_archive())?;
@@ -849,104 +1058,168 @@ fn load(path: &Path) -> Result<Loaded, Failure> {
     }
     // Region record rows aren't checked here, so opening a save doesn't read
     // the whole world; each row's checksum is checked when it's read.
-    let integrity = [
+    for table in [
         "journal",
         "history",
         "checkpoint",
         "package",
         "region_sources",
         "attachments",
-    ]
-    .iter()
-    .map(|table| {
-        conn.query_row(&format!("PRAGMA quick_check({table})"), [], |r| {
-            r.get::<_, String>(0)
-        })
-    })
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(|_| invalid_archive())?;
+    ] {
+        let result: String = conn
+            .query_row(&format!("PRAGMA quick_check({table})"), [], |r| r.get(0))
+            .map_err(|_| invalid_archive())?;
+        if result != "ok" {
+            return Err(invalid_archive());
+        }
+    }
     // SQLite must get the first opportunity to recover a hot rollback journal,
     // including a partially extended database page from an interrupted write.
-    if app != APP_ID
-        || integrity.iter().any(|result| result != "ok")
-        || file.metadata().map_err(|_| storage_failure())?.len() % page_size != 0
-    {
+    if app != APP_ID || file.metadata().map_err(|_| storage_failure())?.len() % page_size != 0 {
         return Err(invalid_archive());
     }
+    Ok(())
+}
+
+fn apply_journal_entry(
+    conn: &Connection,
+    archive: &mut Archive,
+    kind: u8,
+    payload: &[u8],
+    attachment_bytes: &mut usize,
+) -> Result<(), Failure> {
+    match kind {
+        KIND_RECORD => {
+            let mut record: Record = strict(payload)?;
+            attachments::account_declared(&record, attachment_bytes)?;
+            attachments::hydrate(conn, &mut record)?;
+            if matches!(
+                record.entry.content,
+                crate::journal::JournalContent::Wizard { .. }
+            ) && !archive.wizard_game
+            {
+                return Err(invalid_archive());
+            }
+            archive.records.push(record);
+            Ok(())
+        }
+        KIND_WIZARD_MARKER => {
+            if !strict::<bool>(payload)? {
+                return Err(invalid_archive());
+            }
+            archive.wizard_game = true;
+            Ok(())
+        }
+        _ => Err(invalid_archive()),
+    }
+}
+
+fn load_journal_records(
+    conn: &Connection,
+    checkpoint_sequence: u64,
+) -> Result<(Archive, String, u64, usize), Failure> {
+    let max_frame = (MAX_PAYLOAD + FRAME_HEADER_LEN) as i64;
+    // Sequence 0 (`TORB`) holds the save identity and initial archive base.
+    let base: Base = conn
+        .query_row(
+            "SELECT CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?1 THEN frame END \
+             FROM journal WHERE sequence=0",
+            [max_frame],
+            |row| {
+                let bytes = saved_blob(row, 0, max_frame as usize)?;
+                Ok(decode_base(bytes).and_then(|payload| strict::<Base>(&payload)))
+            },
+        )
+        .map_err(|_| invalid_archive())??;
+    if uuid::Uuid::parse_str(&base.save_id).is_err() || !base.archive.records.is_empty() {
+        return Err(invalid_archive());
+    }
+    let save_id = base.save_id;
+    let mut archive = base.archive;
+    let mut next = 1u64;
+    let mut checkpoint_records = 0usize;
+    let mut attachment_bytes = 0usize;
+
+    // Stream compressed `TORH` history segments covering `1..=checkpoint_sequence`.
+    let max_seg = (MAX_HISTORY_SEGMENT + FRAME_HEADER_LEN) as i64;
+    {
+        let mut statement = conn
+            .prepare(
+                "SELECT first_seq,last_seq,\
+                 CASE WHEN typeof(payload)='blob' AND octet_length(payload)<=?1 THEN payload END \
+                 FROM history ORDER BY first_seq",
+            )
+            .map_err(|_| invalid_archive())?;
+        let mut rows = statement.query([max_seg]).map_err(|_| invalid_archive())?;
+        while let Some(row) = rows.next().map_err(|_| invalid_archive())? {
+            let first = u64::try_from(row.get::<_, i64>(0).map_err(|_| invalid_archive())?)
+                .map_err(|_| invalid_archive())?;
+            let last = u64::try_from(row.get::<_, i64>(1).map_err(|_| invalid_archive())?)
+                .map_err(|_| invalid_archive())?;
+            if first != next || last < first || last > checkpoint_sequence {
+                return Err(invalid_archive());
+            }
+            let payload = saved_blob(row, 2, max_seg as usize).map_err(|_| invalid_archive())?;
+            let (buffer, ranges) = decode_history_segment(payload, first, last, &save_id)?;
+            for (kind, range) in ranges {
+                apply_journal_entry(
+                    conn,
+                    &mut archive,
+                    kind,
+                    &buffer[range],
+                    &mut attachment_bytes,
+                )?;
+                if kind == KIND_RECORD {
+                    checkpoint_records += 1;
+                }
+                next = next.checked_add(1).ok_or_else(invalid_archive)?;
+            }
+        }
+    }
+    if next - 1 != checkpoint_sequence {
+        return Err(invalid_archive());
+    }
+
+    // Stream remaining active journal rows (`sequence > checkpoint_sequence`).
+    {
+        let mut statement = conn
+            .prepare(
+                "SELECT sequence,octet_length(frame),\
+                 CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?1 THEN frame END \
+                 FROM journal WHERE sequence!=0 ORDER BY sequence",
+            )
+            .map_err(|_| invalid_archive())?;
+        let mut rows = statement
+            .query([max_frame])
+            .map_err(|_| invalid_archive())?;
+        while let Some(row) = rows.next().map_err(|_| invalid_archive())? {
+            let sequence = u64::try_from(row.get::<_, i64>(0).map_err(|_| invalid_archive())?)
+                .map_err(|_| invalid_archive())?;
+            let size = usize::try_from(row.get::<_, i64>(1).map_err(|_| invalid_archive())?)
+                .map_err(|_| invalid_archive())?;
+            if sequence != next
+                || !(FRAME_HEADER_LEN..=MAX_PAYLOAD + FRAME_HEADER_LEN).contains(&size)
+            {
+                return Err(invalid_archive());
+            }
+            let bytes = saved_blob(row, 2, max_frame as usize).map_err(|_| invalid_archive())?;
+            let (kind, payload) = decode_journal(bytes, sequence, &save_id)?;
+            apply_journal_entry(conn, &mut archive, kind, &payload, &mut attachment_bytes)?;
+            next = next.checked_add(1).ok_or_else(invalid_archive)?;
+        }
+    }
+    Ok((archive, save_id, next, checkpoint_records))
+}
+
+fn load(path: &Path) -> Result<Loaded, Failure> {
+    let (file, page_size) = validate_sqlite_header(path)?;
+    let conn = connection(path).map_err(|_| invalid_archive())?;
+    verify_database_integrity(&conn, &file, page_size)?;
     attachments::preflight_saved_size(&conn)?;
     let checkpoint = read_checkpoint(&conn)?;
     let checkpoint_sequence = checkpoint.as_ref().map(|c| c.sequence).unwrap_or(0);
-    let mut checkpoint_records = 0;
-    let mut statement = conn
-        .prepare("SELECT sequence,octet_length(frame),CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?1 THEN frame END,0 FROM journal
-                  UNION ALL SELECT sequence,octet_length(frame),CASE WHEN typeof(frame)='blob' AND octet_length(frame)<=?1 THEN frame END,1 FROM history ORDER BY sequence")
-        .map_err(|_| invalid_archive())?;
-    let mut rows = statement
-        .query([(MAX_PAYLOAD + 24) as i64])
-        .map_err(|_| invalid_archive())?;
-    let mut archive = None;
-    let mut save_id = String::new();
-    let mut next = 0u64;
-    let mut attachment_bytes = 0usize;
-    while let Some(row) = rows.next().map_err(|_| invalid_archive())? {
-        let sequence: u64 = u64::try_from(row.get::<_, i64>(0).map_err(|_| invalid_archive())?)
-            .map_err(|_| invalid_archive())?;
-        let size: usize = usize::try_from(row.get::<_, i64>(1).map_err(|_| invalid_archive())?)
-            .map_err(|_| invalid_archive())?;
-        if sequence != next || !(24..=MAX_PAYLOAD + 24).contains(&size) {
-            return Err(invalid_archive());
-        }
-        let retained: bool = row.get(3).map_err(|_| invalid_archive())?;
-        if retained != (sequence > 0 && sequence <= checkpoint_sequence) {
-            return Err(invalid_archive());
-        }
-        let bytes = copy_saved_blob(row, 2, MAX_PAYLOAD + 24).map_err(|_| invalid_archive())?;
-        let (kind, payload) = decode(&bytes, sequence)?;
-        match kind {
-            0 => {
-                let base: Base = strict(payload)?;
-                if base.generation != 0
-                    || uuid::Uuid::parse_str(&base.save_id).is_err()
-                    || !base.archive.records.is_empty()
-                {
-                    return Err(invalid_archive());
-                }
-                save_id = base.save_id;
-                archive = Some(base.archive);
-            }
-            1 => {
-                let mut envelope: Envelope<Record> = strict(payload)?;
-                attachments::account_declared(&envelope.record, &mut attachment_bytes)?;
-                attachments::hydrate(&conn, &mut envelope.record)?;
-                if envelope.save_id != save_id || envelope.generation != 0 {
-                    return Err(invalid_archive());
-                }
-                let a = archive.as_mut().ok_or_else(invalid_archive)?;
-                if matches!(
-                    envelope.record.entry.content,
-                    crate::journal::JournalContent::Wizard { .. }
-                ) && !a.wizard_game
-                {
-                    return Err(invalid_archive());
-                }
-                a.records.push(envelope.record);
-                if sequence <= checkpoint_sequence {
-                    checkpoint_records += 1;
-                }
-            }
-            2 => {
-                let marker: Marker = strict(payload)?;
-                if marker.save_id != save_id || marker.generation != 0 || !marker.wizard_game {
-                    return Err(invalid_archive());
-                }
-                archive.as_mut().ok_or_else(invalid_archive)?.wizard_game = true;
-            }
-            _ => return Err(invalid_archive()),
-        }
-        next = next.checked_add(1).ok_or_else(invalid_archive)?;
-    }
-    drop(rows);
-    drop(statement);
+    let (mut archive, save_id, next, checkpoint_records) =
+        load_journal_records(&conn, checkpoint_sequence)?;
     if checkpoint.as_ref().is_some_and(|c| {
         c.save_id != save_id
             || c.sequence >= next
@@ -955,59 +1228,54 @@ fn load(path: &Path) -> Result<Loaded, Failure> {
     }) {
         return Err(invalid_archive());
     }
-    let mut archive = archive.ok_or_else(invalid_archive)?;
     attachments::validate_inventory(&conn, &archive.records)?;
     let saved = attach_package(&conn, &mut archive)?;
     Ok((conn, archive, save_id, next - 1, checkpoint, saved))
 }
 
-/// Give a loaded archive's package its index, from the `package` table, and
-/// the region files copied into the save. Returns the copied regions.
-fn read_package_chunks(conn: &Connection) -> Result<(usize, Vec<u8>), Failure> {
-    let limit = crate::scenario_package::MAX_INDEX_BYTES as usize;
-    let mut statement = conn
-        .prepare("SELECT chunk,CASE WHEN typeof(bytes)='blob' AND octet_length(bytes)<=?1 THEN bytes END FROM package ORDER BY chunk LIMIT ?2")
+/// Read the optional single-row compressed `TORP` compiled package index.
+fn read_package_index(conn: &Connection) -> Result<Option<Vec<u8>>, Failure> {
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM package", [], |r| r.get(0))
         .map_err(|_| invalid_archive())?;
-    let mut rows = statement
-        .query(params![
-            PACKAGE_CHUNK as i64,
-            (limit.div_ceil(PACKAGE_CHUNK) + 1) as i64
-        ])
-        .map_err(|_| invalid_archive())?;
-    let mut count = 0usize;
-    let mut bytes = Vec::new();
-    while let Some(row) = rows.next().map_err(|_| invalid_archive())? {
-        let chunk: i64 = row.get(0).map_err(|_| invalid_archive())?;
-        if chunk != count as i64 || count >= limit.div_ceil(PACKAGE_CHUNK) {
-            return Err(invalid_archive());
-        }
-        let payload = saved_blob(row, 1, PACKAGE_CHUNK.min(limit - bytes.len()))
-            .map_err(|_| invalid_archive())?;
-        if payload.is_empty() {
-            return Err(invalid_archive());
-        }
-        bytes.extend_from_slice(payload);
-        #[cfg(test)]
-        SAVED_BYTES_COPIED.with(|copied| copied.set(copied.get() + payload.len()));
-        count += 1;
+    if count == 0 {
+        return Ok(None);
     }
-    Ok((count, bytes))
+    if count != 1 {
+        return Err(invalid_archive());
+    }
+    let max_pkg = (crate::scenario_package::MAX_INDEX_BYTES as usize + FRAME_HEADER_LEN) as i64;
+    let decoded: Result<Vec<u8>, Failure> = conn
+        .query_row(
+            "SELECT CASE WHEN typeof(payload)='blob' AND octet_length(payload)<=?1 THEN payload END \
+             FROM package WHERE slot=1",
+            [max_pkg],
+            |row| {
+                let bytes = saved_blob(row, 0, max_pkg as usize)?;
+                #[cfg(test)]
+                SAVED_BYTES_COPIED.with(|copied| copied.set(copied.get() + bytes.len()));
+                Ok(decode_package(bytes).map(|cow| cow.into_owned()))
+            },
+        )
+        .map_err(|_| invalid_archive())?;
+    decoded.map(Some)
 }
 
 fn attach_package(conn: &Connection, archive: &mut Archive) -> Result<BTreeSet<u64>, Failure> {
-    let (chunks, bytes) = read_package_chunks(conn)?;
+    let package_bytes = read_package_index(conn)?;
     let Some(package) = &mut archive.scenario.package else {
         let has_sources: bool = conn
             .query_row("SELECT EXISTS(SELECT 1 FROM region_sources)", [], |row| {
                 row.get(0)
             })
             .map_err(|_| invalid_archive())?;
-        return if chunks == 0 && !has_sources {
+        return if package_bytes.is_none() && !has_sources {
             Ok(BTreeSet::new())
         } else {
             Err(invalid_archive())
         };
     };
+    let bytes = package_bytes.ok_or_else(invalid_archive)?;
     let index = schema::scenario::decode_index(&bytes)?;
     // Only identities are read here; source text stays lazy. Validate each
     // identity before inserting rather than collecting an unbounded list.
@@ -1054,6 +1322,61 @@ enum SaveFailure {
 }
 
 #[cfg(test)]
+pub(crate) fn uncompact_history_for_test(conn: &Connection) {
+    let base_bytes: Vec<u8> = conn
+        .query_row("SELECT frame FROM journal WHERE sequence=0", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let base: Base = strict(&decode_base(&base_bytes).unwrap()).unwrap();
+    let segments: Vec<(i64, i64, Vec<u8>)> = conn
+        .prepare("SELECT first_seq, last_seq, payload FROM history ORDER BY first_seq")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    conn.execute_batch("BEGIN;").unwrap();
+    for (first, last, payload) in segments {
+        let (buf, ranges) =
+            decode_history_segment(&payload, first as u64, last as u64, &base.save_id).unwrap();
+        for (offset, (kind, range)) in ranges.into_iter().enumerate() {
+            let seq = first as u64 + offset as u64;
+            let frame = codec::encode_journal_raw(kind, seq, &base.save_id, &buf[range]).unwrap();
+            conn.execute(
+                "INSERT INTO journal(sequence, frame) VALUES (?1, ?2)",
+                params![seq as i64, frame],
+            )
+            .unwrap();
+        }
+    }
+    conn.execute_batch("DELETE FROM history; DELETE FROM checkpoint; COMMIT;")
+        .unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn read_source_for_test(conn: &Connection, region: u64) -> String {
+    let bytes: Vec<u8> = conn
+        .query_row(
+            "SELECT source FROM region_sources WHERE region=?1",
+            [region as i64],
+            |r| r.get(0),
+        )
+        .unwrap();
+    decode_source(&bytes, region).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn write_source_for_test(conn: &Connection, region: u64, text: &str) {
+    let encoded = encode_source(region, text).unwrap();
+    conn.execute(
+        "UPDATE region_sources SET source=?1 WHERE region=?2",
+        params![encoded, region as i64],
+    )
+    .unwrap();
+}
+
+#[cfg(test)]
 #[path = "storage_checkpoint_failure_tests.rs"]
 mod checkpoint_failure_tests;
 
@@ -1072,18 +1395,20 @@ fn encode_background_checkpoint(
     _shared: &Shared,
     sequence: u64,
     checkpoint: &DiskCheckpoint,
+    capacity_hint: usize,
 ) -> Result<Vec<u8>, SaveFailure> {
     classify_record_expansion(checkpoint.record_expansion_within_limit(), sequence)?;
+    let output = Vec::with_capacity(capacity_hint.clamp(16 * 1024, 2 * 1024 * 1024));
     #[cfg(test)]
-    let encoded = checkpoint_failure_tests::encode(_shared, checkpoint)?;
+    let encoded = checkpoint_failure_tests::encode(_shared, checkpoint, output)?;
     #[cfg(not(test))]
     let encoded = match crate::process_diagnostics::checkpoint_byte_limit()
         .map_err(|_| SaveFailure::Retryable)?
     {
         Some(limit) => {
-            checkpoint_codec::write_json_classified_with_limit(checkpoint, Vec::new(), limit)
+            checkpoint_codec::write_json_classified_with_limit(checkpoint, output, limit)
         }
-        None => checkpoint_codec::write_json_classified(checkpoint, Vec::new()),
+        None => checkpoint_codec::write_json_classified(checkpoint, output),
     };
     encoded.map_err(|error| match error {
         checkpoint_codec::EncodeError::CapacityExceeded => {
@@ -1158,54 +1483,66 @@ impl Store {
                 sources
             };
             let mut conn = connection(path)?;
+            // Reclaim pages freed by checkpoint rotation and region GC automatically
+            // on commit without running a blocking full-database VACUUM.
+            conn.execute_batch("PRAGMA auto_vacuum=FULL;")
+                .map_err(|_| storage_failure())?;
             let save_id = uuid::Uuid::new_v4().to_string();
             let mut base = initial.clone();
             base.records.clear();
-            let bytes = frame(
-                0,
-                0,
-                &Base {
-                    save_id: save_id.clone(),
-                    generation: 0,
-                    archive: base,
-                },
-            )?;
+            let bytes = encode_base(&BaseRef {
+                save_id: &save_id,
+                archive: &base,
+            })?;
             let tx = conn.transaction().map_err(|_| storage_failure())?;
-            tx.execute_batch(&format!("PRAGMA application_id=1414484554; PRAGMA user_version={SAVE_FORMAT}; CREATE TABLE journal(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL) STRICT; CREATE TABLE history(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL) STRICT; CREATE TABLE checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1), sequence INTEGER NOT NULL, payload BLOB NOT NULL, checksum INTEGER NOT NULL) STRICT; CREATE TABLE regions(record INTEGER PRIMARY KEY,frame BLOB NOT NULL) STRICT; CREATE TABLE package(chunk INTEGER PRIMARY KEY,bytes BLOB NOT NULL) STRICT; CREATE TABLE region_sources(region INTEGER PRIMARY KEY,source TEXT NOT NULL) STRICT; CREATE TABLE attachments(entry TEXT PRIMARY KEY,bytes BLOB NOT NULL) STRICT;")).map_err(|_| storage_failure())?;
-            tx.execute("INSERT INTO journal VALUES (0,?1)", [bytes])
-                .map_err(|_| storage_failure())?;
-            if let Some(package) = &initial.scenario.package {
-                for (chunk, bytes) in schema::scenario::encode_index(&package.index)?
-                    .chunks(PACKAGE_CHUNK)
-                    .enumerate()
-                {
-                    tx.execute(
-                        "INSERT INTO package VALUES (?1,?2)",
-                        params![chunk as i64, bytes],
-                    )
+            tx.execute_batch(&format!(
+                "PRAGMA application_id={APP_ID};
+                 PRAGMA user_version={SAVE_FORMAT};
+                 CREATE TABLE journal(sequence INTEGER PRIMARY KEY,frame BLOB NOT NULL) STRICT;
+                 CREATE TABLE history(
+                     first_seq INTEGER PRIMARY KEY,
+                     last_seq INTEGER NOT NULL,
+                     payload BLOB NOT NULL
+                 ) STRICT;
+                 CREATE TABLE checkpoint(
+                     slot INTEGER PRIMARY KEY CHECK(slot=1),
+                     sequence INTEGER NOT NULL,
+                     payload BLOB NOT NULL,
+                     checksum INTEGER NOT NULL
+                 ) STRICT;
+                 CREATE TABLE regions(record INTEGER PRIMARY KEY,frame BLOB NOT NULL) STRICT;
+                 CREATE TABLE package(
+                     slot INTEGER PRIMARY KEY CHECK(slot=1),
+                     payload BLOB NOT NULL
+                 ) STRICT;
+                 CREATE TABLE region_sources(region INTEGER PRIMARY KEY,source BLOB NOT NULL) STRICT;
+                 CREATE TABLE attachments(entry TEXT PRIMARY KEY,bytes BLOB NOT NULL) STRICT;"
+            ))
+            .map_err(|_| storage_failure())?;
+            {
+                let mut insert_journal = tx
+                    .prepare_cached("INSERT INTO journal VALUES (?1,?2)")
                     .map_err(|_| storage_failure())?;
+                insert_journal
+                    .execute(params![0i64, bytes])
+                    .map_err(|_| storage_failure())?;
+                if let Some(package) = &initial.scenario.package {
+                    let encoded = encode_package(&schema::scenario::encode_index(&package.index)?)?;
+                    tx.prepare_cached("INSERT INTO package VALUES (1,?1)")
+                        .and_then(|mut statement| statement.execute([encoded]))
+                        .map_err(|_| storage_failure())?;
                 }
-            }
-            write_sources(&tx, &sources)?;
-            write_region_rows(&tx, &records)?;
-            for (index, record) in initial.records.iter().enumerate() {
-                let attachment = attachments::from_record(record)?;
-                attachments::write(&tx, attachment.as_ref())?;
-                let seq = index as u64 + 1;
-                let bytes = frame(
-                    1,
-                    seq,
-                    &Envelope {
-                        save_id: save_id.clone(),
-                        generation: 0,
-                        record,
-                    },
-                )?;
-                tx.execute(
-                    "INSERT INTO journal VALUES (?1,?2)",
-                    params![seq as i64, bytes],
-                )
-                .map_err(|_| storage_failure())?;
+                write_sources(&tx, &sources)?;
+                write_region_rows(&tx, &records)?;
+                for (index, record) in initial.records.iter().enumerate() {
+                    let attachment = attachments::from_record(record)?;
+                    attachments::write(&tx, attachment.as_ref())?;
+                    let seq = index as u64 + 1;
+                    let bytes = encode_journal(KIND_RECORD, seq, &save_id, record)?;
+                    insert_journal
+                        .execute(params![seq as i64, bytes])
+                        .map_err(|_| storage_failure())?;
+                }
             }
             tx.commit().map_err(|_| storage_failure())?;
             let sequence = initial.records.len() as u64;
@@ -1311,7 +1648,7 @@ impl Store {
     }
     fn push<T: Serialize>(
         &self,
-        kind: u16,
+        kind: u8,
         record: &T,
         sources: Vec<(u64, Arc<str>)>,
         regions: Vec<(u64, Vec<u8>)>,
@@ -1321,7 +1658,7 @@ impl Store {
     }
     fn push_with_history_admission<T: Serialize>(
         &self,
-        kind: u16,
+        kind: u8,
         record: &T,
         sources: Vec<(u64, Arc<str>)>,
         regions: Vec<(u64, Vec<u8>)>,
@@ -1347,26 +1684,10 @@ impl Store {
         drop(s);
         // The producer gate preserves sequence and checkpoint ordering while
         // encoding and capture run outside the worker's shared status lock.
-        let bytes = if kind == 2 {
-            frame(
-                kind,
-                sequence,
-                &Marker {
-                    save_id: self.0.save_id.clone(),
-                    generation: 0,
-                    wizard_game: true,
-                },
-            )?
+        let bytes = if kind == KIND_WIZARD_MARKER {
+            encode_journal(KIND_WIZARD_MARKER, sequence, &self.0.save_id, &true)?
         } else {
-            frame(
-                kind,
-                sequence,
-                &Envelope {
-                    save_id: self.0.save_id.clone(),
-                    generation: 0,
-                    record,
-                },
-            )?
+            encode_journal(kind, sequence, &self.0.save_id, record)?
         };
         let copied = sources.iter().map(|(_, text)| text.len()).sum::<usize>()
             + regions.iter().map(|(_, frame)| frame.len()).sum::<usize>();
@@ -1469,7 +1790,7 @@ impl Store {
     ) -> Result<Option<tor_simulation::RegionRecord>, Failure> {
         let mut reader = self.0.reader.lock().unwrap();
         if reader.is_none() {
-            *reader = Some(connection(&self.0.path)?);
+            *reader = Some(read_only_connection(&self.0.path)?);
         }
         read_region_row(reader.as_ref().unwrap(), id, self.0.content.clone())
     }
@@ -1541,6 +1862,7 @@ impl Drop for Owner {
 fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
     let test_barrier = std::env::var_os("TOR_TEST_SAVE_BARRIER").map(PathBuf::from);
     let mut conn = Some(conn);
+    let mut last_checkpoint_bytes = 64 * 1024usize;
     loop {
         let mut s = shared.state.lock().unwrap();
         let age = s.oldest.map(|t| t.elapsed()).unwrap_or_default();
@@ -1588,6 +1910,7 @@ fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
                         &shared,
                         *seq,
                         &state.encode(&shared.save_id, *seq),
+                        last_checkpoint_bytes,
                     )?,
                     RegionWrite::encode(state).map_err(|_| SaveFailure::Retryable)?,
                 ))
@@ -1629,6 +1952,7 @@ fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
             }
             commit_batch(
                 conn.as_mut().unwrap(),
+                &shared.save_id,
                 &batch,
                 checkpoint
                     .as_ref()
@@ -1671,6 +1995,7 @@ fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
                     s.status.checkpoints += 1;
                     s.status.checkpoint_bytes = checkpoint_bytes;
                     s.status.last_checkpoint_ms = checkpoint_ms;
+                    last_checkpoint_bytes = usize::try_from(checkpoint_bytes).unwrap_or(64 * 1024);
                 }
                 let journal_bytes = batch.iter().map(|p| p.bytes.len()).sum::<usize>();
                 let source_bytes = batch

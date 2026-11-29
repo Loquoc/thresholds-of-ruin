@@ -196,8 +196,7 @@ fn checkpoint_population_pool_requires_strict_nested_nutrition_recipes() {
     let mut shared = SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
     let encoded = serde_json::to_value(&shared).unwrap();
-    let recipe =
-        "/floor_activations/0/plan/profiles/baseline/stages/1/population/bands/0/choices/0/actor";
+    let recipe = "/floor_activations/0/plan/actors/0";
     assert_eq!(
         encoded.pointer(recipe).unwrap()["nutrition"],
         serde_json::json!({"kind": "exempt"})
@@ -440,4 +439,68 @@ fn wandering_snapshot_shape_and_boundary_validation_remain_strict_after_pool_hit
         serde_json::from_value::<SharedState>(invalid).is_err(),
         "pool must never carry a second clock authority"
     );
+}
+
+#[test]
+fn population_plan_pools_repeated_actors_and_items_and_rejects_malformed_pools() {
+    use crate::checkpoint::SharedState;
+    let game = checkpoint_population_game();
+    // Clone the baseline stage twice across two bands to create repeated actor/item definitions.
+    let mut duplicated = (*game.floor_activation.as_ref().unwrap().plan).clone();
+    let profile = duplicated.profiles.get_mut("baseline").unwrap();
+    if let PopulationContent::Actors { bands, .. } = &mut profile.stages[1].population {
+        let mut second = bands[0].clone();
+        second.depth = DepthInterval::Finite {
+            minimum: 2,
+            maximum: 4,
+        };
+        bands.push(second);
+    }
+    if let PopulationContent::Items { bands } = &mut profile.stages[0].population {
+        let mut second = bands[0].clone();
+        second.depth = DepthInterval::Finite {
+            minimum: 2,
+            maximum: 4,
+        };
+        bands.push(second);
+    }
+    let encoded = serde_json::to_value(&duplicated).unwrap();
+    assert_eq!(encoded["actors"].as_array().unwrap().len(), 1);
+    assert_eq!(encoded["item_specs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        serde_json::from_value::<PopulationPlan>(encoded.clone()).unwrap(),
+        duplicated
+    );
+
+    // Duplicate pool entries fail closed.
+    let mut duplicate_actor = encoded.clone();
+    let first_actor = duplicate_actor["actors"][0].clone();
+    duplicate_actor["actors"]
+        .as_array_mut()
+        .unwrap()
+        .push(first_actor);
+    assert!(serde_json::from_value::<PopulationPlan>(duplicate_actor).is_err());
+
+    // Unreferenced pool entries fail closed.
+    let mut unused_actor = encoded.clone();
+    let mut extra_actor = unused_actor["actors"][0].clone();
+    extra_actor["asset"] = serde_json::json!("unused.asset");
+    unused_actor["actors"]
+        .as_array_mut()
+        .unwrap()
+        .push(extra_actor);
+    assert!(serde_json::from_value::<PopulationPlan>(unused_actor).is_err());
+
+    // Out-of-range actor index fails closed.
+    let mut bad_index = encoded;
+    bad_index["profiles"]["baseline"]["stages"][1]["population"]["bands"][0]["choices"][0]["actor"] =
+        serde_json::json!(99);
+    assert!(serde_json::from_value::<PopulationPlan>(bad_index).is_err());
+
+    // End-to-end checkpoint round-trip preserves exact state.
+    let mut shared = SharedState::default();
+    let snapshot = game.checkpoint(&mut shared);
+    let restored =
+        Game::restore_checkpoint(snapshot, &shared, game.content.clone()).unwrap();
+    assert_eq!(restored, game);
 }

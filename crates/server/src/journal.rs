@@ -744,8 +744,10 @@ pub struct IntentionSuspension {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JournalEntry {
     /// Progress suspended by this action, admitted with its authoritative effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intention_suspensions: Vec<IntentionSuspension>,
     /// Terminal work facts admitted atomically with this record's state effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intention_ends: Vec<IntentionEnd>,
     #[serde(with = "crate::storage::schema::EntryId")]
     pub id: EntryId,

@@ -126,29 +126,29 @@ def validate_initial_anchor(begin, independent, actor):
 
 def read_authoritative_evidence(save, selected):
     """Read one durable audit, not an action-selection oracle. No saved edits."""
+    from checkpoint_payload import KIND_RECORD, read_base, read_journal_entries
     with closing(sqlite3.connect(Path(save).resolve().as_uri() + '?mode=ro', uri=True)) as db, db:
         db.execute('BEGIN')
-        base = json.loads(db.execute('SELECT frame FROM journal WHERE sequence=0').fetchone()[0][24:])['archive']
-        rows = db.execute('SELECT sequence,frame FROM journal WHERE sequence>0 UNION ALL '
-                          'SELECT sequence,frame FROM history WHERE sequence>0 ORDER BY sequence').fetchall()
+        _, base = read_base(db)
+        entries = read_journal_entries(db)
         checkpoint = db.execute('SELECT sequence,payload FROM checkpoint').fetchone()
-    expected = list(range(1, len(rows) + 1))
-    if [row[0] for row in rows] != expected:
+    expected = list(range(1, len(entries) + 1))
+    if [row[0] for row in entries] != expected:
         raise EvidenceError('Duplicate, missing or unordered durable history sequence')
-    records = [json.loads(frame[24:])['record'] for _, frame in rows]
-    receipts = list(base['initial_activations'])
+    records = [payload for _, kind, payload in entries if kind == KIND_RECORD]
+    receipts = list(base.get('initial_activations', []))
     for record in records:
-        receipts.extend(record['activations'])
+        receipts.extend(record.get('activations', []))
     validate_receipts(receipts, selected)
     if checkpoint is None:
-        if rows:
+        if entries:
             raise EvidenceError('Accepted work has no current checkpoint')
         return {'anchor': {'lineage': base['branch'], 'branch': base['branch'],
                           'history_sequence': 0, 'entry_id': None, 'tick': 0},
                 'receipts': receipts, 'records': records, 'creature': None, 'selected': base['scenario']['package']['selected']}
     sequence, payload = checkpoint
     saved = json.loads(decode_checkpoint_payload(payload))
-    if sequence != len(rows) or saved['sequence'] != sequence or saved['record_count'] != sequence:
+    if sequence != len(entries) or saved['sequence'] != sequence or saved['record_count'] != sequence:
         raise EvidenceError('Checkpoint is not the complete durable history endpoint')
     branch = saved['current_branch']
     if records and records[-1]['entry']['branch'] != branch:

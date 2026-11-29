@@ -188,21 +188,227 @@ impl OverlapRange {
 /// corresponds to.
 type Side = (RegionId, (Position, Position), PlaneId);
 
+/// Derived lookup index for [`PlaneTopology`]; never serialized.
+#[derive(Clone, Debug, Default)]
+struct PlaneIndex {
+    /// Indices into `PlaneTopology::overlaps` touching each region.
+    by_region: BTreeMap<RegionId, Vec<usize>>,
+    /// Connected component index in `groups` for each region in `overlaps`.
+    group_of: BTreeMap<RegionId, usize>,
+    /// Precomputed connected components of `overlaps`, each sorted by `RegionId`.
+    groups: Vec<Vec<RegionId>>,
+}
+
+impl PlaneIndex {
+    fn build(overlaps: &[Overlap]) -> Self {
+        if overlaps.is_empty() {
+            return Self::default();
+        }
+        let mut by_region: BTreeMap<RegionId, Vec<usize>> = BTreeMap::new();
+        for (index, overlap) in overlaps.iter().enumerate() {
+            by_region.entry(overlap.from).or_default().push(index);
+            by_region.entry(overlap.to).or_default().push(index);
+        }
+        let mut group_of = BTreeMap::new();
+        let mut groups = Vec::new();
+        let mut queue = Vec::new();
+        for &start in by_region.keys() {
+            if group_of.contains_key(&start) {
+                continue;
+            }
+            let group_id = groups.len();
+            let mut members = Vec::new();
+            group_of.insert(start, group_id);
+            queue.push(start);
+            while let Some(region) = queue.pop() {
+                members.push(region);
+                if let Some(indices) = by_region.get(&region) {
+                    for &index in indices {
+                        let overlap = &overlaps[index];
+                        let other = if overlap.from == region {
+                            overlap.to
+                        } else {
+                            overlap.from
+                        };
+                        if let std::collections::btree_map::Entry::Vacant(entry) =
+                            group_of.entry(other)
+                        {
+                            entry.insert(group_id);
+                            queue.push(other);
+                        }
+                    }
+                }
+            }
+            members.sort();
+            groups.push(members);
+        }
+        Self {
+            by_region,
+            group_of,
+            groups,
+        }
+    }
+}
+
 /// Plane membership and overlaps, stored on [`World`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PlaneTopology {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) planes: BTreeMap<RegionId, PlaneId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) overlaps: Vec<Overlap>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) ranges: Vec<OverlapRange>,
+    index: PlaneIndex,
+}
+
+impl PartialEq for PlaneTopology {
+    fn eq(&self, other: &Self) -> bool {
+        self.planes == other.planes
+            && self.overlaps == other.overlaps
+            && self.ranges == other.ranges
+    }
+}
+
+impl Eq for PlaneTopology {}
+
+type CompactOverlap = (
+    RegionId,
+    i32,
+    i32,
+    i32,
+    i32,
+    i32,
+    i32,
+    RegionId,
+    i32,
+    i32,
+    i32,
+    u8,
+    u8,
+);
+type CompactOverlapRange = (RegionId, RegionId, u64, i32, i32, i32, PlaneId);
+
+impl serde::Serialize for PlaneTopology {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Wire<'a> {
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            planes: Vec<(RegionId, PlaneId)>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            overlaps: Vec<CompactOverlap>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            ranges: Vec<CompactOverlapRange>,
+            #[serde(skip)]
+            _marker: std::marker::PhantomData<&'a ()>,
+        }
+        let wire = Wire {
+            planes: self.planes.iter().map(|(&r, &p)| (r, p)).collect(),
+            overlaps: self
+                .overlaps
+                .iter()
+                .map(|o| {
+                    (
+                        o.from, o.min.x, o.min.y, o.min.z, o.max.x, o.max.y, o.max.z, o.to,
+                        o.origin.x, o.origin.y, o.origin.z, o.rotation, o.scale,
+                    )
+                })
+                .collect(),
+            ranges: self
+                .ranges
+                .iter()
+                .map(|r| (r.from, r.to, r.count, r.max.x, r.max.y, r.max.z, r.plane))
+                .collect(),
+            _marker: std::marker::PhantomData,
+        };
+        wire.serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PlaneTopology {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(default)]
+            planes: Vec<(RegionId, PlaneId)>,
+            #[serde(default)]
+            overlaps: Vec<CompactOverlap>,
+            #[serde(default)]
+            ranges: Vec<CompactOverlapRange>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        let mut planes = BTreeMap::new();
+        let mut prev: Option<RegionId> = None;
+        for (region, plane) in wire.planes {
+            if prev.is_some_and(|p| region <= p) {
+                return Err(serde::de::Error::custom(
+                    "plane regions must be strictly ordered and unique",
+                ));
+            }
+            prev = Some(region);
+            planes.insert(region, plane);
+        }
+        let overlaps: Vec<Overlap> = wire
+            .overlaps
+            .into_iter()
+            .map(
+                |(from, min_x, min_y, min_z, max_x, max_y, max_z, to, ox, oy, oz, rot, scale)| {
+                    Overlap {
+                        from,
+                        min: Position {
+                            x: min_x,
+                            y: min_y,
+                            z: min_z,
+                        },
+                        max: Position {
+                            x: max_x,
+                            y: max_y,
+                            z: max_z,
+                        },
+                        to,
+                        origin: Position {
+                            x: ox,
+                            y: oy,
+                            z: oz,
+                        },
+                        rotation: rot,
+                        scale,
+                    }
+                },
+            )
+            .collect();
+        let ranges = wire
+            .ranges
+            .into_iter()
+            .map(
+                |(from, to, count, max_x, max_y, max_z, plane)| OverlapRange {
+                    from,
+                    to,
+                    count,
+                    max: Position {
+                        x: max_x,
+                        y: max_y,
+                        z: max_z,
+                    },
+                    plane,
+                },
+            )
+            .collect();
+        let index = PlaneIndex::build(&overlaps);
+        Ok(Self {
+            planes,
+            overlaps,
+            ranges,
+            index,
+        })
+    }
 }
 
 impl PlaneTopology {
     pub(crate) fn is_empty(&self) -> bool {
         self.planes.is_empty() && self.overlaps.is_empty() && self.ranges.is_empty()
+    }
+
+    fn rebuild_index(&mut self) {
+        self.index = PlaneIndex::build(&self.overlaps);
     }
 
     fn plane_of(&self, region: RegionId) -> PlaneId {
@@ -321,6 +527,7 @@ impl World {
         if !next.valid() {
             return Err(WorldError::InvalidEndpoint);
         }
+        next.rebuild_index();
         *self.planes = next;
         Ok(())
     }
@@ -374,7 +581,9 @@ impl World {
                 }
             }
         }
-        self.planes.overlaps.iter().find_map(|overlap| {
+        let indices = self.planes.index.by_region.get(&at.region)?;
+        indices.iter().find_map(|&index| {
+            let overlap = &self.planes.overlaps[index];
             if overlap.from == at.region && self.plane_of(overlap.to) == plane {
                 let position = overlap.forward(at.position)?;
                 Some((
@@ -401,38 +610,57 @@ impl World {
 
     /// Regions sharing an overlap with `region`, in region order.
     pub fn overlap_partners(&self, region: RegionId) -> BTreeSet<RegionId> {
-        self.planes
-            .overlaps
-            .iter()
-            .filter_map(|overlap| {
-                if overlap.from == region {
-                    Some(overlap.to)
-                } else if overlap.to == region {
-                    Some(overlap.from)
+        let mut partners = BTreeSet::new();
+        if let Some(indices) = self.planes.index.by_region.get(&region) {
+            for &index in indices {
+                let overlap = &self.planes.overlaps[index];
+                let other = if overlap.from == region {
+                    overlap.to
                 } else {
-                    None
+                    overlap.from
+                };
+                partners.insert(other);
+            }
+        }
+        for range in &self.planes.ranges {
+            if let Some(other) = range
+                .partner_of_source(region)
+                .or_else(|| range.partner_of_derived(region))
+            {
+                partners.insert(other);
+            }
+        }
+        partners
+    }
+
+    /// Visit every region in `region`'s overlap group (other than `region` itself)
+    /// without allocating.
+    pub fn for_each_overlap_member(&self, region: RegionId, mut visit: impl FnMut(RegionId)) {
+        if let Some(&group_id) = self.planes.index.group_of.get(&region) {
+            for &member in &self.planes.index.groups[group_id] {
+                if member != region {
+                    visit(member);
                 }
-            })
-            .chain(self.planes.ranges.iter().filter_map(|range| {
-                range
-                    .partner_of_source(region)
-                    .or_else(|| range.partner_of_derived(region))
-            }))
-            .collect()
+            }
+            return;
+        }
+        for range in &self.planes.ranges {
+            if let Some(other) = range
+                .partner_of_source(region)
+                .or_else(|| range.partner_of_derived(region))
+            {
+                visit(other);
+            }
+        }
     }
 
     /// The overlap group of `region`: every region connected to it through
     /// overlaps and overlap ranges, including itself, in region order.
     pub fn overlap_group(&self, region: RegionId) -> BTreeSet<RegionId> {
         let mut group = BTreeSet::from([region]);
-        let mut queue = vec![region];
-        while let Some(next) = queue.pop() {
-            for partner in self.overlap_partners(next) {
-                if group.insert(partner) {
-                    queue.push(partner);
-                }
-            }
-        }
+        self.for_each_overlap_member(region, |member| {
+            group.insert(member);
+        });
         group
     }
 
@@ -661,5 +889,32 @@ mod tests {
             world.overlap_partners(RegionId(1)),
             BTreeSet::from([RegionId(2)])
         );
+    }
+
+    #[test]
+    fn compact_plane_topology_round_trips_and_rejects_unordered_planes() {
+        let mut world = world();
+        world.add_overlap(overlap(1, 2, 5)).unwrap();
+        let encoded = serde_json::to_value(&*world.planes).unwrap();
+        assert_eq!(encoded["planes"], serde_json::json!([[2, 1], [3, 1]]));
+        assert_eq!(
+            encoded["overlaps"],
+            serde_json::json!([[1, 0, 0, 0, 2, 3, 1, 2, 1, 0, 0, 5, 1]])
+        );
+        assert!(encoded.get("ranges").is_none());
+
+        let decoded: PlaneTopology = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(decoded, *world.planes);
+        // Derived index is rebuilt on deserialize.
+        let mut restored = World::new(vec![], vec![]).unwrap();
+        restored.planes = crate::Shared::new(decoded);
+        assert_eq!(
+            restored.overlap_group(RegionId(2)),
+            BTreeSet::from([RegionId(1), RegionId(2)])
+        );
+
+        let mut unordered = encoded;
+        unordered["planes"] = serde_json::json!([[3, 1], [2, 1]]);
+        assert!(serde_json::from_value::<PlaneTopology>(unordered).is_err());
     }
 }

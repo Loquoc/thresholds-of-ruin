@@ -48,11 +48,10 @@ class ItemProcesses(ProcessTestCase):
             taken = self.act(player, {"type": "take", "item": item, "quantity": quantity})
             self.assertIsNone(taken["error"])
         self.assertEqual(taken["state"]["observation"]["inventory"][0]["quantity"], "12")
+        from checkpoint_payload import read_records
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
         with sqlite3.connect(self.save) as db:
-            rows = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history ORDER BY sequence").fetchall()
-        records = [json.loads(frame[24:])["record"] for _, frame in rows]
+            records = read_records(db)
         admissions = [r for r in records if r["entry"]["content"]["type"] == "intention_admitted"]
         self.assertEqual(len(admissions), 2)
         for record, item, quantity, executed_quantity in zip(admissions, [10, 11], [None, 2], [10, 2]):
@@ -65,7 +64,7 @@ class ItemProcesses(ProcessTestCase):
             effect = effects[0]["entry"]["content"]
             self.assertEqual(effect["action"], original)
             self.assertEqual(effect["event"]["quantity"], executed_quantity)
-            self.assertIsNone(effects[0]["receipt"])
+            self.assertIsNone(effects[0].get("receipt"))
         player.stop(); self.game.stop(); self.start()
         _, restored = self.client()
         self.assertDisclosedStateEqual(restored["state"], taken["state"])

@@ -908,9 +908,10 @@ def save_at(address, token=TOKEN, actor=None):
 
 def inspect_save(path):
     """Inspect immutable base metadata only; this does not replay journal rows."""
+    from checkpoint_payload import read_base
     with closing(sqlite3.connect(path)) as conn:
-        frame = conn.execute("SELECT frame FROM journal WHERE sequence=0").fetchone()[0]
-    return json.loads(frame[24:])["archive"]
+        _, archive = read_base(conn)
+    return archive
 
 
 class ProcessTestCase(unittest.TestCase):
@@ -1007,23 +1008,17 @@ class ProcessTestCase(unittest.TestCase):
         This is chronological evidence, not a deduplicated current-world view.
         Never use these private records to navigate an ordinary playthrough.
         """
+        from checkpoint_payload import read_records
         self.flush_save(actor=actor)
         base = inspect_save(self.save)
-        self.assertIn("initial_activations", base)
-        receipts = list(base["initial_activations"])
+        receipts = list(base.get("initial_activations", []))
         with closing(sqlite3.connect(self.save)) as db:
-            # Compaction moves covered frames unchanged into history. Read the
-            # complete chronological audit, including retained branches; neither
-            # replay a current-branch view nor deduplicate real repeat receipts.
-            rows = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                              "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 "
-                              "ORDER BY sequence").fetchall()
-        for _, frame in rows:
-            payload = json.loads(frame[24:])
-            if "record" in payload:
-                record = payload["record"]
-                self.assertIn("activations", record)
-                receipts.extend(record["activations"])
+            # Compaction packs covered frames into compressed TORH history
+            # segments. Read the complete chronological audit, including
+            # retained branches; neither replay a current-branch view nor
+            # deduplicate real repeat receipts.
+            for record in read_records(db):
+                receipts.extend(record.get("activations", []))
         return receipts
 
     # Server.

@@ -369,7 +369,7 @@ fn check_boundary_transition(
     previous: &Boundary,
     gap: &[Record],
     game: &Game,
-    records_by_id: &BTreeMap<EntryId, &Record>,
+    records_by_id: &BTreeMap<&str, &Record>,
 ) -> Result<(), Failure> {
     let recovered = if !gap.is_empty() {
         let mut preceding = previous.game.clone();
@@ -397,7 +397,7 @@ fn check_boundary_transition(
     let same_branch = previous
         .id
         .as_ref()
-        .and_then(|id| records_by_id.get(id))
+        .and_then(|id| records_by_id.get(id.0.as_str()))
         .is_none_or(|before| before.entry.branch == record.entry.branch);
     let changes =
         super::intention::derive_intention_changes(preceding, game, &record.entry, same_branch);
@@ -446,7 +446,7 @@ fn check_boundary_intentions(record: &Record, game: &Game) -> Result<(), Failure
 struct JournalIndex<'a> {
     /// Accepted request receipts by (user, request ID), to their record index.
     receipts: BTreeMap<(String, String), usize>,
-    records_by_id: BTreeMap<EntryId, &'a Record>,
+    records_by_id: BTreeMap<&'a str, &'a Record>,
     lifecycle: super::intention_lifecycle::JournalLifecycle<'a>,
 }
 
@@ -454,7 +454,7 @@ struct JournalIndex<'a> {
 /// live admission and full replay would, and index them for restore.
 fn index_journal(archive: &Archive) -> Result<JournalIndex<'_>, Failure> {
     let mut receipts = BTreeMap::new();
-    let mut records_by_id: BTreeMap<EntryId, &Record> = BTreeMap::new();
+    let mut records_by_id: BTreeMap<&str, &Record> = BTreeMap::new();
     let mut lifecycle = super::intention_lifecycle::JournalLifecycle::new(archive.branch.clone());
     for (index, record) in archive.records.iter().enumerate() {
         // A restored checkpoint does not replay every annotation. Bind its
@@ -468,7 +468,7 @@ fn index_journal(archive: &Archive) -> Result<JournalIndex<'_>, Failure> {
             if !snapshot.is_valid()
                 || match boundary {
                     Some(id) => records_by_id
-                        .get(id)
+                        .get(id.0.as_str())
                         .is_none_or(|previous| previous.entry.branch != record.entry.branch),
                     None => record.entry.branch != archive.branch,
                 }
@@ -487,7 +487,9 @@ fn index_journal(archive: &Archive) -> Result<JournalIndex<'_>, Failure> {
         {
             if !attachments.is_empty() {
                 let receipt = record.receipt.as_ref().ok_or_else(invalid_archive)?;
-                let previous = records_by_id.get(id).ok_or_else(invalid_archive)?;
+                let previous = records_by_id
+                    .get(id.0.as_str())
+                    .ok_or_else(invalid_archive)?;
                 if previous.entry.branch != record.entry.branch
                     || !previous.entry.visible_to(record.entry.actor, &receipt.user)
                 {
@@ -499,7 +501,7 @@ fn index_journal(archive: &Archive) -> Result<JournalIndex<'_>, Failure> {
             || Uuid::parse_str(&record.entry.id.0).is_err()
             || Uuid::parse_str(&record.entry.branch.0).is_err()
             || records_by_id
-                .insert(record.entry.id.clone(), record)
+                .insert(record.entry.id.0.as_str(), record)
                 .is_some()
         {
             return Err(invalid_archive());
@@ -730,7 +732,7 @@ impl DiskCheckpoint {
             if boundary
                 .id
                 .as_ref()
-                .is_some_and(|id| !records_by_id.contains_key(id))
+                .is_some_and(|id| !records_by_id.contains_key(id.0.as_str()))
             {
                 return Err(invalid_archive());
             }
@@ -749,7 +751,11 @@ impl DiskCheckpoint {
             {
                 return Err(invalid_archive());
             }
-            if let Some(record) = boundary.id.as_ref().and_then(|id| records_by_id.get(id)) {
+            if let Some(record) = boundary
+                .id
+                .as_ref()
+                .and_then(|id| records_by_id.get(id.0.as_str()))
+            {
                 if let Some(previous) = boundaries.back() {
                     // Selectable states may outlive their raw audit neighbors.
                     // Replay only private metadata through that gap; skipping a

@@ -165,50 +165,67 @@ initial save creation checks the same total before creating the database.
 Only the current save format is supported; older saves are rejected without an
 importer. The filename extension is immaterial. The database uses bundled SQLite
 through `rusqlite`, confined to the server crate. The `journal` table holds the
-immutable replay base at sequence zero and the active tail; `history` holds records
-covered by the selected checkpoint. Global sequence numbers remain contiguous
-across both tables. `regions` holds the records of detached regions that a
-checkpoint refers to; see [region streaming](streaming.md#persistence).
-The `package` table stores the chunked compiled region index. `region_sources`
-contains versioned compiled region inputs, despite its historical table name;
-it never requires the authoring TOML parser. The initial metadata pins canonical
-resolved rules and catalogs, and procedural descriptors remain compact. The
+immutable replay base at sequence zero and the active tail; `history` holds compressed
+segments of records covered by the selected checkpoint (`first_seq..=last_seq`).
+Global sequence numbers remain contiguous across both tables. `regions` holds the
+records of detached regions that a checkpoint refers to; see
+[region streaming](streaming.md#persistence). The `package` table stores the
+single framed compiled region index at slot 1. `region_sources` contains framed,
+versioned compiled region inputs, despite its historical table name; it never
+requires the authoring TOML parser. The initial metadata pins canonical resolved
+rules and catalogs, and procedural descriptors remain compact. The
 [compiled-content contract](../reference/scenario-packages.md#saves-and-the-package)
 describes immutable external chunks, portable export and bounded development
 fallback capture. Source provenance hashes are distinct from semantic identity.
 
 SQLite transactions commit complete batches. The database uses
-`journal_mode=DELETE`, `synchronous=EXTRA`, application ID `0x544f524a`, and a
-`user_version` equal to the current save format. SQLite's temporary rollback journal is part of transaction
-recovery and must not be manually deleted after a crash.
+`journal_mode=DELETE`, `synchronous=EXTRA`, `auto_vacuum=FULL`, application ID
+`0x544f524a`, and a `user_version` equal to the current save format (76).
+SQLite's temporary rollback journal is part of transaction recovery and must not
+be manually deleted after a crash.
 
-Each framed journal, history or region-record row contains a 24-byte little-endian
-header; checkpoint, package-index and source tables have separate payloads:
+Every framed SQLite row (`journal`, `history`, `regions`, `package`,
+`region_sources`) shares one 24-byte little-endian header (Frame Format 7); only
+the `checkpoint` table uses the separate `TORC` zlib container:
 
-`magic | frame_format:u16=6 | kind:u16 | sequence:u64 | payload_len:u32 | crc32c:u32`
+`magic[4] | frame_format:u16=7 | kind:u8 | encoding:u8 | sequence:u64 | raw_len:u32 | crc32c:u32`
 
-The frame layout has its own version (6), independent of the save format.
-Ordered strike plans, mutable sequence cursors, primary/rider outcomes and optional
-cancel steps change the strict logical payload admitted by the archive and SQLite
-save revision. They do not change this physical frame, its checksums or bounds,
-or the checkpoint compression container. An unchanged outer frame never grants
-permission to decode an obsolete logical payload.
+The frame layout has its own version (7), independent of the save format.
+`encoding=0` stores raw bytes; `encoding=1` stores a bounded level-4 zlib stream
+(automatically used when compressed output is smaller, starting at 512 bytes for
+bulk frames `TORB`/`TORR`/`TORH`/`TORP`/`TORS` and at 4 KiB for active `TORJ`
+tail rows so ordinary commands avoid synchronous per-row compression before
+batch `TORH` rotation). An unchanged outer frame never grants permission to
+decode an obsolete logical payload.
 
-The base uses `TORB`, kind 0, sequence 0. Records use `TORJ`, kind 1; the
-permanent wizard marker uses kind 2. Region record rows use `TORR`, kind 3,
-with the record identity in the sequence field. CRC32C covers header bytes
-4–19 and the payload, with the standard Castagnoli polynomial and
-initial/final complement. Payloads are limited to 1 MiB, or 16 MiB for a
-region record. Loading bounds the row length before allocating its frame.
+- `TORB` (kind 0, sequence 0): immutable base archive + save UUID.
+- `TORJ` (kind 1 = `Record`, kind 2 = permanent wizard marker `true`, sequence > 0): active journal tail.
+- `TORR` (kind 3, sequence = region record id): detached region records.
+- `TORH` (kind 4, sequence = `first_seq`): compressed rotated history segment packing `[kind:u8 | len:u32_le | json...]` for contiguous `first_seq..=last_seq`.
+- `TORP` (kind 5, sequence 0): single-row compiled package index.
+- `TORS` (kind 6, sequence = region id): compiled region source input.
 
-Compact JSON payloads carry a save UUID and generation zero. The base contains
-the current archive metadata, scenario, view salt, root branch, initial wizard
-flag, and an empty record list. Command records retain the complete history entry
-and receipt (explicit null for backend notes); markers contain `wizard_game:true`.
-Unknown/missing fields, duplicate keys, versions, kinds, gaps, identity mismatches,
-bad checksums, and inconsistent deterministic replay fail closed. Committed
-corruption is not silently truncated. An uncertain commit is retried using exact
-sequence/byte reconciliation, never by executing gameplay again.
+Castagnoli CRC32C covers an optional binding context (`save_id` for `TORJ`,
+`save_id || last_seq_le` for `TORH`, empty for `TORB`/`TORR`/`TORP`/`TORS`),
+followed by header bytes 4–19 and the encoded body. Binding `save_id` in the
+checksum eliminates per-row JSON wrapper envelopes and obsolete `generation`
+fields while rejecting cross-save splicing. Uncompressed payloads are bounded to
+1 MiB for journal records, 16 MiB for region records, and 64 MiB for checkpoints,
+history segments, and package indices. Loading bounds the row length before
+allocating its frame.
+
+Compact canonical JSON payloads omit empty default collections and `None`
+optional fields on archive, record, world, plane, and detached region types,
+pool duplicate `PreparedActor` and `ItemSpec` definitions in `PopulationPlan`,
+pool equal `PlaneState` and `ScriptState` values in checkpoint `SharedState`,
+and encode world geometry, plane topology, lighting, region slices, and region
+navigation maps as strictly ordered compact tuples.
+Unknown/missing required fields, duplicate keys, unsorted or unreferenced pool
+entries, wrong versions, kinds, gaps, identity mismatches, bad checksums, and
+inconsistent deterministic replay fail closed. Committed corruption is not
+silently truncated. An uncertain commit is retried using exact sequence/payload
+reconciliation (including against already-rotated `TORH` segments), never by
+executing gameplay again.
 
 Entry population retains private exact receipts alongside ordinary journal data.
 The archive base carries initial-entry decisions even with no journal records;
@@ -400,7 +417,7 @@ remains at journal sequence zero. One transaction performs these steps:
 2. Write the region record rows the checkpoint refers to that aren't stored
    yet, reconciling exact bytes likewise.
 3. Replace the selected checkpoint at slot 1.
-4. Copy covered nonzero journal rows into retained history without changing bytes.
+4. Pack covered nonzero journal rows into one compressed `TORH` segment in retained `history`.
 5. Delete those covered rows from the active journal.
 6. Delete region record rows the new checkpoint doesn't refer to, and commit.
 
@@ -413,10 +430,13 @@ A proven encoder capacity failure uses the journal-only transaction described
 above: it does not select a checkpoint, rotate history or collect region rows.
 
 Compaction is logical: only one selected checkpoint and the active replay tail
-remain, with obsolete database pages available for reuse. All chronological history,
-private annotations, retry payloads and abandoned futures remain retained. The
-database therefore still grows with retained history; checkpointing does not delete
-history or run a blocking `VACUUM` to shrink the file.
+remain. New saves enable SQLite `auto_vacuum=FULL` so obsolete pages from
+checkpoint rotation and region collection are reclaimed on commit without a
+blocking `VACUUM`, while older saves reuse obsolete pages in place. All
+chronological history, private annotations, retry payloads and abandoned futures
+remain retained. The database therefore still grows with retained history;
+checkpointing does not delete history or run a blocking `VACUUM` to shrink the
+file.
 
 ## Stored scenario ownership
 

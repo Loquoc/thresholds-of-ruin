@@ -30,6 +30,7 @@ impl Default for CheckpointTest {
 pub(super) fn encode(
     shared: &Shared,
     checkpoint: &DiskCheckpoint,
+    output: Vec<u8>,
 ) -> Result<Result<Vec<u8>, checkpoint_codec::EncodeError>, SaveFailure> {
     let test = &shared.checkpoint_test;
     test.attempts.fetch_add(1, Ordering::SeqCst);
@@ -43,9 +44,7 @@ pub(super) fn encode(
             .map_err(|_| SaveFailure::Retryable)?;
     }
     Ok(checkpoint_codec::write_json_classified_with_test_limit(
-        checkpoint,
-        Vec::new(),
-        limit,
+        checkpoint, output, limit,
     ))
 }
 
@@ -156,12 +155,20 @@ fn retryable_database_failure_keeps_exact_batch_and_reopens_after_save_retry() {
     assert_eq!(status.pending_bytes, 0);
     assert!(status.error.is_none());
     let disk = connection(&path).unwrap();
-    let frame: Vec<u8> = disk
-        .query_row("SELECT frame FROM history WHERE sequence=1", [], |row| {
-            row.get(0)
-        })
+    let (first, last, segment): (i64, i64, Vec<u8>) = disk
+        .query_row(
+            "SELECT first_seq, last_seq, payload FROM history WHERE first_seq=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
         .unwrap();
-    assert_eq!(frame, work.pending[0].bytes);
+    assert_eq!((first, last), (1, 1));
+    let (buf, ranges) = decode_history_segment(&segment, 1, 1, store.save_id()).unwrap();
+    let (expected_kind, expected_raw) =
+        decode_journal(&work.pending[0].bytes, 1, store.save_id()).unwrap();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].0, expected_kind);
+    assert_eq!(&buf[ranges[0].1.clone()], expected_raw.as_ref());
     drop(disk);
     drop(blocker);
     drop(store);
@@ -330,6 +337,7 @@ fn deferred_checkpoint_transaction_preserves_old_selection_and_atomic_tail_input
         accept_wait(&mut engine, "baseline").unwrap();
         engine.flush_handle().unwrap().flush().unwrap();
         drop(engine);
+        let save_id = load(&path).unwrap().2;
         let mut conn = connection(&path).unwrap();
         let old_checkpoint: (i64, Vec<u8>) = conn
             .query_row("SELECT sequence,payload FROM checkpoint", [], |row| {
@@ -351,14 +359,16 @@ fn deferred_checkpoint_transaction_preserves_old_selection_and_atomic_tail_input
             sources: vec![(902, Arc::from("copied tail source"))],
             queued: Instant::now(),
         };
-        assert!(commit_batch(&mut conn, &[entry], None, None, |_, actual| {
-            if actual == stage {
-                Err(storage_failure())
-            } else {
-                Ok(())
-            }
-        })
-        .is_err());
+        assert!(
+            commit_batch(&mut conn, &save_id, &[entry], None, None, |_, actual| {
+                if actual == stage {
+                    Err(storage_failure())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
         let committed = i64::from(stage == "after_commit");
         for query in [
             "SELECT count(*) FROM journal WHERE sequence=2",
@@ -703,7 +713,7 @@ fn malformed_pool_reference_is_not_a_checkpoint_capacity_deferral() {
     encoded["shared"]["actors"][actors]["1"] = serde_json::json!(usize::MAX);
     let invalid: DiskCheckpoint = serde_json::from_value(encoded).unwrap();
     assert!(matches!(
-        encode_background_checkpoint(&store.0.shared, 1, &invalid),
+        encode_background_checkpoint(&store.0.shared, 1, &invalid, 64 * 1024),
         Err(SaveFailure::Retryable)
     ));
     assert_eq!(

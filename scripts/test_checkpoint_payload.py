@@ -3,7 +3,11 @@ import unittest
 from unittest import mock
 import zlib
 
-from checkpoint_payload import HEADER, LIMIT, crc32c, decode_checkpoint_payload
+from checkpoint_payload import (
+    HEADER, KIND_BASE, KIND_RECORD, KIND_WIZARD_MARKER, LIMIT,
+    crc32c, decode_checkpoint_payload, decode_frame, decode_history_segment,
+    encode_frame, encode_history_segment,
+)
 
 
 def envelope(raw, declared=None):
@@ -42,6 +46,25 @@ class CheckpointPayload(unittest.TestCase):
     def test_compression_bomb_is_limited_by_the_declared_size(self):
         with self.assertRaises(ValueError):
             decode_checkpoint_payload(envelope(b'A' * (1024 * 1024), 1))
+
+    def test_frame_format_7_and_history_segments_round_trip_and_reject_tampering(self):
+        save_id = "00000000-0000-4000-8000-000000000001"
+        raw = b'{"repeated":"payload"}' * 40
+        compressed = encode_frame(b"TORB", KIND_BASE, 0, raw, compress=True)
+        self.assertLess(len(compressed), len(raw))
+        self.assertEqual(decode_frame(compressed, magic=b"TORB", kind=KIND_BASE, sequence=0)[4], raw)
+        with self.assertRaises(ValueError):
+            decode_frame(compressed[:-1] + bytes([compressed[-1] ^ 1]), magic=b"TORB")
+        segment = encode_history_segment(
+            [(KIND_RECORD, b'{"entry":1}'), (KIND_WIZARD_MARKER, b"true")],
+            1, 2, save_id,
+        )
+        self.assertEqual(
+            decode_history_segment(segment, 1, 2, save_id),
+            [(1, KIND_RECORD, b'{"entry":1}'), (2, KIND_WIZARD_MARKER, b"true")],
+        )
+        with self.assertRaises(ValueError):
+            decode_history_segment(segment, 1, 2, "00000000-0000-4000-8000-000000000002")
 
 
 if __name__ == '__main__':

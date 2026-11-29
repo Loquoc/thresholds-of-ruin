@@ -412,7 +412,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (75, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
+        (76, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
     );
 }
 
@@ -421,18 +421,23 @@ fn discovery_formats_preserve_physical_envelopes() {
     assert_eq!(tor_protocol::PROTOCOL_VERSION, 78);
     assert_eq!(super::RULES_INPUT_FORMAT, 27);
     assert_eq!(super::REGION_INPUT_FORMAT, 10);
-    // Semantic rule, region and package payload versions advance independently
-    // of their physical framing, which remains unchanged.
-    let base = crate::storage::codec::frame(0, 0, &serde_json::json!({})).unwrap();
-    assert_eq!(&base[..6], b"TORB\x06\x00");
-    let journal = crate::storage::codec::frame(1, 0, &serde_json::json!({})).unwrap();
-    assert_eq!(&journal[..6], b"TORJ\x06\x00");
+    // Physical framing uses unified Frame Format 7 across base, journal, and region rows.
+    let base = crate::storage::codec::encode_base(&serde_json::json!({})).unwrap();
+    assert_eq!(&base[..6], b"TORB\x07\x00");
+    let journal = crate::storage::codec::encode_journal(
+        crate::storage::codec::KIND_RECORD,
+        1,
+        "save-id",
+        &serde_json::json!({}),
+    )
+    .unwrap();
+    assert_eq!(&journal[..6], b"TORJ\x07\x00");
     let content = crate::Scenario::two_room(42).content().unwrap();
     let record = tor_simulation::Game::two_room_in_stone(42, content)
         .into_region_record(tor_world::RegionId(2))
         .unwrap();
     let region = crate::storage::encode_region(1, &record).unwrap();
-    assert_eq!(&region[..6], b"TORR\x06\x00");
+    assert_eq!(&region[..6], b"TORR\x07\x00");
     // The bounded zlib envelope still wraps an independently validated JSON
     // payload. Its physical representation has not changed.
     let checkpoint =

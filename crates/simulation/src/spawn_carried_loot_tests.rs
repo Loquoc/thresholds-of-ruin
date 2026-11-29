@@ -12,17 +12,19 @@ fn carried_plan(chance: [u32; 2]) -> PopulationPlan {
         asset: None,
     };
     let mut value = serde_json::to_value(plan(vec![])).unwrap();
+    value["actors"] = serde_json::json!([actor]);
+    value["item_specs"] = serde_json::json!([marker()]);
     value["carried_item_pools"] = serde_json::json!({
         "supplies": {"version": 1, "choices": [{
-            "content": "marker", "weight": 1, "quantity": {"kind":"fixed","quantity":3}, "spec": marker()
+            "content": "marker", "weight": 1, "quantity": {"kind":"fixed","quantity":3}, "spec": 0
         }]}
     });
     value["profiles"]["baseline"]["stages"] = serde_json::json!([{
         "id": "carriers", "version": 1, "count": [1, 1],
         "population": {"kind": "actors", "avoid_protagonist_sight": false,
             "bands": [{"depth": {"kind": "open", "minimum": 1}, "choices": [{
-                "content": "carrier", "weight": 1, "turn_ticks": 100, "actor": actor,
-                "depth_growth": {"kind": "fixed"}, "advancement":[],
+                "content": "carrier", "weight": 1, "turn_ticks": 100, "actor": 0,
+                "depth_growth": {"kind": "fixed"},
                 "carried_loot": {"version": 1, "pool": "supplies", "chance": {
                     "numerator": chance[0], "denominator": chance[1]
                 }}
@@ -250,8 +252,11 @@ fn compiled_birth_stock_and_receipts_require_named_complete_current_fields() {
     let choice_path = "/profiles/baseline/stages/0/population/bands/0/choices/0";
     for (path, field) in [
         ("", "carried_item_pools"),
-        (choice_path, "carried_loot"),
+        ("", "actors"),
+        ("", "item_specs"),
         (choice_path, "depth_growth"),
+        (choice_path, "actor"),
+        (&format!("{choice_path}/carried_loot"), "chance"),
     ] {
         let mut missing = plan.clone();
         missing
@@ -265,6 +270,26 @@ fn compiled_birth_stock_and_receipts_require_named_complete_current_fields() {
             "{field}"
         );
     }
+    let mut no_loot = plan.clone();
+    no_loot
+        .pointer_mut(choice_path)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("carried_loot");
+    let decoded: PopulationPlan = serde_json::from_value(no_loot).unwrap();
+    assert_eq!(carrier_choice(&mut decoded.clone()).carried_loot, None);
+    let reencoded = serde_json::to_value(&decoded).unwrap();
+    assert!(
+        reencoded
+            .pointer(choice_path)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("carried_loot")
+            .is_none(),
+        "empty carried_loot is omitted from canonical pooled JSON"
+    );
     for path in [
         "/carried_item_pools/supplies",
         "/profiles/baseline/stages/0/population/bands/0/choices/0/carried_loot",

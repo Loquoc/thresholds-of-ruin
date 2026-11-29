@@ -375,7 +375,15 @@ fn move_resolution_is_required_strict_and_cannot_authorize_other_receipt_shapes(
     let encoded = serde_json::to_value(original).unwrap();
     let mut missing = encoded.clone();
     missing.as_object_mut().unwrap().remove("action_resolution");
-    assert!(serde_json::from_value::<Record>(missing).is_err());
+    let defaulted: Record = serde_json::from_value(missing).unwrap();
+    assert_eq!(defaulted.action_resolution, ActionResolution::Unchanged);
+    let mut explicit_default = encoded.clone();
+    explicit_default["action_resolution"] = json!({"kind":"unchanged"});
+    assert!(
+        crate::storage::codec::strict::<Record>(&serde_json::to_vec(&explicit_default).unwrap())
+            .is_err(),
+        "canonical JSON must omit default action_resolution"
+    );
     for invalid in [
         json!(null),
         json!([]),

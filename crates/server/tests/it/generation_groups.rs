@@ -210,20 +210,24 @@ fn corruption_of_a_detached_members_pinned_source_rejects_group_recovery() {
     engine.flush().unwrap();
     drop(engine);
     let connection = rusqlite::Connection::open(&save).unwrap();
-    let text: String = connection
+    let raw: Vec<u8> = connection
         .query_row(
             "SELECT source FROM region_sources WHERE region=9",
             [],
             |row| row.get(0),
         )
         .unwrap();
-    let mut input: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut input: serde_json::Value =
+        serde_json::from_slice(&support::decode_frame_payload(&raw)).unwrap();
     input["region"]["name"] = serde_json::Value::String("tampered detached member".into());
     assert_eq!(
         connection
             .execute(
                 "UPDATE region_sources SET source=?1 WHERE region=9",
-                [serde_json::to_string(&input).unwrap()]
+                [support::source_frame(
+                    9,
+                    &serde_json::to_string(&input).unwrap()
+                )]
             )
             .unwrap(),
         1

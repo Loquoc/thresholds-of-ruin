@@ -6,6 +6,11 @@ use std::{fmt, marker::PhantomData};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct Bounded<T, const MAXIMUM: usize>(pub Vec<T>);
+impl<T, const MAXIMUM: usize> Default for Bounded<T, MAXIMUM> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
 impl<'de, T: Deserialize<'de>, const MAXIMUM: usize> Deserialize<'de> for Bounded<T, MAXIMUM> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Sequence<T, const MAXIMUM: usize>(PhantomData<T>);

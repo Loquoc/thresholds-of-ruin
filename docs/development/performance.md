@@ -118,6 +118,35 @@ with `body_compile_work_` in the simulation library tests (set
 `creatures::body_tests::validated_body_replacement_` for the fresh-rebuild and
 atomic-rejection witnesses, alongside the existing body/Polymorph owner tests.
 
+### Coexisting-planes workload v1
+
+`python scripts/perf_compare.py BASE --case planes --rounds 3 --order balanced`
+(or `cargo run --release -p tor-server --example plane_bench -- [--smoke] [--case NAME]`,
+validated by `scripts/plane_performance_report.py`) measures five dedicated
+coexisting-plane families at fixed seed `42` with durable SQLite storage,
+wire delta encoding, and exact `Engine::open` reopen checks:
+
+- `empty-r16` and `empty-r64`: streaming traversal along 16- and 64-hall
+  corridors with empty derived Ethereal shadows and background preloading;
+  verifies `O(1)` co-activation and preload hit rate across corridor length.
+- `dense-a8` and `dense-a32`: 8 and 32 active flying Ethereal ghosts with
+  `cross_plane_reach` plus Material bystanders, shifting onto Ethereal with a
+  range-16 `mirror` channel; isolates `plane_channel_cells`,
+  `plane_channel_actor_scans`, disclosure projection, and wire echo deltas.
+- `shift-h100` and `shift-h1000`: repeated `plane_shift`, `ether_glide`, and
+  `return_plane` churn across 100 and 1,000 turns with periodic checkpoints;
+  verifies `PlaneState`/`ScriptState` pooling, save size, and recovery replay.
+- `topology-r16-p4` and `topology-r64-p4`: 16- and 64-hall corridors across
+  4 coexisting planes (two derived, one unlinked 90-degree rotated overlap
+  plane) with 8 actors; verifies `O(1)` local overlap scaling and surfaces
+  preload build efficiency under multi-plane fanout.
+- `detach-r32`: populated 32-hall two-plane corridor walking beyond the
+  in-memory resident record cache (`32` records), flushing detached overlap
+  groups to SQLite `TORR` rows, and returning to exercise disk prefetch and
+  re-attachment (`prepared_reads` / `fallback_reads`).
+
+Pass `--smoke` to run the 5-case subset (one case per family).
+
 ### Equipment-decision workload v1
 
 `python scripts/perf_compare.py BASE --case equipment --rounds 3 --order balanced`

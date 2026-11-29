@@ -121,12 +121,10 @@ class ProjectileProcesses(ProcessTestCase):
 
     def admissions(self, ability):
         # Read-only chronological evidence after a save barrier, never setup.
+        from checkpoint_payload import read_records
         self.flush_save()
         with sqlite3.connect(self.save) as db:
-            rows = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 "
-                              "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 "
-                              "ORDER BY sequence").fetchall()
-        records = [json.loads(frame[24:])["record"]["entry"]["content"] for _, frame in rows]
+            records = [record["entry"]["content"] for record in read_records(db)]
         return [row for row in records if row["type"] == "intention_admitted"
                 and row["action"].get("id") == ability]
 

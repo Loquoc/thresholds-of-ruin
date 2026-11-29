@@ -45,12 +45,9 @@ class GrowthFailureProcesses(ProcessTestCase):
 
     def saved_records(self, player):
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
+        from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save.resolve().as_uri() + "?mode=ro", uri=True)) as database:
-            rows = database.execute(
-                "SELECT sequence,frame FROM journal WHERE sequence>0 "
-                "UNION ALL SELECT sequence,frame FROM history WHERE sequence>0 "
-                "ORDER BY sequence").fetchall()
-        return [json.loads(frame[24:])["record"] for _, frame in rows]
+            return read_records(database)
 
     def rollback_update(self, player, since):
         def matches(message):

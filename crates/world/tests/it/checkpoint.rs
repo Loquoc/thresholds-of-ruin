@@ -116,7 +116,7 @@ fn dynamic_doors_belong_to_instances_and_never_shared_geometry() {
         worlds: vec![with_door.clone()],
     };
     let mut value = serde_json::to_value(&states).unwrap();
-    assert_eq!(value["worlds"]["geometry"][0]["doors"], json!([]));
+    assert!(value["worlds"]["geometry"][0].get("doors").is_none());
     assert_eq!(
         serde_json::from_value::<States>(value.clone())
             .unwrap()

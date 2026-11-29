@@ -245,9 +245,28 @@ impl RegionCatalog {
         }) {
             // A family shadow has its source's shape and anchors, and no links
             // of its own: joins inside a generated group are not copied.
-            let mut metadata = self.region(RegionId(source))?.into_owned();
-            metadata.outgoing = BTreeSet::new();
-            return Some(Cow::Owned(metadata));
+            // Build directly from the owning family without resolving source portals/connections.
+            let (identity, family) = self.family_catalog().find(source)?;
+            let def = family.describe(identity, self.seed, source).ok()??;
+            return Some(Cow::Owned(RegionMetadata {
+                bounds: Extent::new(def.size[0], def.size[1], def.size[2])?,
+                anchors: def
+                    .anchors
+                    .into_iter()
+                    .map(|(name, [x, y, z])| (name, Position { x, y, z }))
+                    .collect(),
+                stair_anchors: def
+                    .generate
+                    .map(|g| g.stair_anchors.into_iter().collect())
+                    .unwrap_or_default(),
+                zone: def.zone,
+                themes: self
+                    .family_themes
+                    .get(identity)
+                    .cloned()
+                    .unwrap_or_default(),
+                outgoing: BTreeSet::new(),
+            }));
         }
         let (identity, family) = self.family_catalog().find(id.0)?;
         let def = family.describe(identity, self.seed, id.0).ok()??;

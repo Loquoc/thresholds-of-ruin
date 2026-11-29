@@ -9,7 +9,10 @@ import zlib
 import re
 import tomllib
 
-from checkpoint_payload import HEADER, crc32c, decode_checkpoint_payload
+from checkpoint_payload import (
+    FRAME_VERSION, HEADER, KIND_BASE, crc32c, decode_checkpoint_payload,
+    decode_frame, encode_frame, read_history_count,
+)
 from process_harness import ROOT, ProcessTestCase, SPECTATOR_TOKEN, TOKEN, creature_package, headless_fight_completion
 
 
@@ -99,17 +102,13 @@ class CheckpointProcesses(CheckpointFixture, ProcessTestCase):
                         with sqlite3.connect(self.save) as db:
                             frame = db.execute("SELECT frame FROM journal WHERE sequence=0").fetchone()[0]
                             self.assertEqual(frame[:4], b"TORB")
-                            self.assertEqual(int.from_bytes(frame[4:6], "little"), 6)
-                            self.assertEqual(int.from_bytes(frame[6:16], "little"), 0)
-                            self.assertEqual(int.from_bytes(frame[16:20], "little"), len(frame) - 24)
-                            self.assertEqual(int.from_bytes(frame[20:24], "little"),
-                                             crc32c(frame[4:20] + frame[24:]))
-                            base = json.loads(frame[24:])
+                            self.assertEqual(int.from_bytes(frame[4:6], "little"), FRAME_VERSION)
+                            _, _, _, _, raw_base = decode_frame(frame, magic=b"TORB", kind=KIND_BASE, sequence=0)
+                            base = json.loads(raw_base)
                             self.assertEqual(base["archive"]["version"], SAVE_VERSION)
                             base["archive"]["version"] = obsolete
                             raw = json.dumps(base, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                            header = frame[:16] + len(raw).to_bytes(4, "little")
-                            changed = header + crc32c(header[4:] + raw).to_bytes(4, "little") + raw
+                            changed = encode_frame(b"TORB", KIND_BASE, 0, raw, compress=True)
                             self.assertNotEqual(changed, frame)
                             db.execute("UPDATE journal SET frame = ? WHERE sequence=0", (changed,))
                     else:
@@ -226,7 +225,7 @@ class CheckpointProcesses(CheckpointFixture, ProcessTestCase):
             self.assertEqual(checkpoint["version"], SAVE_VERSION)
             self.assertEqual(checkpoint["sequence"], 16)
             self.assertLess(len(payload), len(raw))
-            self.assertEqual(db.execute("SELECT count(*) FROM history").fetchone()[0], 16)
+            self.assertEqual(read_history_count(db), 16)
             self.assertEqual(db.execute("SELECT count(*) FROM journal WHERE sequence>0").fetchone()[0], 4)
         for _ in range(3):
             self.act(player, {"type": "wait"})

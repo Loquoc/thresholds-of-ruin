@@ -1329,3 +1329,70 @@ fn snapshots_preserve_complete_game_and_reject_invalid_shared_references() {
     broken.actors = usize::MAX;
     assert!(Game::restore_checkpoint(broken, &shared, game.content().clone()).is_err());
 }
+
+#[test]
+fn shared_world_validation_is_reused_across_boundaries_while_enforcing_next_door_id() {
+    let mut game = Game::two_room_in_stone(42, crate::test_creatures::content());
+    let actor = game
+        .spawn_actor(
+            Location {
+                region: RegionId(1),
+                position: Position { x: 1, y: 1, z: 0 },
+            },
+            NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    let door_id = game.place_door(
+        Location {
+            region: RegionId(1),
+            position: Position { x: 2, y: 1, z: 0 },
+        },
+        false,
+        1,
+    );
+    assert!(door_id.is_ok());
+    let door_id = door_id.unwrap();
+    let mut shared = SharedState::default();
+    let first = game.checkpoint(&mut shared);
+    let earlier = game.clone();
+    game.act(actor, crate::Action::Wait).unwrap();
+    let second = game.checkpoint(&mut shared);
+    let mut forged_door_counter = game.checkpoint(&mut shared);
+    forged_door_counter.next_door_id = door_id;
+
+    let mut context = RestoreContext::new(&shared, game.content().clone());
+    context
+        .bind_spatial_roots(&[&first, &second, &forged_door_counter])
+        .unwrap();
+    assert_eq!(context.restore(first), Ok(earlier));
+    assert_eq!(context.world_validation_count(), 1);
+    assert_eq!(context.restore(second), Ok(game.clone()));
+    assert_eq!(context.world_validation_count(), 1);
+    assert_eq!(
+        context.restore(forged_door_counter),
+        Err(PersistError::World)
+    );
+    assert_eq!(context.world_validation_count(), 1);
+
+    // A fresh RestoreContext never reuses another context's validation state.
+    let mut fresh_shared = SharedState::default();
+    let fresh_snap = game.checkpoint(&mut fresh_shared);
+    let mut fresh = RestoreContext::new(&fresh_shared, game.content().clone());
+    fresh.bind_spatial_roots(&[&fresh_snap]).unwrap();
+    assert_eq!(fresh.restore(fresh_snap), Ok(game.clone()));
+    assert_eq!(fresh.world_validation_count(), 1);
+
+    // An invalid door counter before caching fails without populating the cache.
+    let mut uncached_shared = SharedState::default();
+    let mut bad_first = game.checkpoint(&mut uncached_shared);
+    bad_first.next_door_id = door_id;
+    let valid_second = game.checkpoint(&mut uncached_shared);
+    let mut uncached = RestoreContext::new(&uncached_shared, game.content().clone());
+    uncached
+        .bind_spatial_roots(&[&bad_first, &valid_second])
+        .unwrap();
+    assert_eq!(uncached.restore(bad_first), Err(PersistError::World));
+    assert_eq!(uncached.world_validation_count(), 1);
+    assert_eq!(uncached.restore(valid_second), Ok(game));
+    assert_eq!(uncached.world_validation_count(), 2);
+}

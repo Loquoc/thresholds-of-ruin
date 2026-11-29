@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 75;
+pub(crate) const ARCHIVE_VERSION: u32 = 76;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -161,20 +161,14 @@ mod persisted_input_tests {
                 std::fs::remove_dir_all(source.join(".compiled")).unwrap();
                 assert_eq!(package.region_def(5).unwrap().name, "Hall 5");
             } else if control == "tamper-snapshot" {
-                let text: String = db
-                    .query_row(
-                        "SELECT source FROM region_sources WHERE region=5",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .unwrap();
+                let text = crate::storage::read_source_for_test(&db, 5);
                 let mut input: serde_json::Value = serde_json::from_str(&text).unwrap();
                 input["region"]["name"] = serde_json::Value::String("tampered after flush".into());
-                db.execute(
-                    "UPDATE region_sources SET source=?1 WHERE region=5",
-                    [serde_json::to_string(&input).unwrap()],
-                )
-                .unwrap();
+                crate::storage::write_source_for_test(
+                    &db,
+                    5,
+                    &serde_json::to_string(&input).unwrap(),
+                );
                 let error = package.region_def(5).unwrap_err();
                 assert!(
                     error
@@ -1213,11 +1207,6 @@ fn required_retrieval_item<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<tor_simulation::ItemId>, D::Error> {
     Option::<tor_simulation::ItemId>::deserialize(d)
 }
-fn required_retrieval_boundary<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<RetrievalBoundaryState>, D::Error> {
-    Option::<RetrievalBoundaryState>::deserialize(d)
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1228,18 +1217,25 @@ pub(crate) struct Record {
     /// Required private transaction clocks; wizard public ticks describe results.
     pub(crate) before_tick: u64,
     pub(crate) after_tick: u64,
-    #[serde(deserialize_with = "required_retrieval_boundary")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) retrieval_before: Option<RetrievalBoundaryState>,
-    #[serde(deserialize_with = "required_retrieval_boundary")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) retrieval_after: Option<RetrievalBoundaryState>,
     pub(crate) entry: JournalEntry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) receipt: Option<Receipt>,
-    /// Required private binding between the original input and admitted work.
+    /// Private binding between the original input and admitted work (omitted when unchanged).
+    #[serde(default, skip_serializing_if = "ActionResolution::is_unchanged")]
     pub(crate) action_resolution: ActionResolution,
     /// Exact new ledger entries, private to persistence and replay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) activations: Vec<FloorActivationRecord>,
-    /// Latest owning transaction only; empty non-entry deltas remain explicit.
-    #[serde(deserialize_with = "read_retrieval_entries")]
+    /// Latest owning transaction only; omitted when empty.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_retrieval_entries"
+    )]
     pub(crate) retrievals: Vec<RetrievalEntry>,
     /// Script handler calls, rejections and messages this transaction made.
     /// Replay recomputes them and requires exact equality.
@@ -1657,10 +1653,16 @@ pub(crate) struct Archive {
     pub(crate) scenario: Scenario,
     #[serde(with = "crate::storage::schema::BranchId")]
     pub(crate) branch: BranchId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) records: Vec<Record>,
     /// The admitted starting floor belongs to the base, not a fake action.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) initial_activations: Vec<FloorActivationRecord>,
-    #[serde(deserialize_with = "read_retrieval_entries")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_retrieval_entries"
+    )]
     pub(crate) initial_retrievals: Vec<RetrievalEntry>,
     /// What scripts did when the run started, before any record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6512,11 +6514,12 @@ mod playable_rogue_schema_tests {
     use super::*;
 
     #[test]
-    fn current_archive_and_journal_require_explicit_activation_ledgers() {
+    fn current_archive_and_journal_use_compact_canonical_shapes_and_reject_bloat() {
         fn check<T: serde::de::DeserializeOwned + Serialize>(
             value: &T,
             fields: &[&str],
-            ledger: &str,
+            required: &str,
+            omitted_empty: &[(&str, serde_json::Value)],
         ) {
             let original = serde_json::to_value(value).unwrap();
             let bytes = serde_json::to_vec(&original).unwrap();
@@ -6531,12 +6534,22 @@ mod playable_rogue_schema_tests {
                     .is_err()
             );
             let mut missing = original.clone();
-            assert!(missing.as_object_mut().unwrap().remove(ledger).is_some());
+            assert!(missing.as_object_mut().unwrap().remove(required).is_some());
             assert!(
                 crate::storage::codec::strict::<T>(&serde_json::to_vec(&missing).unwrap()).is_err()
             );
+            for (field, empty) in omitted_empty {
+                assert!(original.get(*field).is_none(), "{field} must be omitted");
+                let mut bloated = original.clone();
+                bloated[*field] = empty.clone();
+                assert!(
+                    crate::storage::codec::strict::<T>(&serde_json::to_vec(&bloated).unwrap())
+                        .is_err(),
+                    "explicit default {field} must fail strict canonical decoding"
+                );
+            }
             let text = std::str::from_utf8(&bytes).unwrap();
-            let duplicate = format!("{{\"{ledger}\":{},{}", original[ledger], &text[1..]);
+            let duplicate = format!("{{\"{required}\":{},{}", original[required], &text[1..]);
             assert!(crate::storage::codec::strict::<T>(duplicate.as_bytes()).is_err());
         }
 
@@ -6565,26 +6578,28 @@ mod playable_rogue_schema_tests {
                 "scenario",
                 "branch",
                 "records",
-                "initial_activations",
-                "initial_retrievals",
             ],
-            "initial_activations",
+            "version",
+            &[
+                ("initial_activations", serde_json::json!([])),
+                ("initial_retrievals", serde_json::json!([])),
+            ],
         );
         assert_eq!(engine.archive.records.len(), 1);
         check(
             &engine.archive.records[0],
+            &["before_tick", "after_tick", "entry", "receipt"],
+            "before_tick",
             &[
-                "before_tick",
-                "after_tick",
-                "retrieval_before",
-                "retrieval_after",
-                "entry",
-                "receipt",
-                "action_resolution",
-                "activations",
-                "retrievals",
+                ("activations", serde_json::json!([])),
+                ("retrievals", serde_json::json!([])),
+                ("retrieval_before", serde_json::json!(null)),
+                ("retrieval_after", serde_json::json!(null)),
+                (
+                    "action_resolution",
+                    serde_json::json!({"kind": "unchanged"}),
+                ),
             ],
-            "activations",
         );
     }
 }

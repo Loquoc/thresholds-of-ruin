@@ -307,38 +307,81 @@ pub struct World {
     #[serde(
         default,
         skip_serializing_if = "no_named_stairs",
-        with = "crate::checkpoint_map::shared"
+        with = "crate::checkpoint_map::exit_map::shared"
     )]
     named_stairs: Shared<BTreeMap<(Location, Direction), NamedAnchor>>,
     /// Immutable structural coordinates retained when terrain is detached.
     #[serde(default, skip_serializing_if = "no_named_anchors")]
     named_anchors: Shared<BTreeMap<RegionId, BTreeMap<String, Position>>>,
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_doors",
+        with = "crate::checkpoint_map::location_map::shared"
+    )]
     doors: Shared<BTreeMap<Location, Door>>,
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_secret_doors",
+        with = "crate::checkpoint_map::location_map::shared"
+    )]
     secret_doors: Shared<BTreeMap<Location, Concealment>>,
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_traps",
+        with = "crate::checkpoint_map::location_map::shared"
+    )]
     traps: Shared<BTreeMap<Location, Trap>>,
     regions: Shared<BTreeMap<RegionId, Region>>,
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_passages",
+        with = "crate::checkpoint_map::passages"
+    )]
     passages: Shared<BTreeMap<(Location, Direction), Passage>>,
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_rotations",
+        with = "crate::checkpoint_map::exit_map::shared"
+    )]
     rotations: Shared<BTreeMap<(Location, Direction), u8>>,
+    #[serde(
+        default,
+        skip_serializing_if = "no_physical_vertical",
+        with = "crate::checkpoint_map::exit_set::shared"
+    )]
     physical_vertical: Shared<BTreeSet<(Location, Direction)>>,
-    #[serde(default, skip_serializing_if = "no_solid_boundaries")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_solid_boundaries",
+        with = "crate::checkpoint_map::exit_set::shared"
+    )]
     solid_boundaries: Shared<BTreeSet<(Location, Direction)>>,
+    #[serde(default, skip_serializing_if = "no_region_gravity")]
     region_gravity: Shared<BTreeMap<RegionId, [i32; 3]>>,
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_cell_gravity",
+        with = "crate::checkpoint_map::location_map::shared"
+    )]
     cell_gravity: Shared<BTreeMap<Location, [i32; 3]>>,
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_terrain",
+        with = "crate::checkpoint_map::location_map::shared"
+    )]
     terrain: Shared<BTreeMap<Location, Terrain>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "no_lighting")]
     pub(crate) lighting: Shared<BTreeMap<RegionId, crate::lighting::RegionLight>>,
     /// Carved interior extents also locate join apertures; storage includes a shell.
+    #[serde(default, skip_serializing_if = "no_chambers")]
     chambers: Shared<BTreeMap<RegionId, Extent>>,
     /// Authored place hints, each with its authored name ("" when it has
     /// none).
-    #[serde(with = "crate::checkpoint_map::shared")]
+    #[serde(
+        default,
+        skip_serializing_if = "no_place_hints",
+        with = "crate::checkpoint_map::location_map::shared"
+    )]
     place_hints: Shared<BTreeMap<Location, String>>,
     /// Metadata of detached regions, whose content is held elsewhere as a
     /// [`RegionSlice`]. Omitted from saves while empty.
@@ -351,6 +394,43 @@ pub struct World {
     /// Derived: never saved, and ignored by equality.
     #[serde(skip)]
     pub(crate) sight: crate::sight_cache::SightCache,
+}
+
+fn no_doors(doors: &Shared<BTreeMap<Location, Door>>) -> bool {
+    doors.is_empty()
+}
+fn no_secret_doors(secret_doors: &Shared<BTreeMap<Location, Concealment>>) -> bool {
+    secret_doors.is_empty()
+}
+fn no_traps(traps: &Shared<BTreeMap<Location, Trap>>) -> bool {
+    traps.is_empty()
+}
+fn no_passages(passages: &Shared<BTreeMap<(Location, Direction), Passage>>) -> bool {
+    passages.is_empty()
+}
+fn no_rotations(rotations: &Shared<BTreeMap<(Location, Direction), u8>>) -> bool {
+    rotations.is_empty()
+}
+fn no_physical_vertical(vertical: &Shared<BTreeSet<(Location, Direction)>>) -> bool {
+    vertical.is_empty()
+}
+fn no_region_gravity(gravity: &Shared<BTreeMap<RegionId, [i32; 3]>>) -> bool {
+    gravity.is_empty()
+}
+fn no_cell_gravity(gravity: &Shared<BTreeMap<Location, [i32; 3]>>) -> bool {
+    gravity.is_empty()
+}
+fn no_terrain(terrain: &Shared<BTreeMap<Location, Terrain>>) -> bool {
+    terrain.is_empty()
+}
+fn no_lighting(lighting: &Shared<BTreeMap<RegionId, crate::lighting::RegionLight>>) -> bool {
+    lighting.is_empty()
+}
+fn no_chambers(chambers: &Shared<BTreeMap<RegionId, Extent>>) -> bool {
+    chambers.is_empty()
+}
+fn no_place_hints(hints: &Shared<BTreeMap<Location, String>>) -> bool {
+    hints.is_empty()
 }
 
 /// A barrier entity, unrelated to portal identity. It is stored at its base
@@ -638,6 +718,11 @@ impl World {
                 .rotations
                 .iter()
                 .all(|(key, rotation)| *rotation < 24 && self.passages.contains_key(key))
+    }
+
+    /// Highest door identity present in this world, if any.
+    pub fn max_door_id(&self) -> Option<u64> {
+        self.doors.values().map(|door| door.id).max()
     }
 
     /// The base cell and door occupying `location`, if any. Door cells differ
@@ -1640,7 +1725,7 @@ mod sharing_tests {
     }
 }
 
-fn valid_gravity(g: [i32; 3]) -> bool {
+pub(crate) fn valid_gravity(g: [i32; 3]) -> bool {
     g.iter().filter(|v| **v != 0).count() <= 1 && g.iter().all(|v| (-1024..=1024).contains(v))
 }
 
