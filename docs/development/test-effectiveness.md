@@ -1893,3 +1893,20 @@ gems, the settled floor and the pinned attachment. The living and
 corridor-facing train poses remain unchanged. Matched native captures of all
 three death variants kept body timing and joint poses while the trailing veil
 cleared the floor.
+
+### Ghost linen shading across adjacent panels
+
+Matched rear native renders showed hard bands across the veil in both optical
+modes. A mesh witness reproduced normal discontinuities at shared panel
+positions before the change. Match normals and pigment along triangle edges,
+walking the index buffer: a successful vertex weld removes duplicate vertex
+records, not the shared edges the test needs to visit. The witness tests
+shading continuity on each side without treating the torn outline, rendered
+pixels, or fabric motion as part of that assertion.
+
+The train's folded column had a related seam around each ring. An isolated
+curved sample checks that indexed geometry shares one outward normal and
+pigment per ring station, including around the circular seam. The production
+model's native review separately covers the tapered tip and loose strips in
+both optical modes; a mesh continuity assertion cannot establish how those
+layers read in combination.

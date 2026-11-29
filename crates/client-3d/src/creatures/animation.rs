@@ -165,10 +165,12 @@ pub fn animate(
         let moved = delta.with_y(0.0);
         let distance = moved.length();
         anim.last = at;
-        // An abrupt displacement clears footing, unless both samples are
-        // accounted for by the same continuous timed walk.
+        // An abrupt displacement clears footing (or ghost cloth input),
+        // unless both samples belong to the same continuous timed walk.
+        let ghost = rig.style.trailing_ghost();
+        let large_step = distance > 0.5 || (ghost && delta.y.abs() > 0.5);
         let placed = first
-            || (distance > 0.5 && !body.is_some_and(|body| body.walk.continues_between(last, at)));
+            || (large_step && !body.is_some_and(|body| body.walk.continues_between(last, at)));
         let step = if placed || anim.dead.is_some() {
             0.0
         } else {
@@ -190,7 +192,7 @@ pub fn animate(
             rig.plan,
             Plan::Biped | Plan::Bird | Plan::Quadruped | Plan::Centaur
         ) && !rig.style.flies()
-            && !rig.style.trailing_ghost()
+            && !ghost
             && !placed
             && delta.y.abs() <= 0.001
             && !anim.quiet
@@ -218,7 +220,7 @@ pub fn animate(
         if anim.dead.is_some_and(|phase| phase >= 0.0) {
             anim.target_yaw = None;
         }
-        if let Some(goal) = anim.target_yaw {
+        let turn = if let Some(goal) = anim.target_yaw {
             let mut d = (goal - anim.yaw) % TAU;
             if d > PI {
                 d -= TAU;
@@ -226,6 +228,28 @@ pub fn animate(
                 d += TAU;
             }
             anim.yaw += d * (1.0 - (-dt * 12.0).exp());
+            d
+        } else {
+            0.0
+        };
+        if ghost {
+            anim.ghost_climb = if placed || anim.dead.is_some() {
+                0.0
+            } else {
+                (delta.y / elapsed.max(1e-4) / (2.5 * rig.scale.max(0.2))).clamp(-1.0, 1.0)
+            };
+            if placed {
+                anim.ghost_bank = 0.0;
+            } else {
+                // Bank only while traveling, not when an idle ghost aims.
+                // Keep the chest from snapping as the next step turns it.
+                let turn = if anim.dead.is_none() && anim.action.is_none() {
+                    turn.clamp(-1.0, 1.0) * ease(anim.speed * 3.0)
+                } else {
+                    0.0
+                };
+                anim.ghost_bank += (turn - anim.ghost_bank) * (1.0 - (-dt * 10.0).exp());
+            }
         }
         anim.time += elapsed;
         if let Some((m, t)) = anim.action {
@@ -698,7 +722,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     // Real deaths can retain rest = 1, unlike discovered corpse construction.
     let calm = (1.0 - ease(s * 4.0).max(a.contacts.blend)) * a.rest * alive;
     let mut bird_plant = 0.0;
-    if calm > 0.0 && !a.quiet {
+    if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
         let time = a.time + a.seed * 3.7;
         if !rogue::idle(&mut p, rig, time, a.seed, calm) {
             if rig.plan == Plan::Bird {
@@ -728,7 +752,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         Plan::Biped if rig.style.trailing_ghost() => {
             biped_pose(&mut p, rig, 0.0, w, breath, m.map(|m| (m, t)), a.carriage);
             if a.dead.is_none() {
-                ghost_hover(&mut p, a.time, a.seed, s, m.is_none());
+                ghost_hover(&mut p, a.time, a.seed, s, a.ghost_bank, ghost_arms_free(m));
             }
         }
         Plan::Biped => biped_pose(&mut p, rig, s, w, breath, m.map(|m| (m, t)), a.carriage),
@@ -2438,18 +2462,55 @@ fn idle_ground_bird(p: &mut Pose, time: f32, weight: f32) -> f32 {
     envelope(time.rem_euclid(5.0), 2.65, 2.8, 3.8, 3.95) * weight
 }
 
+/// A shared visual beat for the reaching arm and the linen that trails it.
+pub(super) fn spectral_reach(phase: f32) -> f32 {
+    envelope(phase, 0.18, Move::Strike.impact(), 0.55, 1.0)
+}
+
+fn ghost_arms_free(motion: Option<Move>) -> bool {
+    matches!(motion, None | Some(Move::SpectralTouch))
+}
+
 /// The legless body hovers and carries its arms forward instead of walking.
-fn ghost_hover(p: &mut Pose, time: f32, seed: f32, speed: f32, free_arms: bool) {
+fn ghost_hover(p: &mut Pose, time: f32, seed: f32, speed: f32, bank: f32, free_arms: bool) {
+    // At rest the whole figure drifts, with the chest following and the
+    // head counterturning slightly. There is no grounded hip or knee shift.
+    let idle = 1.0 - ease(speed * 4.0);
+    let (float, lead) = (time * 1.75 + seed).sin_cos();
     p.o(
         J::Lift,
-        Vec3::Y * (0.10 + 0.038 * (time * 2.05 + seed).sin()),
+        Vec3::new(
+            0.026 * lead * idle,
+            0.10 + 0.038 * (time * 2.05 + seed).sin(),
+            0.013 * float * idle,
+        ),
     );
-    p.r(J::Torso, bow(0.13 * ease(speed * 3.0)));
+    p.r(
+        J::Torso,
+        bow(0.13 * ease(speed * 3.0)) * Quat::from_rotation_z(-0.055 * lead * idle - 0.24 * bank),
+    );
+    p.r(
+        J::Head,
+        Quat::from_rotation_y(0.16 * float * idle)
+            * Quat::from_rotation_z(0.037 * lead * idle + 0.13 * bank),
+    );
     if free_arms {
         let drift = (time * 1.4 + seed).sin();
         for (arm, fore, reach, spread, bend) in [
-            (J::ArmL, J::ForeL, 0.60, 0.32 + 0.09 * drift, 0.48),
-            (J::ArmR, J::ForeR, 0.34, -0.34 + 0.07 * drift, 0.27),
+            (
+                J::ArmL,
+                J::ForeL,
+                0.60 - idle * (0.20 + 0.075 * float),
+                0.32 + 0.09 * drift,
+                0.48 - idle * (0.09 + 0.10 * lead),
+            ),
+            (
+                J::ArmR,
+                J::ForeR,
+                0.34 + idle * (0.04 + 0.08 * lead),
+                -0.34 + 0.07 * drift,
+                0.27 + 0.07 * idle * float,
+            ),
         ] {
             p.r(arm, fwd(reach) * Quat::from_rotation_z(spread));
             p.r(fore, fwd(bend));
@@ -2593,6 +2654,33 @@ fn biped_pose(
             p.o(J::Lift, Vec3::new(0.0, 0.0, -0.06 * wind + 0.3 * hit));
             p.r(J::LegR, fwd(-0.3 * hit));
             p.r(J::LegL, fwd(0.45 * hit));
+        }
+        Move::SpectralTouch => {
+            // Extend a palm while the body glides a little closer. No
+            // overhead weapon draw or leg drive, and the cue timing is shared.
+            let gather = envelope(t, 0.0, 0.23, 0.30, 0.43);
+            let touch = spectral_reach(t);
+            p.r(
+                J::ArmR,
+                fwd(0.87 * touch - 0.12 * gather)
+                    * Quat::from_rotation_z(0.12 * touch - 0.16 * gather),
+            );
+            p.r(J::ForeR, fwd(0.37 * gather - 0.48 * touch));
+            p.r(J::HandR, fwd(-0.25 * gather + 0.34 * touch));
+            p.r(
+                J::ArmL,
+                fwd(-0.16 * touch) * Quat::from_rotation_z(0.22 * touch),
+            );
+            p.r(
+                J::Torso,
+                Quat::from_rotation_y(-0.11 * touch + 0.10 * gather)
+                    * bow(0.12 * touch - 0.08 * gather),
+            );
+            p.r(J::Head, bow(0.16 * touch));
+            p.o(
+                J::Lift,
+                Vec3::new(0.0, 0.04 * gather, 0.22 * touch - 0.05 * gather),
+            );
         }
         Move::Heavy => {
             let up = envelope(t, 0.0, 0.45, 0.45, 0.48);
@@ -5175,5 +5263,128 @@ mod profile_tests {
         );
         app.world_mut().remove_resource::<MotionProfile>();
         app.update();
+    }
+}
+
+#[cfg(test)]
+mod ghost_idle_tests {
+    use super::*;
+    use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn gliding_ghosts_bank_into_bends_and_level_after_stopping() {
+        use crate::creatures::rogue_tests::animate_look;
+        let bank = |side: f32| {
+            let look = Look::with_choice(
+                CreatureModel::SolidGhost,
+                42,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            );
+            let step = 0.025;
+            let bend = 24;
+            let (mut app, root) = animate_look(look, bend, |frame| Vec3::Z * (frame as f32 * step));
+            let torso = app
+                .world()
+                .get::<Rig>(root)
+                .unwrap()
+                .joint(J::Torso)
+                .unwrap();
+            let direction = Vec3::new(side * 0.866, 0.0, 0.5).normalize();
+            let tilt =
+                |app: &App| (app.world().get::<Transform>(torso).unwrap().rotation * Vec3::Y).x;
+            let before = tilt(&app);
+            let sample = |app: &mut App, frames: std::ops::Range<usize>| {
+                for frame in frames {
+                    app.world_mut()
+                        .get_mut::<Transform>(root)
+                        .unwrap()
+                        .translation = Vec3::Z * (bend as f32 * step)
+                        + direction * ((frame.min(46) - bend) as f32 * step);
+                    app.update();
+                }
+                tilt(app)
+            };
+            let entry = sample(&mut app, bend..bend + 2);
+            let turning = sample(&mut app, bend + 2..32);
+            let settled = sample(&mut app, 32..96);
+            [before, entry, turning, settled]
+        };
+        let straight = bank(0.0);
+        for side in [-1.0, 1.0] {
+            let [before, entry, turning, settled] = bank(side);
+            assert!((entry - before).abs() < 0.05, "bank entry must not snap");
+            assert!(
+                (turning - straight[2]) * side > 0.035,
+                "right/left bend did not bank: {turning}"
+            );
+            assert!(
+                (settled - straight[3]).abs() < 0.006,
+                "the ghost must level after a stop"
+            );
+        }
+    }
+
+    #[test]
+    fn unarmed_ghost_touch_reaches_on_the_same_cue_without_a_weapon_windup() {
+        let strike = Move::for_ability("basic_melee", None);
+        assert_eq!(strike, strike.for_body(CreatureModel::Ghost, true));
+        assert_eq!(strike, strike.for_body(CreatureModel::Human, false));
+        for model in [CreatureModel::Ghost, CreatureModel::SolidGhost] {
+            let touch = strike.for_body(model, false);
+            assert_eq!(touch.duration(), strike.duration());
+            assert_eq!(touch.impact(), strike.impact());
+
+            for woman in [false, true] {
+                let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+                let (_, rig, _, _) = spawn_one(&look);
+                let mut a = Anim::new(42, Vec3::ZERO);
+                let idle = pose(&rig, &mut a, 0.0, 0.0, false, false);
+                a.action = Some((touch, 0.0));
+                let start = pose(&rig, &mut a, 0.0, 0.0, false, false);
+                let arm = J::ArmR as usize;
+                assert!(
+                    start.rot[arm].angle_between(idle.rot[arm]) < 0.01,
+                    "{model:?}/{woman}: the cue should not snap out of hover"
+                );
+                a.action = Some((touch, touch.impact()));
+                let contact = pose(&rig, &mut a, 0.0, 0.0, false, false);
+                assert!(
+                    (contact.rot[arm] * Vec3::NEG_Y).z > 0.70,
+                    "palm toward the target"
+                );
+                assert!(contact.off[J::Lift as usize].z > 0.16, "advance into touch");
+            }
+        }
+    }
+
+    #[test]
+    fn resting_ghosts_drift_without_the_weight_shift_of_a_standing_humanoid() {
+        for model in [CreatureModel::Ghost, CreatureModel::SolidGhost] {
+            for woman in [false, true] {
+                let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+                let (_, rig, _, _) = spawn_one(&look);
+                let mut a = Anim::new(42, Vec3::ZERO);
+                let mut offsets = Vec::new();
+                for sample in 0..14 {
+                    a.time = 0.25 + sample as f32 * 0.27;
+                    let state = pose(&rig, &mut a, 0.0, 0.0, false, false);
+                    let hips_up = state.rot[J::Hips as usize] * Vec3::Y;
+                    assert!(
+                        hips_up.x.abs() < 0.005,
+                        "{model:?}/{woman}: a hovering body must not shift weight onto a knee"
+                    );
+                    offsets.push(state.off[J::Lift as usize].x);
+                }
+                let span = offsets.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+                    - offsets.iter().copied().fold(f32::INFINITY, f32::min);
+                assert!(
+                    span > 0.028,
+                    "{model:?}/{woman}: the whole figure should drift"
+                );
+            }
+        }
     }
 }

@@ -1329,6 +1329,8 @@ pub enum Move {
     Filch,
     /// A plain swing, bite, peck or kick.
     Strike,
+    /// An unarmed ghost reaches out instead of swinging an unseen weapon.
+    SpectralTouch,
     /// A straight lunge with the point (Measured Cut).
     Thrust,
     /// A follow-up blow from the other side (Second and Third Strike).
@@ -1406,10 +1408,21 @@ impl Move {
         })
     }
 
+    pub(crate) fn for_body(self, model: CreatureModel, armed: bool) -> Self {
+        if !armed
+            && self == Self::Strike
+            && matches!(model, CreatureModel::Ghost | CreatureModel::SolidGhost)
+        {
+            Self::SpectralTouch
+        } else {
+            self
+        }
+    }
+
     pub fn duration(self) -> f32 {
         match self {
             Move::Gesture | Move::Filch => 0.8,
-            Move::Strike => 0.62,
+            Move::Strike | Move::SpectralTouch => 0.62,
             Move::Thrust => 0.5,
             Move::Combo(_) => 0.55,
             Move::Hook => 0.65,
@@ -1436,7 +1449,7 @@ impl Move {
     pub fn impact(self) -> f32 {
         match self {
             Move::Gesture | Move::Filch => 0.4,
-            Move::Strike => 0.42,
+            Move::Strike | Move::SpectralTouch => 0.42,
             Move::Thrust => 0.38,
             Move::Combo(_) => 0.38,
             Move::Hook => 0.45,
@@ -1570,6 +1583,7 @@ struct DeathEntry {
     /// Time from the cue to the likely hit, excluding corridor-facing pre-roll.
     impact_delay: f32,
     speed: f32,
+    ghost_bank: f32,
     action: Option<(Move, f32)>,
 }
 
@@ -1579,6 +1593,10 @@ pub struct Anim {
     pub target_yaw: Option<f32>,
     walk: f32,
     speed: f32,
+    /// Smoothed visual turn lean, used by the legless ghost rig.
+    ghost_bank: f32,
+    /// Signed vertical travel of the ghost's root, for the damped cloth links.
+    ghost_climb: f32,
     contacts: WalkContacts,
     strike_entry: Option<StrikeEntryTransfer>,
     last: Vec3,
@@ -1613,6 +1631,8 @@ impl Anim {
             target_yaw: None,
             walk: 0.0,
             speed: 0.0,
+            ghost_bank: 0.0,
+            ghost_climb: 0.0,
             contacts: WalkContacts::default(),
             strike_entry: None,
             last: at,
@@ -1683,6 +1703,7 @@ impl Anim {
             started_at: self.time,
             impact_delay: 0.0,
             speed: self.speed,
+            ghost_bank: self.ghost_bank,
             action: self.action,
         });
         self.death_motion = motion;

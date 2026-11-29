@@ -143,7 +143,8 @@ fn ghost_descent(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, fall: f32) {
                 entry.started_at,
                 anim.seed,
                 entry.speed,
-                entry.action.is_none(),
+                entry.ghost_bank,
+                ghost_arms_free(entry.action.map(|(motion, _)| motion)),
             );
             let lift = J::Lift as usize;
             p.off[lift] = live.off[lift].lerp(p.off[lift], release);
@@ -489,6 +490,7 @@ mod tests {
                 anim.quiet = true;
                 anim.time = 1.15;
                 anim.speed = 0.38;
+                anim.ghost_bank = 0.60;
                 let live = pose(&rig, &mut anim, 0.0, 0.0, false, false);
                 let corpse = pose(&rig, &mut Anim::corpse(42), 0.0, 0.0, false, false);
                 let mut peaks = [Vec3::ZERO; 3];
@@ -502,6 +504,11 @@ mod tests {
                     assert!(
                         (entry.off[lift].y - live.off[lift].y).abs() < 0.005,
                         "{model:?}/{woman}/{motion:?}: a glide must not drop at the cue"
+                    );
+                    assert!(
+                        entry.rot[J::Torso as usize].angle_between(live.rot[J::Torso as usize])
+                            < 0.01,
+                        "{model:?}/{woman}/{motion:?}: the current bank must continue into the fall"
                     );
                     assert!(
                         entry.rot[J::ArmL as usize].angle_between(live.rot[J::ArmL as usize])

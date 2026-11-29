@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [1200,640],
+  "actors": [
+    {"id":"man-solid","model":"SolidGhost","seed":42,"body":{"woman":false,"build":1,"hair_tone":2,"beard":true},"outfit":"native","equipment":[],"position":[-2.28,-0.5,0],"yaw":0},
+    {"id":"man-spectral","model":"Ghost","seed":42,"body":{"woman":false,"build":1,"hair_tone":2,"beard":true},"outfit":"native","equipment":[],"position":[-0.76,-0.5,0],"yaw":0},
+    {"id":"woman-solid","model":"SolidGhost","seed":42,"body":{"woman":true,"build":1,"hair_tone":2},"outfit":"native","equipment":[],"position":[0.76,-0.5,0],"yaw":0},
+    {"id":"woman-spectral","model":"Ghost","seed":42,"body":{"woman":true,"build":1,"hair_tone":2},"outfit":"native","equipment":[],"position":[2.28,-0.5,0],"yaw":0}
+  ],
+  "cameras": [
+    {"id":"front","position":[0,1.55,5.85],"target":[0.34,0.2,-0.2],"fov_degrees":38},
+    {"id":"quarter","position":[2.75,1.72,5.6],"target":[0.5,0.2,-0.18],"fov_degrees":38},
+    {"id":"rear","position":[0.1,1.85,-6.5],"target":[0.2,0.05,0],"fov_degrees":36}
+  ],
+  "events": [
+    {"tick":12,"actor":"man-solid","operation":{"type":"velocity","value":[0,1.18,0.75]}},
+    {"tick":12,"actor":"man-spectral","operation":{"type":"velocity","value":[0,1.18,0.75]}},
+    {"tick":12,"actor":"woman-solid","operation":{"type":"velocity","value":[0,1.18,0.75]}},
+    {"tick":12,"actor":"woman-spectral","operation":{"type":"velocity","value":[0,1.18,0.75]}},
+    {"tick":43,"actor":"man-solid","operation":{"type":"velocity","value":[0.75,-1.2,0.15]}},
+    {"tick":43,"actor":"man-spectral","operation":{"type":"velocity","value":[0.75,-1.2,0.15]}},
+    {"tick":43,"actor":"woman-solid","operation":{"type":"velocity","value":[0.75,-1.2,0.15]}},
+    {"tick":43,"actor":"woman-spectral","operation":{"type":"velocity","value":[0.75,-1.2,0.15]}},
+    {"tick":50,"actor":"man-solid","operation":{"type":"action","name":"strike"}},
+    {"tick":50,"actor":"man-spectral","operation":{"type":"action","name":"strike"}},
+    {"tick":50,"actor":"woman-solid","operation":{"type":"action","name":"strike"}},
+    {"tick":50,"actor":"woman-spectral","operation":{"type":"action","name":"strike"}},
+    {"tick":72,"actor":"man-solid","operation":{"type":"velocity","value":[0,0,0]}},
+    {"tick":72,"actor":"man-spectral","operation":{"type":"velocity","value":[0,0,0]}},
+    {"tick":72,"actor":"woman-solid","operation":{"type":"velocity","value":[0,0,0]}},
+    {"tick":72,"actor":"woman-spectral","operation":{"type":"velocity","value":[0,0,0]}},
+    {"tick":73,"actor":"man-solid","operation":{"type":"death","motion":"stagger"}},
+    {"tick":73,"actor":"man-spectral","operation":{"type":"death","motion":"stagger"}},
+    {"tick":73,"actor":"woman-solid","operation":{"type":"death","motion":"stagger"}},
+    {"tick":73,"actor":"woman-spectral","operation":{"type":"death","motion":"stagger"}}
+  ],
+  "captures": [
+    {"tick":39,"name":"01-rise","camera":"quarter"},
+    {"tick":48,"name":"02-descending-turn","camera":"rear"},
+    {"tick":55,"name":"03-reach-entry","camera":"quarter"},
+    {"tick":67,"name":"04-reach-front","camera":"front"},
+    {"tick":67,"name":"05-reach-rear","camera":"rear"},
+    {"tick":80,"name":"06-death-entry","camera":"quarter"},
+    {"tick":149,"name":"07-stagger-fall","camera":"rear"},
+    {"tick":169,"name":"08-settled","camera":"quarter"}
+  ],
+  "floor_color": [0.14,0.16,0.21]
+}

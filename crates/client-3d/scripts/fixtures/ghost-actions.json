@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "hz": 30,
+  "viewport": [1200, 640],
+  "actors": [
+    {"id": "man-solid", "model": "SolidGhost", "seed": 42, "body": {"woman": false, "build": 1, "hair_tone": 2, "beard": true}, "outfit": "native", "equipment": [], "position": [-2.28, -0.5, 0], "yaw": 0},
+    {"id": "man-spectral", "model": "Ghost", "seed": 42, "body": {"woman": false, "build": 1, "hair_tone": 2, "beard": true}, "outfit": "native", "equipment": [], "position": [-0.76, -0.5, 0], "yaw": 0},
+    {"id": "woman-solid", "model": "SolidGhost", "seed": 42, "body": {"woman": true, "build": 1, "hair_tone": 2}, "outfit": "native", "equipment": [], "position": [0.76, -0.5, 0], "yaw": 0},
+    {"id": "woman-spectral", "model": "Ghost", "seed": 42, "body": {"woman": true, "build": 1, "hair_tone": 2}, "outfit": "native", "equipment": [], "position": [2.28, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "front", "position": [0, 1.55, 5.85], "target": [0, 0.2, -0.2], "fov_degrees": 31},
+    {"id": "quarter", "position": [2.75, 1.72, 5.6], "target": [0.18, 0.2, -0.18], "fov_degrees": 30}
+  ],
+  "events": [
+    {"tick": 12, "actor": "man-solid", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 12, "actor": "man-spectral", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 12, "actor": "woman-solid", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 12, "actor": "woman-spectral", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 22, "actor": "man-solid", "operation": {"type": "death", "motion": "collapse"}},
+    {"tick": 22, "actor": "man-spectral", "operation": {"type": "death", "motion": "collapse"}},
+    {"tick": 22, "actor": "woman-solid", "operation": {"type": "death", "motion": "collapse"}},
+    {"tick": 22, "actor": "woman-spectral", "operation": {"type": "death", "motion": "collapse"}},
+    {"tick": 60, "actor": "man-solid", "operation": {"type": "teleport", "position": [-2.28, -0.5, 0], "yaw": 0}},
+    {"tick": 60, "actor": "man-spectral", "operation": {"type": "teleport", "position": [-0.76, -0.5, 0], "yaw": 0}},
+    {"tick": 60, "actor": "woman-solid", "operation": {"type": "teleport", "position": [0.76, -0.5, 0], "yaw": 0}},
+    {"tick": 60, "actor": "woman-spectral", "operation": {"type": "teleport", "position": [2.28, -0.5, 0], "yaw": 0}},
+    {"tick": 72, "actor": "man-solid", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 72, "actor": "man-spectral", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 72, "actor": "woman-solid", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 72, "actor": "woman-spectral", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 82, "actor": "man-solid", "operation": {"type": "death", "motion": "stagger"}},
+    {"tick": 82, "actor": "man-spectral", "operation": {"type": "death", "motion": "stagger"}},
+    {"tick": 82, "actor": "woman-solid", "operation": {"type": "death", "motion": "stagger"}},
+    {"tick": 82, "actor": "woman-spectral", "operation": {"type": "death", "motion": "stagger"}},
+    {"tick": 135, "actor": "man-solid", "operation": {"type": "teleport", "position": [-2.28, -0.5, 0], "yaw": 0}},
+    {"tick": 135, "actor": "man-spectral", "operation": {"type": "teleport", "position": [-0.76, -0.5, 0], "yaw": 0}},
+    {"tick": 135, "actor": "woman-solid", "operation": {"type": "teleport", "position": [0.76, -0.5, 0], "yaw": 0}},
+    {"tick": 135, "actor": "woman-spectral", "operation": {"type": "teleport", "position": [2.28, -0.5, 0], "yaw": 0}},
+    {"tick": 147, "actor": "man-solid", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 147, "actor": "man-spectral", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 147, "actor": "woman-solid", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 147, "actor": "woman-spectral", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 157, "actor": "man-solid", "operation": {"type": "death", "motion": "dramatic"}},
+    {"tick": 157, "actor": "man-spectral", "operation": {"type": "death", "motion": "dramatic"}},
+    {"tick": 157, "actor": "woman-solid", "operation": {"type": "death", "motion": "dramatic"}},
+    {"tick": 157, "actor": "woman-spectral", "operation": {"type": "death", "motion": "dramatic"}}
+  ],
+  "captures": [
+    {"tick": 8, "name": "01-hover", "camera": "front"},
+    {"tick": 21, "name": "02-open-palm", "camera": "front"},
+    {"tick": 34, "name": "03-collapse", "camera": "quarter"},
+    {"tick": 57, "name": "04-collapse-settled", "camera": "quarter"},
+    {"tick": 81, "name": "05-reach-again", "camera": "quarter"},
+    {"tick": 90, "name": "06-stagger", "camera": "quarter"},
+    {"tick": 133, "name": "07-stagger-settled", "camera": "quarter"},
+    {"tick": 156, "name": "08-reach-again", "camera": "quarter"},
+    {"tick": 192, "name": "09-dramatic-rise", "camera": "quarter"},
+    {"tick": 222, "name": "10-dramatic-fall", "camera": "quarter"},
+    {"tick": 257, "name": "11-dramatic-settled", "camera": "quarter"}
+  ],
+  "floor_color": [0.14, 0.16, 0.21]
+}
