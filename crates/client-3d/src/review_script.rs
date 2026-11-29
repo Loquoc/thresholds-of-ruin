@@ -759,7 +759,8 @@ fn apply_operation(
     match operation {
         Operation::Action { name } => {
             if let Some(action) = schema::action(name).expect("validated action") {
-                anim.act(action);
+                let model = schema::model(&spec.model).expect("validated model");
+                anim.act(action.for_body(model, spec.held_item.is_some()));
             } else {
                 anim.action = None;
             }

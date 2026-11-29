@@ -2412,3 +2412,48 @@ fn haunted_chapel_ghost_uses_the_same_disclosed_body_on_both_planes() {
     assert_eq!(ethereal.model, CreatureModel::SolidGhost);
     assert_eq!(ethereal.appearance_seed, material.appearance_seed);
 }
+
+#[test]
+fn basic_melee_uses_a_ghost_touch_only_with_no_disclosed_weapon() {
+    for (model, armed, expected) in [
+        (CreatureModel::Ghost, false, Move::SpectralTouch),
+        (CreatureModel::SolidGhost, false, Move::SpectralTouch),
+        (CreatureModel::Ghost, true, Move::Strike),
+        (CreatureModel::Human, false, Move::Strike),
+    ] {
+        let mut app = app(model);
+        app.add_systems(Update, react.after(refresh_held));
+        let caster = {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            let actor = &mut fixture.0.actors[0];
+            if armed {
+                actor.wearing.weapons[0] = Some(tor_client_3d_model::ItemModel::ShortSword);
+            }
+            actor.id
+        };
+        update(&mut app);
+        app.world_mut()
+            .resource_mut::<Fixture>()
+            .0
+            .events
+            .push(Happening::Ability {
+                caster: Some(caster),
+                target: None,
+                id: "basic_melee".into(),
+                name: "display text is not a cue".into(),
+                outcome: tor_protocol::AbilityOutcome::Applied,
+                strike: None,
+            });
+        app.update();
+        let world = app.world();
+        let entity = world.resource::<Game>().actors[&caster];
+        assert_eq!(
+            world
+                .get::<Anim>(entity)
+                .unwrap()
+                .action
+                .map(|(action, _)| action),
+            Some(expected)
+        );
+    }
+}

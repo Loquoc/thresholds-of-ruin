@@ -1035,10 +1035,11 @@ pub(super) fn react(
                     continue;
                 };
                 let self_targeted = caster.is_some() && caster == target;
-                let action = Move::for_ability(&id, strike);
                 let Ok((caster_body, _)) = bodies.get(caster_entity) else {
                     continue;
                 };
+                let armed = caster_body.wearing.weapons.iter().any(Option::is_some);
+                let action = Move::for_ability(&id, strike).for_body(caster_body.model, armed);
                 let from = (caster_body.goal, caster_body.height);
                 let to = target_entity
                     .filter(|_| !self_targeted)
