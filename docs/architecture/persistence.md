@@ -215,9 +215,11 @@ history segments, and package indices. Loading bounds the row length before
 allocating its frame.
 
 Compact canonical JSON payloads omit empty default collections and `None`
-optional fields on archive/record/world types, pool duplicate `PreparedActor` and
-`ItemSpec` definitions in `PopulationPlan`, and encode world geometry, lighting,
-region slices, and region navigation maps as strictly ordered compact tuples.
+optional fields on archive, record, world, plane, and detached region types,
+pool duplicate `PreparedActor` and `ItemSpec` definitions in `PopulationPlan`,
+pool equal `PlaneState` and `ScriptState` values in checkpoint `SharedState`,
+and encode world geometry, plane topology, lighting, region slices, and region
+navigation maps as strictly ordered compact tuples.
 Unknown/missing required fields, duplicate keys, unsorted or unreferenced pool
 entries, wrong versions, kinds, gaps, identity mismatches, bad checksums, and
 inconsistent deterministic replay fail closed. Committed corruption is not

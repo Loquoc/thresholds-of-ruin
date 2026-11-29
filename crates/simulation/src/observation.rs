@@ -1433,8 +1433,8 @@ impl Game {
         };
         if self.planes.is_some() {
             // Actors on other planes perceived as if here: a cross-plane
-            // striker's channel sight and glimpses.
-            for (other_id, location) in self.cross_plane_rows(id) {
+            // striker's channel sight and glimpses, reusing `view.plane` echoes.
+            for (other_id, location) in self.cross_plane_rows_with_plane(id, view.plane.as_ref()) {
                 if !cells.contains(&location) {
                     continue;
                 }

@@ -51,7 +51,9 @@ struct Entry {
     topology: u64,
     /// Every region the scene read, with its version when the scene was built.
     regions: Vec<(RegionId, u64)>,
-    cells: Vec<SightCell>,
+    cells: Arc<[SightCell]>,
+    /// Sorted, deduplicated visible cell locations for O(log N) membership probes.
+    locations: Arc<[Location]>,
     /// Geometry witnesses used only for acceleration, never loading pins.
     proof: Vec<(RegionId, u64)>,
     lighting: Vec<(RegionId, u64)>,
@@ -268,6 +270,28 @@ impl SightCache {
         self.get_mode(eye, frame, radius, SightMode::Geometry)
     }
 
+    pub(crate) fn get_shared(
+        &self,
+        eye: Location,
+        frame: u8,
+        radius: u8,
+    ) -> Option<Arc<[SightCell]>> {
+        let scenes = self.scenes.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = self.scene(&scenes, (eye, frame, radius, SightMode::Geometry))?;
+        Some(Arc::clone(&entry.cells))
+    }
+
+    pub(crate) fn get_locations(
+        &self,
+        eye: Location,
+        frame: u8,
+        radius: u8,
+    ) -> Option<Arc<[Location]>> {
+        let scenes = self.scenes.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = self.scene(&scenes, (eye, frame, radius, SightMode::Geometry))?;
+        Some(Arc::clone(&entry.locations))
+    }
+
     pub(crate) fn get_mode(
         &self,
         eye: Location,
@@ -277,7 +301,7 @@ impl SightCache {
     ) -> Option<Vec<SightCell>> {
         let scenes = self.scenes.lock().unwrap_or_else(|e| e.into_inner());
         let entry = self.scene(&scenes, (eye, frame, radius, mode))?;
-        Some(entry.cells.clone())
+        Some(entry.cells.to_vec())
     }
 
     /// The regions a still-valid cached scene read.
@@ -332,6 +356,9 @@ impl SightCache {
         let mut visible: Vec<_> = cells.iter().map(|c| c.location.region).collect();
         visible.sort();
         visible.dedup();
+        let mut locations: Vec<_> = cells.iter().map(|c| c.location).collect();
+        locations.sort_unstable();
+        locations.dedup();
         let regions: Vec<_> = regions.into_iter().collect();
         let lighting = if mode == SightMode::Illuminated {
             regions
@@ -352,7 +379,8 @@ impl SightCache {
                 .into_iter()
                 .map(|region| (region, self.version(region)))
                 .collect(),
-            cells: cells.to_vec(),
+            cells: Arc::from(cells),
+            locations: Arc::from(locations),
             visible,
         };
         let mut scenes = self.scenes.lock().unwrap_or_else(|e| e.into_inner());

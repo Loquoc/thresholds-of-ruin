@@ -80,9 +80,10 @@ class RogueActivationCandidateProcesses(ProcessTestCase):
                 _, _, _, _, raw = decode_frame(frame, magic=b"TORR", kind=KIND_REGION, sequence=record)
                 detached = json.loads(raw)
                 for key in ("actors", "items"):
-                    self.assertFalse(set(saved[key]) & set(detached[key]), "Owned identity cannot be duplicated")
-                    saved[key].update(detached[key])
-                saved["frozen_at"].update(detached["stamps"])
+                    entries = detached.get(key, {})
+                    self.assertFalse(set(saved[key]) & set(entries), "Owned identity cannot be duplicated")
+                    saved[key].update(entries)
+                saved["frozen_at"].update(detached.get("stamps", {}))
         return saved
 
     def candidate_restart(self, selected, depth, checkpoint_interval, *, seed=42):

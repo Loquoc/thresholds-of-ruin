@@ -125,6 +125,44 @@ pub struct RegionSlice {
 }
 
 impl RegionSlice {
+    /// Construct an empty, unlinked box region slice (e.g. a derived plane
+    /// shadow with no walls, doors, traps, passages or cell overrides) without
+    /// building and detaching a temporary [`World`].
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::InvalidEndpoint`] if `gravity` is present and not a valid
+    /// world gravity vector.
+    pub fn empty_box(
+        region: Region,
+        gravity: Option<[i32; 3]>,
+        lit: bool,
+    ) -> Result<Self, WorldError> {
+        if gravity.is_some_and(|vector| !crate::topology::valid_gravity(vector)) {
+            return Err(WorldError::InvalidEndpoint);
+        }
+        Ok(Self {
+            named_stairs: BTreeMap::new(),
+            named_anchors: BTreeMap::new(),
+            region,
+            chamber: None,
+            gravity,
+            doors: BTreeMap::new(),
+            secret_doors: BTreeMap::new(),
+            traps: BTreeMap::new(),
+            passages: BTreeMap::new(),
+            physical_vertical: BTreeSet::new(),
+            solid_boundaries: BTreeSet::new(),
+            cell_gravity: BTreeMap::new(),
+            terrain: BTreeMap::new(),
+            lighting: (!lit).then(|| crate::lighting::RegionLight {
+                default: false,
+                cells: Shared::default(),
+            }),
+            place_hints: BTreeMap::new(),
+        })
+    }
+
     /// The region identity carried by this payload's metadata.
     pub fn id(&self) -> RegionId {
         self.region.id

@@ -576,12 +576,35 @@ impl Package {
         shadows
     }
 
-    /// The plane and material source of a family shadow region.
+    /// The plane and material source of a family shadow region (zero allocation).
     pub(crate) fn family_shadow(&self, region: u64) -> Option<(&str, u64)> {
-        self.family_shadows().into_iter().find_map(|shadow| {
-            let offset = region.checked_sub(shadow.first)?;
-            (offset < shadow.span).then(|| (shadow.plane, shadow.base + offset))
-        })
+        if self.manifest.planes.is_empty() || self.manifest.procedural_worlds.is_empty() {
+            return None;
+        }
+        for (family_id, family) in &self.manifest.procedural_worlds {
+            let Some(span) = crate::procedural_world::family_block_size(family) else {
+                continue;
+            };
+            let Some(offset) = region.checked_sub(family.base_region) else {
+                continue;
+            };
+            if offset < span {
+                continue;
+            }
+            let slot_index = offset / span;
+            let mut k = 0u64;
+            for (plane, decl) in &self.manifest.planes {
+                for derived_family in &decl.derive_families {
+                    if derived_family == family_id {
+                        k += 1;
+                        if k == slot_index {
+                            return Some((plane.as_str(), family.base_region + (offset % span)));
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Overlap ranges for every family derived onto a plane.

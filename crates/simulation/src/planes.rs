@@ -122,16 +122,23 @@ pub enum ReturnPolicy {
     None,
 }
 
+impl ReturnPolicy {
+    fn is_default(&self) -> bool {
+        *self == Self::Action
+    }
+}
+
 /// An actor away from its home plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlaneStay {
     pub home: PlaneId,
+    #[serde(default, skip_serializing_if = "ReturnPolicy::is_default")]
     pub returns: ReturnPolicy,
     /// When the stay ends by itself. The forced return is attempted at the
     /// actor's next action boundary at or after this tick; a blocked return
     /// keeps the stay and is retried at the following boundary.
-    #[serde(deserialize_with = "crate::bounded::required_option")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
 }
 
@@ -173,6 +180,7 @@ pub enum ShiftResult {
 #[serde(deny_unknown_fields)]
 pub struct PlaneState {
     specs: BTreeMap<PlaneId, PlaneSpec>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     stays: BTreeMap<ActorId, PlaneStay>,
     /// Planes each observer knows. The material plane is always known.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -527,6 +535,18 @@ impl Game {
             .is_some_and(|state| state.known.entry(id).or_default().insert(plane))
     }
 
+    fn plane_channel_eye(&self, id: ActorId) -> Option<(&crate::Actor, Location, u8)> {
+        let actor = self.actors.get(&id)?;
+        let cells = self.body_cells(actor.location, actor.orientation, &actor.body)?;
+        let (eye_location, eye_frame) = actor
+            .body
+            .cells
+            .iter()
+            .zip(cells)
+            .find_map(|(offset, cell)| (*offset == actor.body.eye).then_some(cell))?;
+        Some((actor, eye_location, eye_frame))
+    }
+
     /// What an observer perceives of other planes through its plane's
     /// channels. Each channel runs an ordinary eye pass on the other plane
     /// from the counterpart of the observer's eye cell, within the channel's
@@ -536,35 +556,29 @@ impl Game {
         let Some(state) = self.planes.as_ref() else {
             return Vec::new();
         };
-        let Some(actor) = self.actors.get(&id) else {
+        let Some((actor, eye_location, eye_frame)) = self.plane_channel_eye(id) else {
             return Vec::new();
         };
         let Some(spec) = state.specs.get(&self.world.plane_of(actor.location.region)) else {
             return Vec::new();
         };
-        let Some(cells) = self.body_cells(actor.location, actor.orientation, &actor.body) else {
+        if spec.channels.is_empty() {
             return Vec::new();
-        };
-        let Some((eye_location, eye_frame)) = actor
-            .body
-            .cells
-            .iter()
-            .zip(cells)
-            .find_map(|(offset, cell)| (*offset == actor.body.eye).then_some(cell))
-        else {
-            return Vec::new();
-        };
+        }
         let eye = actor.body.eye;
-        let mut views = Vec::new();
+        let mut views = Vec::with_capacity(spec.channels.len());
         for channel in &spec.channels {
             let Some((mapped, rotation)) = self.world.counterpart(eye_location, channel.to) else {
                 continue;
             };
             let frame = compose_rotation(eye_frame, rotation);
             let mut seen = Vec::new();
-            let mut at = std::collections::BTreeMap::new();
+            let mut at = std::collections::HashMap::new();
             if !self.world.is_wall(mapped) {
-                for cell in self.world.eye_scene(mapped, frame, channel.range) {
+                let cells = self.world.eye_scene_shared(mapped, frame, channel.range);
+                seen.reserve(cells.len());
+                at.reserve(cells.len());
+                for cell in cells.iter() {
                     let offset = tor_world::Position {
                         x: cell.offset.x + eye[0],
                         y: cell.offset.y + eye[1],
@@ -579,24 +593,35 @@ impl Game {
                     });
                 }
             }
+            crate::diagnostics::plane_channel_cells(seen.len());
             let mut actors = Vec::new();
-            for (&other, subject) in self.actors.iter() {
-                if other == id || !subject.alive() || subject.guise.appearance().is_some() {
-                    continue;
-                }
-                let name = crate::observation::projected_actor_name(actor, subject).to_owned();
-                let Some(body) =
-                    self.body_cells(subject.location, subject.orientation, &subject.body)
-                else {
-                    continue;
-                };
-                for (location, _) in body {
-                    if let Some(offset) = at.get(&location) {
-                        actors.push(ChannelActor {
-                            actor: other,
-                            offset: *offset,
-                            name: name.clone(),
-                        });
+            if !at.is_empty() {
+                for (&other, subject) in self.actors.iter() {
+                    if other == id
+                        || !subject.alive()
+                        || subject.guise.appearance().is_some()
+                        || self.world.plane_of(subject.location.region) != channel.to
+                    {
+                        continue;
+                    }
+                    crate::diagnostics::plane_channel_actor_scan();
+                    let Some(body) =
+                        self.body_cells(subject.location, subject.orientation, &subject.body)
+                    else {
+                        continue;
+                    };
+                    let mut name: Option<String> = None;
+                    for (location, _) in body {
+                        if let Some(offset) = at.get(&location) {
+                            let label = name.get_or_insert_with(|| {
+                                crate::observation::projected_actor_name(actor, subject).to_owned()
+                            });
+                            actors.push(ChannelActor {
+                                actor: other,
+                                offset: *offset,
+                                name: label.clone(),
+                            });
+                        }
                     }
                 }
             }
@@ -727,11 +752,10 @@ impl Game {
         }))
     }
 
-    /// Actors an observer perceives on other planes as if they stood on its
-    /// own: what a cross-plane striker sees through its channels, and what it
-    /// glimpses. Each row is one target body cell at its counterpart location
-    /// on the observer's plane.
-    pub(crate) fn cross_plane_rows(&self, id: ActorId) -> Vec<(ActorId, Location)> {
+    /// Distinct actors on other planes perceived by `id` (through glimpses or
+    /// cross-plane striker channels) that have at least one counterpart cell on
+    /// `id`'s plane, without materializing presentation cells or names.
+    pub(crate) fn cross_plane_perceived_actors(&self, id: ActorId) -> Vec<ActorId> {
         let Some(state) = self.planes.as_ref() else {
             return Vec::new();
         };
@@ -742,10 +766,153 @@ impl Game {
         let mut targets: std::collections::BTreeSet<ActorId> =
             state.glimpses.get(&id).cloned().unwrap_or_default();
         if self.reaches_across(id) {
-            for view in self.plane_channel_views(id) {
-                targets.extend(view.actors.iter().map(|seen| seen.actor));
+            if let Some(spec) = state.specs.get(&own) {
+                if !spec.channels.is_empty() {
+                    if let Some((_, eye_location, eye_frame)) = self.plane_channel_eye(id) {
+                        for channel in &spec.channels {
+                            let candidates: Vec<(ActorId, &crate::Actor)> = self
+                                .actors
+                                .iter()
+                                .filter(|(&other, subject)| {
+                                    other != id
+                                        && !targets.contains(&other)
+                                        && subject.alive()
+                                        && subject.guise.appearance().is_none()
+                                        && self.world.plane_of(subject.location.region)
+                                            == channel.to
+                                })
+                                .map(|(&other, subject)| (other, subject))
+                                .collect();
+                            if candidates.is_empty() {
+                                continue;
+                            }
+                            let Some((mapped, rotation)) =
+                                self.world.counterpart(eye_location, channel.to)
+                            else {
+                                continue;
+                            };
+                            if self.world.is_wall(mapped) {
+                                continue;
+                            }
+                            let frame = compose_rotation(eye_frame, rotation);
+                            let visible =
+                                self.world.eye_scene_locations(mapped, frame, channel.range);
+                            if visible.is_empty() {
+                                continue;
+                            }
+                            for (other, subject) in candidates {
+                                crate::diagnostics::plane_channel_actor_scan();
+                                let Some(body) = self.body_cells(
+                                    subject.location,
+                                    subject.orientation,
+                                    &subject.body,
+                                ) else {
+                                    continue;
+                                };
+                                if body
+                                    .iter()
+                                    .any(|(loc, _)| visible.binary_search(loc).is_ok())
+                                {
+                                    targets.insert(other);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+        targets
+            .into_iter()
+            .filter(|&target| self.has_cross_plane_counterpart(target, own))
+            .collect()
+    }
+
+    fn has_cross_plane_counterpart(&self, target: ActorId, own: PlaneId) -> bool {
+        let Some(subject) = self.actors.get(&target).filter(|subject| subject.alive()) else {
+            return false;
+        };
+        if self.world.plane_of(subject.location.region) == own {
+            return false;
+        }
+        let Some(cells) = self.body_cells(subject.location, subject.orientation, &subject.body)
+        else {
+            return false;
+        };
+        cells
+            .into_iter()
+            .any(|(location, _)| self.world.counterpart(location, own).is_some())
+    }
+
+    /// Bounded single-subject cross-plane visibility check: never enumerates
+    /// unrelated actors or builds presentation cells.
+    pub(crate) fn cross_plane_sees_actor(&self, observer: ActorId, subject: ActorId) -> bool {
+        if observer == subject {
+            return false;
+        }
+        let Some(state) = self.planes.as_ref() else {
+            return false;
+        };
+        let (Some(actor), Some(target)) = (self.actors.get(&observer), self.actors.get(&subject))
+        else {
+            return false;
+        };
+        if !target.alive() {
+            return false;
+        }
+        let own = self.world.plane_of(actor.location.region);
+        let target_plane = self.world.plane_of(target.location.region);
+        if own == target_plane {
+            return false;
+        }
+        let Some(body) = self.body_cells(target.location, target.orientation, &target.body) else {
+            return false;
+        };
+        if !body
+            .iter()
+            .any(|(loc, _)| self.world.counterpart(*loc, own).is_some())
+        {
+            return false;
+        }
+        if self.glimpses(observer, subject) {
+            return true;
+        }
+        if !self.reaches_across(observer) || target.guise.appearance().is_some() {
+            return false;
+        }
+        let Some(spec) = state.specs.get(&own) else {
+            return false;
+        };
+        let Some((_, eye_location, eye_frame)) = self.plane_channel_eye(observer) else {
+            return false;
+        };
+        for channel in &spec.channels {
+            if channel.to != target_plane {
+                continue;
+            }
+            let Some((mapped, rotation)) = self.world.counterpart(eye_location, channel.to) else {
+                continue;
+            };
+            if self.world.is_wall(mapped) {
+                continue;
+            }
+            let frame = compose_rotation(eye_frame, rotation);
+            let visible = self.world.eye_scene_locations(mapped, frame, channel.range);
+            crate::diagnostics::plane_channel_actor_scan();
+            if body
+                .iter()
+                .any(|(loc, _)| visible.binary_search(loc).is_ok())
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn cross_plane_rows_for_targets(
+        &self,
+        own: PlaneId,
+        targets: impl IntoIterator<Item = ActorId>,
+    ) -> Vec<(ActorId, Location)> {
         let mut rows = Vec::new();
         for target in targets {
             let Some(subject) = self.actors.get(&target).filter(|subject| subject.alive()) else {
@@ -765,6 +932,34 @@ impl Game {
             }
         }
         rows
+    }
+
+    /// Actors an observer perceives on other planes as if they stood on its
+    /// own, reusing an already-computed [`PlaneObservation`] when available.
+    pub(crate) fn cross_plane_rows_with_plane(
+        &self,
+        id: ActorId,
+        plane_view: Option<&PlaneObservation>,
+    ) -> Vec<(ActorId, Location)> {
+        let Some(state) = self.planes.as_ref() else {
+            return Vec::new();
+        };
+        let Some(actor) = self.actors.get(&id) else {
+            return Vec::new();
+        };
+        let own = self.world.plane_of(actor.location.region);
+        if let Some(plane_view) = plane_view {
+            let mut targets: std::collections::BTreeSet<ActorId> =
+                state.glimpses.get(&id).cloned().unwrap_or_default();
+            if self.reaches_across(id) {
+                for (view, _, _) in &plane_view.echoes {
+                    targets.extend(view.actors.iter().map(|seen| seen.actor));
+                }
+            }
+            return self.cross_plane_rows_for_targets(own, targets);
+        }
+        let targets = self.cross_plane_perceived_actors(id);
+        self.cross_plane_rows_for_targets(own, targets)
     }
 
     /// Whether a strike from `actor` passes harmlessly through `target`: the

@@ -440,6 +440,60 @@ impl World {
         cells
     }
 
+    /// Shared zero-copy view of [`World::eye_scene`] when cached.
+    pub fn eye_scene_shared(
+        &self,
+        eye: Location,
+        frame: u8,
+        radius: u8,
+    ) -> std::sync::Arc<[SightCell]> {
+        if let Some(cells) = self.sight.get_shared(eye, frame, radius) {
+            return cells;
+        }
+        let BuiltScene {
+            cells,
+            read: regions,
+            proof,
+        } = self.build_eye_scene(eye, frame, radius, false);
+        if let Some(regions) = regions {
+            self.sight
+                .insert(eye, frame, radius, regions, &cells, &proof);
+            if let Some(shared) = self.sight.get_shared(eye, frame, radius) {
+                return shared;
+            }
+        }
+        std::sync::Arc::from(cells)
+    }
+
+    /// Sorted, deduplicated visible cell locations for [`World::eye_scene`],
+    /// shared without copying when cached.
+    pub fn eye_scene_locations(
+        &self,
+        eye: Location,
+        frame: u8,
+        radius: u8,
+    ) -> std::sync::Arc<[Location]> {
+        if let Some(locations) = self.sight.get_locations(eye, frame, radius) {
+            return locations;
+        }
+        let BuiltScene {
+            cells,
+            read: regions,
+            proof,
+        } = self.build_eye_scene(eye, frame, radius, false);
+        if let Some(regions) = regions {
+            self.sight
+                .insert(eye, frame, radius, regions, &cells, &proof);
+            if let Some(locations) = self.sight.get_locations(eye, frame, radius) {
+                return locations;
+            }
+        }
+        let mut locations: Vec<_> = cells.iter().map(|cell| cell.location).collect();
+        locations.sort_unstable();
+        locations.dedup();
+        std::sync::Arc::from(locations)
+    }
+
     /// Every region [`World::eye_scene`] reads for this eye: the regions it
     /// entered and every region linked from them. The scene is exact only
     /// while all of them are loaded. `None` when the eye's region isn't.

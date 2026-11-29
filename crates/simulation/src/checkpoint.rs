@@ -154,14 +154,12 @@ pub struct Snapshot {
     floor_activation: Option<PopulationSnapshot>,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     unique_retrieval: Option<RetrievalSnapshot>,
-    /// Scenario script values, omitted for unscripted games so their saves are
-    /// unchanged.
+    /// Scenario script state in [`SharedState`], omitted for unscripted games.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    script: Option<crate::scripting::ScriptState>,
-    /// Plane rules and stays, omitted for games without planes so their saves
-    /// are unchanged.
+    script: Option<usize>,
+    /// Plane rules and stays in [`SharedState`], omitted for games without planes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    planes: Option<crate::planes::PlaneState>,
+    planes: Option<usize>,
 }
 
 fn read_events<'de, D: serde::Deserializer<'de>>(
@@ -293,6 +291,12 @@ pub struct SharedState {
     floor_activations: Vec<crate::floor_activation::ActivationState>,
     #[serde(deserialize_with = "read_retrieval_policies")]
     retrieval_policies: Vec<Shared<crate::unique_retrieval::UniqueRetrievalPolicy>>,
+    /// Identical script states across rewind boundaries are encoded once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scripts: Vec<crate::scripting::ScriptState>,
+    /// Identical plane states across rewind boundaries are encoded once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    planes: Vec<crate::planes::PlaneState>,
 }
 /// Actor identities use JSON object keys, preserving the existing directory
 /// shape while replacing each complete value with its checkpoint-local index.
@@ -1303,8 +1307,26 @@ impl Game {
                     entries: state.entries.clone(),
                 }
             }),
-            script: self.script.clone(),
-            planes: self.planes.clone(),
+            script: self.script.as_ref().map(|state| {
+                let scripts = &mut shared.scripts;
+                scripts
+                    .iter()
+                    .position(|pooled| pooled == state)
+                    .unwrap_or_else(|| {
+                        scripts.push(state.clone());
+                        scripts.len() - 1
+                    })
+            }),
+            planes: self.planes.as_ref().map(|state| {
+                let planes = &mut shared.planes;
+                planes
+                    .iter()
+                    .position(|pooled| pooled == state)
+                    .unwrap_or_else(|| {
+                        planes.push(state.clone());
+                        planes.len() - 1
+                    })
+            }),
             lifecycle: (!self.lifecycle.is_empty()).then(|| {
                 let lifecycles = &mut shared.lifecycles;
                 lifecycles
@@ -1343,6 +1365,33 @@ impl Game {
     ) -> Result<Self, PersistError> {
         let items = context.items(snapshot.items)?;
         let population_base = snapshot.floor_activation.as_ref().map(|state| state.state);
+        let script = match snapshot.script {
+            None => None,
+            Some(index) => Some(context.shared.scripts.get(index).cloned().ok_or(
+                PersistError::MissingShared {
+                    table: "scripts",
+                    index,
+                },
+            )?),
+        };
+        let planes = match snapshot.planes {
+            None => None,
+            Some(index) => {
+                let state =
+                    context
+                        .shared
+                        .planes
+                        .get(index)
+                        .ok_or(PersistError::MissingShared {
+                            table: "planes",
+                            index,
+                        })?;
+                if !state.valid() {
+                    return Err(PersistError::World);
+                }
+                Some(state.clone())
+            }
+        };
         let mut game = Self {
             content: context.content.clone(),
             combat: snapshot.combat.with_ai(
@@ -1445,12 +1494,9 @@ impl Game {
             trap_resolution: None,
             body_return_finalization: Default::default(),
             host_region_continuation: false,
-            hook_mask: snapshot.script.as_ref().map_or(0, |state| state.mask()),
-            script: snapshot.script,
-            planes: match snapshot.planes {
-                Some(state) if !state.valid() => return Err(PersistError::World),
-                planes => planes,
-            },
+            hook_mask: script.as_ref().map_or(0, |state| state.mask()),
+            script,
+            planes,
             hook_port: Default::default(),
             script_report: Default::default(),
             lifecycle: match snapshot.lifecycle {

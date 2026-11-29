@@ -6,7 +6,7 @@
 //! produced itself. Single-region work falls back on demand; generation groups
 //! wait for their specific result to avoid running duplicate floor generation.
 //! See `docs/architecture/streaming.md` and `docs/reference/generation.md`.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
@@ -89,6 +89,8 @@ struct CostCatalog {
     builds: BTreeMap<RegionId, PreparationCost>,
     groups: BTreeMap<RegionId, PreparationCost>,
     families: BTreeMap<String, crate::procedural_world::WorldFamily>,
+    /// Derived procedural family shadow spans: `(first, span, cost_per_region)`.
+    family_shadows: Vec<(u64, u64, PreparationCost)>,
     seed: u64,
 }
 
@@ -105,6 +107,17 @@ impl CostCatalog {
                 )
             })
             .collect();
+        // Authored derived plane regions have their source's interior size and no chamber shell.
+        for decl in package.manifest.planes.values() {
+            for derive in &decl.derive {
+                if let Some(source) = package.index.region(derive.from) {
+                    builds.insert(
+                        RegionId(derive.id),
+                        PreparationCost::region(source.size, false),
+                    );
+                }
+            }
+        }
         let mut groups = BTreeMap::new();
         for group in package.manifest.generation_groups.values() {
             let cost = group
@@ -126,10 +139,23 @@ impl CostCatalog {
                 builds.insert(RegionId(*member), cost);
             }
         }
+        let family_shadows = package
+            .family_shadows()
+            .into_iter()
+            .map(|shadow| {
+                let size = [shadow.max.x + 1, shadow.max.y + 1, shadow.max.z + 1];
+                (
+                    shadow.first,
+                    shadow.span,
+                    PreparationCost::region(size, false),
+                )
+            })
+            .collect();
         Self {
             builds,
             groups,
             families: package.manifest.procedural_worlds.clone(),
+            family_shadows,
             seed,
         }
     }
@@ -139,6 +165,12 @@ impl CostCatalog {
             Job::Build(region) => {
                 if let Some(cost) = self.builds.get(&region) {
                     return *cost;
+                }
+                if let Some(cost) = self.family_shadows.iter().find_map(|&(first, span, cost)| {
+                    let offset = region.0.checked_sub(first)?;
+                    (offset < span).then_some(cost)
+                }) {
+                    return cost;
                 }
                 region
             }
@@ -181,7 +213,7 @@ struct State {
     #[cfg(test)]
     completed: Vec<Job>,
     /// Jobs still to do, in request order.
-    queue: Vec<Job>,
+    queue: VecDeque<Job>,
     /// The job the thread is doing now.
     running: Option<Job>,
     /// Finished jobs not yet taken.
@@ -266,7 +298,7 @@ impl Preloader {
         s.ready.retain(|job, _| wanted.contains(job));
         s.ready_groups.retain(|job, _| wanted.contains(job));
         let running = s.running;
-        let mut queue = Vec::new();
+        let mut queue = VecDeque::new();
         for job in s.demanded.iter().copied().chain(jobs.iter().copied()) {
             if wanted.contains(&job)
                 && !queue.contains(&job)
@@ -274,7 +306,7 @@ impl Preloader {
                 && !s.ready_groups.contains_key(&job)
                 && Some(job) != running
             {
-                queue.push(job);
+                queue.push_back(job);
             }
         }
         s.wanted = wanted;
@@ -364,7 +396,7 @@ impl Preloader {
         }
         if !s.ready_groups.contains_key(&job) && s.running != Some(job) {
             s.queue.retain(|queued| *queued != job);
-            s.queue.insert(0, job);
+            s.queue.push_front(job);
         }
         self.inner.wake.notify_all();
         loop {
@@ -422,7 +454,7 @@ fn run(inner: &Inner, package: &Package, index: &PackageIndex, seed: u64) {
                 }
                 s = inner.wake.wait(s).unwrap();
             }
-            let job = s.queue.remove(0);
+            let job = s.queue.pop_front().expect("nonempty queue");
             s.running = Some(job);
             (job, s.disk.clone())
         };
@@ -630,7 +662,7 @@ mod tests {
             while !state.demanded.contains(&demanded) {
                 state = preload.inner.wake.wait(state).unwrap();
             }
-            assert_eq!(state.queue.first(), Some(&demanded));
+            assert_eq!(state.queue.front(), Some(&demanded));
             assert!(preload.inner.total_cost(state.wanted.iter()).fits());
             drop(state);
             // A repeated horizon update preserves the demanded reservation.

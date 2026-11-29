@@ -342,7 +342,7 @@ impl Game {
         if self.planes.is_some() {
             // Actors perceived across the planes, as a cross-plane striker or
             // through a glimpse, are subjects like any seen creature.
-            for (subject, _) in self.cross_plane_rows(observer) {
+            for subject in self.cross_plane_perceived_actors(observer) {
                 if !subjects.iter().any(|known| known.subject == subject) {
                     subjects.push(AwarenessSubject {
                         subject,

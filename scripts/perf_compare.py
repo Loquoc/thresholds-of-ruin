@@ -106,6 +106,9 @@ WORKLOADS = {
                        ("--narration",), group=_client_group, keys=("cells", "burst", "sample", "version")),
     "places": Workload("places", "tor-server", "place_bench", "scripts/place_performance_report.py",
                        group=_places_group, keys=("extra_rooms", "sample", "version", "room")),
+    "planes": Workload("planes", "tor-server", "plane_bench", "scripts/plane_performance_report.py",
+                       ("--smoke",), group=lambda row: row["case"],
+                       keys=("workload", "version", "case", "sample", "seed", "regions", "planes", "actors", "exact_reopen")),
 }
 
 

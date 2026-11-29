@@ -4362,6 +4362,43 @@ impl Package {
     ) -> Result<(tor_simulation::RegionRecord, BTreeSet<u64>), Failure> {
         let r = index.region(self, region)?;
         self.check_region(&r)?;
+        // Fast path for empty, unlinked box regions (all derived family shadows
+        // and unlinked derived plane regions): avoid building and detaching a
+        // scratch Game/World while producing the exact same RegionRecord.
+        if !r.chamber
+            && r.walls.is_empty()
+            && r.openings.is_empty()
+            && r.lighting.is_empty()
+            && r.portals.is_empty()
+            && r.places.is_empty()
+            && r.gravity_overrides.is_empty()
+            && r.doors.is_empty()
+            && r.traps.is_empty()
+            && r.items.is_empty()
+            && r.actors.is_empty()
+            && index.stairs.get(&region).is_none_or(Vec::is_empty)
+            && index.spawns.get(&region).is_none_or(Vec::is_empty)
+        {
+            let meta = region_of(r.id, &r.name, r.size)?;
+            for (name, &[x, y, z]) in &r.anchors {
+                let full = format!("{region}/{name}");
+                require(
+                    self.boundary_anchor(&full) || meta.bounds.contains(Position { x, y, z }),
+                    format!("Anchor {full}: outside traversable geometry"),
+                )?;
+            }
+            let slice = tor_world::RegionSlice::empty_box(meta, r.gravity, r.lit)
+                .map_err(|_| fail("Invalid region gravity"))?;
+            let files = self
+                .derived_region(r.id)
+                .map_or(r.id, |(_, derive)| derive.from);
+            let files = self
+                .index
+                .region(files)
+                .map(|_| BTreeSet::from([files]))
+                .unwrap_or_default();
+            return Ok((tor_simulation::RegionRecord::from_empty_slice(slice), files));
+        }
         let mut shell: Vec<Arc<RegionDef>> = vec![r.clone()];
         let destinations = r
             .portals

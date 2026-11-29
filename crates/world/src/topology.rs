@@ -1725,7 +1725,7 @@ mod sharing_tests {
     }
 }
 
-fn valid_gravity(g: [i32; 3]) -> bool {
+pub(crate) fn valid_gravity(g: [i32; 3]) -> bool {
     g.iter().filter(|v| **v != 0).count() <= 1 && g.iter().all(|v| (-1024..=1024).contains(v))
 }
 
