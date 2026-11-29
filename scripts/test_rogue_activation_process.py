@@ -11,7 +11,7 @@ import subprocess
 import tomllib
 import unittest
 
-from checkpoint_payload import KIND_REGION, crc32c, decode_checkpoint_payload, decode_frame
+from checkpoint_payload import KIND_REGION, decode_checkpoint_payload, decode_frame
 from process_harness import ProcessTestCase, ROOT, hit_die_counts, inspect_save
 from process_work_budget import ProcessWorkBudget
 from rogue_activation_candidate import conditional_bands, create_candidate, population_shape

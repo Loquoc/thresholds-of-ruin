@@ -247,7 +247,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
             "invocation":{"aim":{"kind":"actor_target","target":1},"weapon":{"kind":"default"}},
             "supplies":{"kind":"carried"}})
         self.assertTrue(any(end == {"actor":3,"intention":attack["intention"],"kind":"resolved"}
-                            for entry in entries for end in entry["intention_ends"]))
+                            for entry in entries for end in entry.get("intention_ends", [])))
         player.stop(save=False)
         server.stop(save=False)
 

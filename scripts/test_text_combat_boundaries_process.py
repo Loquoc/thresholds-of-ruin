@@ -1,7 +1,6 @@
 """Text automation boundaries and truthful combat prose over real transport."""
 from scalar_wire import u64
 import copy
-import json
 import shutil
 import sqlite3
 import subprocess

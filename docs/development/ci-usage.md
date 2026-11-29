@@ -340,3 +340,16 @@ writes only to stdout. The hint matches text already in the failed step's log.
 Neither changes a command, exit status, artifact, upload, runner, trigger,
 permission, dependency or receipt. Updated only the reviewed `verify.py` hash
 after this source review.
+
+## November 28 plane performance report test registration
+
+The dedicated coexisting-planes performance validator registers one planner
+owner class in `scripts/ci_test_contracts.py`: `PlanePerformanceReportTests` in
+`test_plane_performance_report`, plus the `plane_performance_report` script edge
+to `perf_compare` and `test_plane_performance_report`. Reviewed its source: it
+validates in-memory synthetic benchmark rows against `plane_performance_report`
+and checks `perf_compare.parse_cases`. It starts no process, server, renderer,
+or benchmark, reaches no network destination, and produces no artifact. No
+workflow commands, runners, triggers, permissions, dependencies, caches,
+retention, or budgets change. Updated only the reviewed `ci_test_contracts.py`
+hash after this source review.

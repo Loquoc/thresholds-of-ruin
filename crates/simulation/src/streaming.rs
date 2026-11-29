@@ -394,7 +394,7 @@ pub struct RegionRecordData {
 }
 impl RegionRecord {
     /// Construct an empty region record directly from an unlinked [`RegionSlice`],
-    /// avoiding temporary [`Game`]/[`World`] allocation for empty derived plane regions.
+    /// avoiding temporary [`Game`]/[`tor_world::World`] allocation for empty derived plane regions.
     pub fn from_empty_slice(world: RegionSlice) -> Self {
         crate::diagnostics::plane_empty_shadow_build();
         Self {

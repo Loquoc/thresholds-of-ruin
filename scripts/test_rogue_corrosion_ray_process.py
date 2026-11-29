@@ -137,7 +137,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         self.assertNotEqual(first["event"]["to"], first["event"]["from"])
         self.assertNotEqual(first["event"]["to"], {"region":1,"x":2,"y":2,"z":0})
         self.assertTrue(any(end == {"actor":3,"intention":first["intention"],"kind":"resolved"}
-                            for entry in entries for end in entry["intention_ends"]))
+                            for entry in entries for end in entry.get("intention_ends", [])))
         # No eventual-hit claim: this bounded witness stops at the first ordinary
         # player boundary and preserves whatever actually happened afterwards.
         before = self.snapshot(player)
@@ -303,7 +303,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
             "invocation":{"aim":{"kind":"cell_ray","offset":[3,1,1]},"weapon":{"kind":"default"}},
             "supplies":{"kind":"carried"}})
         self.assertTrue(any(end == {"actor":3,"intention":breath["intention"],"kind":"resolved"}
-                            for entry in entries for end in entry["intention_ends"]))
+                            for entry in entries for end in entry.get("intention_ends", [])))
         for client in clients: client.stop(save=False)
         server.stop(save=False)
 
