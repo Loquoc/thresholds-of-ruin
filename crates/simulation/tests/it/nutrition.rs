@@ -1113,7 +1113,20 @@ fn population_checkpoint_pool_preserves_complete_nutrition_recipes() {
         encoded[0][2]["floor_activation"],
         json!({"state":0,"wandering":null})
     );
-    let recipe = "/plan/profiles/birth/stages/0/population/bands/0/choices/0/actor/nutrition";
+    let actor_ref = "/plan/profiles/birth/stages/0/population/bands/0/choices/0/actor";
+    assert_eq!(
+        encoded[1]["floor_activations"][0]
+            .pointer(actor_ref)
+            .unwrap(),
+        &json!(0)
+    );
+    assert_eq!(
+        encoded[1]["floor_activations"][1]
+            .pointer(actor_ref)
+            .unwrap(),
+        &json!(0)
+    );
+    let recipe = "/plan/actors/0/nutrition";
     assert_eq!(
         encoded[1]["floor_activations"][0].pointer(recipe).unwrap(),
         &json!({"kind": "required"})
@@ -1164,10 +1177,12 @@ fn prepared_population_nutrition_uses_named_exact_shapes() {
     let mut shared = SharedState::default();
     game.checkpoint(&mut shared);
     let encoded = serde_json::to_value(shared).unwrap();
+    let actor_index = encoded["floor_activations"][0]["plan"]["profiles"]["birth"]["stages"][0]
+        ["population"]["bands"][0]["choices"][0]["actor"]
+        .as_u64()
+        .unwrap() as usize;
     let actor: PreparedActor = serde_json::from_value(
-        encoded["floor_activations"][0]["plan"]["profiles"]["birth"]["stages"][0]["population"]
-            ["bands"][0]["choices"][0]["actor"]
-            .clone(),
+        encoded["floor_activations"][0]["plan"]["actors"][actor_index].clone(),
     )
     .unwrap();
     let good = serde_json::to_value(&actor).unwrap();
