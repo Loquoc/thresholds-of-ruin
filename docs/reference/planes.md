@@ -106,7 +106,7 @@ stay. A second shift onward keeps the original home.
 | --- | --- |
 | `action` (default) | The `return_plane` action, an ordinary timed action, is available. |
 | `expiry_only` | Only expiry returns the actor. |
-| `none` | No return is offered; the stay lasts until another effect ends it. |
+| `none` | No voluntary return is offered. Without a duration, the stay lasts until another effect ends it. |
 
 A stay with a duration ends at the actor's first action boundary at or after it
 expires. A blocked forced return keeps the stay, and the next boundary tries

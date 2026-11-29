@@ -1,8 +1,8 @@
 //! A renderer-independent projection of disclosed client state.
 use crate::appearance::surface_for_asset;
 use crate::{
-    actor_model, creature_model, item_model, object_model, wearing, CreatureModel, ItemModel,
-    ItemSurface, Wearing,
+    creature_model, item_model, object_model, wearing, CreatureModel, ItemModel, ItemSurface,
+    Wearing,
 };
 use tor_client_common::{ClientState, Palette};
 use tor_protocol::*;
@@ -177,6 +177,34 @@ pub struct Carried {
 /// How much retained history the history screen shows.
 pub const HISTORY_LINES: usize = 40;
 
+const CHAPEL_GHOST: &str = "creature.undead.ghost.haunted-chapel";
+
+/// The chapel publishes both descriptions of its Ethereal Plane. Keys are
+/// opaque; neither whether the pilgrim knows its name nor any echo decides
+/// the view. This is a choice of recipe for an already approved appearance.
+fn observing_chapel_ethereal(plane: Option<&PlaneView>) -> bool {
+    plane.is_some_and(|view| {
+        matches!(
+            view.plane.description.as_str(),
+            "a grey, sourceless mist in which walls are only suggestions"
+                | "the Border Ethereal, which lies against the waking world"
+        )
+    })
+}
+
+fn observed_creature(
+    palette: &Palette,
+    asset: Option<&str>,
+    chapel_ethereal: bool,
+) -> CreatureModel {
+    let model = creature_model(palette, asset);
+    if chapel_ethereal && asset == Some(CHAPEL_GHOST) && model == CreatureModel::Ghost {
+        CreatureModel::SolidGhost
+    } else {
+        model
+    }
+}
+
 /// Project a validated client state without querying the server or mutating it.
 ///
 /// The living observer's primary body occurrence is placed first. Aligned map
@@ -184,6 +212,7 @@ pub const HISTORY_LINES: usize = 40;
 /// action handles. Cosmetic recipes resolve only through the supplied palette.
 pub fn view(state: &ClientState, palette: &Palette) -> View {
     let o = &state.state().observation;
+    let chapel_ethereal = observing_chapel_ethereal(o.plane.as_ref());
     let hostile = |id| {
         o.combat
             .as_ref()
@@ -194,7 +223,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         .iter()
         .map(|a| Actor {
             appearance_seed: a.appearance_seed,
-            model: actor_model(palette, a),
+            model: observed_creature(palette, a.asset.as_deref(), chapel_ethereal),
             wearing: wearing(palette, &a.worn),
             attire: tor_client_common::narration::Attire::of(&a.worn),
             id: a.id,
@@ -222,11 +251,12 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         } else {
             Actor {
                 appearance_seed: o.self_appearance.as_ref().map(|appearance| appearance.seed),
-                model: creature_model(
+                model: observed_creature(
                     palette,
                     o.self_appearance
                         .as_ref()
                         .and_then(|appearance| appearance.asset.as_deref()),
+                    chapel_ethereal,
                 ),
                 wearing: o
                     .self_appearance
@@ -310,12 +340,13 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
                 corpse_model: if g.presentation.is_some() {
                     CreatureModel::Placeholder
                 } else {
-                    creature_model(
+                    observed_creature(
                         palette,
                         g.item
                             .corpse
                             .as_ref()
                             .and_then(|appearance| appearance.asset.as_deref()),
+                        chapel_ethereal,
                     )
                 },
                 id: g.item.id,

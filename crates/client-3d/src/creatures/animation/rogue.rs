@@ -186,16 +186,18 @@ pub(super) fn touch_fall_entry(a: &Anim, accent: Accent) -> Option<(DeathEntry, 
     (motion == Move::Touch(accent)).then_some((entry, phase, fall))
 }
 
-/// Release the last rendered upper-body gaze into the ordinary fall.
+/// Release a signature action's upper-body pose into the authored fall.
 /// This never restores the action or changes feet, root, or death timing.
-pub(super) fn release_medusa_gaze(p: &mut Pose, rig: &Rig, a: &Anim) {
-    if rig.style != Style::Medusa {
-        return;
-    }
+pub(super) fn release_biped_action(p: &mut Pose, rig: &Rig, a: &Anim) {
+    let (expected, gesturing_hand) = match rig.style {
+        Style::Medusa => (Move::Gaze, J::HandR),
+        Style::Wraith => (Move::Drain, J::HandL),
+        _ => return,
+    };
     let Some((entry, fall)) = fall_entry(a, 0.20) else {
         return;
     };
-    let Some((Move::Gaze, phase)) = entry.action else {
+    let Some((motion, phase)) = entry.action.filter(|(motion, _)| *motion == expected) else {
         return;
     };
     let mut live = Pose::new();
@@ -205,7 +207,7 @@ pub(super) fn release_medusa_gaze(p: &mut Pose, rig: &Rig, a: &Anim) {
         entry.speed,
         a.walk,
         (entry.started_at * 1.8 + a.seed).sin(),
-        Some((Move::Gaze, phase)),
+        Some((motion, phase)),
         a.carriage,
     );
     for joint in [
@@ -215,7 +217,7 @@ pub(super) fn release_medusa_gaze(p: &mut Pose, rig: &Rig, a: &Anim) {
         J::ArmR,
         J::ForeL,
         J::ForeR,
-        J::HandR,
+        gesturing_hand,
     ] {
         let i = joint as usize;
         p.rot[i] = live.rot[i].slerp(p.rot[i], fall);
@@ -671,6 +673,9 @@ pub(super) fn fallen_quadruped_tail(p: &mut Pose, style: Style, d: f32, side: f3
     match style {
         Style::Dragon => p.r(J::Tail, turn((side * 0.295 + 0.085) * d)),
         Style::Griffin => p.r(J::Tail, turn(side * 0.24 * d)),
+        // The crested tail already curves right. Counter that curve so the
+        // outer end comes to rest along the floor on either flank.
+        Style::Jabberwock => p.r(J::Tail, turn((side * 0.23 + 0.17) * d)),
         _ => {
             p.r(J::Tail, turn(-side * 0.5 * d));
             p.r(J::Tail, fwd(0.6 * d) * roll(-side * 0.6 * d));

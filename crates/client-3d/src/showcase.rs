@@ -27,6 +27,8 @@ pub fn creature(label: &str) -> CreatureModel {
         "nymph" => CreatureModel::Nymph,
         "medusa" => CreatureModel::Medusa,
         "phantom" => CreatureModel::Phantom,
+        "ghost" => CreatureModel::Ghost,
+        "ghost solid" => CreatureModel::SolidGhost,
         "wraith" => CreatureModel::Wraith,
         "bat" => CreatureModel::Bat,
         "kestrel" => CreatureModel::Kestrel,

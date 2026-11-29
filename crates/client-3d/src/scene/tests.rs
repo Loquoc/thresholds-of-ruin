@@ -2219,3 +2219,196 @@ items = [
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn haunted_chapel_ghost_uses_the_same_disclosed_body_on_both_planes() {
+    use std::sync::Arc;
+    use tor_client_common::{ClientState, Palette};
+    use tor_protocol::{
+        Action, ActorId, Direction, HistoryPage, PaletteBody, PaletteUpdate, Readiness, Snapshot,
+        StreamContext, StreamCursor, StreamId,
+    };
+    use tor_server::{
+        journal::Command,
+        scenario_package,
+        wire_adapter::{decode_command, DecodedCommand, DisplayCommand},
+        Engine, Failure,
+    };
+
+    let path = crate::launch::repo_root().join("scenarios/haunted-chapel");
+    let scenario = scenario_package::load(&path, 7, None, false).unwrap();
+    let mut engine = Engine::memory(scenario).unwrap();
+    let pilgrim = ActorId(1);
+    let asset = "creature.undead.ghost.haunted-chapel";
+    let project = |engine: &Engine| {
+        let state = engine.state(pilgrim).unwrap();
+        let mut palette = Palette::default();
+        palette.apply(&PaletteUpdate {
+            revision: 1,
+            body: PaletteBody::Full {
+                assets: engine.palette(pilgrim).unwrap().into_iter().collect(),
+            },
+        });
+        let snapshot = Snapshot {
+            context: StreamContext {
+                stream: StreamId("chapel-review".into()),
+                epoch: 0,
+            },
+            readiness: Readiness {
+                revision: 0,
+                admission: false,
+                resume: vec![],
+                cancel: vec![],
+            },
+            intentions: vec![],
+            travel: None,
+            actor: pilgrim,
+            branch: engine.branch().clone(),
+            cursor: StreamCursor {
+                sequence: 0,
+                tick: state.observation.tick,
+            },
+            state: Arc::new(state),
+            has_control: true,
+            history: HistoryPage {
+                entries: vec![],
+                older_before: None,
+            },
+        };
+        let client = ClientState::from_snapshot(snapshot).unwrap();
+        tor_client_3d_model::view(&client, &palette)
+    };
+    let submit = |engine: &mut Engine, command: Command| {
+        let branch = engine.branch().clone();
+        engine.command(
+            "player",
+            "3d-chapel-test",
+            pilgrim,
+            &uuid::Uuid::new_v4().to_string(),
+            &branch,
+            command,
+        )
+    };
+    let ready = |engine: &mut Engine| -> Result<(), Failure> {
+        for _ in 0..64 {
+            let Some(who) = engine.next_actor().filter(|who| engine.is_ai(*who)) else {
+                break;
+            };
+            engine.advance_ai(who)?;
+        }
+        assert_eq!(engine.next_actor(), Some(pilgrim));
+        Ok(())
+    };
+    let act = |engine: &mut Engine, action: Action| -> Result<(), Failure> {
+        ready(engine)?;
+        let action = engine.decode_action(pilgrim, &action)?;
+        let expected_boundary = engine.causal_boundary(pilgrim)?;
+        submit(
+            engine,
+            Command::Act {
+                expected_boundary,
+                action,
+            },
+        )?;
+        Ok(())
+    };
+
+    assert!(project(&engine).actors.iter().all(|actor| actor.is_self));
+    for _ in 0..3 {
+        act(
+            &mut engine,
+            Action::Move {
+                direction: Direction::East,
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(engine.palette_region(pilgrim), Some(2));
+    let material = (0..40)
+        .find_map(|_| {
+            let observation = engine.observation(pilgrim).unwrap();
+            assert_eq!(
+                observation.plane.unwrap().plane.description,
+                "the material world"
+            );
+            if let Some(ghost) = observation
+                .visible_actors
+                .iter()
+                .find(|row| row.asset.as_deref() == Some(asset))
+            {
+                return Some(
+                    project(&engine)
+                        .actors
+                        .into_iter()
+                        .find(|actor| actor.id == ghost.id)
+                        .expect("glimpse projects into the scene"),
+                );
+            }
+            act(&mut engine, Action::Wait).unwrap();
+            None
+        })
+        .expect("seed 7 gives at least one material glimpse");
+    assert_eq!(material.model, CreatureModel::Ghost);
+    assert!(material.appearance_seed.is_some());
+
+    // Put the chapel's real potion in hand without routing through the
+    // vestry; ordinary drinking still drives the authored plane shift.
+    engine.enable_wizard().unwrap();
+    let DecodedCommand::Display {
+        operation: DisplayCommand::Wizard { operation },
+        ..
+    } = decode_command(&tor_protocol::Command::Wizard {
+        expected_revision: 0,
+        operation: "item give self identity item.potion.veil-incense".into(),
+    })
+    .unwrap()
+    else {
+        panic!("expected chapel potion wizard command");
+    };
+    let expected_boundary = engine.causal_boundary(pilgrim).unwrap();
+    submit(
+        &mut engine,
+        Command::Wizard {
+            display_basis: None,
+            expected_boundary,
+            operation,
+        },
+    )
+    .unwrap();
+    ready(&mut engine).unwrap();
+    let incense = engine
+        .observation(pilgrim)
+        .unwrap()
+        .inventory
+        .into_iter()
+        .find(|item| item.class == tor_protocol::ItemClass::Potion)
+        .unwrap();
+    // Finite-item work goes through the same admission step as a wire Act.
+    let drink = engine
+        .decode_action(pilgrim, &Action::Drink { item: incense.id })
+        .unwrap();
+    let expected_boundary = engine.causal_boundary(pilgrim).unwrap();
+    submit(
+        &mut engine,
+        Command::AdmitIntention {
+            expected_boundary,
+            action: drink,
+        },
+    )
+    .unwrap();
+    assert!(engine.execute_next_intention().unwrap().is_some());
+    for _ in 0..8 {
+        if engine.palette_region(pilgrim) == Some(1002) {
+            break;
+        }
+        act(&mut engine, Action::Wait).unwrap();
+    }
+    assert_eq!(engine.palette_region(pilgrim), Some(1002));
+    let ethereal = project(&engine)
+        .actors
+        .into_iter()
+        .find(|actor| actor.id == material.id)
+        .expect("the same ghost is now directly seen");
+    assert_eq!(ethereal.model, CreatureModel::SolidGhost);
+    assert_eq!(ethereal.appearance_seed, material.appearance_seed);
+}

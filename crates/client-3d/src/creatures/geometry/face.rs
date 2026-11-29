@@ -406,6 +406,24 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
             base * mottle
         },
     );
+    if l.style.trailing_ghost() && !fem {
+        // Subtle age lines on the study's old pilgrim, seated on his face.
+        for side in [-1.0, 1.0] {
+            let under_eye = [
+                Vec2::new(side * 0.037, 0.169),
+                Vec2::new(side * 0.052, 0.164),
+                Vec2::new(side * 0.069, 0.166),
+                Vec2::new(side * 0.079, 0.170),
+            ];
+            surface_stroke(
+                &mut p.matte,
+                &under_eye,
+                0.0015,
+                &|at| torso_surface_frame(&head, at, true),
+                face * 0.79,
+            );
+        }
+    }
     let slack = l.style == Style::Zombie;
     let mouth_path: [Vec2; 25] = std::array::from_fn(|i| {
         let u = i as f32 / 24.0 * 2.0 - 1.0;
@@ -895,8 +913,7 @@ fn fitted_eye(
         let u = k as f32 / EyeSurface::COLUMNS as f32 * 2.0 - 1.0;
         let x = eye.at.x + eye.half_width() * u;
         line.push(eye.point(Vec2::new(x, eye.opening(x).1), 0.0016));
-        let radius = eye.size * (0.04 + 0.085 * (1.0 - u * u))
-            * if lashes { 1.0 } else { 0.70 };
+        let radius = eye.size * (0.04 + 0.085 * (1.0 - u * u)) * if lashes { 1.0 } else { 0.70 };
         radii.push((radius, radius));
     }
     tube(&mut p.matte, &line, &radii, DARK);

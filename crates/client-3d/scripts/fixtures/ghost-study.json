@@ -1,0 +1,324 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [
+    1240,
+    650
+  ],
+  "actors": [
+    {
+      "id": "man-solid",
+      "model": "SolidGhost",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair_tone": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.77,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "man-spectral",
+      "model": "Ghost",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair_tone": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.59,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "woman-solid",
+      "model": "SolidGhost",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair_tone": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.59,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "woman-spectral",
+      "model": "Ghost",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair_tone": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.77,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.3,
+        4.9
+      ],
+      "target": [
+        0,
+        0.2,
+        -0.2
+      ],
+      "fov_degrees": 31
+    },
+    {
+      "id": "quarter",
+      "position": [
+        2.95,
+        1.4,
+        4.7
+      ],
+      "target": [
+        0,
+        0.2,
+        -0.18
+      ],
+      "fov_degrees": 30
+    },
+    {
+      "id": "rear",
+      "position": [
+        1.3,
+        2.05,
+        -4.45
+      ],
+      "target": [
+        0,
+        0.19,
+        -0.2
+      ],
+      "fov_degrees": 31
+    }
+  ],
+  "events": [
+    {
+      "tick": 20,
+      "actor": "man-solid",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "actor": "man-spectral",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "actor": "woman-solid",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "actor": "woman-spectral",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 51,
+      "actor": "man-solid",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          1.1,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 51,
+      "actor": "man-spectral",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          1.1,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 51,
+      "actor": "woman-solid",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          1.1,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 51,
+      "actor": "woman-spectral",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          1.1,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 79,
+      "actor": "man-solid",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 79,
+      "actor": "man-spectral",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 79,
+      "actor": "woman-solid",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 79,
+      "actor": "woman-spectral",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 16,
+      "camera": "quarter",
+      "name": "016-quarter"
+    },
+    {
+      "tick": 27,
+      "camera": "quarter",
+      "name": "027-quarter"
+    },
+    {
+      "tick": 48,
+      "camera": "quarter",
+      "name": "048-quarter"
+    },
+    {
+      "tick": 56,
+      "camera": "quarter",
+      "name": "056-quarter"
+    },
+    {
+      "tick": 68,
+      "camera": "quarter",
+      "name": "068-quarter"
+    },
+    {
+      "tick": 78,
+      "camera": "quarter",
+      "name": "078-quarter"
+    },
+    {
+      "tick": 84,
+      "camera": "quarter",
+      "name": "084-quarter"
+    },
+    {
+      "tick": 99,
+      "camera": "quarter",
+      "name": "099-quarter"
+    },
+    {
+      "tick": 125,
+      "camera": "quarter",
+      "name": "125-quarter"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

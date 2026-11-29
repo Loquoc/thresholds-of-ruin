@@ -221,6 +221,8 @@ enum Style {
     Nymph,
     Medusa,
     Phantom,
+    Ghost,
+    SolidGhost,
     Wraith,
     Bat,
     Kestrel,
@@ -241,7 +243,11 @@ impl Style {
 
     /// See-through in every light: its normal look, not a hidden state.
     fn ghostly(self) -> bool {
-        self == Style::Phantom
+        matches!(self, Style::Phantom | Style::Ghost)
+    }
+
+    fn trailing_ghost(self) -> bool {
+        matches!(self, Style::Ghost | Style::SolidGhost)
     }
 
     /// The four-legged Rogue beasts built by their own recipes.
@@ -308,6 +314,8 @@ impl Look {
                 | Style::Nymph
                 | Style::Medusa
                 | Style::Phantom
+                | Style::Ghost
+                | Style::SolidGhost
                 | Style::Wraith
         );
         look.v = if model == CreatureModel::Placeholder {
@@ -315,6 +323,10 @@ impl Look {
         } else {
             choice.unwrap_or_else(|| Variant::roll(seed, people))
         };
+        if look.style.trailing_ghost() {
+            // Both optical modes resolve the same study silhouettes.
+            look.v.beard = !look.v.woman;
+        }
         look.individualise();
         look.key = format!("{}:{}", look.key, look.v.code());
         look.scale *= BODY_SCALE;
@@ -385,6 +397,7 @@ impl Look {
     /// Explicit presentation carriage leaves specialized locomotion native.
     pub(crate) fn supports_carriage(&self) -> bool {
         self.plan == Plan::Biped
+            && !self.style.trailing_ghost()
             && !matches!(self.style, Style::Guardian | Style::Yeti | Style::Zombie)
     }
 
@@ -400,6 +413,12 @@ impl Look {
         // Builds and sexes differ a little in height.
         self.scale *= [0.97, 1.0, 1.03][v.build as usize] * if v.woman { 0.965 } else { 1.0 };
         match self.style {
+            Style::Ghost | Style::SolidGhost => {
+                self.hunch = if v.woman { -0.035 } else { 0.105 };
+                if self.style == Style::Ghost {
+                    self.skin = self.skin.lerp(Vec3::new(0.68, 0.82, 0.81), 0.34);
+                }
+            }
             Style::Hero | Style::Caster | Style::Sentinel | Style::Scout | Style::Common => {
                 self.skin = SKINS[v.skin as usize];
                 // Each wears their own colours: scouts pick a tunic from a
@@ -876,6 +895,17 @@ impl Look {
                     rgb(0.78, 0.52, 0.24),
                 )
             },
+            CreatureModel::Ghost | CreatureModel::SolidGhost => base(
+                Plan::Biped,
+                if model == CreatureModel::Ghost {
+                    Style::Ghost
+                } else {
+                    Style::SolidGhost
+                },
+                rgb(0.77, 0.71, 0.61),
+                rgb(0.84, 0.82, 0.71),
+                rgb(0.59, 0.73, 0.71),
+            ),
             CreatureModel::Phantom => Look {
                 eyes: Some(Accent::Travel),
                 stride: 0.9,
@@ -1158,6 +1188,7 @@ pub struct Rig {
     girth: f32,
     /// Hanging cloth that swings on its own as the wearer moves.
     drapes: Vec<(Entity, Drape)>,
+    ghost_cloth: Vec<ghost_motion::Cloth>,
     /// Skirt layers sharing a waist pivot and fitted clearance move together.
     skirt_layers: Vec<Entity>,
 }
@@ -1216,6 +1247,9 @@ impl Rig {
         }
         for (drape, _) in &mut self.drapes {
             *drape = entity(*drape);
+        }
+        for cloth in &mut self.ghost_cloth {
+            cloth.links = cloth.links.map(&entity);
         }
         for layer in &mut self.skirt_layers {
             *layer = entity(*layer);
@@ -1694,6 +1728,7 @@ pub(crate) mod corpse;
 mod deformation;
 mod effects;
 mod geometry;
+mod ghost_motion;
 mod hair_budget;
 mod hair_contact;
 mod outfit;

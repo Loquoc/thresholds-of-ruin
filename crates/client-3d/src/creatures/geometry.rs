@@ -58,6 +58,7 @@ mod feather_parts;
 mod fringe_parts;
 mod fur_parts;
 mod garment_details;
+mod ghost;
 #[cfg(test)]
 mod griffin_tests;
 mod head;
@@ -1216,6 +1217,7 @@ pub fn spawn(
             limb_roles: [LimbRole::Support; 4],
             girth: 0.2,
             drapes: Vec::new(),
+            ghost_cloth: Vec::new(),
             skirt_layers: Vec::new(),
         },
         // Catalog keys alone do not describe direct authored-recipe overrides.
@@ -1320,6 +1322,22 @@ pub fn spawn(
             }
         }
     });
+    // A spectral body should not read as a solid silhouette on the floor.
+    // Mark all of its generated meshes, including the solid face and hair
+    // that keep the face legible. Later scene props are not part of this rig.
+    if look.style == Style::Ghost {
+        kit.commands.queue(move |world: &mut World| {
+            let mut pending = vec![lift];
+            while let Some(entity) = pending.pop() {
+                if let Some(children) = world.get::<Children>(entity) {
+                    pending.extend(children.iter());
+                }
+                if world.get::<Mesh3d>(entity).is_some() {
+                    world.entity_mut(entity).insert(bevy::pbr::NotShadowCaster);
+                }
+            }
+        });
+    }
     kit.rig
 }
 

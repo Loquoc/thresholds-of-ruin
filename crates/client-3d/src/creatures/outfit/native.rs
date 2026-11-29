@@ -4,6 +4,15 @@ use super::*;
 pub(super) fn compose(l: &Look) -> Outfit {
     let style = l.style;
     let fem = l.v.woman;
+    if style.trailing_ghost() {
+        let mut outfit = Outfit::base(l);
+        outfit.bodice.cut = if fem { Neckline::WRAP } else { Neckline::SPLIT };
+        outfit.bodice.edge = l.cloth * 0.88;
+        if fem {
+            outfit.bodice.straps = Straps::Strapless;
+        }
+        return outfit;
+    }
     let tunic = match style {
         Style::Orc | Style::Troll => LEATHER * 0.9,
         // A purple waistcoat under the open green coat.

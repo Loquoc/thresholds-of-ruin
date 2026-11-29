@@ -28,7 +28,7 @@ pub(super) fn hair_color(l: &Look) -> Vec3 {
         ][t],
         Style::Nymph => [HAIRS[4], HAIRS[2], HAIRS[1], HAIRS[4], HAIRS[3], HAIRS[2]][t],
         // The dead go white: silver, ash and bone.
-        Style::Phantom | Style::Wraith => [
+        Style::Phantom | Style::Wraith | Style::Ghost | Style::SolidGhost => [
             Vec3::new(0.86, 0.86, 0.9),
             Vec3::new(0.78, 0.8, 0.86),
             Vec3::new(0.9, 0.88, 0.84),
@@ -437,6 +437,7 @@ pub(super) fn hair_style(l: &Look) -> u8 {
         Style::Leprechaun => 3,
         Style::Nymph if !v.woman => 2,
         Style::Nymph => 0,
+        Style::Ghost | Style::SolidGhost => 0,
         Style::Phantom if !v.woman => [4, 3, 4, 4, 3][v.hair as usize],
         Style::Phantom => 0,
         _ => v.hair,

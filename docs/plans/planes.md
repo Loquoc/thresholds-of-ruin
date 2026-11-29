@@ -93,17 +93,21 @@ never-built regions, so they are built on first need.
 `plane_shift` is an effect payload granted by abilities, items and spells:
 
 ```toml
-plane_shift = { to = "ethereal", on_blocked = "reject", return = "action", duration = 3000 }
+consumable = { effects = [{ kind = "plane_shift", plane = "ethereal", returns = "action", duration = 3000 }] }
 ```
 
-- `on_blocked` defaults to `reject`: the shift fails and nothing moves. Other
-  resolutions are declared per effect; see [Luau](#luau-boundary).
-- A shift applies a status recording the actor's **home plane**. Returns always
-  target the home plane, so nested shifts do not stack.
-- `return` is `"action"` (default: an ordinary timed return action),
-  `"expiry_only"`, or an explicit `"none"`. The compiler rejects no voluntary
-  return together with no duration, unless the effect says `return = "none"`.
-- With no duration, a shift never ends on its own.
+- A blocked shift fails and nothing moves. Scripts can react to the failure;
+  see [Luau](#luau-boundary).
+- A shift records the actor's **home plane**. Returns always target the home
+  plane, so nested shifts do not stack.
+- `returns = "action"` (the default) offers an ordinary timed return action.
+  A policy of `"expiry_only"` or `"none"` does not offer a voluntary return.
+  These policies do not cancel an explicitly authored duration.
+- A duration is in simulation ticks. The engine tries to return the actor at
+  the first action boundary at or after expiry. If the actor does not fit at
+  home, the stay remains active and the engine tries again at the next
+  boundary. Shifting onward replaces the return policy and expiry while
+  preserving the original home. With no duration, the stay does not expire.
 - Native creatures have no status; their home is their plane.
 - Carried and equipped items shift with their carrier, and a failed shift moves
   nothing. Loose items stay on their plane, keep their own motion, and cannot be
@@ -208,9 +212,9 @@ time advances; they never decide mid-action.
 | --- | --- |
 | Overlaps, channels, light, gravity | Hooks: `plane_shifted`, `plane_shift_blocked`, `cross_plane_struck` |
 | Movement modes and their per-step checks | Queries: `ctx:plane(actor)`, `ctx:knows_plane(actor, plane)`, `ctx:check(actor, skill, dc)`, `ctx:nearest_fit(actor, plane, cell, radius)` |
-| Perception passes | Effects: `ctx:shift(actor, plane, cell)`, `ctx:reveal_plane(actor, plane)`, `ctx:open_channel(observer, target, { ticks?, until_action_of? })` |
+| Perception passes | Effects: `ctx:shift(actor, plane, { returns?, duration?, reveals? })`, `ctx:reveal_plane(actor, plane)`, `ctx:open_channel(observer, target, { ticks?, until_action_of? })` |
 | Shift validation and the reject default | Lore check on arrival, `reveals`, shunts and other blocked-shift outcomes |
-| The voluntary return action | Expiry-only and timed returns (timer plus `ctx:shift`) |
+| The voluntary return action, timed returns and retries when home is blocked | Scripts can set the return policy and duration on `ctx:shift`; no timer is needed |
 | Cross-plane contact and `is_magical` | The ghost's reveal (on `cross_plane_struck`, which fires on a hit) |
 
 A synchronous resolver call on `HookHost`, letting a script decide how a shift

@@ -220,6 +220,8 @@ pub(super) fn model(name: &str) -> Result<CreatureModel, String> {
         Nymph,
         Medusa,
         Phantom,
+        Ghost,
+        SolidGhost,
         Wraith,
         Bat,
         Kestrel,

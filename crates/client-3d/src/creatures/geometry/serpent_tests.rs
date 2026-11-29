@@ -432,3 +432,65 @@ fn rattlesnake_releases_an_interrupted_bite_into_the_fall() {
         );
     }
 }
+
+#[test]
+fn rattlesnake_warning_rattle_winds_down_instead_of_snapping_straight_on_death() {
+    let look = Look::of(CreatureModel::Rattlesnake, 42);
+    let tail = |app: &App, root: Entity| {
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        let [before, tip] = rig.segments.last_chunk::<2>().unwrap();
+        let before = world.get::<Transform>(*before).unwrap();
+        let tip = world.get::<Transform>(*tip).unwrap();
+        // Compare the rattle relative to its visible tail, not the tail's
+        // separate tilt as the snake lowers the raised warning pose.
+        let along = (before.translation - tip.translation).normalize();
+        Quat::from_rotation_arc(Vec3::Z, along).inverse() * tip.rotation
+    };
+    for motion in [
+        DeathMotion::Collapse,
+        DeathMotion::Stagger,
+        DeathMotion::Dramatic,
+    ] {
+        let (mut living, live) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+        let (mut falling, dead) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+        let (mut quiet, silent) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+        for (app, root) in [
+            (&mut living, live),
+            (&mut falling, dead),
+            (&mut quiet, silent),
+        ] {
+            // Start in the middle of a visible rattle swing, not at the
+            // neutral crossing where an abrupt stop would be unobservable.
+            app.world_mut().get_mut::<Anim>(root).unwrap().time = 0.32;
+        }
+        quiet.world_mut().get_mut::<Anim>(silent).unwrap().quiet = true;
+        for (app, root) in [(&mut falling, dead), (&mut quiet, silent)] {
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .preview_death(motion);
+        }
+        living.update();
+        falling.update();
+        quiet.update();
+        let expected = tail(&living, live);
+        assert!(
+            expected.angle_between(tail(&quiet, silent)) > 0.14,
+            "fixture must witness active warning movement"
+        );
+        let snap = expected.angle_between(tail(&falling, dead));
+        assert!(
+            snap < 0.050,
+            "{motion:?}: warning rattle snapped {snap:.3} radians at death"
+        );
+        for _ in 0..44 {
+            falling.update();
+            quiet.update();
+        }
+        assert!(
+            tail(&falling, dead).angle_between(tail(&quiet, silent)) < 0.006,
+            "the warning motion must fade back to the authored fall"
+        );
+    }
+}

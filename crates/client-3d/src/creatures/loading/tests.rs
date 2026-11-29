@@ -3,6 +3,11 @@ use std::time::{Duration, Instant};
 
 fn world() -> World {
     let mut world = World::new();
+    install_resources(&mut world);
+    world
+}
+
+fn install_resources(world: &mut World) {
     let mut materials = Assets::<StandardMaterial>::default();
     world.insert_resource(PropLibrary::new(crate::props::PropMaterials::new(
         &mut materials,
@@ -10,7 +15,6 @@ fn world() -> World {
     world.insert_resource(materials);
     world.init_resource::<Assets<Mesh>>();
     world.init_resource::<crate::Game>();
-    world
 }
 
 fn request_in(world: &mut World, entity: Entity, look: &Look) {
@@ -533,4 +537,113 @@ fn a_ready_model_replaces_its_egg_on_the_next_poll_while_others_are_queued() {
         world.resource::<ModelLoading>().task.is_some(),
         "the next creature can already prepare"
     );
+}
+
+#[test]
+fn ghost_cloth_reuses_meshes_with_separate_loaded_animation_links() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::preview_adjusted(CreatureModel::Ghost, 42, |v| v.woman = true);
+    let mut installed = Vec::new();
+    for _ in 0..2 {
+        let root = world.spawn_empty().id();
+        let rig = generator.prepare(&look).install(&mut world, root);
+        assert_eq!(rig.ghost_cloth.len(), 2);
+        let mut meshes = Vec::new();
+        let mut joints = Vec::new();
+        for cloth in rig.ghost_cloth {
+            let [frame, middle, tip] = cloth.links;
+            assert_eq!(world.get::<ChildOf>(middle).unwrap().parent(), frame);
+            assert_eq!(world.get::<ChildOf>(tip).unwrap().parent(), middle);
+            let (mesh, skin) = world
+                .get::<Children>(frame)
+                .unwrap()
+                .iter()
+                .find_map(|e| Some((world.get::<Mesh3d>(e)?, world.get::<SkinnedMesh>(e)?)))
+                .expect("a skinned mesh owned by this cloth");
+            assert_eq!(skin.joints, cloth.links);
+            assert!(world
+                .resource::<Assets<SkinnedMeshInverseBindposes>>()
+                .get(&skin.inverse_bindposes)
+                .is_some());
+            meshes.push(mesh.0.id());
+            joints.extend(cloth.links);
+        }
+        installed.push((meshes, joints));
+    }
+    assert_eq!(
+        installed[0].0, installed[1].0,
+        "immutable appearance geometry remains cached"
+    );
+    assert!(
+        installed[0].1.iter().all(|j| !installed[1].1.contains(j)),
+        "skinned joints must follow each individual, not the first ghost"
+    );
+}
+
+#[test]
+fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
+    use crate::lighting::{shade, Appearance, CorpseOpacity};
+    use bevy::pbr::NotShadowCaster;
+
+    let mut app = App::new();
+    install_resources(app.world_mut());
+    app.add_systems(Update, shade);
+    let mut generator = generator(app.world());
+    for model in [
+        CreatureModel::Ghost,
+        CreatureModel::SolidGhost,
+        CreatureModel::Phantom,
+    ] {
+        let look = Look::with_choice(
+            model,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let spectral = model == CreatureModel::Ghost;
+        let prepared = generator.prepare(&look);
+        let source_parts: Vec<_> = prepared
+            .world
+            .iter_entities()
+            .filter(|part| part.contains::<Mesh3d>())
+            .collect();
+        assert!(!source_parts.is_empty());
+        for part in &source_parts {
+            assert_eq!(
+                part.contains::<NotShadowCaster>(),
+                spectral,
+                "{model:?}: prepared mesh must follow its own optical mode"
+            );
+        }
+
+        let root = app.world_mut().spawn(Appearance::Lit).id();
+        prepared.install(app.world_mut(), root);
+        let world = app.world_mut();
+        let installed: Vec<_> = world
+            .query_filtered::<Entity, With<Mesh3d>>()
+            .iter(world)
+            .collect();
+        assert!(!installed.is_empty());
+        let check = |app: &App, expected| {
+            for &part in &installed {
+                assert_eq!(
+                    app.world().get::<NotShadowCaster>(part).is_some(),
+                    expected,
+                    "{model:?}: installed body shadow state"
+                );
+            }
+        };
+        app.update();
+        check(&app, spectral);
+        app.world_mut().entity_mut(root).insert(CorpseOpacity(0.5));
+        app.update();
+        check(&app, true);
+        app.world_mut().entity_mut(root).remove::<CorpseOpacity>();
+        app.update();
+        check(&app, spectral);
+        app.world_mut().despawn(root);
+    }
 }
