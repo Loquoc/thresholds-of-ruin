@@ -1021,3 +1021,107 @@ fn restored_hud_distinguishes_starving_and_fainting_without_color() {
         }
     }
 }
+
+#[test]
+fn chapel_ghost_optics_use_the_observers_plane_without_inventing_targets() {
+    use tor_protocol::{
+        AppearanceSeed, EchoActor, PaletteBody, PaletteUpdate, PlaneEcho, PlaneRef, PlaneView,
+    };
+
+    let asset = "creature.undead.ghost.haunted-chapel";
+    let mut palette = Palette::default();
+    palette.apply(&PaletteUpdate {
+        revision: 1,
+        body: PaletteBody::Full {
+            assets: [
+                asset,
+                "creature.undead.ghost",
+                "creature.undead.ghost-solid",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        },
+    });
+    let mut observed = observation();
+    let ghost = &mut observed.visible_actors[0];
+    ghost.name = "ghost".into();
+    ghost.asset = Some(asset.into());
+    ghost.appearance_seed = Some(AppearanceSeed::from_digest([17; 32]));
+    let ghost = ghost.clone();
+    let project = |observed| view(&from_observation(observed), &palette);
+    let find = |projected: tor_client_3d_model::View| {
+        projected
+            .actors
+            .into_iter()
+            .find(|actor| actor.id == ghost.id)
+    };
+    let check = |observed, model| {
+        let actor = find(project(observed)).expect("the disclosed ghost should be rendered");
+        assert_eq!(actor.model, model);
+        assert_eq!(actor.appearance_seed, ghost.appearance_seed);
+        assert_eq!(actor.position, ghost.position);
+    };
+    check(observed.clone(), CreatureModel::Ghost);
+
+    let material = PlaneRef {
+        key: "mat-opaque".into(),
+        description: "the material world".into(),
+        known: true,
+    };
+    let ethereal = |known| PlaneRef {
+        key: "a-different-opaque-key".into(),
+        description: if known {
+            "the Border Ethereal, which lies against the waking world"
+        } else {
+            "a grey, sourceless mist in which walls are only suggestions"
+        }
+        .into(),
+        known,
+    };
+    let echo = PlaneEcho {
+        plane: ethereal(false),
+        cells: vec![],
+        actors: vec![EchoActor {
+            position: ghost.position,
+            name: ghost.name.clone(),
+        }],
+    };
+    observed.plane = Some(PlaneView {
+        plane: material.clone(),
+        echoes: vec![echo],
+    });
+    check(observed.clone(), CreatureModel::Ghost);
+    observed.visible_actors.clear();
+    assert!(
+        find(project(observed.clone())).is_none(),
+        "echo-only is not a target"
+    );
+    observed.visible_actors.push(ghost.clone());
+
+    for known in [false, true] {
+        observed.plane = Some(PlaneView {
+            plane: ethereal(known),
+            echoes: vec![],
+        });
+        check(observed.clone(), CreatureModel::SolidGhost);
+    }
+    assert_eq!(
+        find(view(
+            &from_observation(observed.clone()),
+            &Palette::default()
+        ))
+        .unwrap()
+        .model,
+        CreatureModel::Placeholder,
+        "never substitute a model for an unapproved asset",
+    );
+    observed.visible_actors[0].asset = Some("creature.undead.ghost".into());
+    check(observed.clone(), CreatureModel::Ghost);
+    observed.visible_actors[0].asset = Some("creature.undead.ghost-solid".into());
+    observed.plane.as_mut().unwrap().plane = material;
+    check(observed.clone(), CreatureModel::SolidGhost);
+    observed.visible_actors[0].asset = Some(asset.into());
+    observed.plane.as_mut().unwrap().plane.description = "an unrelated plane".into();
+    check(observed, CreatureModel::Ghost);
+}

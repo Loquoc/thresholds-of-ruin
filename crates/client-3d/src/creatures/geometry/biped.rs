@@ -335,10 +335,23 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     let figure = Figure::resolve(body, look);
     let &Figure { body, outfit, .. } = &figure;
     kit.rig.scalp_exposed = matches!(outfit.head, Headwear::Bare | Headwear::HoodDown(_));
-    let hips = kit.joint(J::Hips, lift, body.hips, "hips", |p| hip_parts(p, &figure));
-    let detail_support = skirts(kit, &figure, hips);
+    let trailing = look.style.trailing_ghost();
+    let hips = kit.joint(J::Hips, lift, body.hips, "hips", |p| {
+        if !trailing {
+            hip_parts(p, &figure);
+        }
+    });
+    let detail_support = if trailing {
+        ghost::train(kit, hips, body, look);
+        Vec::new()
+    } else {
+        skirts(kit, &figure, hips)
+    };
     let torso = kit.joint(J::Torso, hips, body.torso, "torso", |p| {
-        torso_parts(p, &figure)
+        torso_parts(p, &figure);
+        if look.style == Style::SolidGhost {
+            ghost::wraps(p, body, look, &figure.body_support());
+        }
     });
     let head_recipe = kit.head_recipe;
     let head = kit.joint(J::Head, torso, body.head, "head", |p| {
@@ -348,6 +361,13 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         veil::spawn(kit, head, torso, body, recipe);
     }
     arms(kit, &figure, torso);
+    if trailing {
+        if body.woman {
+            ghost::veil(kit, head, look);
+        }
+        loose_hair(kit, &figure, head);
+        return; // No thighs, knees, shoes or hidden lower-body geometry.
+    }
     legs(kit, &figure, hips);
     loose_hair(kit, &figure, head);
     garment_details::spawn(
@@ -768,6 +788,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                     skin_shade(at, normal)
                 } else {
                     let ground = match outfit.bodice.pattern {
+                        _ if style == Style::Ghost => ghost::spectral_linen(tunic, body, at),
                         Pattern::Brocade { .. } => tunic,
                         pattern => pattern.paint(tunic, at),
                     };
@@ -847,7 +868,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         }
     }
     match outfit.bodice.straps {
-        Straps::Strapless | Straps::Sweetheart => {
+        Straps::Strapless | Straps::Sweetheart if style != Style::Ghost => {
             let dip = if outfit.bodice.straps == Straps::Sweetheart {
                 0.55
             } else {
@@ -867,7 +888,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             }
         }
         Straps::Panels { width } => panel_parts::bind(p, &body_shape, body, width, bound),
-        Straps::Halter | Straps::Shoulders => {}
+        Straps::Halter | Straps::Shoulders | Straps::Strapless | Straps::Sweetheart => {}
     }
     if let (Cover::Bikini, Some(bust)) = (outfit.bodice.cover, body.bust) {
         // Halter strings rise from the top of each cup to the neck.
@@ -936,7 +957,8 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         );
     }
     if let Some(cut) = neckline.filter(|cut| {
-        !cut.keyhole
+        style != Style::Ghost
+            && !cut.keyhole
             && !(cut.rounded
                 && l.equipment.shirt == Some(super::super::outfit::shirts::ShirtAppearance::TShirt))
     }) {
@@ -1849,6 +1871,9 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 organic_upper_sleeve(m, side, b, arm_len, body.profile.muscle, sleeve);
             }
 
+            if style.trailing_ghost() {
+                ghost::sleeve(p, body, side, l);
+            }
             if let (false, Some(finish)) =
                 (metal, armor_item.and_then(armor_parts::shoulder_finish))
             {
@@ -1958,7 +1983,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         side > 0.0 && open,
                         clawed,
                     );
-                } else if side > 0.0 && open {
+                } else if style.trailing_ghost() || (side > 0.0 && open) {
                     open_hand(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color, clawed);
                 } else {
                     fist(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color);

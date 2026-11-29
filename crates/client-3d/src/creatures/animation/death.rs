@@ -59,7 +59,120 @@ impl DeathMotion {
     }
 }
 
+/// Shape visual progress only: variants, timings and corpse ownership stay shared.
+pub(super) fn settle(p: &mut Pose, rig: &Rig, anim: &Anim) {
+    let fall = anim.death_fall();
+    if rig.style.trailing_ghost() {
+        if let Some(phase) = anim.dead {
+            ghost_descent(p, rig, anim, phase, fall);
+            return;
+        }
+    }
+    // A revived actor uses residual fall progress to stand up. Only
+    // an actual death should get the Phantom's alternate descent.
+    if rig.style != Style::Phantom || anim.dead.is_none() {
+        death_pose(p, rig, ease(fall), anim.seed);
+        return;
+    }
+
+    // The Phantom hangs in the air longer before reaching the shared corpse pose.
+    death_pose(p, rig, ease(fall * fall), anim.seed);
+    if (0.0..1.0).contains(&fall) {
+        let arc = (PI * fall).sin();
+        let side = if anim.seed > 5.0 { 1.0 } else { -1.0 };
+        p.o(J::Lift, Vec3::new(side * 0.08, 0.23, -0.11) * arc);
+    }
+}
+
+fn ghost_descent(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, fall: f32) {
+    let side = if anim.seed > 5.0 { 1.0 } else { -1.0 };
+    // Keep the train from sweeping sideways on the first frame, and meet
+    // the same settled corpse used when discovering a body or reviving it.
+    death_pose(p, rig, ease(fall * fall), anim.seed);
+    let (brace, flourish) = anim.death_motion.beats(phase);
+    let recoil = if anim.death_motion == DeathMotion::Collapse {
+        envelope(phase, 0.0, 0.25, 0.34, 0.72)
+    } else {
+        0.0
+    };
+    let hang = envelope(fall, 0.0, 0.47, 0.60, 1.0);
+    p.o(
+        J::Lift,
+        Vec3::new(
+            side * (0.23 * brace + 0.16 * flourish),
+            0.13 * hang + 0.12 * brace + 0.43 * flourish,
+            -0.16 * recoil - 0.07 * brace + 0.10 * flourish,
+        ),
+    );
+    p.r(
+        J::Torso,
+        bow(0.36 * recoil + 0.17 * brace - 0.29 * flourish)
+            * Quat::from_rotation_z(-side * (0.32 * brace + 0.23 * flourish)),
+    );
+    p.r(J::Head, bow(0.22 * recoil - 0.24 * flourish));
+    for (arm, fore, hand) in [(J::ArmL, J::ForeL, 1.0), (J::ArmR, J::ForeR, -1.0)] {
+        let lead = f32::from(u8::from(side == hand));
+        p.r(
+            arm,
+            fwd(0.35 * recoil + 0.34 * brace * lead + 0.44 * flourish)
+                * Quat::from_rotation_z(
+                    hand * (-0.23 * recoil + (0.33 + 0.26 * lead) * brace + 1.10 * flourish),
+                ),
+        );
+        p.r(fore, fwd(0.48 * recoil + 0.19 * brace + 0.32 * flourish));
+    }
+    // A glide or an interrupted gesture supplies the first frame. This is
+    // pose transfer only; the cancelled action itself never resumes.
+    if let Some(entry) = anim.death_entry {
+        let elapsed = phase.max(0.0) * anim.death_motion.duration();
+        let release = ease(elapsed / 0.32);
+        if release < 1.0 {
+            let mut live = Pose::new();
+            let breath = (entry.started_at * 1.8 + anim.seed).sin();
+            biped_pose(
+                &mut live,
+                rig,
+                0.0,
+                anim.walk,
+                breath,
+                entry.action,
+                anim.carriage,
+            );
+            ghost_hover(
+                &mut live,
+                entry.started_at,
+                anim.seed,
+                entry.speed,
+                entry.action.is_none(),
+            );
+            let lift = J::Lift as usize;
+            p.off[lift] = live.off[lift].lerp(p.off[lift], release);
+            p.rot[lift] = live.rot[lift].slerp(p.rot[lift], release);
+            for joint in [
+                J::Torso,
+                J::Head,
+                J::ArmL,
+                J::ArmR,
+                J::ForeL,
+                J::ForeR,
+                J::HandL,
+                J::HandR,
+            ] {
+                let joint = joint as usize;
+                p.rot[joint] = live.rot[joint].slerp(p.rot[joint], release);
+            }
+        }
+    }
+}
+
 pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
+    if rig.style.trailing_ghost() {
+        return;
+    }
+    if rig.style == Style::Wraith {
+        wraith_fall(p, anim.death_motion, phase);
+        return;
+    }
     let side = if anim.seed > 5.0 { 1.0 } else { -1.0 };
     if anim.death_motion == DeathMotion::Collapse && rig.plan == Plan::Biped {
         heavy_biped_collapse(p, rig.style, phase, side);
@@ -71,6 +184,22 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
     let wobble = (phase * 42.0).sin() * flourish;
     let tilt = |angle| Quat::from_rotation_z(side * angle);
     let splay = |side: f32, angle| Quat::from_rotation_z(side * angle);
+    if rig.style == Style::Phantom {
+        // Drift away from the blow instead of clutching the chest.
+        p.o(
+            J::Lift,
+            Vec3::new(side * 0.16 * flourish, 0.08 * brace + 0.28 * flourish, 0.0),
+        );
+        p.r(J::Torso, bow(-0.18 * brace) * tilt(0.23 * flourish));
+        for (arm, fore, handed) in [(J::ArmL, J::ForeL, 1.0), (J::ArmR, J::ForeR, -1.0)] {
+            p.r(
+                arm,
+                splay(handed, 0.20 * brace + 0.92 * flourish) * fwd(-0.31 * brace),
+            );
+            p.r(fore, fwd(0.22 * brace + 0.49 * flourish));
+        }
+        return;
+    }
     match rig.plan {
         Plan::Biped => {
             // Buckle and grab at the chest. In the theatrical follow-up,
@@ -170,6 +299,35 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
             p.r(J::Lift, tilt(0.23 * brace + 0.29 * wobble));
             p.o(J::Lift, Vec3::Y * (0.04 * brace + 0.20 * flourish));
         }
+    }
+}
+
+/// Echo the Wraith's free-hand drain before the fall takes its arms.
+/// Keep hips, knees, ankles and lift on the normal grounded curve: the
+/// moving shroud still needs the leg pressures already transferred to it.
+fn wraith_fall(p: &mut Pose, motion: DeathMotion, phase: f32) {
+    let (brace, flourish) = motion.beats(phase);
+    let (reach, draw) = match motion {
+        DeathMotion::Collapse => (0.46 * envelope(phase, 0.0, 0.24, 0.38, 0.72), 0.0),
+        DeathMotion::Stagger => (0.74 * brace, 0.16 * brace),
+        DeathMotion::Dramatic => (0.34 * brace, 0.60 * brace),
+    };
+    if reach == 0.0 && draw == 0.0 && flourish == 0.0 {
+        return;
+    }
+    rogue::drain_with_free_hand(p, reach, draw);
+    p.r(J::Head, bow(0.28 * reach + 0.16 * draw - 0.22 * flourish));
+    if flourish > 0.0 {
+        p.r(
+            J::ArmL,
+            fwd(1.05 * flourish) * Quat::from_rotation_z(1.53 * flourish),
+        );
+        p.r(
+            J::ArmR,
+            fwd(0.49 * flourish) * Quat::from_rotation_z(-0.80 * flourish),
+        );
+        p.r(J::ForeL, fwd(0.88 * flourish));
+        p.r(J::ForeR, fwd(0.40 * flourish));
     }
 }
 
@@ -310,6 +468,208 @@ mod tests {
                                 loose > support + 0.35,
                                 "{model:?} did not fold the loose knee first"
                             );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trailing_ghosts_keep_their_hover_on_entry_and_fall_in_three_distinct_beats() {
+        use crate::creatures::rogue_tests::spawn_one;
+        use DeathMotion::*;
+
+        for model in [CreatureModel::Ghost, CreatureModel::SolidGhost] {
+            for woman in [false, true] {
+                let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+                let (_, rig, _, _) = spawn_one(&look);
+                let lift = J::Lift as usize;
+                let mut anim = Anim::new(42, Vec3::ZERO);
+                anim.quiet = true;
+                anim.time = 1.15;
+                anim.speed = 0.38;
+                let live = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                let corpse = pose(&rig, &mut Anim::corpse(42), 0.0, 0.0, false, false);
+                let mut peaks = [Vec3::ZERO; 3];
+
+                for (i, (motion, beat)) in [(Collapse, 0.30), (Stagger, 0.17), (Dramatic, 0.39)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    anim.preview_death(motion);
+                    let entry = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    assert!(
+                        (entry.off[lift].y - live.off[lift].y).abs() < 0.005,
+                        "{model:?}/{woman}/{motion:?}: a glide must not drop at the cue"
+                    );
+                    assert!(
+                        entry.rot[J::ArmL as usize].angle_between(live.rot[J::ArmL as usize])
+                            < 0.10,
+                        "{model:?}/{woman}/{motion:?}: the trailing arm must not snap to rest"
+                    );
+                    anim.dead = Some(beat);
+                    let mid = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    peaks[i] = mid.off[lift];
+                    anim.dead = Some(1.0);
+                    let settled = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    assert_eq!(settled.off, corpse.off, "{model:?}/{woman}/{motion:?}");
+                    assert_eq!(settled.rot, corpse.rot, "{model:?}/{woman}/{motion:?}");
+                    anim.dead = None;
+                }
+
+                anim.action = Some((Move::Strike, 0.43));
+                let action = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                anim.preview_death(Stagger);
+                let interrupted = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                for joint in [J::Torso, J::ArmL, J::ArmR, J::ForeR] {
+                    let i = joint as usize;
+                    assert!(
+                        interrupted.rot[i].angle_between(action.rot[i]) < 0.01,
+                        "{model:?}/{woman}/{joint:?}: an in-flight gesture must release smoothly"
+                    );
+                }
+                assert!(anim.action.is_none());
+
+                assert!(peaks[0].z < -0.07, "collapse gives ground");
+                assert!(peaks[1].x.abs() > 0.13, "stagger veers to the side");
+                assert!(peaks[2].y > 0.35, "dramatic death rises before falling");
+            }
+        }
+    }
+
+    #[test]
+    fn phantom_drifts_before_settling_without_changing_other_bipeds() {
+        use crate::creatures::rogue_tests::spawn_one;
+
+        for model in [CreatureModel::Phantom, CreatureModel::Wraith] {
+            let (_, rig, _, _) = spawn_one(&Look::of(model, 42));
+            let lift = J::Lift as usize;
+            for seed in [2.0, 7.0] {
+                for (motion, midway) in [
+                    (DeathMotion::Collapse, 0.52),
+                    (DeathMotion::Stagger, 0.64),
+                    (DeathMotion::Dramatic, 0.78),
+                ] {
+                    let mut anim = Anim::new(42, Vec3::ZERO);
+                    anim.seed = seed;
+                    anim.preview_death(motion);
+
+                    for phase in [-0.2, 0.0, midway, 1.0] {
+                        anim.dead = Some(phase);
+                        let mut ordinary = Pose::new();
+                        biped_pose(&mut ordinary, &rig, 0.0, 0.0, 0.0, None, anim.carriage);
+                        death_pose(&mut ordinary, &rig, ease(motion.fall(phase)), seed);
+                        let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                        if phase == midway && model == CreatureModel::Phantom {
+                            assert!(
+                                actual.off[lift].y > ordinary.off[lift].y + 0.12,
+                                "{motion:?}/{seed}: Phantom needs to drift visibly above the ordinary fall"
+                            );
+                            assert!(
+                                actual.rot[lift].angle_between(Quat::IDENTITY)
+                                    < ordinary.rot[lift].angle_between(Quat::IDENTITY) - 0.25,
+                                "{motion:?}/{seed}: Phantom should not tip as suddenly as a biped"
+                            );
+                        } else {
+                            assert_eq!(actual.off[lift], ordinary.off[lift]);
+                            assert_eq!(actual.rot[lift], ordinary.rot[lift]);
+                            if phase == 1.0 {
+                                assert_eq!(actual.off, ordinary.off);
+                                assert_eq!(actual.rot, ordinary.rot);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn phantom_revival_uses_ordinary_recovery_curve() {
+        use crate::creatures::rogue_tests::spawn_one;
+
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Phantom, 42));
+        let mut anim = Anim::corpse(42);
+        anim.dead = None;
+        anim.quiet = true;
+        let breath = (anim.time * 1.8 + anim.seed).sin();
+
+        for remaining in [1.0, 0.85, 0.5, 0.15] {
+            anim.fallen = remaining;
+            let mut expected = Pose::new();
+            biped_pose(&mut expected, &rig, 0.0, 0.0, breath, None, anim.carriage);
+            death_pose(&mut expected, &rig, ease(remaining), anim.seed);
+            let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+            assert_eq!(actual.off, expected.off, "ordinary recovery at {remaining}");
+            assert_eq!(actual.rot, expected.rot, "ordinary recovery at {remaining}");
+        }
+    }
+
+    #[test]
+    fn wraith_death_reaches_with_the_free_hand_without_reposing_the_shroud() {
+        use crate::creatures::rogue_tests::spawn_one;
+
+        for woman in [false, true] {
+            let look = Look::with_choice(
+                CreatureModel::Wraith,
+                42,
+                Some(Variant {
+                    build: 1,
+                    woman,
+                    ..default()
+                }),
+            );
+            let (_, rig, _, _) = spawn_one(&look);
+            for seed in [2.0, 7.0] {
+                for (motion, phase) in [
+                    (DeathMotion::Collapse, 0.34),
+                    (DeathMotion::Stagger, 0.16),
+                    (DeathMotion::Dramatic, 0.42),
+                ] {
+                    let mut anim = Anim::new(42, Vec3::ZERO);
+                    anim.seed = seed;
+                    anim.preview_death(motion);
+                    for phase in [-0.2, phase, 1.0] {
+                        anim.dead = Some(phase);
+                        let mut ordinary = Pose::new();
+                        biped_pose(&mut ordinary, &rig, 0.0, 0.0, 0.0, None, anim.carriage);
+                        death_pose(&mut ordinary, &rig, ease(motion.fall(phase)), seed);
+                        let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                        for joint in [
+                            J::Lift,
+                            J::Hips,
+                            J::LegL,
+                            J::LegR,
+                            J::ShinL,
+                            J::ShinR,
+                            J::FootL,
+                            J::FootR,
+                        ] {
+                            let i = joint as usize;
+                            assert_eq!(actual.off[i], ordinary.off[i], "{motion:?}/{joint:?}");
+                            assert_eq!(actual.rot[i], ordinary.rot[i], "{motion:?}/{joint:?}");
+                        }
+                        if phase <= 0.0 || phase == 1.0 {
+                            assert_eq!(actual.off, ordinary.off);
+                            assert_eq!(actual.rot, ordinary.rot);
+                            continue;
+                        }
+                        let changes = |joint: J| {
+                            let i = joint as usize;
+                            actual.rot[i].angle_between(ordinary.rot[i])
+                        };
+                        assert!(
+                            changes(J::ArmL) > 0.4,
+                            "{motion:?}/{seed}: Wraith should reach or flare with its free arm"
+                        );
+                        if motion != DeathMotion::Dramatic {
+                            assert!(
+                                changes(J::ArmL) > changes(J::ArmR) + 0.18,
+                                "{motion:?}/{seed}: free arm must lead the fall"
+                            );
+                        } else {
+                            assert!(changes(J::ArmR) > 0.6, "dramatic fall opens both arms");
                         }
                     }
                 }

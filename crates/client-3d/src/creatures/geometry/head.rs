@@ -233,7 +233,13 @@ impl Recipe {
                 if (l.v.beard
                     && matches!(
                         style,
-                        Style::Hero | Style::Caster | Style::Scout | Style::Common | Style::Zombie
+                        Style::Hero
+                            | Style::Caster
+                            | Style::Scout
+                            | Style::Common
+                            | Style::Zombie
+                            | Style::Ghost
+                            | Style::SolidGhost
                     ))
                     || (style == Style::Leprechaun && !fem)
                 {

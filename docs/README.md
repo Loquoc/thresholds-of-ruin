@@ -87,6 +87,7 @@ historical acceptance sequences are distinct from future proposals.
 - [Procedural model refactor handoff](plans/procedural-model-handoff.md): current boundaries, proposed contracts and acceptance gaps
 - [Observer-facing appearance composition proposal](plans/appearance-composition-contract.md): disclosure, shared records, client interpretation and migration acceptance
 - [Rogue creature models](plans/rogue-creature-models.md): 3D recipes for every Rogue monster from the [concept sheets](art/rogue-concepts/README.md)
+- [Ghost models](art/ghost-models.md): legless spectral and solid variants, shared motion, and a native review scene
 
 - [Remaining shared requirements](plans/requirements.md), including portable export
 - [Rogue adaptation](plans/rogue.md): decisions and remaining content/survival work

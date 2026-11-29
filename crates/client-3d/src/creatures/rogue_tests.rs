@@ -6355,6 +6355,78 @@ fn medusa_arms_ease_out_of_a_gaze_interrupted_by_death() {
 }
 
 #[test]
+fn wraith_free_hand_eases_out_of_energy_drain_when_death_interrupts_it() {
+    let sample = |app: &App, root: Entity, joint: J| {
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        *world.get::<Transform>(rig.joint(joint).unwrap()).unwrap()
+    };
+    let look = Look::of(CreatureModel::Wraith, 42);
+    let arms = [J::ArmL, J::ForeL, J::HandL];
+    for (frames, witness) in [(25, J::ArmL), (44, J::ForeL)] {
+        for motion in [
+            DeathMotion::Collapse,
+            DeathMotion::Stagger,
+            DeathMotion::Dramatic,
+        ] {
+            let (mut draining, root) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+            let (mut control, other) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+            draining
+                .world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .act(Move::Drain);
+            for _ in 0..frames {
+                draining.update();
+                control.update();
+            }
+            assert!(
+                sample(&draining, root, witness)
+                    .rotation
+                    .angle_between(sample(&control, other, witness).rotation)
+                    > 0.65,
+                "fixture must reach or draw with the free hand before death"
+            );
+            let mut prior = arms.map(|joint| sample(&draining, root, joint).rotation);
+            for (app, entity) in [(&mut draining, root), (&mut control, other)] {
+                app.world_mut()
+                    .get_mut::<Anim>(entity)
+                    .unwrap()
+                    .preview_death(motion);
+            }
+            for frame in 0..15 {
+                draining.update();
+                control.update();
+                assert!(draining.world().get::<Anim>(root).unwrap().action.is_none());
+                for joint in [J::Lift, J::Hips, J::LegL, J::ShinL, J::FootL] {
+                    assert_eq!(
+                        sample(&draining, root, joint),
+                        sample(&control, other, joint),
+                        "do not re-pose the root or shroud supports"
+                    );
+                }
+                let current = arms.map(|joint| sample(&draining, root, joint).rotation);
+                for (a, b) in prior.into_iter().zip(current) {
+                    let travel = a.angle_between(b);
+                    let limit = if frame == 0 { 0.12 } else { 0.29 };
+                    assert!(
+                        travel < limit,
+                        "{motion:?}/{frames} frame {frame}: free arm snapped {travel:.3} radians"
+                    );
+                }
+                prior = current;
+            }
+            for (i, joint) in arms.into_iter().enumerate() {
+                assert!(
+                    prior[i].abs_diff_eq(sample(&control, other, joint).rotation, 1e-5),
+                    "ordinary fall must take over"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn medusa_crown_releases_the_gaze_smoothly_when_death_interrupts_it() {
     for death in [
         DeathMotion::Collapse,
@@ -6539,10 +6611,14 @@ fn fallen_winged_beasts_rest_their_heads_on_the_floor() {
 }
 
 #[test]
-fn long_winged_beast_tails_settle_without_piercing_the_floor() {
+fn long_beast_tails_settle_without_piercing_the_floor() {
     use bevy::render::mesh::VertexAttributeValues;
 
-    for model in [CreatureModel::Dragon, CreatureModel::Griffin] {
+    for model in [
+        CreatureModel::Dragon,
+        CreatureModel::Griffin,
+        CreatureModel::Jabberwock,
+    ] {
         for seed in [2.0, 7.0] {
             let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
             let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
@@ -6613,12 +6689,6 @@ fn wraith_draws_energy_back_without_rocking_its_robe_over_its_knees() {
             }),
         );
         let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
-        let lift = app
-            .world()
-            .get::<Rig>(root)
-            .unwrap()
-            .joint(J::Lift)
-            .unwrap();
         let mut sample = |phase: Option<f32>| {
             let action = Move::Drain;
             let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
@@ -6626,15 +6696,28 @@ fn wraith_draws_energy_back_without_rocking_its_robe_over_its_knees() {
             a.target_yaw = None;
             a.action = phase.map(|t| (action, t - 0.016 / action.duration()));
             app.update();
-            app.world().get::<Transform>(lift).unwrap().translation.z
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            let at = |joint| world.get::<Transform>(rig.joint(joint).unwrap()).unwrap();
+            let knees = [(J::LegL, J::ShinL), (J::LegR, J::ShinR)]
+                .map(|(thigh, shin)| at(thigh).transform_point(at(shin).translation));
+            (at(J::Lift).translation.z, knees)
         };
         let rest = sample(None);
-        assert!(sample(Some(Move::Drain.impact())) > rest + 0.075);
+        assert!(sample(Some(Move::Drain.impact())).0 > rest.0 + 0.075);
         for t in [0.61, 0.72, 0.83] {
+            let (lift, knees) = sample(Some(t));
             assert!(
-                (sample(Some(t)) - rest).abs() < 0.012,
+                (lift - rest.0).abs() < 0.012,
                 "Wraith hips should stay over the feet through the draw phase"
             );
+            for (knee, idle) in knees.into_iter().zip(rest.1) {
+                let advance = knee.z - idle.z;
+                assert!(
+                    advance < 0.012,
+                    "Wraith body {woman}, phase {t}: a knee moved {advance:.3} into the shroud"
+                );
+            }
         }
     }
 }

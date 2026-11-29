@@ -40,6 +40,8 @@ pub enum CreatureModel {
     Nymph,
     Medusa,
     Phantom,
+    Ghost,
+    SolidGhost,
     Wraith,
     Bat,
     Kestrel,
@@ -252,6 +254,8 @@ fn creatures() -> &'static AssetTable<CreatureModel> {
             ("creature.fey.nymph", CreatureModel::Nymph),
             ("creature.medusa", CreatureModel::Medusa),
             ("creature.undead.phantom", CreatureModel::Phantom),
+            ("creature.undead.ghost", CreatureModel::Ghost),
+            ("creature.undead.ghost-solid", CreatureModel::SolidGhost),
             ("creature.undead.wraith", CreatureModel::Wraith),
             ("creature.bat", CreatureModel::Bat),
             ("creature.bird.kestrel", CreatureModel::Kestrel),
@@ -680,6 +684,30 @@ mod tests {
         assert!(
             wearing(&palette, &[]).is_empty(),
             "nothing disclosed, nothing worn"
+        );
+    }
+
+    #[test]
+    fn ghost_optics_are_explicit_disclosed_appearances() {
+        let mut palette = Palette::default();
+        let assets = ["creature.undead.ghost", "creature.undead.ghost-solid"];
+        assert_eq!(
+            creature_model(&palette, Some(assets[0])),
+            CreatureModel::Placeholder
+        );
+        palette.apply(&PaletteUpdate {
+            revision: 1,
+            body: PaletteBody::Full {
+                assets: assets.into_iter().map(str::to_owned).collect(),
+            },
+        });
+        assert_eq!(
+            creature_model(&palette, Some(assets[0])),
+            CreatureModel::Ghost
+        );
+        assert_eq!(
+            creature_model(&palette, Some(assets[1])),
+            CreatureModel::SolidGhost
         );
     }
 

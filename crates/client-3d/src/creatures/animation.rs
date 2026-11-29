@@ -15,7 +15,7 @@ use curves::envelope;
 use foot_trajectory::beast_step;
 mod death;
 pub use death::DeathMotion;
-mod publication;
+pub(super) mod publication;
 mod rogue;
 
 // ---------------------------------------------------------------------------
@@ -190,6 +190,7 @@ pub fn animate(
             rig.plan,
             Plan::Biped | Plan::Bird | Plan::Quadruped | Plan::Centaur
         ) && !rig.style.flies()
+            && !rig.style.trailing_ghost()
             && !placed
             && delta.y.abs() <= 0.001
             && !anim.quiet
@@ -438,6 +439,9 @@ fn present_pose(
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     place_segments(rig, anim, fun, joints);
     swing_drapes(rig, anim, dt, joints);
+    if !rig.ghost_cloth.is_empty() {
+        super::ghost_motion::swing(&rig.ghost_cloth, anim, dt, joints);
+    }
     record_phase(&mut profile, 2, started);
     if !rig.hip_garments.is_empty() {
         let roots = [rig.rest[J::LegL as usize], rig.rest[J::LegR as usize]];
@@ -721,6 +725,12 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     }
     let world_walk = supported && (moving || a.contacts.rig.is_some());
     match rig.plan {
+        Plan::Biped if rig.style.trailing_ghost() => {
+            biped_pose(&mut p, rig, 0.0, w, breath, m.map(|m| (m, t)), a.carriage);
+            if a.dead.is_none() {
+                ghost_hover(&mut p, a.time, a.seed, s, m.is_none());
+            }
+        }
         Plan::Biped => biped_pose(&mut p, rig, s, w, breath, m.map(|m| (m, t)), a.carriage),
         Plan::Bird if rig.style.flies() => {
             if a.dead.is_none() {
@@ -746,13 +756,15 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
         Plan::Serpent | Plan::Floater | Plan::Marker => {}
     }
-    if world_walk {
-        grounded_world_walk(&mut p, rig, a, dt, moving);
-    } else if rig.plan == Plan::Biped && a.dead.is_none() {
-        if let Some(m) = m {
-            grounded_action(&mut p, rig, a, m, t);
-        } else if a.hurt.is_none() && a.dodge.is_none() && s > 0.0 {
-            grounded_walk(&mut p, rig, a);
+    if !rig.style.trailing_ghost() {
+        if world_walk {
+            grounded_world_walk(&mut p, rig, a, dt, moving);
+        } else if rig.plan == Plan::Biped && a.dead.is_none() {
+            if let Some(m) = m {
+                grounded_action(&mut p, rig, a, m, t);
+            } else if a.hurt.is_none() && a.dodge.is_none() && s > 0.0 {
+                grounded_walk(&mut p, rig, a);
+            }
         }
     }
     // Reactions, shared by every plan.
@@ -769,11 +781,11 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     }
     if a.dead.is_some() || a.fallen > 0.0 {
         rogue::release_winged_display(&mut p, rig, a);
-        death_pose(&mut p, rig, ease(a.death_fall()), a.seed);
+        death::settle(&mut p, rig, a);
         if let Some(phase) = a.dead {
             death::perform(&mut p, rig, a, phase);
             match rig.plan {
-                Plan::Biped => rogue::release_medusa_gaze(&mut p, rig, a),
+                Plan::Biped => rogue::release_biped_action(&mut p, rig, a),
                 Plan::Rooted => rogue::release_rooted_pose(&mut p, a),
                 Plan::Bird if rig.style.flies() => rogue::release_flier_pose(&mut p, rig.style, a),
                 Plan::Quadruped if rig.style == Style::Aquator => {
@@ -1725,8 +1737,18 @@ fn mend_contacts(p: &mut Pose, rig: &Rig, t: f32, weight: f32) -> ([Vec3; 2], f3
     (contacts, foot_angle)
 }
 
+fn drain_reach(t: f32) -> f32 {
+    envelope(t, 0.0, 0.3, 0.45, 0.6)
+}
+
 fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
-    let weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
+    let mut weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
+    if m == Move::Drain && rig.style == Style::Wraith {
+        // Support the forward reach, then let the legs return with the hips.
+        // The draw uses only the upper body; re-solving neutral feet would
+        // bend the knees forward through the hanging shroud.
+        weight *= drain_reach(t);
+    }
     if a.speed > 0.0 {
         grounded_walk(p, rig, a);
     }
@@ -2416,6 +2438,25 @@ fn idle_ground_bird(p: &mut Pose, time: f32, weight: f32) -> f32 {
     envelope(time.rem_euclid(5.0), 2.65, 2.8, 3.8, 3.95) * weight
 }
 
+/// The legless body hovers and carries its arms forward instead of walking.
+fn ghost_hover(p: &mut Pose, time: f32, seed: f32, speed: f32, free_arms: bool) {
+    p.o(
+        J::Lift,
+        Vec3::Y * (0.10 + 0.038 * (time * 2.05 + seed).sin()),
+    );
+    p.r(J::Torso, bow(0.13 * ease(speed * 3.0)));
+    if free_arms {
+        let drift = (time * 1.4 + seed).sin();
+        for (arm, fore, reach, spread, bend) in [
+            (J::ArmL, J::ForeL, 0.60, 0.32 + 0.09 * drift, 0.48),
+            (J::ArmR, J::ForeR, 0.34, -0.34 + 0.07 * drift, 0.27),
+        ] {
+            p.r(arm, fwd(reach) * Quat::from_rotation_z(spread));
+            p.r(fore, fwd(bend));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn biped_pose(
     p: &mut Pose,
@@ -2770,7 +2811,7 @@ fn biped_pose(
             p.o(J::Lift, Vec3::new(0.0, 0.06 * cry, 0.12 * cry));
         }
         Move::Drain => {
-            let reach = envelope(t, 0.0, 0.3, 0.45, 0.6);
+            let reach = drain_reach(t);
             let draw = envelope(t, 0.4, 0.6, 0.85, 1.0);
             if matches!(rig.style, Style::Vampire | Style::Wraith) {
                 rogue::drain_with_free_hand(p, reach, draw);
@@ -3525,6 +3566,9 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
                 }
                 *point = at;
             }
+            // Keep the last warning movement on the existing rest decay,
+            // even when the death cue immediately disables idle body motion.
+            let warning_buzz = if a.quiet { 0.0 } else { still * 0.6 };
             for (i, e) in rig.segments.iter().take(n).enumerate() {
                 let before = points[i.saturating_sub(1)];
                 let after = points[(i + 1).min(n - 1)];
@@ -3538,7 +3582,7 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
                 };
                 // The rattle buzzes as a warning, at rest and when it strikes.
                 let shake = if rattler && i + 3 >= n {
-                    let buzz = ((calm * 0.6 + gather) * alive).min(1.0);
+                    let buzz = ((warning_buzz + gather) * alive).min(1.0);
                     Quat::from_rotation_y((a.time * 42.0 + i as f32).sin() * 0.35 * buzz)
                 } else {
                     Quat::IDENTITY

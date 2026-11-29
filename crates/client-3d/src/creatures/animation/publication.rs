@@ -11,7 +11,7 @@ pub(super) fn joint(transform: &mut Mut<Transform>, translation: Vec3, rotation:
     transform.set_if_neq(next);
 }
 
-pub(super) fn rotation(transform: &mut Mut<Transform>, rotation: Quat) {
+pub(in crate::creatures) fn rotation(transform: &mut Mut<Transform>, rotation: Quat) {
     let next = Transform {
         rotation,
         ..**transform

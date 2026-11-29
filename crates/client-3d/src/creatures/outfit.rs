@@ -1152,7 +1152,9 @@ impl Wardrobe {
 /// Whether a look wears separable clothes: carved stone and shaggy fur
 /// retain specialized body recipes. Casters can exchange their native robes.
 pub(crate) fn dresses(l: &Look) -> bool {
-    l.plan == Plan::Biped && !matches!(l.style, Style::Guardian | Style::Yeti)
+    l.plan == Plan::Biped
+        && !l.style.trailing_ghost()
+        && !matches!(l.style, Style::Guardian | Style::Yeti)
 }
 
 impl Outfit {

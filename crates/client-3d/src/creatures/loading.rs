@@ -203,6 +203,7 @@ impl Prepared {
             transfer!(Transform);
             transfer!(Visibility);
             transfer!(MeshMaterial3d<StandardMaterial>);
+            transfer!(bevy::pbr::NotShadowCaster);
             transfer!(crate::props::SoftBone);
             transfer!(Aabb);
             transfer!(crate::picking::LooseBounds);
