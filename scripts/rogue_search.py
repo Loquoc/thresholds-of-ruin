@@ -3,7 +3,7 @@
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import NamedTuple, Self
 
 from rogue_activity import receipt_history_expired
 from tor_client_bot import ActivityPhase, Cell, FloorMap, RememberedCell, Result, Turn
@@ -13,20 +13,33 @@ ORDINARY_WALL_SEARCHES = 3
 DEAD_END_SEARCHES = 6
 
 
-def nearby_search_walls(turn: Turn) -> frozenset[str]:
-    """Credit each disclosed wall on this floor once in the near and middle discovery bands."""
-    return frozenset(cell.key for cell in turn.visible_cells
-                     if cell.wall and cell.offset[2] == 0 and max(map(abs, cell.offset)) <= 3)
+class SearchCoverage(NamedTuple):
+    """Walls visible at submission, with cardinally adjacent faces recorded separately."""
+
+    nearby: frozenset[str]
+    direct: frozenset[str]
+
+    @classmethod
+    def from_turn(cls, turn: Turn) -> Self:
+        nearby, direct = set(), set()
+        for cell in turn.visible_cells:
+            x, y, z = cell.offset
+            if not cell.wall or z != 0 or max(abs(x), abs(y)) > 3:
+                continue
+            nearby.add(cell.key)
+            if abs(x) + abs(y) == 1:
+                direct.add(cell.key)
+        return cls(frozenset(nearby), frozenset(direct))
 
 
 def is_searchable_dead_end(site: Cell | RememberedCell, memory: FloorMap) -> bool:
     return not (site.stairs_up or site.stairs_down) and memory.is_dead_end(site.key)
 
 
-def squares_across_stair_walls(memory: FloorMap, origin: str, upstairs: set[str]) -> set[RememberedCell]:
-    """Find floor squares one wall away from a disconnected upstairs passage."""
+def squares_across_stair_walls(memory: FloorMap, origin: str, stairs: set[str]) -> set[RememberedCell]:
+    """Find floor squares separated by one wall from a passage leading to the stairs."""
     candidates: set[RememberedCell] = set()
-    remaining_stairs = upstairs.copy()
+    remaining_stairs = stairs.copy()
     while remaining_stairs:
         passage = {cell.key for cell, _ in memory.reachable(remaining_stairs.pop())}
         remaining_stairs.difference_update(passage)
@@ -51,7 +64,7 @@ class SearchRank(NamedTuple):
 class PendingSearch:
     submitted_at: int
     receipt: Result
-    walls: frozenset[str]
+    coverage: SearchCoverage
     origin: str
     at_dead_end: bool
 
@@ -65,9 +78,11 @@ class SearchHistory:
     completed_end_searches: Counter[str] = field(default_factory=Counter)
     pending_search: PendingSearch | None = None
     wall_searches: Counter[str] = field(default_factory=Counter)
+    direct_wall_searches: Counter[str] = field(default_factory=Counter)
 
-    def _record_completion(self, origin: str, walls: frozenset[str], *, at_dead_end: bool) -> None:
-        self.wall_searches.update(walls)
+    def _record_completion(self, origin: str, coverage: SearchCoverage, *, at_dead_end: bool) -> None:
+        self.wall_searches.update(coverage.nearby)
+        self.direct_wall_searches.update(coverage.direct)
         if at_dead_end:
             self.completed_end_searches[origin] += 1
 
@@ -77,7 +92,7 @@ class SearchHistory:
             return
         phase = turn.outcome_of(search.receipt)
         if phase is ActivityPhase.RESOLVED:
-            self._record_completion(search.origin, search.walls, at_dead_end=search.at_dead_end)
+            self._record_completion(search.origin, search.coverage, at_dead_end=search.at_dead_end)
         elif phase in (ActivityPhase.FAILED, ActivityPhase.CANCELLED):
             self.unsuccessful_searches[search.origin] += 1
         elif not receipt_history_expired(turn, phase, search.submitted_at):
@@ -87,12 +102,12 @@ class SearchHistory:
 
     def admit(self, turn: Turn, origin: Cell, receipt: Result | None, memory: FloorMap | None) -> None:
         self.admissions[origin.key] += 1
-        walls = nearby_search_walls(turn)
+        coverage = SearchCoverage.from_turn(turn)
         at_dead_end = memory is not None and is_searchable_dead_end(origin, memory)
         if receipt is None or receipt.activity is None:
-            self._record_completion(origin.key, walls, at_dead_end=at_dead_end)
+            self._record_completion(origin.key, coverage, at_dead_end=at_dead_end)
             return
-        self.pending_search = PendingSearch(turn.tick, receipt, walls, origin.key, at_dead_end)
+        self.pending_search = PendingSearch(turn.tick, receipt, coverage, origin.key, at_dead_end)
 
     def attempts_at(self, key: str) -> int:
         """Count admitted searches toward the site limit unless the game reports failure or cancellation."""
@@ -104,10 +119,21 @@ class SearchHistory:
             return None
         return max(0, DEAD_END_SEARCHES - self.completed_end_searches[site.key])
 
-    def return_connection_sites(self, memory: FloorMap, origin: str, upstairs: set[str]) -> set[str]:
+    def overlooked_boundary_sites(self, memory: FloorMap, origin: str) -> set[str]:
+        """Find reachable wall faces or unmapped edges with few searches from that square."""
+        sites = set()
+        for site, _ in memory.reachable(origin):
+            if self.attempts_at(site.key) >= ORDINARY_WALL_SEARCHES:
+                continue
+            neighbors = memory.adjacent(site.key)
+            if len(neighbors) < 4 or any(cell.wall for cell in neighbors):
+                sites.add(site.key)
+        return sites
+
+    def stair_connection_sites(self, memory: FloorMap, origin: str, stairs: set[str]) -> set[str]:
         """Prefer searching here, then consider reachable sites across a wall from a stair passage."""
         sites: set[str] = set()
-        for cell in squares_across_stair_walls(memory, origin, upstairs):
+        for cell in squares_across_stair_walls(memory, origin, stairs):
             remaining = self.remaining_dead_end_searches(cell, memory)
             if remaining is None:
                 remaining = ORDINARY_WALL_SEARCHES - self.attempts_at(cell.key)
@@ -141,27 +167,28 @@ class SearchHistory:
         if remaining is not None:
             if remaining == 0 or turn.hostiles:
                 return None
-            untested = wall_keys
-            value = remaining * len(untested)
+            candidate_walls = wall_keys
+            value = remaining * len(candidate_walls)
         else:
             attempts = self.attempts_at(site.key)
             # A missing cardinal neighbor allows one final search after the wall budget runs out.
             site_limit = wall_limit + int(can_search_unseen)
             if attempts >= site_limit:
                 return None
-            untested = set()
+            candidate_walls = set()
             if attempts < wall_limit:
-                untested = {key for key in wall_keys if self.wall_searches[key] < wall_limit}
-            value = sum(wall_limit - self.wall_searches[key] for key in untested)
-        if not untested and not can_search_unseen:
+                # A search from another square can miss a concealed door around a dark corner.
+                candidate_walls = {key for key in wall_keys if attempts == 0 or self.wall_searches[key] < wall_limit}
+            value = sum(max(1, wall_limit - self.wall_searches[key]) for key in candidate_walls)
+        if not candidate_walls and not can_search_unseen:
             return None
         near_exit = returning and any(
-            neighbor.stairs_up for key in untested for neighbor in memory.adjacent(key)
+            neighbor.stairs_up for key in candidate_walls for neighbor in memory.adjacent(key)
         )
         # One search checks several boundaries. Favor corridor ends, especially near a lost exit.
         return SearchRank(
             near_return_stairs=near_exit,
-            has_searchable_walls=bool(untested),
+            has_searchable_walls=bool(candidate_walls),
             value_after_travel=value - distance * 2,
             negative_distance=-distance,
         )

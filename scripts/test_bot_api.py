@@ -237,6 +237,8 @@ class BotApiTests(unittest.TestCase):
         turn = Turn({"state": {"observation": {"visible_cells": cells, "visible_actors": []}}, "readiness": {}})
         memory = FloorMap()
         memory.observe(turn)
+        route = memory.route_avoiding_traps(turn, {"alcove", "frontier"}, avoid={"alcove"})
+        self.assertEqual(route, (Move(Direction.EAST), "frontier"))
         self.assertEqual(memory.toward_unexplored(turn), Move(Direction.EAST))
         self.assertEqual(memory.toward_unexplored(turn, avoid={"frontier"}), Move(Direction.WEST))
         memory.visited.add("alcove")

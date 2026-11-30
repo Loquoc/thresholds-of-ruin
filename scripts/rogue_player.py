@@ -42,7 +42,8 @@ from rogue_combat import (
     MeleeExposure, OpponentHistory, PolymorphHistory, witnessed_unseen_attack,
 )
 from rogue_loot import (
-    LootGoals, guarded_supply_cells, loot_goals, preferred_pickup, remembered_item_destinations, route_to_loot,
+    ArrowRecovery, LootGoals, guarded_supply_cells, loot_goals, preferred_pickup,
+    remembered_item_destinations, route_to_loot,
 )
 from rogue_training import purchase_training
 from rogue_trials import PotionTrials, ScrollTrials, WandTrials
@@ -75,6 +76,7 @@ class MemoryReason(StrEnum):
     WAIT_AFTER_CANCEL = "wait_after_cancel"
     TEST_UNKNOWN_DEVICE = "test_unknown_device"
     LIGHT_ROOM = "light_room"
+    CANCEL_DRAINER = "cancel_drainer"
     SLOW_APPROACH = "slow_approach"
     POLYMORPH_THREAT = "polymorph_threat"
     SCOUT_FOR_FOOD = "scout_for_food"
@@ -150,6 +152,7 @@ class Adventurer:
     corridor_stand: tuple[str, int] | None = None
     last_shot_tick: int | None = None
     search_history: SearchHistory = field(default_factory=SearchHistory)
+    arrow_recovery: ArrowRecovery = field(default_factory=ArrowRecovery, kw_only=True)
     travel_times: FloorTravelTimes = field(default_factory=FloorTravelTimes)
     meals: MealHistory = field(default_factory=MealHistory)
     food_scouts: FoodScoutHistory = field(default_factory=FoodScoutHistory)
@@ -160,10 +163,12 @@ class Adventurer:
     last_unseen_attack: tuple[str, int] | None = None
     previous_health: int | None = None
     opponents: OpponentHistory = field(default_factory=OpponentHistory)
+    defer_potion_sampling: bool = field(default=False, kw_only=True)
     potion_trials: PotionTrials = field(default_factory=PotionTrials)
     scroll_trials: ScrollTrials = field(default_factory=ScrollTrials)
     wand_trials: WandTrials = field(default_factory=WandTrials)
     supplies_guarded_until: dict[str, int] = field(default_factory=dict)
+    attempted_cancellation: set[str] = field(default_factory=set)
     attempted_slow: set[str] = field(default_factory=set)
     polymorph: PolymorphHistory = field(default_factory=PolymorphHistory)
     attempted_room_light: set[int] = field(default_factory=set)
@@ -216,7 +221,9 @@ class Adventurer:
         if self.travel_times.entered_at is None:
             self.travel_times.entered_at = turn.tick
         self.meals.observe(turn)
-        self.observe_combat(turn, turn.recent_combat if combat is None else combat)
+        report = turn.recent_combat if combat is None else combat
+        self.arrow_recovery.observe(turn, report)
+        self.observe_combat(turn, report)
         self.observe_stair(turn)
         if self.pending_stair:
             return
@@ -297,6 +304,7 @@ class Adventurer:
     def admitted(self, turn: Turn, action: Action, receipt: Result | None = None,
                  *, reason: str | None = None) -> None:
         """Record the policy decision and the admitted action, which can both change memory."""
+        self.arrow_recovery.admitted(reason)
         match reason:
             case MemoryReason.SCOUT_FOR_FOOD:
                 self.food_scouts.start_if_new(self.depth, turn)
@@ -358,7 +366,9 @@ class Adventurer:
             self.attempted_room_light.add(self.depth)
         elif isinstance(action.target, Cell):
             targets = (foe.target for foe in turn.hostiles if action.target in turn.cells_of(foe))
-            if reason == MemoryReason.SLOW_APPROACH:
+            if reason == MemoryReason.CANCEL_DRAINER:
+                self.attempted_cancellation.update(targets)
+            elif reason == MemoryReason.SLOW_APPROACH:
                 self.attempted_slow.update(targets)
             elif reason == MemoryReason.POLYMORPH_THREAT:
                 self.polymorph.admitted(targets)
@@ -598,6 +608,11 @@ class Adventurer:
         return None
 
     def counter_threat(self, turn: Turn, health: int, *, in_melee: bool = False) -> tuple[Zap, str] | None:
+        drainers = [foe for foe in turn.hostiles if self.opponents.is_drainer(foe)
+                    and foe.target not in self.attempted_cancellation and turn.distance_to(foe) <= 3]
+        if drainers and (zap := self.aim_combat_wand(turn, drainers, {"item.wand.wand-cancellation"})):
+            return zap, MemoryReason.CANCEL_DRAINER
+
         devices = self.control_devices(turn, in_melee=in_melee)
         if not devices:
             return None
@@ -684,21 +699,26 @@ class Adventurer:
         step = stair_retreat_step(turn, self.maps[self.depth], exits, self.last_retreat_origin, avoid=avoid)
         if step is None:
             return None
+        approach = step, MemoryReason.RETREAT_TO_STAIRS
         # Opening a door spends the turn in the current cell.
         destination = step.direction.offset if isinstance(step, Move) else (0, 0, 0)
-        if self.opponents.melee_exposure(turn, destination).threatens(turn.health, rounds=2):
-            escape = self.evade(turn)
-            if escape:
-                offset = escape[0].direction.offset
-                remaining = self.opponents.melee_exposure(turn, offset)
-                if not remaining.foes:
-                    return escape
-                # Accept continued contact only when its cost is known and survivable.
-                if (not remaining.threatens(turn.health, rounds=2) and not turn.cell_at(offset).trap
-                        and all(self.opponents.damage_estimate(foe) > 0 and not self.opponents.is_drainer(foe)
-                                for foe in remaining.foes)):
-                    return escape
-        return step, MemoryReason.RETREAT_TO_STAIRS
+        if not self.opponents.melee_exposure(turn, destination).threatens(turn.health, rounds=2):
+            return approach
+
+        escape = self.evade(turn)
+        if escape is None:
+            return approach
+        offset = escape[0].direction.offset
+        remaining = self.opponents.melee_exposure(turn, offset)
+        if not remaining.foes:
+            return escape
+        if turn.cell_at(offset).trap or remaining.threatens(turn.health, rounds=2):
+            return approach
+        # Stay in contact only with opponents whose damage is known and who do not drain.
+        if any(self.opponents.damage_estimate(foe) == 0 or self.opponents.is_drainer(foe)
+               for foe in remaining.foes):
+            return approach
+        return escape
 
     def step_onto_retreat_stair(self, turn: Turn, exits: set[str]) -> Move | None:
         step, _ = assess_adjacent_retreat_stairs(turn, exits, self.opponents)
@@ -765,7 +785,7 @@ class Adventurer:
             action = recovery_stair_step(turn, memory, stairs, danger)
             reason = "recover_en_route"
         if isinstance(action, Move) and (cell := turn.cell_at(action.direction.offset)):
-            if cell.key not in danger:
+            if cell.key not in danger and cell.trap is None:
                 return action, reason
             if turn.cell.key not in danger:
                 # Stay in shelter while a single point of recovery is still affordable.
@@ -779,6 +799,8 @@ class Adventurer:
         if upgrade := choose_armor(turn) or choose_ring(turn):
             return upgrade
         if action := self.recovery_action(turn):
+            if self.defer_potion_sampling and action[1] == "recover" and not self.carrying_objective(turn):
+                return self.sample_unknown_potion(turn) or action
             return action
         if consumable := choose_growth_or_identification(turn):
             return consumable
@@ -790,9 +812,14 @@ class Adventurer:
         health = turn.health
         if health is None or recovery_deficit(health) or self.carrying_objective(turn):
             return None
+        if not self.defer_potion_sampling and (trial := self.sample_unknown_potion(turn)):
+            return trial
+        return self.study_scroll_at_exit(turn)
+
+    def sample_unknown_potion(self, turn: Turn) -> tuple[UseItem, str] | None:
         if potion := self.potion_trials.choose(turn):
             return UseItem(potion, ItemUse.DRINK), "test_unknown_potion"
-        return self.study_scroll_at_exit(turn)
+        return None
 
     def study_scroll_at_exit(self, turn: Turn) -> tuple[UseItem, MemoryReason] | None:
         """Try an unidentified scroll with a usable escape stair and something to identify."""
@@ -865,16 +892,16 @@ class Adventurer:
                 return step, MemoryReason.SEEK_STAIRS
         if step := route_around_danger(turn, memory, stairs, danger):
             return step, MemoryReason.SEEK_STAIRS
-        if returning and not turn.hostiles:
-            return self.search_return_connection(turn, memory, stairs)
+        if not turn.hostiles:
+            return self.search_stair_connection(turn, memory, stairs)
         return None
 
-    def search_return_connection(self, turn: Turn, memory: FloorMap, upstairs: set[str]) -> tuple[Action, str] | None:
+    def search_stair_connection(self, turn: Turn, memory: FloorMap, stairs: set[str]) -> tuple[Action, str] | None:
         """Search where one opening could reconnect the route to a remembered staircase."""
         search = self.ready_search(turn)
         if turn.cell is None or search is None:
             return None
-        sites = self.search_history.return_connection_sites(memory, turn.cell.key, upstairs)
+        sites = self.search_history.stair_connection_sites(memory, turn.cell.key, stairs)
         return self.search_at_sites(turn, memory, sites, search)
 
     def search_at_sites(self, turn: Turn, memory: FloorMap, sites: set[str],
@@ -973,7 +1000,7 @@ class Adventurer:
 
     def loot_goals(self, turn: Turn, ground_items: tuple[GroundItem, ...], returning: bool) -> LootGoals:
         return loot_goals(turn, ground_items, returning=returning, objective=self.objective,
-                          guarded=self.supplies_guarded_until.keys())
+                          guarded=self.supplies_guarded_until.keys(), blocked_arrows=self.arrow_recovery.guards.keys())
 
     def light_dark_room(self, turn: Turn) -> Zap | None:
         if turn.cell is None or turn.cell.lit is not False or turn.hostiles:
@@ -1012,11 +1039,16 @@ class Adventurer:
             return decision
         if scroll is not None:
             return scroll
-        if (not returning and not turn.hostiles and memory.stairs(Direction.UP)
-                and not memory.stairs(Direction.DOWN)):
+        if (not returning and memory.stairs(Direction.UP) and not memory.stairs(Direction.DOWN)
+                and not any(turn.in_contact(foe) for foe in turn.hostiles)):
             # A failed Search leaves concealed doors looking like ordinary walls.
             if decision := self.search(turn, memory, returning, allow_unseen=False, wall_limit=6):
                 return decision
+            # A neighboring search can credit this wall without ever testing its face directly.
+            if turn.cell and (ability := self.ready_search(turn)):
+                sites = self.search_history.overlooked_boundary_sites(memory, turn.cell.key)
+                if decision := self.search_at_sites(turn, memory, sites, ability):
+                    return decision
         return None, "no_disclosed_route"
 
     def choose(self, turn: Turn) -> tuple[Action | None, str]:
@@ -1068,7 +1100,7 @@ class Adventurer:
                 return search, "search"
         loot = self.loot_goals(turn, ground_items, returning)
         if decision := route_to_loot(turn, memory, loot, self.danger_until.keys(),
-                                     guarded=self.supplies_guarded_until.keys()):
+                                     guarded=self.supplies_guarded_until.keys(), recovery=self.arrow_recovery):
             return decision
 
         if not turn.hostiles and (decision := self.provision(turn, memory, returning)):

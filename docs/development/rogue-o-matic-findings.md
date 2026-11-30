@@ -1,5 +1,7 @@
 # Rogue-O-Matic findings and follow-ups
 
+For the current policy, experimental setup, and results across fresh seeds, see the [Rogue policy study guide](rogue-policy-studies.md).
+
 In a recorded seed 45 run the archer took 30 shots, including 18 with a
 hostile in melee contact and the starter mace in inventory. Keeping the
 mace ready for close encounters and drawing the bow at range cleared
@@ -1339,3 +1341,1475 @@ and took four exploration steps to tick 573743. Session close reported a
 save lag of 14 journal entries. Verify the steps in the live observation
 stream when reproducing. Retire the workaround once the server reliably
 resolves the read or reports a recoverable failure.
+
+## A diagonal search can leave a concealed descent undiscovered
+
+Bundled seeds 57 and 58 stopped on floors 12 and 14 at bot revision
+`752e9865`. A cardinal floor traversal with the remaining doors closed reached
+278 and 174 walkable squares, respectively, matching the two visit counts.
+A postmortem compared the saved floor geometry with the public movement trace. On both floors a path to the down stair passed
+through a closed concealed door. The player visited the square directly in
+front of that door and never searched from it. Seed 57 searched 12 times from
+the two diagonals, and seed 58 searched six times from those diagonals.
+
+The policy credits multiple visible walls when a Search resolves. That
+coverage can exhaust the wall budget without testing the directly adjacent
+square. When a quiet outbound floor has a known upstairs and the ordinary
+and extended sweeps find no descent, the bot now visits reachable boundary
+squares with fewer than three direct attempts. It uses the observed map and
+the existing search receipts. The postmortem's door locations are diagnostic
+evidence only.
+
+On seed 57, the third direct Search at tick 464,636 was followed by opening
+the door. The bot descended with 117 nutrition reserve and died from injury
+on floor 13. On seed 58 a centaur was still visible at distance two at the
+original stopping point, so the quiet-floor fallback did not apply.
+
+In matched campaigns on seeds 57 and 58, two changes tested the cost of
+revisiting search sites. On seed 57, using the extended search allowance
+before leaving an eligible square cut floor-12 search travel and waiting
+from 66,736 to 30,018 ticks. The player exhausted its routes on that floor.
+The reference found the descent after 601 searches and died on floor 13.
+A second trial favored walls adjoining unknown or unvisited terrain during
+the extended sweep. It spent 68,704 ticks on search travel and waiting,
+made 626 searches on floor 12, and died on floor 15. All three policies
+stopped on floor 14 of seed 58 after 223 searches there.
+
+## Rest-site interruptions in full Rogue campaigns
+
+Seeds 52, 53, 54, 56, 57, 58, and 59 spent 468,800 game ticks on stationary
+health recovery in the `752e9865` cohort. The elapsed recovery clock advanced
+as expected during every measured wait. Of 217 sequences of consecutive
+recovery waits, 128 ended with retreat, movement toward retreat stairs, or
+breaking contact as the next decision. On seed 56 that happened 57 times at
+28 distinct floor cells. Two cells accounted for six interruptions each.
+
+Two experimental policies based on `f55601aa` limited additional actions
+to moderately injured or resting players. The search variant used an
+affordable stationary wait to search an adjacent wall when the sought stairs
+were unknown. It required a quiet square and capped direct searches there at
+three. The movement variant required at least half health and allowed a step
+toward exploration only onto a visited square clear of known traps and recent
+danger. Each trial ran from a fresh campaign to death.
+
+| Seed | Reference depth | Search during recovery | Walk during recovery |
+| --- | ---: | ---: | ---: |
+| 52 | 3 | 3 | 2 |
+| 53 | 12 | 10 | — |
+| 54 | 1 | 1 | 1 |
+| 56 | 2 | 1 | 2 |
+| 57 | 13 | 11 | — |
+
+The seed-57 reference includes the direct wall-face fallback. The other
+reference depths come from the earlier full cohort. The recovery clock
+advanced through all 137 experimental searches and 451 experimental moves.
+Neither trial improved depth in these runs. Future shelter comparisons should
+measure progress before a pursuer interrupts rest, repeated retreats from the
+same square, survival, and depth reached. A lower count of stationary waits
+alone can also result from an earlier death.
+
+### Tracking interruptions by resting square
+
+A seed-56 rerun recorded current and maximum Health at each decision and
+reproduced the reference death on floor 2 after 3,191 actions. Of the 57
+recovery episodes followed immediately by a retreat, 45 ended with zero net
+Health gain. In 37 episodes a hostile seen at the interruption had also been
+visible at the most recent hostile sighting on that floor before rest began.
+The median interval between those sightings was 600 ticks. The median
+interrupted rest lasted 400 ticks, while the median time remaining to the next
+recovery point at the beginning of those rests was 1,048 ticks.
+
+Excluding a square from shelter choices after one interrupted rest removed
+repeat interruptions on seeds 56 and 58. Seed 56 died on floor 1 after 677
+actions. Seed 58 still exhausted its routes on floor 14. Seeds 52 and 54
+died on their original floors. A second rule waited for two interruptions
+and forgot them once the player reached its recovery target. Seed 56 still
+died on floor 1, after 929 actions, and seed 58 reproduced the original
+navigation stop. Both rules remained local experiments. The timing and
+opponent evidence makes loss and reacquisition of sight a better subject for
+a pursuit trial than the resting square alone.
+
+### Pursuit and search routes in matched campaigns
+
+On seed 56, 34 of the 57 interrupted rests began before the player knew
+the first descent. Another 14 began after it knew that descent. The other
+nine began on floor 2 with a known upstairs. A trial continued an upstairs
+retreat after the pursuer left sight, while the player still needed health
+and could take a familiar, trap-free step outside recent danger. Seed 52
+made ten upward crossings and died on floor 3 after 2,585 actions. The
+reference died on floor 3 after 1,344 actions. Seed 56 died on floor 2
+after 3,195 actions, compared with 3,191 in the reference. An earlier
+version cleared its retreat marker on loss of sight and never exercised
+the proposed behavior.
+
+Seed 58 stopped on floor 14 with full health, a centaur two squares away,
+and 58 reachable boundary squares with fewer than three direct searches.
+A trial routed to that entire set while excluding first steps that closed
+the distance to the centaur, required opening a door, or entered a trap.
+It also excluded recent danger along the route. The trial made two such
+moves and completed three more searches during the extra eight actions.
+It stopped with the same 58 candidate squares and 143 nutrition reserve,
+down from 151 in the reference. Floor-14 time spent executing Search rose
+from 22,300 to 22,600 ticks. Time spent approaching sites or waiting for
+search results rose from 25,862 to 26,362 ticks. Changing the approach
+alone did not resolve this stall.
+
+Trying direct wall faces before the extended wall sweep also reproduced
+the earlier search-order trial. Seed 57 exhausted all direct candidates
+on floor 12 after 508 searches there. The existing order found the door
+and reached floor 13. Seed 58 stopped on floor 14 after 237 searches
+with 33 direct candidates left. Fewer remaining candidates did not
+translate into a revealed descent on either seed.
+
+### When to commit to melee
+
+On seed 60, two quaggas had the player boxed in at 3 Health. The bot
+estimated 10 damage to the south and 20 to the north, its only two moves.
+Rejecting the southern stair approach still led to the same southern
+move under the ordinary retreat policy. The player died at tick 237,124.
+
+Two trials on the debug server built from main `4ad85fdb` changed an
+earlier decision. An injured player facing a single healthy melee
+opponent could disengage onto a trap-free square outside melee reach
+if three rounds of observed damage could kill the player. The first trial
+considered disengaging before ranged combat. The second kept ranged combat
+first and reconsidered a melee attack only after an observed miss with
+the same ability against the same target.
+
+On seed 60 the first trial broke from a centaur at 19 of 38 Health. Over
+the next twelve decisions its minimum Health was 19, compared with 12
+in the reference. On seed 52 the same rule interrupted an available bow
+shot at a bat. On seed 53 the reference reached floor 12 and the first
+trial died on floor 4. Waiting for a miss restored floor 12 on seed 53
+but increased stationary recovery from 35,600 ticks to 112,900. These
+outcomes motivate judging a proposed fight by the player's chance of
+finishing it as well as the opponent's observed damage.
+
+All 18 campaigns ended in death. The table gives the deepest floor reached.
+
+| Seed | Reference floor | Early retreat | Retreat after a miss |
+| --- | ---: | ---: | ---: |
+| 52 | 3 | 3 | 3 |
+| 53 | 12 | 4 | 12 |
+| 54 | 1 | 1 | 1 |
+| 56 | 2 | 2 | 2 |
+| 60 | 8 | 18 | 16 |
+| 61 | 18 | 19 | 16 |
+
+### Melee accuracy with a locked shortbow
+
+In the six reference campaigns above, 23 of 72 melee attacks on opponents
+visibly near death landed. All 23 landed attacks finished the target.
+Against healthy opponents, 105 of 656 attacks landed and 44 finished the
+target. Counts match a submitted melee attack to its disclosed outcome
+through any immediate resumes. Fourteen submissions without a matching
+strike were excluded across all wound levels.
+
+Loadout traces for seeds 52, 54, and 56 show the player fighting with a
+shortbow whose removal was blocked, while a mace remained in the pack.
+Only 20 of 686 observed melee attacks with the locked bow landed. The bot
+can now use a recognized enchant-weapon scroll to release a locked attack
+weapon when switching to an upgrade. A live scenario verified the entire
+sequence with a cursed shortbow, an enchant-weapon scroll, and a sword on
+the ground. The bot collected the sword, read the scroll and equipped the
+sword. It still prefers a remove-curse scroll when both are usable.
+
+In full reruns on seeds 52, 54, and 56, the new remedy never triggered.
+All three reproduced the reference decisions and terminal depth.
+
+## Recovering arrows after losing sight of a hostile
+
+On seed 64, an archer allowed to follow distant arrows encountered hostiles
+190 times immediately after an arrow-recovery action. In 170 of those
+observations a visible hostile stood next to a remembered arrow pile. The
+route looked clear again when the hostile left view, and the archer kept
+starting another trip. It spent 306,682 ticks recovering arrows and died
+on floor 4.
+
+The archer now remembers the destination of the admitted trip. Another pile
+can still be worth collecting. The original pile becomes eligible again
+after a quiet sighting within three squares or after the archer witnesses
+the deaths of all the hostiles that interrupted the trip. Routes still avoid
+known traps and recent threats, and nearby supplies can take priority.
+
+With that change, seed 64 spent 15,308 ticks recovering arrows and died on
+floor 18. Seed 56 still died on floor 1, one floor earlier than with the
+six-step limit. On seed 65, both the six-step policy and the new policy
+exhausted their routes on floor 5 at action 2,901. The new policy spent
+105,674 ticks searching or walking to search sites, 24,800 waiting for
+health, and 10,088 recovering arrows.
+
+## Searching an apparent wall from its face
+
+On seed 63 the bot exhausted its routes on floor 7 after 213 searches. On
+seed 65 it stopped on floor 5 after 459 searches there. Matching the submitted
+searches to the saved dungeon after each game showed that the bot had searched
+diagonally beside a concealed door in an unlit room on each floor. It had never
+searched from the square directly in front of either door. The game checks
+whether a tactile search can reach around a corner. The bot had given the wall
+credit for searches made from as far as three squares away.
+
+An ordinary site beside an apparent wall now gets one direct attempt even
+when other sites have used the wall's search allowance. The bot still favors
+sites with several uncovered walls. It uses only the player's observations.
+
+| Seed | Previous outcome | With one direct attempt |
+| --- | --- | --- |
+| 56 | Died in melee on 1 | Died in melee on 1 |
+| 63 | No disclosed route on 7 | Died in melee on 15 |
+| 64 | Died in melee on 18 | Died in melee on 18 |
+| 65 | No disclosed route on 5 | No disclosed route on 6 |
+| 66 (held out) | No disclosed route on 2 | Starved on 7 |
+
+A separate trial restricted credit for unlit walls to nearby reachable
+faces. Seed 63 died on floor 16 but used 772 searches on floor 7. Seed 65
+died from a venomous bite on floor 6. The simpler direct-attempt rule
+used 224 searches on floor 7 of seed 63. Seed 65 took a different
+route from floor 1 and needed no search on floor 5. On floor 6 it made 518
+searches, including four and two attempts directly beside the two
+concealed door locations recorded on that floor. A direct attempt creates an opportunity but cannot guarantee
+discovery.
+
+Seed 63 spent 102,300 ticks waiting for health, 54,230 searching or walking
+to search sites, and 2,584 recovering arrows. Of 37 stationary recovery
+episodes, 10 ended without a net health gain and accounted for 2,100 ticks.
+Floor 13 alone accounted for 54,300 recovery ticks. Across decisions on that floor the player lost 163 net
+health points on turns where health fell. Of these, 157 were lost after
+choosing melee. The player made 73 melee attacks, threw 14 projectiles,
+and fired no bow shots on that floor. The last bow shot and the last
+disclosed reachable arrow pile were both on floor 9. Comparing the available ranged and
+retreat options before those engagements is a concrete recovery follow-up.
+
+## Comparing decisions from the same position
+
+`scripts/rogue_position_study.py` compares first actions in independent real
+server processes. In `pairs` mode it takes the first eligible stationary
+recovery wait per seed. The alternative requires a disclosed readable scroll
+that identifies potions and at least one unidentified potion. The normal
+identification prompt and subsequent policy decide what to identify and
+whether to drink it. Each branch gets a durable SQLite backup of the same
+game and a private copy of the player's memory after observing that turn.
+The study checks the complete player observation before submitting either
+action. It follows both branches under the normal policy for the chosen
+number of actions. Identification and recovery times are measured in game
+ticks because answering a prompt can cost fewer ticks than waiting.
+
+With the ordinary bot bindings on `PYTHONPATH` and `TOR_TEST_BINARIES` set
+to the matching server and headless client directory, the following commands
+use a supplied scenario and closed opening save. Set $seed, $scenario, and
+$opening to that campaign. Omit the scenario and opening options to survey
+ordinary Rogue campaigns. Each invocation
+needs a fresh output directory. Revisit only seeds with a captured position.
+
+```powershell
+$runRoot = (New-Item -ItemType Directory -Force .local).FullName
+python scripts/rogue_position_study.py pairs $seed --scenario $scenario --opening $opening --server target/debug/tor-server.exe --output "$runRoot/potion-pairs" --horizon 100
+python scripts/rogue_position_study.py revisit $seed --scenario $scenario --server target/debug/tor-server.exe --positions "$runRoot/potion-pairs" --output "$runRoot/potion-revisit" --horizon 500
+```
+
+A captured seed retains its opening save, decision save, and a manifest.
+Revisiting verifies both database hashes and reconstructs bot memory from
+the opening save. The policy file hashes, action history digest, decision
+tick, and restored observation must agree. The ordinary campaign continues
+after branches finish. Modes `rest` and `identify` run whole campaigns
+under each policy. An optional `--opening` starts a new bot with empty
+memory at a supplied closed save. `SavedPosition.run` accepts another
+first-action function for experiments beyond potion identification.
+
+The process test `RogueBotProcess.test_early_identification_changes_recovery_only_when_the_dose_helps`
+builds an injured opening, exercises both branches, repeats the control,
+revisits the captured position, and checks rejection of a modified
+manifest. The production bot keeps its existing policy. The action override
+is confined to the study runner.
+
+### Rest versus potion identification
+
+Four controlled positions used the same scroll opportunity with different
+injuries and unidentified potions. In each case the identify branch learned
+the potion's identity after 100 ticks. The ordinary policy identified it 100
+ticks after reaching its recovery target.
+
+| Starting HP | Unidentified potion | Ticks to recovery after resting first | Ticks to recovery after identifying first |
+| --- | --- | ---: | ---: |
+| 10/15 | Extra healing | 2,400 | 2,400 |
+| 14/19 | Blindness | 2,400 | 2,400 |
+| 5/13 | Extra healing | 7,000 | 200 |
+| 4/12 | Poison | 7,000 | 7,000 |
+
+In the 5/13 position, the bot drank the newly identified extra healing.
+The other three positions recovered at the same time under both choices.
+
+On ordinary development seeds 56, 63, 65, and 66 the opportunity never
+occurred. Three fresh ordinary seeds tested the rule in complete paired
+campaigns. Both policies died on floor 9 after 2,816 actions on seed 71001,
+floor 10 after 3,920 actions on 71002, and floor 4 after 2,779 actions on
+71003. Seed 71001 had 147 stationary recovery waits. None of the three
+seeds offered a usable identification opportunity during a recovery wait.
+These runs establish the rarity in this sample but cannot estimate an
+effect on survival when the rule fires.
+
+Two additional held-out seeds used generated Rogue dungeons with a deliberately
+supplied opening. The usual starting gear was supplemented with a recognized
+identify-potion scroll, one unidentified potion, and a setup consumable with a
+fixed 8-point injury. The setup consumed the injury item once, saved the game,
+and started each policy from a private copy of that save. Both characters
+were alone when the first decision was captured. This tests the effect when
+the opportunity exists, independently of its frequency in ordinary games.
+
+Reopening the same captured positions and extending the comparison from 100 to
+300 actions gave the following time to the original recovery target.
+
+| Seed | Opening | Rest first | Identify first |
+| --- | --- | ---: | ---: |
+| 71101 | 7/15 HP, unknown extra healing | 10,500 ticks | 200 ticks |
+| 71102 | 8/16 HP, unknown poison | 10,500 ticks | 10,500 ticks |
+
+In full campaigns on 71101, the rest-first player died on floor 25 after
+11,313 actions and the identify-first player died on floor 23 after 11,058.
+On 71102, the rest-first player died of injury on floor 2 after 1,534
+actions and the identify-first player starved on floor 9 after 2,678.
+Each identify-first campaign used the override exactly once. Early knowledge
+accelerated immediate recovery when healing was available at low health.
+The mixed depths and lack of exposure in the ordinary cohort do not
+establish a survival gain, so the default policy was retained.
+
+### What the bot carried while resting
+
+Three more fresh ordinary seeds ran the default policy until death or
+route exhaustion. An observer checked the player-visible inventory before
+each quiet stationary recovery wait.
+
+| Seed | Outcome | Recovery waits | Stretches of consecutive waits | Waits with an unknown potion | Waits with a disclosed potion-identifying scroll |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 71014 | Died on floor 24 | 254 | 8 | 0 | 0 |
+| 71015 | Exhausted disclosed routes on floor 14 | 769 | 27 | 0 | 0 |
+| 71016 | Died on floor 1 | 360 | 28 | 0 | 0 |
+
+On 589 of the 1,383 waits the bot could read an unrecognized scroll.
+None of those waits offered an unknown potion to identify. Moving
+potion identification ahead of recovery would therefore have changed
+zero decisions in these games. The counts describe three games, with
+many consecutive waits sharing the same inventory.
+
+Potion studies now include `recovery_wait_inventory` in their summaries.
+It counts quiet recovery waits in the observed campaign with both
+ingredients (`eligible`), only an unidentified potion (`missing_scroll`),
+only a usable potion-identifying scroll (`missing_potion`), or neither
+(`missing_both`). Restored branches do not contribute to these counts.
+
+### Drinking unknown potions during a recovery wait
+
+Three new seed pairs used policy `a45c4e6b` and the same debug server
+(SHA-256 `e5b2b776d46b679d1290d0254b3e853b4d6b58711913a17901589915054ca8e9`).
+The ordinary bot samples a new drinkable appearance after reaching its
+recovery target. The variant moved the same potion selection to the
+quiet stationary recovery wait in `Adventurer.prepare`. It kept the
+existing exclusion for carrying the objective. Known healing, reading a
+usable identification scroll, and remembering sampled appearances kept
+their usual behavior. Neither policy knew the dose's identity before
+drinking. All six games ran from ordinary openings to death.
+
+| Seed | Ordinary depth / actions | Deferred depth / actions | Unknown drinks, ordinary / deferred | Stationary recovery waits, ordinary / deferred |
+| --- | ---: | ---: | ---: | ---: |
+| 71017 | 19 / 4,631 | 19 / 5,333 | 4 / 4 | 170 / 702 |
+| 71018 | 9 / 6,437 | 19 / 9,820 | 2 / 7 | 929 / 763 |
+| 71019 | 14 / 12,554 | 18 / 5,993 | 2 / 2 | 211 / 716 |
+
+The first recorded action differences were decisions 1,664, 1,470, and
+410 respectively. In each case the ordinary player drank while the
+variant continued exploring. Afterwards, the seed-specific appearance
+mapping was reconstructed from the scenario catalog and checked against
+potion instances in the completed saves.
+
+All three deferred players sampled a healing potion while injured.
+Their HP before drinking and at the next decision were 3 to 14, 17 to
+39, and 25 to 46 respectively. On 71017 the ordinary player sampled
+the same healing appearance at full health (36 to 37 HP). On 71018 the
+deferred player also sampled confusion at 39/49 HP and blindness at
+20/56 HP. The timing change affects every unknown drink.
+
+Two deferred players reached deeper floors. The three pairs give a
+reason to repeat this comparison on independent seeds before changing
+the default. The depth differences include later combat, loot and route
+choices. On 71019 alone, the ordinary player repeated a 12-move pattern
+of exploration and retreat toward the stairs for 1,266 consecutive
+actions on floor 14, at 60/60 HP throughout. That sequence provides a
+separate case for testing whether the bot can recognize an unproductive
+retreat and choose a different route.
+
+Three further seed pairs used the same policies and server. All six
+campaigns reached a gameplay terminal outcome or exhausted known routes.
+
+| New seed | Ordinary outcome / actions | Deferred outcome / actions | Unknown drinks, ordinary / deferred |
+| --- | --- | --- | ---: |
+| 71020 | Died on floor 5 / 3,079 | Died on floor 5 / 3,003 | 2 / 0 |
+| 71021 | Died on floor 7 / 788 | No disclosed route on floor 16 / 5,072 | 1 / 6 |
+| 71022 | Died on floor 7 / 3,473 | No disclosed route on floor 7 / 3,248 | 4 / 0 |
+
+On 71021 the deferred player drank haste at 10/27 HP on floor 6. It later
+drank a healing potion at 20/37 HP on floor 10 and reached 38 HP at the
+next decision. The ordinary player had already died by that depth, so
+the healing dose cannot explain the earlier divergence. On 71020 and
+71022 every stationary recovery wait occurred before the ordinary
+player first sampled a potion. The deferred player never sampled one.
+
+Across the six seeds, deferral reached deeper floors three times and
+tied three times. Four of six deferred players sampled healing while
+injured. None completed the game. The default still samples once the
+player has recovered. Reproduce both policies with the study runner
+using identical seeds, scenario, and server build:
+
+```powershell
+$runRoot = (New-Item -ItemType Directory -Force .local).FullName
+python scripts/rogue_position_study.py rest 71020 71021 71022 --server target/debug/tor-server.exe --output "$runRoot/ordinary-sampling"
+python scripts/rogue_position_study.py defer-sampling 71020 71021 71022 --server target/debug/tor-server.exe --output "$runRoot/deferred-sampling"
+```
+
+The `counts.test_unknown_potion` value in each seed summary counts
+samples under either policy. A missing entry means zero samples.
+Both commands reproduced seed 71021's experimental outcomes, final ticks,
+HP, nutrition reserve, and counts for every decision reason.
+
+### Losing sight of a wraith during retreat
+
+Seed 71019's ordinary player last fought in melee on floor 14 at tick
+423,584. Each of its remaining 8,610 decisions showed 60/60 HP: 5,004
+exploration moves, 3,599 moves toward the stairs, and seven meals. Reopening
+the terminal save confirmed starvation at tick 1,520,200, with nutrition
+reserve and starvation threshold both −852.
+
+A real-process replay matched the first 3,993 recorded decisions on
+floor, tick, HP, decision reason, action type, direction and ability ID.
+Across the 24 observations immediately before and including decision
+3,994, the player knew 973 cells and four frontier cells, with a known
+up stair and no known down stair. In the last 12 of those observations it
+retreated when it saw a wraith one or two cells away and explored when
+it lost sight of the wraith. At tick 429,522, after two westward retreat
+moves, the wraith was out of sight.
+
+Four private copies of that decision used different first actions and
+then resumed the ordinary policy. All reached the 240-action horizon
+on floor 14 at 60/60 HP.
+
+| First action | Subsequent moves to explore / retreat to stairs | Ending food reserve |
+| --- | ---: | ---: |
+| Explore northeast (ordinary) | 139 / 100 | 803 |
+| Wait | 140 / 99 | 803 |
+| Continue west toward the up stair | 140 / 99 | 804 |
+| Take the southeast step on a trap-free frontier route excluding the northeast square | 139 / 100 | 804 |
+
+A single different step did not settle which goal the bot should pursue
+after losing sight of a dangerous opponent. This position can distinguish
+a persistent change of destination from another brief movement detour.
+
+### Following the retreat to the up stair
+
+The trial remembered the floor when the bot retreated toward stairs in
+sight of a hostile, with a known up stair and no known down stair. When
+the bot was ready to explore again and the hostile was out of sight, it
+followed a trap-free route to a safe up stair and climbed it. Combat,
+food and other higher-priority actions retained their normal order.
+On 71019 the experiment started at the last retreat move before the
+captured decision. The first 3,993 decisions matched the archived
+ordinary campaign. On fresh seed 71023 the rule was active from the
+opening, alongside a full ordinary control.
+
+On 71019 the variant climbed the stair 80 times after losing sight of the
+threat. On 79 occasions its next choice was to go straight back down.
+It starved with a maximum depth of 14 after 13,728 actions. The ordinary
+player reached the same depth and starved after 12,554 actions. On
+71023 the variant climbed 43 times this way, immediately descending
+40 times. It died in melee after 6,293 actions with maximum depth 8.
+The ordinary player died in melee after 4,058 actions with maximum
+depth 9. The production bot retained its original retreat policy.
+
+For comparison, archived traces can now be scanned for consecutive
+decisions that include *both* exploration and retreat while the number
+of known map cells stays fixed:
+
+```powershell
+python scripts/rogue_decision_streak.py $trace --require-reason explore --require-reason retreat_to_stairs --stable-cell-count
+```
+
+Among seven earlier campaigns (71007–71013), the longest match was 259
+decisions from 24 distinct origins on floor 6 of 71008. The longer run
+of 270 exploration and retreat decisions on that floor added 38 mapped
+cells and ended in melee. This makes an extended mixed sequence a useful
+place to inspect a route; on its own it does not establish a permanent
+stall.
+
+### Exploring away from a remembered wraith
+
+The `wraith-memory` study records the last player-visible square of each
+hostile wraith separately by floor. When the area is quiet and the bot is
+exploring outbound, it prefers the frontier farthest by mapped walking
+distance from the nearest sighting. It excludes the two steps around
+each remembered square, recent danger squares, and routes with known
+traps. Where there is no reachable safe frontier it considers other
+unvisited terrain; if that yields no step it resumes ordinary exploration.
+A fresh sighting of the same wraith updates its position. The experiment
+keeps the last sighting on that floor even after the creature disappears.
+
+Both branches restored copies of the original seed-71019 save at tick
+429,522. To reconstruct the bot's in-memory map, a private copy of that
+archive replayed its original opening and matched all 3,993 recorded
+decisions before the fork. The replay also matched the recorded player
+cell keys for the last 24 observations. Each restored observation was
+verified against the capture before submitting the first action.
+
+| First 600 actions from the saved position | Ordinary policy | Wraith memory |
+| --- | ---: | ---: |
+| New cells mapped on the starting floor | 0 | 12 |
+| Moves to retreat toward stairs | 250 | 18 |
+| Actions exploring away from the last sighting | 0 | 351 |
+| Final HP | 60/60 | 30/60 |
+| Final nutrition reserve | 367 | 473 |
+| Deepest floor | 14 | 14 |
+
+The ordinary player went northeast; the experimental player went west.
+The latter also spent 186 actions recovering and used a healing item.
+Changing the exploration destination produced some new information but
+exposed the bot to more danger on this branch.
+
+With the usual bot bindings and `TOR_TEST_BINARIES` configured, run a
+fresh ordinary campaign with `rest` and the experimental policy with
+`wraith-memory`:
+
+```powershell
+$runRoot = (New-Item -ItemType Directory -Force .local).FullName
+python scripts/rogue_position_study.py rest 71029 --server target/debug/tor-server.exe --output "$runRoot/wraith-control"
+python scripts/rogue_position_study.py wraith-memory 71029 --server target/debug/tor-server.exe --output "$runRoot/wraith-trial"
+```
+
+The experimental summary includes the number of distinct wraiths seen per
+floor and the count of `explore_away_from_wraith` decisions.
+
+Extending the memory branch from the same save to death produced 8,584
+actions and 20 new cells on the starting floor. It starved on floor 14 at
+tick 1,496,100. The archived ordinary campaign also starved on floor 14
+(tick 1,520,200). After the initial improvement the variant accumulated
+4,479 ordinary exploration decisions and 3,238 retreats toward stairs
+over the whole branch.
+
+Twelve fresh seeds (71024–71035) ran from their ordinary openings until
+death or route exhaustion under each policy. Nine pairs saw no wraith
+and matched on terminal outcome, depth and number of actions. The three
+pairs in which the policy selected a different exploration route were:
+
+| Seed | Ordinary maximum depth / cause of death | Wraith-memory maximum depth / cause of death | Decisions exploring away |
+| --- | --- | ---: | ---: |
+| 71029 | 14 / starvation | 14 / melee | 151 |
+| 71032 | 25 / drain vitality | 22 / melee | 289 |
+| 71033 | 17 / melee | 15 / melee | 17 |
+
+On 71029 the decision histories agreed until decision 4,729. Both bots
+knew 200 cells on floor 14 at that point. The ordinary player eventually
+knew 647 and the experimental player 541. The study command reproduced
+the experimental outcome, terminal tick and action count on that seed.
+The rule opened new terrain in the original stalled position but did
+not improve depth on any fresh seed. It remains an opt-in study.
+
+A follow-up replayed the three exposed seeds to test whether the bot kept
+avoiding a square after it could verify that the wraith had left. One
+variant retained each sighting, and the other cleared it when the wraith
+was absent and the bot either occupied its last square or could see it
+lit while neither blind nor hallucinating. No sighting met that condition
+on any of the three seeds. The variants matched on terminal tick, depth,
+cause of death and action count (4,905, 8,254 and 5,716 respectively).
+At the original fork all 44 visible terrain cells were unlit. These
+replays leave open how long a sighting remains informative in darkness.
+
+Separately, the study now considers safe unvisited interior cells when a
+known trap cuts off the frontier. A real-server corridor test verifies
+that the bot reaches the interior square. Replaying 71029 after this fix
+reproduced the same action counts and terminal tick. The other two stale-
+sighting comparisons above used the earlier routing code.
+
+After the routing fix, all three unrestricted-memory replays reproduced
+both the earlier action counts and terminal ticks. For each alternate
+exploration decision, count the actions since the most recently observed
+wraith on that floor. The original saved fork had an age of one action.
+
+| Seed | Alternate exploration decisions | Median sighting age (actions) | Oldest (actions) |
+| --- | ---: | ---: | ---: |
+| 71029 | 151 | 72 | 147 |
+| 71032 | 289 | 151 | 313 |
+| 71033 | 17 | 15 | 23 |
+
+A second policy forgot each wraith 1,200 game ticks after its last
+sighting, reusing the ordinary bot’s recent-danger interval. From the
+same tick-429522 save, both variants went west. After 600 actions the
+timed variant still had 60/60 HP and had discovered zero new cells. Its
+actions comprised 275 moves exploring away, 300 ordinary exploration
+actions and 25 retreats toward stairs. Unlimited memory found 12 cells
+and finished at 30/60 HP.
+
+The server movement history accounts for all 600 actions in each looping
+branch. The ordinary bot repeated the same 12 directed moves 50 times,
+occupying nine distinct squares. Timed memory changed this into a straight
+corridor shuttle over 13 squares: the bot took 11 steps west, turned east
+when the sighting expired, and repeated the same 24 moves 25 times.
+Unlimited memory continued west at the first reversal point. Its 407 moves
+reached 276 distinct squares, including previously mapped terrain. Saved-
+position comparisons now also report `distinct_occupied_cells`, counting
+the opening square and subsequent disclosed player positions. Read it
+alongside `new_cells_on_starting_floor` to distinguish travel through
+mapped terrain from discovery.
+
+| Seed | Ordinary depth | Unlimited depth | Timed depth / death | Timed alternate decisions |
+| --- | ---: | ---: | --- | ---: |
+| 71029 | 14 | 14 | 14 / starvation | 19 |
+| 71032 | 25 | 22 | 21 / melee | 91 |
+| 71033 | 17 | 15 | 22 / drain vitality | 137 |
+
+These seeds were selected because unrestricted wraith memory had changed
+their routes. On 71033, the timed bot lasted 17,221 actions, so it had
+more opportunities for later sightings and detours. Expiration helped
+that run, cost a floor on 71032 and failed to open new terrain at the
+saved fork. The selected sample does not establish a general improvement.
+
+A further trial kept the destination of the chosen trap-free route after
+its initiating sighting expired. The bot recalculated each step toward
+that square while it remained unvisited and reachable, avoiding known
+traps and current danger. A visible hostile or change of floor cleared
+the destination. Other priorities such as recovery still took precedence
+over exploration.
+
+From the same floor-14 fork, this bot occupied 101 distinct squares in
+600 actions, discovered no new cells and finished at 60/60 HP. A separate
+instrumented replay reproduced the entire branch summary. All seven
+detour selections targeted the same square. A yeti interrupted two
+approaches and a troll interrupted four. The seventh approach was still
+underway at the cutoff. The bot escaped the corridor shuttle but never
+reached the destination. On the previously exposed seed 71029, it again
+starved on floor 14 (4,989 actions).
+
+Twelve consecutive fresh seeds (71036–71047) ran under both the ordinary
+and committed-destination policies. Nine pairs never selected a wraith
+detour and matched on terminal reason, cause of death where applicable,
+depth, tick and action count. Two of those pairs exhausted their disclosed
+routes (71039 and 71043). On the remaining three seeds, the trial selected
+12, four and four detours respectively.
+
+| Seed | Ordinary maximum depth / ending | Committed maximum depth / ending |
+| --- | --- | --- |
+| 71041 | 20 / melee | 16 / melee |
+| 71042 | 18 / melee | 17 / melee |
+| 71047 | 24 / drain vitality | 24 / starvation |
+
+The first differing player commands were moves at ticks 425405, 540225
+and 716948 respectively. Committing to a destination improved local
+mobility but produced no depth gain in this cohort. A follow-up can use
+the saved fork to test choosing another destination after a hostile
+repeatedly interrupts the same approach.
+
+The next trial deferred a destination after two hostile interruptions on
+that floor. Deferred squares stayed traversable. If no other destination
+had a safe route, the bot could retry the original one. At the same
+saved fork, the seven detours now selected four distinct destinations.
+Despite that change, all 597 player intention starts in the server
+journal matched the original committed detour in tick and action. Both
+600-action summaries were identical: 101 distinct squares occupied,
+zero new cells, 60/60 HP. Different endpoints can send the bot down
+exactly the same approach until combat interrupts it.
+
+An alternative remembered the player’s square at each interruption. After
+two interruptions to the same destination it excluded both approach
+squares from subsequent wraith detours on that floor. Ordinary exploration
+and combat remained available. At tick 469278 the new route finally
+diverged, moving northwest where the previous route went west. Within
+600 actions the bot reached five destinations, uncovered one new cell
+and finished at 60/60 HP. It used 77 retreats toward stairs, compared
+with six in the endpoint-only trial, and ended with 459 nutrition reserve
+instead of 494. The study route selector exposes the chosen destination
+and accepts separate exclusions for destinations and traversal.
+
+On the three previously exposed seeds, deferring endpoints produced the
+same terminal tick and depth as commitment alone on 71041 and 71047. On
+71042 it selected an alternative once and died in melee on floor 16,
+one floor earlier than the committed policy. Excluding approach squares
+on 71042 reproduced the committed policy’s terminal tick, action count
+and depth (17). A second run from the saved fork using the route selector
+directly reproduced both the 600-action summary and all destination events.
+
+Four consecutive fresh seeds ran to death under ordinary play and each
+interruption policy. Three seeds used wraith detours, but none selected
+a deferred destination’s alternative or recorded a blocked approach.
+The two interruption policies matched in depth, terminal tick, cause and
+action count on each seed. These runs measure the broader detour policy;
+they provide no fresh-seed evidence of a benefit from either interruption
+rule.
+
+| Seed | Ordinary depth / death | Detour depth / death |
+| --- | --- | --- |
+| 71048 | 24 / melee | 9 / starvation |
+| 71049 | 18 / melee | 21 / melee |
+| 71050 | 3 / melee | 3 / melee |
+| 71051 | 17 / melee | 17 / melee |
+
+### Where seed 71048 lost its food reserve
+
+Full replays reproduced both terminal ticks, depths, causes and action
+counts. The first 595 player intention starts matched. At tick 58178 on
+floor 5 the ordinary bot went north and the detour bot went west. All 38
+wraith-detour decisions occurred on floors 5 and 6. By floor 9 the latter
+bot still had 939 nutrition reserve, compared with 566 when the ordinary
+bot arrived there. The detour bot later spent 277,608 ticks on floor 9
+with its map fixed at 1,091 cells. Among the 2,346 decision observations
+in that interval, 1,775 were ordinary exploration and 505 were retreats
+toward stairs. None were recovery waits or searches. The ordinary bot
+spent 870 decisions on floor 9 before descending. Its longest interval
+of unchanged coverage anywhere in the campaign was 19,056 ticks.
+
+The cohort report now records `longest_unchanged_map` with the start and
+end ticks, floor and mapped-cell count. Consecutive observations must
+agree on floor and coverage. Missing coverage, a trace gap or a clock
+reset breaks the interval. This measure also includes purposeful travel
+and recovery. Use the decision reasons within the interval to interpret it.
+
+At tick 374318 the detour bot had full health, 1,510 nutrition reserve,
+no visible hostile and no mapped downstairs. Of 445 reachable boundary
+walls, 439 had no recorded search coverage. Two branches played 300
+submissions from this save. The control made 300 moves and occupied 48
+squares. The other branch prioritized the ordinary ranked search sites
+over frontier exploration while the map remained unchanged. It made 129
+actual searches and 171 moves, occupying 86 squares. Both remained on
+floor 9 at 53/53 HP and discovered zero new cells. Their final nutrition
+reserves were 1,200 and 1,209 respectively. More searching at those sites
+did not resolve this stall within the measured horizon.
+
+### The corridor the floor-9 search missed
+
+Movement journals from the same scenario package show that ordinary play
+found the exit behind a corridor end. It searched twice from the same
+square, opened a door on the next action and reached the downstairs five
+moves later. The later 300-action search branch never entered that region.
+Earlier on the floor, the detour bot had walked to the square immediately
+before the search site. At tick 196668 its exploration policy sent it
+back the way it had come. The adjacent end was already mapped, unvisited,
+walkable and free of known traps. No hostile was visible.
+
+Branching at that decision isolates the cost of the reversal. Going west
+as usual left the bot on floor 9 after 200 actions. Stepping east once
+and resuming ordinary decisions let it search and descend to floor 10.
+The branches discovered 371 and 43 cells on floor 9 respectively. Total
+terrain discovered alone would have ranked the branch that missed the
+exit higher.
+
+The opt-in `corridor-pairs` study compares the original reversal with a
+single trap-free step into an adjacent unvisited dead end. Eligibility
+requires an ordinary exploration move back to its previous origin, a
+ready search ability, no visible hostile and searches remaining at the
+site. The step also avoids recently dangerous squares. `corridor-ends`
+applies the alternative at every eligible decision throughout a campaign.
+The study selected the eastern square from the saved fork using disclosed
+information and reproduced both 200-action outcomes. On fresh seed 71053,
+the following capture and replay produced byte-identical paired results.
+
+```powershell
+$runRoot = (New-Item -ItemType Directory -Force .local).FullName
+python scripts/rogue_position_study.py corridor-pairs 71053 --server target/debug/tor-server.exe --budget 120 --horizon 200 --output "$runRoot/corridor-pair"
+python scripts/rogue_position_study.py revisit 71053 --positions "$runRoot/corridor-pair" --server target/debug/tor-server.exe --budget 120 --horizon 200 --output "$runRoot/corridor-replay"
+```
+
+Four consecutive fresh seeds ran to death with and without the rule. All
+four triggered it. Depth improved on three, including a trip to floor 26
+on 71052. The ordinary bot on that seed starved on floor 5. The variant
+acquired the amulet and starved on the return trip after 21,379 actions.
+A full run through the study CLI reproduced the 15 changed decisions,
+terminal tick, depth and action count. Reopening the final save confirmed
+death at tick 2329900.
+
+| Seed | Ordinary depth / death | Corridor-end depth / death | Changed decisions |
+| --- | --- | --- | ---: |
+| 71052 | 5 / starvation | 26 / starvation | 15 |
+| 71053 | 3 / melee | 5 / venomous bite | 1 |
+| 71054 | 14 / melee | 19 / melee | 4 |
+| 71055 | 16 / melee | 13 / melee | 2 |
+
+A second cohort used the next four fresh seeds and the same rule. All
+pairs ran through death or route exhaustion.
+
+| Seed | Ordinary depth / ending | Corridor-end depth / ending | Changed decisions |
+| --- | --- | --- | ---: |
+| 71056 | 11 / melee | 8 / venomous bite | 5 |
+| 71057 | 18 / no disclosed route | 18 / melee | 5 |
+| 71058 | 19 / melee | 16 / starvation | 6 |
+| 71059 | 12 / melee | 16 / melee | 4 |
+
+Across all eight seeds the rule gained depth four times, lost depth three
+times and tied once. Only the corridor-end run on 71052 acquired the
+amulet. Neither policy won a campaign. The rule remains opt-in.
+
+### The amulet return on seed 71052
+
+On the way back, the bot spent 530,840 ticks between arriving on floor
+16 and taking the upstairs. The journal records 4,946 horizontal moves
+there. Edges actually walked before that return connected the two stair
+squares in 31 moves, ignoring current occupants and hazards. One rectangle
+accounted for 4,376 consecutive moves: 95 laps of 46 steps and another
+six steps. The only intervening player actions were three meals. One
+pursuer started Drain Vitality against the player 572 times during that
+stretch.
+
+The replay matched all 16,747 player action starts and ticks before the
+fork at tick 1,813,900. The bot had 82/82 HP and 664 nutrition reserve,
+with a single vampire adjacent. It knew the upstairs, but the stair
+planner offered no route on that turn. From independent copies of the
+save, ordinary play and giving the stair planner priority both spent the
+next 200 decisions on the same floor: 180 retreats and 20 attempts to
+break contact. Both ended at full HP with 464 nutrition reserve.
+
+Attacking from that same save killed the vampire with three resolved
+melee attacks in 216 ticks. One drain landed and the bot finished the
+encounter at 79/82 HP. A second, historically selected save on floor 19
+of seed 71009 matched the archived tick, square, health and nutrition
+before the intervention. Its already-cancelled vampire died in 288 ticks
+and the bot went from 79/79 to 77/79 HP. Both fights began at full HP.
+
+Replaying 71052 from the opening and replacing only three retreats
+against that one vampire with melee attacks changed the terminal outcome
+from starvation to victory. After the three attacks the bot resumed the
+same corridor-end policy. It escaped with the amulet at tick 2,174,304
+after 19,981 actions, at 88/88 HP. The control starved at tick 2,329,900
+after 21,379 actions. Reopening the intervention save confirmed victory,
+possession of the amulet, and 669 remaining nutrition reserve. The first full intervention run lost its client connection late
+in the return; the completed replay flushed pending saves every 400
+decisions. These campaigns used the existing debug server (SHA-256
+`e5b2b776d46b679d1290d0254b3e853b4d6b58711913a17901589915054ca8e9`).
+Its journal storage differs from the current Rust source. No fresh-seed
+cohort tested a general rule to fight vampires.
+
+Campaign and saved-position reports include the bot's final `floor`
+estimate alongside `max_depth`. Both use observed stair crossings.
+During the return the estimate reached 1 on the reverse of the third
+outbound floor's stairs and later went negative. Use matched stair
+landings or the server's victory observation to verify return progress.
+
+### Recognizing the vampire pursuit without a scripted turn
+
+The `pursued-vampire` study starts with the `corridor-ends` policy. When
+the ordinary combat planner would retreat for the third time against the
+same lone adjacent vampire, the study attacks if the player has full
+health. It can keep attacking while health is at least 90% of maximum.
+Losing contact, seeing a second hostile, or choosing another action on
+a ready turn resets the encounter. The study uses the normal melee
+selector and records each replacement in `counts.attack_pursuing_vampire`.
+
+From the original save at tick 1,813,900 the trial took the two recorded
+retreat steps and attacked on the third decision. It resumed an
+interrupted action after taking a drain. The vampire died at tick
+1,814,316 and the player finished at 79/82 HP. The two preparatory moves
+cost 200 ticks relative to immediately choosing melee.
+
+Starting from the opening of 71052 changed the result. The first 15,774
+player action starts matched the baseline. At tick 1,707,586 the player
+attacked instead of moving west, in an earlier encounter than the one
+selected for the winning intervention. Six retreats became attacks in
+each of two encounters on the return. The bot reached dungeon floor 3
+with the amulet, then starved after 21,191 actions at tick 2,372,500.
+An independent run through the study CLI reproduced all 12 replacements,
+the action count, the terminal tick, and the final starvation threshold.
+
+The journal shows 24 ascents of the same stairs from region 29 to 25.
+The saved world maps these regions to floors 4 and 3 respectively. An
+open trapdoor at (1, 1) in region 20 leads back to region 29. Movement
+events confirm the player returned through that hole once outbound and
+24 more times on the way back. Its final floor estimate was −23. This
+gives a concrete navigation test: after a witnessed fall, can the bot
+recognize the landing and avoid the same hole on its next approach?
+
+In 12 consecutive fresh pairs (71060–71071), the rule replaced zero
+retreats. Both policies matched on maximum depth, action count, ending
+tick, and outcome in all 12. Six pairs died to melee, three to venomous
+bite, and three stopped alive with no disclosed route. Neither policy
+acquired the amulet. These runs measure how rarely the rule applied;
+they leave its effect on fresh qualifying encounters unresolved.
+
+To run the prospective comparison on another seed with the bot bindings
+configured, use the same server and seed in both commands.
+
+```powershell
+$runRoot = (New-Item -ItemType Directory -Force .local).FullName
+python scripts/rogue_position_study.py corridor-ends 71060 --server target/debug/tor-server.exe --output "$runRoot/pursuit-control"
+python scripts/rogue_position_study.py pursued-vampire 71060 --server target/debug/tor-server.exe --output "$runRoot/pursuit-trial"
+```
+
+### Remembering the square that caused a fall
+
+The `remember-falls` study uses the same pursuit and corridor choices as
+`pursued-vampire`. It remembers the destination of the last admitted
+horizontal step when the next observation shows downward velocity. On
+71052 the first such step went northwest at tick 145,352. The
+destination displayed no trap. At tick 145,494 the bot was already
+falling at a different cell key. The landing therefore cannot identify
+the square to avoid.
+
+When carrying the amulet, the trial checks a proposed move against the
+remembered fall sites. If the move would enter one, it looks for a
+route to a safe upstairs, then a frontier, then unvisited terrain.
+These routes exclude fall sites, disclosed traps and recent danger.
+The ordinary decision stands when no such route exists. The study
+records the number of distinct sites and the number of changed moves.
+
+An archived return decision at tick 2,137,881 held the amulet with
+91/91 HP and 1,495 nutrition reserve. Independent copies restored the
+same tick, square, health and reserve. All eight horizontal moves were
+available. Northwest was the only move that produced a falling
+observation. None of the eight destinations displayed a trap.
+
+The initial one-step detour on 71052 matched the control's first 19,560 player action
+starts. At the saved decision it chose east instead of northwest. The
+journal records only the initial outbound fall through this hole and no
+return falls. All 1,780 subsequent moves were between the same two
+squares. Each of 890 detours east was followed by an ordinary move west.
+The bot starved at tick 2,372,500, the same tick as the control.
+Reopening the terminal save confirmed zero HP and a reserve of −852.
+
+From another copy of that decision, a diagnostic graph built solely
+from horizontal movements actually taken before the fork connected the
+bot to the upstairs in 24 steps without the hole. Submitting those
+steps to the server reached the stairs and an ascent to floor 2 at
+tick 2,140,633, with 91/91 HP and 1,467 reserve. This was a route
+reconstructed from the journal. The autonomous trial did not select it.
+
+The first full study attempt ended at a client readiness timeout.
+Draining queued world writes every 500 submissions allowed the rerun
+to reach its terminal observation. Opening the late save also exceeded
+the previous 15-second listener deadline; one successful restore took
+29.6 seconds. The study runner now allows 120 seconds for startup.
+
+Four consecutive fresh seeds (71072–71075) ran under both policies.
+The trial remembered a fall on 71072, 71073 and 71075. Neither bot
+retrieved the amulet on any seed, so there were zero return detours.
+Each pair matched on depth, action count, ending tick and cause. Three
+pairs died and one exhausted its disclosed routes alive.
+
+With the bot bindings configured, compare `pursued-vampire` and
+`remember-falls` with the same seed, scenario and server.
+
+```powershell
+$runRoot = (New-Item -ItemType Directory -Force .local).FullName
+python scripts/rogue_position_study.py remember-falls 71052 --server target/debug/tor-server.exe --output "$runRoot/fall-return-study"
+```
+
+### Following a remembered staircase around the hole
+
+At the return fork on 71052, the bot estimated floor 0. An independent
+replay of the opening through decision 1,450 reconstructed its outbound
+floor-3 map, including the square it now occupied and the original fall
+site. The bot's route planner found a route on that map using only
+player-visible observations. Submitting its chosen steps to the server
+reached the upstairs in 21 moves. The ascent to floor 2 ended at tick
+2,140,291 with 91/91 HP and 1,471 nutrition reserve.
+
+The updated `remember-falls` study checks earlier maps that contain the
+current visited square. When it finds a trap-free route to an upstairs,
+it remembers the map and staircase and replans toward the same staircase
+on later exploration or search moves. Combat, recovery and guarded
+stairs retain their normal handling.
+
+Two copies of the saved return decision began with the same 1,450-action
+outbound memory, the recorded floor estimate and the control's original
+proposed northwest step. The one-step detour escaped with the amulet
+in 448 actions and 1,030 remaining reserve. The persistent route escaped
+in 192 actions with 1,298 reserve. Both finished at 91/91 HP. Rebuilding
+only the opening also changed the control's outcome relative to its
+full run, so this pair measures the route change with truncated memory.
+
+Starting a new campaign from the opening of 71052 with the updated
+policy produced a victory in 19,816 actions at tick 2,157,527. Reopening
+the terminal save independently confirmed victory, the amulet, 91/91 HP
+and 1,298 nutrition reserve. No decision was supplied from the journal
+or the saved fork. The first 19,561 player action starts matched the
+one-step policy, including the initial detour east. At tick 2,137,981
+the new bot moved southeast instead of reversing west. It climbed from
+floor 3 to 2 after 21 moves and reached floor 1 a further 22 action
+starts later. It never reentered the fall site. Seven proposed moves
+changed over the campaign. Its internal floor estimate still reached −2;
+the character's terminal observation verifies the escape.
+
+Two consecutive fresh pairs, 71076 and 71077, never selected a detour.
+Both policies exhausted their disclosed routes alive on floor 12 of
+71076 and died on floor 1 of 71077. Terminal ticks and action counts
+matched within each pair.
+
+### Searching while a visible enemy is outside melee reach
+
+On 71076 the bot stopped at tick 384,784 on estimated floor 12. It
+had 50/50 HP, knew an upstairs, and had 120 boundary sites left for
+its final search pass. A yeti two squares away disabled that pass.
+In three copies of the save, searching or waiting kept the yeti two
+squares away on the next decision. Stepping toward it brought it into
+contact immediately. All three arms still had 50 HP eight actions later.
+These short trials used the same follow-up actions whenever possible.
+
+The revised policy allows the final search pass while visible enemies
+are outside melee reach. On 71073 a centaur two squares away had
+previously ended exploration with 123 boundary sites left. In the full
+replay the bot exhausted those sites and still had 42/42 HP. It found
+no downstairs. Both runs visited 579 cells on estimated floor 6.
+
+On 71076 the replay reached floor 17 and died in melee after 9,087
+actions. The control had stopped after 3,645 actions. Inspection of
+the control's save confirmed it had never entered the region containing
+the downstairs on floor 12.
+
+| Fresh seed | Outcome for both policies | Actions for each | Terminal tick |
+| --- | --- | ---: | ---: |
+| 71078 | Died on floor 21 | 4,249 | 460,724 |
+| 71079 | Died on floor 5 | 2,806 | 284,824 |
+
+These paired runs used the same debug server and the same
+`remember-falls` study settings. They establish one recovered stall.
+Neither fresh pair showed a change in outcome.
+
+## First sightings and melee injuries in darkness
+
+Full decision recordings on floor 13 of seed 63 clarify why the archer
+stopped firing. It carried a shortbow and arrows on all 73 melee decisions.
+At the first troll contact it had eight arrows, a mace in hand, and a
+shortbow known to be uncursed. All 14 distinct hostiles first appeared
+within two squares. All three centaurs and both trolls first appeared
+adjacent, on turns with no lit cells visible. None of the 149 recorded
+hostile decisions on the floor met the five-square threshold for switching
+to the bow.
+
+Melee choices against centaurs were followed by 71 points of net health
+loss on damage-taking turns and choices against trolls by 57. For 63 of
+the 73 melee choices, the retreat selector could step onto a square clear
+of known traps and outside contact with every currently visible hostile.
+Those choices accounted for 140 of the 157 health points lost after melee.
+A move can still let a pursuer close on its own turn.
+
+Ordinary action traces now include each hostile's first observed distance
+on each floor, its name and target, lighting at the player's square, and
+the player's carried bow and arrow count. Repeated sightings on one floor
+do not duplicate the data. These fields use the visible player observation
+and work with full recording disabled.
+
+At tick 539,498, the first adjacent troll found the bot at 68/68 HP.
+From that saved position, one branch attacked and the other stepped east
+onto a disclosed square outside every visible hostile's reach. Both then
+followed the ordinary policy. At 25 actions both had made eight melee
+attacks, drunk one healing potion, fired no arrows, and retained 755 food
+reserve. The fight-first bot had 59 HP and the retreat-first bot had 58 HP.
+The full control reproduced death on floor 15 at tick 797,679. Retreat
+first reached floor 16 before death at tick 850,400. Neither branch fired
+the bow again. The later floor difference alone does not show that one
+step created a useful ranged engagement.
+
+| Fresh seed | Terminal outcome | First sightings per floor | At most two squares | At least five squares | Bow shots over campaign |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 71004 | Melee death on 18 | 85 | 37 | 41 | 166 |
+| 71005 | Melee death on 8 | 34 | 15 | 16 | 146 |
+
+The first-sighting counts sum distinct hostiles within each floor. A
+hostile that crosses floors can contribute once on each. Both fresh
+campaigns had long-range opportunities elsewhere in the dungeon. For
+close encounters, the next comparison should test whether a retreat
+destination that the bot can defend or see from buys time for a ranged
+action before the pursuer closes again.
+
+A follow-up checked whether that comparison was possible from the archived
+floor-13 observations. None of the 149 hostile decision pictures disclosed
+a lit, non-wall cell on the player's plane. Four pictures showed a door,
+but all came after the first melee exchanges with the five trolls and
+centaurs. At each of those five encounters, a map reconstructed from the
+hostile pictures alone had seen no doorway. Quiet exploration turns were
+not recorded. A trial based on remembered lighting or doors needs those
+earlier observations before it can establish which destinations the bot
+actually knew about.
+
+A matched seed-63 run then tracked the latest disclosed lighting and doors
+on every floor-13 decision, including quiet exploration, using the original
+server build. Before the first troll contact it had observed 26 quiet turns
+on that floor. It had seen no lit walkable square and no doorway. The same
+was true at the next two centaur encounters. By the fourth and fifth
+encounters it remembered two doors and still no lit walkable square.
+The map distance to the door selected by trap-free routing was eight and
+four steps, respectively. In neither case did the selected first action move
+the player outside every visible foe's reach. A general instruction to head
+toward light would therefore have had no destination at any of the five
+encounters.
+
+## Fainting between the last decision and death
+
+Cohort summaries now count the distinct condition events disclosed between
+the last submitted action and death, once per condition per death. They
+also report how many deaths supplied this event history. A condition event
+establishes timing; the ordinary death-cause field retains the final attack
+or other disclosed cause.
+
+Across ordinary seeds 71001 through 71005, all five deaths had event
+coverage and four included fainting. Seed 71005 first saw its eventual
+attacker, a snake, nine squares away with 13 arrows and the bow in its pack
+or equipped. The bot fired seven shots at that snake. Its last decision was
+to remove its weapon at 45/45 HP. Two faint events and 1,594 ticks elapsed
+before the terminal observation, which named a melee attack as the cause.
+
+On the four runs with a final faint event the bot saw just three distinct
+ground food items in total and took all three. Two runs had spent zero ticks
+on stationary health recovery before reaching empty reserve. Food discovery
+and the travel time to find it warrant a paired trial before changing the
+health-recovery rule on the strength of those deaths alone.
+
+## Scouting versus descending from the same staircase
+
+Run `scripts/rogue_position_study.py food-pairs` with a seed, server and
+output directory to branch on the first quiet, safe down stair where the
+bot chooses a horizontal food-scouting step. Only the first action differs.
+Both branches then follow the ordinary policy, including later food scouting.
+The study records inventory gains before departure and food reserve on arrival
+at the next floor. Existing captures can be reopened with `revisit`.
+Chart comparisons read the disclosed pages because reopening a save can
+change a chart handle while preserving its contents.
+
+| Seed | Starting floor | Reserve on next floor, scout / descend | Maximum depth, scout / descend |
+| --- | ---: | ---: | ---: |
+| 71001 | 8 | 97 / 202 | 9 / 17 |
+| 71002 | 4 | 1,570 / 1,643 | 10 / 18 |
+| 71003 | 3 | 1,297 / 1,305 | 4 / 9 |
+| 71005 | 7 | 1,539 / 1,331 | 8 / 8 |
+| 71006 (fresh) | 11 | 600 / 622 | 20 / 24 |
+
+The first four seeds were selected from deaths with a faint event. On fresh
+seed 71006, scouting took 2,222 ticks before departure and gained no food
+portions. Descending took 100 ticks. Seed 71005 was the exception on reserve:
+scouting arrived with more reserve, and both branches died on floor 8.
+All branches ran to death except the immediate-descent branch on seed 71003,
+which exhausted its routes on floor 9. These trials support testing a change
+to when scouting begins. They did not test disabling it throughout a campaign.
+The matched runs used the existing pre-rebase server build.
+
+### Following known food routes throughout a campaign
+
+The experimental policy keeps the ordinary inventory and nutrition checks
+and follows a route to known food when one exists. When no such route
+exists, it gives control back to the ordinary policy. This removes the
+`scout_for_food` frontier choice in `Adventurer.provision`. Ordinary
+exploration can still discover and collect food. In the four previously
+observed stair detours (71001, 71002, 71003, 71005), no food came within
+pickup range before departure. On 71005 the scout ate food already in
+inventory, explaining the higher reserve on arrival.
+
+The following comparisons start from ordinary new games. The development
+seeds were selected from previous deaths and use archived control runs
+with the same server, scenario, and decision policy. The control runner
+predates the addition of first-sighting telemetry and optional study hooks.
+
+| Seed | Ordinary policy | Follow known food routes only |
+| --- | --- | --- |
+| 71001 | Died, depth 9, 2,816 actions | Died, depth 18, 5,883 actions |
+| 71003 | Died, depth 4, 2,779 actions | Died carrying the amulet, depth 25, 8,574 actions |
+| 71009 (fresh) | Died, depth 20, 12,906 actions | Died, depth 13, 3,939 actions |
+
+On 71009, the first differing choice came on floor 11 at tick 352,216
+with reserve 640. The scout picked up 71 gold and arrived on floor 12
+with reserve 530 after 11,056 ticks. Immediate descent took 100 ticks
+and left reserve 639. The short-term reserve advantage did not predict
+which policy would get farther. The default retains food scouting.
+
+Two further fresh seeds have incomplete comparisons. Both policies on
+71007 acquired the amulet and reached depth 26, then lost their client
+connections on the return trip. On 71008 the control exhausted its
+disclosed routes on floor 14. The candidate lost confirmation of a move
+on floor 8, then failed to refresh its observation on floor 14 in a new
+run. Neither seed supplies paired survival outcomes.
+
+To evaluate another policy directory, run
+`python scripts/rogue_o_matic_cohort.py --server SERVER --policy-dir DIRECTORY --output NEW_DIRECTORY SEED`.
+Use the same scenario, server binary, bindings, and seed for the control.
+The cohort snapshots the supplied modules and records their hashes.
+A lost client confirmation ends a trial with an unknown outcome. Its
+observed progress remains available for diagnosis.
+
+### Repeated retreats on the same floor
+
+On seed 71009 the ordinary bot first saw the vampire adjacent on floor 20.
+It spent 728 consecutive decisions retreating or breaking contact, ate,
+then spent another 1,188 decisions retreating through 20 distinct cells.
+In the second sequence every one of the 1,168 origins with a 20-decision
+predecessor matched that predecessor exactly. The first sequence began
+and ended at 76/76 HP. At the start of the second
+the bot still had 76/76 HP and a nutrition reserve of 1,386. By its last
+decision it had 11/66 HP and a reserve of −113. It still had 76/76 HP
+at zero reserve. Its next decision followed two faint events and multiple
+successful drains, with HP down to 52/71. The final events included
+fainting and two successful vampire drains. At its last inventory reading
+the bot carried a recognized cancellation wand with five charges and a slow
+wand with three. The trace records an offered activation for both. It does
+not record whether the vampire was in a clear firing lane at that decision.
+
+Repeated retreat can also buy recovery. In the known-food policy run on
+seed 71003, 161 consecutive evasive decisions on floor 23 covered 48
+distinct origins. HP rose from 69/71 to 71/71 before the bot ate.
+The five ordinary controls on seeds 71001–71005 each had at most 14
+consecutive evasive decisions.
+
+To find these sequences in other campaign traces, run
+`python scripts/rogue_decision_streak.py --reason retreat --reason break_contact TRACE`.
+The command accepts multiple traces and reports the longest matching
+sequence in each. It counts decision origins and reports the first and
+last decision ticks. A floor change, missing observation, or different
+decision ends a sequence. Equal lengths select the earlier occurrence.
+
+### Cancelling a learned draining attack
+
+The policy now tries a recognized cancellation wand against a creature
+within three cells when the bot has observed lasting injury from that
+individual or its kind. It requires a usable charge and a clear aim.
+An admitted cast records the target, including when the cast later misses,
+so a single opponent cannot consume the wand's remaining charges.
+
+Matched full campaigns used the same pre-rebase server binary as the food
+trials. The experimental snapshot used the same targeting and charge rules
+as the integrated policy.
+
+| Seed | Ordinary policy | With cancellation |
+| --- | --- | --- |
+| 71009 (selected from a vampire death) | Killed by drain vitality on floor 20 without the amulet, 12,906 actions | Reached depth 23, acquired the amulet, killed by melee on floor 19 of the return, 13,799 actions |
+| 71010 (fresh) | Starved on floor 16, 5,350 actions | Same outcome, with matching reasons, ticks, floors and HP throughout |
+
+On 71009 all five casts applied, against four vampires and one wraith.
+All 134 subsequent ability events recorded from those five creatures were
+basic melee. On 71010 the rule had no opportunity to fire. The live
+encounter test independently verifies a cancellation against an adjacent
+vampire after its draining threat is known. These runs establish use of
+the wand and an improved retrieval outcome on the selected seed. The
+fresh pair provides no estimate of the benefit when a cast is available.
+
+The fatal attacker on 71009 was a vampire the bot had already cancelled.
+The bot still chose 1,391 consecutive evasive moves on the return through
+28 distinct cells. At its final decision its food reserve was −198.
+A further paired experiment could test whether a confirmed cancellation
+should change how the bot assesses that individual while preserving its
+memory of other vampires.
+
+### Reassessing the target of a successful cancellation
+
+The experimental policy reads the observed outgoing ability result. An applied
+cancellation removes the individual from future drain-risk decisions. The
+bot retains its estimate of that creature's melee damage and its knowledge
+that other creatures of the same kind can drain. A missed or unaffected
+cast leaves the threat assessment in place.
+
+On seed 71009 the revised policy and the previous cancellation policy first
+chose different actions on decision 9,031. Both were on floor 20 at tick
+974,879 with 68/78 HP, facing the same newly cancelled vampire. The control
+stepped toward the stairs. The revised bot attacked and observed the
+vampire die on its fifth decision counting the initial attack. It still had
+68 HP. Across those first 50 decisions the control retreated 12 times and
+fell as low as 61 HP. The revised bot never retreated and remained at or
+above 68 HP.
+
+Two small authored encounters compared fighting and evading from private
+copies of the same post-cancellation position. The bot had a mace, a
+cancellation wand, prior knowledge of vampire drain, and an intellect
+bonus to make the cast reliable. Both branches resumed the revised policy
+after the first action. On seed 71111, starting at 13/17 HP, both finished
+five decisions at 13/17. After the forced attack, the bot retreated four
+times. On seed 71112, starting at 18/18, both finished at 16/18. After
+the forced evasion, the bot attacked four times. The manual choice made
+no five-decision HP difference in these positions. A longer attempt on
+71111 ended in readiness timeouts for both branches and supplies no
+verified survival comparison.
+
+| Seed | Retain drainer classification | Reassess after the observed effect |
+| --- | --- | --- |
+| 71009 (selected) | Acquired the amulet at a maximum depth of 23, died on the return at floor 19 after 13,799 decisions | Died on floor 20 without the amulet after 11,779 decisions |
+| 71011 (fresh) | Exhausted disclosed routes on floor 10 after 5,492 decisions | Same |
+| 71012 (fresh) | Died at a maximum depth of 13 after 3,812 decisions | Same |
+
+On 71009 the experimental bot met a different vampire adjacent at 15 HP
+and a reserve of −89. It chose cancellation, fainted, and died from drain
+vitality before recording an applied cast against that vampire. The two
+fresh pairs never used cancellation and matched throughout on decision
+reason, action type and movement direction, tick, floor and HP.
+
+A third run on 71009 stored observed cancellations throughout but acted
+on them only while carrying the amulet. It matched the control through
+decision 12,109. On decision 12,110, on floor 21 at 76/79 HP, it attacked
+where the control retreated. Both obtained the amulet at maximum depth
+23. The altered return reached floor 16, three floors closer to the exit,
+before dying from melee after 13,811 decisions. Its final pre-death
+reserve was −317. Its longest sequence of retreat and break-contact moves
+was 82 decisions, compared with 1,391 for the control. This isolates a
+return-trip improvement on the selected seed. Neither fresh pair exercised
+the rule, so the regular policy retains its existing response.
+
+### Time spent reaching search sites
+
+Cohort reports retain the elapsed ticks by decision reason and now also
+give the action type within each reason (`elapsed_ticks_by_reason_and_action`).
+Both totals charge the interval until the next valid consecutive observation
+to the earlier decision. This includes delays incurred during the interval.
+
+On seed 71011 the `search` reason accounted for 149,006 ticks. Moving
+toward search sites took 81,806 and using the Search ability took 67,200.
+On floor 10 alone, 589 positioning moves took 60,412 ticks, and 492 Search
+actions at 266 distinct cells took 49,200 ticks. All 492 searches resolved.
+The bot stopped at 55/55 HP with a food reserve of 836. Its navigation
+report still listed 180 overlooked boundary sites and one centaur at
+distance two. The fallback for searching overlooked sites requires an
+empty hostile list. A restored observation at the same tick showed a
+shortbow, no arrows and no offered projectile attack.
+
+Four private copies of the terminal position tested one action each.
+Waiting, searching, moving toward the centaur and stepping away all
+resolved in 100 ticks at 55/55 HP and reserve 835. Waiting and searching
+left the centaur at distance two. Approaching brought it into contact.
+After stepping east, away from the centaur, the bot had no visible
+hostiles. In a full replay, a one-time evasion at that stop also chose
+east. The bot then moved toward a search site and made one melee attack.
+It again reported no route at 55/55 HP, with the centaur two cells away
+and the same 180 overlooked sites. The intervention bought three more
+decisions without completing another Search. The default keeps its
+existing stopping behavior.
+
+### Approaching a lone opponent when search stops
+
+Two matched campaign trials gave the full-health bot one extra decision
+when its ordinary policy reported no route. If a single visible opponent
+was out of contact but a legal step across a trap-free cell brought it into
+contact, the bot took the step. The ordinary policy handled the fight and
+the rest of the campaign. Both seeds were selected from known stalls.
+Each comparison used the control's archived policy sources and the same
+server binary.
+
+| Seed | Control | After one approach |
+| --- | --- | --- |
+| 71011 | Stopped on floor 10 at 55/55 HP after 5,492 decisions | Killed the centaur at 55/55 HP. Completed 395 more searches, then stopped on floor 10 after 6,557 decisions with a rattlesnake two cells away. |
+| 71008 | Stopped on floor 14 at 57/57 HP after 9,097 decisions | Killed the troll, fell to 42 HP during the opening fight, and reached floor 15 after 9,520 more ticks. Died in melee on floor 17 after 11,156 decisions. |
+
+A separate copy of the stopped game on 71011 reproduced the westward
+approach and three melee attacks. In the full replay the centaur died
+at tick 575,257. After the ensuing searches, the count of overlooked sites
+fell from 180 to 11. The bot still knew the same 807 cells on floor 10.
+
+A post-game audit located all 887 floor-10 search admissions between
+matching arrival and departure positions in the saved movement history.
+The saved geometry listed two locations originally generated as concealed
+doors. The player's map and action history distinguish their states. The
+bot opened one at tick 463,574, before the ordinary policy stopped at tick
+574,941. Across the entire run it searched once from a cardinal neighbor
+of the still-hidden door and three times beside the other location. Both
+additional face searches after the approach were beside the already-open
+passage. None of the 395 additional searches was directly beside the
+still-hidden door. The player never entered the
+region containing the down stair. This diagnostic used saved world geometry
+only after the campaign; the experimental decisions used the player view.
+
+Approaching can reopen a stopped campaign, with an observed combat cost
+against the troll. This one-time intervention remains experimental.
+
+### What the player could see at the missed door
+
+In the archived player maps, an unknown square, an apparent wall, and an
+open square were treated as three distinct observations. For each apparent
+wall beside a known open cell, the audit compared its local neighborhood
+with the missed door's neighborhood, allowing rotations and reflections.
+The cells were compared within each region. Geometry from the save was
+used only to label the actual door after the run.
+
+| Seed and floor | Apparent wall cells beside known open terrain | Matching 3×3 neighborhood, including the door | Matching 5×5 neighborhood, including the door |
+| --- | ---: | ---: | ---: |
+| 71011, floor 10 | 353 | 223 | 28 |
+| 71008, floor 14 | 349 | 232 | 125 |
+
+Both missed doors appeared as part of a straight wall with unexplored
+terrain behind it. Shape alone leaves many plausible search sites.
+When a campaign exhausts its routes, its navigation report now includes
+`boundary_walls_by_direct_searches`. For each count it gives the number
+of reachable wall cells that the bot saw from a cardinal neighbor during
+that many completed searches. The existing nearby-wall counter also
+credits diagonal and more distant observations. Both use the original
+search position when the receipt resolves.
+
+### Revisiting a wall after one search
+
+The trial changed a single decision in the outbound policy. When ordinary
+search choices ran out, the up stair was known, the down stair was unknown,
+and no hostile was visible, the bot could revisit a reachable square it
+had searched exactly once. A candidate square had to border an apparent
+wall with at least one unmapped cardinal neighbor. Each pair used the same
+server build and starting seed.
+
+| Seed | Control outcome | Trial outcome | Extra rule selections (searches / moves) |
+| --- | --- | --- | ---: |
+| 71011 | No disclosed route, floor 10, 5,492 actions | No disclosed route, floor 10, 5,467 actions | 17 / 27 |
+| 71008 | No disclosed route, floor 14, 9,097 actions | No disclosed route, floor 14, 8,865 actions | 48 / 133 |
+| 71013 (fresh) | Died on floor 18, 6,982 actions | No disclosed route, floor 14, 6,770 actions | 16 / 27 |
+
+The rule changed where the bot spent actions on both stalled seeds. Neither
+found the descent. On 71008 the action history shows two direct attempts
+beside the missed door in each arm. A second attempt at a *standing square*
+can still leave the same wall under-searched, since multiple squares can
+border one wall. The new per-wall counts make that distinction measurable.
+
+On the fresh seed the first 6,672 decisions matched on tick, floor, reason,
+action type, direction, and health. At decision 6,673 the control moved
+north to search while the trial searched in place. The control resumed
+exploring and descended. The trial spent the rest of the campaign moving
+to search sites and searching. This rule produced a worse outcome on the
+only fresh seed tested, so the production policy keeps its original search
+order. A future saved-position trial can replay this specific fork to test
+whether a different choice of wall preserves the route to the stairs.
+
+### The fourth search on floor 14
+
+Before decision 6,673 on seed 71013, the bot had just searched its current
+square. It had also searched the square immediately north three times, at
+ticks 702,369, 702,469 and 702,569. The control returned north, searched
+there a fourth time, and immediately issued its first open command for the
+door. The trial never returned to that square. Its extra-search rule had
+priority over the existing fallback that could revisit it.
+
+The saved-position experiment reproduced this fork at tick 707,895 after
+checking all 6,672 preceding decisions against the archived control on
+tick, floor, health, reason, action type, direction and action ID where
+present. Three private copies of the same position used the same server,
+policy memory and player observation. Only their first action differed.
+All branches ended before the 1,000-action horizon.
+
+| First action | Outcome after resuming the ordinary policy | Actions from the saved position |
+| --- | --- | ---: |
+| Move north | Descended four times and died on floor 18 | 310 |
+| Search in place | Exhausted routes on floor 14 with 444 nutrition reserve | 113 |
+| Move north again (repeat control) | Same reported outcome, action counts and terminal tick as the first control | 310 |
+
+Changing that one action sufficed to reproduce the lost descent on this
+seed. Subsequent searches depend on what the bot observes and on the
+game rolls after that action. The comparison does not distinguish those
+mechanisms.
+
+Seven archived campaigns (one per seed, 71007–71013) show how often a
+resolved search was immediately followed by the first admitted open
+command for a door from the same square. The audit matched the search
+receipt to the next decision and counted prior resolved searches by floor
+and standing square. The traces come from successive policy versions.
+
+| Completed search number at the square | Searches | Immediately followed by first door opening command |
+| ---: | ---: | ---: |
+| 1 | 1,197 | 16 |
+| 2 | 521 | 5 |
+| 3 | 317 | 2 |
+| 4 | 103 | 3 |
+| 5 | 7 | 1 |
+
+Four of the 27 openings followed a fourth or fifth search. The table
+counts only immediate openings and the bot chose the sites itself, so it
+cannot estimate the chance that another search at an arbitrary wall will
+reveal a door.
+
+The `search-pairs` study mode accepts an exact game tick from a decision
+trace. It captures a quiet search move and compares taking that step with
+searching in place once. Both branches then use the ordinary policy.
+The same `--at-tick` option selects a later potion or food decision in
+those studies. An ineligible tick produces an empty pair list. The
+`revisit` mode reads the selected tick from the saved manifest.
+
+```powershell
+$runRoot = (New-Item -ItemType Directory -Force .local).FullName
+python scripts/rogue_position_study.py search-pairs 71013 --at-tick 707895 --budget 7000 --horizon 1000 --server target/debug/tor-server.exe --output "$runRoot/search-71013"
+```

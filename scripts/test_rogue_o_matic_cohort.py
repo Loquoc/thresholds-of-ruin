@@ -41,6 +41,29 @@ class CohortSummaryTests(unittest.TestCase):
                 result = play_on_server(server, "test", 1, 1, 15, root / "turns.jsonl", 26, "amulet", entry, False)
             self.assertEqual(result["terminal"], "action_budget")
 
+    def test_unknown_request_outcome_survives_a_legacy_client_report(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from rogue_o_matic_cohort import play_on_server
+
+        message = "The client could not confirm the outcome of this request."
+        action = {"floor": 1, "action": {"type": "wait"},
+                  "result": {"status": "unknown_outcome", "message": message}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            client = root / "client.py"
+            server = Mock()
+            server.until.return_value = '{"address":"localhost:1"}'
+            for gap in (False, True):
+                with self.subTest(gap=gap):
+                    rows = [json.dumps(action)] + (["broken row"] if gap else []) + [json.dumps({"terminal": message})]
+                    client.write_text(f"print({chr(10).join(rows)!r})\nraise SystemExit(1)\n")
+                    report = play_on_server(server, "test", 1, 1, 15, root / "turns.jsonl", 26, "amulet", client, False)
+                    self.assertEqual(report["terminal"], message if gap else "unknown_outcome")
+                    if not gap:
+                        self.assertEqual(report["result_message"], message)
+
     def test_mismatched_client_exit_keeps_observed_progress_and_discards_terminal_claim(self):
         from pathlib import Path
         import tempfile
@@ -271,6 +294,25 @@ assert get_type_hints(play)["player"] is Adventurer
             self.assertFalse(verify_victory("example", "token", 1, "item.amulet.fixture.lookalike"))
         self.assertEqual(session.__exit__.call_count, 2)
 
+    def test_incomplete_policy_directory_is_rejected_before_creating_output(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+        from rogue_o_matic_cohort import main
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "run"
+            errors = StringIO()
+            args = ["cohort", "--server", "unused", "--policy-dir", str(root), "--output", str(output), "1"]
+            with patch("sys.argv", args), redirect_stderr(errors), self.assertRaises(SystemExit) as stopped:
+                main()
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("rogue_player.py", errors.getvalue())
+            self.assertFalse(output.exists())
+
     def test_cli_reports_readiness_timeout_as_failure_and_keeps_the_report(self):
         from contextlib import redirect_stdout
         from io import StringIO
@@ -337,6 +379,21 @@ assert get_type_hints(play)["player"] is Adventurer
         self.assertEqual(result["max_depth"], 26)
         self.assertEqual(result["deaths_by_cause"], {"rogue.energy_drain": 1, "undisclosed": 1})
         self.assertEqual(result["results"], rows)
+
+    def test_counts_each_disclosed_condition_once_in_the_final_action_interval(self):
+        faint = {"type": "condition", "condition": {"id": "rogue.faint"}}
+        slow = {"type": "condition", "condition": {"id": "rogue.slow"}}
+        death = {"terminal": "death", "actions": 1}
+        rows = [
+            {**death, "events_since_previous_action": [faint, slow, faint]},
+            {**death, "events_since_previous_action": [], "last_combat_events": [faint]},
+            {**death, "last_combat_events": [slow]},
+            {**death, "actions": 0, "events_since_previous_action": [slow]},
+            {"terminal": "action_budget", "actions": 1, "events_since_previous_action": [faint]},
+        ]
+        result = summarize(rows)
+        self.assertEqual(result["deaths_reporting_final_action_events"], 2)
+        self.assertEqual(result["deaths_with_final_condition_event"], {"rogue.faint": 1, "rogue.slow": 1})
 
     def test_attributes_injury_through_the_players_interrupted_intention(self):
         from rogue_o_matic_cohort import death_cause
@@ -494,6 +551,78 @@ assert get_type_hints(play)["player"] is Adventurer
                 path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
                 _, report = trace_report(path)
                 self.assertEqual(report["closest_return_floor"], expected)
+
+    def test_longest_unchanged_map_requires_consecutive_observations_on_one_floor(self):
+        from pathlib import Path
+        import tempfile
+        from rogue_o_matic_cohort import trace_report
+
+        action = {"type": "wait"}
+        samples = [(1, 10, 0), (1, 10, 20), (2, 10, 500), (2, 11, 1000),
+                   (2, 11, 1030), None, (2, 11, 5000), (2, None, 6000),
+                   (2, 11, 7000), (2, 11, 7010), (2, 11, 3), (2, 11, 35)]
+        rows = []
+        for sample in samples:
+            if sample is None:
+                rows.append(None)
+            else:
+                floor, cells, tick = sample
+                rows.append({"floor": floor, "tick": tick, "known_cells": cells, "action": action})
+        rows[-1] = {"floor": 2, "tick": 35, "known_cells": 11, "terminal": "action_budget"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.jsonl"
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            _, progress = trace_report(path)
+        self.assertEqual(progress["longest_unchanged_map"], {"floor": 2, "known_cells": 11,
+                         "start_tick": 3, "end_tick": 35, "elapsed_ticks": 32})
+
+    def test_counts_decision_reasons_across_gaps_and_legacy_rows(self):
+        from pathlib import Path
+        import tempfile
+        from rogue_o_matic_cohort import trace_report
+
+        action = {"floor": 1, "action": {"type": "wait"}}
+        rows = [dict(action, reason="recover"), None, action, dict(action, reason=[]),
+                dict(action, reason="recover"), {"terminal": "action_budget", "reason": "done"}]
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "turns.jsonl"
+            trace.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            _, progress = trace_report(trace)
+        self.assertEqual(progress["actions"], 4)
+        self.assertEqual(progress["actions_by_reason"], {"recover": 2})
+
+    def test_elapsed_ticks_by_reason_use_only_consecutive_observations(self):
+        from pathlib import Path
+        import tempfile
+        from rogue_o_matic_cohort import trace_report
+
+        def action(tick, reason):
+            return {"tick": tick, "floor": 1, "action": {"type": "wait"}, "reason": reason}
+
+        rows = [action(10, "recover"), action(110, "recover"), None, action(500, "search"),
+                action(490, "explore"), action(True, "legacy"), action(600, "search"),
+                {"terminal": "death", "tick": 660}]
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "turns.jsonl"
+            trace.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            _, progress = trace_report(trace)
+        self.assertEqual(progress["elapsed_ticks_by_reason"], {"recover": 100, "search": 60})
+        self.assertEqual(progress["elapsed_ticks_by_reason_and_action"], {"recover": {"wait": 100}, "search": {"wait": 60}})
+
+    def test_search_elapsed_time_separates_walking_from_using_the_ability(self):
+        import tempfile
+        from pathlib import Path
+        from rogue_o_matic_cohort import trace_report
+
+        rows = [{"tick": 10, "floor": 1, "reason": "search", "action": {"type": "move"}},
+                {"tick": 151, "floor": 1, "reason": "search", "action": {"type": "use_ability", "id": "rogue.search"}},
+                {"tick": 251, "terminal": "no_disclosed_route"}]
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "turns.jsonl"
+            trace.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            _, progress = trace_report(trace)
+        self.assertEqual(progress["elapsed_ticks_by_reason_and_action"], {"search": {"move": 141, "use_ability": 100}})
+        self.assertEqual(progress["elapsed_ticks_by_reason"], {"search": 241})
 
     def test_terminal_acquisition_survives_without_a_final_position(self):
         from pathlib import Path
