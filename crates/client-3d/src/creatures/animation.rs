@@ -3110,9 +3110,10 @@ fn bird_pose(
                 p.r(J::Neck, bow(0.14 * strike));
                 p.r(J::Head, bow(-0.12 * strike));
             } else {
-                // Neck retracts first, then the beak leads the breast through.
+                // Retract, then drive through the neck. Counter the dive
+                // at the skull so the beak leads toward the target, not the floor.
                 p.r(J::Neck, bow(-0.34 * gather + 0.95 * strike));
-                p.r(J::Head, bow(0.18 * gather - 0.2 * strike));
+                p.r(J::Head, bow(0.18 * gather - 0.46 * strike));
                 p.r(J::Body, bow(-0.08 * gather + 0.12 * strike));
                 p.o(
                     J::Lift,

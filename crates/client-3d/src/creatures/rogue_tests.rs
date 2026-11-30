@@ -6777,6 +6777,39 @@ fn vampire_and_wraith_drain_with_their_free_hand() {
 }
 
 #[test]
+fn jabberwock_holds_its_snarl_until_the_claw_rake() {
+    let (mut app, root) = animate_look(Look::of(CreatureModel::Jabberwock, 42), 12, |_| Vec3::ZERO);
+    // Isolate the action from the independent idle jaw fidget.
+    app.world_mut().get_mut::<Anim>(root).unwrap().quiet = true;
+    let jaw = app.world().get::<Rig>(root).unwrap().joint(J::Jaw).unwrap();
+    let m = Move::for_ability("basic_melee", None);
+    let mut sample = |phase: Option<f32>| {
+        app.world_mut().get_mut::<Anim>(root).unwrap().action =
+            phase.map(|phase| (m, phase - 0.016 / m.duration()));
+        app.update();
+        app.world().get::<Transform>(jaw).unwrap().rotation * Vec3::Z
+    };
+    let idle = sample(None);
+    let entry = sample(Some(0.0));
+    let warning = sample(Some(m.impact() - 0.04));
+    let contact = sample(Some(m.impact()));
+    let recovery = sample(Some(0.85));
+    assert!(idle.angle_between(entry) < 0.025, "jaw pops on entry");
+    assert!(
+        warning.y < contact.y - 0.47,
+        "snarl closes before the rake: {warning:?} vs {contact:?}"
+    );
+    assert!(
+        idle.angle_between(contact) < 0.025,
+        "jaw is open at contact"
+    );
+    assert!(
+        contact.angle_between(recovery) < 0.025,
+        "jaw reopens in recovery"
+    );
+}
+
+#[test]
 fn jabberwock_turns_both_claw_palms_down_at_rake_contact() {
     let (mut app, root) = animate_look(Look::of(CreatureModel::Jabberwock, 42), 12, |_| Vec3::ZERO);
     let motion = Move::for_ability("basic_melee", None);
@@ -7024,6 +7057,66 @@ fn bat_opens_its_jaw_for_the_bite_and_recovers() {
         "lower jaw doesn't expose the fangs: {swung:?}"
     );
     assert!(after.angle_between(rest) < 0.08, "bite doesn't close again");
+}
+
+#[test]
+fn bat_sweeps_both_wings_back_at_impact_then_brakes_wide() {
+    let movement = Move::for_ability("basic_melee", None);
+    let hit = movement.impact();
+    for seed in [0.0, 0.7, 1.4] {
+        let sample = |phase| {
+            let (mut app, root) = animate_look(Look::of(CreatureModel::Bat, 42), 8, |_| Vec3::ZERO);
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.seed = seed;
+            anim.action = Some((movement, phase - 0.016 / movement.duration()));
+            app.update();
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            [(J::WingL, J::WingTipL), (J::WingR, J::WingTipR)].map(|(wing, wrist)| {
+                let frame = world.get::<Transform>(rig.joint(wing).unwrap()).unwrap();
+                let wrist = world.get::<Transform>(rig.joint(wrist).unwrap()).unwrap();
+                frame.rotation * wrist.translation
+            })
+        };
+        let warning = sample(hit * 0.5);
+        let contact = sample(hit);
+        let brake = sample(hit + (1.0 - hit) * 0.40);
+        for side in 0..2 {
+            assert!(
+                contact[side].z < -0.19 && contact[side].z < warning[side].z - 0.12,
+                "seed {seed}, wing {side}: bat should sweep its wrist behind the shoulder at contact: warning={warning:?}, contact={contact:?}"
+            );
+            assert!(
+                brake[side].x.abs() > contact[side].x.abs() + 0.06
+                    && brake[side].z > contact[side].z + 0.13,
+                "seed {seed}, wing {side}: recovery should reopen the wing: brake={brake:?}, contact={contact:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bat_releases_the_tucked_wings_into_its_fall() {
+    let (mut app, root) = animate_look(Look::of(CreatureModel::Bat, 42), 8, |_| Vec3::ZERO);
+    let rig = app.world().get::<Rig>(root).unwrap();
+    let wings = [J::WingL, J::WingR, J::WingTipL, J::WingTipR].map(|j| rig.joint(j).unwrap());
+    let pose = |app: &App| wings.map(|joint| app.world().get::<Transform>(joint).unwrap().rotation);
+    let movement = Move::for_ability("basic_melee", None);
+    app.world_mut().get_mut::<Anim>(root).unwrap().action =
+        Some((movement, movement.impact() - 0.016 / movement.duration()));
+    app.update();
+    let contact = pose(&app);
+    app.world_mut()
+        .get_mut::<Anim>(root)
+        .unwrap()
+        .preview_death(DeathMotion::Collapse);
+    app.update();
+    for (at_contact, falling) in contact.into_iter().zip(pose(&app)) {
+        assert!(
+            at_contact.angle_between(falling) < 0.15,
+            "the first fall frame snapped away from the active bite"
+        );
+    }
 }
 
 #[test]

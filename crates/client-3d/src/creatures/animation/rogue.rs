@@ -138,6 +138,7 @@ pub(super) fn flier_pose(
         p.r(J::WingR, roll(-0.9 * gather + 0.3 * strike));
         if bat {
             let contact = m.impact();
+            bat_bite_wings(p, t, contact);
             let gape = envelope(t, 0.0, contact * 0.54, contact - 0.07, contact + 0.04);
             p.r(J::Jaw, bow(0.88 * gape));
             p.r(J::Neck, bow(-0.20 * strike));
@@ -155,6 +156,32 @@ pub(super) fn flier_pose(
         p.r(J::WingL, roll(0.35 * act));
         p.r(J::WingR, roll(-0.35 * act));
         p.o(J::Lift, Vec3::Y * 0.1 * act);
+    }
+}
+
+/// Sweep the wing arms back into the bite, then catch air with both wings.
+fn bat_bite_wings(p: &mut Pose, phase: f32, contact: f32) {
+    let recovery = (phase - contact) / (1.0 - contact);
+    let tuck = envelope(
+        phase,
+        contact * 0.58,
+        contact,
+        contact + 0.025,
+        contact + 0.14,
+    );
+    let brake = envelope(recovery, 0.09, 0.36, 0.49, 0.92);
+    let accent = tuck.max(brake);
+    if accent == 0.0 {
+        return;
+    }
+    for (side, wing, tip) in [(1.0, J::WingL, J::WingTipL), (-1.0, J::WingR, J::WingTipR)] {
+        let flight = p.rot[wing as usize];
+        let swept = turn(0.92 * side) * roll(-0.24 * side);
+        let open = turn(-0.12 * side) * roll(0.29 * side);
+        p.rot[wing as usize] = flight.slerp(swept, tuck).slerp(open, brake);
+        // While deliberately sweeping or braking, quiet the idle tip beat so
+        // the two membrane sections carry the shape of the same stroke.
+        p.rot[tip as usize] = p.rot[tip as usize].slerp(Quat::IDENTITY, accent);
     }
 }
 
@@ -301,7 +328,7 @@ pub(super) fn rooted_pose(p: &mut Pose, clock: f32, seed: f32, action: Option<(M
             // of burying the mouth in the ground at full extension.
             p.r(J::Neck, bow(-0.4 * gather + 0.45 * strike));
             p.r(J::Torso, bow(-0.25 * gather + 0.40 * strike));
-            p.r(J::Head, bow(-0.25 * strike));
+            p.r(J::Head, bow(-0.58 * strike));
             gape = (gape + 0.6 * gather) * (1.0 - strike);
         } else {
             gape = gape.lerp(0.9, act);
@@ -434,7 +461,15 @@ pub(super) fn beast_pose(
             // A bite: the neck coils back, then strikes, jaws snapping shut.
             p.r(J::Neck, bow(-0.25 * gather + 0.5 * strike));
             p.r(J::Head, bow(0.15 * gather - 0.15 * strike));
-            p.r(J::Jaw, bow(0.75 * gather * (1.0 - strike)));
+            let gape = if style == Style::Jabberwock && m == Move::Strike {
+                // Hold the snarl through the claw windup, then close the jaw
+                // on the rake. The neck and claws keep their existing timing.
+                let hit = m.impact();
+                envelope(t, 0.0, hit * 0.55, hit - 0.055, hit)
+            } else {
+                gather * (1.0 - strike)
+            };
+            p.r(J::Jaw, bow(0.75 * gape));
             p.o(
                 J::Lift,
                 Vec3::new(0.0, -0.02 * gather, -0.07 * gather + 0.2 * strike),

@@ -40,6 +40,19 @@ use the idle and stationary lanes to distinguish an intentional change of
 stance from a foot snapping as walking resumes. This is a visual review scene,
 not a combat simulation.
 
+[Jabberwock rake](jabberwock-rake.json) shows the windup, the late warning
+from two angles, claw contact, and recovery. The mouth should still read as
+open just before the rake, then close as both claws turn down at contact.
+
+[Emu combat peck](emu-peck.json) compares the beak's direction at windup,
+contact, and recovery. The side view shows the forward reach and the front
+view shows the face still aimed at the opponent rather than at the floor.
+
+[Bat bite](bat-bite.json) shows the same bat in steady flight, gathering,
+biting, braking, and returning to flight. The front comparison shows both
+wings swept back for a narrow silhouette at the bite, then spread for braking;
+the oblique view shows the head still leading the dive.
+
 For a deterministic capture, set an actor's optional `"held_item"` to a model name
 such as `"LongSword"` or `"Staff"`. Biped and Centaur rigs use the same right-hand
 attachment as exploration. An optional `"held_asset"` selects a visual appearance,

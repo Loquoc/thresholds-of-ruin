@@ -257,3 +257,55 @@ fn emu_adult_skull_and_throat_read_above_the_feathered_breast() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn emu_combat_peck_aims_the_rendered_beak_forward_and_down() {
+    use crate::creatures::rogue_tests::animate_look;
+
+    let (mut app, root) = animate_look(Look::of(CreatureModel::Emu, 42), 12, |_| Vec3::ZERO);
+    let head = app
+        .world()
+        .get::<Rig>(root)
+        .unwrap()
+        .joint(J::Head)
+        .unwrap();
+    let tip = direct_points(
+        app.world(),
+        app.world().resource::<Assets<Mesh>>(),
+        head,
+        None,
+    )
+    .into_iter()
+    .max_by(|a, b| a.z.total_cmp(&b.z))
+    .expect("head has beak geometry");
+    assert!(tip.z > 0.1, "front landmark must extend past the skull");
+    {
+        let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+        anim.yaw = 0.0;
+        anim.target_yaw = None;
+        anim.quiet = true;
+    }
+    let head_at = |world: &World| {
+        let mut joint = head;
+        let mut model = Affine3A::IDENTITY;
+        while joint != root {
+            model = world.get::<Transform>(joint).unwrap().compute_affine() * model;
+            joint = world.get::<ChildOf>(joint).unwrap().parent();
+        }
+        model
+    };
+    app.update();
+    let idle = head_at(app.world()).transform_point3(tip);
+    let strike = Move::for_ability("basic_melee", None);
+    app.world_mut().get_mut::<Anim>(root).unwrap().action =
+        Some((strike, strike.impact() - 0.016 / strike.duration()));
+    app.update();
+    let at = head_at(app.world());
+    let aim = at.transform_vector3(tip).normalize();
+    let contact = at.transform_point3(tip);
+    assert!(
+        aim.y > -0.70 && aim.y < -0.38 && aim.z > 0.70,
+        "peck should aim toward the opponent, not the floor: {aim:?}"
+    );
+    assert!(contact.z > idle.z + 0.18, "peck lost its forward reach");
+}

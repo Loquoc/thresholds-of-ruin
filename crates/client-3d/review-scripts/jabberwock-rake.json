@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [
+    760,
+    600
+  ],
+  "actors": [
+    {
+      "id": "jabberwock",
+      "model": "Jabberwock",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair_tone": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "side",
+      "position": [
+        2.85,
+        1.38,
+        2.16
+      ],
+      "target": [
+        0,
+        0.3,
+        0.13
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "front",
+      "position": [
+        0.38,
+        1.25,
+        3.15
+      ],
+      "target": [
+        0,
+        0.4,
+        0.14
+      ],
+      "fov_degrees": 35
+    }
+  ],
+  "events": [
+    {
+      "tick": 18,
+      "actor": "jabberwock",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 17,
+      "name": "01-rest",
+      "camera": "side"
+    },
+    {
+      "tick": 27,
+      "name": "02-gather",
+      "camera": "side"
+    },
+    {
+      "tick": 32,
+      "name": "03-late-warning",
+      "camera": "side"
+    },
+    {
+      "tick": 32,
+      "name": "04-late-warning-front",
+      "camera": "front"
+    },
+    {
+      "tick": 34,
+      "name": "05-rake-contact",
+      "camera": "side"
+    },
+    {
+      "tick": 46,
+      "name": "06-recovery",
+      "camera": "side"
+    },
+    {
+      "tick": 57,
+      "name": "07-back-to-idle",
+      "camera": "side"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

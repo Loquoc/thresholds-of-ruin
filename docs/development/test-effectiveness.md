@@ -1983,3 +1983,13 @@ Separate transfer tests distinguish equal unknown, equal partial numeric
 knowledge, differing knowledge, and identical appearance with different
 physical enchantment. Ground merges independently retain only each
 observer's common facts, never information learned by a different actor.
+
+### Flytrap bite direction at contact
+
+Matched native views showed the closed flytrap pitching at the floor as
+its stalk lunged. The existing test checked forward reach and floor
+clearance but not where the mouth pointed. Extend that rig witness to
+check the mouth's forward axis at contact and just after it. It first
+failed on the downward aim while the floor witness passed. More
+counter-pitch at the head keeps the bite directed ahead; the roots,
+stalk movement, lobe closure and contact timing remain unchanged.
