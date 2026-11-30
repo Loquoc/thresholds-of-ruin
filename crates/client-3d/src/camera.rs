@@ -237,6 +237,16 @@ pub(super) fn update_cave_params(
     }
 }
 
+/// Interpolate one disclosed step. A coalesced move or a floor change supplies
+/// only its destination. Completing short steps exactly keeps the next step adjacent.
+fn observed_position(at: Vec3, goal: Vec3, dt: f32) -> Vec3 {
+    if (goal - at).abs().max_element() > 1.0 {
+        goal
+    } else {
+        at.move_towards(goal, 8.0 * dt)
+    }
+}
+
 pub(super) fn follow_actors(
     time: Res<Time>,
     game: Option<Res<crate::Game>>,
@@ -252,6 +262,10 @@ pub(super) fn follow_actors(
     let (now, skips) = game
         .as_ref()
         .map_or((0.0, 0), |game| (game.playback.now, game.playback.skips));
+    let observing = game
+        .as_ref()
+        .and_then(|game| game.view.as_ref())
+        .is_some_and(|view| !view.has_control);
     let picture = game
         .as_ref()
         .and_then(|game| game.view.as_ref())
@@ -269,8 +283,11 @@ pub(super) fn follow_actors(
                 {
                     transform.translation = endpoint;
                 } else {
-                    let step = body.goal - transform.translation;
-                    transform.translation += step * smooth;
+                    transform.translation = if observing {
+                        observed_position(transform.translation, body.goal, time.delta_secs())
+                    } else {
+                        transform.translation.lerp(body.goal, smooth)
+                    };
                 }
             }
         }

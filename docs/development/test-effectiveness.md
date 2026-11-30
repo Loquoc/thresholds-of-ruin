@@ -1730,6 +1730,14 @@ samples, mismatched positions, leg changes and skips as continuity proofs.
 Numerical smoothing and contact solver step limits are unchanged. This is
 a system-level timing test, not a pixel comparison.
 
+A spectator needs a separate movement witness because an external controller
+can advance while the 3D client is still playing earlier steps. In the
+seven-cell corridor, the dungeon reached the final tile while the rendered
+rogue trailed by more than five cells. The same seven moves produced twenty
+movement lines. The native regression drives the controller over a separate
+connection and checks the rendered body against the disclosed destination
+and the feed against the number of successful steps.
+
 ### Wardrobe slot ownership and mixed disclosure
 
 The wardrobe checks cover the 34 presets and 51 gear identities. A synthetic

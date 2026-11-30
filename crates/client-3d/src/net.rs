@@ -434,6 +434,7 @@ fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Eve
                 unreachable!()
             };
             let mut picture = view(&connection.state, &connection.palette);
+            picture.narration = connection.state.narration().to_vec();
             picture
                 .events
                 .extend(tor_client_3d_model::outcome_happenings(
