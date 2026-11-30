@@ -233,7 +233,7 @@ impl Focus {
 }
 
 pub fn describe_focus(view: &View, focus: Focus) -> (String, String, Option<Intent>) {
-    match focus {
+    let (title, description, intent) = match focus {
         Focus::Cell(at) => describe(view, at),
         Focus::Actor(id) => view
             .actors
@@ -247,7 +247,8 @@ pub fn describe_focus(view: &View, focus: Focus) -> (String, String, Option<Inte
             || (String::new(), String::new(), None),
             |i| describe_items(&[i]),
         ),
-    }
+    };
+    (title, description, intent.filter(|_| view.has_control))
 }
 
 fn describe_actor(view: &View, creature: &Actor) -> (String, String, Option<Intent>) {

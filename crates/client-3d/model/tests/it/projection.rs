@@ -152,6 +152,11 @@ fn projected_picture_sequence_waits_for_geometry_not_live_outcomes() {
     assert_eq!(pending.shown.cursor.sequence, 1);
     assert_eq!(pending.picture_sequence, 0);
     assert_eq!(pending.feet, before.feet);
+    assert!(!client.narration().is_empty());
+    assert!(
+        pending.narration.is_empty(),
+        "a retained picture must not re-emit an outcome"
+    );
 
     let mut next = client.state().clone();
     next.revision += 1;

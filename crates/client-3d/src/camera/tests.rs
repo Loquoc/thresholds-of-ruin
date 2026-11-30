@@ -2,6 +2,18 @@ use super::*;
 use bevy::asset::{AssetEvent, AssetPlugin};
 
 #[test]
+fn observer_interpolates_a_neighbor_and_places_a_coalesced_or_cross_floor_move() {
+    let start = stand(IVec3::ZERO);
+    let neighbor = stand(IVec3::X);
+    let moving = observed_position(start, neighbor, 0.04);
+    assert!(start.x < moving.x && moving.x < neighbor.x);
+    assert_eq!(observed_position(moving, neighbor, 0.2), neighbor);
+    for cell in [IVec3::X * 7, IVec3::new(0, 0, -18)] {
+        assert_eq!(observed_position(start, stand(cell), 0.01), stand(cell));
+    }
+}
+
+#[test]
 fn inventory_framing_centers_the_actor_in_the_uncovered_region_without_turning_the_camera() {
     let perspective = PerspectiveProjection {
         aspect_ratio: 1.6,

@@ -5,6 +5,25 @@ use tor_client_3d_model::Actor;
 struct Fixture(View);
 
 #[test]
+fn spectator_narration_waits_for_geometry_and_preserves_identical_actions() {
+    let mut game = Game::default();
+    let mut view = crate::test_support::view(1);
+    view.picture_current = false;
+    for _ in 0..2 {
+        view.narration.push("You move east.".into());
+        present_narration(&mut game, &mut view);
+        assert!(game.log.is_empty());
+    }
+    view.picture_current = true;
+    present_narration(&mut game, &mut view);
+    present_narration(&mut game, &mut view);
+    assert_eq!(
+        game.log.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["You move east."; 2]
+    );
+}
+
+#[test]
 fn resisted_gaze_and_fear_keep_cues_without_scheduling_a_dodge() {
     use tor_protocol::AbilityOutcome::{Applied, Miss};
 

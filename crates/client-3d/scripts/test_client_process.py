@@ -2374,6 +2374,25 @@ class Native3DProcesses(ProcessTestCase):
             native('a', False)
         self.escape_window(window, native)
 
+    def test_observer_keeps_up_with_external_steps_and_narrates_each_once(self):
+        self.server(scenario="travel")
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--observe", "--capture", self.directory / "observer",
+            "--capture-every", "0.15",
+        ], executable=executable, token=SPECTATOR_TOKEN, extra_env={"TOR_3D_DEBUG": "1"})
+        initial = self.captured(window, lambda frame: frame["foot_cell"] and not frame["has_control"])
+        driver, _ = self.client()
+        for _ in range(7):
+            result = self.act(driver, {"type": "move", "direction": "east"})
+            self.assertFalse(result.get("error"), result.get("error"))
+        start = initial["world_feet"][0]
+        arrived = self.captured(window, lambda frame: frame["world_feet"][0] == start + 7)
+        actor = next(actor for actor in arrived["actors"] if actor["is_self"])
+        self.assertLessEqual(abs(actor["world"][0] - (start + 7)), 1.0,
+                             "the rendered observer must be within its current step")
+        self.assertEqual(window.stdout_path.read_text(encoding="utf-8").splitlines().count("log: You move east."), 7)
+
     def test_native_movement_doors_and_fetch_preserve_disclosed_cells(self):
         package = self.directory / "native-traversal"
         shutil.copytree(ROOT / "scenarios/two-room", package)

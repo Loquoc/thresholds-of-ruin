@@ -38,6 +38,8 @@ pub struct View {
     pub branch: BranchId,
     /// Stream sequence of the geometry in this view, not the live selection cursor.
     pub picture_sequence: u64,
+    /// The displayed geometry covers the latest visually changing outcome.
+    pub picture_current: bool,
     pub feet: Position,
     pub visible: Vec<CellView>,
     /// Palette-resolved sampled cell art; never used for navigation or collision.
@@ -55,6 +57,7 @@ pub struct View {
     /// Carried items the server's pending identification choice accepts;
     /// `None` when no choice is waiting.
     pub identify: Option<Vec<ItemTarget>>,
+    /// One-shot lines attached by the transport to their outcome. Plain pictures carry none.
     pub narration: Vec<String>,
     /// The shared status rows: attributes and place, then health, pools,
     /// gold, hunger, time, holds and combat state.
@@ -310,6 +313,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         context: state.context().clone(),
         branch: state.branch().clone(),
         picture_sequence: state.observation_sequence(),
+        picture_current: state.observation_current(),
         feet: o.position,
         visible: o.visible_cells.clone(),
         memory,
@@ -422,7 +426,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
                     .map(|item| item.id)
                     .collect()
             }),
-        narration: state.narration().to_vec(),
+        narration: Vec::new(),
         status: tor_client_common::status::lines(state, &[]),
         hp: o.combat.as_ref().map(|c| (c.hp, c.max_hp)),
         attributes: o

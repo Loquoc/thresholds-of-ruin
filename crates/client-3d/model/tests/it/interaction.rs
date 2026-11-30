@@ -32,6 +32,23 @@ fn cell(position: Position, key: &str) -> CellView {
 }
 
 #[test]
+fn spectator_can_inspect_a_floor_without_a_travel_hint() {
+    use tor_client_3d_model::{describe_focus, Focus};
+    let mut view = empty();
+    let at = Position { x: 1, ..view.feet };
+    view.visible.push(cell(at, "reachable"));
+    view.has_control = true;
+    assert!(matches!(
+        describe_focus(&view, Focus::Cell(at)).2,
+        Some(Intent::Travel(_))
+    ));
+    view.has_control = false;
+    let (title, _, intent) = describe_focus(&view, Focus::Cell(at));
+    assert_eq!(title, "Cave floor");
+    assert!(intent.is_none());
+}
+
+#[test]
 fn stacked_cells_do_not_borrow_items_from_another_height() {
     let mut view = empty();
     let below = Position { x: 1, y: 0, z: 0 };

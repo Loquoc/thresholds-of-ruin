@@ -771,7 +771,7 @@ struct Game {
     log: VecDeque<String>,
     /// Message lines ever received, so the HUD can tell when new ones arrive.
     log_received: u64,
-    last_narration: Vec<String>,
+    pending_narration: Vec<String>,
     status: String,
     /// A device or ability waiting for what it is aimed at.
     aiming: Option<Aim>,

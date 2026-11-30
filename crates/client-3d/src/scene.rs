@@ -144,7 +144,7 @@ pub(super) fn receive(
                 game.status = text;
                 game.fatal = true;
             }
-            NetEvent::View(view) => {
+            NetEvent::View(mut view) => {
                 if game.acted
                     && !game.busy
                     && (!view.activity.spans.is_empty() || !view.events.is_empty())
@@ -158,27 +158,23 @@ pub(super) fn receive(
                         commands.entity(effect).try_despawn();
                     }
                 }
-                if view.narration != game.last_narration {
-                    // Turn-timing lines repeat every step; the status shows readiness.
-                    let noise = ["You must wait.", "You can act again."];
-                    for line in view
-                        .narration
-                        .iter()
-                        .filter(|l| !noise.contains(&l.as_str()))
+                present_narration(&mut game, &mut view);
+                let feet = ivec(view.feet) + game.offset;
+                if !view.has_control {
+                    // A coalesced relocation has no disclosed path through the intervening cells.
+                    game.snap_camera |= (feet - game.feet_world).abs().max_element() > 1;
+                    if game
+                        .view
+                        .as_ref()
+                        .is_some_and(|previous| previous.has_control)
                     {
-                        if std::env::var_os("TOR_3D_DEBUG").is_some() {
-                            eprintln!("log: {line}");
+                        game.playback.skip();
+                        for mut body in &mut bodies {
+                            body.walk = Default::default();
                         }
-                        // Bevy's default font has no middle dot.
-                        game.log.push_back(line.replace('\u{b7}', "|"));
-                        game.log_received += 1;
                     }
-                    while game.log.len() > 200 {
-                        game.log.pop_front();
-                    }
-                    game.last_narration = view.narration.clone();
                 }
-                game.feet_world = ivec(view.feet) + game.offset;
+                game.feet_world = feet;
                 let before = game.view.as_ref().and_then(|v| v.hp).map(|(hp, _)| hp);
                 if let (Some(before), Some((now, _))) = (before, view.hp) {
                     if now < before {
@@ -251,7 +247,14 @@ pub(super) fn receive(
                     .fold(0.0, f64::max);
                 // Ordered spatial facts are injected once by net, not replayed from
                 // retained picture history. They can arrive without a new revision.
-                let timed = game.playback.time_view(&view.activity, happened, lead);
+                let timed = if view.has_control {
+                    game.playback.time_view(&view.activity, happened, lead)
+                } else {
+                    // External controllers do not wait for our playback. Keep bodies
+                    // on the presented picture and release its effects with the view.
+                    game.pending.extend(happened);
+                    Vec::new()
+                };
                 let walking = crate::playback::walking_from(&view, &game, &bodies);
                 let died: HashSet<ActorTarget> = view
                     .events
@@ -305,6 +308,28 @@ pub(super) fn receive(
     }
 }
 
+/// Spectators read each visual outcome when the corresponding dungeon is available.
+/// Administrative views carry no narration; two identical outcomes are still two events.
+fn present_narration(game: &mut Game, view: &mut View) {
+    game.pending_narration.append(&mut view.narration);
+    if !view.has_control && !view.picture_current {
+        return;
+    }
+    for line in game.pending_narration.drain(..) {
+        if matches!(line.as_str(), "You must wait." | "You can act again.") {
+            continue;
+        }
+        if std::env::var_os("TOR_3D_DEBUG").is_some() {
+            eprintln!("log: {line}");
+        }
+        game.log.push_back(line.replace('\u{b7}', "|"));
+        game.log_received += 1;
+    }
+    while game.log.len() > 200 {
+        game.log.pop_front();
+    }
+}
+
 /// Clear every scene-local cache when the disclosed chart no longer anchors it.
 fn align(commands: &mut Commands, game: &mut Game, view: &View) {
     let new_scope = game
@@ -318,7 +343,7 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
         game.hurt = 0.0;
         game.status.clear();
         game.log.clear();
-        game.last_narration.clear();
+        game.pending_narration.clear();
         game.view = None;
         game.playback.reset();
         game.seen.clear();

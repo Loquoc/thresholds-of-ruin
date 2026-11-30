@@ -304,7 +304,12 @@ pub fn hover(
             "Loot pile — {} stacks",
             crate::pile_picker::stack_count(view, local)
         );
-        hover.description = "Click to choose one item.".into();
+        hover.description = if view.has_control {
+            "Click to choose one item."
+        } else {
+            "Click to inspect the pile."
+        }
+        .into();
         return;
     }
     let (title, description, intent) = describe_focus(view, focus);
