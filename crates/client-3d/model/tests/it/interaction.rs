@@ -286,6 +286,71 @@ fn an_elevated_hostiles_click_attacks_its_exact_target_instead_of_moving() {
 }
 
 #[test]
+fn moving_into_a_visible_upper_body_attacks_only_when_own_body_overlaps() {
+    let mut snapshot = super::projection::state().reset_snapshot().unwrap();
+    snapshot.has_control = true;
+    snapshot.readiness.admission = true;
+    let observation = &mut Arc::make_mut(&mut snapshot.state).observation;
+    let foe = observation.visible_actors[0].id;
+    let origin = observation.position;
+    observation.visible_actors[0].position = Position {
+        x: origin.x + 1,
+        z: origin.z + 1,
+        ..origin
+    };
+    let mut upper = observation.visible_actors[0].clone();
+    upper.id = observation.self_target;
+    upper.position = Position {
+        z: origin.z + 1,
+        ..origin
+    };
+    observation.visible_actors.push(upper);
+    observation
+        .combat
+        .as_mut()
+        .unwrap()
+        .actors
+        .push(CombatActorView {
+            actor: foe,
+            hostile: true,
+            allied: false,
+            injury: Injury::Healthy,
+        });
+    let state = ClientState::from_snapshot(snapshot.clone()).unwrap();
+    let request = request_from(
+        &state,
+        &state.reply_context(),
+        tor_client_3d_model::Cmd::Move(Direction::East),
+    )
+    .unwrap();
+    assert!(matches!(request, Request::Command { command: Command::Act {
+        action: Action::UseAbility { invocation: AbilityInvocation { aim: AbilityAim::ActorTarget { target }, .. }, .. }, .. }, .. } if target == foe));
+    Arc::make_mut(&mut snapshot.state)
+        .observation
+        .visible_actors
+        .retain(|row| row.id != state.state().observation.self_target);
+    let one_cell = ClientState::from_snapshot(snapshot).unwrap();
+    let request = request_from(
+        &one_cell,
+        &one_cell.reply_context(),
+        tor_client_3d_model::Cmd::Move(Direction::East),
+    )
+    .unwrap();
+    assert!(matches!(
+        request,
+        Request::Command {
+            command: Command::Act {
+                action: Action::Move {
+                    direction: Direction::East
+                },
+                ..
+            },
+            ..
+        }
+    ));
+}
+
+#[test]
 fn stair_cosmetics_do_not_create_or_remove_real_navigation() {
     let mut view = empty();
     let at = view.feet;

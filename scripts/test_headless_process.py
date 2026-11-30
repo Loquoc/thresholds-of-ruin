@@ -9,6 +9,25 @@ from scalar_wire import u64
 
 
 class HeadlessProcesses(ProcessTestCase):
+    def test_chapel_glimpse_discloses_hostility_for_the_visible_ghost(self):
+        self.server(scenario="haunted-chapel", seed=7)
+        player, frame = self.client()
+        self.assertFalse(frame["state"]["observation"]["combat"]["actors"])
+        for _ in range(3):
+            frame = self.act(player, {"type": "move", "direction": "east"})
+        for _ in range(50):
+            observation = frame["state"]["observation"]
+            ghost = next((actor for actor in observation["visible_actors"]
+                          if actor.get("asset") == "creature.undead.ghost.haunted-chapel"), None)
+            if ghost is not None:
+                combat = observation["combat"]["actors"]
+                row = next((actor for actor in combat if actor["actor"] == ghost["id"]), None)
+                self.assertIsNotNone(row, "a visible ghost must be a disclosed combat target")
+                self.assertTrue(row["hostile"])
+                return
+            frame = self.act(player, {"type": "wait"})
+        self.fail("seed 7 did not produce a ghost glimpse")
+
     def hydrated(self, client, frame):
         """Wait for the explicit bounded-map completion without changing gameplay."""
         if not frame["map_hydration"]["complete"]:

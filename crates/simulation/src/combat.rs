@@ -644,13 +644,7 @@ impl Game {
                     && perceived.disclosure == crate::perception::ActorDisclosure::Creature
             })
             .filter_map(|(other, perceived)| {
-                let c = self.actors[other].combat.as_ref()?;
-                Some((
-                    *other,
-                    self.perceived_hostile(id, *other, perceived.disclosure),
-                    self.allied(id, *other),
-                    Injury::from_health(c.hp(), c.creature().health().maximum()),
-                ))
+                self.combat_actor_view(id, *other, perceived.disclosure)
             })
             .collect();
         let events = self.disclosed_event_history(id);
@@ -677,6 +671,24 @@ impl Game {
             dead: creature.health().dead(),
             terminal: self.run_outcome().terminal,
         })
+    }
+    pub(crate) fn combat_actor_view(
+        &self,
+        observer: ActorId,
+        other: ActorId,
+        disclosure: crate::perception::ActorDisclosure,
+    ) -> Option<(ActorId, bool, bool, Injury)> {
+        let actor = self.actors.get(&other)?;
+        if observer == other || !actor.alive() {
+            return None;
+        }
+        let combat = actor.combat.as_ref()?;
+        Some((
+            other,
+            self.perceived_hostile(observer, other, disclosure),
+            self.allied(observer, other),
+            Injury::from_health(combat.hp(), combat.creature().health().maximum()),
+        ))
     }
     pub fn configure_run(
         &mut self,

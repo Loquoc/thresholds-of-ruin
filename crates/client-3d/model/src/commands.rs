@@ -12,6 +12,8 @@ pub enum Cmd {
     Move(Direction),
     Attack(ActorTarget),
     Wait,
+    /// Return to the actor's home plane when the server permits it.
+    ReturnPlane,
     Control,
     Take(ItemTarget),
     Drop(ItemTarget),
@@ -201,6 +203,7 @@ pub fn request(state: &ClientState, command: Cmd) -> Result<Request, String> {
     }
     let action = match command {
         Cmd::Wait => Action::Wait,
+        Cmd::ReturnPlane => Action::ReturnPlane,
         Cmd::Attack(target) => tor_client_common::abilities::basic_action(view, target)?,
         Cmd::Take(item) => Action::Take {
             item,
@@ -244,14 +247,21 @@ pub fn request(state: &ClientState, command: Cmd) -> Result<Request, String> {
         }
         Cmd::Move(direction) => {
             let (dx, dy, dz) = offset(direction);
-            let target = Position {
-                x: view.position.x + dx,
-                y: view.position.y + dy,
-                z: view.position.z + dz,
+            let overlaps_destination = |position: Position| {
+                let translated = |body: Position| {
+                    i64::from(position.x) - i64::from(body.x) == i64::from(dx)
+                        && i64::from(position.y) - i64::from(body.y) == i64::from(dy)
+                        && i64::from(position.z) - i64::from(body.z) == i64::from(dz)
+                };
+                translated(view.position)
+                    || view
+                        .visible_actors
+                        .iter()
+                        .any(|own| own.id == view.self_target && translated(own.position))
             };
             let hostile = view.visible_actors.iter().find(|a| {
                 a.id != view.self_target
-                    && a.position == target
+                    && overlaps_destination(a.position)
                     && view
                         .combat
                         .as_ref()

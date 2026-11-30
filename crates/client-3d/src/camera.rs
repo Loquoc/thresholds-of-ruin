@@ -44,6 +44,8 @@ pub(super) fn input(
 
     let command = if fresh(&[KeyCode::Tab]) {
         Some(Cmd::Control)
+    } else if fresh(&[KeyCode::KeyP]) {
+        Some(Cmd::ReturnPlane)
     } else if fresh(&[KeyCode::KeyR, KeyCode::PageUp]) || (shift && fresh(&[KeyCode::Comma])) {
         Some(Cmd::Move(Direction::Up))
     } else if fresh(&[KeyCode::KeyF, KeyCode::PageDown]) || (shift && fresh(&[KeyCode::Period])) {
