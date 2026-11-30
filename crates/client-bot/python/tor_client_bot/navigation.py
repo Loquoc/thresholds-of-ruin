@@ -187,14 +187,22 @@ class FloorMap:
             step = self.toward_avoiding_traps(turn, goals, avoid=avoid, max_steps=max_steps)
             if step is not None:
                 return step
-        return self._route(turn, goals, avoid, max_steps)
+        route = self._route(turn, goals, avoid, max_steps)
+        return route[0] if route else None
 
     def toward_avoiding_traps(self, turn: Turn, goals: set[str], *, avoid: Set[str] = frozenset(),
                               max_steps: int | None = None) -> Move | OpenDoor | None:
         """Return a step only if the entire route avoids known traps and excluded cells."""
+        route = self.route_avoiding_traps(turn, goals, avoid=avoid, max_steps=max_steps)
+        return route[0] if route else None
+
+    def route_avoiding_traps(self, turn: Turn, goals: set[str], *, avoid: Set[str] = frozenset(),
+                             max_steps: int | None = None) -> tuple[Move | OpenDoor, str] | None:
+        """Return the first step and the destination reached by the same trap-free route."""
         return self._route(turn, goals, self._traps | avoid, max_steps)
 
-    def _route(self, turn: Turn, goals: set[str], excluded: Set[str], max_steps: int | None) -> Move | OpenDoor | None:
+    def _route(self, turn: Turn, goals: set[str], excluded: Set[str],
+               max_steps: int | None) -> tuple[Move | OpenDoor, str] | None:
         here = turn.cell
         if here is None or here.key in goals or not goals or (max_steps is not None and max_steps < 1):
             return None
@@ -212,7 +220,7 @@ class FloorMap:
         while queue:
             key, first, distance = queue.popleft()
             if key in goals:
-                return first
+                return first, key
             if max_steps is not None and distance >= max_steps:
                 continue
             for neighbor in self._passages_from(key):

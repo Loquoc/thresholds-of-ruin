@@ -41,6 +41,15 @@ def remove_curse_scroll(turn: Turn) -> UseItem | None:
     return UseItem(scroll, ItemUse.READ) if scroll else None
 
 
+def weapon_curse_remedy(turn: Turn, worn: Item) -> UseItem | None:
+    """Enchanting a wielded attack weapon also lifts its curse."""
+    if cure := remove_curse_scroll(turn):
+        return cure
+    if worn.weapon_attack or worn.identity in MELEE_WEAPONS or worn.identity == "item.weapon.shortbow":
+        return offered_item_use(turn, "item.scroll.enchant-weapon", ItemUse.READ)
+    return None
+
+
 def needs_identification(item: Item, turn: Turn) -> bool:
     if item.identity is None:
         return True
@@ -58,14 +67,22 @@ def needs_identification(item: Item, turn: Turn) -> bool:
 
 
 def identification_target(turn: Turn, candidates: Iterable[Item]) -> Item | None:
-    """Break ties in revealed units by preferring worn gear, then candidate order."""
+    """Prefer larger unidentified stacks, then check a prospective bow for curses before switching."""
     worn = {slot.occupant.target for slot in turn.equipment if slot.occupant}
 
-    def rank(item: Item) -> tuple[int, bool]:
+    slot = primary_weapon_slot(turn)
+    check_bow = (slot is not None and not slot.removal_blocked and slot.occupant is not None
+                 and melee_score(slot.occupant) >= 0
+                 and any(item.identity == "item.weapon.arrow" for item in turn.inventory)
+                 and not any(item.identity == "item.weapon.shortbow" and item.known_cursed is False
+                             for item in turn.inventory))
+
+    def rank(item: Item) -> tuple[int, bool, bool]:
         units = 1
         if item.identity is None and item.category in {"potion", "scroll", "food"}:
             units = item.quantity
-        return units, item.target in worn
+        untested_bow = item.identity == "item.weapon.shortbow" and item.known_cursed is None
+        return units, check_bow and untested_bow, item.target in worn
 
     eligible = (item for item in candidates if needs_identification(item, turn))
     return max(eligible, key=rank, default=None)
@@ -275,11 +292,12 @@ def ready_weapon(turn: Turn, *, bow: bool) -> tuple[Action, str] | None:
         # Replacing a weapon takes two actions. Keep a usable one while a foe is in contact.
         return None
 
-    def rank(item: Item | None) -> tuple[bool, float]:
+    def rank(item: Item | None) -> tuple[bool, bool, float]:
         if item is None:
-            return False, -1
+            return False, False, -1
         preferred_bow = bow and item.identity == "item.weapon.shortbow"
-        return preferred_bow, melee_score(item)
+        safe_or_worn = preferred_bow and (item is worn or item.known_cursed is False)
+        return preferred_bow, safe_or_worn, melee_score(item)
 
     best_rank = rank(worn)
     upgrade = None
@@ -292,7 +310,7 @@ def ready_weapon(turn: Turn, *, bow: bool) -> tuple[Action, str] | None:
     if upgrade is None:
         return None
     if slot.removal_blocked:
-        if cure := remove_curse_scroll(turn):
+        if worn and (cure := weapon_curse_remedy(turn, worn)):
             return cure, "remove_weapon_curse"
         return None
     if worn:

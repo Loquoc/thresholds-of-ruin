@@ -5,10 +5,10 @@ from collections.abc import Callable, Set
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from tor_client_bot import Action, FloorMap, GroundItem, Item, RememberedItem, Turn
+from tor_client_bot import Action, CombatReport, FloorMap, GroundItem, Item, RememberedItem, Turn
 
 from rogue_combat import HEALING_POTIONS, recovery_deficit
-from rogue_gear import can_wield_shortbow, melee_score, primary_weapon_slot, remove_curse_scroll, ring_upgrades
+from rogue_gear import can_wield_shortbow, melee_score, primary_weapon_slot, remove_curse_scroll, ring_upgrades, weapon_curse_remedy
 from rogue_retreat import route_around_danger
 
 
@@ -61,7 +61,7 @@ class CarriedLoot:
             return True
         # A locked melee weapon still works. Switching from a locked bow requires a quiet turn and a cure.
         return (slot.occupant is not None and melee_score(slot.occupant) < 0
-                and not self._turn.hostiles and remove_curse_scroll(self._turn) is not None)
+                and not self._turn.hostiles and weapon_curse_remedy(self._turn, slot.occupant) is not None)
 
     def wants_first_melee_weapon(self, item: Item) -> bool:
         return usable_melee_weapon(item) and self._needs_melee_weapon
@@ -137,6 +137,44 @@ def preferred_pickup(turn: Turn, ground_items: tuple[GroundItem, ...], *, object
 
 
 @dataclass
+class ArrowRecovery:
+    """Remember which arrow pile a hostile interrupted on an admitted trip."""
+
+    proposed: str | None = None
+    pursuing: str | None = None
+    guards: dict[str, set[str]] = field(default_factory=dict)
+
+    def admitted(self, reason: str | None) -> None:
+        self.pursuing = self.proposed if reason in {"recover_arrows", "seek_item"} else None
+        self.proposed = None
+
+    def observe(self, turn: Turn, combat: CombatReport) -> None:
+        if self.pursuing is not None and turn.hostiles:
+            self.guards[self.pursuing] = {foe.target for foe in turn.hostiles}
+            self.pursuing = None
+        if not self.guards:
+            return
+        deaths = {event.get("actor") for event in combat.records() if event.get("type") == "died"}
+        if deaths:
+            for key, guards in list(self.guards.items()):
+                guards.difference_update(deaths)
+                if not guards:
+                    del self.guards[key]
+        if not turn.hostiles:
+            for ground in turn.ground_items:
+                if ground.cell and ground.item.identity == "item.weapon.arrow" and max(map(abs, ground.offset)) <= 3:
+                    self.guards.pop(ground.cell.key, None)
+
+    def approach(self, turn: Turn, memory: FloorMap, arrows: set[str], avoid: Set[str],
+                 max_steps: int | None = None) -> tuple[Action, str] | None:
+        route = memory.route_avoiding_traps(turn, arrows, avoid=avoid, max_steps=max_steps)
+        if route is None:
+            return None
+        step, self.proposed = route
+        return step, "recover_arrows"
+
+
+@dataclass
 class LootGoals:
     essential: set[str] = field(default_factory=set)
     weapons: set[str] = field(default_factory=set)
@@ -159,12 +197,12 @@ def remembered_item_destinations(turn: Turn, memory: FloorMap, matches: Callable
 
 
 def loot_goals(turn: Turn, ground_items: tuple[GroundItem, ...], *, returning: bool,
-               objective: str, guarded: Set[str]) -> LootGoals:
+               objective: str, guarded: Set[str], blocked_arrows: Set[str]) -> LootGoals:
     goals = LootGoals()
     if turn.has_condition("rogue.levitation"):
         return goals
     seek_arrows = not turn.hostiles and can_wield_shortbow(turn)
-    goals.recover_arrows = seek_arrows and not returning
+    goals.recover_arrows = seek_arrows
 
     distant_items = [ground for ground in ground_items if not ground.reachable and ground.cell is not None
                      and ground.cell != turn.cell]
@@ -174,12 +212,18 @@ def loot_goals(turn: Turn, ground_items: tuple[GroundItem, ...], *, returning: b
     for ground in distant_items:
         item = ground.item
         key = ground.cell.key
+        if item.identity == "item.weapon.arrow" and key in blocked_arrows:
+            continue
         if (item.category == "food" or (not returning and item.identity == objective)
                 or carried.healing_reserve_gain(item) > 0):
             goals.essential.add(key)
         elif key not in guarded and carried.needs_weapon_detour(item, returning=returning, seek_arrows=seek_arrows):
             goals.weapons.add(key)
         if returning or turn.hostiles or key in guarded or item.identity in HEALING_POTIONS:
+            continue
+        # A bowless player may collect nearby ammunition for later. A carried but
+        # unusable bow already ruled out the dedicated arrow route this turn.
+        if item.identity == "item.weapon.arrow" and carried.by_identity["item.weapon.shortbow"] and not seek_arrows:
             continue
         if useful_loot(item) and not turn.cell.stairs_down:
             goals.nearby.add(key)
@@ -189,18 +233,28 @@ def loot_goals(turn: Turn, ground_items: tuple[GroundItem, ...], *, returning: b
 
 
 def route_to_loot(turn: Turn, memory: FloorMap, goals: LootGoals, danger: Set[str], *,
-                  guarded: Set[str]) -> tuple[Action, str] | None:
+                  guarded: Set[str], recovery: ArrowRecovery) -> tuple[Action, str] | None:
     avoid = danger | guarded
-    if goals.weapons and (action := memory.toward_avoiding_traps(turn, goals.wanted, avoid=avoid)):
-        return action, "seek_item"
+    recovery.proposed = None
+    arrows = set()
+    if goals.recover_arrows:
+        remembered = remembered_item_destinations(turn, memory, lambda item: item.identity == "item.weapon.arrow")
+        arrows = remembered - guarded - recovery.guards.keys()
+    if goals.weapons and (route := memory.route_avoiding_traps(turn, goals.wanted, avoid=avoid)):
+        step, goal = route
+        if goal in arrows:
+            recovery.proposed = goal
+        return step, "seek_item"
     if goals.essential and (action := route_around_danger(turn, memory, goals.essential, avoid)):
         return action, "seek_item"
-    if goals.recover_arrows:
-        arrows = remembered_item_destinations(turn, memory, lambda item: item.identity == "item.weapon.arrow") - guarded
-        if arrows and (action := memory.toward_avoiding_traps(turn, arrows, avoid=avoid, max_steps=6)):
-            return action, "recover_arrows"
+    # Collect nearby supplies before setting out for distant ammunition.
+    if arrows and (goals.nearby or goals.supplies):
+        if trip := recovery.approach(turn, memory, arrows, avoid, max_steps=6):
+            return trip
     if goals.nearby and (action := memory.toward_avoiding_traps(turn, goals.nearby, avoid=avoid, max_steps=2)):
         return action, "seek_supplies"
     if goals.supplies and (action := memory.toward_avoiding_traps(turn, goals.supplies, avoid=avoid, max_steps=3)):
         return action, "seek_supplies"
+    if arrows:
+        return recovery.approach(turn, memory, arrows, avoid)
     return None
