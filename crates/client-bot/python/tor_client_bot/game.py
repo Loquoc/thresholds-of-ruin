@@ -1030,6 +1030,16 @@ class Session:
         snapshot = self._connection.observe(diagnostics=False)
         return Turn(snapshot.data(), connection=self._connection, snapshot=snapshot)
 
+    def command_receipt(self, request_id: str) -> Result | None:
+        """Look up an exact command receipt without retrying the command.
+
+        A confirmed result gives the server receipt and its known activity
+        phase, not necessarily successful gameplay. None means no matching
+        receipt was disclosed. An interrupted or rejected lookup raises.
+        """
+        reply = self._connection.command_receipt(request_id)
+        return None if reply is None else Result.from_reply(reply)
+
     def wait_for_decision(self, *, timeout: float = 20.0) -> Turn:
         """Observe until the actor needs input, the game ends, or progress stalls."""
         deadline = time.monotonic() + timeout

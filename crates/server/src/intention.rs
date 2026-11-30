@@ -1104,16 +1104,21 @@ impl Engine {
     }
 
     pub(crate) fn request_receipt(&self, result: &CommandResult) -> RequestReceipt {
-        let JournalContent::IntentionAdmitted { intention, .. } = result.entry.content else {
+        self.request_receipt_for_entry(&result.entry)
+    }
+
+    pub(crate) fn request_receipt_for_entry(
+        &self,
+        entry: &crate::journal::JournalEntry,
+    ) -> RequestReceipt {
+        let JournalContent::IntentionAdmitted { intention, .. } = entry.content else {
             return RequestReceipt::Immediate {
-                actor: result.entry.actor,
-                branch: result.entry.branch.clone(),
-                entry_id: Some(result.entry.id.clone()),
+                actor: entry.actor,
+                branch: entry.branch.clone(),
+                entry_id: Some(entry.id.clone()),
             };
         };
-        let phase = if let Some(index) = self
-            .history_index
-            .intention_end(&result.entry.branch, intention)
+        let phase = if let Some(index) = self.history_index.intention_end(&entry.branch, intention)
         {
             let end = self.archive.records[index]
                 .entry
@@ -1122,11 +1127,11 @@ impl Engine {
                 .find(|end| end.intention == intention)
                 .expect("derived conclusion index");
             Self::end_phase(end.kind)
-        } else if let Some(phase) = (self.branch() == &result.entry.branch)
+        } else if let Some(phase) = (self.branch() == &entry.branch)
             .then(|| {
-                self.pending_intentions(result.entry.actor)
+                self.pending_intentions(entry.actor)
                     .into_iter()
-                    .find(|status| status.entry_id == result.entry.id)
+                    .find(|status| status.entry_id == entry.id)
                     .map(|status| status.phase)
             })
             .flatten()
@@ -1134,7 +1139,7 @@ impl Engine {
             phase
         } else {
             self.history_index
-                .intention_resolution(&result.entry.branch, intention)
+                .intention_resolution(&entry.branch, intention)
                 .map(|index| match self.archive.records[index].entry.content {
                     JournalContent::IntentionStarted {
                         event:
@@ -1159,11 +1164,11 @@ impl Engine {
                     _ => unreachable!("resolution index contains lifecycle records"),
                 })
                 .unwrap_or_else(|| {
-                    if self.branch() != &result.entry.branch {
+                    if self.branch() != &entry.branch {
                         IntentionPhase::Cancelled
                     } else if self
                         .game
-                        .pending_intention(SimActor(result.entry.actor.0))
+                        .pending_intention(SimActor(entry.actor.0))
                         .is_some_and(|pending| {
                             pending.id == intention
                                 && pending.state == tor_simulation::IntentionState::Suspended
@@ -1176,10 +1181,10 @@ impl Engine {
                 })
         };
         RequestReceipt::Admitted {
-            actor: result.entry.actor,
-            branch: result.entry.branch.clone(),
-            intention: IntentionId(result.entry.id.0.clone()),
-            entry_id: result.entry.id.clone(),
+            actor: entry.actor,
+            branch: entry.branch.clone(),
+            intention: IntentionId(entry.id.0.clone()),
+            entry_id: entry.id.clone(),
             phase,
         }
     }

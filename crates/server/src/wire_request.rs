@@ -311,6 +311,33 @@ impl Engine {
         wire_adapter::disclose_entry(entry, &self.target_scope(entry.actor))
     }
 
+    /// The currently known receipt for an accepted command in this attachment's namespace.
+    /// A receipt in the unsaved tail is not a durability barrier.
+    pub(crate) fn lookup_command_receipt(
+        &self,
+        user: &str,
+        frontend: &str,
+        actor: ActorId,
+        request_id: &str,
+    ) -> Result<Option<tor_protocol::RequestReceipt>, Failure> {
+        if !valid_label(request_id) {
+            return Err(Failure::new(
+                ErrorCode::InvalidRequest,
+                "Invalid command request ID",
+            ));
+        }
+        let Some(&index) = self.receipts.get(&(user.into(), request_id.into())) else {
+            return Ok(None);
+        };
+        let record = &self.archive.records[index];
+        let receipt = record
+            .receipt
+            .as_ref()
+            .expect("receipt index only contains client records");
+        Ok((receipt.actor == actor && receipt.frontend == frontend)
+            .then(|| self.request_receipt_for_entry(&record.entry)))
+    }
+
     pub(crate) fn retry_decoded(
         &self,
         user: &str,

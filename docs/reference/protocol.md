@@ -323,7 +323,7 @@ of this wire representation.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":78,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":79,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -498,6 +498,23 @@ without substituting another action. A duplicate successful
 command from a player account is acknowledged without applying or broadcasting
 it again, even after control has moved to another client. Spectator accounts
 cannot submit commands, including receipt retries.
+
+An attached player or wizard can also look up an accepted command without
+resending it or acquiring control:
+
+```json client-message
+{"type":"request","request_id":"lookup-1","request":{"type":"command_receipt","command_request_id":"move-1"}}
+```
+
+The `command_receipt` response carries the lookup's request ID and current
+reply context. Its nullable `receipt` contains the original actor, branch and
+entry identity, with the current known phase for admitted work. It is limited
+to receipts belonging to the authenticated user, attached actor and original
+frontend label. Unknown IDs, out-of-scope IDs, and commands that were refused
+before admission all return the same null receipt. A null receipt is not proof
+of rejection. Lookup discloses no command payload, does not change or resume
+intentions, and is not a durability barrier. A receipt still in the unsaved
+tail may not survive a restart. Spectators cannot look up command receipts.
 
 ## Pushed updates
 

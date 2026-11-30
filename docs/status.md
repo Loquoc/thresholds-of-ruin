@@ -22,22 +22,24 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **78**, save format **77**, scenario format **38**,
+**Current formats:** protocol **79**, save format **77**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
 Unsupported identities are rejected rather than migrated. Save format 77 marks
 the pickup stack identity change: replay now keeps the existing carried ID when
 the stacks and revealed facts match. To finish a run saved by an older build,
-use that build. Archive 77 keeps the same protocol, ruleset, and physical framing.
+use that build. That archive update did not change the ruleset or physical framing.
 Save format 76 adopted
 Frame Format 7 (bounded zlib framing across `TORB`/`TORR`/`TORH`/`TORP`/`TORS`,
 `save_id`-bound CRC32C without per-row JSON wrappers, and compressed rotated
 `TORH` history segments), pools duplicate population actors and item specs,
 encodes world geometry and region navigation maps as strictly ordered tuples,
 and omits empty default archive and record fields.
-Identification results remain available in the turn and History. Protocol 78
-adds the `return_plane` action and `plane_returned` event for
-[coexisting planes](reference/planes.md), and still delivers the rollback
-reason in the owner's failed-action update. Rules-identity
+Identification results remain available in the turn and History. Protocol 79
+adds [read-only command receipt lookup](reference/protocol.md#connection-and-control)
+for an attached player’s own accepted requests. The protocol also exposes the
+`return_plane` action and `plane_returned` event for
+[coexisting planes](reference/planes.md), and delivers the rollback reason in
+the owner's failed-action update. Rules-identity
 changes invalidate all saves pinned to the previous identity,
 not only saves containing affected AI. Wire and physical save formats need not
 change with a deterministic rules correction. The current rules change admits hostile first-body devices with identified type and

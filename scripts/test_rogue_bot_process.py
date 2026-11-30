@@ -243,6 +243,102 @@ finally:
                       if r["entry"]["content"].get("admission") == admission["entry"]["id"]]
         self.assertEqual(execution["type"], "intention_started")
 
+    def test_lost_ascent_ack_is_recovered_by_exact_request_after_reconnecting(self):
+        from checkpoint_payload import read_records
+        from discovery_package import write_package
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        contents["regions"][0]["actors"] = []
+        contents["manifest"]["stair_pairs"] = {"return": {"upper": "1/start", "lower": "2/up"}}
+        contents["regions"].append({"id": 2, "name": "Lower landing", "size": [5, 5, 2],
+                                    "chamber": True, "anchors": {"up": [2, 2, 0]}})
+        self.server(scenario=write_package(self, contents, "lost-ascent-ack"))
+        self.install_bot_extension()
+        code = """
+import json, os, sys
+from stream_relay import StreamRelay
+from tor_client_bot import ActivityPhase, Direction, Move, Outcome, Session
+
+address, token = sys.argv[1], os.environ["TOR_SERVER_TOKEN"]
+held = []
+resolved = []
+armed = False
+
+def lose_ack(message):
+    if not armed:
+        return False
+    if message.get("type") == "ack" and message["receipt"]["type"] == "admitted":
+        held.append(message)
+        return True
+    body = message.get("update", {}).get("body", {})
+    if held and body.get("type") == "intention":
+        status = body["status"]
+        if status["intention"] == held[0]["receipt"]["intention"] and status["phase"] == "resolved":
+            resolved.append(status)
+            # An earlier disconnect could suspend this already-admitted move.
+            raise EOFError()
+    return False
+
+relay = StreamRelay(address, omit_server_message=lose_ack)
+try:
+    game = Session.connect(relay.address, token, 1)
+    upper = game.wait_for_decision()
+    assert upper.cell.stairs_down
+    assert upper.submit(Move(Direction.DOWN)).status is Outcome.CONFIRMED
+    lower = game.wait_for_decision()
+    assert lower.cell.stairs_up and lower.cell.key != upper.cell.key
+    ascent = Move(Direction.UP)
+    armed = True
+    result = lower.submit(ascent)
+    acknowledgement, = held
+    completion, = resolved
+    assert completion["entry_id"] == acknowledgement["receipt"]["entry_id"]
+    assert result.status is Outcome.UNKNOWN and result.request_id == acknowledgement["request_id"], result
+    attempt = lower.stair_attempt(ascent, result)
+finally:
+    relay.close()
+assert not relay.errors, relay.errors
+
+# Observe once on a different attachment. Do not reconstruct or resend a move.
+with Session.connect(address, token, 1) as reconnected:
+    arrived = reconnected.wait_for_decision()
+    assert arrived.cell.key == upper.cell.key and arrived.cell.stairs_down
+    assert arrived.tick > lower.tick
+    assert arrived.activity_for(result) is None
+    assert arrived.stair_arrival(attempt) is None
+    assert result.status is Outcome.UNKNOWN
+
+    # A well-formed but unseen ID is not proof of refusal.
+    assert reconnected.command_receipt("8d2e5879-a00c-4998-ba3f-2a8b0f4f8801") is None
+    recovered = reconnected.command_receipt(result.request_id)
+    assert recovered.status is Outcome.CONFIRMED and recovered.request_id == result.request_id
+    assert recovered.activity.intention == completion["intention"]
+    assert recovered.activity.branch == completion["branch"]
+    assert recovered.activity.phase is ActivityPhase.RESOLVED
+    assert arrived.stair_arrival(lower.stair_attempt(ascent, recovered)) is True
+    assert reconnected.command_receipt(result.request_id) == recovered
+    after_lookup = reconnected.observe()
+    assert (after_lookup.tick, after_lookup.cell.key) == (arrived.tick, arrived.cell.key)
+print(json.dumps({"request_id": result.request_id, "admission": acknowledgement["receipt"]["entry_id"]}))
+"""
+        run = subprocess.run([sys.executable, "-c", code, self.address], cwd=self.directory,
+                             env={**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "TOR_SERVER_TOKEN": TOKEN},
+                             capture_output=True, text=True, timeout=50)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        lost = json.loads(run.stdout)
+        self.flush_save(actor=1)
+        with sqlite3.connect(self.save) as db:
+            records = read_records(db)
+        # Independent durable evidence, not available to the ordinary Python player.
+        admitted, = [record for record in records if record.get("receipt") and
+                     record["receipt"]["command"].get("action") == {"type": "move", "direction": "up"}]
+        self.assertEqual(admitted["receipt"]["request_id"], lost["request_id"])
+        self.assertEqual(admitted["entry"]["id"], lost["admission"])
+        started, = [record["entry"]["content"] for record in records
+                    if record["entry"]["content"].get("admission") == lost["admission"]]
+        self.assertEqual(started["type"], "intention_started")
+
     def test_session_keeps_action_error_when_save_worker_is_delayed(self):
         self.server("--save-target-ms", "1", "--save-max-ms", "60000", "--save-idle-ms", "0",
                     seed=None, spectator=False, writer_barrier=True)

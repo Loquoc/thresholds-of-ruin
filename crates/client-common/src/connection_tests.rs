@@ -3259,3 +3259,153 @@ async fn automatic_pictures_coalesce_by_interval_and_a_hurry_asks_at_once() {
     );
     drop(server.await.unwrap());
 }
+
+#[tokio::test]
+async fn command_receipt_queries_are_attachment_scoped_without_requiring_control() {
+    for (case, role, expected) in [
+        ("owner", AccessRole::Player, None),
+        ("absent", AccessRole::Player, None),
+        ("spectator", AccessRole::Spectator, Some("spectator")),
+        (
+            "other-attachment",
+            AccessRole::Player,
+            Some("another attachment"),
+        ),
+        (
+            "other-context-actor",
+            AccessRole::Player,
+            Some("another actor"),
+        ),
+        (
+            "other-receipt-actor",
+            AccessRole::Player,
+            Some("another actor"),
+        ),
+    ] {
+        let initial = Snapshot {
+            context: StreamContext {
+                stream: StreamId("receipt-fixture".into()),
+                epoch: 0,
+            },
+            actor: ActorId(1),
+            branch: BranchId("current".into()),
+            cursor: StreamCursor {
+                sequence: 0,
+                tick: 0,
+            },
+            state: Arc::new(StateView {
+                snapshot: SnapshotId("observation".into()),
+                wizard_game: false,
+                revision: 1,
+                observation: crate::test_support::observation(),
+            }),
+            has_control: false,
+            readiness: Readiness {
+                revision: 0,
+                admission: false,
+                resume: vec![],
+                cancel: vec![],
+            },
+            intentions: vec![],
+            travel: None,
+            history: HistoryPage {
+                entries: vec![],
+                older_before: None,
+            },
+        };
+        let mut context = initial.reply_context();
+        if case == "other-attachment" {
+            context.input.stream.stream = StreamId("other".into());
+        }
+        if case == "other-context-actor" {
+            context.actor = ActorId(2);
+        }
+        let actor = initial.actor;
+        let receipt = (case != "absent").then(|| RequestReceipt::Admitted {
+            actor: if case == "other-receipt-actor" {
+                ActorId(2)
+            } else {
+                actor
+            },
+            branch: BranchId("historic".into()),
+            intention: IntentionId("past-action".into()),
+            entry_id: EntryId("past-entry".into()),
+            phase: IntentionPhase::Resolved,
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_async(stream).await.unwrap();
+            receive(&mut socket).await;
+            send(
+                &mut socket,
+                ServerMessage::Welcome {
+                    protocol: PROTOCOL_VERSION,
+                    capabilities: ServerCapabilities::new(MAX_RESPONSE_BYTES as u32, 16),
+                    user: "owner".into(),
+                    actors: vec![actor],
+                    role,
+                },
+            )
+            .await;
+            receive(&mut socket).await;
+            send(
+                &mut socket,
+                ServerMessage::Snapshot {
+                    request_id: "attach".into(),
+                    snapshot: Box::new(initial),
+                },
+            )
+            .await;
+            let ClientMessage::Request {
+                request_id,
+                request,
+            } = receive(&mut socket).await
+            else {
+                panic!("expected receipt query")
+            };
+            assert!(matches!(
+                *request,
+                Request::CommandReceipt { command_request_id } if command_request_id == "past-request"
+            ));
+            send(
+                &mut socket,
+                ServerMessage::CommandReceipt {
+                    context,
+                    request_id,
+                    receipt,
+                },
+            )
+            .await;
+        });
+        let mut client = Connection::connect(address, "token".into(), actor, "test")
+            .await
+            .unwrap();
+        let before = client.state.session().clone();
+        assert!(!client.state.has_control());
+        let id = client
+            .request(Request::CommandReceipt {
+                command_request_id: "past-request".into(),
+            })
+            .await
+            .unwrap();
+        match expected {
+            Some(error) => assert!(
+                client.next().await.unwrap_err().to_string().contains(error),
+                "{case}"
+            ),
+            None => {
+                let reply = client.next().await.unwrap();
+                assert!(
+                    matches!(&reply, ServerMessage::CommandReceipt { receipt, .. } if
+                                 receipt.is_some() == (case == "owner"))
+                );
+                let mut pending = crate::PendingRequest::new(id);
+                assert!(pending.observe(&client, &reply).is_some());
+            }
+        }
+        assert_eq!(client.state.session(), &before, "{case}");
+        server.await.unwrap();
+    }
+}

@@ -599,6 +599,7 @@ fn present(message: ServerMessage, tx: &SyncSender<Event>) -> Result<(), Error> 
         // `next` already forwarded the current palette, including stale changes.
         ServerMessage::Palette { .. }
         | ServerMessage::MapPage { .. }
+        | ServerMessage::CommandReceipt { .. }
         | ServerMessage::ChartPage { .. } => Ok(()),
         // Input permissions arrive through ordered readiness updates.
         ServerMessage::Waiting { .. }
