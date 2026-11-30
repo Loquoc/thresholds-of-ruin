@@ -812,9 +812,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 Plan::Biped => rogue::release_biped_action(&mut p, rig, a),
                 Plan::Rooted => rogue::release_rooted_pose(&mut p, a),
                 Plan::Bird if rig.style.flies() => rogue::release_flier_pose(&mut p, rig.style, a),
-                Plan::Quadruped if rig.style == Style::Aquator => {
-                    release_aquator_lunge(&mut p, rig, a)
-                }
+                Plan::Quadruped => release_quadruped_lunge(&mut p, rig, a),
                 _ => {}
             }
         }
@@ -3321,15 +3319,18 @@ fn quad_pose(
     }
 }
 
-/// Carry the contact lunge and its crouched footing into the fall, using the
-/// same release clock as the tendrils. A recently transferred step still owns
-/// its first few frames, so don't reconstruct those feet from the action pose.
-fn release_aquator_lunge(p: &mut Pose, rig: &Rig, a: &Anim) {
-    let Some((entry, phase, fall)) = rogue::touch_fall_entry(a, Accent::Amber) else {
+/// Keep the extended lunge and its planted footing as the beast starts to
+/// fall. A recently transferred step still owns its first few frames, so
+/// don't reconstruct those feet from the action pose.
+fn release_quadruped_lunge(p: &mut Pose, rig: &Rig, a: &Anim) {
+    let Some((entry, motion, phase, fall)) = rogue::impact_fall_entry(a, 0.22) else {
         return;
     };
-    let motion = Move::Touch(Accent::Amber);
-    if entry.speed > 0.02 && phase * motion.duration() < STRIKE_ENTRY_RELEASE_SECS {
+    if !matches!(
+        (rig.style, motion),
+        (Style::Aquator, Move::Touch(Accent::Amber)) | (Style::Xeroc, Move::Shove)
+    ) || (entry.speed > 0.02 && phase * motion.duration() < STRIKE_ENTRY_RELEASE_SECS)
+    {
         return;
     }
     let mut live = Pose::new();

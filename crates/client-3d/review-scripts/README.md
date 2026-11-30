@@ -78,6 +78,11 @@ after the reach. The script plays the motion without a live cold effect.
 at contact. Look at their orange tips in the recovery frame: they curl back
 before returning to their resting sway. This plays the motion, not the effect.
 
+[Xeroc ambush interrupted by a fall](xeroc-ambush-fall.json) captures the
+extended muzzle from two views before and immediately after a death cue.
+The fangs should stay out briefly rather than snapping back into the shell;
+the ordinary fall owns the pose once the lunge has released.
+
 For a deterministic capture, set an actor's optional `"held_item"` to a model name
 such as `"LongSword"` or `"Staff"`. Biped and Centaur rigs use the same right-hand
 attachment as exploration. An optional `"held_asset"` selects a visual appearance,

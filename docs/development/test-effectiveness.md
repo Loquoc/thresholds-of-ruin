@@ -2045,3 +2045,19 @@ during recoil and their return to rest. Existing corrosion tests check
 the forward sweep and interrupted falls. Matched side and front views
 show the tips drawing back after contact while the windup and idle
 silhouettes remain unchanged.
+
+### Vampire drain interrupted by death
+
+The Vampire shared the Wraith's free-hand drain gesture but not its fall
+transition. The added rig witness measured a 1.487-radian snap in the
+upper arm on the first frame of collapse before the fix. It checks
+continuity while reaching and drawing back across all three death variants,
+with an ordinary death as the lower-body and settled-pose control.
+
+### Nymph and Leprechaun filch interrupted by death
+
+The two-handed filch snapped back to the neutral arms at the death cue.
+The new rig witness measured a 0.766-radian first-frame shoulder jump for
+a Nymph during the reach. It compares both fey rigs during the reach and
+the tuck for all three falls, checking both arms, unchanged lower-body
+motion, and convergence to the ordinary fall.
