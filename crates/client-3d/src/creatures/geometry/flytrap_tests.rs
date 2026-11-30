@@ -162,21 +162,30 @@ fn flytrap_thrusts_its_mouth_forward_without_biting_the_floor() {
             .iter()
             .map(|p| upper.transform_point3(*p))
             .chain(lower_points.iter().map(|p| lower.transform_point3(*p)));
-        samples.fold((f32::INFINITY, f32::NEG_INFINITY), |(floor, front), at| {
-            (floor.min(at.y), front.max(at.z))
-        })
+        let (floor, front) = samples
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(floor, front), at| {
+                (floor.min(at.y), front.max(at.z))
+            });
+        let facing = upper.transform_vector3(Vec3::Z).normalize();
+        (floor, front, facing)
     };
-    let (_, rest_front) = mouth_bounds(app.world());
+    let (_, rest_front, _) = mouth_bounds(app.world());
     let strike = Move::Strike;
     for phase in [0.35, strike.impact(), 0.49, 0.55, 0.62] {
         app.world_mut().get_mut::<Anim>(root).unwrap().action =
             Some((strike, phase - 0.016 / strike.duration()));
         app.update();
-        let (floor, front) = mouth_bounds(app.world());
+        let (floor, front, facing) = mouth_bounds(app.world());
         assert!(
             floor > 0.035,
             "flytrap bites the floor at phase {phase}: {floor:.4}"
         );
+        if phase == strike.impact() || phase == 0.49 {
+            assert!(
+                facing.y > -0.43 && facing.z > 0.88,
+                "closed trap pitches away from its target at phase {phase}: {facing:?}"
+            );
+        }
         if phase == strike.impact() {
             assert!(
                 front > rest_front + 0.12,

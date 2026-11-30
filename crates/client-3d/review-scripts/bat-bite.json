@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [760, 600],
+  "actors": [
+    {
+      "id": "bat",
+      "model": "Bat",
+      "seed": 42,
+      "body": {"woman": false, "build": 1, "hair_tone": 2},
+      "outfit": "native",
+      "equipment": [],
+      "position": [0, -0.5, 0],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {"id": "oblique", "position": [1.38, 0.94, 2.2], "target": [0, 0.34, 0.20], "fov_degrees": 35},
+    {"id": "front", "position": [0, 0.93, 2.35], "target": [0, 0.34, 0.20], "fov_degrees": 35}
+  ],
+  "events": [
+    {"tick": 18, "actor": "bat", "operation": {"type": "action", "name": "strike"}}
+  ],
+  "captures": [
+    {"tick": 17, "name": "01-flight", "camera": "oblique"},
+    {"tick": 26, "name": "02-gather", "camera": "oblique"},
+    {"tick": 34, "name": "03-bite", "camera": "oblique"},
+    {"tick": 34, "name": "04-bite-front", "camera": "front"},
+    {"tick": 42, "name": "05-brake", "camera": "oblique"},
+    {"tick": 42, "name": "06-brake-front", "camera": "front"},
+    {"tick": 56, "name": "07-level-flight", "camera": "oblique"}
+  ],
+  "floor_color": [0.14, 0.16, 0.21]
+}
