@@ -617,6 +617,31 @@ fn freezing_touch_reaches_with_one_ice_fan_and_returns_it() {
 }
 
 #[test]
+fn freezing_touch_opens_the_guard_fan_before_reaching() {
+    let touch = Move::for_ability("rogue.freezing_touch", None);
+    let sample = |cue| {
+        let (mut app, root) = animate_look(Look::of(CreatureModel::Ice, 42), 2, |_| Vec3::ZERO);
+        app.world_mut().get_mut::<Anim>(root).unwrap().action = cue;
+        app.update();
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        let guard = rig.joint(J::ArmL).unwrap();
+        *world.get::<Transform>(guard).unwrap()
+    };
+    let idle = sample(None);
+    let watch = |phase| sample(Some((touch, phase - 0.016 / touch.duration())));
+    let ready = watch(touch.impact() * 0.56);
+    assert!(
+        ready.translation.x > idle.translation.x + 0.045
+            && ready.rotation.angle_between(idle.rotation) > 0.26,
+        "the guard should open sideways while the attacking fan winds up: {ready:?}"
+    );
+    let settled = watch(0.96);
+    assert!(settled.translation.distance(idle.translation) < 0.01);
+    assert!(settled.rotation.angle_between(idle.rotation) < 0.02);
+}
+
+#[test]
 fn freezing_touch_releases_the_reaching_fan_into_each_fall() {
     let touch = Move::for_ability("rogue.freezing_touch", None);
     let sample = |app: &App, root: Entity| {
@@ -958,6 +983,43 @@ fn kestrel_presents_both_talons_ahead_of_its_beak_at_contact() {
                 feet.iter().all(|f| f.z < head.z - 0.06),
                 "{movement:?} should keep the feet out of the way while climbing and recovering"
             );
+        }
+    }
+}
+
+#[test]
+fn kestrel_lowers_its_tail_to_brake_after_talon_contact() {
+    for movement in [Move::Strike, Move::Heavy] {
+        let (mut app, root) = animate_look(Look::of(CreatureModel::Kestrel, 42), 8, |_| Vec3::ZERO);
+        let (mut rest, reference) =
+            animate_look(Look::of(CreatureModel::Kestrel, 42), 8, |_| Vec3::ZERO);
+        let tail_tip = |app: &App, root| {
+            let world = app.world();
+            let tail = world.get::<Rig>(root).unwrap().joint(J::Tail).unwrap();
+            world.get::<Transform>(tail).unwrap().rotation * Vec3::NEG_Z
+        };
+        let hit = movement.impact();
+        for (phase, brakes) in [
+            (hit, false),
+            (hit + 0.38 * (1.0 - hit), true),
+            (0.98, false),
+        ] {
+            app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                Some((movement, phase - 0.016 / movement.duration()));
+            app.update();
+            rest.update();
+            let drop = tail_tip(&rest, reference).y - tail_tip(&app, root).y;
+            if brakes {
+                assert!(
+                    drop > 0.23,
+                    "{movement:?} never lowers its tail to brake: {drop:.3}"
+                );
+            } else {
+                assert!(
+                    drop.abs() < 0.06,
+                    "{movement:?} brakes outside its recovery: {drop:.3}"
+                );
+            }
         }
     }
 }
@@ -5878,6 +5940,33 @@ fn aquator_corrosion_tendrils_extend_toward_contact() {
 }
 
 #[test]
+fn aquator_curls_the_tendril_tips_after_corrosion_contact() {
+    let motion = Move::for_ability("rogue.corrode", None);
+    let sample = |cue| {
+        let (mut app, root) =
+            animate_look(Look::of(CreatureModel::Aquator, 42), 12, |_| Vec3::ZERO);
+        app.world_mut().get_mut::<Anim>(root).unwrap().action = cue;
+        app.update();
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        [3, 7].map(|i| world.get::<Transform>(rig.segments[i]).unwrap().rotation * Vec3::NEG_Y)
+    };
+    let rest = sample(None);
+    let hit = motion.impact();
+    let pose = |phase| sample(Some((motion, phase - 0.016 / motion.duration())));
+    let recoil = pose(hit + 0.38 * (1.0 - hit));
+    for (tip, idle) in recoil.into_iter().zip(rest) {
+        assert!(
+            tip.z < idle.z - 0.30,
+            "the tip should curl back after contact, tip {tip:?}, idle {idle:?}"
+        );
+    }
+    for (tip, idle) in pose(0.99).into_iter().zip(rest) {
+        assert!(tip.distance(idle) < 0.03, "the tip must settle again");
+    }
+}
+
+#[test]
 fn aquator_releases_its_corrosion_sweep_into_each_death() {
     let motion = Move::for_ability("rogue.corrode", None);
     for death in [
@@ -5987,6 +6076,103 @@ fn dragon_and_griffin_keep_distal_wings_on_their_own_sides_when_mantling() {
                 "{model:?} {wing:?} folds into the torso at peak: outward range {min_side:.4}..{max_side:.4}"
             );
         }
+    }
+}
+
+#[test]
+fn dragon_finishes_its_inhale_then_aims_through_the_breath() {
+    let breath = Move::for_ability("rogue.breath_weapon", None);
+    let hit = breath.impact();
+    for build in 0..3 {
+        let look = Look::with_choice(
+            CreatureModel::Dragon,
+            42,
+            Some(Variant { build, ..default() }),
+        );
+        let sample = |phase: Option<f32>| {
+            let (mut app, root) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.yaw = 0.0;
+            anim.action = phase.map(|t| (breath, t - 0.016 / breath.duration()));
+            app.update();
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            let rotation = |j| {
+                world
+                    .get::<Transform>(rig.joint(j).unwrap())
+                    .unwrap()
+                    .rotation
+            };
+            let snout = [J::Lift, J::Body, J::Neck, J::Head]
+                .into_iter()
+                .fold(Quat::IDENTITY, |frame, joint| frame * rotation(joint))
+                * Vec3::Z;
+            let jaw = rotation(J::Jaw) * Vec3::Z;
+            (snout, jaw)
+        };
+        let (inhale, _) = sample(Some(hit - 0.05));
+        assert!(
+            inhale.y > 0.22,
+            "build {build}: incomplete late inhale: {inhale:?}"
+        );
+        for phase in [hit, 0.76] {
+            let (snout, jaw) = sample(Some(phase));
+            assert!(
+                snout.y.abs() < 0.08 && snout.z > 0.98 && jaw.y < -0.65,
+                "build {build} phase {phase}: muzzle and open jaw must face the breath, snout {snout:?}, jaw {jaw:?}"
+            );
+        }
+        let (settled, jaw) = sample(Some(1.01));
+        let (rest_snout, rest_jaw) = sample(None);
+        assert!(
+            settled.distance(rest_snout) < 0.005 && jaw.distance(rest_jaw) < 0.005,
+            "build {build}: release did not return to ordinary rest: {settled:?}, {jaw:?}"
+        );
+    }
+}
+
+#[test]
+fn griffin_fans_its_wings_with_the_roar_not_during_the_first_head_lift() {
+    let roar = Move::for_ability("rogue.fear", None);
+    let look = Look::of(CreatureModel::Griffin, 42);
+    let sample = |phase: Option<f32>| {
+        let (mut app, root) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+        app.world_mut().get_mut::<Anim>(root).unwrap().action =
+            phase.map(|phase| (roar, phase - 0.016 / roar.duration()));
+        app.update();
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        [J::Neck, J::Jaw, J::WingL, J::WingR].map(|joint| {
+            world
+                .get::<Transform>(rig.joint(joint).unwrap())
+                .unwrap()
+                .rotation
+        })
+    };
+    let [neck, jaw, left, right] = sample(None);
+    let [lifted, closed, folded_l, folded_r] = sample(Some(0.16));
+    assert!(neck.angle_between(lifted) > 0.35, "head signals the windup");
+    assert!(
+        jaw.angle_between(closed) < 0.05,
+        "beak opens after the lift"
+    );
+    for (rest, folded) in [(left, folded_l), (right, folded_r)] {
+        let angle = rest.angle_between(folded);
+        assert!(angle < 0.10, "wing opens before the beak: {angle:.3}");
+    }
+
+    let [_, open, spread_l, spread_r] = sample(Some(roar.impact()));
+    assert!(jaw.angle_between(open) > 0.55, "beak opens at contact");
+    for (rest, spread) in [(left, spread_l), (right, spread_r)] {
+        assert!(rest.angle_between(spread) > 0.60, "wing fans at contact");
+    }
+
+    let [_, _, late_l, late_r] = sample(Some(0.975));
+    for (rest, late) in [(left, late_l), (right, late_r)] {
+        assert!(
+            rest.angle_between(late) < 0.10,
+            "wing folds after the call follow-through"
+        );
     }
 }
 
@@ -6138,7 +6324,7 @@ fn winged_beasts_release_breath_and_roar_into_their_falls() {
                     .expect("authored wing geometry");
                 frame.transform_point3(outer)
             });
-            let expression = [J::Neck, J::Jaw].map(|joint| local(joint).rotation);
+            let expression = [J::Neck, J::Head, J::Jaw].map(|joint| local(joint).rotation);
             (tips, expression)
         };
         for death in [
@@ -6176,7 +6362,10 @@ fn winged_beasts_release_breath_and_roar_into_their_falls() {
                 .map(|(a, b)| a.distance(b))
                 .fold(0.0_f32, f32::max);
             assert!(gap < 0.062, "{model:?} {death:?}: wingtip snapped {gap:.3}");
-            for ((joint, before), after) in [J::Neck, J::Jaw].into_iter().zip(before.1).zip(after.1)
+            for ((joint, before), after) in [J::Neck, J::Head, J::Jaw]
+                .into_iter()
+                .zip(before.1)
+                .zip(after.1)
             {
                 let angle = before.angle_between(after);
                 assert!(

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [800, 620],
+  "actors": [
+    {
+      "id": "dragon",
+      "model": "Dragon",
+      "seed": 42,
+      "body": {"woman": false, "build": 1, "hair_tone": 2},
+      "outfit": "native",
+      "equipment": [],
+      "position": [0, -0.5, 0],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {"id": "side", "position": [2.8, 0.72, 0.92], "target": [0, 0.07, 0.18], "fov_degrees": 43},
+    {"id": "oblique", "position": [1.8, 1.1, 2.8], "target": [0, 0.10, 0.20], "fov_degrees": 43}
+  ],
+  "events": [
+    {"tick": 18, "actor": "dragon", "operation": {"type": "action", "name": "rogue.breath_weapon"}}
+  ],
+  "captures": [
+    {"tick": 17, "name": "01-rest", "camera": "side"},
+    {"tick": 51, "name": "02-late-inhale", "camera": "side"},
+    {"tick": 54, "name": "03-release", "camera": "side"},
+    {"tick": 54, "name": "04-release-oblique", "camera": "oblique"},
+    {"tick": 73, "name": "05-sustain", "camera": "side"},
+    {"tick": 73, "name": "06-sustain-oblique", "camera": "oblique"},
+    {"tick": 91, "name": "07-restored", "camera": "side"}
+  ],
+  "floor_color": [0.14, 0.16, 0.21]
+}
