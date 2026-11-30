@@ -202,7 +202,7 @@ fn fall_entry(a: &Anim, seconds: f32) -> Option<(DeathEntry, f32)> {
 
 /// Advance an authored attack until the disclosed impact, then release its
 /// impact pose. A replay already in the fall cannot resurrect the entry.
-fn impact_fall_entry(a: &Anim, seconds: f32) -> Option<(DeathEntry, Move, f32, f32)> {
+pub(super) fn impact_fall_entry(a: &Anim, seconds: f32) -> Option<(DeathEntry, Move, f32, f32)> {
     let (entry, death_phase) = (a.death_entry?, a.dead?);
     let (motion, phase) = entry.action?;
     let elapsed = (a.time - entry.started_at).max(0.0);
@@ -222,9 +222,10 @@ pub(super) fn touch_fall_entry(a: &Anim, accent: Accent) -> Option<(DeathEntry, 
 /// Release a signature action's upper-body pose into the authored fall.
 /// This never restores the action or changes feet, root, or death timing.
 pub(super) fn release_biped_action(p: &mut Pose, rig: &Rig, a: &Anim) {
-    let (expected, gesturing_hand) = match rig.style {
-        Style::Medusa => (Move::Gaze, J::HandR),
-        Style::Wraith => (Move::Drain, J::HandL),
+    let (expected, gesturing_hands): (Move, &[J]) = match rig.style {
+        Style::Medusa => (Move::Gaze, &[J::HandR]),
+        Style::Vampire | Style::Wraith => (Move::Drain, &[J::HandL]),
+        Style::Nymph | Style::Leprechaun => (Move::Filch, &[J::HandL, J::HandR]),
         _ => return,
     };
     let Some((entry, fall)) = fall_entry(a, 0.20) else {
@@ -243,15 +244,10 @@ pub(super) fn release_biped_action(p: &mut Pose, rig: &Rig, a: &Anim) {
         Some((motion, phase)),
         a.carriage,
     );
-    for joint in [
-        J::Torso,
-        J::Head,
-        J::ArmL,
-        J::ArmR,
-        J::ForeL,
-        J::ForeR,
-        gesturing_hand,
-    ] {
+    for joint in [J::Torso, J::Head, J::ArmL, J::ArmR, J::ForeL, J::ForeR]
+        .into_iter()
+        .chain(gesturing_hands.iter().copied())
+    {
         let i = joint as usize;
         p.rot[i] = live.rot[i].slerp(p.rot[i], fall);
     }

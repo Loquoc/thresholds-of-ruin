@@ -6033,6 +6033,61 @@ fn aquator_releases_its_corrosion_sweep_into_each_death() {
 }
 
 #[test]
+fn xeroc_carries_projecting_jaws_into_an_interrupted_ambush_fall() {
+    let ambush = Move::for_ability("rogue.ambush_from_guise", None);
+    let sample = |app: &App, root| {
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        let joint = |id| world.get::<Transform>(rig.joint(id).unwrap()).unwrap();
+        let head_frame = [J::Lift, J::Body, J::Neck, J::Head]
+            .into_iter()
+            .fold(Affine3A::IDENTITY, |frame, id| {
+                frame * joint(id).compute_affine()
+            });
+        (
+            head_frame.transform_point3(Vec3::new(0.0, 0.0, 0.22)),
+            joint(J::Jaw).rotation * Vec3::Z,
+        )
+    };
+    for death in [
+        DeathMotion::Collapse,
+        DeathMotion::Stagger,
+        DeathMotion::Dramatic,
+    ] {
+        let (mut app, root) = animate_look(Look::of(CreatureModel::Xeroc, 42), 12, |_| Vec3::ZERO);
+        let (mut plain, control) =
+            animate_look(Look::of(CreatureModel::Xeroc, 42), 12, |_| Vec3::ZERO);
+        app.world_mut().get_mut::<Anim>(root).unwrap().act(ambush);
+        for _ in 0..(ambush.impact() * ambush.duration() / 0.016).ceil() as usize {
+            app.update();
+            plain.update();
+        }
+        let live = sample(&app, root);
+        assert!(live.1.y < -0.5, "ambush fixture needs projected fangs");
+        for (app, root) in [(&mut app, root), (&mut plain, control)] {
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .preview_death(death);
+            app.update();
+        }
+        let into_fall = sample(&app, root);
+        assert!(
+            into_fall.0.distance(live.0) < 0.050 && into_fall.1.distance(live.1) < 0.12,
+            "{death:?}: snout or jaw snapped on first fall frame: {live:?} -> {into_fall:?}"
+        );
+        for _ in 0..35 {
+            app.update();
+            plain.update();
+        }
+        let released = sample(&app, root);
+        let ordinary = sample(&plain, control);
+        assert!(released.0.distance(ordinary.0) < 1e-5);
+        assert!(released.1.distance(ordinary.1) < 1e-5);
+    }
+}
+
+#[test]
 fn dragon_and_griffin_keep_distal_wings_on_their_own_sides_when_mantling() {
     use bevy::render::mesh::VertexAttributeValues;
     for (model, ability) in [
@@ -6545,12 +6600,21 @@ fn medusa_arms_ease_out_of_a_gaze_interrupted_by_death() {
 
 #[test]
 fn wraith_free_hand_eases_out_of_energy_drain_when_death_interrupts_it() {
+    assert_drain_fall_continuity(CreatureModel::Wraith);
+}
+
+#[test]
+fn vampire_free_hand_eases_out_of_vitality_drain_when_death_interrupts_it() {
+    assert_drain_fall_continuity(CreatureModel::Vampire);
+}
+
+fn assert_drain_fall_continuity(model: CreatureModel) {
     let sample = |app: &App, root: Entity, joint: J| {
         let world = app.world();
         let rig = world.get::<Rig>(root).unwrap();
         *world.get::<Transform>(rig.joint(joint).unwrap()).unwrap()
     };
-    let look = Look::of(CreatureModel::Wraith, 42);
+    let look = Look::of(model, 42);
     let arms = [J::ArmL, J::ForeL, J::HandL];
     for (frames, witness) in [(25, J::ArmL), (44, J::ForeL)] {
         for motion in [
@@ -6591,7 +6655,7 @@ fn wraith_free_hand_eases_out_of_energy_drain_when_death_interrupts_it() {
                     assert_eq!(
                         sample(&draining, root, joint),
                         sample(&control, other, joint),
-                        "do not re-pose the root or shroud supports"
+                        "do not re-pose the root or lower body"
                     );
                 }
                 let current = arms.map(|joint| sample(&draining, root, joint).rotation);
@@ -7219,6 +7283,80 @@ fn fey_filch_feints_reaches_and_withdraws_without_a_step() {
                 reach[foot].distance(plain[foot]) < 0.005,
                 "{model:?}: reach displaced a foot"
             );
+        }
+    }
+}
+
+#[test]
+fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
+    let arms = [J::ArmL, J::ForeL, J::HandL, J::ArmR, J::ForeR, J::HandR];
+    let lower = [J::Lift, J::Hips, J::LegL, J::LegR, J::FootL, J::FootR];
+    let sample = |app: &App, root, joint| {
+        let world = app.world();
+        let entity = world.get::<Rig>(root).unwrap().joint(joint).unwrap();
+        *world.get::<Transform>(entity).unwrap()
+    };
+
+    for model in [CreatureModel::Nymph, CreatureModel::Leprechaun] {
+        let look = Look::of(model, 42);
+        // The reach moves both wrists; the tuck chiefly moves the right wrist.
+        for (phase, witnesses) in [(0.40, &[J::HandL, J::ArmR][..]), (0.70, &[J::HandR][..])] {
+            for death in [
+                DeathMotion::Collapse,
+                DeathMotion::Stagger,
+                DeathMotion::Dramatic,
+            ] {
+                let (mut action, root) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+                let (mut ordinary, other) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
+                for (app, id) in [(&mut action, root), (&mut ordinary, other)] {
+                    app.world_mut().get_mut::<Anim>(id).unwrap().quiet = true;
+                }
+                action.world_mut().get_mut::<Anim>(root).unwrap().action =
+                    Some((Move::Filch, phase - 0.016 / Move::Filch.duration()));
+                action.update();
+                ordinary.update();
+                for &joint in witnesses {
+                    let travel = sample(&action, root, joint)
+                        .rotation
+                        .angle_between(sample(&ordinary, other, joint).rotation);
+                    assert!(
+                        travel > 0.25,
+                        "{model:?}/{phase}: fixture must pose {joint:?}"
+                    );
+                }
+                let starting = arms.map(|joint| sample(&action, root, joint).rotation);
+                for (app, id) in [(&mut action, root), (&mut ordinary, other)] {
+                    app.world_mut()
+                        .get_mut::<Anim>(id)
+                        .unwrap()
+                        .preview_death(death);
+                }
+                for frame in 0..15 {
+                    action.update();
+                    ordinary.update();
+                    assert!(action.world().get::<Anim>(root).unwrap().action.is_none());
+                    for joint in lower {
+                        assert_eq!(
+                            sample(&action, root, joint),
+                            sample(&ordinary, other, joint)
+                        );
+                    }
+                    if frame == 0 {
+                        for (joint, prior) in arms.into_iter().zip(starting) {
+                            let travel = sample(&action, root, joint).rotation.angle_between(prior);
+                            assert!(travel < 0.16, "{model:?}/{phase}/{death:?}: {joint:?} snapped {travel:.3} radians");
+                        }
+                    }
+                }
+                for joint in arms {
+                    assert!(
+                        sample(&action, root, joint)
+                            .rotation
+                            .abs_diff_eq(sample(&ordinary, other, joint).rotation, 1e-5),
+                        "{model:?}/{phase}/{death:?}: {joint:?} never settled back into its fall"
+                    );
+                }
+            }
         }
     }
 }

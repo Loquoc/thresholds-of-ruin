@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [800, 620],
+  "actors": [
+    {"id": "xeroc", "model": "Xeroc", "seed": 42, "body": {}, "outfit": "native", "equipment": [], "position": [0, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "side", "position": [2.1, 0.73, 0.86], "target": [0, -0.1, 0.14], "fov_degrees": 42},
+    {"id": "front", "position": [0.83, 0.76, 2.2], "target": [0, -0.1, 0.14], "fov_degrees": 42}
+  ],
+  "events": [
+    {"tick": 18, "actor": "xeroc", "operation": {"type": "action", "name": "rogue.ambush_from_guise"}},
+    {"tick": 35, "actor": "xeroc", "operation": {"type": "death", "motion": "collapse"}}
+  ],
+  "captures": [
+    {"tick": 34, "name": "01-ambush-side", "camera": "side"},
+    {"tick": 34, "name": "02-ambush-front", "camera": "front"},
+    {"tick": 35, "name": "03-interrupt-side", "camera": "side"},
+    {"tick": 36, "name": "04-first-fall-side", "camera": "side"},
+    {"tick": 36, "name": "05-first-fall-front", "camera": "front"},
+    {"tick": 45, "name": "06-fall", "camera": "side"},
+    {"tick": 107, "name": "07-settled", "camera": "side"}
+  ],
+  "floor_color": [0.14, 0.16, 0.21]
+}
