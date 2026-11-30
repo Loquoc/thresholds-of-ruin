@@ -3218,6 +3218,13 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     memory.visited.update(memory.cells)
     player.search_history.wall_searches.update({c.key: 3 for c in memory.cells.values() if c.wall})
     action, reason = player.choose(turn)
+    assert reason == "search" and isinstance(action, Move), (action, reason)
+    # Walls can accrue coverage from nearby searches while individual faces remain untried.
+    # Model one prior search at each remaining site before checking the scroll fallback.
+    for site, _ in memory.reachable(turn.cell.key):
+        if player.search_history.attempts_at(site.key) == 0:
+            player.search_history.admissions[site.key] += 1
+    action, reason = player.choose(turn)
     assert isinstance(action, UseItem) and action.use is ItemUse.READ and action.item.identity is None
     assert reason == "test_unknown_magic"
     assert turn.submit(action).status is Outcome.CONFIRMED
