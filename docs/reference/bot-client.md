@@ -131,6 +131,9 @@ closes admission before the next picture necessarily replaces the prompt.
   The keys come from the latest sighting of each cell and persist when it leaves view.
   Pass `prefer_safe=False` to prioritize the shortest known route.
   Pass `avoid={cell.key}` to exclude a cell from every candidate route.
+  When several destinations are eligible, `memory.route_avoiding_traps(turn, goals)`
+  returns the first action and the selected destination key, or `None` if no
+  trap-free approach exists.
   Use `memory.toward_unexplored(turn, avoid=dangerous_cells)` to explore.
   It prefers an unvisited cell bordering unknown terrain, then any reachable
   unvisited floor cell. It returns a move, a door-opening action, or `None`

@@ -353,3 +353,12 @@ or benchmark, reaches no network destination, and produces no artifact. No
 workflow commands, runners, triggers, permissions, dependencies, caches,
 retention, or budgets change. Updated only the reviewed `ci_test_contracts.py`
 hash after this source review.
+
+## Rogue decision trace tests
+
+The reviewed inventory registers `DecisionStreakTests` for the Rogue trace
+analyzer. It reads synthetic decision traces and invokes the project's
+analysis CLI against temporary files. The source references also associate
+the fall and position study modules with the existing local game-server
+tests, and the player module with the cohort tests. These entries let the
+existing planner select the affected tests.
