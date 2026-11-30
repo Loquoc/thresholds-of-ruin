@@ -191,7 +191,8 @@ fn native_key(key: NativeKey) -> Option<Key> {
         NativeKey::U => Key::NorthEast,
         NativeKey::B => Key::SouthWest,
         NativeKey::N => Key::SouthEast,
-        NativeKey::Space | NativeKey::Period => Key::Wait,
+        NativeKey::Space => Key::Wait,
+        NativeKey::Period => Key::Period,
         NativeKey::Comma => Key::Pickup,
         NativeKey::I => Key::Inventory,
         NativeKey::Semicolon | NativeKey::Slash => Key::Look,
@@ -505,11 +506,14 @@ struct FrameFacts {
 /// The diagnostic report of one presented frame, for process tests and drivers.
 fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
     let state = app.state.as_ref();
+    let presented = state.map(|state| tor_client_ascii::render::presented_map(app, state));
     let mut report = serde_json::json!({"type":"frame","frame":facts.frame,
                 "presented_unix_ns":facts.presented_unix_ns,
                 "profile":facts.profile,"window_open":facts.window_open,
                 "state":state.map(|s|s.state()),"branch":state.map(|s|s.branch()),"history":state.map(|s|s.history()),
-                "map_tiles":state.map(|s|tor_client_ascii::render::map_tiles(s, &app.palette)),
+                "projectile_frame":app.playback.current().map(|beat|beat.frame()),
+                "map_tiles":presented.as_ref().map(|(_, tiles)| tiles.as_ref()),
+                "effect_glyphs":presented.as_ref().map(|(view, _)|tor_client_ascii::render::effect_glyphs(app, view).collect::<Vec<_>>()),
                 "palette":{"revision":app.palette.revision(),"stale":app.palette.stale()},
                 "role":app.role,"travel":state.and_then(|s|s.travel()),"travel_cursor":app.travel_cursor,"door_direction":app.door_direction,
                 "has_control":state.is_some_and(|s|s.has_control()),"can_admit_intention":state.is_some_and(|s|s.can_admit_intention()),"connected":app.connected,"busy":app.busy,"observation_current":state.map(|s|s.observation_current()),"character_ready":state.map(|s|s.character_ready()),
@@ -529,7 +533,7 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
                 "identification":app.identification_choice(),"identification_rows":app.identification_rows(),"identification_empty_message":app.identification_empty_message(),
                 "hold_choices":app.hold_choice_offers(),"hold_rows":app.hold_rows(),
                 "supply_selection":app.supply_selection,"supply_rows":app.supply_rows(),
-                "projectile_prompt":app.projectile_prompt(),"weapon_preview":app.weapon_confirmation,"weapon_preview_rows":app.weapon_preview_rows(),
+                "projectile_prompt":app.projectile_prompt(),"quiver_notice":app.quiver_notice(),"weapon_preview":app.weapon_confirmation,"weapon_preview_rows":app.weapon_preview_rows(),
                 "projectile_selection":app.projectile_selection,"projectile_rows":app.projectile_rows(),"projectile_cursor":app.projectile_cursor(),
                 "selected_weapon":app.selected_weapon,"weapon_selection":app.weapon_selection,"weapon_rows":app.weapon_rows(),
                 "status_lines":state.map(|s|tor_client_ascii::status_lines(app,s)),
@@ -740,7 +744,7 @@ fn window_loop(
         last_turn = turn;
         let mut network_events = 0;
         let mut dirty = frame == 0 || std::mem::take(&mut redraw);
-        dirty |= app.effect_animations.advance(animation_elapsed);
+        dirty |= app.advance_playback(animation_elapsed);
         // Bound each presentation turn so a continuous producer cannot starve input.
         for _ in 0..16 {
             if turn.elapsed() >= std::time::Duration::from_millis(4) {
@@ -1038,7 +1042,7 @@ mod tests {
             (NativeKey::Down, Key::Down),
             (NativeKey::Left, Key::Left),
             (NativeKey::Right, Key::Right),
-            (NativeKey::Period, Key::Wait),
+            (NativeKey::Period, Key::Period),
             (NativeKey::Space, Key::Wait),
             (NativeKey::Comma, Key::Pickup),
             (NativeKey::Semicolon, Key::Look),

@@ -208,7 +208,7 @@ items = [
 }
 
 #[test]
-fn projectile_take_drop_merges_publish_fresh_disclosed_identity_and_survive_retry_reopen() {
+fn projectile_take_drop_merges_publish_expected_identity_and_survive_retry_reopen() {
     use tor_protocol::{Action as WireAction, Event, HistoryContent};
     let actor = ActorId(1);
     for checkpoint_interval in [1, 4096] {
@@ -326,12 +326,16 @@ fn projectile_take_drop_merges_publish_fresh_disclosed_identity_and_survive_retr
             );
             assert_ne!(
                 result, old_source,
-                "ammunition merge allocates a fresh result"
+                "the partial source retains its identity"
             );
-            assert_ne!(
-                result, old_destination,
-                "ammunition merge cannot reuse destination identity"
-            );
+            if taking {
+                assert_eq!(
+                    result, old_destination,
+                    "matching unknown units keep the carried ID"
+                );
+            } else {
+                assert_ne!(result, old_destination, "a ground merge uses a fresh ID");
+            }
             let all_items: Vec<_> = expected
                 .observation
                 .inventory
@@ -344,9 +348,10 @@ fn projectile_take_drop_merges_publish_fresh_disclosed_identity_and_survive_retr
                         .map(|row| &row.item),
                 )
                 .collect();
-            assert!(
-                !all_items.iter().any(|item| item.id == old_destination),
-                "the old destination disappears from both disclosed locations"
+            assert_eq!(
+                all_items.iter().any(|item| item.id == old_destination),
+                taking,
+                "only the ground merge retires the old destination"
             );
             assert_eq!(
                 all_items
@@ -372,28 +377,23 @@ fn projectile_take_drop_merges_publish_fresh_disclosed_identity_and_survive_retr
                 assert_eq!(expected.observation.ground_items.len(), 1);
                 assert_eq!(expected.observation.ground_items[0].item.id, result);
             }
-            let stale = if taking {
-                WireAction::Drop {
-                    item: old_destination,
-                    quantity: Some(1),
-                }
-            } else {
-                WireAction::Take {
-                    item: old_destination,
-                    quantity: Some(1),
-                }
-            };
-            assert_eq!(
-                support::act_disclosed(&mut engine, actor, stale.clone())
-                    .unwrap_err()
-                    .code,
-                tor_protocol::ErrorCode::InvalidAction
-            );
-            assert_eq!(
-                engine.state(actor).unwrap(),
-                expected,
-                "stale destination cannot retarget or advance state"
-            );
+            let stale = (!taking).then_some(WireAction::Take {
+                item: old_destination,
+                quantity: Some(1),
+            });
+            if let Some(stale) = &stale {
+                assert_eq!(
+                    support::act_disclosed(&mut engine, actor, stale.clone())
+                        .unwrap_err()
+                        .code,
+                    tor_protocol::ErrorCode::InvalidAction
+                );
+                assert_eq!(
+                    engine.state(actor).unwrap(),
+                    expected,
+                    "stale destination cannot retarget or advance state"
+                );
+            }
             assert_eq!(engine.history(actor, "player", None, 50).unwrap(), history);
             let duplicate = engine
                 .command(
@@ -418,7 +418,7 @@ fn projectile_take_drop_merges_publish_fresh_disclosed_identity_and_survive_retr
             if checkpoint_interval == 4096 {
                 assert!(
                     reopened.recovery_profile().records_replayed > 0,
-                    "fresh result must survive actual journal replay"
+                    "the exact result must survive actual journal replay"
                 );
             }
             assert_eq!(reopened.state(actor).unwrap(), expected);
@@ -441,14 +441,16 @@ fn projectile_take_drop_merges_publish_fresh_disclosed_identity_and_survive_retr
             assert_eq!(
                 reopened.state(actor).unwrap(),
                 expected,
-                "retry preserves the exact fresh result"
+                "retry preserves the exact result"
             );
-            assert_eq!(
-                support::act_disclosed(&mut reopened, actor, stale)
-                    .unwrap_err()
-                    .code,
-                tor_protocol::ErrorCode::InvalidAction
-            );
+            if let Some(stale) = stale {
+                assert_eq!(
+                    support::act_disclosed(&mut reopened, actor, stale)
+                        .unwrap_err()
+                        .code,
+                    tor_protocol::ErrorCode::InvalidAction
+                );
+            }
             assert_eq!(reopened.state(actor).unwrap(), expected);
             assert_eq!(
                 reopened.history(actor, "player", None, 50).unwrap(),

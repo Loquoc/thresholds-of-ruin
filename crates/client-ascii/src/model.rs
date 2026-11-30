@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use tor_client_common::annotations::{play_test_report, MAX_PLAY_TEST_REPORT_BYTES};
 use tor_client_common::holds::{hold_choices, render_holds, HoldChoice};
 use tor_client_common::items::{
-    identification_action, item_action, item_choices, zap_action, ItemOperation,
+    identification_action, item_action, item_choices, wield_socket, zap_action, ItemOperation,
 };
 use tor_client_common::ClientState;
 use tor_protocol::*;
@@ -53,6 +53,15 @@ impl ProjectileCursor {
         ]
     }
 
+    fn restore(&mut self, position: Position) {
+        if position.z == self.origin.z {
+            self.position = position;
+            if !self.band().permits_shot() {
+                self.position = self.origin;
+            }
+        }
+    }
+
     fn band(&self) -> AimBand {
         let cells = self
             .offset()
@@ -70,6 +79,71 @@ impl ProjectileCursor {
     }
 }
 
+/// Game actions that begin a new local aiming sequence. Read-only queries,
+/// previews and recovery/continuation requests do not count.
+pub fn new_play_command(request: &Request) -> Option<&Command> {
+    match request {
+        Request::Command {
+            command:
+                command @ (Command::Act { .. }
+                | Command::Travel { .. }
+                | Command::CancelIntention { step: Some(_), .. }),
+            ..
+        } => Some(command),
+        _ => None,
+    }
+}
+
+struct LastAim {
+    origin: Position,
+    origin_key: String,
+    square: Position,
+}
+
+impl LastAim {
+    fn from_action(state: &ClientState, action: &Action) -> Option<Self> {
+        let Action::UseAbility {
+            invocation:
+                AbilityInvocation {
+                    aim: AbilityAim::CellProjectile { offset, .. },
+                    ..
+                },
+            ..
+        } = action
+        else {
+            return None;
+        };
+        let view = &state.state().observation;
+        let origin = view.position;
+        let origin_key = Self::origin_key(view)?.to_owned();
+        Some(Self {
+            origin,
+            origin_key,
+            square: Position {
+                x: origin.x.checked_add(offset[0])?,
+                y: origin.y.checked_add(offset[1])?,
+                z: origin.z.checked_add(offset[2])?,
+            },
+        })
+    }
+
+    fn origin_key(view: &Observation) -> Option<&str> {
+        view.visible_cells
+            .iter()
+            .find(|cell| cell.position == view.position)
+            .map(|cell| cell.key.as_str())
+    }
+
+    fn same_origin(&self, view: &Observation) -> bool {
+        self.origin == view.position && Self::origin_key(view) == Some(&self.origin_key)
+    }
+}
+
+enum AimAdmission {
+    Remember(LastAim),
+    Clear,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProjectileShortcut {
     Manual,
@@ -77,11 +151,36 @@ enum ProjectileShortcut {
     Quiver,
 }
 
+#[derive(Clone, Copy, Default)]
+enum AmmoCandidates {
+    #[default]
+    None,
+    Sole {
+        offset: u32,
+        item: ItemTarget,
+    },
+    Several,
+}
+
+enum AmmoScan {
+    Collect(AmmoCandidates),
+    ReturnTo { offset: u32, item: ItemTarget },
+}
+
+enum WeaponSwapStep {
+    Remove { then_equip: Option<ItemTarget> },
+    Equip { after_removal: bool },
+}
+
+enum SecondaryAfterSwap {
+    Keep,
+    Remember(ItemTarget),
+    Clear,
+}
+
 struct PendingWeaponSwap {
-    incoming: ItemTarget,
-    removing: bool,
-    update_secondary: bool,
-    outgoing: ItemTarget,
+    step: WeaponSwapStep,
+    secondary: SecondaryAfterSwap,
     slot: u16,
     intention: Option<IntentionId>,
     resolved: bool,
@@ -125,6 +224,8 @@ pub enum Key {
     Ascend,
     Descend,
     Wait,
+    /// Unshifted period; unlike Space, it can confirm a map square.
+    Period,
     Pickup,
     Drop,
     Equip,
@@ -251,7 +352,7 @@ pub struct WeaponDraft {
 /// Public fields support rendering and diagnostics; their values are not a second
 /// rules engine. Transport and native-window ownership remain outside this type.
 pub struct App {
-    pub effect_animations: crate::effects::EffectAnimations,
+    pub playback: crate::effects::Playback,
     pub charts_open: bool,
     pub charts: tor_client_common::charts::ChartPages,
     pub chart_selected: usize,
@@ -277,11 +378,15 @@ pub struct App {
     pub projectile_selection: Option<tor_client_common::projectiles::ProjectileMenu>,
     fire_alternate: Option<String>,
     projectile_cursor: Option<ProjectileCursor>,
+    last_aim: Option<LastAim>,
+    pending_aim: Option<AimAdmission>,
     projectile_shortcut: ProjectileShortcut,
     /// Sole candidate seen so far during the server-authoritative source scan.
     launcher_candidate: Option<EquippedProjectileWeapon>,
     scan_launchers: bool,
     quiver: Option<ItemTarget>,
+    ammo_scan: Option<AmmoScan>,
+    quiver_notice: Option<String>,
     /// The look cursor, while choosing a cell to describe.
     pub look_cursor: Option<Position>,
     pub inventory_open: bool,
@@ -353,7 +458,7 @@ impl Default for App {
 impl App {
     pub fn new() -> Self {
         Self {
-            effect_animations: Default::default(),
+            playback: Default::default(),
             charts_open: false,
             charts: Default::default(),
             chart_selected: 0,
@@ -377,10 +482,14 @@ impl App {
             projectile_selection: None,
             fire_alternate: None,
             projectile_cursor: None,
+            last_aim: None,
+            pending_aim: None,
             projectile_shortcut: ProjectileShortcut::Manual,
             launcher_candidate: None,
             scan_launchers: false,
             quiver: None,
+            ammo_scan: None,
+            quiver_notice: None,
             look_cursor: None,
             inventory_open: false,
             secondary_weapon: None,
@@ -453,8 +562,39 @@ impl App {
         }
     }
 
+    pub fn advance_playback(&mut self, elapsed: std::time::Duration) -> bool {
+        let before = self
+            .playback
+            .current()
+            .map(crate::effects::ProjectileBeat::frame);
+        let dirty = self.playback.advance(elapsed);
+        if before
+            != self
+                .playback
+                .current()
+                .map(crate::effects::ProjectileBeat::frame)
+        {
+            return self.release_projectile_messages(false) || dirty;
+        }
+        dirty
+    }
+
+    fn release_projectile_messages(&mut self, force: bool) -> bool {
+        if force {
+            return self.messages.release_projectiles(u64::MAX, true, |_| false);
+        }
+        self.state.as_ref().is_some_and(|state| {
+            self.messages.release_projectiles(
+                state.cursor().tick,
+                state.observation_current(),
+                |frame| self.playback.contains_frame(frame),
+            )
+        })
+    }
+
     pub fn set_state(&mut self, state: ClientState) {
-        self.effect_animations.clear();
+        self.playback.clear();
+        self.release_projectile_messages(true);
         self.movement_prefix = self
             .movement_prefix
             .map(|_| controls::MovementPrefix::Cancelled);
@@ -463,6 +603,7 @@ impl App {
             .as_ref()
             .map(|s| (s.branch().clone(), s.state().revision));
         self.state = Some(state);
+        self.reset_aim_memory();
         self.quiver = None;
         self.secondary_weapon = None;
         self.close_secondary_weapon_picker();
@@ -478,19 +619,25 @@ impl App {
 
     /// Apply every disclosed boundary, even when several updates share a frame.
     pub fn update(&mut self, update: StreamUpdate) -> Result<(), tor_client_common::StreamError> {
-        let spatial = match &update.body {
-            UpdateBody::Outcome { facts, .. } => facts
-                .facts
-                .iter()
-                .filter_map(|fact| match fact {
-                    OutcomeFact::Combat {
-                        event: event @ CombatEventView::Effect { .. },
-                        ..
-                    } => Some(event.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
+        // Collect typed flight facts in the shared timeline. This temporary
+        // timeline is discarded if the stream update fails validation.
+        let timeline = match &update.body {
+            UpdateBody::Outcome { facts, .. }
+                if facts.facts.iter().any(|fact| {
+                    matches!(
+                        fact,
+                        OutcomeFact::Combat {
+                            event: CombatEventView::Effect { .. },
+                            ..
+                        }
+                    )
+                }) =>
+            {
+                let mut timeline = tor_client_common::compositor::Timeline::default();
+                timeline.push(&update);
+                Some(timeline)
+            }
+            _ => None,
         };
         let action_message = match &update.body {
             UpdateBody::Intention { status, failure } if status.phase != IntentionPhase::Queued => {
@@ -521,6 +668,28 @@ impl App {
             UpdateBody::Observation { .. } | UpdateBody::ObservationDelta { .. }
         );
         let outcome = matches!(update.body, UpdateBody::Outcome { .. });
+        let projectile_names = match &update.body {
+            UpdateBody::Outcome { facts, .. }
+                if facts.facts.iter().any(|fact| match fact {
+                    OutcomeFact::Combat {
+                        event:
+                            CombatEventView::Effect {
+                                delivery: EffectDelivery::Projectile,
+                                ..
+                            },
+                        ..
+                    } => true,
+                    OutcomeFact::Combat {
+                        event: CombatEventView::Ability { ability, .. },
+                        ..
+                    } => crate::messages::is_projectile_ability(&ability.id),
+                    _ => false,
+                }) =>
+            {
+                facts.actor_names.clone()
+            }
+            _ => Vec::new(),
+        };
         let underfoot = match &update.body {
             UpdateBody::Outcome { facts, .. } => facts.facts.iter().find_map(|fact| match fact {
                 tor_protocol::OutcomeFact::OwnAction { underfoot, .. } => underfoot.clone(),
@@ -553,12 +722,36 @@ impl App {
         let struggling = self.last_move && was_bear_trapped;
         let old = Some((state.branch().clone(), state.state().revision));
         state.apply(update)?;
-        for event in &spatial {
-            self.effect_animations.push(event);
+        // A spectator never sends commands; start the next followed turn
+        // only after releasing the previous turn's visual/message gates.
+        if outcome
+            && self.role == AccessRole::Spectator
+            && state
+                .narration_lines()
+                .iter()
+                .any(|line| matches!(line.topic, tor_client_common::narration::Topic::Own(_)))
+        {
+            self.playback.skip_projectiles();
+            self.messages.begin_turn();
+        }
+        if let Some(timeline) = &timeline {
+            self.playback.record(timeline, state, &self.palette);
+        }
+        if observed {
+            self.playback.align_to(&state.state().observation);
+        }
+        if matches!(
+            travel,
+            Some(TravelPhase::DecisionRequired | TravelPhase::ControlLost)
+        ) {
+            self.playback.skip_projectiles();
         }
         if control_changed {
             if !state.has_control() {
+                self.playback.clear();
                 self.submitted = None;
+                self.last_aim = None;
+                self.pending_aim = None;
             }
             self.movement_prefix = self
                 .movement_prefix
@@ -586,15 +779,6 @@ impl App {
         }
         if outcome {
             let lines = state.narration_lines();
-            // A spectator never sends commands; the followed actor's next
-            // action starts its turn instead.
-            if self.role == AccessRole::Spectator
-                && lines
-                    .iter()
-                    .any(|line| matches!(line.topic, tor_client_common::narration::Topic::Own(_)))
-            {
-                self.messages.begin_turn();
-            }
             if struggling
                 && lines.iter().any(|line| {
                     matches!(
@@ -605,13 +789,18 @@ impl App {
             {
                 self.messages.push("You struggle against the bear trap.");
             }
-            self.messages.absorb_outcome_with_underfoot(
-                lines,
-                state.cursor().tick,
-                state.outcome_status(),
+            self.messages.absorb_playback(
+                state,
+                timeline.as_ref(),
+                &projectile_names,
                 underfoot.as_ref(),
             );
         }
+        self.messages.release_projectiles(
+            state.cursor().tick,
+            state.observation_current(),
+            |frame| self.playback.contains_frame(frame),
+        );
         if observed
             && previous_loss
                 .zip(strength_loss(&state.state().observation))
@@ -658,7 +847,9 @@ impl App {
         self.movement_prefix = self
             .movement_prefix
             .map(|_| controls::MovementPrefix::Cancelled);
-        self.effect_animations.clear();
+        self.reset_aim_memory();
+        self.playback.clear();
+        self.release_projectile_messages(true);
         self.submitted = None;
         self.weapon_swap = None;
         self.close_secondary_weapon_picker();
@@ -838,11 +1029,19 @@ impl App {
     /// The server refused a request: stop any run and say why, in terms of
     /// what the player tried.
     pub fn refused(&mut self, status: String) {
-        let status = if self.weapon_swap.take().is_some_and(|swap| !swap.removing) {
+        let status = if self.weapon_swap.take().is_some_and(|swap| {
+            matches!(
+                swap.step,
+                WeaponSwapStep::Equip {
+                    after_removal: true
+                }
+            )
+        }) {
             format!("The old weapon was removed, but the new weapon was not equipped. {status}")
         } else {
             status
         };
+        self.pending_aim = None;
         self.close_projectile_picker();
         self.weapon_confirmation = None;
         if self.advancement_open {
@@ -1015,6 +1214,21 @@ impl App {
     }
 
     pub fn note_admission(&mut self, receipt: &RequestReceipt) {
+        if let Some(pending) = self.pending_aim.take() {
+            self.last_aim = match pending {
+                AimAdmission::Remember(aim)
+                    if self.state.as_ref().is_some_and(|state| {
+                        state.actor() == receipt.actor()
+                            && state.branch() == receipt.branch()
+                            && state.has_control()
+                            && aim.same_origin(&state.state().observation)
+                    }) =>
+                {
+                    Some(aim)
+                }
+                _ => None,
+            };
+        }
         if let (
             Some(swap),
             RequestReceipt::Admitted {
@@ -1078,6 +1292,8 @@ impl App {
     }
 
     pub fn disconnect(&mut self, message: String) {
+        self.playback.clear();
+        self.release_projectile_messages(true);
         self.weapon_swap = None;
         self.choosing_secondary_weapon = false;
         self.discovery_rows = None;
@@ -1088,6 +1304,7 @@ impl App {
         self.applying = false;
         self.charts.clear();
         self.charts_open = false;
+        self.reset_aim_memory();
         self.close_projectile_picker();
         self.close_advancement();
         self.travel_cursor = None;
@@ -1691,7 +1908,7 @@ impl App {
             Input::Key { key: Key::Down } => {
                 self.selected = (self.selected + 1).min(draft.candidates.len())
             }
-            Input::Key { key: Key::Wait } => {
+            Input::Key { key } if key.wait_binding() => {
                 if self.selected == 0 {
                     draft.checked.clear();
                 } else if let Some(row) = draft.candidates.get(self.selected - 1) {
@@ -2145,7 +2362,7 @@ impl App {
             return Effect::None;
         };
         let direction = key.step_direction();
-        if direction.is_none() && key != Key::Wait {
+        if direction.is_none() && !key.wait_binding() {
             return Effect::None;
         }
         let Some(item) = self.zap_item() else {
@@ -2343,21 +2560,56 @@ impl App {
     }
 
     fn swap_weapon(&mut self) -> Effect {
-        let Some(incoming) = self.secondary_weapon else {
-            self.status = "No secondary weapon chosen. Use #secondary.".into();
+        if let Some(incoming) = self.secondary_weapon {
+            return self.wield_weapon(incoming, true);
+        }
+        if !self.wield_ready() {
+            return Effect::None;
+        }
+        let Some(state) = &self.state else {
             return Effect::None;
         };
-        self.wield_weapon(incoming, true)
+        let view = &state.state().observation;
+        let mut wielded = view.interactions.iter().flat_map(|interactions| {
+            interactions.inventory.iter().filter_map(|row| {
+                let slot = row.equipped_slot?;
+                (wield_socket(&interactions.slots, row.slot.as_ref()?) == Some(slot))
+                    .then_some((row.item, slot))
+            })
+        });
+        let Some((outgoing, slot)) = wielded.next() else {
+            self.status = "Nothing to swap. Wield a weapon or use #secondary.".into();
+            return Effect::None;
+        };
+        if wielded.next().is_some() {
+            self.status =
+                "More than one weapon is wielded. Use #secondary to choose a swap.".into();
+            return Effect::None;
+        }
+        self.begin_weapon_swap(
+            Action::Unequip { item: outgoing },
+            slot,
+            WeaponSwapStep::Remove { then_equip: None },
+            SecondaryAfterSwap::Remember(outgoing),
+        )
     }
 
-    fn wield_weapon(&mut self, incoming: ItemTarget, update_secondary: bool) -> Effect {
-        let Some(state) = self.state.as_ref() else {
-            return Effect::None;
+    fn wield_ready(&mut self) -> bool {
+        let Some(state) = &self.state else {
+            return false;
         };
         if !state.observation_current() || !state.character_ready() {
             self.status = "Wait until your character is ready to wield a weapon.".into();
+            return false;
+        }
+        true
+    }
+
+    fn wield_weapon(&mut self, incoming: ItemTarget, update_secondary: bool) -> Effect {
+        if !self.wield_ready() {
             return Effect::None;
         }
+        let state = self.state.as_ref().expect("ready wield has state");
         let view = &state.state().observation;
         let action = match item_action(view, incoming, ItemOperation::Wield) {
             Ok(action @ Action::Equip { .. }) => action,
@@ -2370,20 +2622,45 @@ impl App {
         let Action::Equip { slot, .. } = action else {
             unreachable!()
         };
-        let Some(outgoing) = weapon_in_socket(view, slot) else {
-            if update_secondary {
-                self.status = "Nothing is wielded to swap. Wield a primary weapon first.".into();
-                return Effect::None;
-            }
+        if let Some(outgoing) = weapon_in_socket(view, slot) {
+            return self.begin_weapon_swap(
+                Action::Unequip { item: outgoing },
+                slot,
+                WeaponSwapStep::Remove {
+                    then_equip: Some(incoming),
+                },
+                if update_secondary {
+                    SecondaryAfterSwap::Remember(outgoing)
+                } else {
+                    SecondaryAfterSwap::Keep
+                },
+            );
+        }
+        if !update_secondary {
             return self.act(action);
-        };
-        let effect = self.act(Action::Unequip { item: outgoing });
+        }
+        self.begin_weapon_swap(
+            action,
+            slot,
+            WeaponSwapStep::Equip {
+                after_removal: false,
+            },
+            SecondaryAfterSwap::Clear,
+        )
+    }
+
+    fn begin_weapon_swap(
+        &mut self,
+        action: Action,
+        slot: u16,
+        step: WeaponSwapStep,
+        secondary: SecondaryAfterSwap,
+    ) -> Effect {
+        let effect = self.act(action);
         if matches!(effect, Effect::Request(_)) {
             self.weapon_swap = Some(PendingWeaponSwap {
-                incoming,
-                removing: true,
-                update_secondary,
-                outgoing,
+                step,
+                secondary,
                 slot,
                 intention: None,
                 resolved: false,
@@ -2425,43 +2702,64 @@ impl App {
         {
             return Effect::None;
         }
-        let Some(mut swap) = self.weapon_swap.take() else {
+        let Some(swap) = self.weapon_swap.take() else {
             return Effect::None;
         };
         let view = &state.state().observation;
         let held = weapon_in_socket(view, swap.slot);
-        if !swap.removing {
-            // The matching completion may have minted a singleton for a stack.
-            if held.is_some() && swap.update_secondary {
-                self.secondary_weapon = view
-                    .inventory
-                    .iter()
-                    .any(|item| item.id == swap.outgoing)
-                    .then_some(swap.outgoing);
+        match swap.step {
+            WeaponSwapStep::Equip { .. } => {
+                // The matching Equip may have minted a singleton for a stack.
+                if held.is_some() {
+                    self.finish_weapon_swap(swap.secondary);
+                }
+                Effect::None
             }
-            return Effect::None;
+            WeaponSwapStep::Remove { then_equip } => {
+                if held.is_some() {
+                    self.status = "Wield stopped: the weapon socket is still occupied.".into();
+                    return Effect::None;
+                }
+                let Some(incoming) = then_equip else {
+                    self.finish_weapon_swap(swap.secondary);
+                    return Effect::None;
+                };
+                let action = Action::Equip {
+                    item: incoming,
+                    slot: swap.slot,
+                };
+                if item_action(view, incoming, ItemOperation::Wield).as_ref() != Ok(&action) {
+                    self.status = "Old weapon removed. The new weapon is no longer available for that socket.".into();
+                    return Effect::None;
+                }
+                self.begin_weapon_swap(
+                    action,
+                    swap.slot,
+                    WeaponSwapStep::Equip {
+                        after_removal: true,
+                    },
+                    swap.secondary,
+                )
+            }
         }
-        if held.is_some() {
-            self.status = "Wield stopped: the weapon socket is still occupied.".into();
-            return Effect::None;
+    }
+
+    fn finish_weapon_swap(&mut self, secondary: SecondaryAfterSwap) {
+        match secondary {
+            SecondaryAfterSwap::Keep => {}
+            SecondaryAfterSwap::Clear => self.secondary_weapon = None,
+            SecondaryAfterSwap::Remember(item) => {
+                self.secondary_weapon = self.state.as_ref().and_then(|state| {
+                    state
+                        .state()
+                        .observation
+                        .inventory
+                        .iter()
+                        .any(|row| row.id == item)
+                        .then_some(item)
+                });
+            }
         }
-        let action = Action::Equip {
-            item: swap.incoming,
-            slot: swap.slot,
-        };
-        if item_action(view, swap.incoming, ItemOperation::Wield).as_ref() != Ok(&action) {
-            self.status =
-                "Old weapon removed. The new weapon is no longer available for that socket.".into();
-            return Effect::None;
-        }
-        swap.removing = false;
-        swap.resolved = false;
-        swap.intention = None;
-        let effect = self.act(action);
-        if matches!(effect, Effect::Request(_)) {
-            self.weapon_swap = Some(swap);
-        }
-        effect
     }
 
     fn open_projectile_shortcut(&mut self, shortcut: ProjectileShortcut) -> Effect {
@@ -2501,7 +2799,7 @@ impl App {
     /// Follow accepted server pages, never inferring launcher or ammo eligibility.
     pub fn continue_fire(&mut self) -> Effect {
         use tor_client_common::projectiles::Step;
-        if self.busy || self.projectile_shortcut == ProjectileShortcut::Manual {
+        if self.busy {
             return Effect::None;
         }
         let (Some(state), Some(menu)) = (&self.state, &mut self.projectile_selection) else {
@@ -2525,7 +2823,11 @@ impl App {
                 } else {
                     self.scan_launchers = false;
                     if let Some(launcher) = self.launcher_candidate.take() {
-                        menu.launcher_ammunition(state, launcher)
+                        let command = menu.launcher_ammunition(state, launcher);
+                        if command.is_ok() {
+                            self.start_ammo_scan();
+                        }
+                        command
                     } else if self.fire_alternate.is_some() {
                         return self.switch_fire_source();
                     } else {
@@ -2533,36 +2835,124 @@ impl App {
                     }
                 }
             }
-            Some(ProjectileChoicePhase::Ammunition { .. }) => {
-                if let Some(preferred) = self
-                    .quiver
-                    .filter(|_| self.projectile_shortcut == ProjectileShortcut::Fire)
-                {
-                    if let Some(index) = menu
-                        .choices()
-                        .iter()
-                        .position(|row| row.item() == preferred)
-                    {
-                        return self.select_projectile_choice(index);
-                    }
-                    if menu.has_next() {
-                        menu.next(state)
-                    } else {
-                        self.quiver = None;
-                        if menu.has_previous() {
-                            menu.first(state)
-                        } else {
-                            return Effect::None;
-                        }
-                    }
-                } else if menu.choices().is_empty() && menu.has_next() {
-                    menu.next(state)
-                } else {
-                    return Effect::None;
-                }
-            }
+            Some(ProjectileChoicePhase::Ammunition { .. }) => return self.continue_ammo_scan(),
             _ => return Effect::None,
         };
+        self.send_projectile_query(command)
+    }
+
+    fn start_ammo_scan(&mut self) {
+        if self.projectile_shortcut != ProjectileShortcut::Quiver {
+            self.ammo_scan = Some(AmmoScan::Collect(AmmoCandidates::None));
+        }
+    }
+
+    fn continue_ammo_scan(&mut self) -> Effect {
+        let Some(scan) = self.ammo_scan.take() else {
+            return Effect::None;
+        };
+        let (Some(state), Some(menu)) = (&self.state, &mut self.projectile_selection) else {
+            return Effect::None;
+        };
+        let offset = menu.query().expect("accepted ammunition page").offset;
+        let find = |item| {
+            menu.choices()
+                .iter()
+                .position(|choice| choice.item() == item)
+        };
+        let command = match scan {
+            AmmoScan::ReturnTo {
+                offset: wanted,
+                item,
+            } => {
+                // Select only from a currently accepted page, even if the last
+                // page in the uniqueness scan was empty.
+                if offset == wanted {
+                    if let Some(index) = find(item) {
+                        return self.auto_quiver(index, item);
+                    }
+                    self.close_projectile_picker();
+                    self.status = "Ammunition choices changed. Choose the launcher again.".into();
+                    return Effect::None;
+                }
+                self.ammo_scan = Some(scan);
+                menu.previous(state)
+            }
+            AmmoScan::Collect(mut candidates) => {
+                if let Some(index) = self.quiver.and_then(find) {
+                    return self.select_projectile_choice(index);
+                }
+                for choice in menu.choices() {
+                    candidates = match candidates {
+                        AmmoCandidates::None => AmmoCandidates::Sole {
+                            offset,
+                            item: choice.item(),
+                        },
+                        _ => AmmoCandidates::Several,
+                    };
+                }
+                if menu.has_next()
+                    && (self.quiver.is_some() || !matches!(candidates, AmmoCandidates::Several))
+                {
+                    self.ammo_scan = Some(AmmoScan::Collect(candidates));
+                    menu.next(state)
+                } else {
+                    match candidates {
+                        AmmoCandidates::None => {
+                            self.close_projectile_picker();
+                            self.status = "No compatible ammunition for this launcher.".into();
+                            return Effect::None;
+                        }
+                        AmmoCandidates::Sole {
+                            offset: wanted,
+                            item,
+                        } if wanted == offset => {
+                            let index = find(item).expect("sole offer on this page");
+                            return self.auto_quiver(index, item);
+                        }
+                        AmmoCandidates::Sole { offset, item } => {
+                            self.ammo_scan = Some(AmmoScan::ReturnTo { offset, item });
+                            menu.previous(state)
+                        }
+                        AmmoCandidates::Several if offset != 0 => menu.first(state),
+                        AmmoCandidates::Several => return Effect::None,
+                    }
+                }
+            }
+        };
+        self.send_projectile_query(command)
+    }
+
+    fn auto_quiver(&mut self, index: usize, item: ItemTarget) -> Effect {
+        let name = self
+            .state
+            .as_ref()
+            .and_then(|state| {
+                state
+                    .state()
+                    .observation
+                    .inventory
+                    .iter()
+                    .find(|row| row.id == item)
+            })
+            .map_or_else(
+                || "ammunition".to_owned(),
+                |row| row.name.chars().filter(|c| !c.is_control()).collect(),
+            );
+        let effect = self.select_projectile_choice(index);
+        if self.projectile_selection.as_ref().is_some_and(|menu| matches!(
+            menu.delivery(), Some(ProjectileDeliverySelection::Launch { ammunition, .. }) if ammunition == item
+        )) {
+            self.quiver_notice = Some(format!("You quiver the {name}."));
+        }
+        effect
+    }
+
+    pub fn quiver_notice(&self) -> Option<&str> {
+        self.quiver_notice.as_deref()
+    }
+
+    fn send_projectile_query(&mut self, command: Result<Command, String>) -> Effect {
         match command {
             Ok(command) => {
                 self.selected = 0;
@@ -2595,10 +2985,14 @@ impl App {
     fn close_projectile_picker(&mut self) {
         self.projectile_selection = None;
         self.projectile_cursor = None;
+        self.ammo_scan = None;
+        if let Some(notice) = self.quiver_notice.take() {
+            self.messages.push(notice);
+        }
     }
 
     fn open_projectile_picker(&mut self, ability: &str) -> Effect {
-        self.projectile_cursor = None;
+        self.close_projectile_picker();
         self.fire_alternate = None;
         self.projectile_shortcut = ProjectileShortcut::Manual;
         self.scan_launchers = false;
@@ -2692,20 +3086,19 @@ impl App {
             .expect("projectile picker");
         match menu.choose(state, index) {
             Ok(Some(command)) => {
+                self.start_ammo_scan();
                 self.selected = 0;
                 self.command(command)
             }
             Ok(None) => {
-                if self.projectile_shortcut != ProjectileShortcut::Manual {
-                    if let Some(ProjectileDeliverySelection::Launch { ammunition, .. }) =
-                        menu.delivery()
-                    {
-                        self.quiver = Some(ammunition);
-                        if self.projectile_shortcut == ProjectileShortcut::Quiver {
-                            self.close_projectile_picker();
-                            self.status = "Ammunition quivered.".into();
-                            return Effect::None;
-                        }
+                if let Some(ProjectileDeliverySelection::Launch { ammunition, .. }) =
+                    menu.delivery()
+                {
+                    self.quiver = Some(ammunition);
+                    if self.projectile_shortcut == ProjectileShortcut::Quiver {
+                        self.close_projectile_picker();
+                        self.status = "Ammunition quivered.".into();
+                        return Effect::None;
                     }
                 }
                 self.status = "Choose a direction. Movement keys select; Esc cancels.".into();
@@ -2735,6 +3128,11 @@ impl App {
         Some((cursor.position, cursor.band()))
     }
 
+    fn reset_aim_memory(&mut self) {
+        self.last_aim = None;
+        self.pending_aim = None;
+    }
+
     fn open_projectile_cursor(&mut self) {
         let (Some(state), Some(menu)) = (&self.state, &self.projectile_selection) else {
             return;
@@ -2745,7 +3143,7 @@ impl App {
         };
         let view = &state.state().observation;
         let origin = view.position;
-        self.projectile_cursor = Some(ProjectileCursor {
+        let mut cursor = ProjectileCursor {
             origin,
             position: origin,
             range,
@@ -2754,7 +3152,11 @@ impl App {
                 .iter()
                 .filter_map(|cell| (cell.position.z == origin.z).then_some(cell.position))
                 .collect(),
-        });
+        };
+        if let Some(last) = self.last_aim.as_ref().filter(|aim| aim.same_origin(view)) {
+            cursor.restore(last.square);
+        }
+        self.projectile_cursor = Some(cursor);
     }
 
     fn projectile_cursor_input(&mut self, input: Input) -> Effect {
@@ -2767,7 +3169,7 @@ impl App {
             Input::Key { key: Key::Tab } => {
                 self.projectile_cursor = None;
             }
-            Input::Key { key: Key::Enter } => {
+            Input::Key { key } if key.confirms_square() => {
                 if !cursor.band().permits_shot() {
                     return Effect::None;
                 }
@@ -2811,7 +3213,7 @@ impl App {
             self.status = "Projectile choices changed; choose the ability again.".into();
             return Effect::None;
         }
-        if self.busy {
+        if self.busy || self.ammo_scan.is_some() {
             return Effect::None;
         }
         if self.projectile_cursor.is_some() {
@@ -2957,7 +3359,7 @@ impl App {
         if let Some(cursor) = &self.projectile_cursor {
             let band = cursor.band();
             let confirm = if band.permits_shot() {
-                " Enter fires."
+                " . or Enter fires."
             } else {
                 ""
             };
@@ -3152,6 +3554,14 @@ impl App {
     }
 
     fn request(&mut self, request: Request) -> Effect {
+        self.pending_aim = new_play_command(&request).map(|command| match command {
+            Command::Act { action } => self
+                .state
+                .as_ref()
+                .and_then(|state| LastAim::from_action(state, action))
+                .map_or(AimAdmission::Clear, AimAdmission::Remember),
+            _ => AimAdmission::Clear,
+        });
         self.busy = true;
         self.status = "Waiting for server...".into();
         Effect::Request(Box::new(request))
@@ -3950,6 +4360,16 @@ fn ended(state: &ClientState) -> bool {
 }
 
 impl Key {
+    /// Standard confirmation for a highlighted map square.
+    fn confirms_square(self) -> bool {
+        matches!(self, Self::Period | Self::Enter)
+    }
+
+    /// Keys historically interpreted as Wait outside square selection.
+    fn wait_binding(self) -> bool {
+        matches!(self, Self::Period | Self::Wait)
+    }
+
     fn step_direction(self) -> Option<Direction> {
         Some(match self {
             Self::Up => Direction::North,
@@ -4016,15 +4436,75 @@ const RUN_KEYS: [(Key, Direction); 8] = [
 ];
 
 #[cfg(test)]
+mod aim_memory_tests {
+    use super::*;
+
+    fn position(x: i32, y: i32, z: i32) -> Position {
+        Position { x, y, z }
+    }
+
+    #[test]
+    fn remembered_aim_respects_current_visibility_range_and_height() {
+        let origin = position(0, 0, 0);
+        let short = position(1, -1, 0);
+        let long = position(3, -1, 0);
+        let outside = position(4, -1, 0);
+        let upstairs = position(1, -1, 1);
+        for (candidate, expected) in [
+            (short, AimBand::Short),
+            (long, AimBand::Long),
+            (outside, AimBand::Origin),
+            (position(2, -1, 0), AimBand::Origin), // in range but not visible
+            (upstairs, AimBand::Origin),
+            (origin, AimBand::Origin),
+        ] {
+            let mut cursor = ProjectileCursor {
+                origin,
+                position: origin,
+                range: ProjectileRangeView {
+                    short_cells: 2,
+                    long_cells: 3,
+                },
+                visible: [short, long, outside, upstairs].into_iter().collect(),
+            };
+            cursor.restore(candidate);
+            assert_eq!(cursor.band(), expected, "{candidate:?}");
+            assert_eq!(
+                cursor.position,
+                if expected.permits_shot() {
+                    candidate
+                } else {
+                    origin
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn an_unaccepted_intervening_action_does_not_erase_the_last_aim() {
+        let mut app = App::new();
+        app.last_aim = Some(LastAim {
+            origin: position(0, 0, 0),
+            origin_key: "origin".into(),
+            square: position(3, -1, 0),
+        });
+        app.pending_aim = Some(AimAdmission::Clear);
+        app.refused("The step was refused.".into());
+        assert!(app.pending_aim.is_none());
+        assert_eq!(app.last_aim.as_ref().unwrap().square, position(3, -1, 0));
+    }
+}
+
+#[cfg(test)]
 mod weapon_swap_admission_tests {
     use super::*;
 
     fn removing_swap() -> PendingWeaponSwap {
         PendingWeaponSwap {
-            incoming: ItemTarget::from_digest([1; 32]),
-            removing: true,
-            update_secondary: true,
-            outgoing: ItemTarget::from_digest([2; 32]),
+            step: WeaponSwapStep::Remove {
+                then_equip: Some(ItemTarget::from_digest([1; 32])),
+            },
+            secondary: SecondaryAfterSwap::Remember(ItemTarget::from_digest([2; 32])),
             slot: 0,
             intention: None,
             resolved: false,
@@ -4039,6 +4519,189 @@ mod weapon_swap_admission_tests {
             entry_id: EntryId("entry".into()),
             phase,
         }
+    }
+
+    fn swap_app(primary: Option<ItemTarget>, secondary: Option<ItemTarget>) -> App {
+        let mut observation = tor_client_common::test_support::observation();
+        let kind = tor_client_common::test_support::equipment_slot("weapon", "held", true);
+        observation.interactions = Some(InteractionView {
+            identification: None,
+            completed: vec![],
+            refused: vec![],
+            curse_blocked: vec![],
+            slots: vec![kind.clone(), kind.clone()],
+            preparation: None,
+            inventory: vec![],
+        });
+        for (n, word) in [(1, "sword"), (2, "axe"), (3, "dagger")] {
+            let id = ItemTarget::from_digest([n; 32]);
+            observation.inventory.push(ItemView {
+                id,
+                class: ItemClass::Weapon,
+                quantity: 1,
+                corpse: None,
+                appearance: word.into(),
+                identified: true,
+                identity: format!("item.weapon.{word}").parse().unwrap(),
+                knowledge: Default::default(),
+                description: String::new(),
+                name: word.into(),
+                asset: None,
+                known_currency: None,
+                known_supply: None,
+            });
+            observation.interactions.as_mut().unwrap().inventory.push(serde_json::from_value(
+                serde_json::json!({
+                    "item": id, "slot": kind,
+                    "equipped_slot": if primary == Some(id) { Some(0) } else if n == 3 { Some(1) } else { None },
+                    "known_cursed": null, "known_protected": null, "known_projectile_bonus": null,
+                    "known_equipment": null, "drinkable":false,"edible":false,"readable":false,
+                    "zappable":false,"portable_light":null,"device_activation":null,"charges":null,
+                })).unwrap());
+        }
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "readiness":{"revision":"0","admission":true,"resume":[],"cancel":[]},
+            "context":{"stream":"fixture-attachment","epoch":"0"},"actor":"1","branch":"main",
+            "cursor":{"sequence":"0","tick":"0"},"has_control":true,"intentions":[],
+            "history":{"entries":[],"older_before":null},
+            "state":{"snapshot":"fixture-snapshot","wizard_game":false,"revision":"1","observation":observation}
+        })).unwrap();
+        let mut app = App::new();
+        app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+        app.role = AccessRole::Player;
+        app.secondary_weapon = secondary;
+        app.ready();
+        app
+    }
+
+    fn exact_action(effect: Effect) -> Action {
+        match effect {
+            Effect::Request(request) => match *request {
+                Request::Command {
+                    command: Command::Act { action },
+                    ..
+                } => action,
+                other => panic!("unexpected request: {other:?}"),
+            },
+            other => panic!("expected one equipment request: {other:?}"),
+        }
+    }
+
+    fn resolve_swap(app: &mut App, held: Option<ItemTarget>) -> Effect {
+        let state = app.state.as_ref().unwrap();
+        let context = state.reply_context();
+        let mut observed = state.state().clone();
+        observed.revision += 1;
+        observed.snapshot = SnapshotId(format!("swap-picture-{}", observed.revision));
+        for row in &mut observed
+            .observation
+            .interactions
+            .as_mut()
+            .unwrap()
+            .inventory
+        {
+            if row.equipped_slot != Some(1) {
+                row.equipped_slot = (Some(row.item) == held).then_some(0);
+            }
+        }
+        app.update(StreamUpdate {
+            context: context.input.stream,
+            actor: context.actor,
+            branch: context.branch,
+            cursor: StreamCursor {
+                sequence: context.cursor.sequence + 1,
+                tick: context.cursor.tick,
+            },
+            body: UpdateBody::Observation {
+                state: std::sync::Arc::new(observed),
+                event: None,
+            },
+        })
+        .unwrap();
+        app.note_admission(&admitted(IntentionPhase::Resolved));
+        app.ready();
+        app.continue_weapon_swap()
+    }
+
+    #[test]
+    fn x_uses_one_action_for_each_side_of_the_empty_hand_swap() {
+        let sword = ItemTarget::from_digest([1; 32]);
+        let dagger = ItemTarget::from_digest([3; 32]);
+        let mut app = swap_app(Some(sword), None);
+        assert_eq!(
+            exact_action(app.swap_weapon()),
+            Action::Unequip { item: sword }
+        );
+        assert_eq!(
+            app.secondary_weapon, None,
+            "admission alone cannot designate"
+        );
+        assert_eq!(resolve_swap(&mut app, None), Effect::None);
+        assert_eq!(app.secondary_weapon, Some(sword));
+        assert_eq!(
+            weapon_in_socket(&app.state.as_ref().unwrap().state().observation, 1),
+            Some(dagger)
+        );
+        assert_eq!(
+            exact_action(app.swap_weapon()),
+            Action::Equip {
+                item: sword,
+                slot: 0
+            }
+        );
+        assert_eq!(app.secondary_weapon, Some(sword));
+        assert_eq!(resolve_swap(&mut app, Some(sword)), Effect::None);
+        assert_eq!(app.secondary_weapon, None);
+    }
+
+    #[test]
+    fn x_switches_two_weapons_without_treating_offhand_as_a_wield_slot() {
+        let sword = ItemTarget::from_digest([1; 32]);
+        let axe = ItemTarget::from_digest([2; 32]);
+        let mut app = swap_app(Some(sword), Some(axe));
+        assert_eq!(
+            exact_action(app.swap_weapon()),
+            Action::Unequip { item: sword }
+        );
+        assert_eq!(
+            exact_action(resolve_swap(&mut app, None)),
+            Action::Equip { item: axe, slot: 0 }
+        );
+        assert_eq!(app.secondary_weapon, Some(axe));
+        assert_eq!(resolve_swap(&mut app, Some(axe)), Effect::None);
+        assert_eq!(app.secondary_weapon, Some(sword));
+
+        let mut app = swap_app(None, None);
+        assert_eq!(app.swap_weapon(), Effect::None);
+        assert!(app.status.contains("Nothing to swap"));
+        assert!(app.weapon_swap.is_none());
+    }
+
+    #[test]
+    fn x_keeps_the_designation_if_the_only_equip_is_refused_and_never_stows_for_missing_gear() {
+        let sword = ItemTarget::from_digest([1; 32]);
+        let mut app = swap_app(None, Some(sword));
+        assert_eq!(
+            exact_action(app.swap_weapon()),
+            Action::Equip {
+                item: sword,
+                slot: 0
+            }
+        );
+        app.refused("no free grip".into());
+        assert_eq!(app.secondary_weapon, Some(sword));
+        assert!(app.weapon_swap.is_none());
+        assert_eq!(app.status, "no free grip");
+
+        let missing = ItemTarget::from_digest([9; 32]);
+        let mut app = swap_app(Some(sword), Some(missing));
+        assert_eq!(app.swap_weapon(), Effect::None);
+        assert_eq!(app.secondary_weapon, Some(missing));
+        assert!(app.weapon_swap.is_none());
+        assert_eq!(
+            weapon_in_socket(&app.state.as_ref().unwrap().state().observation, 0),
+            Some(sword)
+        );
     }
 
     // The server publishes a command's updates before its receipt. Work that

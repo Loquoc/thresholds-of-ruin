@@ -940,14 +940,27 @@ fn places_modal_displays_memory_and_renames_without_travel_or_time() {
 
 #[test]
 fn travel_selection_is_free_and_submits_an_opaque_cell_key() {
+    for key in [Key::Period, Key::Enter, Key::Wait] {
+        assert_travel_selection(key);
+    }
+}
+
+fn assert_travel_selection(key: Key) {
     let mut app = App::new();
     app.role = AccessRole::Player;
     app.set_state(state());
     app.ready();
     assert_eq!(app.input(Input::Key { key: Key::Travel }), Effect::None);
+    assert!(app.status.contains(". or Enter travels"));
+    let origin = app.travel_cursor.unwrap();
+    app.travel_cursor = Some(Position { x: 500, ..origin });
+    assert_eq!(app.input(Input::Key { key }), Effect::None);
+    assert_eq!(app.travel_cursor.unwrap().x, 500);
+    assert!(app.status.contains("Pick a known floor"));
+    app.travel_cursor = Some(origin);
     assert_eq!(app.input(Input::Key { key: Key::Right }), Effect::None);
     assert_eq!(
-        super::request(app.input(Input::Key { key: Key::Enter })),
+        super::request(app.input(Input::Key { key })),
         Some(Request::Command {
             context: state().input_context(),
             branch: BranchId("test".into()),
@@ -957,6 +970,26 @@ fn travel_selection_is_free_and_submits_an_opaque_cell_key() {
             }
         })
     );
+}
+
+#[test]
+fn period_and_space_still_wait_in_ordinary_play() {
+    for key in [Key::Period, Key::Wait] {
+        let mut app = App::new();
+        app.role = AccessRole::Player;
+        app.set_state(state());
+        app.ready();
+        assert!(matches!(
+            super::request(app.input(Input::Key { key })),
+            Some(Request::Command {
+                command: Command::Act {
+                    action: Action::Wait,
+                    ..
+                },
+                ..
+            })
+        ));
+    }
 }
 
 #[test]
@@ -2712,6 +2745,12 @@ fn fitted_status_preserves_paused_state_with_large_counters() {
 
 #[test]
 fn discovered_trap_draws_and_selected_adjacent_look_examines_without_moving() {
+    for key in [Key::Period, Key::Enter, Key::Wait] {
+        assert_look_examines_adjacent_trap(key);
+    }
+}
+
+fn assert_look_examines_adjacent_trap(key: Key) {
     let target = TrapTarget::from_digest([61; 32]);
     let mut snapshot = state().reset_snapshot().unwrap();
     let o = &mut Arc::make_mut(&mut snapshot.state).observation;
@@ -2740,11 +2779,10 @@ fn discovered_trap_draws_and_selected_adjacent_look_examines_without_moving() {
     app.set_state(ClientState::from_snapshot(snapshot).unwrap());
     app.ready();
     assert_eq!(app.input(Input::Key { key: Key::Look }), Effect::None);
+    assert!(app.status.contains(". or Enter examines"));
     assert_eq!(app.input(Input::Key { key: Key::Right }), Effect::None);
-    assert!(
-        matches!(super::request(app.input(Input::Key { key: Key::Enter })),
-        Some(Request::Command { command: Command::Act { action: Action::ExamineTrap { trap }, .. }, .. }) if trap == target)
-    );
+    assert!(matches!(super::request(app.input(Input::Key { key })),
+        Some(Request::Command { command: Command::Act { action: Action::ExamineTrap { trap }, .. }, .. }) if trap == target));
     assert!(app.look_cursor.is_none());
 }
 

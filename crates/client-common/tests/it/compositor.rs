@@ -265,7 +265,10 @@ fn strikes_mark_their_wind_up_and_reactions_link_same_tick_flights() {
                 style: None,
                 object: None,
             },
-            anchors: vec![],
+            anchors: vec![EffectAnchor {
+                key: "abc".into(),
+                position: Position { x: 4, y: 0, z: 0 },
+            }],
             delivery: EffectDelivery::Projectile,
             cue: EffectCue::Physical,
             segments: vec![
@@ -277,13 +280,10 @@ fn strikes_mark_their_wind_up_and_reactions_link_same_tick_flights() {
     };
     let messages = [
         stream.outcome(100, vec![wind_up], None),
+        stream.outcome(300, vec![flight(ORC), flight(RAT)], None),
         stream.outcome(
             300,
-            vec![
-                flight(ORC),
-                flight(RAT),
-                blow(ORC, SELF, AbilityOutcome::Applied, Some(0)),
-            ],
+            vec![blow(ORC, SELF, AbilityOutcome::Applied, Some(0))],
             None,
         ),
         stream.outcome(
@@ -326,7 +326,16 @@ fn strikes_mark_their_wind_up_and_reactions_link_same_tick_flights() {
     );
     // Segments stay separate: a gap is never joined.
     assert_eq!(timeline.flights().len(), 2);
-    assert_eq!(timeline.flights()[0].segments.len(), 2);
+    let first = &timeline.flights()[0];
+    assert_eq!(first.segments.len(), 2);
+    assert_eq!(first.presentation.form, EffectAppearance::Missile);
+    assert_eq!(first.anchors[0].position, first.segments[0][0]);
+    assert_eq!(first.frame, 2);
+    assert_eq!(
+        timeline.reactions()[0].frame,
+        3,
+        "linked across valid stream frames"
+    );
     assert_eq!(timeline.flights()[1].caster, Some(target(RAT)));
     assert_eq!(
         timeline

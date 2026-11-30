@@ -208,92 +208,78 @@ fn ammunition_fixture() -> (Game, ActorId, ActorId, ItemId, ItemId) {
 }
 
 #[test]
-fn ammunition_merge_uses_fresh_identity_and_intersects_only_owner_memories() {
-    for taking in [false, true] {
-        let (mut game, owner, observer, source, destination) = ammunition_fixture();
-        let at = game.actors[&owner].location;
-        game.items.edit(source, |item| {
-            item.location = if taking {
-                ItemLocation::Ground(at)
-            } else {
-                ItemLocation::Carried(owner)
-            }
-        });
-        game.items.edit(destination, |item| {
-            item.location = if taking {
-                ItemLocation::Carried(owner)
-            } else {
-                ItemLocation::Ground(at)
-            }
-        });
-        let stale = crate::armor::ItemCondition {
-            hit_enchantment: 4,
-            ..Default::default()
-        };
-        for id in [source, destination] {
-            game.actors
-                .get_mut(&owner)
-                .unwrap()
-                .known_equipment
-                .learn_numbers(id, stale)
-                .unwrap();
-        }
+fn ground_ammunition_merge_uses_fresh_identity_and_keeps_only_common_facts() {
+    let (mut game, owner, observer, source, destination) = ammunition_fixture();
+    let at = game.actors[&owner].location;
+    game.items
+        .edit(destination, |item| item.location = ItemLocation::Ground(at));
+    let stale = crate::armor::ItemCondition {
+        hit_enchantment: 4,
+        ..Default::default()
+    };
+    for id in [source, destination] {
         game.actors
             .get_mut(&owner)
             .unwrap()
             .known_equipment
-            .learn_curse(source, true)
+            .learn_numbers(id, stale)
             .unwrap();
-        game.actors
-            .get_mut(&owner)
-            .unwrap()
-            .known_equipment
-            .learn_curse(destination, false)
-            .unwrap();
-        game.actors
-            .get_mut(&observer)
-            .unwrap()
-            .known_equipment
-            .identify(destination, stale)
-            .unwrap();
-        let observer_before = game.actors[&observer].known_equipment.clone();
-        let old_owner = game.actors[&owner].known_equipment.clone();
-        let next = ItemId(game.next_item_id);
-        let plan = game
-            .prepare_transfer(owner, source, Some(1), taking)
-            .unwrap();
-        assert_eq!(plan.result(), next);
-        assert!(matches!(
-            plan.outcome(taking),
-            OutcomeKind::Taken { quantity: 1, .. } | OutcomeKind::Dropped { quantity: 1, .. }
-        ));
-        game.apply_prepared_transfer(&plan).unwrap();
-        assert!(!game.items.contains_key(&destination));
-        assert_eq!(game.items[&source].quantity, 2);
-        assert_eq!(game.items[&next].quantity, 3);
-        assert_eq!(game.items[&next].condition.hit_enchantment, 0);
-        let facts = &game.actors[&owner].known_equipment;
-        assert_eq!(
-            facts.remembered_condition(next).unwrap().hit_enchantment,
-            4,
-            "shared stale memory is not refreshed from truth"
-        );
-        assert_eq!(
-            facts.curse(next),
-            None,
-            "disagreeing memories are not identification"
-        );
-        assert_eq!(
-            facts.remembered_condition(source),
-            old_owner.remembered_condition(source)
-        );
-        assert_eq!(facts.curse(destination), Some(false));
-        assert_eq!(game.actors[&observer].known_equipment, observer_before);
-        assert!(game
-            .prepare_transfer(owner, destination, Some(1), taking)
-            .is_err());
-        assert!(game.equipment_knowledge_valid(owner));
     }
+    game.actors
+        .get_mut(&owner)
+        .unwrap()
+        .known_equipment
+        .learn_curse(source, true)
+        .unwrap();
+    game.actors
+        .get_mut(&owner)
+        .unwrap()
+        .known_equipment
+        .learn_curse(destination, false)
+        .unwrap();
+    game.actors
+        .get_mut(&observer)
+        .unwrap()
+        .known_equipment
+        .identify(destination, stale)
+        .unwrap();
+    let observer_before = game.actors[&observer].known_equipment.clone();
+    let old_owner = game.actors[&owner].known_equipment.clone();
+    let next = ItemId(game.next_item_id);
+    let plan = game
+        .prepare_transfer(owner, source, Some(1), false)
+        .unwrap();
+    assert_eq!(plan.result(), next);
+    assert!(matches!(
+        plan.outcome(false),
+        OutcomeKind::Dropped { quantity: 1, .. }
+    ));
+    game.apply_prepared_transfer(&plan).unwrap();
+    assert!(!game.items.contains_key(&destination));
+    assert_eq!(game.items[&source].quantity, 2);
+    assert_eq!(game.items[&next].quantity, 3);
+    assert_eq!(game.items[&next].condition.hit_enchantment, 0);
+    let facts = &game.actors[&owner].known_equipment;
+    assert_eq!(
+        facts.remembered_condition(next).unwrap().hit_enchantment,
+        4,
+        "shared stale memory is not refreshed from truth"
+    );
+    assert_eq!(
+        facts.curse(next),
+        None,
+        "disagreeing memories are not identification"
+    );
+    assert_eq!(
+        facts.remembered_condition(source),
+        old_owner.remembered_condition(source)
+    );
+    assert_eq!(facts.curse(destination), Some(false));
+    assert_eq!(game.actors[&observer].known_equipment, observer_before);
+    assert!(game
+        .prepare_transfer(owner, destination, Some(1), false)
+        .is_err());
+    assert!(game.equipment_knowledge_valid(owner));
 }
 
 #[test]
@@ -498,4 +484,168 @@ fn ammunition_generation_and_condition_reject_armor_and_unrelated_capabilities()
         !spec.valid(),
         "projectile and food are incompatible through shared capability shape validation"
     );
+}
+
+#[test]
+fn conditioned_pickup_keeps_destination_only_when_revealed_fields_and_units_match() {
+    enum Memory {
+        None,
+        NumbersBoth,
+        NumbersOnlyOnDestination,
+        CurseOnlyOnDestination,
+    }
+    for (label, memory, compatible, merges) in [
+        ("matching unknown", Memory::None, true, true),
+        (
+            "matching partially known +1",
+            Memory::NumbersBoth,
+            true,
+            true,
+        ),
+        (
+            "known +1 alongside unknown +1",
+            Memory::NumbersOnlyOnDestination,
+            true,
+            false,
+        ),
+        (
+            "known uncursed alongside unknown",
+            Memory::CurseOnlyOnDestination,
+            true,
+            false,
+        ),
+        (
+            "identical appearance, different enchantment",
+            Memory::None,
+            false,
+            false,
+        ),
+    ] {
+        let (mut game, owner, _, source, destination) = ammunition_fixture();
+        let at = game.actors[&owner].location;
+        game.items.edit(source, |item| {
+            item.location = ItemLocation::Ground(at);
+            item.condition.hit_enchantment = if compatible { 1 } else { 2 };
+        });
+        game.items.edit(destination, |item| {
+            item.location = ItemLocation::Carried(owner);
+            item.condition.hit_enchantment = 1;
+        });
+        let condition = game.items[&destination].condition;
+        {
+            let mut owner = game.actors.get_mut(&owner).unwrap();
+            let facts = &mut owner.known_equipment;
+            match memory {
+                Memory::None => {}
+                Memory::NumbersBoth => {
+                    facts.learn_numbers(source, condition).unwrap();
+                    facts.learn_numbers(destination, condition).unwrap();
+                }
+                Memory::NumbersOnlyOnDestination => {
+                    facts.learn_numbers(destination, condition).unwrap();
+                }
+                Memory::CurseOnlyOnDestination => {
+                    facts.learn_curse(destination, false).unwrap();
+                }
+            }
+        }
+        let prior_destination = game.actors[&owner].known_equipment.disclosed(destination);
+        let prior_source = game.actors[&owner].known_equipment.disclosed(source);
+        let plan = game.prepare_transfer(owner, source, Some(1), true).unwrap();
+        let result = plan.result();
+        assert_eq!(result == destination, merges, "{label}");
+        game.apply_prepared_transfer(&plan).unwrap();
+        assert_eq!(
+            game.items[&source].quantity, 2,
+            "{label}: same source remainder"
+        );
+        assert_eq!(
+            game.items[&destination].quantity,
+            if merges { 3 } else { 2 },
+            "{label}: exact destination count",
+        );
+        assert_eq!(
+            game.actors[&owner].known_equipment.disclosed(destination),
+            prior_destination
+        );
+        assert_eq!(
+            game.actors[&owner].known_equipment.disclosed(source),
+            prior_source
+        );
+        assert_eq!(
+            game.actors[&owner].known_equipment.disclosed(result),
+            prior_source
+        );
+    }
+}
+
+#[test]
+fn grounded_result_preserves_each_observers_common_fields_without_spreading_one_sided_facts() {
+    let (mut game, owner, observer, source, destination) = ammunition_fixture();
+    let at = game.actors[&owner].location;
+    game.items
+        .edit(destination, |item| item.location = ItemLocation::Ground(at));
+    // The owner only knows the old pile. The other actor separately knows
+    // the numeric value on both operands, but only the old pile's curse.
+    let condition = game.items[&destination].condition;
+    game.actors
+        .get_mut(&owner)
+        .unwrap()
+        .known_equipment
+        .identify(destination, condition)
+        .unwrap();
+    {
+        let mut other = game.actors.get_mut(&observer).unwrap();
+        other
+            .known_equipment
+            .identify(destination, condition)
+            .unwrap();
+        other
+            .known_equipment
+            .learn_numbers(source, condition)
+            .unwrap();
+    }
+    let plan = game
+        .prepare_transfer(owner, source, Some(1), false)
+        .unwrap();
+    let result = plan.result();
+    assert_ne!(result, destination);
+    game.apply_prepared_transfer(&plan).unwrap();
+    assert_eq!(
+        game.actors[&owner].known_equipment.disclosed(result),
+        crate::ItemKnowledge::default()
+    );
+    let other = &game.actors[&observer].known_equipment;
+    assert_eq!(other.remembered_condition(result), Some(condition));
+    assert_eq!(other.curse(result), None);
+    assert_eq!(game.items[&source].quantity, 2);
+    assert_eq!(game.items[&result].quantity, 3);
+}
+
+#[test]
+fn retained_pickup_identity_cannot_extend_other_observers_one_sided_memory() {
+    let (mut game, owner, observer, source, destination) = ammunition_fixture();
+    let at = game.actors[&owner].location;
+    game.items
+        .edit(source, |item| item.location = ItemLocation::Ground(at));
+    game.items.edit(destination, |item| {
+        item.location = ItemLocation::Carried(owner)
+    });
+    let condition = game.items[&destination].condition;
+    game.actors
+        .get_mut(&observer)
+        .unwrap()
+        .known_equipment
+        .identify(destination, condition)
+        .unwrap();
+    let plan = game.prepare_transfer(owner, source, Some(1), true).unwrap();
+    assert_eq!(plan.result(), destination);
+    game.apply_prepared_transfer(&plan).unwrap();
+    assert_eq!(
+        game.actors[&observer]
+            .known_equipment
+            .disclosed(destination),
+        crate::ItemKnowledge::default()
+    );
+    assert_eq!(game.items[&destination].quantity, 3);
 }

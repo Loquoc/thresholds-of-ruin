@@ -70,8 +70,28 @@ class AsciiInteractionProcesses(ProcessTestCase):
             frame = press("fire")
             return frame if aim(frame, name) else wait_for(lambda f: aim(f, name))
 
-        def shot(before, remaining):
-            frame = self.key(window, "right", wait_for_admission=True)
+        def launch_ready(name):
+            choices = press("abilities")
+            index = [row["id"] for row in choices["ability_choices"]].index("rogue.launch")
+            for _ in range(index):
+                press("down")
+            sources = press("enter")
+            if not any("shortbow" in row for row in sources["projectile_rows"]):
+                wait_for(lambda f: any("shortbow" in row for row in f["projectile_rows"]))
+            frame = press("enter")
+            return frame if aim(frame, name) else wait_for(lambda f: aim(f, name))
+
+        def shot(before, remaining, *, confirm=False):
+            if confirm:
+                preview = press("right")
+                if preview["weapon_preview"] is None or preview["busy"]:
+                    preview = wait_for(lambda f: f["weapon_preview"] and
+                                       "Enter confirms." in (f["projectile_prompt"] or ""))
+                self.assertIn("Enter confirms.", preview["projectile_prompt"])
+                self.assertEqual(view(preview), view(before))
+                frame = self.key(window, "enter", wait_for_admission=True)
+            else:
+                frame = self.key(window, "right", wait_for_admission=True)
             if quantities(frame) != remaining:
                 frame = wait_for(lambda f: quantities(f) == remaining and f["can_admit_intention"])
             self.assertGreater(int(view(frame)["tick"]), int(view(before)["tick"]))
@@ -102,13 +122,33 @@ class AsciiInteractionProcesses(ProcessTestCase):
         self.assertEqual(view(press("escape")), view(before), "cancelled aim is free")
         shot(fire_ready("arrow"), {"arrow": 1, "spare arrow": 3})
         depleted = shot(fire_ready("arrow"), {"spare arrow": 3})
-        replacement = press("fire")
-        if not any(row[2:] == "spare arrow" for row in replacement["projectile_rows"]):
-            replacement = wait_for(lambda f: any(row[2:] == "spare arrow" for row in f["projectile_rows"]))
+        # Both launch paths share the new preference after depletion. The
+        # ability itself retains its normal exact-terms confirmation.
+        replacement = launch_ready("spare arrow")
+        announcement = "You quiver the spare arrow."
+        self.assertEqual(replacement["quiver_notice"], announcement)
         self.assertEqual(view(replacement), view(depleted))
-        self.assertTrue(aim(choose_ammo(replacement, "spare arrow"), "spare arrow"))
-        self.assertEqual(view(press("escape")), view(depleted), "replacement does not fire")
-        shot(fire_ready("spare arrow"), {"spare arrow": 2})
+        cancelled = press("escape")
+        self.assertEqual(view(cancelled), view(depleted), "replacement does not fire")
+        self.assertIsNone(cancelled["quiver_notice"])
+        self.assertEqual(cancelled["messages"]["turn"].count(announcement), 1)
+
+        quick = fire_ready("spare arrow")
+        self.assertIsNone(quick["quiver_notice"])
+        self.assertEqual(view(press("escape")), view(depleted))
+        reusing = launch_ready("spare arrow")
+        self.assertIsNone(reusing["quiver_notice"])
+        first = shot(reusing, {"spare arrow": 2}, confirm=True)
+        self.assertEqual(" ".join(first["messages"]["log"]).count(announcement), 1)
+        shot(fire_ready("spare arrow"), {"spare arrow": 1})
+        empty = shot(fire_ready("spare arrow"), {})
+        unavailable = press("fire")
+        refusal = "No compatible ammunition for this launcher."
+        if unavailable["status"] != refusal:
+            unavailable = wait_for(lambda f: f["status"] == refusal)
+        self.assertIsNone(unavailable["projectile_selection"])
+        self.assertIsNone(unavailable["quiver_notice"])
+        self.assertEqual(view(unavailable), view(empty))
 
     def test_native_equipment_removal_and_unknown_potion_choices(self):
         self.server(scenario="interactions")

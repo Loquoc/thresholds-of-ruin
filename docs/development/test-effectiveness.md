@@ -66,6 +66,30 @@ that explicit diagnosis would never show a recovery count, although the new
 contract requires it. Updating that expectation did not relax the controls that
 keep timing out of ambient description and self-examination.
 
+## Projectile selection and empty ammunition
+
+The live ASCII depletion test caught a distinction missed by the model
+fixture: a fully scanned empty first ammunition page returns a server refusal,
+whereas an empty terminal continuation is a valid page. Both paths now report
+that no compatible ammunition is available. Keep the live exhaustion witness
+and the separate paged model witnesses. The existing exact-preview model test
+also needed to pump the automatic selection after the ammo reply rather than
+press Enter; it still checks the full launch invocation and cancellation.
+
+The moving-target aiming regression must spend the peer's turn after the
+shot is admitted but before the shooter is ready again. Queuing the peer's
+move after the shooter is already ready waits on another shooter action and
+cannot test consecutive shots. Observe the moved target and the consumed
+ammunition before reopening the cursor.
+
+## Equipment shortcut and observation reconciliation
+
+The empty-hand swap tests couple exact requests to new observed equipment
+pictures before asserting the local designation. Changing equipment under the
+old snapshot identity is rejected by the stream validator; fixture updates need
+a new snapshot identity. Keep the live read-only admission count and the
+offhand-only fixture: a later matching socket is not the socket Wield uses.
+
 ## Disclosure and observation boundaries
 
 ### Event-time sighting absence, 5 November 2026
@@ -1918,3 +1942,44 @@ pigment per ring station, including around the circular seam. The production
 model's native review separately covers the tapered tip and loose strips in
 both optical modes; a mesh continuity assertion cannot establish how those
 layers read in combination.
+
+### ASCII projectile landing order
+
+A live ASCII window backed by an ordinary authored encounter presented a
+recoverable arrow on the floor while a flight glyph was still travelling.
+Inspect the drawn tile and glyph from the same native presentation frame;
+the latest observation is intentionally ahead of the map during playback.
+Find the landing in the server's observed result, not at the last visible
+flight point: a miss may recover on a neighbouring square. The empty and
+already-occupied fixtures assert that the exact old glyph survives while the
+arrow is in flight. A separate Escape case checks that fast-forward makes
+the current observed result visible without admitting a player wait. An
+initial version of that case waited for full simulation recovery before
+pressing Escape and read the actor from the action content rather than the
+journal entry; neither was evidence of a playback defect.
+
+### ASCII projectile narration at the landing beat
+
+An authored kestrel miss first showed the three independent preparation,
+flight, and outcome messages in an actual ASCII window. The replacement
+witness checks that the one composed sentence first appears on arrival and
+appears once in the log. An early candidate identified the effect release
+tick as the reaction's clock. The untouched wire showed release at tick
+243 and both the flight and untimed miss published in the outcome at tick
+272. Link the disclosed caster and ability at the outcome boundary, not
+at release time. Cell-directed preparation is also a typed item-start
+with a use-ability action, not necessarily an actor-target ability-start.
+Unit coverage retains independent condition and concealed-source narration
+across split outcomes; native Escape coverage verifies an empty shot is
+announced once without an extra game action.
+
+### Conditioned ammunition pickup identity
+
+A real ASCII window quivered six arrows and picked up three identical
+ones. The original server returned nine units under a new item ID, so
+the existing quiver no longer matched. Check the actual ID before and
+after pickup, then open Fire again without a new auto-quiver announcement.
+Separate transfer tests distinguish equal unknown, equal partial numeric
+knowledge, differing knowledge, and identical appearance with different
+physical enchantment. Ground merges independently retain only each
+observer's common facts, never information learned by a different actor.

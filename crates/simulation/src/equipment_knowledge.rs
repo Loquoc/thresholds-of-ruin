@@ -76,6 +76,28 @@ struct EquipmentFact {
     cursed: Option<bool>,
     protected: Option<bool>,
 }
+impl EquipmentFact {
+    fn remembered_fields(&self) -> (Option<EquipmentNumbers>, Option<bool>, Option<bool>) {
+        (self.numbers, self.cursed, self.protected)
+    }
+
+    fn keep_common(&mut self, other: &Self) {
+        if self.numbers != other.numbers {
+            self.numbers = None;
+        }
+        if self.cursed != other.cursed {
+            self.cursed = None;
+        }
+        if self.protected != other.protected {
+            self.protected = None;
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.numbers.is_none() && self.cursed.is_none() && self.protected.is_none()
+    }
+}
+
 impl<'de> Deserialize<'de> for EquipmentFact {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -107,6 +129,12 @@ impl<'de> Deserialize<'de> for EquipmentFact {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InheritedEquipmentFact(EquipmentFact);
 
+pub(crate) struct MergedEquipmentFact {
+    destination: ItemId,
+    result: ItemId,
+    common: Option<EquipmentFact>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct EquipmentKnowledge(Vec<EquipmentFact>);
@@ -124,26 +152,67 @@ impl EquipmentKnowledge {
         }
         let mut inherited = self.fact(source)?.clone();
         if let Some(merge) = merge {
-            let other = self.fact(merge)?;
-            if inherited.numbers != other.numbers {
-                inherited.numbers = None;
-            }
-            if inherited.cursed != other.cursed {
-                inherited.cursed = None;
-            }
-            if inherited.protected != other.protected {
-                inherited.protected = None;
-            }
+            inherited.keep_common(self.fact(merge)?);
         }
-        if inherited.numbers.is_none()
-            && inherited.cursed.is_none()
-            && inherited.protected.is_none()
-        {
+        if inherited.is_empty() {
             return None;
         }
         inherited.item = result;
         Some(InheritedEquipmentFact(inherited))
     }
+    pub(crate) fn same_revealed_fields(&self, a: ItemId, b: ItemId) -> bool {
+        let fields = |item| self.fact(item).map(EquipmentFact::remembered_fields);
+        fields(a) == fields(b)
+    }
+
+    /// Scope the effect of a merge to this observer's own existing facts.
+    /// Missing facts are not evidence. A retained ID must not extend a known
+    /// destination fact to unexamined incoming units.
+    pub(crate) fn merged_fact(
+        &self,
+        source: ItemId,
+        destination: ItemId,
+        result: ItemId,
+    ) -> Option<MergedEquipmentFact> {
+        let old = self.fact(destination)?;
+        let common = self.fact(source).and_then(|source| {
+            let mut common = old.clone();
+            common.keep_common(source);
+            common.item = result;
+            (!common.is_empty()).then_some(common)
+        });
+        if (result == destination && common.as_ref() == Some(old))
+            || (result != destination && common.is_none())
+        {
+            return None;
+        }
+        Some(MergedEquipmentFact {
+            destination,
+            result,
+            common,
+        })
+    }
+
+    pub(crate) fn remember_merge(&mut self, update: MergedEquipmentFact) {
+        match (self.index(update.result), update.common) {
+            (Ok(index), Some(common)) => self.0[index] = common,
+            (Ok(index), None) => {
+                self.0.remove(index);
+            }
+            (Err(_), Some(common)) => {
+                if !self.can_learn(update.result) {
+                    // Both operands had a retained record. At capacity use
+                    // the retired destination's slot, not some unrelated fact.
+                    if let Ok(index) = self.index(update.destination) {
+                        self.0.remove(index);
+                    }
+                }
+                self.remember_inherited(InheritedEquipmentFact(common));
+            }
+            (Err(_), None) => {}
+        }
+    }
+
     /// Bounded best-effort inheritance cannot prevent a physical transfer.
     /// Explicit identification keeps its existing strict full-memory policy.
     pub(crate) fn remember_inherited(&mut self, inherited: InheritedEquipmentFact) {

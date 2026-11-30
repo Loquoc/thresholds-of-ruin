@@ -525,6 +525,12 @@ fn portable_light_keys_choose_explicit_actions_cancel_and_show_fuel() {
 
 #[test]
 fn dual_device_direction_prompt_offers_explicit_self_without_defaulting_to_it() {
+    for confirm in [Key::Period, Key::Wait] {
+        assert_dual_device_explicit_self(confirm);
+    }
+}
+
+fn assert_dual_device_explicit_self(confirm: Key) {
     let mut snap = snapshot(false);
     let view = &mut Arc::make_mut(&mut snap.state).observation;
     view.inventory[1].identified = true;
@@ -545,7 +551,7 @@ fn dual_device_direction_prompt_offers_explicit_self_without_defaulting_to_it() 
     assert_eq!(app.zap_item(), Some(super::item_target(2)));
     assert_eq!(key(&mut app, Key::Enter), Effect::None);
     assert_eq!(
-        action(key(&mut app, Key::Wait)),
+        action(key(&mut app, confirm)),
         Action::Zap {
             item: super::item_target(2),
             aim: DeviceAim::SelfTarget {}

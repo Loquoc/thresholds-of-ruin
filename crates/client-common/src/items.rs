@@ -1,5 +1,5 @@
 //! Item choices derived solely from the current disclosed inventory and anatomy.
-use tor_protocol::{Action, Direction, ItemTarget, ItemView, Observation};
+use tor_protocol::{Action, Direction, EquipmentSlot, ItemTarget, ItemView, Observation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemOperation {
@@ -12,6 +12,19 @@ pub enum ItemOperation {
     Zap,
     Ignite,
     Extinguish,
+}
+
+/// The first disclosed, matching socket used by the Wield shortcut. This
+/// is not necessarily the anatomy's separate default attack source.
+pub fn wield_socket(slots: &[EquipmentSlot], kind: &EquipmentSlot) -> Option<u16> {
+    if !kind.requires_attack {
+        return None;
+    }
+    slots
+        .iter()
+        .take(u64::BITS as usize)
+        .position(|slot| slot.id == kind.id)
+        .map(|slot| slot as u16)
 }
 
 /// Potential choices in disclosed inventory order. A choice may still be blocked
@@ -149,14 +162,14 @@ pub fn item_action(
                 .slot
                 .as_ref()
                 .ok_or("You can't equip that item.")?;
-            let wield = operation == ItemOperation::Wield;
-            if wield && !kind.requires_attack {
-                return Err("That item isn't wielded as a weapon.".into());
-            }
-            let occupied = if wield {
-                0
+            let slot = if operation == ItemOperation::Wield {
+                if !kind.requires_attack {
+                    return Err("That item isn't wielded as a weapon.".into());
+                }
+                wield_socket(&interactions.slots, kind)
+                    .ok_or("You have no matching weapon socket.")?
             } else {
-                interactions
+                let occupied = interactions
                     .inventory
                     .iter()
                     .fold(0_u64, |slots, candidate| {
@@ -165,24 +178,20 @@ pub fn item_action(
                             .and_then(|index| 1_u64.checked_shl(u32::from(index)))
                             .unwrap_or(0);
                         slots | bit
+                    });
+                interactions
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, slot)| {
+                        let index = u16::try_from(index).ok()?;
+                        let free = 1_u64
+                            .checked_shl(u32::from(index))
+                            .is_some_and(|bit| occupied & bit == 0);
+                        (slot.id == kind.id && free).then_some(index)
                     })
+                    .ok_or("There is no free matching equipment slot. Remove an item first.")?
             };
-            let slot = interactions
-                .slots
-                .iter()
-                .enumerate()
-                .find_map(|(index, slot)| {
-                    let index = u16::try_from(index).ok()?;
-                    let free = 1_u64
-                        .checked_shl(u32::from(index))
-                        .is_some_and(|bit| occupied & bit == 0);
-                    (slot.id == kind.id && free).then_some(index)
-                })
-                .ok_or(if wield {
-                    "You have no matching weapon socket."
-                } else {
-                    "There is no free matching equipment slot. Remove an item first."
-                })?;
             Ok(Action::Equip { item, slot })
         }
     }

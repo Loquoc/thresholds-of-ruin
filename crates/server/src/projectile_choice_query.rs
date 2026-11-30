@@ -181,17 +181,19 @@ impl Engine {
         // An empty continuation page is not proof the menu has no choices.
         // Explain only an exhausted first scan; never scan extra pages for a hint.
         if query.offset == 0 && page.choices.is_empty() && page.next_offset.is_none() {
-            let requirement = match domain {
+            match domain {
                 a::ProjectileChoiceQuery::Launchers if known_unwielded_launcher.get() => {
-                    Some(s::ActionRequirement::WieldLauncher)
+                    return Err(Failure::action_requirement(
+                        s::ActionRequirement::WieldLauncher,
+                    ));
                 }
                 a::ProjectileChoiceQuery::Ammunition { .. } => {
-                    Some(s::ActionRequirement::CompatibleAmmunition)
+                    return Err(Failure::new(
+                        p::ErrorCode::InvalidAction,
+                        "No compatible ammunition for this launcher.",
+                    ));
                 }
-                _ => None,
-            };
-            if let Some(requirement) = requirement {
-                return Err(Failure::action_requirement(requirement));
+                _ => {}
             }
         }
         Ok(page)

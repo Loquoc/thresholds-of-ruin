@@ -799,7 +799,7 @@ fn projectile_launch_queries_exact_launcher_ammunition_then_direction_and_previe
         None,
         "ammo",
     );
-    assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+    assert_eq!(app.continue_fire(), Effect::None);
     let preview = preview_reply(app.input(Input::Key { key: Key::Ascend }));
     assert_eq!(
         preview.invocation,
@@ -834,6 +834,46 @@ fn launch_app() -> App {
 }
 
 #[test]
+fn launch_auto_quivers_a_sole_stack_even_before_a_trailing_empty_page() {
+    let mut app = launch_app();
+    let launcher = EquippedProjectileWeapon {
+        item: super::item_target(81),
+        socket: 10,
+    };
+    let ammo = super::item_target(80);
+    let sources = projectile_open(&mut app);
+    projectile_reply(
+        &mut app,
+        sources,
+        vec![ProjectileChoice::Launcher { launcher }],
+        None,
+        "source",
+    );
+    let first = projectile_query(app.input(Input::Key { key: Key::Enter }));
+    projectile_reply(
+        &mut app,
+        first.clone(),
+        vec![ProjectileChoice::Ammunition { item: ammo }],
+        Some(128),
+        "ammo",
+    );
+    let second = projectile_query(app.continue_fire());
+    assert_eq!(second.offset, 128);
+    assert!(app.projectile_prompt().is_none());
+    projectile_reply(&mut app, second, vec![], None, "trailing empty page");
+    assert_eq!(projectile_query(app.continue_fire()), first);
+    projectile_reply(
+        &mut app,
+        first,
+        vec![ProjectileChoice::Ammunition { item: ammo }],
+        Some(128),
+        "returned ammo",
+    );
+    assert_eq!(app.continue_fire(), Effect::None);
+    assert!(app.projectile_prompt().is_some());
+}
+
+#[test]
 fn fire_auto_selects_the_sole_launcher_and_direction_submits_once() {
     let mut app = launch_app();
     let launcher = EquippedProjectileWeapon {
@@ -859,7 +899,7 @@ fn fire_auto_selects_the_sole_launcher_and_direction_submits_once() {
         "ammo",
     );
     assert_eq!(app.continue_fire(), Effect::None);
-    assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+    assert_eq!(app.quiver_notice(), Some("You quiver the primary sword."));
     let effect = app.input(Input::Key {
         key: Key::NorthEast,
     });
@@ -880,7 +920,13 @@ fn fire_auto_selects_the_sole_launcher_and_direction_submits_once() {
 }
 
 #[test]
-fn cell_aim_enter_submits_one_off_axis_action() {
+fn cell_aim_period_and_enter_submit_one_off_axis_action() {
+    for confirm in [Key::Period, Key::Enter] {
+        assert_cell_aim_confirms_with(confirm);
+    }
+}
+
+fn assert_cell_aim_confirms_with(confirm: Key) {
     let mut app = launch_app();
     let launcher = EquippedProjectileWeapon {
         item: super::item_target(81),
@@ -934,7 +980,7 @@ fn cell_aim_enter_submits_one_off_axis_action() {
         None,
         "ammo",
     );
-    assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+    assert_eq!(app.continue_fire(), Effect::None);
     assert_eq!(app.input(Input::Key { key: Key::Tab }), Effect::None);
     let press = |app: &mut App, key| app.input(Input::Key { key });
     assert_eq!(app.projectile_cursor().unwrap().1, AimBand::Origin);
@@ -953,25 +999,31 @@ fn cell_aim_enter_submits_one_off_axis_action() {
         assert_eq!(app.projectile_cursor().unwrap().1, band);
     }
     assert_eq!(
-        press(&mut app, Key::Enter),
+        press(&mut app, confirm),
         Effect::None,
         "red cursor cannot fire"
     );
     assert_eq!(press(&mut app, Key::Left), Effect::None);
     assert_eq!(
-        press(&mut app, Key::Enter),
+        press(&mut app, confirm),
         Effect::None,
         "hidden cells cannot fire"
     );
     for _ in 0..2 {
         assert_eq!(press(&mut app, Key::Left), Effect::None);
     }
+    assert_eq!(
+        press(&mut app, Key::Wait),
+        Effect::None,
+        "Space cannot fire"
+    );
+    assert!(app.projectile_cursor().is_some());
     let Some(Request::Command {
         command: Command::Act { action },
         ..
-    }) = super::request(app.input(Input::Key { key: Key::Enter }))
+    }) = super::request(app.input(Input::Key { key: confirm }))
     else {
-        panic!("Enter should submit the selected square without confirmation");
+        panic!("{confirm:?} should submit the selected square without confirmation");
     };
     assert!(
         matches!(action, Action::UseAbility { invocation, .. } if invocation ==
@@ -979,7 +1031,12 @@ fn cell_aim_enter_submits_one_off_axis_action() {
             ProjectileDeliverySelection::Launch { launcher, ammunition: ammo }))
     );
     assert!(app.weapon_confirmation.is_none());
-    assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+    assert!(app.projectile_cursor().is_none());
+    assert_eq!(
+        app.input(Input::Key { key: confirm }),
+        Effect::None,
+        "confirmation does not queue twice"
+    );
 }
 
 #[test]
@@ -1037,11 +1094,76 @@ fn quick_fire_checks_each_server_page_and_reuses_only_offered_quiver_ammunition(
     projectile_reply(&mut app, first.clone(), vec![], Some(128), "no-ammo-1");
     let second = projectile_query(app.continue_fire());
     projectile_reply(&mut app, second, vec![], None, "no-ammo-2");
-    assert_eq!(projectile_query(app.continue_fire()), first);
-    projectile_reply(&mut app, first, vec![], None, "no-ammo-finished");
     assert_eq!(app.continue_fire(), Effect::None);
     assert!(app.projectile_prompt().is_none());
-    assert_eq!(app.input(Input::Key { key: Key::Right }), Effect::None);
+    assert!(app.projectile_selection.is_none());
+    assert_eq!(app.status, "No compatible ammunition for this launcher.");
+}
+
+#[test]
+fn distinct_ammo_stacks_split_across_pages_keep_the_explicit_picker() {
+    let mut app = launch_app();
+    let launcher = EquippedProjectileWeapon {
+        item: super::item_target(81),
+        socket: 10,
+    };
+    let first_stack = super::item_target(80);
+    let second_stack = super::item_target(82);
+    let mut snapshot = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+    let view = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
+    let mut spare = view
+        .inventory
+        .iter()
+        .find(|item| item.id == first_stack)
+        .unwrap()
+        .clone();
+    spare.id = second_stack;
+    spare.name = "another stack".into();
+    view.inventory.push(spare);
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    app.ready();
+
+    let sources = projectile_query(app.input(Input::Key { key: Key::Fire }));
+    projectile_reply(
+        &mut app,
+        sources,
+        vec![ProjectileChoice::Launcher { launcher }],
+        None,
+        "source",
+    );
+    let first = projectile_query(app.continue_fire());
+    let original_page = vec![ProjectileChoice::Ammunition { item: first_stack }];
+    projectile_reply(
+        &mut app,
+        first.clone(),
+        original_page.clone(),
+        Some(128),
+        "first",
+    );
+    assert_eq!(
+        app.input(Input::Key { key: Key::Enter }),
+        Effect::None,
+        "do not pick while scanning"
+    );
+    let second = projectile_query(app.continue_fire());
+    let later_page = vec![ProjectileChoice::Ammunition { item: second_stack }];
+    projectile_reply(&mut app, second.clone(), later_page.clone(), None, "second");
+    assert_eq!(projectile_query(app.continue_fire()), first);
+    projectile_reply(&mut app, first, original_page, Some(128), "return");
+    assert_eq!(app.continue_fire(), Effect::None);
+    assert!(app.projectile_prompt().is_none());
+    assert!(app.quiver_notice().is_none());
+    assert_eq!(
+        projectile_query(app.input(Input::Key { key: Key::Right })),
+        second
+    );
+    projectile_reply(&mut app, second, later_page, None, "user next");
+    assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+    assert!(app.projectile_prompt().unwrap().contains("another stack"));
+    assert!(
+        app.quiver_notice().is_none(),
+        "manual choice is not an automatic change"
+    );
 }
 
 #[test]

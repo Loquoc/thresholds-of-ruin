@@ -4,6 +4,9 @@
 //! Messages stay until the player's next command, so nothing is shown for
 //! only a frame. Routine lines the map or status line already show (moving,
 //! waiting, readiness, hit points) are left out.
+mod projectile;
+pub(crate) use projectile::is_projectile_ability;
+use projectile::{Message, ProjectileContext};
 use std::collections::{BTreeMap, VecDeque};
 use tor_client_common::narration::{BasicAttack, Line, Topic};
 use tor_protocol::{AbilityOutcome, ControlHint, Event, Observation, UserMessageStyle};
@@ -63,7 +66,8 @@ const MORE: &str = "--More--";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Messages {
     /// Sentences since the player's last command, with repeat counts.
-    turn: Vec<(String, usize)>,
+    turn: Vec<Message>,
+    pending_shots: usize,
     /// Rows of this turn already paged past.
     seen: usize,
     log: VecDeque<String>,
@@ -74,6 +78,7 @@ pub struct Messages {
 impl Messages {
     /// The player acted: this turn's messages move to the log.
     pub fn begin_turn(&mut self) {
+        self.release_projectiles(u64::MAX, true, |_| false);
         let text = self.text();
         if !text.is_empty() {
             self.log.push_back(text);
@@ -97,8 +102,8 @@ impl Messages {
             return;
         }
         match self.turn.last_mut() {
-            Some((last, count)) if *last == sentence => *count += 1,
-            _ => self.turn.push((sentence, 1)),
+            Some(Message::Text(last, count)) if *last == sentence => *count += 1,
+            _ => self.turn.push(Message::Text(sentence, 1)),
         }
     }
 
@@ -119,11 +124,28 @@ impl Messages {
         status: Option<&tor_protocol::OutcomeStatusFacts>,
         underfoot: Option<&tor_protocol::OutcomeUnderfoot>,
     ) {
+        self.absorb_outcome_inner(lines, tick, status, underfoot, None);
+    }
+
+    fn absorb_outcome_inner(
+        &mut self,
+        lines: &[Line],
+        tick: u64,
+        status: Option<&tor_protocol::OutcomeStatusFacts>,
+        underfoot: Option<&tor_protocol::OutcomeUnderfoot>,
+        mut projectiles: Option<ProjectileContext<'_>>,
+    ) {
         let bear_trap_triggered = lines.iter().any(|line| {
             matches!(&line.topic, Topic::Combat(tor_protocol::CombatEventView::Condition { condition })
                 if condition.id == "rogue.bear_trap")
         });
         for line in lines {
+            if projectiles
+                .as_mut()
+                .is_some_and(|context| context.compose(self, line))
+            {
+                continue;
+            }
             match &line.topic {
                 Topic::Own(Event::AbilityStarted { ability, .. })
                 | Topic::Combat(tor_protocol::CombatEventView::Ability { ability, .. })
@@ -294,8 +316,11 @@ impl Messages {
             return self.push(finished);
         };
         let mut learned = None;
-        self.turn
-            .retain(|(sentence, _)| match parts(sentence, "You begin to ") {
+        self.turn.retain(|message| {
+            let Message::Text(sentence, _) = message else {
+                return true;
+            };
+            match parts(sentence, "You begin to ") {
                 Some((verb, began)) if completion.starts_with(verb.trim_end_matches('e')) => {
                     if began != name && began != "item" {
                         learned = Some(began);
@@ -303,7 +328,8 @@ impl Messages {
                     false
                 }
                 _ => true,
-            });
+            }
+        });
         self.push(finished);
         if let Some(learned) = learned {
             self.push(format!("It was {}.", crate::item_phrase(&learned, 1)));
@@ -372,12 +398,12 @@ impl Messages {
     pub fn text(&self) -> String {
         self.turn
             .iter()
-            .map(|(sentence, count)| {
-                if *count > 1 {
-                    format!("{sentence} (x{count})")
-                } else {
-                    sentence.clone()
+            .map_while(|message| match message {
+                Message::Text(sentence, count) if *count > 1 => {
+                    Some(format!("{sentence} (x{count})"))
                 }
+                Message::Text(sentence, _) => Some(sentence.clone()),
+                Message::Shot(_) => None,
             })
             .collect::<Vec<_>>()
             .join("  ")

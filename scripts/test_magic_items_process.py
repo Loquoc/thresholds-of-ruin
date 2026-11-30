@@ -768,9 +768,9 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.native_press(window, native, "z", "zap")
         aimed = self.native_press(window, native, "Return", "enter")
         self.assertEqual(aimed["zap_item"], wand["id"])
-        # Unshifted period is the real native Wait key; in dual aim it selects
-        # explicit Self instead of waiting or emitting a zero direction.
-        changed = self.native_press(window, native, "period", "wait",
+        # Unshifted period selects explicit Self in dual aim instead of
+        # waiting or emitting a zero direction.
+        changed = self.native_press(window, native, "period", "period",
                                     wait_for_ready=True, wait_for_admission=True)
         self.assertIsNone(changed["zap_item"])
         self.assertEqual(charges(changed, wand["id"]), 2)

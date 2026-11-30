@@ -49,6 +49,11 @@ const KEY_STAGES: &[KeyStage] = &[
 impl App {
     /// Reduce one native or driver input to local state and a shell effect.
     pub fn input(&mut self, input: Input) -> Effect {
+        // Keep the presented map fresh for live input. Escape keeps its
+        // normal cancellation precedence and may skip the flight explicitly.
+        if !matches!(input, Input::Key { key: Key::Escape }) && self.playback.skip_projectiles() {
+            self.release_projectile_messages(true);
+        }
         // A pending weapon swap blocks everything; a screenshot is taken over
         // any screen.
         let first = self
@@ -589,6 +594,11 @@ impl App {
             self.status = "Cancelled.".into();
             return Some(Effect::None);
         }
+        if self.playback.skip_projectiles() {
+            self.release_projectile_messages(true);
+            self.status = "Skipped projectile playback.".into();
+            return Some(Effect::None);
+        }
         self.status = "Nothing to cancel. Press S to save and close, or # for commands.".into();
         Some(Effect::None)
     }
@@ -992,7 +1002,7 @@ impl App {
                     }
                 }
             }
-            Key::Enter | Key::Wait | Key::Travel => {
+            key if key.confirms_square() || matches!(key, Key::Wait | Key::Travel) => {
                 let target = self
                     .state
                     .as_ref()
@@ -1019,7 +1029,7 @@ impl App {
 
     fn look_cursor_key(&mut self, key: Key) -> Option<Effect> {
         let cursor = self.look_cursor?;
-        if matches!(key, Key::Enter | Key::Look | Key::Wait) {
+        if key.confirms_square() || matches!(key, Key::Look | Key::Wait) {
             self.look_cursor = None;
             self.status.clear();
             return Some(self.look_at(cursor));
@@ -1096,7 +1106,8 @@ impl App {
             Key::Look => {
                 if let Some(state) = &self.state {
                     self.look_cursor = Some(state.state().observation.position);
-                    self.status = "Look at what? hjklyubn moves, . or ; picks, Esc cancels.".into();
+                    self.status =
+                        "Look at what? hjklyubn moves; . or Enter examines; Esc cancels.".into();
                 }
                 Effect::None
             }
@@ -1138,7 +1149,7 @@ impl App {
                 Effect::None
             }
             Key::Abilities => self.open_ability_choices(),
-            Key::Wait => self.act(Action::Wait),
+            key if key.wait_binding() => self.act(Action::Wait),
             Key::Control => self.request(Request::AcquireControl),
             Key::Release => self.request(Request::ReleaseControl),
             Key::ResumeIntention | Key::CancelIntention => self.resume_or_cancel_intention(key),
@@ -1240,7 +1251,8 @@ impl App {
         }
         if let Some(state) = self.state.as_ref().filter(|s| s.has_control()) {
             self.travel_cursor = Some(state.state().observation.position);
-            self.status = "Travel where? hjklyubn moves, < > stairs, . goes, Esc cancels.".into();
+            self.status =
+                "Travel where? hjklyubn moves; < > stairs; . or Enter travels; Esc cancels.".into();
         } else {
             self.status = "Acquire control before travelling.".into();
         }

@@ -73,10 +73,42 @@ pub struct ActorSpan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flight {
     pub caster: Option<ActorTarget>,
+    pub ability: Option<ContentRef>,
+    /// The disclosed release time, which may precede the commit boundary.
     pub tick: u64,
+    /// Timeline tick of the outcome carrying the flight. Untimed reaction
+    /// facts are associated at this boundary, not at the release time.
+    pub outcome_tick: u64,
     pub delivery: EffectDelivery,
     pub segments: Vec<Vec<Position>>,
+    pub anchors: Vec<EffectAnchor>,
+    pub presentation: EffectPresentation,
     pub frame: u64,
+}
+
+/// The disclosed identity used to associate a flight and a result without
+/// comparing narration or geometry. Concealed sources do not produce a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlightSource {
+    pub caster: ActorTarget,
+    pub ability: String,
+    pub outcome_tick: u64,
+}
+
+impl FlightSource {
+    pub fn matches(&self, caster: Option<ActorTarget>, ability: &ContentRef, tick: u64) -> bool {
+        caster == Some(self.caster) && ability.id == self.ability && tick == self.outcome_tick
+    }
+}
+
+impl Flight {
+    pub fn source(&self) -> Option<FlightSource> {
+        Some(FlightSource {
+            caster: self.caster?,
+            ability: self.ability.as_ref()?.id.clone(),
+            outcome_tick: self.outcome_tick,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,25 +274,38 @@ impl Timeline {
     }
 
     fn combat(&mut self, event: &CombatEventView, tick: u64, frame: u64) {
-        let flight = |flights: &[Flight], caster: Option<ActorTarget>| {
-            caster.and_then(|caster| {
-                flights
-                    .iter()
-                    .rposition(|flight| flight.caster == Some(caster) && flight.tick == tick)
-            })
-        };
+        let flight =
+            |flights: &[Flight], caster: Option<ActorTarget>, ability: Option<&ContentRef>| {
+                caster.and_then(|caster| {
+                    flights.iter().rposition(|flight| {
+                        flight.caster == Some(caster)
+                            && flight.outcome_tick == tick
+                            && match (flight.ability.as_ref(), ability) {
+                                (Some(flight), Some(result)) => flight.id == result.id,
+                                _ => true,
+                            }
+                    })
+                })
+            };
         match event {
             CombatEventView::Effect {
                 caster,
+                ability,
                 tick: effect_tick,
                 delivery,
                 segments,
+                anchors,
+                presentation,
                 ..
             } => self.flights.push(Flight {
                 caster: *caster,
+                ability: ability.clone(),
                 tick: *effect_tick,
+                outcome_tick: tick,
                 delivery: *delivery,
                 segments: segments.clone(),
+                anchors: anchors.clone(),
+                presentation: presentation.clone(),
                 frame,
             }),
             CombatEventView::Ability {
@@ -268,7 +313,7 @@ impl Timeline {
                 target,
                 outcome,
                 strike,
-                ..
+                ability,
             } => {
                 if let Some(caster) = caster {
                     if let Some(span) = self
@@ -284,7 +329,7 @@ impl Timeline {
                     }
                 }
                 if let Some(target) = target {
-                    let linked = flight(&self.flights, *caster);
+                    let linked = flight(&self.flights, *caster, Some(ability));
                     self.react(*target, tick, outcome_kind(*outcome), linked, frame);
                 }
             }
@@ -293,7 +338,7 @@ impl Timeline {
                 target,
                 outcome,
             } => {
-                let linked = flight(&self.flights, *caster);
+                let linked = flight(&self.flights, *caster, None);
                 self.react(*target, tick, outcome_kind(*outcome), linked, frame);
             }
             CombatEventView::AnonymousAbility {
@@ -301,7 +346,7 @@ impl Timeline {
                 target: Some(target),
                 outcome,
             } => {
-                let linked = flight(&self.flights, *caster);
+                let linked = flight(&self.flights, *caster, None);
                 self.react(*target, tick, outcome_kind(*outcome), linked, frame);
             }
             CombatEventView::Died { actor, .. } => {
