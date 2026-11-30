@@ -344,6 +344,17 @@ fn deliver_presentation(
         deliver(event)?;
     }
     if let ServerMessage::Update { update } = message {
+        if let UpdateBody::Outcome {
+            event: Some(entry), ..
+        } = &update.body
+        {
+            if connection.state.has_control()
+                && entry.actor == connection.state.actor()
+                && stayed_after_move(&entry.content)
+            {
+                deliver(Event::Status("You try to move but stay in place.".into()))?;
+            }
+        }
         if let UpdateBody::Intention {
             failure: Some(reason),
             ..
@@ -353,6 +364,13 @@ fn deliver_presentation(
         }
     }
     Ok(())
+}
+
+/// A move can consume time without changing position, for example after a
+/// failed plane movement check. Do not guess which rule caused it.
+fn stayed_after_move(content: &HistoryContent) -> bool {
+    matches!(content, HistoryContent::Action { action: Action::Move { .. }, event }
+        if matches!(event.as_ref(), tor_protocol::Event::Waited))
 }
 
 /// Spans retained before the shared timeline starts a fresh generation.
@@ -787,6 +805,32 @@ pub(crate) fn test_channel() -> (crate::Net, async_mpsc::Receiver<Input>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_move_that_resolved_as_waiting_reports_no_progress() {
+        let content = |action, event| HistoryContent::Action {
+            action,
+            event: Box::new(event),
+        };
+        assert!(stayed_after_move(&content(
+            Action::Move {
+                direction: Direction::East
+            },
+            tor_protocol::Event::Waited,
+        )));
+        assert!(!stayed_after_move(&content(
+            Action::Wait,
+            tor_protocol::Event::Waited
+        )));
+        assert!(!stayed_after_move(&content(
+            Action::Move {
+                direction: Direction::East
+            },
+            tor_protocol::Event::Moved {
+                direction: Direction::East
+            },
+        )));
+    }
 
     fn stepping(revision: u64, index: usize, own: bool) -> Box<View> {
         use tor_client_common::compositor::{ActorSpan, SpanEnd, SpanKind};

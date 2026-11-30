@@ -450,7 +450,8 @@ These focused commands are not substitutes for the independent maintenance gate 
 
 WASD, arrows or numpad move relative to the camera (two keys make a diagonal;
 holding repeats). Q/E turn the camera in 45-degree steps, the mouse wheel zooms.
-Space waits, R/F (or `<`/`>`, PageUp/PageDown) climb and descend, M opens
+Space waits, R/F (or `<`/`>`, PageUp/PageDown) climb and descend, P requests a
+return to your home plane when available, M opens
 the map and journal, Tab takes control, Esc closes
 the pack or quits. Stepping into
 a hostile creature attacks it, as in the ASCII client.

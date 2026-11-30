@@ -90,7 +90,7 @@ use tor_protocol::{ActorId, ActorTarget, Direction, ItemClass, Position};
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const HELP: &str = "WASD/arrows: move   Q/E: turn   wheel: zoom   click: act   G: pick up   Alt/F3: loot labels   \
-X: door   I: pack   Space: wait   R/F: up/down   M: map   Tab: control   Esc: close/quit";
+X: door   I: pack   Space: wait   R/F: up/down   P: return plane   M: map   Tab: control   Esc: close/quit";
 
 pub fn run() -> Result<(), Error> {
     run_with(std::env::args().skip(1).collect())

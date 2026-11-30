@@ -58,6 +58,156 @@ class AbilityTrace:
 class Native3DProcesses(ProcessTestCase):
     graphical = True
 
+    def test_ethereal_step_into_ghost_attacks_its_visible_upper_body(self):
+        self.server(scenario="haunted-chapel", seed=7, wizard=True)
+        player, _ = self.client()
+        wizard = self.wizard()
+        for _ in range(3):
+            self.act(player, {"type": "move", "direction": "east"})
+        self.wizard_command(wizard, "item give self identity item.potion.veil-incense")
+        frame = self.request(player, {"type": "snapshot"})
+        potion = next(item["id"] for item in frame["state"]["observation"]["inventory"]
+                      if item.get("identity") == "item.potion.veil-incense")
+        self.act(player, {"type": "drink", "item": potion})
+        player.stop()
+        wizard.stop()
+        attacks = []
+        def observe(message):
+            if message.get("type") != "update":
+                return
+            body = message["update"]["body"]
+            event = body.get("event") or {}
+            action = (event.get("content") or {}).get("action") or {}
+            if action.get("type") == "use_ability" and action.get("id") == "basic_melee":
+                attacks.append(action)
+        relay = StreamRelay(self.address, on_server_message=observe)
+        self.addCleanup(relay.close)
+        window = self.launch_connected("chapel-ethereal-bump", address=relay.address)
+        frame = self.captured(window, lambda f: f["has_control"] and f["can_act"] and not f["busy"])
+        native = self.native_keys(window)
+        previous = int(frame["tick"])
+        frame = self.tap(window, native, "d", lambda f: int(f["tick"]) > previous)
+        ghost = next(actor for actor in frame["actors"] if actor["name"] == "ghost")
+        self.assertTrue(ghost["hostile"])
+        self.tap(window, native, "d", lambda f: bool(attacks) or bool(f["status"]))
+        self.assertTrue(attacks, "stepping into the ghost must attack its visible body")
+        self.assertEqual(attacks[0]["invocation"]["aim"],
+                         {"kind": "actor_target", "target": ghost["target"]})
+        self.escape_window(window, native)
+
+    def test_chapel_ethereal_glide_and_voluntary_return(self):
+        self.server(scenario="haunted-chapel", seed=7, wizard=True)
+        player, frame = self.client()
+        wizard = self.wizard()
+        self.wizard_command(wizard, "teleport 1 2 3 1 0")
+        self.wizard_command(wizard, "teleport 2 1002 0 1 0")
+        self.wizard_command(wizard, "item give self identity item.potion.veil-incense")
+        frame = self.request(player, {"type": "snapshot"})
+        potion = next(item["id"] for item in frame["state"]["observation"]["inventory"]
+                      if item.get("identity") == "item.potion.veil-incense")
+        frame = self.act(player, {"type": "drink", "item": potion})
+        plane = frame["state"]["observation"]["plane"]["plane"]["description"]
+        self.assertNotEqual(plane, "the material world", "the incense must shift the player")
+        player.stop()
+        wizard.stop()
+        watcher, _ = self.client(token=SPECTATOR_TOKEN, observe=True)
+        movements = []
+        returns = []
+        def observe(message):
+            if message.get("type") != "update":
+                return
+            body = message["update"]["body"]
+            event = body.get("event") or {}
+            content = event.get("content") or {}
+            if content.get("action", {}).get("type") == "move":
+                movements.append(content.get("event", {}).get("type"))
+            if content.get("action", {}).get("type") == "return_plane":
+                returns.append(content.get("event", {}).get("type"))
+        relay = StreamRelay(self.address, on_server_message=observe)
+        self.addCleanup(relay.close)
+        window = self.launch_connected("chapel-ethereal", address=relay.address)
+        frame = self.captured(window, lambda f: f["has_control"] and f["can_act"] and not f["busy"])
+        origin = frame["world_feet"]
+        native = self.native_keys(window)
+        for _ in range(6):
+            previous = int(frame["tick"])
+            frame = self.tap(window, native, "d", lambda f: int(f["tick"]) > previous
+                             or f["status"] == "Caught up. Act again.")
+            if "moved" in movements and "waited" in movements:
+                break
+        self.assertIn("waited", movements, "a failed glide must consume time")
+        self.assertIn("moved", movements, "a successful glide must move the player")
+        self.assertIn('"status":"You try to move but stay in place."',
+                      window.stdout_path.read_text(encoding="utf-8"))
+        self.assertNotEqual(frame["world_feet"], origin)
+        for _ in range(3):
+            self.tap(window, native, "p", lambda f: "plane_returned" in returns
+                     or f["status"] == "Caught up. Act again.")
+            if "plane_returned" in returns:
+                break
+        self.assertIn("plane_returned", returns, "P must submit the return after playback catches up")
+        observed = self.request(watcher, {"type": "observe"})
+        self.assertEqual(observed["state"]["observation"]["plane"]["plane"]["description"],
+                         "the material world", "P must request a voluntary return")
+        self.escape_window(window, native)
+
+    def test_chapel_glimpsed_ghost_can_be_attacked_with_native_mouse(self):
+        self.server(scenario="haunted-chapel", seed=7)
+        player, frame = self.client()
+        for _ in range(3):
+            frame = self.act(player, {"type": "move", "direction": "east"})
+        for _ in range(50):
+            observation = frame["state"]["observation"]
+            ghost = next((actor for actor in observation["visible_actors"]
+                          if actor.get("asset") == "creature.undead.ghost.haunted-chapel"), None)
+            if ghost is not None:
+                break
+            frame = self.act(player, {"type": "wait"})
+        else:
+            self.fail("seed 7 did not produce a ghost glimpse")
+        player.stop()
+        attacks = []
+        def observe(message):
+            if message.get("type") == "update":
+                body = message["update"]["body"]
+                event = body.get("event") or {}
+                action = event.get("content", {}).get("action", {})
+                if action.get("type") == "use_ability" and action.get("id") == "basic_melee":
+                    attacks.append(action)
+        relay = StreamRelay(self.address, on_server_message=observe)
+        self.addCleanup(relay.close)
+        window = self.launch_connected("chapel-attack", address=relay.address)
+        initial = self.captured(window, lambda f: f["has_control"] and not f["busy"]
+                                and any(a["name"] == "ghost" and a["model_ready"] for a in f["actors"]))
+        target = next(actor for actor in initial["actors"] if actor["name"] == "ghost")
+        self.assertTrue(target["hostile"], "the glimpsed ghost must be an attackable hostile")
+        self.assertIsNotNone(target["screen"])
+        mouse = self.native_mouse(window)
+        native = self.native_keys(window)
+        mouse(target["screen"])
+        self.captured(window, lambda f: f["hover"]["title"] == "Ghost")
+        try:
+            mouse(target["screen"], True)
+            self.captured(window, lambda f: "Left" in f["mouse"] and not f["busy"])
+        finally:
+            mouse(target["screen"], False)
+        self.assertEqual(len(attacks), 1, "the click must execute a basic attack")
+        self.assertEqual(attacks[0]["invocation"]["aim"],
+                         {"kind": "actor_target", "target": target["target"]})
+        self.escape_window(window, native)
+
+    def test_haunted_chapel_player_has_human_model(self):
+        self.server(scenario="haunted-chapel")
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--capture", self.directory / "chapel-player",
+            "--capture-every", "0.5",
+        ], executable=executable)
+        frame = self.captured(window, lambda f: f["has_control"] and not f["busy"]
+                              and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
+        player = next(a for a in frame["actors"] if a["is_self"])
+        self.assertIn(":Human:", player["appearance_key"])
+
     def test_complete_peaceful_menagerie_renders_and_waits_without_hostility(self):
         self.server(scenario="peaceful-menagerie")
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))

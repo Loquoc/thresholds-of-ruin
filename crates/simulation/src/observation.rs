@@ -1438,6 +1438,17 @@ impl Game {
                 if !cells.contains(&location) {
                     continue;
                 }
+                if let Some(combat) = &mut view.combat {
+                    if !combat.actors.iter().any(|(actor, ..)| *actor == other_id) {
+                        if let Some(row) = self.combat_actor_view(
+                            id,
+                            other_id,
+                            crate::perception::ActorDisclosure::Creature,
+                        ) {
+                            combat.actors.push(row);
+                        }
+                    }
+                }
                 let other = &self.actors[&other_id];
                 view.visible_actors.push(ActorView {
                     presentation: None,

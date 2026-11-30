@@ -2369,6 +2369,11 @@ fn haunted_chapel_ghost_uses_the_same_disclosed_body_on_both_planes() {
         .expect("seed 7 gives at least one material glimpse");
     assert_eq!(material.model, CreatureModel::Ghost);
     assert!(material.appearance_seed.is_some());
+    assert!(material.hostile, "a glimpsed ghost is a hostile target");
+    assert!(matches!(
+        tor_client_3d_model::attack_at_hand(&project(&engine), material.id),
+        Some(tor_client_3d_model::Cmd::Attack(id)) if id == material.id
+    ));
 
     // Put the chapel's real potion in hand without routing through the
     // vestry; ordinary drinking still drives the authored plane shift.

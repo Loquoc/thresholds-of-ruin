@@ -56,6 +56,16 @@ fn action(state: &ClientState, command: Cmd) -> Result<Action, String> {
     }
 }
 
+#[test]
+fn return_plane_uses_an_ordinary_authorized_action() {
+    assert_eq!(action(&state(), Cmd::ReturnPlane), Ok(Action::ReturnPlane));
+    let mut snapshot = state().reset_snapshot().unwrap();
+    snapshot.has_control = false;
+    snapshot.readiness.admission = false;
+    let observer = ClientState::from_snapshot(snapshot).unwrap();
+    assert!(action(&observer, Cmd::ReturnPlane).is_err());
+}
+
 fn used(id: &str, aim: AbilityAim) -> Action {
     Action::UseAbility {
         id: id.into(),

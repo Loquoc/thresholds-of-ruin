@@ -243,6 +243,17 @@ fn chapel_ghosts_strike_across_the_planes_and_glimpses_allow_a_strike_back() {
             .find(|seen| seen.id != state.observation.self_target)
             .map(|seen| seen.id);
         if let Some(ghost) = ghost.filter(|_| !struck_back) {
+            assert!(
+                state
+                    .observation
+                    .combat
+                    .as_ref()
+                    .unwrap()
+                    .actors
+                    .iter()
+                    .any(|row| row.actor == ghost && row.hostile),
+                "a glimpsed ghost must be disclosed as hostile"
+            );
             // A glimpse shows the ghost as an ordinary target; a plain strike
             // at it is admitted, though it cannot harm the ghost.
             let action = engine
