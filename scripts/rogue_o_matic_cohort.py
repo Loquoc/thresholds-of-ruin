@@ -2,7 +2,7 @@
 
 import argparse
 import hashlib
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.util import find_spec
@@ -120,6 +120,32 @@ def summarize_equipment(rows):
     return {"runs_reporting_equipment": reported, "equipment_opportunity_totals": totals}
 
 
+def summarize_deaths(rows):
+    causes = Counter()
+    conditions = Counter()
+    reported = 0
+    for row in rows:
+        if row["terminal"] != "death":
+            continue
+        causes[death_cause(row)] += 1
+        events = row.get("events_since_previous_action")
+        if not isinstance(events, list) or type(row.get("actions")) is not int or row["actions"] < 1:
+            continue
+        reported += 1
+        seen = set()
+        for event in events:
+            if isinstance(event, dict) and event.get("type") == "condition":
+                condition = event.get("condition")
+                if isinstance(condition, dict) and isinstance(condition.get("id"), str):
+                    seen.add(condition["id"])
+        conditions.update(seen)
+    return {
+        "deaths_by_cause": dict(sorted(causes.items())),
+        "deaths_reporting_final_action_events": reported,
+        "deaths_with_final_condition_event": dict(sorted(conditions.items())),
+    }
+
+
 def summarize(rows):
     reached = Counter(map(reported_max_depth, rows))
     unobserved = reached.pop(0, 0)
@@ -138,8 +164,7 @@ def summarize(rows):
         "amulets_acquired": acquisitions,
         "max_depth": max(reached, default=0),
         "runs_by_max_depth": distribution,
-        "deaths_by_cause": dict(sorted(Counter(
-            death_cause(row) for row in rows if row["terminal"] == "death").items())),
+        **summarize_deaths(rows),
         **summarize_equipment(rows),
         "results": rows,
     }
@@ -291,15 +316,82 @@ def trace_rows(log):
         yield row if is_trace_row(row) else None
 
 
+class MapCoverage:
+    """Find the longest observed time spent on one floor with no increase in mapped cells."""
+
+    def __init__(self):
+        self.previous_map = None
+        self.previous_tick = 0
+        self.start_tick = 0
+        self.longest = None
+
+    def observe(self, row):
+        if row is None or row.get("floor") is None:
+            self.previous_map = None
+            return
+        cells, tick = row.get("known_cells"), row.get("tick")
+        if type(cells) is not int or cells < 0 or type(tick) is not int:
+            self.previous_map = None
+            return
+        current_map = row["floor"], cells
+        if current_map != self.previous_map or tick < self.previous_tick:
+            self.start_tick = tick
+        elif tick > self.start_tick:
+            elapsed = tick - self.start_tick
+            if self.longest is None or elapsed > self.longest["elapsed_ticks"]:
+                self.longest = {"floor": row["floor"], "known_cells": cells, "start_tick": self.start_tick,
+                                "end_tick": tick, "elapsed_ticks": elapsed}
+        self.previous_map = current_map
+        self.previous_tick = tick
+
+
+class DecisionTiming:
+    """Charge game time between adjacent observations to the earlier decision."""
+
+    def __init__(self):
+        self.actions: Counter[str] = Counter()
+        self.ticks: dict[str, Counter[str]] = defaultdict(Counter)
+        self.previous_decision: tuple[str, str] | None = None
+        self.previous_tick: int | None = None
+
+    def observe(self, row):
+        tick = row.get("tick") if row else None
+        reason = row.get("reason") if row and "terminal" not in row else None
+        if (self.previous_decision and type(tick) is int and self.previous_tick is not None
+                and tick >= self.previous_tick):
+            previous_reason, action = self.previous_decision
+            self.ticks[previous_reason][action] += tick - self.previous_tick
+        self.previous_tick = tick if type(tick) is int else None
+        self.previous_decision = None
+        if isinstance(reason, str) and reason:
+            self.actions[reason] += 1
+            self.previous_decision = reason, row["action"]["type"]
+
+    def report(self):
+        totals = Counter({reason: costs.total() for reason, costs in self.ticks.items()})
+        return {"actions_by_reason": dict(self.actions.most_common()),
+                "elapsed_ticks_by_reason": dict(totals.most_common()),
+                "elapsed_ticks_by_reason_and_action": {reason: dict(costs) for reason, costs in self.ticks.items()}}
+
+
 def trace_report(path):
     progress = {"actions": 0, "max_depth": 0, "amulet_acquired": False,
                 "closest_return_floor": None}
+    coverage = MapCoverage()
+    timing = DecisionTiming()
     visits = FloorVisits()
     terminal = None
     last_move = None
     previous_origin = None
+    unknown_message = None
     with path.open("rb") as log:
         for row in trace_rows(log):
+            coverage.observe(row)
+            timing.observe(row)
+            if row and unknown_message and row.get("terminal") == unknown_message:
+                row = {**row, "terminal": "unknown_outcome", "result_message": unknown_message}
+            result = row.get("result", {}) if row and "action" in row else {}
+            unknown_message = result.get("message") if result.get("status") == "unknown_outcome" else None
             terminal = None
             if row is None:
                 # Costs and transitions need consecutive observations. Totals from intact rows survive.
@@ -338,7 +430,9 @@ def trace_report(path):
             if progress["amulet_acquired"]:
                 closest = progress["closest_return_floor"]
                 progress["closest_return_floor"] = floor if closest is None else min(closest, floor)
-    progress.update(floors=visits.floors, stair_transitions=visits.transitions)
+    if coverage.longest is not None:
+        progress["longest_unchanged_map"] = coverage.longest
+    progress.update(floors=visits.floors, stair_transitions=visits.transitions, **timing.report())
     return terminal, progress
 
 
@@ -423,6 +517,8 @@ def main():
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--scenario", type=Path, default=ROOT / "scenarios/rogue")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--policy-dir", type=Path, default=ROOT / "scripts",
+                        help="directory of Rogue policy modules to snapshot and run")
     parser.add_argument("--actor", type=int, default=1)
     parser.add_argument("--budget", type=int, default=20_000)
     parser.add_argument("--timeout", type=int, default=900)
@@ -436,10 +532,15 @@ def main():
     if args.budget < 1 or args.timeout < 1:
         parser.error("Budget and timeout must be positive")
 
+    policy_source = args.policy_dir.resolve()
+    missing = [name for name in POLICY_FILES if not (policy_source / name).is_file()]
+    if missing:
+        parser.error(f"Missing policy files in {policy_source}: {', '.join(missing)}")
+
     output = args.output.resolve()
     output.mkdir(parents=True)
     server, scenario = args.server.resolve(), args.scenario.resolve()
-    policy_path, policy_hashes = snapshot_policy(ROOT / "scripts", output)
+    policy_path, policy_hashes = snapshot_policy(policy_source, output)
     inputs = campaign_inputs(server, scenario, args.actor, policy_path)
     inputs["policy_sources_sha256"] = policy_hashes
     bindings = find_spec("tor_client_bot")
