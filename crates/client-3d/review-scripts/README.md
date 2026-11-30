@@ -53,6 +53,31 @@ biting, braking, and returning to flight. The front comparison shows both
 wings swept back for a narrow silhouette at the bite, then spread for braking;
 the oblique view shows the head still leading the dive.
 
+[Dragon breath](dragon-breath.json) shows the late inhale, release, and
+sustained open jaw from matched side and oblique views. Watch the skull tip
+from looking up during the inhale to facing forward while the neck extends.
+This plays the Dragon's motion, not a live breath effect.
+
+[Rattlesnake bite](rattlesnake-bite.json) is a close-up of the windup,
+contact, and recovery. The forked tongue should stay behind the jaw
+during the bite rather than protruding ahead of the fangs.
+
+[Griffin roar](griffin-roar.json) shows the head lift ahead of the call.
+The wings should begin folded, fan out as the beak opens, and fold again
+at the end of the display.
+
+[Kestrel talon strike](kestrel-talon-strike.json) compares talon contact
+with the recovery where the tail lowers, then returns to its flight angle.
+The oblique angle shows the tail while the front angle shows both feet.
+
+[Ice freezing touch](ice-freezing-touch.json) shows the guard fan opening
+in the windup. The other fan still leads at contact, and both settle
+after the reach. The script plays the motion without a live cold effect.
+
+[Aquator corrosion](aquator-corrosion.json) shows both tendrils reaching
+at contact. Look at their orange tips in the recovery frame: they curl back
+before returning to their resting sway. This plays the motion, not the effect.
+
 For a deterministic capture, set an actor's optional `"held_item"` to a model name
 such as `"LongSword"` or `"Staff"`. Biped and Centaur rigs use the same right-hand
 attachment as exploration. An optional `"held_asset"` selects a visual appearance,

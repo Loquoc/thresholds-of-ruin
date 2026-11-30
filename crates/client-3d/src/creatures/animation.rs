@@ -3568,10 +3568,14 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
     let (w, gag, _) = antic(a);
     let spring = if gag == 0 { w * fun * calm } else { 0.0 };
     let attack_weights = |motion: Move, phase: f32| {
-        let (gather, strike, _) = rogue::timing(motion, phase);
-        (gather, if motion.offensive() { strike } else { 0.0 })
+        let (gather, strike, active) = rogue::timing(motion, phase);
+        if motion.offensive() {
+            (gather, strike, active)
+        } else {
+            (gather, 0.0, 0.0)
+        }
     };
-    let (gather, strike) = m.map_or((0.0, 0.0), |motion| attack_weights(motion, t));
+    let (gather, strike, attack) = m.map_or((0.0, 0.0, 0.0), |motion| attack_weights(motion, t));
     if rogue::place(rig, a, fun, joints) {
         return;
     }
@@ -3586,7 +3590,7 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
             // out of its lunge, even during the live corridor-facing pre-roll.
             let (gather, strike) = match (a.dead, a.death_entry) {
                 (Some(_), Some(entry)) => entry.action.map_or((0.0, 0.0), |(motion, phase)| {
-                    let (g, s) = attack_weights(motion, phase);
+                    let (g, s, _) = attack_weights(motion, phase);
                     let release = 1.0 - ease((a.time - entry.started_at) / 0.22);
                     (g * release, s * release)
                 }),
@@ -3704,7 +3708,9 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
                     } else {
                         0.0
                     };
-                    let out = flick.max(strike * 0.7) * alive;
+                    // Taste the air at rest, but keep the tongue behind
+                    // the jaw while the fangs lead the bite.
+                    let out = flick * (1.0 - attack) * alive;
                     transform.scale = Vec3::new(1.0, 1.0, out.max(0.01));
                 }
             }

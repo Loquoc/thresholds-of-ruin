@@ -1993,3 +1993,55 @@ check the mouth's forward axis at contact and just after it. It first
 failed on the downward aim while the floor witness passed. More
 counter-pitch at the head keeps the bite directed ahead; the roots,
 stalk movement, lobe closure and contact timing remain unchanged.
+
+### Serpent tongue during the bite
+
+The Rattlesnake's close-up showed a red forked tongue protruding as the
+jaws came together. The shared serpent pose overrode the ordinary tasting
+cycle with a second tongue extension driven by the attack itself. A rig
+witness checks both Snake and Rattlesnake with the idle cycle set near
+its peak. It first failed during the Snake's windup; it checks windup,
+contact and recovery, then verifies that ordinary tasting resumes. A
+matched capture checks the visible silhouette, not pixel identity.
+
+### Griffin roar windup and wing fan
+
+A matched head-lift frame showed the Griffin fully fanning its wings
+while its beak was still closed. A rig witness first measured 0.746
+radians of premature wing motion; it also checks both wings at contact
+and in late recovery. The first timing revision passed the new witness
+but failed the delayed-contact death transition: folding the wings with
+the beak removed the follow-through. The final cue delays the wing fan
+without shortening that follow-through. Existing beak, wing clearance
+and fall-transition witnesses pass, and matched frames keep the peak
+roar and rest silhouettes while the early head lift reads on its own.
+
+### Kestrel tail during strike recovery
+
+The contact pose already puts both talons in front of the beak, but the
+tail used only its regular flight motion while the bird recovered. A
+matched-clock rig witness measured no additional tail drop on the first
+run. It checks light and heavy strikes against ordinary flight at
+contact, mid-recovery and after the brake. The new tail cue leaves the
+talon pose and wingbeat alone. Matched side and front frames show the
+tail lowering only after contact and returning to its ordinary angle.
+
+### Ice monster guard during freezing touch
+
+The guard fan stayed in its hover pose during windup and only braced
+at the reach. A rig witness compared the guard against the same idle
+frame and first failed at windup with no outward motion. It now checks
+a distinct outward brace before contact and a return to hover afterward.
+Existing witnesses still check one reaching fan, a readable face and
+all three interrupted falls. Matched views show the new windup without
+changing the contact or recovery silhouettes.
+
+### Aquator tendril recoil after corrosion
+
+The tendril tips had no distinct follow-through after their contact
+sweep. A rig witness first measured a backward axis difference of only
+0.090 relative to idle instead of a visible curl. It checks both tips
+during recoil and their return to rest. Existing corrosion tests check
+the forward sweep and interrupted falls. Matched side and front views
+show the tips drawing back after contact while the windup and idle
+silhouettes remain unchanged.

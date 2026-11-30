@@ -387,6 +387,34 @@ fn raised_snake_does_not_snap_down_at_the_start_of_death() {
 }
 
 #[test]
+fn serpents_retract_the_tongue_while_biting_and_resume_tasting() {
+    let bite = Move::for_ability("rogue.venomous_bite", None);
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let tongue = rig.joint(J::Snout).unwrap();
+        let mut sample = |action| {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            // Start the taste clock near its peak for every sample. The
+            // tongue must yield to the bite even when the idle clocks align.
+            anim.time = (1.0 + (0.03 - anim.seed).rem_euclid(1.0)) / 0.45;
+            anim.action = action;
+            app.update();
+            app.world().get::<Transform>(tongue).unwrap().scale.z
+        };
+        assert!(sample(None) > 0.70, "{model:?}: resting taste setup");
+        for phase in [bite.impact() - 0.08, bite.impact(), bite.impact() + 0.15] {
+            let extension = sample(Some((bite, phase)));
+            assert!(
+                extension < 0.02,
+                "{model:?}: tongue extended during bite at {phase}: {extension}"
+            );
+        }
+        assert!(sample(None) > 0.70, "{model:?}: tasting after recovery");
+    }
+}
+
+#[test]
 fn rattlesnake_releases_an_interrupted_bite_into_the_fall() {
     let bite = Move::for_ability("rogue.venomous_bite", None);
     for (motion, face_corridor) in [

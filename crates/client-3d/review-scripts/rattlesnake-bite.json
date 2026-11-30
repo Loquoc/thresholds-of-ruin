@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [
+    760,
+    600
+  ],
+  "actors": [
+    {
+      "id": "snake",
+      "model": "Rattlesnake",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair_tone": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "profile",
+      "position": [
+        1.35,
+        0.66,
+        1.33
+      ],
+      "target": [
+        0,
+        0.25,
+        0.63
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "oblique",
+      "position": [
+        0.42,
+        0.62,
+        2.02
+      ],
+      "target": [
+        0,
+        0.25,
+        0.68
+      ],
+      "fov_degrees": 32
+    }
+  ],
+  "events": [
+    {
+      "tick": 18,
+      "actor": "snake",
+      "operation": {
+        "type": "action",
+        "name": "rogue.venomous_bite"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 17,
+      "name": "01-alert",
+      "camera": "profile"
+    },
+    {
+      "tick": 29,
+      "name": "02-gather",
+      "camera": "profile"
+    },
+    {
+      "tick": 33,
+      "name": "03-contact",
+      "camera": "profile"
+    },
+    {
+      "tick": 33,
+      "name": "04-contact-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 40,
+      "name": "05-recover",
+      "camera": "profile"
+    },
+    {
+      "tick": 40,
+      "name": "06-recover-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 58,
+      "name": "07-rest",
+      "camera": "profile"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

@@ -149,6 +149,12 @@ pub(super) fn flier_pose(
                 p.r(shin, fwd(0.35 * strike));
             }
             p.r(J::Head, bow(1.30 * strike));
+            // Lower the tail as the talons retract, like an air brake;
+            // leave the contact silhouette and ordinary wingbeat intact.
+            let contact = m.impact();
+            let recovery = (t - contact) / (1.0 - contact);
+            let brake = envelope(recovery, 0.09, 0.35, 0.49, 0.94);
+            p.r(J::Tail, bow(-0.52 * brake));
         }
     } else {
         // Flare: wings wide, body upright, hanging in the air.
@@ -298,10 +304,15 @@ pub(super) fn ice_touch_fan(side: f32, lag: f32, gather: f32, reach: f32) -> (Ve
             turn(0.14 * reach) * fwd(-0.25 * gather + 1.43 * reach) * roll(side * lag),
         )
     } else {
-        // The opposite fan braces beside the face without also becoming a spear.
+        // Open the guard as the striking fan cocks back, then keep it
+        // beside the face without letting it become a second spear.
         (
-            Vec3::new(0.035 * reach, 0.025 * reach, -0.035 * reach),
-            roll(lag + 0.22 * reach),
+            Vec3::new(
+                0.065 * gather + 0.035 * reach,
+                0.025 * reach,
+                -0.035 * reach,
+            ),
+            roll(lag + 0.36 * gather + 0.22 * reach),
         )
     }
 }
@@ -410,27 +421,40 @@ pub(super) fn beast_pose(
                 Vec3::new(0.0, 0.08 * gather, -0.12 * gather + 0.1 * pour),
             );
             p.r(J::Body, bow(-0.18 * gather + 0.06 * pour));
-            p.r(J::Neck, bow(-0.55 * gather + 0.4 * pour));
-            p.r(J::Head, bow(0.3 * gather - 0.25 * pour));
+            let (neck, head) = if style == Style::Dragon {
+                // Keep the inhale readable late into the windup. As the
+                // neck extends, counter its pitch so the snout aims ahead
+                // through the sustained breath, not down at the floor.
+                let hit = m.impact();
+                let inhale = envelope(t, 0.0, hit * 0.48, hit - 0.04, hit);
+                (-0.48 * inhale + 0.4 * pour, 0.3 * inhale - 0.40 * pour)
+            } else {
+                (-0.55 * gather + 0.4 * pour, 0.3 * gather - 0.25 * pour)
+            };
+            p.r(J::Neck, bow(neck));
+            p.r(J::Head, bow(head));
             p.r(J::Jaw, bow(0.25 * gather + 0.85 * pour));
             if winged {
                 mantle(p, 1.1 * act);
             }
         }
         Move::Fear => {
-            // A roar, wings raised.
             p.r(J::Neck, bow(-0.45 * act));
-            let gape = if style == Style::Griffin {
-                0.64 * envelope(t, 0.18, m.impact(), m.impact() + 0.12, 0.89)
-            } else {
-                0.85 * act
-            };
-            p.r(J::Jaw, bow(gape));
             p.o(J::Lift, Vec3::new(0.0, 0.05 * act, -0.06 * act));
             if style == Style::Griffin {
-                griffin_roar_wings(p, act);
-            } else if winged {
-                mantle(p, 1.2 * act);
+                // Lift the head first, then open the beak and fan the
+                // wings together. Keep the wings out through the call's
+                // follow-through so an interrupted roar can fold into a fall.
+                let hit = m.impact();
+                let call = envelope(t, 0.18, hit, hit + 0.12, 0.89);
+                let fan = envelope(t, 0.18, hit, 0.86, 1.0);
+                p.r(J::Jaw, bow(0.64 * call));
+                griffin_roar_wings(p, fan);
+            } else {
+                p.r(J::Jaw, bow(0.85 * act));
+                if winged {
+                    mantle(p, 1.2 * act);
+                }
             }
         }
         Move::Shove if style == Style::Xeroc => xeroc_ambush(p, rig, t, m.impact(), gather, strike),
@@ -1191,11 +1215,21 @@ pub(super) fn place(
             true
         }
         Style::Aquator => {
-            let (gather, strike) =
-                touch_fall_entry(a, Accent::Amber).map_or((gather, strike), |(_, phase, fall)| {
-                    let (g, s, _) = timing(Move::Touch(Accent::Amber), phase);
-                    (g * (1.0 - fall), s * (1.0 - fall))
-                });
+            const CORRODE: Move = Move::Touch(Accent::Amber);
+            let entry = touch_fall_entry(a, Accent::Amber);
+            let (gather, strike) = entry.map_or((gather, strike), |(_, phase, fall)| {
+                let (g, s, _) = timing(CORRODE, phase);
+                (g * (1.0 - fall), s * (1.0 - fall))
+            });
+            let recoil = |phase| {
+                let hit = CORRODE.impact();
+                let recover = (phase - hit) / (1.0 - hit);
+                envelope(recover, 0.10, 0.34, 0.46, 0.91)
+            };
+            let curl = entry.map_or_else(
+                || if m == Some(CORRODE) { recoil(t) } else { 0.0 },
+                |(_, phase, fall)| recoil(phase) * (1.0 - fall),
+            );
             for (i, e) in rig.segments.iter().enumerate() {
                 let (chain, k) = (i / 4, (i % 4) as f32);
                 let side = if chain == 0 { -1.0 } else { 1.0 };
@@ -1213,10 +1247,14 @@ pub(super) fn place(
                 } else {
                     0.0
                 };
+                // The small tips curl back last, after the roots have
+                // delivered the sweep. Keep contact and resting sway intact.
+                let recoil_tip = 0.36 * (k - 1.0).max(0.0) * curl;
                 let droop = 0.45 * d;
                 if let Ok(mut transform) = joints.get_mut(*e) {
-                    transform.rotation = Quat::from_rotation_x(sweep + droop + 0.08 * k * alive)
-                        * Quat::from_rotation_z(side * (sway * alive + twirl));
+                    transform.rotation =
+                        Quat::from_rotation_x(sweep + recoil_tip + droop + 0.08 * k * alive)
+                            * Quat::from_rotation_z(side * (sway * alive + twirl));
                 }
             }
             true
