@@ -7,7 +7,7 @@ use tor_client_common::{
 };
 use tor_protocol::{
     chart_pages::ChartKind, AccessRole, Action, ActorId, Command, ProjectileChoicePage,
-    ProjectileChoiceQuery, ReplyContext, Request, ServerMessage,
+    ProjectileChoiceQuery, ReplyContext, Request, RequestReceipt, ServerMessage,
 };
 
 type TransportError = Box<dyn std::error::Error + Send + Sync>;
@@ -211,6 +211,47 @@ impl Session {
                 Ok(Some(page))
             }
             _ => Err("Unexpected projectile query outcome".into()),
+        }
+    }
+
+    /// Look up this player's exact command receipt without submitting an action.
+    ///
+    /// None means the server reports no matching receipt. A failed lookup is
+    /// an error, not evidence that the command was refused or safe to retry.
+    pub async fn command_receipt(
+        &mut self,
+        command_request_id: String,
+    ) -> Result<Option<RequestReceipt>, TransportError> {
+        let query = Request::CommandReceipt { command_request_id };
+        let mut found = None;
+        let outcome = self
+            .transact_with(query, |id, message| {
+                if let ServerMessage::CommandReceipt {
+                    context,
+                    request_id,
+                    receipt,
+                } = message
+                {
+                    if request_id == id {
+                        found = Some((context.clone(), receipt.clone()));
+                    }
+                }
+            })
+            .await?;
+        match outcome {
+            Turn::Confirmed(ConfirmedReply::Completed) => {
+                let (context, receipt) = found.ok_or("Missing command receipt reply")?;
+                self.connection
+                    .state
+                    .validate_reply_context(&context)
+                    .map_err(|error| format!("Command receipt reply context changed: {error:?}"))?;
+                Ok(receipt)
+            }
+            Turn::Confirmed(ConfirmedReply::Rejected { code, message }) => {
+                Err(format!("{code:?}: {message}").into())
+            }
+            Turn::UnknownOutcome => Err("Command receipt lookup was interrupted; reconnect".into()),
+            _ => Err("Unexpected command receipt lookup outcome".into()),
         }
     }
 

@@ -2926,3 +2926,163 @@ fn creature_inspection_query_is_private_readonly_and_contextual() {
         assert_eq!(service.engine.state(ActorId(1)).unwrap(), before);
     }
 }
+
+#[test]
+fn command_receipt_lookup_is_read_only_and_bound_to_the_original_caller() {
+    fn attach(
+        service: &mut Service,
+        account: &Account,
+        frontend: &str,
+        actor: ActorId,
+    ) -> Connection {
+        let mut client = service.connect(account, frontend.into()).unwrap();
+        while client.messages.try_recv().is_ok() {}
+        service.handle(client.id, "attach".into(), Request::Attach { actor });
+        assert!(service.reply_context(client.id).is_some());
+        while client.messages.try_recv().is_ok() {}
+        client
+    }
+
+    fn lookup(service: &mut Service, client: &mut Connection, original: &str) -> ServerMessage {
+        service.handle(
+            client.id,
+            "lookup".into(),
+            Request::CommandReceipt {
+                command_request_id: original.into(),
+            },
+        );
+        let messages: Vec<_> = std::iter::from_fn(|| client.messages.try_recv().ok()).collect();
+        messages
+            .into_iter()
+            .find(|message| matches!(message,
+                ServerMessage::CommandReceipt { request_id, .. }
+                | ServerMessage::Error { request_id: Some(request_id), .. } if request_id == "lookup"))
+            .expect("correlated lookup response")
+    }
+
+    let actor = ActorId(1);
+    let other_actor = ActorId(2);
+    let mut scenario = Scenario::two_room(42);
+    let mut setup = scenario.actors[0].clone();
+    setup.position.region = 2;
+    scenario.actors.push(setup);
+    let mut service = Service::new(Engine::memory(scenario).unwrap());
+    let account = Account {
+        role: AccessRole::Player,
+        user: "receipt-owner".into(),
+        token: "test".into(),
+        actors: BTreeSet::from([actor, other_actor]),
+    };
+    let frontend = "python-bot";
+    let mut original_client = attach(&mut service, &account, frontend, actor);
+    service.handle(
+        original_client.id,
+        "control".into(),
+        Request::AcquireControl,
+    );
+    while original_client.messages.try_recv().is_ok() {}
+    let request = Request::Command {
+        context: service.input_context(original_client.id).unwrap(),
+        branch: service.engine.branch().clone(),
+        command: Command::Act {
+            action: Action::Move {
+                direction: Direction::East,
+            },
+        },
+    };
+    service.handle(original_client.id, "original".into(), request);
+    let admitted = std::iter::from_fn(|| original_client.messages.try_recv().ok())
+        .find_map(|message| match message {
+            ServerMessage::Ack {
+                request_id,
+                receipt,
+                ..
+            } if request_id == "original" => Some(receipt),
+            _ => None,
+        })
+        .expect("original command admitted");
+    assert!(matches!(
+        admitted,
+        RequestReceipt::Admitted {
+            phase: IntentionPhase::Queued,
+            ..
+        }
+    ));
+    let state = service.engine.state(actor).unwrap();
+    let history = service
+        .engine
+        .history(actor, &account.user, None, 10)
+        .unwrap();
+    let sequence = service.engine.causal_boundary(actor).unwrap();
+    assert!(
+        matches!(lookup(&mut service, &mut original_client, "original"),
+        ServerMessage::CommandReceipt { receipt: Some(receipt), .. } if receipt == admitted)
+    );
+    assert_eq!(service.engine.state(actor).unwrap(), state);
+    assert_eq!(
+        service
+            .engine
+            .history(actor, &account.user, None, 10)
+            .unwrap(),
+        history
+    );
+    assert_eq!(service.engine.causal_boundary(actor).unwrap(), sequence);
+
+    assert!(matches!(service.step(), Step::Progress));
+    service.disconnect(original_client.id);
+
+    let mut owner = attach(&mut service, &account, frontend, actor);
+    let context = service.reply_context(owner.id).unwrap();
+    assert!(matches!(lookup(&mut service, &mut owner, "original"),
+        ServerMessage::CommandReceipt { context: reply, receipt: Some(receipt @ RequestReceipt::Admitted {
+            phase: IntentionPhase::Resolved, ..
+        }), .. } if reply == context && receipt.entry_id() == admitted.entry_id()
+            && receipt.actor() == actor && receipt.branch() == admitted.branch()));
+    assert!(matches!(
+        lookup(&mut service, &mut owner, "not-recorded"),
+        ServerMessage::CommandReceipt { receipt: None, .. }
+    ));
+    for invalid in [" ", "\n", &"x".repeat(129)] {
+        assert!(matches!(
+            lookup(&mut service, &mut owner, invalid),
+            ServerMessage::Error {
+                code: ErrorCode::InvalidRequest,
+                ..
+            }
+        ));
+    }
+    assert!(matches!(
+        lookup(&mut service, &mut owner, &"x".repeat(128)),
+        ServerMessage::CommandReceipt { receipt: None, .. }
+    ));
+
+    let mut other_user = account.clone();
+    other_user.user = "other-user".into();
+    let mut wrong_owner = attach(&mut service, &other_user, frontend, actor);
+    let mut wrong_actor = attach(&mut service, &account, frontend, other_actor);
+    let mut wrong_frontend = attach(&mut service, &account, "another-client", actor);
+    for client in [&mut wrong_owner, &mut wrong_actor, &mut wrong_frontend] {
+        assert!(matches!(
+            lookup(&mut service, client, "original"),
+            ServerMessage::CommandReceipt { receipt: None, .. }
+        ));
+    }
+    let mut spectator = account.clone();
+    spectator.role = AccessRole::Spectator;
+    let mut spectator = attach(&mut service, &spectator, frontend, actor);
+    assert!(matches!(
+        lookup(&mut service, &mut spectator, "original"),
+        ServerMessage::Error {
+            code: ErrorCode::Unauthorized,
+            ..
+        }
+    ));
+    let mut unattached = service.connect(&account, frontend.into()).unwrap();
+    assert!(matches!(
+        lookup(&mut service, &mut unattached, "original"),
+        ServerMessage::Error {
+            code: ErrorCode::NotAttached,
+            ..
+        }
+    ));
+}

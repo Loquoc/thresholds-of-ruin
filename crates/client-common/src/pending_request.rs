@@ -68,6 +68,7 @@ impl PendingRequest {
             ServerMessage::Ack { request_id, .. }
             | ServerMessage::Snapshot { request_id, .. }
             | ServerMessage::History { request_id, .. }
+            | ServerMessage::CommandReceipt { request_id, .. }
             | ServerMessage::CreatureCatalog { request_id, .. }
             | ServerMessage::WizardReport { request_id, .. }
             | ServerMessage::CreatureInspection { request_id, .. }
@@ -135,6 +136,22 @@ mod tests {
             },
             revision: 0,
         }
+    }
+
+    #[test]
+    fn command_receipt_completes_the_lookup_id_not_the_original_command_id() {
+        let reply = ServerMessage::CommandReceipt {
+            context: reply_context(),
+            request_id: "lookup".into(),
+            receipt: None,
+        };
+        let mut original = PendingRequest::new("command".into());
+        assert!(original.record(&reply, true, false).is_none());
+        let mut lookup = PendingRequest::new("lookup".into());
+        assert!(matches!(
+            lookup.record(&reply, true, false),
+            Some(RequestCompletion::Reply(ConfirmedReply::Completed))
+        ));
     }
 
     fn acknowledgement(id: &str) -> ServerMessage {

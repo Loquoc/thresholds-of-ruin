@@ -40,6 +40,7 @@ fn request_kind(request: &Request) -> &'static str {
         Request::Palette => "palette",
         Request::Map { .. } => "map",
         Request::Chart { .. } => "chart",
+        Request::CommandReceipt { .. } => "command_receipt",
         Request::Discoveries => "discoveries",
         Request::Command { command, .. } => match command {
             Command::ProjectileChoices { .. } => "command.projectile_choices",
@@ -103,6 +104,7 @@ const CLIENT_KINDS: &[&str] = &[
     "palette",
     "map",
     "chart",
+    "command_receipt",
     "discoveries",
     "command.rename_place",
     "command.resume_intention",
@@ -182,6 +184,8 @@ server_sample_kinds! {
     ProjectileChoices => ("projectile_choices", None),
     MapPage => ("map_page", None),
     ChartPage => ("chart_page", None),
+    FoundCommandReceipt => ("command_receipt.found", None),
+    UnknownCommandReceipt => ("command_receipt.unknown", None),
     Discoveries => ("discoveries", None),
     CombatDiagnostics => ("combat_diagnostics", None),
     Error => ("error", None),
@@ -225,6 +229,10 @@ fn server_kind(message: &ServerMessage) -> ServerSampleKind {
         ServerMessage::AdvancementPage { .. } => Kind::AdvancementPage,
         ServerMessage::MapPage { .. } => Kind::MapPage,
         ServerMessage::ChartPage { .. } => Kind::ChartPage,
+        ServerMessage::CommandReceipt {
+            receipt: Some(_), ..
+        } => Kind::FoundCommandReceipt,
+        ServerMessage::CommandReceipt { receipt: None, .. } => Kind::UnknownCommandReceipt,
         ServerMessage::Discoveries { .. } => Kind::Discoveries,
         ServerMessage::CombatDiagnostics { .. } => Kind::CombatDiagnostics,
         ServerMessage::Error { .. } => Kind::Error,

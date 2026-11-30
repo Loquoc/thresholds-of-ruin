@@ -104,6 +104,26 @@ impl PythonSession {
         })
     }
 
+    fn command_receipt<'py>(
+        &mut self,
+        py: Python<'py>,
+        request_id: String,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let session = self.session.as_mut().ok_or_else(closed)?;
+        let lookup_id = request_id.clone();
+        let receipt = py
+            .detach(|| self.runtime.block_on(session.command_receipt(lookup_id)))
+            .map_err(runtime_error)?;
+        receipt
+            .map(|receipt| {
+                let value =
+                    json!({"status": "confirmed", "receipt": receipt, "request_id": request_id});
+                py.import("json")?
+                    .call_method1("loads", (value.to_string(),))
+            })
+            .transpose()
+    }
+
     fn act<'py>(
         &mut self,
         py: Python<'py>,

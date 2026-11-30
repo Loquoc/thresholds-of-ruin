@@ -104,9 +104,18 @@ discloses these reasons to the controller when execution fails. A missing
 reason leaves the cause unknown.
 
 If a submission returns `Outcome.UNKNOWN`, keep its `request_id` when
-available. It identifies the outgoing request and can be matched to a durable
-journal receipt. Admission and execution are still uncertain, so reconnect
-and inspect the actor's current state before deciding whether to act again.
+available. After reconnecting as the same player and actor, call
+`session.command_receipt(request_id)` to ask for the original receipt without
+resending the command. The lookup is limited to the original client identity
+and attached actor. A returned receipt describes admission or immediate
+completion; for an admitted action its phase is the latest phase the server
+can report. `None` means no matching receipt was available. It does not prove
+that the command was refused or never ran.
+
+For a stair move, use the recovered receipt with the original stair attempt
+and check arrival against a fresh observation. The receipt answers what
+happened to the request; the observation answers where the player is now.
+Do not resend automatically when either remains uncertain.
 
 When a queued action stops progressing, inspect `turn.server_notice` for a
 server-reported code and message. A readiness timeout includes the current
@@ -305,8 +314,8 @@ activity. A server rollback sets its `failure` to `rolled_back` and its
 these values as `previous_intention_failure` and `previous_failed_action`
 on the next decision or final report.
 A resolved attack can still miss. A stale submission calls for a fresh
-observation. If a disconnect leaves the outcome unknown, inspect the player
-after reconnecting before deciding whether to repeat the action.
+observation. If a disconnect leaves the outcome unknown, observe the player
+after reconnecting before making any new decision.
 
 ## Interpreting combat
 

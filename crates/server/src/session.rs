@@ -166,6 +166,7 @@ enum RequestReply {
     ProjectileChoices(Box<ProjectileChoicePage>),
     AbilityWeaponPreview(Box<tor_protocol::AbilityWeaponPreview>),
     Receipt(RequestReceipt),
+    CommandReceipt(Option<RequestReceipt>),
     History(HistoryPage),
     Discoveries(Vec<tor_protocol::ItemDiscoveryView>),
     Palette(PaletteUpdate),
@@ -191,6 +192,11 @@ impl RequestReply {
                 preview,
             },
             Self::Receipt(receipt) => ServerMessage::Ack {
+                context,
+                request_id,
+                receipt,
+            },
+            Self::CommandReceipt(receipt) => ServerMessage::CommandReceipt {
                 context,
                 request_id,
                 receipt,
@@ -715,6 +721,10 @@ impl Service {
             | Request::CommitAttachment { .. }
             | Request::AbortAttachment { .. }
             | Request::ReadAttachment { .. }) => self.process_attachment(id, request_id, request),
+            Request::CommandReceipt { command_request_id } => self
+                .engine
+                .lookup_command_receipt(&user, &frontend, actor, &command_request_id)
+                .map(|receipt| ProcessedRequest::Reply(RequestReply::CommandReceipt(receipt))),
             Request::Chart { query } => self
                 .prepare_chart_page(id, query)
                 .map(|transfer| ProcessedRequest::Chart(Box::new(transfer))),

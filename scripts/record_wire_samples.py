@@ -194,6 +194,8 @@ def kind(message):
         return "update." + message["update"]["body"]["type"]
     if message["type"] == "ack":
         return "ack." + message["receipt"]["type"]
+    if message["type"] == "command_receipt":
+        return "command_receipt." + ("found" if message["receipt"] is not None else "unknown")
     return message["type"]
 
 
@@ -255,6 +257,7 @@ CLIENT = [
         {"type": "observe"},
         {"type": "palette"},
         {"type": "discoveries"},
+        {"type": "command_receipt", "command_request_id": "sample-original-command"},
         {"type": "map", "query": {
             "context": {"stream": "sample-attachment", "epoch": "1"},
             "branch": "branch-1", "base": {"snapshot": "sample-issued-snapshot", "cursor": {"sequence": "1", "tick": "1"}, "revision": "3"},
@@ -1027,6 +1030,14 @@ class Recorder(ProcessTestCase):
         self.request(player, {"type": "palette"})
         self.request(player, {"type": "history", "limit": 5, "before": None})
         self.act(player, {"type": "move", "direction": "east"})
+        original = next(
+            envelope["request_id"] for line in reversed(player.transcript) if line.startswith("{")
+            if (envelope := json.loads(line).get("message")) and envelope["type"] == "ack"
+            and envelope["receipt"]["type"] == "admitted"
+        )
+        for command_request_id in (original, "sample-no-such-command"):
+            report = self.request(player, {"type": "command_receipt", "command_request_id": command_request_id})
+            self.assertIsNone(report["error"])
         self.act(player, {"type": "move", "direction": "east"})
         rejected = self.act(player, {"type": "take", "item": "i_" + "00" * 32})
         self.assertTrue(rejected["error"].startswith("InvalidAction:"))
@@ -1084,6 +1095,9 @@ class Recorder(ProcessTestCase):
                         server_samples.setdefault(kind(message), message)
         # Ordered action facts must come from the real independent delivery path,
         # not a manufactured conversion of a coalesced visual snapshot.
+        recovered = server_samples["command_receipt.found"]["receipt"]
+        self.assertEqual(recovered["type"], "admitted")
+        self.assertIsNone(server_samples["command_receipt.unknown"]["receipt"])
         self.assertIn("update.outcome", server_samples)
         outcome = server_samples["update.outcome"]["update"]["body"]
         self.assertIsInstance(outcome["visual_changed"], bool)

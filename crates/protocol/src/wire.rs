@@ -5,7 +5,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const PROTOCOL_VERSION: u32 = 78;
+pub const PROTOCOL_VERSION: u32 = 79;
 /// The maximum disclosed primary strike ordinal plus one.
 pub const MAX_SEQUENCE_STRIKES: u16 = 16;
 
@@ -2274,6 +2274,10 @@ pub enum Request {
     Chart {
         query: crate::chart_pages::ChartQuery,
     },
+    /// Find an accepted command by its original request ID in this caller's namespace.
+    CommandReceipt {
+        command_request_id: String,
+    },
     /// Read-only appearance mappings learned by the attached actor.
     Discoveries,
     /// The whole current palette, as after attaching.
@@ -2511,6 +2515,12 @@ pub enum ServerMessage {
         request_id: String,
         page: Box<crate::chart_pages::ChartPage>,
     },
+    /// No receipt is disclosed for an unknown or out-of-scope command.
+    CommandReceipt {
+        context: ReplyContext,
+        request_id: String,
+        receipt: Option<RequestReceipt>,
+    },
     Discoveries {
         context: ReplyContext,
         request_id: String,
@@ -2622,6 +2632,7 @@ impl ServerMessage {
             | Self::AbilityWeaponPreview { context, .. }
             | Self::MapPage { context, .. }
             | Self::ChartPage { context, .. }
+            | Self::CommandReceipt { context, .. }
             | Self::Discoveries { context, .. }
             | Self::CreatureCatalog { context, .. }
             | Self::WizardReport { context, .. }

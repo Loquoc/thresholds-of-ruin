@@ -1052,6 +1052,17 @@ impl Connection {
                     return Err("Receipt belongs to another actor".into());
                 }
             }
+            if let ServerMessage::CommandReceipt { receipt, .. } = &message {
+                if self.role == AccessRole::Spectator {
+                    return Err("Private command receipt sent to a spectator".into());
+                }
+                if receipt
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.actor() != self.state.state().observation.actor)
+                {
+                    return Err("Command receipt belongs to another actor".into());
+                }
+            }
             match &message {
                 ServerMessage::Error {
                     scope: ErrorScope::Transport {},
@@ -1117,6 +1128,7 @@ impl Connection {
                     && matches!(
                         message,
                         ServerMessage::History { .. }
+                            | ServerMessage::CommandReceipt { .. }
                             | ServerMessage::Discoveries { .. }
                             | ServerMessage::AttachmentData { .. }
                             | ServerMessage::Palette { .. }

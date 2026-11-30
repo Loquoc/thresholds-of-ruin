@@ -483,6 +483,37 @@ class BotApiTests(unittest.TestCase):
         self.assertIsNone(result.activity)
         self.assertIsNone(Result.from_reply({"status": "unknown_outcome"}).request_id)
 
+    def test_command_receipt_preserves_exact_id_and_admitted_phase_without_sending_an_action(self):
+        from tor_client_bot import ActivityPhase, Session
+
+        connection = Mock()
+        connection.command_receipt.return_value = {
+            "status": "confirmed", "request_id": "original-move",
+            "receipt": {"type": "admitted", "actor": "1", "branch": "earlier-branch",
+                        "entry_id": "entry-42", "intention": "intention-9", "phase": "resolved"},
+        }
+        receipt = Session(connection).command_receipt("original-move")
+        self.assertIs(receipt.status, Outcome.CONFIRMED)
+        self.assertEqual(receipt.request_id, "original-move")
+        self.assertEqual(receipt.intention, "intention-9")
+        self.assertEqual(receipt.activity.branch, "earlier-branch")
+        self.assertIs(receipt.activity.phase, ActivityPhase.RESOLVED)
+        connection.command_receipt.assert_called_once_with("original-move")
+        connection.act.assert_not_called()
+
+    def test_command_receipt_distinguishes_absence_and_lookup_failure(self):
+        from tor_client_bot import Session
+
+        connection = Mock()
+        failure = RuntimeError("Command receipt lookup was interrupted")
+        connection.command_receipt.side_effect = [None, failure]
+        game = Session(connection)
+        self.assertIsNone(game.command_receipt("not-found"))
+        with self.assertRaises(RuntimeError) as raised:
+            game.command_receipt("lost-query")
+        self.assertIs(raised.exception, failure)
+        connection.act.assert_not_called()
+
     def test_readiness_timeout_reports_the_scoped_server_notice(self):
         from tor_client_bot import ReadinessTimeout, Turn
         notice = {"code": "storage_failure", "message": "Could not commit the game journal"}
