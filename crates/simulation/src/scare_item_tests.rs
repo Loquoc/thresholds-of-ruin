@@ -83,7 +83,11 @@ fn scare_pickups_merge_only_after_the_new_per_unit_curse_and_drop_preserves_it()
     game.apply_prepared_transfer(&second).unwrap();
     assert_eq!(game.items[&result].quantity, 2);
     assert!(game.items[&result].condition.cursed);
-    assert!(!game.items.contains_key(&first.result()));
+    assert_eq!(
+        result,
+        first.result(),
+        "matching unknown stacks keep the carried ID"
+    );
     assert_eq!(game.items[&source].quantity, 1);
     assert!(!game.items[&source].condition.cursed);
     let dropped = game

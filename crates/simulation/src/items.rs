@@ -72,6 +72,7 @@ pub enum CurrencyKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PreparedTransfer {
     source: ItemId,
+    source_knowledge: ItemId,
     expected_source: Item,
     result: ItemId,
     merge: Option<ItemId>,
@@ -87,6 +88,10 @@ pub(crate) struct PreparedTransfer {
 impl PreparedTransfer {
     pub(crate) fn result(&self) -> ItemId {
         self.result
+    }
+    pub(crate) fn with_source_knowledge(mut self, item: ItemId) -> Self {
+        self.source_knowledge = item;
+        self
     }
     pub(crate) fn outcome(&self, taking: bool) -> OutcomeKind {
         if self.crumble {
@@ -508,6 +513,32 @@ impl Game {
                 || (item.holds.is_empty() && !self.item_is_equipped(id))
         })
     }
+    fn pickup_merge_allowed(&self, owner: ActorId, source: ItemId, destination: ItemId) -> bool {
+        self.actors.get(&owner).is_some_and(|actor| {
+            actor
+                .known_equipment
+                .same_revealed_fields(source, destination)
+        })
+    }
+
+    fn reconcile_merge_memories(&mut self, source: ItemId, destination: ItemId, result: ItemId) {
+        let updates: Vec<_> = self
+            .actors
+            .iter()
+            .filter_map(|(actor, state)| {
+                state
+                    .known_equipment
+                    .merged_fact(source, destination, result)
+                    .map(|update| (*actor, update))
+            })
+            .collect();
+        for (actor, update) in updates {
+            if let Some(mut actor) = self.actors.get_mut(&actor) {
+                actor.known_equipment.remember_merge(update);
+            }
+        }
+    }
+
     pub(crate) fn prepare_stack_transfer(
         &self,
         source: ItemId,
@@ -552,6 +583,14 @@ impl Game {
         if item.free_quantity(None).is_none_or(|free| free < quantity) {
             return Err(GameError::ItemUnavailable);
         }
+        let pickup = match (item.location, destination) {
+            (ItemLocation::Ground(_), ItemLocation::Carried(owner)) => Some(owner),
+            _ => None,
+        };
+        let merge = merge.filter(|id| {
+            !item.spec.has_instance_condition()
+                || pickup.is_none_or(|owner| self.pickup_merge_allowed(owner, source, *id))
+        });
         if let Some(id) = merge {
             let existing = self
                 .items
@@ -572,7 +611,7 @@ impl Game {
         // A held destination keeps its exact claims; use a separate stack.
         let merge = merge.filter(|id| self.merge_destination_available(*id));
         let result = match merge {
-            Some(id) if !item.spec.has_instance_condition() => id,
+            Some(id) if !item.spec.has_instance_condition() || pickup.is_some() => id,
             None if quantity == item.quantity => source,
             _ => {
                 self.next_item_id
@@ -590,6 +629,7 @@ impl Game {
         });
         Ok(PreparedTransfer {
             source,
+            source_knowledge: source,
             expected_source: item.clone(),
             result,
             merge,
@@ -642,6 +682,17 @@ impl Game {
             }
             return Ok(());
         }
+        let conditioned = plan.expected_source.spec.has_instance_condition();
+        if let (true, ItemLocation::Ground(_), ItemLocation::Carried(owner), Some(destination)) = (
+            conditioned,
+            plan.expected_source.location,
+            plan.destination,
+            plan.merge,
+        ) {
+            if !self.pickup_merge_allowed(owner, plan.source, destination) {
+                return Err(GameError::ItemUnavailable);
+            }
+        }
         self.apply_transfer_with_condition(
             plan.source,
             plan.result,
@@ -650,6 +701,11 @@ impl Game {
             plan.destination,
             plan.condition_after,
         )?;
+        if let Some(destination) = plan.merge.filter(|_| conditioned) {
+            if plan.result == destination || matches!(plan.destination, ItemLocation::Ground(_)) {
+                self.reconcile_merge_memories(plan.source_knowledge, destination, plan.result);
+            }
+        }
         if let Some((owner, equipment)) = removal {
             // Capture after carried→ground transfer. Death may drop the remaining
             // inventory, but cannot restore or duplicate this already-ground light.
@@ -932,6 +988,7 @@ impl Game {
         if scare_pickup && source.condition.cursed {
             return Ok(PreparedTransfer {
                 source: item,
+                source_knowledge: item,
                 expected_source: source.clone(),
                 result: item,
                 merge: None,
@@ -956,6 +1013,9 @@ impl Game {
                     crate::diagnostics::stack_candidate();
                     i.stacks_with(&transferred)
                         && self.merge_destination_available(*_id)
+                        && (!taking
+                            || !source.spec.has_instance_condition()
+                            || self.pickup_merge_allowed(actor, item, *_id))
                         && (taking
                             || (i.motion.same_kinematics(&self.actors[&actor].motion)
                                 && i.orientation == self.actors[&actor].orientation)
@@ -1036,8 +1096,12 @@ impl Game {
                     || destination.location != location
                     || !transferred.stacks_with(destination)
                     || !self.merge_destination_available(id)
-                    || (item.spec.has_instance_condition() && result == id)
-                    || (!item.spec.has_instance_condition() && result != id)
+                    || ((result == id)
+                        != (!item.spec.has_instance_condition()
+                            || matches!(
+                                (item.location, location),
+                                (ItemLocation::Ground(_), ItemLocation::Carried(_))
+                            )))
                 {
                     return Err(GameError::ItemUnavailable);
                 }

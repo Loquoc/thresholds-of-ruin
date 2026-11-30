@@ -182,14 +182,14 @@ command. There is no numeric-keypad mode.
 | `.` or Space | Wait one action |
 | `s` | Use your disclosed Search ability on yourself. This is a paid action, unlike look; nothing is invented if Search is not granted |
 | `Z` | Choose a granted ability. Up/Down selects, Enter uses a self-only ability or opens its target/source picker, and Esc cancels; choosing is free |
-| `f` | Fire with your equipped launcher. The sole launcher is selected automatically. If a quivered stack is still compatible, choose a direction to fire once. Otherwise choose ammunition, then aim or cancel with Esc. At the direction prompt, Tab switches to a map cursor: teal is short range, gold is long range, and red cannot fire. Move to a visible square and press Enter once to fire; Tab switches back |
-| `#quiver` | Select preferred ammunition for your equipped launcher without aiming or spending a turn. Fire reuses the stack until it is gone or no longer compatible |
+| `f` | Fire with your equipped launcher. The sole launcher is selected automatically. Use the compatible quivered stack, automatically quiver a sole compatible stack, or ask which of several stacks to use. Aim or cancel with Esc. At the direction prompt, Tab switches to a map cursor: teal is short range, gold is long range, and red cannot fire. Move to a visible square and press period or Enter once to fire; Tab switches back |
+| `#quiver` | Select preferred ammunition for your equipped launcher without aiming or spending a turn. Fire and Launch reuse the stack while it is compatible |
 | `t` | Choose a disclosed hand-throw source and direction, then confirm. Fire can fall back to hand throws if no launcher choice is available |
 | `,` | Pick up. A lone object is taken at once; otherwise choose by letter (digits first set a count) |
 | `d` | Drop: choose by inventory letter, digits first set a count |
 | `w` | Wield a carried weapon, choosing it by inventory letter. If the socket is occupied, the client removes the old weapon, then equips the new one using normal timing. These are two server actions. Esc stops the shortcut, not a submitted action; if the second step is refused, the socket can be empty. Use `#equip` to fill a free secondary socket instead |
 | `#secondary` | Choose a carried secondary weapon for this client session. The inventory marks the selection; setting it costs no turn |
-| `x` | Swap the wielded and secondary weapons using the same Wield shortcut. The secondary choice changes only after the new weapon is equipped |
+| `x` | Swap the wielded and secondary weapons using the same Wield shortcut. With only a wielded weapon, put it away as your secondary; press again to wield it. The secondary choice changes only after the corresponding equipment action succeeds |
 | `W` / `P` | Equip armor / an accessory; always asks, by inventory letter |
 | `T` / `R` | Remove armor / an accessory; always asks, by inventory letter |
 | `q` / `e` | Drink / eat: choose by inventory letter |
@@ -198,9 +198,10 @@ command. There is no numeric-keypad mode.
 | `o` / `c`, then a direction | Open / close an adjacent door |
 | `i` | Inventory: letters, what's worn or in hand, and known equipment numbers |
 | Ctrl-X | Personal creature stats: attributes, skills, defenses, resources, talents and granted abilities. Up/Down scroll, Page Up/Down page; Esc or Ctrl-X closes |
-| `;` or `/` | Look: move a cursor, then `.`, `;` or Enter describes the cell without taking time |
-| `_` | Travel: move the cursor, `<` / `>` jump it to the nearest known stairs, `.` or Enter goes |
+| `;` or `/` | Look: move a cursor, then `.` or Enter examines the cell (`;` and Space also work) |
+| `_` | Travel: move the cursor, `<` / `>` jump it to the nearest known stairs, `.` or Enter travels (Space also works) |
 | Left mouse click | Travel to the clicked known floor cell |
+| `.` or Enter while aiming at a square | Fire at the highlighted square; Space does not fire |
 | Any key during a journey | Show the rest of the journey at once; journeys can't be cancelled |
 | `#` | Extended commands: type a listed command and Enter; Esc cancels |
 | `?` | Help: commands and map symbols |
@@ -214,7 +215,7 @@ command. There is no numeric-keypad mode.
 | F10 | Owner-only advancement/respec screen; [command and preview controls](advancement.md) |
 | F11 | Escape a linked hold. A sole hold is selected immediately; otherwise Up/Down chooses and Enter confirms |
 | Enter on the end screen | Close the victory or death summary |
-| Escape | Cancel a prefix or selection, or close what's open; never quit from the map |
+| Escape | Cancel a prefix or selection, close what's open, or skip projectile playback; never quit from the map |
 | `S` | Save pending accepted work and close the window through the normal shutdown path |
 
 When caught in a bear trap, a movement key spends a turn struggling in place.
@@ -263,9 +264,17 @@ requires choosing again. The default row retains the ordinary immediate path.
 
 Projectile abilities use a separate server-authored source picker. Choose the
 ability with `Z`, then use Up/Down and Enter to select a listed source. For a
-launch, select the equipped launcher first, then compatible ammunition. Left and
-Right request previous/next pages; an empty filtered page can still have more
-choices. Movement keys then choose the direction. Esc cancels at every stage.
+launch, select the equipped launcher first. Like quick Fire, Launch reuses
+compatible quivered ammunition or announces and quivers the only compatible
+stack. Multiple compatible stacks without a matching quiver choice open the
+picker; no compatible stack reports that the launcher has no ammunition.
+Cancelling aim spends nothing and keeps the quiver choice. Left and Right
+request previous/next pages; an empty filtered page can still have more choices.
+Movement keys then choose the direction. Esc cancels at every stage.
+Tab opens the square cursor on the last accepted shot's square if no other
+gameplay action was accepted and the square is still visible and in range from
+the same position. The cursor remembers the square, not the creature, and
+moving or cancelling it without firing does not change the remembered aim.
 The server chooses one equipped or carried throwing source/socket per listed
 item; the client never chooses an alternative socket or computes compatibility.
 These menus use known item types and current inventory names, without requiring
@@ -273,7 +282,9 @@ instance-enchantment knowledge. Source selection does not promise affordability.
 Every projectile enters the exact action preview above, including its full
 source, direction and carried supplies, and requires Enter before sending one
 gameplay command. Any changed observation, authority, equipment or ability clears
-the pending choice; it is never automatically retried.
+the pending choice; it is never automatically retried. The projectile flies
+before the map shows its landing. Press Escape to skip the flight and show the
+latest map without taking a turn.
 
 For an ability that requires finite supplies, confirming its target opens the
 SUPPLIES screen. The first choice uses carried inventory automatically. Up/Down

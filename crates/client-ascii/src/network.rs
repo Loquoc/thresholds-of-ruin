@@ -435,6 +435,7 @@ async fn transact_observation_result(
     request: Request,
     tx: &SyncSender<Event>,
 ) -> Result<bool, Error> {
+    let gameplay = tor_client_ascii::new_play_command(&request).is_some();
     let advancement_query = matches!(
         &request,
         Request::Command {
@@ -486,10 +487,12 @@ async fn transact_observation_result(
             let completion = pending.observe(connection, &message);
             let complete = completion.is_some();
             if let Some(tor_client_common::RequestCompletion::Reply(
-                tor_client_common::ConfirmedReply::Receipt(receipt @ tor_protocol::RequestReceipt::Admitted { .. }),
+                tor_client_common::ConfirmedReply::Receipt(receipt),
             )) = completion.as_ref()
             {
-                publish(tx, Event::Admission((*receipt).clone()))?;
+                if gameplay || matches!(receipt, tor_protocol::RequestReceipt::Admitted { .. }) {
+                    publish(tx, Event::Admission((*receipt).clone()))?;
+                }
             }
             let unknown = matches!(completion, Some(tor_client_common::RequestCompletion::Unknown));
             let stale_preview = refresh_preview && complete && matches!(&message, ServerMessage::Error {

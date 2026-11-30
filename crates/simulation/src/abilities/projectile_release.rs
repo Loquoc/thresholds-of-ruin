@@ -208,20 +208,27 @@ impl Game {
                 && self.items[id].orientation == 0
         });
         self.items.insert(released.id, released.item);
-        let transfer = self.prepare_stack_transfer(
-            released.id,
-            destination,
-            1,
-            ItemLocation::Ground(location),
-            None,
-        )?;
-        let inherited = self.actors.get(&actor).and_then(|owner| {
-            owner.known_equipment.inherited_transfer(
-                released.knowledge_source,
+        let transfer = self
+            .prepare_stack_transfer(
+                released.id,
                 destination,
-                transfer.result(),
-            )
-        });
+                1,
+                ItemLocation::Ground(location),
+                None,
+            )?
+            .with_source_knowledge(released.knowledge_source);
+        // Ground merges reconcile all observers in apply_prepared_transfer.
+        // A separated unit keeps the existing acting-owner split rule.
+        let inherited = destination
+            .is_none()
+            .then(|| {
+                self.actors.get(&actor)?.known_equipment.inherited_transfer(
+                    released.knowledge_source,
+                    None,
+                    transfer.result(),
+                )
+            })
+            .flatten();
         self.apply_prepared_transfer(&transfer)?;
         if let Some(facts) = inherited {
             if let Some(mut owner) = self.actors.get_mut(&actor) {

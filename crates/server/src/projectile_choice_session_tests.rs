@@ -233,7 +233,7 @@ fn encoded_launch_menu_explains_known_missing_requirements() {
     expect_reason(
         &mut wielding,
         ProjectileChoicePhase::Ammunition { launcher },
-        "Choose available, compatible ammunition before firing.",
+        "No compatible ammunition for this launcher.",
     );
     // Holding a hidden launcher type is not evidence of a known wielding option.
     let mut hidden =

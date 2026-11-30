@@ -24,6 +24,20 @@ const DANGER: u32 = 0xef958c;
 /// The key hint under the status lines.
 const HINT: &str = "? help  # commands  hjklyubn move/run  , pickup  s search  r read  z zap  Z abilities  a apply  t throw  ^X stats  ^P messages  S save/close";
 
+/// Visible transient glyphs on the map; the frame report uses the same path.
+pub fn effect_glyphs<'a>(
+    app: &App,
+    view: &'a Observation,
+) -> impl Iterator<Item = crate::effects::EffectGlyph> + 'a {
+    app.playback
+        .glyphs(view, &app.palette)
+        .into_iter()
+        .filter(move |effect| {
+            map::BAND.contains(&(effect.position.z - view.position.z))
+                && map::cell_center(view, effect.position).is_some()
+        })
+}
+
 /// The map as drawn: one tile per column, current and remembered.
 pub fn map_tiles(
     state: &tor_client_common::ClientState,
@@ -41,6 +55,21 @@ pub fn map_tiles(
     map::appearance_tiles(&state.state().observation, &cells, palette, &|position| {
         current.contains(&(position.x, position.y, position.z))
     })
+}
+
+/// Use exactly the same displayed map for rendering and frame diagnostics.
+pub fn presented_map<'a>(
+    app: &'a App,
+    state: &'a tor_client_common::ClientState,
+) -> (&'a Observation, std::borrow::Cow<'a, [MapTile]>) {
+    use std::borrow::Cow;
+    match app.playback.current() {
+        Some(beat) => (beat.observation(), Cow::Borrowed(beat.tiles())),
+        None => (
+            &state.state().observation,
+            Cow::Owned(map_tiles(state, &app.palette)),
+        ),
+    }
 }
 
 fn prepare_appearances<'a>(
@@ -196,7 +225,9 @@ impl Canvas {
         if let Some(prompt) = app.projectile_prompt() {
             let row = rows.len().min(crate::messages::ROWS);
             self.text(24, 6 + row * 20, &prompt, GOLD, 2, crate::messages::WIDTH);
-            if let Some(terms) = app
+            if let Some(notice) = app.quiver_notice() {
+                self.text(24, 26 + row * 20, notice, TEXT, 2, crate::messages::WIDTH);
+            } else if let Some(terms) = app
                 .weapon_confirmation
                 .as_ref()
                 .and_then(|preview| preview.terms())
@@ -232,7 +263,7 @@ impl Canvas {
     }
 
     fn draw_map(&mut self, app: &App, state: &tor_client_common::ClientState) {
-        let o = &state.state().observation;
+        let (o, tiles) = presented_map(app, state);
         let cursor = app
             .projectile_cursor()
             .map(|(position, band)| {
@@ -253,7 +284,6 @@ impl Canvas {
             .attack_targets
             .get(app.selected)
             .map(|actor| (actor.position.x, actor.position.y));
-        let tiles = map_tiles(state, &app.palette);
         // Another plane's echo fills only columns this plane leaves empty.
         let occupied: std::collections::BTreeSet<_> = tiles
             .iter()
@@ -265,7 +295,7 @@ impl Canvas {
             self.rect(x, y, map::STEP - 1, map::STEP - 1, 0x10141a);
             self.text(x + 1, y + 1, &echo.glyph.to_string(), echo.color, 2, 1);
         }
-        for tile in tiles {
+        for tile in tiles.iter() {
             let column = (tile.position.x, tile.position.y);
             let selected = cursor
                 .filter(|(c, _)| (c.x, c.y) == column)
@@ -300,10 +330,7 @@ impl Canvas {
             }
         }
         // Temporary glyphs overlay the freshly rebuilt map, never its memory.
-        for effect in app.effect_animations.glyphs_with_palette(o, &app.palette) {
-            if !map::BAND.contains(&(effect.position.z - o.position.z)) {
-                continue;
-            }
+        for effect in effect_glyphs(app, o) {
             if let Some((cx, cy)) = map::cell_center(o, effect.position) {
                 let x = cx - map::STEP / 2;
                 let y = cy - map::STEP / 2;

@@ -54,24 +54,37 @@ profile and the actor's expertise permit it, Carried Throw uses one free unit
 directly, without equipping the stack, multiplying modifiers or reserving extra
 sockets. A melee-only stack remains melee-only.
 
-Ordinary fungible stacks retain the lowest matching destination ID. Instance-sensitive
-stacks, such as ammunition with hit/damage enchantments, instead retire the matching
-destination and allocate a fresh result ID. Held or equipped instance-sensitive
-destinations are skipped, preserving exact pending claims. A whole transfer without
-a merge retains its ID; a partial transfer preserves the source remainder and its
-holds. Only already-free units move. The ordinary transfer validates those exact
-witnesses before cancelling the acting character's previous preparation and
-releasing its claims, within the same atomic action.
+Ordinary fungible stacks retain the lowest matching destination ID. When a
+character picks up an instance-sensitive stack, such as arrows with hit and
+damage enchantments, the existing physical compatibility checks must pass
+and that character must remember the same fields about both stacks. Known
+and unknown values differ; so do different partial identifications. If they
+match, the carried destination keeps its ID, quantity grows, and its
+knowledge stays as it was. This preserves a quiver pointing to that stack.
 
-Physical equality does not identify either input. On an entitled pickup/drop split,
-only the acting character's stored partial instance facts can follow the new ID.
-On a fresh merge, only fields remembered equally for both inputs survive in the
-acting character's new record; unknown or conflicting fields remain unknown. Numeric
-knowledge is currently one composite field. This compares memories, never hidden
-condition values. Other observers and stale retired-ID memories are untouched;
-ordinary owned transfers such as theft do not copy the victim's private facts.
-If bounded memory is full, the new inherited record is omitted without blocking the
-physical transfer. Explicit identification retains its existing full-memory behavior.
+Held or equipped instance-sensitive destinations are skipped, preserving
+pending claims. A whole transfer without a merge retains its ID. A partial
+transfer preserves the source remainder's ID and holds. Only free units
+move. The ordinary transfer validates its witnesses before cancelling the
+acting character's previous preparation and releasing its claims, within the
+same atomic action.
+
+Conditioned ground merges, including dropped and recovered projectiles,
+still get a fresh ID. The physical ground merge does not depend on which
+observer knows what. For each observer independently, only fields known
+equally about both operands follow the merged result. One observer's facts
+cannot identify units for another. If an observer had a fact only for a
+retained carried destination, it no longer describes that entire merged
+stack and is no longer shown for that ID. These rules compare memories,
+never hidden condition values. Numeric knowledge is one composite field.
+
+On a nonmerge pickup/drop split, only the acting character's stored instance
+facts can follow the new ID. Ordinary owned transfers such as theft do not
+copy the victim's private facts. Splits may omit inherited facts when memory
+is full without blocking transfer. On an instance-sensitive ground merge,
+an observer with common facts and full memory can reuse their retired
+destination record. Explicit identification keeps its existing full-memory
+behavior.
 
 Retired IDs are not reused. History records source ID, actual result ID and
 transferred quantity, rather than the merged stack's total. Rewind restores the

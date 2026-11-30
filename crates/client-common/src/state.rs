@@ -578,6 +578,11 @@ impl ClientState {
     pub fn state(&self) -> &StateView {
         &self.session.picture
     }
+    /// Share the applied picture with a renderer without retaining session authority.
+    pub fn picture(&self) -> Arc<StateView> {
+        Arc::clone(&self.session.picture)
+    }
+
     /// Recent semantic combat updates on the current stream, in cursor order.
     pub fn combat_updates(&self) -> &VecDeque<CombatUpdate> {
         &self.combat_updates

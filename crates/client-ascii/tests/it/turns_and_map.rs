@@ -2142,6 +2142,48 @@ fn path(xs: &[i32]) -> Vec<Position> {
     xs.iter().map(|&x| Position { x, y: 0, z: 0 }).collect()
 }
 
+fn show_effect(app: &mut App, event: CombatEventView) {
+    let state = app.state.as_ref().unwrap();
+    let mut timeline = tor_client_common::compositor::Timeline::default();
+    timeline.push(&StreamUpdate {
+        context: state.context().clone(),
+        actor: state.actor(),
+        branch: state.branch().clone(),
+        cursor: state.cursor(),
+        body: UpdateBody::Outcome {
+            facts: OutcomeFacts {
+                self_target: state.state().observation.self_target,
+                status: None,
+                actor_names: vec![],
+                facts: vec![OutcomeFact::Combat {
+                    event,
+                    basic_attack: false,
+                }],
+            },
+            event: None,
+            visual_changed: false,
+        },
+    });
+    app.playback.record(&timeline, state, &app.palette);
+}
+
+fn push_effect(
+    animations: &mut tor_client_ascii::effects::EffectAnimations,
+    event: CombatEventView,
+) {
+    let CombatEventView::Effect {
+        anchors,
+        delivery,
+        presentation,
+        segments,
+        ..
+    } = event
+    else {
+        panic!("expected effect")
+    };
+    animations.push_disclosed(&anchors, delivery, &presentation, &segments);
+}
+
 #[test]
 fn ascii_zap_trail_and_missile_advance_without_changing_the_map() {
     use std::time::Duration;
@@ -2150,18 +2192,18 @@ fn ascii_zap_trail_and_missile_advance_without_changing_the_map() {
     let mut canvas = render::Canvas::default();
     canvas.draw(&a);
     let baseline = canvas.pixels.clone();
-    a.effect_animations.push(&visual_event(
-        EffectDelivery::Ray,
-        vec![path(&[-2, -1, 0, 1])],
-    ));
+    show_effect(
+        &mut a,
+        visual_event(EffectDelivery::Ray, vec![path(&[-2, -1, 0, 1])]),
+    );
     let o = &a.state.as_ref().unwrap().state().observation;
-    assert_eq!(a.effect_animations.glyphs(o).len(), 1);
-    assert!(a.effect_animations.advance(Duration::from_millis(109)));
-    assert_eq!(a.effect_animations.glyphs(o).len(), 1);
-    assert!(a.effect_animations.advance(Duration::from_millis(1)));
+    assert_eq!(a.playback.glyphs(o, &a.palette).len(), 1);
+    assert!(a.playback.advance(Duration::from_millis(109)));
+    assert_eq!(a.playback.glyphs(o, &a.palette).len(), 1);
+    assert!(a.playback.advance(Duration::from_millis(1)));
     assert_eq!(
-        a.effect_animations
-            .glyphs(o)
+        a.playback
+            .glyphs(o, &a.palette)
             .iter()
             .map(|g| g.glyph)
             .collect::<Vec<_>>(),
@@ -2169,30 +2211,93 @@ fn ascii_zap_trail_and_missile_advance_without_changing_the_map() {
     );
     canvas.draw(&a);
     assert!(canvas.pixels != baseline, "zap must be painted on map");
-    a.effect_animations.advance(Duration::from_millis(330));
+    a.playback.advance(Duration::from_millis(330));
     assert_eq!(
-        a.effect_animations.glyphs(o).len(),
+        a.playback.glyphs(o, &a.palette).len(),
         4,
         "hold the completed trail beyond the last travel step"
     );
-    a.effect_animations.advance(Duration::from_millis(249));
-    assert_eq!(a.effect_animations.glyphs(o).len(), 4);
-    a.effect_animations.advance(Duration::from_millis(1));
+    a.playback.advance(Duration::from_millis(249));
+    assert_eq!(a.playback.glyphs(o, &a.palette).len(), 4);
+    a.playback.advance(Duration::from_millis(1));
     canvas.draw(&a);
     assert!(
         canvas.pixels == baseline,
         "complete redraw restores underlying map"
     );
     assert_eq!(*a.state.as_ref().unwrap().state(), original);
-    a.effect_animations.push(&visual_event(
-        EffectDelivery::Projectile,
-        vec![path(&[-2, -1, 0])],
-    ));
-    a.effect_animations.advance(Duration::from_millis(60));
-    let g = a.effect_animations.glyphs(&original.observation);
+    show_effect(
+        &mut a,
+        visual_event(EffectDelivery::Projectile, vec![path(&[-2, -1, 0])]),
+    );
+    a.playback.advance(Duration::from_millis(60));
+    let g = a.playback.glyphs(&original.observation, &a.palette);
     assert_eq!(g.len(), 1);
     assert_eq!(g[0].position, path(&[-1])[0]);
     assert_eq!(g[0].glyph, '*');
+}
+
+#[test]
+fn projectile_beat_leaves_a_blank_step_between_disclosed_runs_and_can_be_skipped() {
+    use std::time::Duration;
+    let mut a = app();
+    show_effect(
+        &mut a,
+        visual_event(
+            EffectDelivery::Projectile,
+            vec![path(&[-2, -1]), path(&[2, 3])],
+        ),
+    );
+    let xs = |app: &App| {
+        let (view, _) = render::presented_map(app, app.state.as_ref().unwrap());
+        render::effect_glyphs(app, view)
+            .map(|glyph| glyph.position.x)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(xs(&a), [-2]);
+    assert!(a.playback.advance(Duration::from_millis(60)));
+    assert_eq!(xs(&a), [-1]);
+    assert!(a.playback.advance(Duration::from_millis(60)));
+    assert!(
+        xs(&a).is_empty(),
+        "no interpolation across an undisclosed run"
+    );
+    assert!(
+        a.playback.current().is_some(),
+        "a blank frame is not the landing"
+    );
+    assert!(a.playback.advance(Duration::from_millis(60)));
+    assert_eq!(xs(&a), [2]);
+    assert_eq!(a.input(Input::Key { key: Key::Escape }), Effect::None);
+    assert!(a.playback.current().is_none());
+    assert!(xs(&a).is_empty());
+    assert!(!a.playback.advance(Duration::from_millis(60)));
+}
+
+#[test]
+fn projectile_picture_queue_is_bounded_and_snapshot_clears_it() {
+    use std::time::Duration;
+    let mut a = app();
+    for _ in 0..5 {
+        show_effect(
+            &mut a,
+            visual_event(EffectDelivery::Projectile, vec![path(&[-1, 0])]),
+        );
+    }
+    assert!(a.playback.advance(Duration::from_millis(120)));
+    assert!(
+        a.playback.current().is_none(),
+        "overflow fast-forwards earlier beats"
+    );
+    show_effect(
+        &mut a,
+        visual_event(EffectDelivery::Projectile, vec![path(&[0, 1])]),
+    );
+    let mut replacement = snapshot();
+    replacement.context.epoch = 1;
+    a.replace_snapshot(replacement).unwrap();
+    assert!(a.playback.current().is_none());
+    assert!(!a.playback.advance(Duration::from_millis(10)));
 }
 
 #[test]
@@ -2200,10 +2305,13 @@ fn ascii_effects_preserve_bounces_break_gaps_and_follow_only_visible_anchor_keys
     use std::time::Duration;
     let mut fx = tor_client_ascii::effects::EffectAnimations::default();
     let mut o = view();
-    fx.push(&visual_event(
-        EffectDelivery::Ray,
-        vec![path(&[-2, -1, -2]), path(&[2, 3])],
-    ));
+    push_effect(
+        &mut fx,
+        visual_event(
+            EffectDelivery::Ray,
+            vec![path(&[-2, -1, -2]), path(&[2, 3])],
+        ),
+    );
     fx.advance(Duration::from_millis(220));
     assert_eq!(
         fx.glyphs(&o)
@@ -2240,15 +2348,15 @@ fn ascii_effect_clock_is_frame_rate_independent_and_bounded() {
     let e = visual_event(EffectDelivery::Ray, vec![path(&[-2, -1, 0, 1, 2])]);
     let mut a = tor_client_ascii::effects::EffectAnimations::default();
     let mut b = tor_client_ascii::effects::EffectAnimations::default();
-    a.push(&e);
-    b.push(&e);
+    push_effect(&mut a, e.clone());
+    push_effect(&mut b, e.clone());
     for _ in 0..22 {
         a.advance(Duration::from_millis(10));
     }
     b.advance(Duration::from_millis(220));
     assert_eq!(a.glyphs(&view()), b.glyphs(&view()));
     for _ in 0..1000 {
-        a.push(&e);
+        push_effect(&mut a, e.clone());
     }
     assert!(a.glyphs(&view()).len() <= 64 * 5);
     a.advance(Duration::from_secs(3));
@@ -2264,17 +2372,20 @@ fn ascii_directional_zap_glyphs_and_snapshot_reset() {
         (Position { x: 1, y: 1, z: 0 }, '\\'),
         (Position { x: 1, y: -1, z: 0 }, '/'),
     ] {
-        a.effect_animations.clear();
-        a.effect_animations.push(&visual_event(
-            EffectDelivery::Ray,
-            vec![vec![Position { x: 0, y: 0, z: 0 }, end]],
-        ));
-        assert_eq!(a.effect_animations.glyphs(&view())[0].glyph, glyph);
+        a.playback.clear();
+        show_effect(
+            &mut a,
+            visual_event(
+                EffectDelivery::Ray,
+                vec![vec![Position { x: 0, y: 0, z: 0 }, end]],
+            ),
+        );
+        assert_eq!(a.playback.glyphs(&view(), &a.palette)[0].glyph, glyph);
     }
     let mut reset = snapshot();
     reset.context.epoch = 1;
     a.replace_snapshot(reset).unwrap();
-    assert!(a.effect_animations.glyphs(&view()).is_empty());
+    assert!(a.playback.glyphs(&view(), &a.palette).is_empty());
 }
 
 #[test]
@@ -2310,21 +2421,22 @@ fn ascii_animation_consumes_ordered_outcome_once_not_retained_picture_and_keeps_
     a.set_state(ClientState::from_snapshot(initial).unwrap());
     outcome(&mut a, 1, &after, None);
     assert_eq!(
-        a.effect_animations.glyphs(&visible).len(),
+        a.playback.glyphs(&visible, &a.palette).len(),
         1,
         "outcome without new picture must animate"
     );
-    a.effect_animations
-        .advance(std::time::Duration::from_secs(3));
+    a.playback.advance(std::time::Duration::from_secs(3));
     update(&mut a, 2, |o| {
         o.combat.as_mut().unwrap().events = after.combat.as_ref().unwrap().events.clone()
     });
     assert!(
-        a.effect_animations.glyphs(&view()).is_empty(),
+        a.playback.glyphs(&view(), &a.palette).is_empty(),
         "picture must not replay effects"
     );
-    a.effect_animations
-        .push(&visual_event(EffectDelivery::Ray, vec![path(&[-2, -1, 0])]));
+    show_effect(
+        &mut a,
+        visual_event(EffectDelivery::Ray, vec![path(&[-2, -1, 0])]),
+    );
     a.input(Input::Key {
         key: Key::Inventory,
     });
@@ -2335,21 +2447,30 @@ fn ascii_animation_consumes_ordered_outcome_once_not_retained_picture_and_keeps_
 fn ascii_animation_long_paths_expire_and_areas_are_not_fake_projectiles() {
     use std::time::Duration;
     let mut a = tor_client_ascii::effects::EffectAnimations::default();
-    a.push(&visual_event(
-        EffectDelivery::Ray,
-        vec![vec![path(&[0])[0]; MAX_EFFECT_POINTS]],
-    ));
+    push_effect(
+        &mut a,
+        visual_event(
+            EffectDelivery::Ray,
+            vec![vec![path(&[0])[0]; MAX_EFFECT_POINTS]],
+        ),
+    );
     assert!(!a.glyphs(&view()).is_empty());
     a.advance(Duration::from_millis(1800));
     assert!(a.glyphs(&view()).is_empty());
-    a.push(&visual_event(EffectDelivery::Area, vec![path(&[-1, 0, 1])]));
+    push_effect(
+        &mut a,
+        visual_event(EffectDelivery::Area, vec![path(&[-1, 0, 1])]),
+    );
     assert!(a.glyphs(&view()).is_empty());
 }
 
 #[test]
 fn ascii_effects_reject_ambiguous_portal_anchors_and_use_current_frame_direction() {
     let mut a = tor_client_ascii::effects::EffectAnimations::default();
-    a.push(&visual_event(EffectDelivery::Ray, vec![path(&[-2, -1])]));
+    push_effect(
+        &mut a,
+        visual_event(EffectDelivery::Ray, vec![path(&[-2, -1])]),
+    );
     let mut o = view();
     let mut duplicate = o
         .visible_cells
@@ -2405,7 +2526,10 @@ fn ascii_effects_reject_ambiguous_portal_anchors_and_use_current_frame_direction
 #[test]
 fn ascii_effects_ambiguous_neighbor_uses_generic_glyph() {
     let mut a = tor_client_ascii::effects::EffectAnimations::default();
-    a.push(&visual_event(EffectDelivery::Ray, vec![path(&[-2, -1])]));
+    push_effect(
+        &mut a,
+        visual_event(EffectDelivery::Ray, vec![path(&[-2, -1])]),
+    );
     let mut o = view();
     let mut duplicate = o
         .visible_cells
@@ -2432,7 +2556,7 @@ fn flying_object_glyph_rechecks_the_current_palette() {
         },
     });
     let mut fx = tor_client_ascii::effects::EffectAnimations::default();
-    fx.push(&event);
+    push_effect(&mut fx, event.clone());
     let o = view();
     let mut palette = tor_client_common::Palette::default();
     assert_eq!(fx.glyphs_with_palette(&o, &palette)[0].glyph, '*');

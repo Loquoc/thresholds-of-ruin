@@ -1,9 +1,9 @@
 # ASCII transient effect playback
 
 The ASCII window draws newly validated ordered effect outcomes as temporary map
-glyphs. Rays grow directional `- | / \\` trails; projectiles move a single `*`.
-The event contract does not identify the thrown item, so the client does not invent
-an arrow or weapon identity. Cue colors use only the server-disclosed category.
+glyphs. Rays grow directional trails. A projectile moves one glyph, using a
+disclosed object appearance when available and `*` otherwise. Cue colors use
+only the disclosed category.
 
 This is an independent implementation inspired by NetHack 3.6.7's `tmp_at`
 `DISP_BEAM`/`DISP_FLASH` distinction in
@@ -11,19 +11,29 @@ This is an independent implementation inspired by NetHack 3.6.7's `tmp_at`
 a beam retains its trail, a missile replaces its previous glyph, and cleanup
 restores the ordinary map. No NetHack source was copied.
 
-Playback uses elapsed presentation time (normally 60 ms per disclosed point,
-capped at 1.8 seconds per event), never simulation time or sleeps. Network pumping,
-input, messages, and modal screens continue. A maximum of 64 simultaneous events
-bounds the queue; oldest cosmetic animations are dropped on overflow. Long paths
-may skip intermediate frames at display frame rate. These durations are client
-styling, not server effect lifetimes.
+The shared action timeline supplies each flight's frame, disclosed segments,
+anchor keys and appearance. Projectile playback retains the map drawn from the
+observation at that frame, before any resulting picture replaces it. When the
+flight ends, redraw from the next beat's view or the latest observation. This
+keeps an existing ground item visible during flight and does not infer the
+landing cell from the last visible point. A ray has no pinned map.
 
-Only positions explicitly listed in each disclosed segment are rendered. Segment
-boundaries clear the old trail; missing anchors split rather than bridge a path.
-Stable opaque anchor keys are resolved against the current visible cells, so an
-observer moving or losing sight never paints an old coordinate or hidden memory.
-Full map redraw restores underlying glyphs. Snapshot replacement clears playback;
-retained observation events never replay it.
+Playback uses elapsed presentation time (normally 60 ms per disclosed
+projectile step, capped at 1.8 seconds per animation), never simulation time.
+Commands always use live state. Escape can skip a flight without spending a
+turn. The queue holds at most four projectile beats; overflow skips the
+earlier views. The underlying animation lists are bounded at 64 effects.
+Completion, control loss, observer-frame changes and snapshot replacement
+release retained views as appropriate. Retained observation events don't
+replay. ASCII composes a named physical shot and its disclosed result
+into one sentence at that beat's completion, including on fast-forward.
+An unidentified source keeps the standalone flight narration; no actor,
+target or outcome is guessed from the path.
+
+Only disclosed positions with unambiguous opaque anchor keys can draw a
+glyph. Resolve against the displayed view, never remembered cells. A missing
+anchor breaks the path. A ray clears its trail at a segment boundary; a
+projectile draws a blank step between segments, never interpolates them.
 
 Scope: instantaneous ray, projectile, and target presentations. Area delivery and
 status indicators remain narration-only. Persistent `public_effects` cloud/burst/

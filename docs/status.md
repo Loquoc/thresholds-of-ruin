@@ -22,9 +22,13 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **78**, save format **76**, scenario format **38**,
+**Current formats:** protocol **78**, save format **77**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 76 adopts
+Unsupported identities are rejected rather than migrated. Save format 77 marks
+the pickup stack identity change: replay now keeps the existing carried ID when
+the stacks and revealed facts match. To finish a run saved by an older build,
+use that build. Archive 77 keeps the same protocol, ruleset, and physical framing.
+Save format 76 adopted
 Frame Format 7 (bounded zlib framing across `TORB`/`TORR`/`TORH`/`TORP`/`TORS`,
 `save_id`-bound CRC32C without per-row JSON wrappers, and compressed rotated
 `TORH` history segments), pools duplicate population actors and item specs,

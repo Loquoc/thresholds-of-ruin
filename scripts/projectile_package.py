@@ -12,8 +12,26 @@ from arena_matrix import toml_source
 from rogue_roster_package import PRODUCTION, encounter
 
 
-def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed_dagger=False, offhand_mace=False):
-    manifest, region = encounter("emu", height=6 if short_ranges else 2)
+def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed_dagger=False,
+                       offhand_mace=False, off_axis_target=False, occupied_landing=False,
+                       miss_kestrel=False, ground_arrows=0):
+    species_id = "kestrel" if miss_kestrel else "emu"
+    manifest, region = encounter(species_id, height=6 if short_ranges else 2)
+    if miss_kestrel:
+        region["actors"][0]["at"] = [4, 2, 0]
+    elif off_axis_target:
+        region["actors"][0]["at"] = [4, 1, 0]
+    if occupied_landing:
+        # A miss can recover anywhere within one square of the trace end.
+        # Preserve a distinct existing glyph in every possible landing column.
+        region["items"] = [
+            {"id": 30 + x + 7 * y, "at": [x, y, 0], "archetype": "rogue.gold"}
+            for x in range(3, 6) for y in range(2, 5)
+        ]
+    if ground_arrows:
+        region.setdefault("items", []).append(
+            {"id": 51, "at": [1, 2, 0], "archetype": "rogue.arrow", "quantity": ground_arrows}
+        )
     manifest["id"] = "projectile-client-acceptance"
     character = manifest["characters"][0]
     character["known_identities"] += ["item.weapon.dagger", "item.weapon.shortbow", "item.weapon.arrow"]
@@ -34,9 +52,9 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
     shutil.copy2(PRODUCTION / "rules.toml", package / "rules.toml")
     species_path = package / "catalog/creatures.toml"
     species = tomllib.loads(species_path.read_text(encoding="utf-8"))
-    species["creatures"]["species"]["rogue.emu"]["modifiers"] = [
+    species["creatures"]["species"]["rogue." + species_id]["modifiers"] = [
         {"scope": "always", "op": {"kind": "add", "stat": {"kind": "health"}, "value": 100}},
-        {"scope": "always", "op": {"kind": "add", "stat": {"kind": "defense", "defense": "physical"}, "value": -100}},
+        {"scope": "always", "op": {"kind": "add", "stat": {"kind": "defense", "defense": "physical"}, "value": 100 if miss_kestrel else -100}},
     ]
     species_path.write_text(toml_source(species), encoding="utf-8", newline="\n")
     items_path = package / "catalog/items.toml"

@@ -9,6 +9,7 @@ import json
 import shutil
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import Mock, patch
 
@@ -119,14 +120,22 @@ class ProjectileProcesses(ProcessTestCase):
         self.assertEqual(len(replies), 1, (kind, replies))
         return replies[0]
 
-    def admissions(self, ability):
+    def admitted_actions(self, *, actor=None):
         # Read-only chronological evidence after a save barrier, never setup.
         from checkpoint_payload import read_records
         self.flush_save()
         with sqlite3.connect(self.save) as db:
-            records = [record["entry"]["content"] for record in read_records(db)]
-        return [row for row in records if row["type"] == "intention_admitted"
-                and row["action"].get("id") == ability]
+            records = [record["entry"] for record in read_records(db)]
+        return [entry["content"] for entry in records
+                if entry["content"]["type"] == "intention_admitted"
+                and (actor is None or int(entry["actor"]) == actor)]
+
+    def admissions(self, ability):
+        return [row for row in self.admitted_actions() if row["action"].get("id") == ability]
+
+    def equipment_admissions(self):
+        return [row["action"] for row in self.admitted_actions()
+                if row["action"]["type"] in ("equip", "unequip")]
 
     def assert_preview(self, text, reply, ability, delivery):
         preview = reply["preview"]
@@ -466,19 +475,19 @@ class ProjectileProcesses(ProcessTestCase):
         def cursor(frame, x, y, band):
             self.assertEqual(frame["projectile_cursor"], [{"x": x, "y": y, "z": 0}, band])
 
-        ammunition = press("fire")
-        if ammunition["projectile_rows"] != ["> arrow"]:
-            ammunition = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_rows"] == ["> arrow"])
-        self.assertEqual(ammunition["projectile_rows"], ["> arrow"])
-        press("enter")
+        aiming = press("fire")
+        if not aiming["projectile_prompt"]:
+            aiming = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
+        self.assertEqual(aiming["quiver_notice"], "You quiver the arrow.")
         cursor(press("tab"), 0, 0, "origin")
         cursor(press("north_east"), 1, -1, "short")
         cursor(press("right"), 2, -1, "short")   # Last short-range square.
         cursor(press("right"), 3, -1, "long")    # First long-range square.
         cursor(press("right"), 4, -1, "outside") # First out-of-range square.
-        invalid = press("enter")
-        cursor(invalid, 4, -1, "outside")
-        self.assertEqual(view(invalid), view(before))
+        for confirm in ("enter", "period"):
+            invalid = press(confirm)
+            cursor(invalid, 4, -1, "outside")
+            self.assertEqual(view(invalid), view(before))
         cancelled = press("escape")
         self.assertIsNone(cancelled["projectile_cursor"])
         self.assertEqual(view(cancelled), view(before))
@@ -493,10 +502,12 @@ class ProjectileProcesses(ProcessTestCase):
         press("right")
         selected = press("right")
         cursor(selected, 3, -1, "long")
+        self.assertIn(". or Enter fires", selected["projectile_prompt"])
+        cursor(press("wait"), 3, -1, "long")
         off_axis = [3, -1, 0]
         self.assertFalse(any([actor["position"][axis] for axis in "xyz"] == off_axis
                              for actor in view(selected)["visible_actors"]))
-        submitted = self.key(window, "enter", wait_for_simulation=False)
+        submitted = self.key(window, "period", wait_for_simulation=False)
         self.assertIsNone(submitted["weapon_preview"])
         self.assertIsNone(submitted["projectile_cursor"])
         final = self.settle()
@@ -505,6 +516,236 @@ class ProjectileProcesses(ProcessTestCase):
         aim = admitted["action"]["invocation"]["aim"]
         self.assertEqual(aim["kind"], "cell_projectile")
         self.assertEqual(aim["offset"], off_axis)
+
+    def start_ascii_landing_shot(self, *, occupied_landing=False, miss_kestrel=False):
+        self.setup_encounter(short_ranges=True, primary_dagger=True, off_axis_target=True,
+                             occupied_landing=occupied_landing, miss_kestrel=miss_kestrel)
+        owner, initial = self.client()
+        self.assertIsNone(self.act(owner, {"type": "unequip", "item": item(initial, "dagger")["id"]})["error"])
+        self.settle()
+        self.assertIsNone(self.act(owner, {"type": "equip", "item": item(initial, "shortbow")["id"],
+                                           "slot": 0})["error"])
+        self.settle()
+        owner.stop()
+        window, before = self.window()
+        destination = {"x": 3, "y": 0 if miss_kestrel else 1, "z": 0}
+
+        aiming = self.key(window, "fire")
+        if not aiming["projectile_prompt"]:
+            self.ascii_frame(window, lambda frame: not frame["busy"] and frame["projectile_prompt"])
+        direction = "right" if miss_kestrel else "south_east"
+        for key in ("tab", direction, "right", "right"):
+            selected = self.key(window, key)
+        self.assertEqual(selected["projectile_cursor"], [destination, "long"])
+
+        return window, before, destination
+
+    @staticmethod
+    def drawn_tile(frame, position):
+        return next(row for row in frame["map_tiles"] if row["position"] == position)
+
+    @staticmethod
+    def arrow_positions(frame):
+        return [row["position"] for row in view(frame)["ground_items"]
+                if row["item"]["name"] == "arrow"]
+
+    def assert_ascii_landing_order(self, *, occupied_landing=False):
+        window, before, destination = self.start_ascii_landing_shot(occupied_landing=occupied_landing)
+        expected = "item" if occupied_landing else "floor"
+        self.assertEqual(self.drawn_tile(before, destination)["kind"], expected)
+        self.assertEqual(self.arrow_positions(before), [])
+        frames = []
+
+        def remember(frame, stop):
+            frames.append(frame)
+            return stop(frame)
+
+        window.write(json.dumps({"type": "key", "key": "period"}))
+        self.ascii_frame(window, lambda f: remember(f, lambda x: x["input_done"] == "period"))
+        landings = self.arrow_positions(self.settle())
+        self.assertEqual(len(landings), 1, "the shot must land a recoverable arrow")
+        landing, = landings
+        old_tile = self.drawn_tile(before, landing)
+        self.assertEqual(old_tile["kind"], expected)
+        if occupied_landing:
+            old_items = [row for row in view(before)["ground_items"] if row["position"] == landing]
+            self.assertEqual(len(old_items), 1, "the landing was already occupied")
+            self.assertEqual(old_items[0]["item"]["class"], "coin")
+        settled = self.ascii_frame(window, lambda f: remember(f, lambda x: not x["effect_glyphs"]
+                                   and self.arrow_positions(x) == [landing]
+                                   and self.drawn_tile(x, landing)["kind"] == "item"))
+
+        flight = [frame for frame in frames if frame["projectile_frame"] is not None]
+        self.assertTrue(any(frame["effect_glyphs"] for frame in flight),
+                        "at least one glyph must be presented before the landing")
+        self.assertLess(flight[-1]["frame"], settled["frame"])
+        early = [(frame["frame"], self.drawn_tile(frame, landing))
+                 for frame in flight if self.drawn_tile(frame, landing) != old_tile]
+        self.assertEqual(early, [], "the map underneath a flying arrow must preserve its previous tile")
+        self.assertTrue(any(self.arrow_positions(frame) == [landing] for frame in flight),
+                        "live observations must keep advancing during playback")
+
+    def test_ascii_projectile_landing_is_not_drawn_during_flight(self):
+        self.assert_ascii_landing_order()
+
+    def test_ascii_projectile_landing_preserves_an_existing_ground_item(self):
+        self.assert_ascii_landing_order(occupied_landing=True)
+
+    def test_ascii_projectile_escape_fast_forwards_without_an_action(self):
+        window, _, _ = self.start_ascii_landing_shot()
+        window.write(json.dumps({"type": "key", "key": "period"}))
+        self.ascii_frame(window, lambda f: f["input_done"] == "period")
+        # Settle on the two peer connections without waiting for recovery
+        # before pressing Escape on the window that is actually animating.
+        with ThreadPoolExecutor(max_workers=1) as thread:
+            completing = thread.submit(self.settle)
+            self.ascii_frame(window, lambda f: f["effect_glyphs"] and self.arrow_positions(f))
+            skipped = self.key(window, "escape", wait_for_simulation=False)
+            completing.result()
+        self.assertEqual(skipped["status"], "Skipped projectile playback.")
+        self.assertIsNone(skipped["projectile_frame"])
+        self.assertFalse(skipped["effect_glyphs"])
+        self.assertEqual(skipped["messages"]["turn"].count("You fire an arrow."), 1)
+        self.assertNotIn("You begin preparing", skipped["messages"]["turn"])
+        self.assertNotIn("arrow flies", skipped["messages"]["turn"])
+        landing, = self.arrow_positions(skipped)
+        self.assertEqual(self.drawn_tile(skipped, landing)["kind"], "item")
+        self.assertEqual(len(self.admissions("rogue.launch")), 1)
+        self.assertFalse(any(row["action"]["type"] == "wait" for row in self.admitted_actions(actor=1)))
+
+    def test_ascii_missed_shot_is_one_message_at_arrival_and_in_the_log(self):
+        window, before, destination = self.start_ascii_landing_shot(miss_kestrel=True)
+        self.assertTrue(any(mob["name"] == "kestrel" and mob["position"] == destination
+                            for mob in view(before)["visible_actors"]))
+        window.write(json.dumps({"type": "key", "key": "period"}))
+        self.ascii_frame(window, lambda f: f["input_done"] == "period")
+        frames = []
+        def record(frame, predicate):
+            frames.append(frame)
+            return predicate(frame)
+
+        with ThreadPoolExecutor(max_workers=1) as thread:
+            completing = thread.submit(self.settle)
+            self.ascii_frame(window, lambda f: record(f, lambda x: x["projectile_frame"] is not None))
+            arrived = self.ascii_frame(window, lambda f: record(f, lambda x:
+                                       x["projectile_frame"] is None and x["can_admit_intention"]))
+            completion = completing.result()
+        self.assertEqual(int(view(self.request(self.target, {"type": "snapshot"}))["combat"]["hp"]),
+                         self.target_health, "a successful hit would damage the kestrel")
+        self.assertEqual(len(self.arrow_positions(completion)), 1, "a missed arrow survives")
+        wording = "You fire an arrow at the kestrel, but miss."
+        self.assertEqual(arrived["messages"]["turn"].count(wording), 1, arrived["messages"])
+        self.assertNotIn("You begin preparing", arrived["messages"]["turn"])
+        self.assertNotIn("arrow flies", arrived["messages"]["turn"])
+        self.assertTrue(all(wording not in frame["messages"]["turn"] for frame in frames
+                            if frame["projectile_frame"] is not None))
+        acted = self.key(window, "wait")
+        self.assertEqual(sum(row.count(wording) for row in acted["messages"]["log"]), 1)
+
+    def test_ascii_pickup_merges_into_the_quivered_stack(self):
+        self.setup_encounter(primary_dagger=True, ground_arrows=3)
+        owner, initial = self.client()
+        self.assertIsNone(self.act(owner, {"type": "unequip", "item": item(initial, "dagger")["id"]})["error"])
+        self.settle()
+        self.assertIsNone(self.act(owner, {"type": "equip", "item": item(initial, "shortbow")["id"],
+                                           "slot": 0})["error"])
+        self.settle()
+        owner.stop()
+        window, before = self.window()
+        original = item(before, "arrow")
+        self.assertEqual(int(original["quantity"]), 6)
+        self.assertEqual(len(self.arrow_positions(before)), 1)
+
+        aim = self.key(window, "fire")
+        if not aim["projectile_prompt"]:
+            aim = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
+        self.assertEqual(aim["quiver_notice"], "You quiver the arrow.")
+        self.key(window, "escape")
+        self.key(window, "pickup", wait_for_simulation=False)
+        done = self.settle()
+        carried = item(done, "arrow")
+        self.assertEqual(int(carried["quantity"]), 9)
+        self.assertEqual(carried["id"], original["id"])
+        self.assertEqual(self.arrow_positions(done), [])
+        self.ascii_frame(window, lambda f: f["can_admit_intention"] and int(item(f, "arrow")["quantity"]) == 9)
+
+        aim = self.key(window, "fire")
+        if not aim["projectile_prompt"]:
+            aim = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
+        self.assertIsNone(aim["quiver_notice"], "the prior quiver must still match without reselecting")
+
+        self.key(window, "escape")
+        self.flush_save()
+        window.stop()
+        self.probe.stop()
+        self.target.stop()
+        self.game.stop()
+        shutil.rmtree(self.package)
+        self.server(scenario=unrelated_fallback(self), seed=None)
+        _, restored = self.client()
+        self.assertDisclosedStateEqual(restored["state"], done["state"])
+        self.assertEqual(item(restored, "arrow")["id"], original["id"])
+
+    def test_ascii_reopens_last_accepted_square_after_target_moves_but_not_after_wait(self):
+        self.setup_encounter(short_ranges=True, off_axis_target=True, primary_dagger=True)
+        owner, starting = self.client()
+        dagger = item(starting, "dagger")["id"]
+        bow = item(starting, "shortbow")["id"]
+        self.assertIsNone(self.act(owner, {"type": "unequip", "item": dagger})["error"])
+        self.settle()
+        self.assertIsNone(self.act(owner, {"type": "equip", "item": bow, "slot": 0})["error"])
+        self.settle()
+        owner.stop()
+        window, initial = self.window()
+
+        def press(key, **options):
+            return self.key(window, key, **options)
+
+        def start_aim():
+            aiming = press("fire")
+            if not aiming["projectile_prompt"]:
+                self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
+            return press("tab")
+
+        def location(x, y):
+            return {"x": x, "y": y, "z": 0}
+
+        def foe_at(frame, position):
+            return any(row["position"] == position for row in view(frame)["visible_actors"])
+
+        previous = location(3, -1)
+        self.assertTrue(foe_at(initial, previous))
+        self.assertEqual(start_aim()["projectile_cursor"], [location(0, 0), "origin"])
+        press("north_east")
+        press("right")
+        self.assertEqual(press("right")["projectile_cursor"], [previous, "long"])
+        press("period", wait_for_simulation=False)
+        self.assertEqual(len(self.admissions("rogue.launch")), 1)
+        # Use the peer's turn while the accepted shot is pending; after the
+        # shooter becomes ready the scheduler awaits the shooter's next input.
+        self.assertIsNone(self.act(self.target, {"type": "move", "direction": "west"})["error"])
+        self.settle()
+        after_move = self.ascii_frame(window, lambda f: not f["busy"] and f["can_admit_intention"]
+                                     and foe_at(f, location(2, -1)) and not foe_at(f, previous)
+                                     and int(item(f, "arrow")["quantity"]) == 5)
+        self.assertEqual(int(item(after_move, "arrow")["quantity"]),
+                         int(item(initial, "arrow")["quantity"]) - 1)
+
+        reopened = start_aim()
+        self.assertEqual(reopened["projectile_cursor"], [previous, "long"])
+        self.assertEqual(view(reopened), view(after_move), "reopening aim is free")
+        self.assertEqual(press("left")["projectile_cursor"], [location(2, -1), "short"])
+        self.assertEqual(view(press("escape")), view(after_move), "cancelled aim is free")
+        self.assertEqual(start_aim()["projectile_cursor"], [previous, "long"])
+        press("escape")
+
+        press("wait", wait_for_simulation=False)
+        rested = self.settle()
+        self.assertGreater(int(view(rested)["tick"]), int(view(after_move)["tick"]))
+        self.ascii_frame(window, lambda f: f["can_admit_intention"] and
+                         view(f)["tick"] == view(rested)["tick"])
+        self.assertEqual(start_aim()["projectile_cursor"], [location(0, 0), "origin"])
+        self.assertEqual(len(self.admissions("rogue.launch")), 1)
 
     def ascii_primary_weapon(self, *, cursed=False, offhand_mace=False):
         self.setup_encounter(primary_dagger=True, cursed_dagger=cursed, offhand_mace=offhand_mace)
@@ -550,17 +791,41 @@ class ProjectileProcesses(ProcessTestCase):
         self.key(window, "escape")
 
     def test_ascii_secondary_weapon_swaps_there_and_back(self):
-        window, before, dagger, bow = self.ascii_primary_weapon()
-        missing = self.key(window, "swap_weapon")
-        self.assertIn("No secondary weapon chosen", missing["status"])
-        self.assertDisclosedStateEqual(missing["state"], before["state"])
+        window, _, dagger, bow = self.ascii_primary_weapon()
+        expected = []
+        self.key(window, "swap_weapon", wait_for_simulation=False)
+        empty = self.settle()
+        self.assertIsNone(self.sockets(empty)[dagger], "x must put the only wielded weapon away")
+        self.assertIsNone(self.sockets(empty)[bow])
+        expected.append("unequip")
+        self.assertEqual([row["type"] for row in self.equipment_admissions()], expected)
+        self.ascii_frame(window, lambda f: not f["busy"] and f["can_admit_intention"]
+                         and self.sockets(f).get(dagger) is None)
+        stowed_inventory = self.key(window, "inventory")
+        self.assertTrue(any("dagger" in row and "secondary weapon" in row
+                            for row in stowed_inventory["inventory_rows"]))
+        self.key(window, "escape")
+
+        self.key(window, "swap_weapon", wait_for_simulation=False)
+        equipped = self.settle_weapon_shortcut(dagger)
+        self.assertEqual(self.sockets(equipped)[dagger], 0)
+        expected.append("equip")
+        self.assertEqual([row["type"] for row in self.equipment_admissions()], expected)
+        self.ascii_frame(window, lambda f: not f["busy"] and f["can_admit_intention"]
+                         and self.sockets(f).get(dagger) == 0)
+        wielded_inventory = self.key(window, "inventory")
+        self.assertFalse(any("secondary weapon" in row for row in wielded_inventory["inventory_rows"]))
+        self.key(window, "escape")
+
         self.designate_secondary(window, "shortbow")
-        self.assertDisclosedStateEqual(self.snapshot()["state"], before["state"])
+        self.assertDisclosedStateEqual(self.snapshot()["state"], equipped["state"])
         for incoming, outgoing, next_name in [(bow, dagger, "dagger"), (dagger, bow, "shortbow")]:
             self.key(window, "swap_weapon", wait_for_simulation=False)
             after = self.settle_weapon_shortcut(incoming)
             self.assertEqual(self.sockets(after)[incoming], 0)
             self.assertIsNone(self.sockets(after)[outgoing])
+            expected.extend(["unequip", "equip"])
+            self.assertEqual([row["type"] for row in self.equipment_admissions()], expected)
             # The observer can see Equip finish before the ASCII window has
             # reconciled its picture and can accept another key.
             self.ascii_frame(window, lambda f: (
@@ -573,6 +838,16 @@ class ProjectileProcesses(ProcessTestCase):
             self.assertIsNotNone(rows, "the ready client must open the inventory")
             self.assertTrue(any(next_name in row and "secondary weapon" in row for row in rows))
             self.key(window, "escape")
+
+    def test_ascii_swap_with_only_an_offhand_is_free_and_keeps_it_held(self):
+        self.setup_encounter()
+        window, before = self.window()
+        dagger = item(before, "dagger")["id"]
+        self.assertEqual(self.sockets(before)[dagger], 10)
+        unchanged = self.key(window, "swap_weapon")
+        self.assertIn("Nothing to swap", unchanged["status"])
+        self.assertDisclosedStateEqual(unchanged["state"], before["state"])
+        self.assertEqual(self.equipment_admissions(), [])
 
     def test_ascii_secondary_weapon_stays_designated_when_swap_is_blocked(self):
         window, before, dagger, bow = self.ascii_primary_weapon(cursed=True)
@@ -734,13 +1009,14 @@ class ProjectileProcesses(ProcessTestCase):
         sources = press("Return", "enter")
         self.assertIn("shortbow", "\n".join(sources["projectile_rows"]))
         start = len(self.replies)
-        ammunition = press("Return", "enter")
+        aiming = press("Return", "enter")
+        if not aiming["projectile_prompt"]:
+            aiming = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
         page = self.reply("projectile_choices", start)["page"]
         self.assertEqual(page["query"]["phase"]["kind"], "ammunition")
         self.assertEqual(page["choices"], [{"kind": "ammunition", "item": item(initial, "arrow")["id"]}])
-        self.assertEqual(ammunition["projectile_selection"]["page"], page)
-        self.assertEqual(ammunition["projectile_rows"], ["> arrow"])
-        aiming = press("Return", "enter")
+        self.assertEqual(aiming["projectile_selection"]["delivery"]["ammunition"], page["choices"][0]["item"])
+        self.assertEqual(aiming["quiver_notice"], "You quiver the arrow.")
         self.assertEqual(aiming.get("projectile_prompt"), "Fire an arrow with the shortbow. Choose a direction; Tab aims at a square.")
         start = len(self.replies)
         preview = press("Right", "right")
