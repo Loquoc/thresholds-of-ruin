@@ -183,6 +183,9 @@ emitted.
 
 ### Other scoped extensions
 
+- Explore shared inventory encumbrance. Decide how carried gear and stacks
+  count toward a creature's load, and how persistent floor stashes affect the
+  choice between carrying supplies now and returning for them later.
 - Authored language/description/places and optional disclosed-view bots, without
   giving clients hidden world authority.
 - Portable export, recovery/distribution and future remote/multiplayer policy.

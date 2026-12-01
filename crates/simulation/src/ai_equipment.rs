@@ -472,7 +472,12 @@ pub(super) fn gear_score(game: &Game, actor: ActorId) -> Option<GearScore> {
         nutrition_rate_thirtieths: match creature.nutrition() {
             crate::nutrition::Nutrition::Exempt => 0,
             crate::nutrition::Nutrition::Required { .. } => {
-                (30 + derived.nutrition_rate_thirtieths).max(0)
+                (if creature.baseline_hunger_suspended {
+                    0
+                } else {
+                    30
+                } + derived.nutrition_rate_thirtieths)
+                    .max(0)
             }
         },
         sustained_attributes: derived.sustained_attributes.clone(),

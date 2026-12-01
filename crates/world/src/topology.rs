@@ -1766,7 +1766,7 @@ mod gravity_sharing_tests {
 
 #[path = "concealed.rs"]
 mod concealed;
-pub use concealed::{ConcealedFeatureId, Concealment, Trap, TrapFamily, TrapKind};
+pub use concealed::{ConcealedFeatureId, Concealment, Trap, TrapDuration, TrapFamily, TrapKind};
 
 #[cfg(test)]
 mod historical_structure_tests {

@@ -313,6 +313,7 @@ fn engagement_and_zero_rng_survive_controller_reconfiguration_and_checkpoint() {
 #[test]
 fn behavior_records_require_named_fields_and_licensed_location() {
     let state = Behavior {
+        aggressive: false,
         rng: 0,
         engagement: Some(Engagement {
             reference: crate::perception::ActorReferenceKind::Creature,
@@ -1032,6 +1033,7 @@ fn species_policy_changes_settle_old_memory_and_never_reset_rng_or_resurrect_eng
     }
     crate::test_creatures::injure(&mut game, ActorId(2), 10).unwrap();
     game.actors.get_mut(&ActorId(2)).unwrap().behavior = Behavior {
+        aggressive: false,
         rng: 0,
         engagement: Some(Engagement {
             reference: crate::perception::ActorReferenceKind::Creature,
@@ -1054,6 +1056,7 @@ fn species_policy_changes_settle_old_memory_and_never_reset_rng_or_resurrect_eng
     assert_eq!(
         actor.behavior,
         Behavior {
+            aggressive: false,
             rng: 0,
             engagement: None
         }
@@ -1064,6 +1067,7 @@ fn species_policy_changes_settle_old_memory_and_never_reset_rng_or_resurrect_eng
     assert_eq!(
         game.actors[&ActorId(2)].behavior,
         Behavior {
+            aggressive: false,
             rng: 0,
             engagement: None
         }
@@ -1263,4 +1267,45 @@ fn greedy_disposition_is_a_named_policy_value_that_survives_restore() {
         Disposition::Greedy
     );
     assert!(serde_json::from_value::<Disposition>(serde_json::json!("greed")).is_err());
+}
+
+#[test]
+fn room_cluster_aggression_promotes_passive_guards_and_preserves_greedy_behavior() {
+    for (original, expected) in [
+        (Disposition::Passive, Disposition::Mean),
+        (Disposition::Greedy, Disposition::Greedy),
+    ] {
+        let mut game = fixture(original, 1000);
+        let mut actor = game.actors.get_mut(&ActorId(2)).unwrap();
+        assert_eq!(actor.behavior_policy().unwrap().disposition, original);
+        actor.behavior.aggressive = true;
+        assert_eq!(actor.behavior_policy().unwrap().disposition, expected);
+    }
+}
+
+#[test]
+fn drop_ward_admission_uses_faction_at_drop_until_the_exact_expiry_tick() {
+    let mut game = fixture(Disposition::Passive, 1000);
+    let owner = ActorId(1);
+    let visitor = ActorId(2);
+    let mut spec =
+        crate::ItemSpec::ordinary("item.fixture.stone".parse().unwrap(), "ward stone".into());
+    spec.drop_ward_ticks = std::num::NonZeroU32::new(1000);
+    let item = game.place_item_stack(100, at(1), None, 1, spec).unwrap();
+    assert!(game.wards_allow_move(visitor, at(1), 0));
+    game.arm_dropped_ward(item, owner).unwrap();
+    assert!(game.wards_allow_move(visitor, at(1), 0));
+    game.actors
+        .get_mut(&visitor)
+        .unwrap()
+        .combat
+        .as_mut()
+        .unwrap()
+        .identity
+        .faction = "outsiders".into();
+    game.tick += 999;
+    assert!(!game.wards_allow_move(visitor, at(1), 0));
+    assert!(game.wards_allow_move(owner, at(1), 0));
+    game.tick += 1;
+    assert!(game.wards_allow_move(visitor, at(1), 0));
 }

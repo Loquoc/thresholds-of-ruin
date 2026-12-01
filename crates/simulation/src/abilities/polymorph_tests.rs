@@ -16,7 +16,14 @@ fn fixture() -> (Game, ItemId, Arc<BodyPackage>) {
     fixture_with_discovery(crate::ItemDiscovery::OnUse)
 }
 fn fixture_with_discovery(discovery: crate::ItemDiscovery) -> (Game, ItemId, Arc<BodyPackage>) {
-    let source = super::ray_tests::fixture_with(|_, ray, _| {
+    fixture_with_roster(discovery, false)
+}
+fn fixture_with_roster(
+    discovery: crate::ItemDiscovery,
+    exact: bool,
+) -> (Game, ItemId, Arc<BodyPackage>) {
+    let source = super::ray_tests::fixture_with(|rules, ray, _| {
+        rules.constants.polymorph_exact_roster = exact;
         ray.invocation = InvocationKind::DirectionalContactRay;
         ray.reach = Reach::UntilObstruction;
         let StrikeSource::Authored { strikes } = &mut ray.strikes else {
@@ -691,4 +698,27 @@ fn body_compile_work_paid_polymorph_baseline() {
             "{case}: {compiles} permanent compiles exceeds {maximum_compiles}"
         );
     }
+}
+
+#[test]
+fn exact_polymorph_roster_includes_the_current_body_in_the_uniform_draw() {
+    let (game, _, _) = fixture_with_roster(crate::ItemDiscovery::OnUse, true);
+    let creature = game.creature(ActorId(1)).unwrap();
+    let roster = [form("base"), form("one"), form("two")];
+    let mut observed = BTreeSet::new();
+    for seed in 0..64 {
+        let mut rng = seed;
+        let mut oracle = seed;
+        let index = crate::quantity::QuantityRange::new(1, 3)
+            .unwrap()
+            .sample(&mut oracle)
+            .unwrap()
+            - 1;
+        let selected = super::resolve::select_baleful_form(&creature, &roster, &mut rng)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected, roster[index as usize]);
+        observed.insert(selected);
+    }
+    assert_eq!(observed.len(), 3);
 }

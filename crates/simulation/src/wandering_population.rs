@@ -13,7 +13,8 @@ pub struct WanderingPolicy {
     pub initial_delay: [u64; 2],
     pub retry_ticks: u64,
     pub chance: CarryChance,
-    pub living_cap: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub living_cap: Option<u16>,
 }
 impl<'de> Deserialize<'de> for WanderingPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -26,7 +27,7 @@ impl<'de> Deserialize<'de> for WanderingPolicy {
             initial_delay: [u64; 2],
             retry_ticks: u64,
             chance: CarryChance,
-            living_cap: u16,
+            living_cap: Option<u16>,
         }
         let f: Fields = crate::bounded::named_map(d)?;
         let policy = Self {
@@ -54,8 +55,9 @@ impl WanderingPolicy {
             && self.retry_ticks > 0
             && self.retry_ticks <= u64::from(u32::MAX)
             && self.chance.valid()
-            && self.living_cap > 0
-            && self.living_cap <= MAX_ATTEMPTS
+            && self
+                .living_cap
+                .is_none_or(|cap| (1..=MAX_ATTEMPTS).contains(&cap))
     }
     fn delay(&self, rng: &mut u64) -> u64 {
         self.initial_delay[0]
@@ -385,7 +387,11 @@ impl Game {
         let Some(band) = eligible_band(bands, scope.depth) else {
             return Ok(None);
         };
-        if origin == BirthOrigin::Wandering {
+        if let Some(cap) = wandering
+            .policy
+            .living_cap
+            .filter(|_| origin == BirthOrigin::Wandering)
+        {
             let living = wandering
                 .births
                 .iter()
@@ -397,7 +403,7 @@ impl Game {
                         && self.actors.get(id).is_none_or(|actor| actor.alive())
                 })
                 .count();
-            if living >= usize::from(wandering.policy.living_cap) {
+            if living >= usize::from(cap) {
                 return Ok(None);
             }
         }

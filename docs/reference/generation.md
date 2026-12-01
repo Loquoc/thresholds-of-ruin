@@ -357,8 +357,17 @@ secret_entrances = { chance_per_mille = 250, maximum = 2, dc = 12 }
 hidden_traps = { count = [1, 2], dc = 12, rust_slot = "body_armor", rust_amount = 1, sleep_condition = "rogue.sleep", sleep_duration = 200 }
 ```
 
-These are the current Rogue package's **provisional TOR tuning**, not accepted
-historical numerical parity. `chance_per_mille` is 0–1,000, secret `maximum` and
+A sleeping-gas duration can be a fixed tick count or an inclusive range such as
+`sleep_duration = { ticks = [400, 600] }`. Each unresisted exposure rolls a fresh duration in
+individual actor-active ticks, regardless of the affected actor’s turn length.
+
+This example uses a fixed trap-count range. For a depth-based roll, add
+`depth_roll = { chance_denominator = 10, count_divisor = 4 }` to `hidden_traps`.
+A floor rolls traps with probability `min(depth, chance_denominator) / chance_denominator`.
+On success, add a uniform integer from zero through
+`max(1, floor(depth / count_divisor)) - 1` to the lower count bound, then cap
+the result at the upper bound. Optional `landing_slots` controls how many
+trapdoor destination anchors each region reserves and reuses. `chance_per_mille` is 0–1,000, secret `maximum` and
 trap count bounds are 0–64, and discovery DCs are 0–100. Rust amount is 1–100;
 sleep duration is 1–1,000,000 actor-active ticks. Referenced slots and conditions
 must exist in the pinned rules; sleeping-gas conditions must be timed,

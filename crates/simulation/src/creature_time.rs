@@ -169,6 +169,37 @@ impl Game {
         Ok(())
     }
 
+    // Reconcile before advancing the clock. Transfers, consumption, scripted
+    // movement and restore all use the same authoritative inventory indexes.
+    pub(crate) fn reconcile_carried_hunger(&mut self) -> Result<(), GameError> {
+        let owners: std::collections::BTreeSet<_> = self
+            .items
+            .hunger_suspending_owners()
+            .filter(|id| {
+                self.actors.get(id).is_some_and(|actor| {
+                    actor.alive()
+                        && actor.combat.as_ref().is_some_and(|c| {
+                            matches!(
+                                c.creature().nutrition(),
+                                crate::nutrition::Nutrition::Required { .. }
+                            )
+                        })
+                })
+            })
+            .collect();
+        let changed: Vec<_> = owners
+            .symmetric_difference(self.actors.suspended_hunger())
+            .copied()
+            .collect();
+        for id in changed {
+            let mut outcome = self.settled_actor_outcome(id)?;
+            if let Some(combat) = outcome.state.combat.as_mut() {
+                combat.set_baseline_hunger_suspended(owners.contains(&id));
+            }
+            self.apply_outcome(outcome)?;
+        }
+        Ok(())
+    }
     /// Authored construction explicitly enrolls a creature. It cannot reset an
     /// existing required reserve or quietly enroll every actor in the ruleset.
     pub fn configure_nutrition(

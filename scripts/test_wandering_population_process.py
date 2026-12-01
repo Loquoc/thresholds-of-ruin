@@ -24,7 +24,7 @@ def observation(frame):
 
 
 class WanderingPopulationProcesses(ProcessTestCase):
-    def package(self):
+    def package(self, *, capped=True):
         package = self.directory / "wandering-population"
         shutil.copytree(ROOT / "scenarios/tests/rogue-geometry", package)
         manifest_path = package / "scenario.toml"
@@ -70,6 +70,10 @@ class WanderingPopulationProcesses(ProcessTestCase):
             "bands": [{"depth": {"kind": "open", "minimum": 1},
                        "choices": [{"archetype": "neighbor", "weight": 1}]}],
         })
+        if not capped:
+            policy = manifest["floor_activation"]["wandering"]
+            del policy["living_cap"]
+            policy["initial_delay"] = [100, 100]
         manifest_path.write_text(toml_source(manifest), encoding="utf-8")
         result = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
@@ -131,6 +135,15 @@ class WanderingPopulationProcesses(ProcessTestCase):
     def origins(saved, origin):
         return {identity for identity, birth in saved["population"]["births"].items()
                 if birth["origin"] == origin}
+
+    def test_uncapped_scheduler_spawns_a_ninth_living_neighbor(self):
+        self.server("--checkpoint-interval", 1, scenario=self.package(capped=False))
+        client, _ = self.client()
+        for _ in range(40):
+            self.paid(client, {"type": "wait"})
+            if len(self.origins(self.saved_population(client), "wandering")) >= 9:
+                return
+        self.fail("the uncapped scheduler never admitted a ninth wanderer")
 
     def test_scheduler_restart_cap_and_paid_created_births_then_blocked_consumption(self):
         package = self.package()

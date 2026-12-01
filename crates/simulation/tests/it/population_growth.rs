@@ -124,6 +124,7 @@ fn configured(depth: u32, base: usize, destination: u64) -> (Game, CreatureBuild
         version: 1,
         count: [1, 1],
         population: PopulationContent::Actors {
+            room_chance: None,
             bands: vec![DepthBand {
                 depth: DepthInterval::Open { minimum: 1 },
                 choices: vec![actor_choice(&build)],

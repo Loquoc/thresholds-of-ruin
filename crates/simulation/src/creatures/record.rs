@@ -25,6 +25,8 @@ pub struct CreatureRecord {
     earned_progress: crate::earned_growth::EarnedProgress,
     restorable_losses: super::RestorableLosses,
     cancelled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    baseline_hunger_suspended: bool,
     polymorph_return_pending: bool,
     injury: u64,
     dead: bool,
@@ -49,6 +51,8 @@ impl<'de> serde::Deserialize<'de> for CreatureRecord {
             earned_progress: crate::earned_growth::EarnedProgress,
             restorable_losses: super::RestorableLosses,
             cancelled: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            baseline_hunger_suspended: bool,
             polymorph_return_pending: bool,
             injury: u64,
             dead: bool,
@@ -69,6 +73,7 @@ impl<'de> serde::Deserialize<'de> for CreatureRecord {
             earned_progress: fields.earned_progress,
             restorable_losses: fields.restorable_losses,
             cancelled: fields.cancelled,
+            baseline_hunger_suspended: fields.baseline_hunger_suspended,
             polymorph_return_pending: fields.polymorph_return_pending,
             injury: fields.injury,
             dead: fields.dead,
@@ -264,6 +269,7 @@ impl CreatureRecord {
             earned_progress: creature.earned_progress().clone(),
             restorable_losses: creature.restorable_losses(),
             cancelled: creature.cancelled(),
+            baseline_hunger_suspended: creature.baseline_hunger_suspended,
             polymorph_return_pending: creature.polymorph_return_pending(),
             injury: creature.health().injury(),
             dead: creature.health().dead(),
@@ -349,6 +355,7 @@ impl CreatureRecord {
                 crate::costs::CostLedger::from_recorded(resources, holds).map_err(Error::Cost)
             },
         )?;
+        creature.baseline_hunger_suspended = self.baseline_hunger_suspended;
         creature.set_polymorph_return_pending(self.polymorph_return_pending)?;
         creature.restore_health_recovery(
             self.health_recovery.elapsed,

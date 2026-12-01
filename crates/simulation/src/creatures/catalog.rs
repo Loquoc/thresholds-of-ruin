@@ -200,6 +200,9 @@ impl Content {
         let Some(species) = self.catalog.species.get(&package.species) else {
             return false;
         };
+        if self.rules.document().constants.polymorph_exact_roster {
+            return true;
+        }
         // These are canonical rule type/subtype identities, not species names.
         // Incorporeal mechanics remain deferred, but its authored identity is
         // already a factual exclusion. Phasing alone does not imply this type.

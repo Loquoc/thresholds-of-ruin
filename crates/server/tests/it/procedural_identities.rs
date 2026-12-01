@@ -6,6 +6,7 @@ use tor_server::scenario_package::{Package, RegionDef};
 
 fn family(base_region: u64, domain: Domain) -> WorldFamily {
     WorldFamily {
+        distinct_stair_rooms: false,
         kind: FamilyKind::GridChain,
         version: 1,
         base_region,

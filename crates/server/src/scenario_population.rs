@@ -364,6 +364,10 @@ pub enum PopulationStage {
         chance: CarryChance,
         item_count: [u16; 2],
         actor_count: [u16; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guards_above_loot: Option<u16>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        aggressive_guards: bool,
         actor_depth_offset: u32,
         item_bands: Vec<PopulationBand>,
         actor_bands: Vec<ActorPopulationBand>,
@@ -410,6 +414,8 @@ pub enum PopulationStage {
         quantity: QuantityExpression,
     },
     Actors {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        room_chance: Option<runtime::RoomChance>,
         id: String,
         version: u32,
         count: [u16; 2],
@@ -426,8 +432,8 @@ pub enum PopulationStage {
 #[serde(deny_unknown_fields)]
 pub struct CharacterLoadout {
     pub archetype: String,
-    #[serde(default = "unit_quantity")]
-    pub quantity: u64,
+    #[serde(default = "unit_population_quantity")]
+    pub quantity: QuantityExpression,
     pub equipped_slot: Option<u16>,
 }
 
@@ -442,6 +448,8 @@ impl PopulationStage {
                 chance,
                 item_count,
                 actor_count,
+                guards_above_loot,
+                aggressive_guards,
                 actor_depth_offset,
                 avoid_protagonist_sight,
                 ..
@@ -465,6 +473,8 @@ impl PopulationStage {
                     },
                     item_count: *item_count,
                     actor_count: *actor_count,
+                    guards_above_loot: *guards_above_loot,
+                    aggressive_guards: *aggressive_guards,
                     actor_depth_offset: *actor_depth_offset,
                     item_bands,
                     actor_bands,
@@ -543,12 +553,14 @@ impl PopulationStage {
                 }
             }
             PopulationStage::Actors {
+                room_chance,
                 ai,
                 bands,
                 depth_growth,
                 avoid_protagonist_sight,
                 ..
             } => runtime::PopulationContent::Actors {
+                room_chance: room_chance.clone(),
                 bands: bands
                     .iter()
                     .map(|band| {
@@ -645,6 +657,7 @@ impl PopulationStage {
                     quantity: *quantity,
                 }),
                 Cow::Owned(Self::Actors {
+                    room_chance: None,
                     id: id.clone(),
                     version: *version,
                     count: *actor_count,
@@ -688,14 +701,20 @@ impl Package {
             )?;
             let mut slots = BTreeSet::new();
             for row in &character.loadout {
+                let range = row
+                    .quantity
+                    .compiled()
+                    .resolve(None)
+                    .map_err(|_| fail("Invalid starting quantity"))?;
+                require(label(&row.archetype), "Invalid character loadout")?;
+                let item = self.author_archetype(&row.archetype)?;
                 require(
-                    label(&row.archetype) && row.quantity > 0,
-                    "Invalid character loadout",
+                    range.maximum == 1 || item.stackable,
+                    "Invalid item quantity or non-stackable count",
                 )?;
-                self.author_archetype(&row.archetype)?;
                 if let Some(slot) = row.equipped_slot {
                     require(
-                        row.quantity == 1 && slots.insert(slot),
+                        range.maximum == 1 && slots.insert(slot),
                         "Duplicate or stacked starting equipment",
                     )?;
                 }
@@ -803,6 +822,17 @@ impl Package {
                         && count[1] <= MAX_ATTEMPTS,
                     "Invalid population stage",
                 )?;
+                if let PopulationStage::Actors {
+                    room_chance: Some(policy),
+                    ..
+                } = stage
+                {
+                    let prior_room_items = profile.stages.iter()
+                        .take_while(|prior| prior.header().0 != id)
+                        .any(|prior| matches!(prior, PopulationStage::RoomItems { id, .. } if id == &policy.item_stage));
+                    require(policy.valid() && count[0] == 0 && prior_room_items,
+                        "Invalid conditional room actor policy or missing preceding room-item stage")?;
+                }
                 if let PopulationStage::RoomCluster {
                     chance,
                     item_count,
@@ -1281,20 +1311,24 @@ impl Package {
                     .location,
             )
         };
+        // Starting-kit draws use a local stream so floor and combat rolls stay independent.
+        let mut kit_rng =
+            game.seed() ^ u64::from_le_bytes(*b"loadout1") ^ self.selected.rotate_left(32);
         for row in &character.loadout {
+            let quantity = row
+                .quantity
+                .compiled()
+                .resolve(None)
+                .and_then(|range| range.sample(&mut kit_rng))
+                .map_err(|_| fail("Invalid starting quantity"))?;
             let spec = index.definitions.population_item(
                 &row.archetype,
-                row.quantity,
+                quantity,
                 game.seed(),
                 &index.appearances,
             )?;
             let item = game
-                .spawn_item_stack(
-                    at.expect("loadout location"),
-                    Some(actor),
-                    row.quantity,
-                    spec,
-                )
+                .spawn_item_stack(at.expect("loadout location"), Some(actor), quantity, spec)
                 .map_err(|error| fail(format!("Character loadout: {error:?}")))?;
             if let Some(slot) = row.equipped_slot {
                 game.equip_authored(actor, item, tor_simulation::EquipmentSlotId(slot))
@@ -1398,51 +1432,85 @@ impl PopulationConfiguration<'_> {
             }
         };
         record.profile == scope.profile
-            && record.decisions.iter().all(|decision| {
-                if let runtime::StageResult::RoomCluster { selection } = &decision.result {
+            && record
+                .decisions
+                .iter()
+                .enumerate()
+                .all(|(index, decision)| {
                     let Some(profile) = self
                         .plan
                         .as_ref()
-                        .and_then(|plan| plan.profiles.get(&record.profile))
+                        .and_then(|p| p.profiles.get(&record.profile))
                     else {
                         return false;
                     };
-                    let Some(stage) = profile.stages.iter().find(|stage| stage.id == decision.id)
+                    let Some(stage) = profile.stages.get(index).filter(|s| s.id == decision.id)
                     else {
                         return false;
                     };
-                    let room_space = self.expected_room_space.borrow();
-                    let Some(room_space) = room_space.get(&record.scope) else {
-                        return false;
-                    };
-                    if !stage.cluster_scope_valid(self.seed, profile, scope, selection)
-                        || !stage
-                            .cluster_body_geometry_valid(selection, |at| room_space.contains(&at))
-                    {
-                        return false;
+                    if let runtime::StageResult::Evaluated { attempts, .. } = &decision.result {
+                        match stage.selected_rooms(
+                            self.seed,
+                            &scope.scope,
+                            &scope.profile,
+                            profile,
+                            &record.decisions[..index],
+                        ) {
+                            Err(_) => return false,
+                            Ok(Some(ids)) => {
+                                if ids.len() != attempts.len()
+                                    || !ids.iter().zip(attempts).all(|(id, attempt)| {
+                                        scope.rooms.iter().find(|room| room.id == *id).is_some_and(
+                                            |room| match attempt {
+                                                runtime::PlacementDecision::Placed {
+                                                    location,
+                                                    ..
+                                                } => room.cells.binary_search(location).is_ok(),
+                                                runtime::PlacementDecision::Skipped { .. } => true,
+                                            },
+                                        )
+                                    })
+                                {
+                                    return false;
+                                }
+                            }
+                            Ok(None) => {}
+                        }
                     }
-                }
-                if let runtime::StageResult::RoomsEvaluated { rooms } = &decision.result {
-                    if rooms
-                        .iter()
-                        .map(|room| room.room)
-                        .ne(scope.rooms.iter().map(|room| room.id))
-                    {
-                        return false;
-                    }
-                    for (decision, group) in rooms.iter().zip(&scope.rooms) {
-                        if let runtime::RoomResult::Attempt {
-                            decision: runtime::PlacementDecision::Placed { location, .. },
-                        } = &decision.result
+                    if let runtime::StageResult::RoomCluster { selection } = &decision.result {
+                        let room_space = self.expected_room_space.borrow();
+                        let Some(room_space) = room_space.get(&record.scope) else {
+                            return false;
+                        };
+                        if !stage.cluster_scope_valid(self.seed, profile, scope, selection)
+                            || !stage.cluster_body_geometry_valid(selection, |at| {
+                                room_space.contains(&at)
+                            })
                         {
-                            if group.cells.binary_search(location).is_err() {
-                                return false;
+                            return false;
+                        }
+                    }
+                    if let runtime::StageResult::RoomsEvaluated { rooms } = &decision.result {
+                        if rooms
+                            .iter()
+                            .map(|room| room.room)
+                            .ne(scope.rooms.iter().map(|room| room.id))
+                        {
+                            return false;
+                        }
+                        for (decision, group) in rooms.iter().zip(&scope.rooms) {
+                            if let runtime::RoomResult::Attempt {
+                                decision: runtime::PlacementDecision::Placed { location, .. },
+                            } = &decision.result
+                            {
+                                if group.cells.binary_search(location).is_err() {
+                                    return false;
+                                }
                             }
                         }
                     }
-                }
-                decision.result.attempts().all(valid_attempt)
-            })
+                    decision.result.attempts().all(valid_attempt)
+                })
     }
 
     fn valid_scope(&self, scope: &runtime::PreparedScope) -> bool {

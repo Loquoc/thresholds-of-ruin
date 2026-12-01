@@ -71,7 +71,7 @@ fn wandering_authoring_binds_actor_stage_and_rejects_unknown_exclusions() {
             .as_ref()
             .unwrap()
             .living_cap,
-        8
+        Some(8)
     );
     assert!(
         changed(&good, |source| source["floor_activation"]["wandering"]
@@ -1078,17 +1078,21 @@ fn population_item_floor_overflow_rejects_recovery_configuration() {
 #[test]
 fn initial_loadout_is_selected_only_and_uses_ordinary_quantity_validation() {
     let package = fixture();
+    for quantity in [
+        json!(2),
+        json!({"kind":"uniform","minimum":1,"maximum":2}),
+        json!({"kind":"uniform","minimum":2,"maximum":1}),
+        json!({"kind":"depth_scaled_uniform","minimum":1,"maximum_base":1,"per_depth":1}),
+    ] {
+        assert!(changed(&package, |value| {
+            value["characters"][0]["loadout"] = json!([{"archetype":"marker","quantity":quantity}]);
+        })
+        .and_then(|p| p.check())
+        .is_err());
+    }
     let package = changed(&package, |value| {
-        value["characters"][0]["loadout"] = json!([{"archetype":"marker","quantity":2}]);
-    })
-    .unwrap();
-    assert!(
-        package.build(42, false).is_err(),
-        "non-stackable loadout quantity rejected"
-    );
-    let package = changed(&package, |value| {
-        value["characters"][0]["loadout"][0]["quantity"] = json!(1);
-        value["characters"][0]["loadout"][0]["equipped_slot"] = json!(0);
+        value["characters"][0]["loadout"] =
+            json!([{"archetype":"marker","quantity":1,"equipped_slot":0}]);
     })
     .unwrap();
     assert!(

@@ -698,7 +698,7 @@ fn imposed_floor_contact_sleep_pauses_paid_search_and_preserves_its_reservation(
                 avoidance_dc: None,
                 kind: TrapKind::SleepingGas {
                     condition: "fixture_sleep".into(),
-                    duration: 100,
+                    duration: tor_world::TrapDuration::Ticks(100),
                     exposure: None,
                 },
             },

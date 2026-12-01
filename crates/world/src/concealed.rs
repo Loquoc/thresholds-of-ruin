@@ -109,6 +109,25 @@ impl<'de> Deserialize<'de> for TrapFamily {
     }
 }
 
+/// A fixed actor-active tick count or a uniform inclusive range in the same units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum TrapDuration {
+    Ticks(u64),
+    TickRange { ticks: [u32; 2] },
+}
+
+impl TrapDuration {
+    fn valid(self) -> bool {
+        match self {
+            Self::Ticks(ticks) => (1..=1_000_000).contains(&ticks),
+            Self::TickRange { ticks: [min, max] } => {
+                min > 0 && min <= max && max <= 1_000_000 && max - min < 1000
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TrapKind {
@@ -141,7 +160,7 @@ pub enum TrapKind {
     },
     SleepingGas {
         condition: String,
-        duration: u64,
+        duration: TrapDuration,
         #[serde(deserialize_with = "required_option")]
         exposure: Option<String>,
     },
@@ -192,7 +211,7 @@ impl TrapKind {
                 exposure,
             } => {
                 reference(condition)
-                    && (1..=1_000_000).contains(duration)
+                    && duration.valid()
                     && exposure.as_ref().is_none_or(|id| reference(id))
             }
         }
@@ -507,6 +526,23 @@ mod tests {
         )
         .is_err());
     }
+    #[test]
+    fn gas_duration_accepts_fixed_ticks_and_bounded_inclusive_tick_ranges() {
+        for (value, valid) in [
+            (serde_json::json!(200), true),
+            (serde_json::json!(0), false),
+            (serde_json::json!({"ticks":[4,6]}), true),
+            (serde_json::json!({"ticks":[5,5]}), true),
+            (serde_json::json!({"ticks":[6,4]}), false),
+            (serde_json::json!({"ticks":[0,6]}), false),
+            (serde_json::json!({"ticks":[1,1001]}), false),
+        ] {
+            let duration: TrapDuration = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(duration.valid(), valid);
+            assert_eq!(serde_json::to_value(duration).unwrap(), value);
+        }
+    }
+
     #[test]
     fn trap_family_requires_its_canonical_string_representation() {
         for (family, name) in [

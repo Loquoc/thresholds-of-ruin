@@ -185,6 +185,7 @@ fn weighted_actor_and_item_receipts_bind_selected_content_and_survive_restore() 
         version: 1,
         count: [1, 1],
         population: PopulationContent::Actors {
+            room_chance: None,
             bands: vec![DepthBand {
                 depth: DepthInterval::Open { minimum: 1 },
                 choices: vec![

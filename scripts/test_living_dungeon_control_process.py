@@ -19,7 +19,7 @@ def view(frame):
 
 
 class GroundScareControlProcesses(ProcessTestCase):
-    def package(self):
+    def package(self, drop_ward=False):
         package = self.directory / "occupied-scare"
         shutil.copytree(ROOT / "scenarios/tests/magic-items", package)
         path = package / "scenario.toml"
@@ -29,6 +29,8 @@ class GroundScareControlProcesses(ProcessTestCase):
             "name": "ground ward", "identity": "item.scroll.ground-ward", "class": "scroll",
             "stackable": True, "readable": {"control": {"kind": "nothing"}, "discovery": "never"},
             "ground_scare": {"condition": "fixture.flee", "duration": 1000}}}
+        if drop_ward:
+            manifest["archetypes"]["ward"]["drop_ward_ticks"] = 10000
         manifest["appearance_pools"] = {}
         manifest["factions"] = {"neutral": ["foe"], "foe": ["neutral"]}
         manifest["ai_profiles"] = {"pursuer": {
@@ -52,6 +54,12 @@ class GroundScareControlProcesses(ProcessTestCase):
                       items=[{"id": 10, "at": [3, 3, 0], "archetype": "ward", "quantity": 1}],
                       actors=[{"id": 2, "at": [4, 3, 0], "controller": "ai", "ai": "pursuer",
                                "body": copy.deepcopy(character["body"]), "creature": target}])
+        if drop_ward:
+            # A single walkable row, so the pursuer cannot walk around the ward.
+            region["size"] = [9, 3, 2]
+            region["anchors"]["start"][1] = 1
+            region["items"][0]["at"][1] = 1
+            region["actors"][0]["at"][1] = 1
         region_path.write_text(toml_source(region), encoding="utf-8")
         with (package / "rules.toml").open("a", encoding="utf-8") as output:
             output.write('''
@@ -90,6 +98,31 @@ value = { id = "fixture.flee", family = "fixture.flee", name = "Frightened", lif
         position = self.pursuer(frame)["position"]
         # Ordinary melee/ward adjacency includes diagonal neighboring cells.
         return max(abs(position["x"]), abs(position["y"]))
+
+    def test_dropped_ward_holds_empty_corridor_until_expiry_across_restart(self):
+        package = self.package(drop_ward=True)
+        server = self.server("--checkpoint-interval", 1, scenario=package, seed=42)
+        player, initial = self.client()
+        item = view(initial)["ground_items"][0]["item"]["id"]
+        taken = self.execute(player, {"type": "take", "item": item})
+        item = next(row["id"] for row in view(taken)["inventory"] if row["name"] == "ground ward")
+        self.execute(player, {"type": "drop", "item": item})
+        current = self.execute(player, {"type": "move", "direction": "west"})
+        self.assertEqual(self.distance(current), 2)
+        self.assertIsNone(self.request(player, {"type": "save"})["error"])
+        player.stop()
+        server.stop(save=False)
+        package.rename(self.directory / "saved-drop-ward")
+        self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        player, current = self.client()
+        while int(view(current)["tick"]) < 10000:
+            self.assertEqual(self.distance(current), 2)
+            current = self.execute(player, {"type": "wait"})
+        for _ in range(10):
+            current = self.execute(player, {"type": "wait"})
+            if self.distance(current) == 1:
+                break
+        self.assertEqual(self.distance(current), 1)
 
     def test_occupied_ground_scroll_causes_retreat_then_expires_across_restart(self):
         package = self.package()

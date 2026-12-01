@@ -35,7 +35,7 @@ pub(super) fn carve(
     let maximum = traps.map_or(0, |(_, config)| config.count[1] as usize);
     let landings = traps.map_or(0, |(_, config)| {
         if config.hazards.is_some() {
-            config.count[1] as usize
+            config.landing_slots.unwrap_or(config.count[1]) as usize
         } else {
             0
         }

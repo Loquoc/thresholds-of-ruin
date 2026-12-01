@@ -45,7 +45,7 @@ fn policy_rejects_zero_unbounded_and_inverted_intervals() {
             numerator: 1,
             denominator: 6,
         },
-        living_cap: 8,
+        living_cap: Some(8),
     };
     assert!(policy.valid());
     let mut bad = policy.clone();
@@ -58,7 +58,7 @@ fn policy_rejects_zero_unbounded_and_inverted_intervals() {
     bad.chance.denominator = 0;
     assert!(!bad.valid());
     let mut bad = policy;
-    bad.living_cap = 0;
+    bad.living_cap = Some(0);
     assert!(!bad.valid());
 }
 fn at(x: i32, y: i32) -> Location {
@@ -133,6 +133,7 @@ fn configured_with_content(
                     version: 1,
                     count: [0, 0],
                     population: PopulationContent::Actors {
+                        room_chance: None,
                         bands: vec![DepthBand {
                             depth: DepthInterval::Open { minimum: 1 },
                             choices: vec![choice],
@@ -153,7 +154,7 @@ fn configured_with_content(
             numerator: 1,
             denominator: 1,
         },
-        living_cap: 8,
+        living_cap: Some(8),
     })
     .unwrap();
     let mut cells = (0..64)
@@ -260,6 +261,26 @@ fn required_population_state_survives_checkpoint_and_rejects_missing_clock_field
         .remove("remaining");
     assert!(serde_json::from_value::<ActivationState>(malformed).is_err());
 }
+#[test]
+fn uncapped_wandering_allows_a_ninth_living_monster() {
+    let mut game = configured();
+    game.floor_activation
+        .as_mut()
+        .unwrap()
+        .wandering
+        .as_mut()
+        .unwrap()
+        .policy
+        .living_cap = None;
+    for _ in 0..9 {
+        assert!(game
+            .spawn_living_population("floor/1", BirthOrigin::Wandering, None)
+            .unwrap()
+            .is_some());
+    }
+    assert!(game.activation_state_valid());
+}
+
 #[test]
 fn eight_live_wanderers_exclude_initial_and_created_and_death_releases_a_slot() {
     let mut game = configured();

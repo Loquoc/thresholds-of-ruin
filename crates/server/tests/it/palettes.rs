@@ -176,7 +176,7 @@ fn portable_assets_are_forecast_without_region_reads_or_selected_inventory() {
     preset.asset = Some("creature.humanoid.human".into());
     preset.loadout.push(scenario_package::CharacterLoadout {
         archetype: "coin".into(),
-        quantity: 1,
+        quantity: scenario_package::QuantityExpression::Fixed(1),
         equipped_slot: None,
     });
     package.manifest.characters.push(preset);
@@ -709,7 +709,7 @@ fn authored_assetless_torch_discloses_no_asset_and_does_not_change_the_palette()
         .loadout
         .push(scenario_package::CharacterLoadout {
             archetype: "rogue.torch".into(),
-            quantity: 1,
+            quantity: scenario_package::QuantityExpression::Fixed(1),
             equipped_slot: None,
         });
     let package = scenario_package::Package::from_parts_scripted(

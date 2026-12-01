@@ -740,15 +740,35 @@ impl Game {
                     .map_err(|_| GameError::InvalidLocation)?
                     .into_iter()
                     .collect::<Vec<_>>();
-                self.apply_exposure_in_transaction(
-                    actor,
-                    &[Effect::ApplyCondition {
-                        condition: crate::content_ids::ConditionId::new(condition)
-                            .map_err(|_| GameError::InvalidLocation)?,
+                let condition = crate::content_ids::ConditionId::new(condition)
+                    .map_err(|_| GameError::InvalidLocation)?;
+                use crate::abilities::{PlannedAmount, PlannedEffect};
+                let effect = match duration {
+                    tor_world::TrapDuration::Ticks(duration) => PlannedEffect::ApplyCondition {
+                        id: condition,
                         duration,
-                    }],
-                    &descriptors,
-                )?;
+                    },
+                    tor_world::TrapDuration::TickRange { ticks: [min, max] } if min == max => {
+                        PlannedEffect::ApplyCondition {
+                            id: condition,
+                            duration: u64::from(min),
+                        }
+                    }
+                    tor_world::TrapDuration::TickRange { ticks: [min, max] } => {
+                        let sides =
+                            u16::try_from(max - min + 1).map_err(|_| GameError::InvalidLocation)?;
+                        let dice = crate::dice::DicePool::new(1, sides, min as i32 - 1)
+                            .map_err(|_| GameError::InvalidLocation)?;
+                        // Resolve in one-tick units, independently of the victim's turn speed.
+                        PlannedEffect::ApplyConditionForTurns {
+                            id: condition,
+                            duration: PlannedAmount::Rolled { dice },
+                            turn_ticks: 1,
+                        }
+                    }
+                };
+                self.settle_actor_time(actor)?;
+                self.resolve_settled_exposure(actor, &[effect], &descriptors)?;
             }
             TrapKind::BearTrap {
                 condition,

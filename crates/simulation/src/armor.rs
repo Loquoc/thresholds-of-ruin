@@ -296,7 +296,18 @@ impl ItemCondition {
 }
 impl Item {
     pub(crate) fn condition_valid(&self) -> bool {
-        if !self.condition.valid() {
+        if self.ward.as_ref().is_some_and(|ward| {
+            self.spec.drop_ward_ticks.is_none()
+                || !matches!(self.location, crate::ItemLocation::Ground(_))
+                || ward.dropper.0 == 0
+                || ward.expires_at == 0
+                || ward.faction.as_ref().is_some_and(|f| {
+                    f.is_empty()
+                        || f.len() > crate::CreatureIdentity::MAX_FACTION_BYTES
+                        || f.chars().any(char::is_control)
+                })
+        }) || !self.condition.valid()
+        {
             return false;
         }
         let gear = self.spec.equipment.as_ref();
@@ -514,6 +525,7 @@ mod tests {
             corpse: None,
             condition: ItemCondition::default(),
             charges: None,
+            ward: None,
             relocation_elapsed: None,
             fuel: None,
             motion: Default::default(),

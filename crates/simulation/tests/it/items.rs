@@ -24,6 +24,8 @@ fn setup() -> (Game, ActorId) {
             ItemSpec {
                 held_light: None,
                 ground_scare: None,
+                drop_ward_ticks: None,
+                suspends_baseline_hunger: false,
                 magical: false,
                 currency: None,
                 equipment: None,
@@ -252,6 +254,8 @@ fn overflow_ownership_and_distinct_properties_cannot_corrupt_stacks() {
     let spec = ItemSpec {
         held_light: None,
         ground_scare: None,
+        drop_ward_ticks: None,
+        suspends_baseline_hunger: false,
         magical: false,
         currency: None,
         equipment: None,

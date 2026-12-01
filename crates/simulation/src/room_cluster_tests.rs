@@ -678,3 +678,60 @@ fn room_cluster_ground_food_resets_carrier_clock_before_actor_selection_and_audi
         assert!(game.activation_state_valid());
     }
 }
+
+#[test]
+fn room_cluster_linked_counts_bound_each_roll_by_area_and_promote_guards() {
+    let mut game = cluster_game();
+    let stage = &mut game
+        .floor_activation
+        .as_mut()
+        .unwrap()
+        .plan
+        .profiles
+        .get_mut("baseline")
+        .unwrap()
+        .stages[0];
+    let PopulationContent::RoomCluster {
+        item_count,
+        actor_count,
+        guards_above_loot,
+        aggressive_guards,
+        ..
+    } = &mut stage.population
+    else {
+        unreachable!()
+    };
+    *item_count = [2, 9];
+    *actor_count = [4, 11];
+    *guards_above_loot = Some(2);
+    *aggressive_guards = true;
+    game.activate_initial_floor().unwrap();
+    let record = game.activations_since(0).unwrap().remove(0);
+    let StageResult::RoomCluster {
+        selection:
+            ClusterSelection::Selected {
+                room_area,
+                item_requested,
+                actor_requested,
+                actors,
+                ..
+            },
+    } = &record.decisions[0].result
+    else {
+        panic!("expected a treasure room")
+    };
+    assert_eq!((*room_area, *item_requested, *actor_requested), (3, 2, 3));
+    let guards: Vec<_> = actors
+        .iter()
+        .filter_map(|a| match a {
+            PlacementDecision::Placed { entity, .. } => entity.actor_birth(),
+            _ => None,
+        })
+        .collect();
+    assert!(!guards.is_empty());
+    for id in guards {
+        let actor = &game.actors[&id];
+        assert!(actor.behavior.aggressive);
+    }
+    game.validate_activation_record(&record).unwrap();
+}

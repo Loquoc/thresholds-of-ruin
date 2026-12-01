@@ -666,6 +666,8 @@ enum ItemLocation {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ward: Option<items::GroundWard>,
     /// Captured at death; authored item properties cannot create this provenance.
     corpse: Option<CorpseAppearance>,
     condition: armor::ItemCondition,
@@ -688,6 +690,7 @@ impl<'de> serde::Deserialize<'de> for Item {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Fields {
+            ward: Option<items::GroundWard>,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             corpse: Option<CorpseAppearance>,
             condition: armor::ItemCondition,
@@ -707,6 +710,7 @@ impl<'de> serde::Deserialize<'de> for Item {
         }
         let fields: Fields = crate::bounded::named_map(deserializer)?;
         Ok(Self {
+            ward: fields.ward,
             corpse: fields.corpse,
             condition: fields.condition,
             charges: fields.charges,
@@ -1099,6 +1103,7 @@ impl Game {
             Item {
                 condition: crate::armor::ItemCondition::default(),
                 charges: None,
+                ward: None,
                 relocation_elapsed: None,
                 fuel: None,
                 corpse: None,

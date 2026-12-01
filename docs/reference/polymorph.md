@@ -8,10 +8,10 @@ reversion and cross-mode replacement are not implemented; see the
 
 ## Availability and device execution
 
-The live Rogue supplemental stock includes the Polymorph device. Its initial
-charge range is 3–7; the eligible destination roster is still only **emu, snake,
-and troll**. There are 27 body packages including the human player body and all
-26 NPC types, not 27 live destinations. Item activation and provisional weights
+Both Rogue packages give the Polymorph device 3–7 initial charges.
+`rogue-exploration` enables **emu, snake and troll** as destinations.
+`rogue` enables all 26 monster species. The human starting body belongs to
+neither destination roster. Item activation and provisional weights
 belong to the [live content policy](scenario-packages.md#live-rogue-content-policy).
 Neither activation nor package enrollment is final balance approval.
 
@@ -73,8 +73,10 @@ last drained choices.
 
 ## Atomic transition and disclosure
 
-The server samples once from the explicit eligible roster, excluding the current
-form. It never rerolls for fit. A blocked/resisted/missed release is still paid.
+The server samples uniformly once from the explicit eligible roster. By
+default it excludes the current form. A ruleset with
+`constants.polymorph_exact_roster = true` includes every listed form, so a
+target can draw its current body and stay as it is. It never rerolls for fit. A blocked/resisted/missed release is still paid.
 Body, compatible equipment, recovery context and resource deficits are staged
 before one final derived state is committed. Incompatible equipment remains carried,
 even when cursed; a removed held light is extinguished only at commit. Existing
@@ -140,10 +142,10 @@ grant; restoration and inactive-body provenance must not launder that loss. The
 existing depth 15/20/25 authored purchase schedule remains personal growth,
 preserving its trigger depths rather than treating its rows as body grants.
 
-Only **emu, snake and troll** are presently enabled as destinations; complete
-package enrollment does not make every package an eligible destination. Canonical
-undead/construct types and incorporeal subtypes are rejected as destinations, even
-when an author attempts to mark them eligible. Uniqueness and boss status have no
+Authors enable each destination with `polymorph_eligible` on its body package
+and list its ID in the ability's `forms`. By default, the compiler also excludes
+undead, construct and incorporeal forms. The exact-roster option allows these
+forms when explicitly enabled. Uniqueness and boss status have no
 independent catalog metadata yet: eligibility is an explicit author attestation
 that neither applies. Phasing alone is not proof of incorporeality. Ambiguous mixed
 templates and conflicting fixed talent variants still require explicit authoring
@@ -173,7 +175,7 @@ claim that a test run was performed as part of a documentation edit.
 | --- | --- |
 | Ownership, retained attributes, exact losses, cap-aware projection | [body composition](../../crates/simulation/src/creatures/body.rs), [derived attributes](../../crates/simulation/src/creatures/derive.rs), [body tests](../../crates/simulation/src/creatures/body_tests.rs) |
 | Atomic fit/equipment/injury commit and pending-return ordering | [Polymorph lifecycle](../../crates/simulation/src/polymorph.rs), [movement lifecycle tests](../../crates/simulation/src/abilities/movement_tests/lifecycle.rs) |
-| One selection excluding current; no fit reroll; known-only self use; Agility versus Lore; discernible-only discovery | [Polymorph delivery tests](../../crates/simulation/src/abilities/polymorph_tests.rs) |
+| Uniform selection under both roster policies, blocked fits, known-device self use, resistance and discovery | [Polymorph delivery tests](../../crates/simulation/src/abilities/polymorph_tests.rs) |
 | Paid private continuation and source-free reopen | [server session tests](../../crates/server/src/polymorph_session_tests.rs), [process package](../../scripts/polymorph_process_package.py) |
 | Current art/identity projection | [body observation tests](../../crates/simulation/src/observation_body_tests.rs) |
 | Body enrollment, explicit eligibility and device data | [body catalog](../../scenarios/rogue-exploration/catalog/bodies.toml), [item catalog](../../scenarios/rogue-exploration/catalog/items.toml), [ability override](../../scenarios/rogue-exploration/rules.toml) |

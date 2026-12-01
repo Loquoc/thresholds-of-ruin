@@ -99,13 +99,24 @@ pub struct SecretEntrances {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct DepthTrapRoll {
+    pub chance_denominator: u32,
+    pub count_divisor: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HiddenTraps {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_roll: Option<DepthTrapRoll>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing_slots: Option<u32>,
     pub count: [u32; 2],
     pub dc: i32,
     pub rust_slot: String,
     pub rust_amount: u32,
     pub sleep_condition: String,
-    pub sleep_duration: u64,
+    pub sleep_duration: tor_world::TrapDuration,
     #[serde(default)]
     pub sleep_exposure: Option<String>,
     #[serde(default)]
@@ -409,6 +420,13 @@ pub(crate) fn check(recipe: &Recipe) -> Result<(), Failure> {
                 extra_order = 3;
                 config.count[0] <= config.count[1]
                     && config.count[1] <= 64
+                    && config
+                        .depth_roll
+                        .as_ref()
+                        .is_none_or(|roll| roll.chance_denominator > 0 && roll.count_divisor > 0)
+                    && config
+                        .landing_slots
+                        .is_none_or(|n| n > 0 && n <= config.count[1])
                     && config.hazards.as_ref().is_none_or(HazardTraps::valid)
                     && tor_world::Concealment { dc: config.dc }.valid()
                     && tor_world::TrapKind::Rust {

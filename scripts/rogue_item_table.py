@@ -69,7 +69,7 @@ def choices(categories=tuple(CATEGORIES)):
 
 def foe_bands(text):
     """The raw actor band list of the ordinary foe stage, for treasure rooms."""
-    start = text.index('id = "rogue.eight_species_foes"')
+    start = text.index('\nid = "rogue.eight_species_foes"\n')
     bands = text.index("bands = [", start)
     end = text.index("\n]\n", bands) + 3
     return text[bands + len("bands = "):end]
@@ -87,15 +87,15 @@ def render(text):
     lines = [BEGIN,
              "# Rogue's ordinary item placement: nine attempts at 36%, weights are\n",
              "# category percent x subtype percent. Values match the research tables.\n"]
-    lines += ['[[floor_activation.profiles."rogue.low_depth".stages]]\n',
+    ordinary = ['[[floor_activation.profiles."rogue.low_depth".stages]]\n',
               'id = "rogue.items"\n', "version = 1\n", 'kind = "chance_items"\n',
               "attempts = 9\n",
               "chance = { numerator = 36, denominator = 100 }\n",
               "quantity = 1\n",
               'bands = [{ depth = { kind = "open", minimum = 1 }, choices = [\n']
-    lines += [f"  {row},\n" for row in choice_rows()]
-    lines += ["] }]\n", "\n"]
-    lines += ["# Rogue forces food on the fourth new floor in a row without any: its\n",
+    ordinary += [f"  {row},\n" for row in choice_rows()]
+    ordinary += ["] }]\n", "\n"]
+    ordinary += ["# Rogue forces food on the fourth new floor in a row without any: its\n",
               "# counter includes the new floor, while this threshold counts earlier floors.\n",
               '[[floor_activation.profiles."rogue.low_depth".stages]]\n',
               'id = "rogue.food_drought"\n', "version = 1\n", 'kind = "food_drought"\n',
@@ -105,19 +105,20 @@ def render(text):
               'bands = [{ depth = { kind = "open", minimum = 1 }, choices = '
               '[{ archetype = "rogue.ration", weight = 9 }, { archetype = "rogue.fruit", weight = 1 }] }]\n',
               "\n",
-              "# Rogue's treasure room: 1 in 20 floors, monsters drawn as if one level\n",
-              "# deeper. Room counts are provisional tuning.\n",
+              ]
+    lines += ["# Rogue's treasure room: 1 in 20 floors, monsters drawn as if one level\n",
+              "# deeper. Room area bounds the loot roll; more loot requires more guards.\n",
               '[[floor_activation.profiles."rogue.low_depth".stages]]\n',
               'id = "rogue.treasure_room"\n', "version = 1\n", 'kind = "room_cluster"\n',
               "chance = { numerator = 1, denominator = 20 }\n",
-              "item_count = [2, 9]\n", "actor_count = [4, 11]\n", "quantity = 1\n",
+              "item_count = [2, 9]\n", "actor_count = [4, 11]\n", "guards_above_loot = 2\n", "aggressive_guards = true\n", "quantity = 1\n",
               "actor_depth_offset = 1\n", 'ai = "rogue_hostile"\n',
               'depth_growth = { kind = "racial_after", depth = 26 }\n',
               "avoid_protagonist_sight = false\n",
               'item_bands = [{ depth = { kind = "open", minimum = 1 }, choices = ['
               + ", ".join(choice_rows()) + "] }]\n",
               "actor_bands = " + foe_bands(text),
-              END]
+              "\n", *ordinary, END]
     return "".join(lines)
 
 

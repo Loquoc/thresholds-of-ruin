@@ -20,7 +20,7 @@ class AsciiInteractionProcesses(ProcessTestCase):
                 'archetype = "rogue.mace", quantity = 1',
             'archetype = "rogue.shortbow", quantity = 1 },\n  # Rogue':
                 'archetype = "rogue.shortbow", quantity = 1, equipped_slot = 0 },\n  # Rogue',
-            '{ archetype = "rogue.arrow", quantity = 32 },':
+            '{ archetype = "rogue.arrow", quantity = { kind = "uniform", minimum = 25, maximum = 39 } },':
                 '{ archetype = "rogue.arrow", quantity = 2 },\n'
                 '  { archetype = "rogue.spare_arrow", quantity = 3 },',
             '"item.weapon.arrow", "item.food.ration"':

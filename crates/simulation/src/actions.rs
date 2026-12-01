@@ -966,6 +966,9 @@ impl Game {
                     .ok_or(GameError::ItemUnavailable)?,
             )?;
         }
+        if let OutcomeKind::Dropped { result, .. } = kind {
+            self.arm_dropped_ward(result, id)?;
+        }
         let new_orientation = prepared.new_orientation;
         let mut outcome = self.actor_outcome(id)?;
         let actor = &mut outcome.state;
@@ -1089,6 +1092,7 @@ impl Game {
             if self.region_transition_pending() {
                 break;
             }
+            self.reconcile_carried_hunger()?;
             self.reconcile_recovery_contexts()?;
             if self.run_outcome().terminal || !self.arena_execution_enabled() {
                 break;

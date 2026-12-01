@@ -1135,7 +1135,17 @@ pub(super) fn select_baleful_form(
     let Some(current) = creature.build().active_body_package() else {
         return Ok(None);
     };
-    let eligible: Vec<_> = forms.iter().filter(|id| **id != current.id).collect();
+    let exact = creature
+        .build()
+        .content()
+        .rules()
+        .document()
+        .constants
+        .polymorph_exact_roster;
+    let eligible: Vec<_> = forms
+        .iter()
+        .filter(|id| exact || **id != current.id)
+        .collect();
     if eligible.is_empty() {
         return Ok(None);
     }

@@ -114,6 +114,7 @@ pub(super) fn equipment_sources(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreatureState {
     cancelled: bool,
+    pub(crate) baseline_hunger_suspended: bool,
     polymorph_return_pending: bool,
     build: Shared<CreatureBuild>,
     build_epoch: BuildEpoch,
@@ -189,6 +190,7 @@ impl CreatureState {
             earned_progress,
             restorable_losses: RestorableLosses::default(),
             cancelled: false,
+            baseline_hunger_suspended: false,
             polymorph_return_pending: false,
             baseline: Shared::new(derived.clone()),
             derived: Shared::new(derived),
@@ -315,6 +317,7 @@ impl CreatureState {
             earned_progress,
             restorable_losses,
             cancelled,
+            baseline_hunger_suspended: false,
             polymorph_return_pending: false,
             derived,
             extra_sources,
@@ -1858,6 +1861,15 @@ impl CreatureState {
 
     /// Random depletion work belongs to the existing actor deadline index.
     /// Denial removes only this deadline; condition expiry and digestion continue.
+    pub(crate) fn nutrition_surcharge(&self) -> i64 {
+        self.derived.nutrition_rate_thirtieths
+            - if self.baseline_hunger_suspended {
+                30
+            } else {
+                0
+            }
+    }
+
     fn next_nutrition_trigger_in(&self) -> Option<u64> {
         let document = self.build.ruleset().document();
         if !document.nutrition_condition_trigger.enabled()
@@ -1865,10 +1877,8 @@ impl CreatureState {
         {
             return None;
         }
-        self.nutrition.next_empty_depletion_in_at_rate(
-            document.nutrition,
-            self.derived.nutrition_rate_thirtieths,
-        )
+        self.nutrition
+            .next_empty_depletion_in_at_rate(document.nutrition, self.nutrition_surcharge())
     }
 
     /// Earliest observable timer change in active simulation ticks. The loop
@@ -1886,7 +1896,7 @@ impl CreatureState {
             .chain(self.health_recovery.next_recovery_in(self.health))
             .chain(self.nutrition.next_change_in_at_rate(
                 self.build.ruleset().document().nutrition,
-                self.derived.nutrition_rate_thirtieths,
+                self.nutrition_surcharge(),
             ))
             .chain(self.next_nutrition_trigger_in())
             .chain(self.cooldowns.next_expiry_in())
@@ -1927,7 +1937,7 @@ impl CreatureState {
         let mut starved_to_death = false;
         while ticks > 0 && !self.health.dead() {
             let policy = self.build.ruleset().document().nutrition;
-            let nutrition_rate = self.derived.nutrition_rate_thirtieths;
+            let nutrition_rate = self.nutrition_surcharge();
             let mut interval = self
                 .conditions
                 .next_expiry_in()

@@ -891,6 +891,7 @@ fn procedural_family_save_golden_and_strict_boundaries() {
         ),
     ] {
         let family = WorldFamily {
+            distinct_stair_rooms: false,
             gravity: None,
             kind: FamilyKind::GridChain,
             version: 1,

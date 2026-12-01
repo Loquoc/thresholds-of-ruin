@@ -930,11 +930,21 @@ impl Game {
             .map_err(|_| GameError::Rule(RuleError::InvalidDefinition))?;
         self.settle_actor_time(actor)?;
         let effects = self.effect_plan(actor, effects)?;
+        self.resolve_settled_exposure(actor, &effects, descriptors)
+    }
+
+    /// Resolve an already validated and settled payload. Resistance precedes all payload rolls.
+    pub(crate) fn resolve_settled_exposure(
+        &mut self,
+        actor: crate::ActorId,
+        effects: &[PlannedEffect],
+        descriptors: &[crate::content_ids::DescriptorId],
+    ) -> Result<bool, GameError> {
         let creature = self.creature(actor).ok_or(GameError::UnknownActor)?;
         let plan = ResolutionPlan::Exposure {
             actor,
             target: actor,
-            effects: &effects,
+            effects,
             descriptors,
         };
         let snapshot =

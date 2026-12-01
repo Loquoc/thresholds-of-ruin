@@ -427,6 +427,7 @@ mod budget_tests {
             families: BTreeMap::from([(
                 "bounded".into(),
                 crate::procedural_world::WorldFamily {
+                    distinct_stair_rooms: false,
                     kind: crate::procedural_world::FamilyKind::GridChain,
                     version: 1,
                     base_region: 1_000_000,

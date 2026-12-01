@@ -509,7 +509,7 @@ check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind 
 on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 3, sides = 4, bonus = 3 } } }] } }]
 on_failure = []
 descriptors = []
-riders = [{ trigger = "success", check = { skill = { kind = "natural_attack" }, defense = "spiritual" }, effects = [{ kind = "apply_condition", condition = "rogue.confused", duration = 300 }], descriptors = [] }]
+riders = []
 [[creatures.species."rogue.medusa".melee.strikes]]
 offset = 0
 unlock = "second_strike"

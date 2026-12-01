@@ -460,6 +460,7 @@ impl Game {
     }
 
     pub(crate) fn finish_effect_publication(&mut self) -> Result<(), GameError> {
+        self.reconcile_carried_hunger()?;
         self.reconcile_recovery_contexts()?;
         self.reconcile_passive_discovery()?;
         self.reconcile_awareness()?;
@@ -1750,6 +1751,7 @@ impl Game {
         actor.equipment.clear();
         actor.motion.active_fall = None;
         let body = Item {
+            ward: None,
             relocation_elapsed: None,
             fuel: None,
             condition: crate::armor::ItemCondition::default(),

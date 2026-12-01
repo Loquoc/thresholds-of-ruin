@@ -170,6 +170,56 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for DepthBand<T> {
         })
     }
 }
+/// Roll once per room reported by an earlier room-item stage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoomChance {
+    pub item_stage: String,
+    pub with_item: CarryChance,
+    pub without_item: CarryChance,
+}
+
+impl RoomChance {
+    pub fn valid(&self) -> bool {
+        label(&self.item_stage) && self.with_item.valid() && self.without_item.valid()
+    }
+    fn selected(
+        &self,
+        earlier: &[StageDecision],
+        room_rng: impl Fn(u32) -> u64,
+    ) -> Result<Vec<u32>, GameError> {
+        let source = earlier
+            .iter()
+            .find(|s| s.id == self.item_stage)
+            .ok_or_else(invalid)?;
+        match &source.result {
+            StageResult::RoomsEvaluated { rooms } => Ok(rooms
+                .iter()
+                .filter_map(|room| {
+                    let placed = matches!(
+                        room.result,
+                        RoomResult::Attempt {
+                            decision: PlacementDecision::Placed { .. }
+                        }
+                    );
+                    let chance = if placed {
+                        self.with_item
+                    } else {
+                        self.without_item
+                    };
+                    chance
+                        .succeeds(&mut room_rng(room.room))
+                        .then_some(room.room)
+                })
+                .collect()),
+            StageResult::Skipped {
+                reason: SkipReason::NoEligibleContent,
+            } => Ok(Vec::new()),
+            _ => Err(invalid()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PopulationContent {
@@ -177,6 +227,10 @@ pub enum PopulationContent {
         chance: CarryChance,
         item_count: [u16; 2],
         actor_count: [u16; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guards_above_loot: Option<u16>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        aggressive_guards: bool,
         actor_depth_offset: u32,
         #[serde(deserialize_with = "read_bands")]
         item_bands: Vec<DepthBand<PreparedItemChoice>>,
@@ -210,6 +264,8 @@ pub enum PopulationContent {
         food: Vec<String>,
     },
     Actors {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        room_chance: Option<RoomChance>,
         #[serde(deserialize_with = "read_bands")]
         bands: Vec<DepthBand<PreparedActorChoice>>,
         avoid_protagonist_sight: bool,
@@ -1079,18 +1135,36 @@ impl PopulationPlan {
                                             |c| c.valid(game),
                                         )
                                 }
-                                PopulationContent::Actors { bands, .. } => valid_bands(
-                                    bands,
-                                    MAX_CHOICES,
-                                    |c| (&c.content, c.weight),
-                                    |c| {
-                                        c.turn_ticks > 0
-                                            && c.carried_loot.as_ref().is_none_or(|policy| {
-                                                policy.valid(&self.carried_item_pools)
-                                            })
-                                            && recipes.valid(c)
-                                    },
-                                ),
+                                PopulationContent::Actors {
+                                    bands, room_chance, ..
+                                } => {
+                                    room_chance.as_ref().is_none_or(|policy| {
+                                        policy.valid()
+                                            && stage.count[0] == 0
+                                            && profile
+                                                .stages
+                                                .iter()
+                                                .take_while(|s| s.id != stage.id)
+                                                .any(|s| {
+                                                    s.id == policy.item_stage
+                                                        && matches!(
+                                                            s.population,
+                                                            PopulationContent::RoomItems { .. }
+                                                        )
+                                                })
+                                    }) && valid_bands(
+                                        bands,
+                                        MAX_CHOICES,
+                                        |c| (&c.content, c.weight),
+                                        |c| {
+                                            c.turn_ticks > 0
+                                                && c.carried_loot.as_ref().is_none_or(|policy| {
+                                                    policy.valid(&self.carried_item_pools)
+                                                })
+                                                && recipes.valid(c)
+                                        },
+                                    )
+                                }
                             }
                     })
             })
@@ -1108,11 +1182,54 @@ impl PopulationStage {
         }
     }
 }
+impl PopulationStage {
+    /// Reconstruct the selected room IDs from immutable same-floor receipts.
+    pub fn selected_rooms(
+        &self,
+        seed: u64,
+        scope: &str,
+        profile_id: &str,
+        profile: &PopulationProfile,
+        earlier: &[StageDecision],
+    ) -> Result<Option<Vec<u32>>, GameError> {
+        let PopulationContent::Actors {
+            room_chance: Some(policy),
+            ..
+        } = &self.population
+        else {
+            return Ok(None);
+        };
+        policy
+            .selected(earlier, |room| {
+                stream(
+                    seed,
+                    scope,
+                    profile_id,
+                    profile,
+                    self,
+                    u64::from(room),
+                    "room-chance",
+                )
+            })
+            .map(Some)
+    }
+}
+
 impl PopulationProfile {
     fn fits_scope(&self, rooms: usize) -> bool {
         self.stages
             .iter()
             .try_fold(0usize, |count, stage| {
+                if matches!(
+                    stage.population,
+                    PopulationContent::Actors {
+                        room_chance: Some(_),
+                        ..
+                    }
+                ) && rooms > usize::from(stage.count[1])
+                {
+                    return None;
+                }
                 let attempts = if matches!(stage.population, PopulationContent::RoomItems { .. }) {
                     rooms
                 } else {
@@ -1881,14 +1998,24 @@ impl Game {
             } else if matches!(stage.population, PopulationContent::RoomItems { .. }) {
                 self.evaluate_room_items(id, &scope, &profile, stage)?
             } else {
-                let requested = self.requested_count(
+                let rooms = stage.selected_rooms(
+                    self.seed,
                     &scope.scope,
                     &scope.profile,
                     &profile,
-                    stage,
-                    ordinal,
                     &decisions,
                 )?;
+                let requested = match &rooms {
+                    Some(ids) => ids.len() as u16,
+                    None => self.requested_count(
+                        &scope.scope,
+                        &scope.profile,
+                        &profile,
+                        stage,
+                        ordinal,
+                        &decisions,
+                    )?,
+                };
                 let attempts = self.evaluate_population_attempts(
                     id,
                     &scope,
@@ -1897,6 +2024,7 @@ impl Game {
                     requested,
                     &mut newborn,
                     false,
+                    rooms.as_deref(),
                     &mut food_clock,
                 )?;
                 StageResult::Evaluated {
@@ -1958,6 +2086,7 @@ impl Game {
         requested: u16,
         newborn: &mut Vec<ActorId>,
         restrict_room: bool,
+        selected_rooms: Option<&[u32]>,
         food_clock: &mut Option<BirthFoodClock>,
     ) -> Result<Vec<PlacementDecision>, GameError> {
         let plan = self
@@ -1986,7 +2115,19 @@ impl Game {
                 u64::from(attempt),
                 "placement",
             );
-            let mut cells = scope.cells.clone();
+            let placement_cells = if let Some(rooms) = selected_rooms {
+                let room_id = rooms.get(usize::from(attempt)).ok_or_else(invalid)?;
+                &scope
+                    .rooms
+                    .iter()
+                    .find(|room| room.id == *room_id)
+                    .ok_or_else(invalid)?
+                    .cells
+            } else {
+                &scope.cells
+            };
+            let restrict_room = restrict_room || selected_rooms.is_some();
+            let mut cells = placement_cells.clone();
             for i in (1..cells.len()).rev() {
                 let j = index(&mut placement_rng, i + 1);
                 cells.swap(i, j);
@@ -2044,6 +2185,7 @@ impl Game {
                 PopulationContent::Actors {
                     bands,
                     avoid_protagonist_sight,
+                    ..
                 } => {
                     let choices = &eligible_band(bands, scope.depth).unwrap().choices;
                     let choice = weighted_choice(&mut choice_rng, choices, |c| c.weight);
@@ -2061,7 +2203,7 @@ impl Game {
                             && !seen.contains(at)
                             && (!restrict_room
                                 || room_cluster::local_body_inside(
-                                    &scope.cells,
+                                    placement_cells,
                                     &scope.protected,
                                     *at,
                                     &body,
@@ -2072,7 +2214,7 @@ impl Game {
                                     scope.members.contains(&at.region)
                                         && (!restrict_room
                                             || room_cluster::room_column_inside(
-                                                &scope.cells,
+                                                placement_cells,
                                                 &scope.protected,
                                                 *at,
                                             ))
@@ -2428,6 +2570,12 @@ impl Game {
         ordinal: u64,
         earlier: &[StageDecision],
     ) -> Result<u16, GameError> {
+        if let Some(rooms) = stage.selected_rooms(self.seed, scope, profile_id, profile, earlier)? {
+            return u16::try_from(rooms.len())
+                .ok()
+                .filter(|n| *n <= stage.count[1])
+                .ok_or_else(invalid);
+        }
         let mut count_rng = stream(self.seed, scope, profile_id, profile, stage, 0, "count");
         Ok(match &stage.population {
             PopulationContent::ChanceItems { chance, .. } => (0..stage.count[1])
@@ -3108,6 +3256,7 @@ mod tests {
                 version: 1,
                 count: [1, 1],
                 population: PopulationContent::Actors {
+                    room_chance: None,
                     bands: vec![DepthBand {
                         depth: DepthInterval::Open { minimum: 2 },
                         choices: vec![PreparedActorChoice {
@@ -3135,7 +3284,7 @@ mod tests {
                     numerator: 1,
                     denominator: 6,
                 },
-                living_cap: 8,
+                living_cap: Some(8),
             })
             .unwrap();
         }

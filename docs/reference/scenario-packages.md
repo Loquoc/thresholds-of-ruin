@@ -361,7 +361,10 @@ loadout = [
 These rows belong inside the selected character declaration, not inside its
 `creature` table. The compiler resolves the same ordinary item definitions used
 by region items. The selected character receives the items once before its first
-playable view. Quantities and equipped slots must satisfy ordinary stacking,
+playable view. A starting stack can use an inclusive uniform quantity such as
+`quantity = { kind = "uniform", minimum = 25, maximum = 39 }`. The world seed
+and selected character determine the roll. Equipped rows always have one item.
+Quantities and equipped slots must satisfy ordinary stacking,
 anatomy and equipment validation; numeric slots are specific to that anatomy.
 Use `known_identities` on the character to establish starting item knowledge.
 Unselected omitted characters receive no inventory. The saved base preserves
@@ -433,8 +436,13 @@ present generated room. It declares `id`, `version`, depth `bands`, `quantity`
 and an explicit `chance = { numerator = 1, denominator = 2 }`; it has no
 attempt `count`. Omitted room slots are not present rooms and do not receive a
 roll. The selected content and quantity use the existing ordinary item adapter
-and checked quantity domain. Rogue appends this stage after all its existing
-actor and supply stages for a 50% Gold chance per present room. The stage has
+and checked quantity domain. Rogue uses this stage for a 50% Gold chance per present room. An actor stage
+can reference a preceding room-item stage with `room_chance.item_stage` and
+set separate `with_item` and `without_item` probabilities. Each present room
+gets one roll based on successful item placement. A successful actor roll
+attempts placement in that same room. The actor count range must cover all
+possible selected-room counts. If the item stage has no eligible content at
+that depth, it evaluates no rooms and the dependent stage makes no attempts. The stage has
 independent stable streams and records chance misses and placement decisions in
 the same once-only entry ledger. No legal placement cell produces a saved skip;
 it does not trigger a later retry or refill. It neither reorders earlier stages nor replaces geometry preparation,
@@ -463,9 +471,13 @@ on success, selects one canonical present room shared by its item and actor
 attempts. It declares `item_count` and `actor_count` inclusive positive ranges,
 `item_bands`, `actor_bands`, item `quantity`, and `actor_depth_offset` (0 or 1).
 Ordinary `ai`, `depth_growth` and `avoid_protagonist_sight` apply to its actors.
-Counts are independent and capped to the selected room's area; their combined
-maximum must fit the existing 256-attempt budget. This is a bounded TOR policy,
-not the source game's correlated item-count-plus-two rule. Item selection and
+By default, the two counts roll independently. Setting `guards_above_loot = N`
+rolls twice from the item range, limiting its upper bound to one less than
+room area while preserving its lower bound. The first roll requests loot. The
+guard request takes the larger of the second roll and the loot roll plus N,
+clamped to the actor range. Both roles' attempts are limited by room area and
+the combined authored maxima must fit the 256-attempt budget. Setting
+`aggressive_guards = true` gives normally passive guards mean acquisition. Item selection and
 quantity use real floor depth; actor selection, construction and carried stock
 use checked effective birth depth. Overflow or a missing band records
 `no_eligible_content`, without changing actual floor identity or objectives.
@@ -767,6 +779,11 @@ rotation. Regions may be the same, and one cell may have both an up and a down
 link. Duplicate exits in the same direction are rejected, including conflicts
 with existing authored links. Backtracking is allowed; scenario gates are not
 implemented by this declaration.
+
+A grid-chain family can set `distinct_stair_rooms = true` to reserve separate
+room slots for its up and down endpoints. This requires at least two grid slots.
+The same seeded choice determines the addresses used by portals and by the
+room carver. Both stair rooms are protected from omission.
 
 Using stairs arrives exactly at the matching anchor, preserves facing and the
 existing movement velocity behavior, and uses ordinary movement recovery time.
