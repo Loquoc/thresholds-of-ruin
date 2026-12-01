@@ -421,7 +421,7 @@ value = { id = "rogue.detecting_monsters", family = "rogue.detecting_monsters", 
 [[overrides]]
 op = "add"
 path = ["abilities", "rogue.wand_polymorph"]
-value = { id = "rogue.wand_polymorph", name = "Polymorph", interaction = "hostile_to_target", tags = ["attack"], basic_attack = false, invocation = "directional_contact_ray", timing = { source = { kind = "fixed", prepare = 100, recover = 100 } }, reach = { kind = "until_obstruction" }, strikes = { kind = "authored", strikes = [{ offset = 0, check = { actor = "target", skill = { kind = "named", skill = "agility" }, against = { kind = "opposed", skill = { kind = "named", skill = "lore" } } }, on_success = [], on_failure = [{ kind = "baleful_polymorph", forms = ["rogue.body.emu", "rogue.body.snake", "rogue.body.troll"] }], descriptors = [], riders = [] }] }, ai = { priority = 0, hostile = true, minimum_resource_percent = 0, range_preference = "any" } }
+value = { id = "rogue.wand_polymorph", name = "Polymorph", interaction = "hostile_to_target", tags = ["attack"], basic_attack = false, invocation = "directional_contact_ray", timing = { source = { kind = "fixed", prepare = 100, recover = 100 } }, reach = { kind = "until_obstruction" }, strikes = { kind = "authored", strikes = [{ offset = 0, check = { actor = "target", skill = { kind = "named", skill = "agility" }, against = { kind = "opposed", skill = { kind = "named", skill = "lore" } } }, on_success = [], on_failure = [{ kind = "baleful_polymorph", forms = ["rogue.body.aquator", "rogue.body.bat", "rogue.body.black_unicorn", "rogue.body.centaur", "rogue.body.dragon", "rogue.body.emu", "rogue.body.griffin", "rogue.body.hobgoblin", "rogue.body.ice_monster", "rogue.body.jabberwock", "rogue.body.kestrel", "rogue.body.leprechaun", "rogue.body.medusa", "rogue.body.nymph", "rogue.body.orc", "rogue.body.phantom", "rogue.body.quagga", "rogue.body.rattlesnake", "rogue.body.snake", "rogue.body.troll", "rogue.body.vampire", "rogue.body.venus_flytrap", "rogue.body.wraith", "rogue.body.xeroc", "rogue.body.yeti", "rogue.body.zombie"] }], descriptors = [], riders = [] }] }, ai = { priority = 0, hostile = true, minimum_resource_percent = 0, range_preference = "any" } }
 
 # Rogue's doctor heals one HP per 21 - 2 x level turns below level 8 and faster
 # above it. One HD per level plus the racial body HD gives about 21 turns at
@@ -444,3 +444,8 @@ value = 85
 op = "set"
 path = ["growth", "threshold_per_tier"]
 value = 0
+
+[[overrides]]
+op = "add"
+path = ["constants", "polymorph_exact_roster"]
+value = true

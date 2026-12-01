@@ -141,6 +141,7 @@ mod tests {
             count: [1, 1],
             population: if actors {
                 PopulationContent::Actors {
+                    room_chance: None,
                     bands: vec![],
                     avoid_protagonist_sight: false,
                 }

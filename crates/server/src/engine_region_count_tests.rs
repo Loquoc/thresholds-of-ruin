@@ -14,6 +14,7 @@ fn scenario(max_depth: u32, authored: bool) -> Scenario {
     manifest.procedural_worlds = BTreeMap::from([(
         "caves".into(),
         WorldFamily {
+            distinct_stair_rooms: false,
             kind: FamilyKind::GridChain,
             version: 1,
             base_region: 100,

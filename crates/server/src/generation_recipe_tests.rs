@@ -69,6 +69,7 @@ fn every_interior_corner_accepts_an_entry_and_distinct_stairs_in_minimum_rooms()
     .unwrap();
     for size in [[5, 5, 2], [32, 32, 2]] {
         let family = WorldFamily {
+            distinct_stair_rooms: false,
             kind: FamilyKind::GridChain,
             version: 1,
             base_region: 1,
@@ -213,6 +214,7 @@ fn typed_grid_room_presets_preserve_canonical_geometry_streams() {
 fn omissions_preserve_seeded_family_ports_and_future_trapdoor_landing_namespaces() {
     use crate::procedural_world::{Domain, FamilyKind, WorldFamily};
     let family = WorldFamily {
+        distinct_stair_rooms: false,
         kind: FamilyKind::GridChain,
         version: 1,
         base_region: 1,
@@ -302,12 +304,14 @@ fn hazard_recipe() -> Recipe {
             dc: 12,
         }),
         hidden_traps: Some(HiddenTraps {
+            depth_roll: None,
+            landing_slots: None,
             count: [2, 2],
             dc: 12,
             rust_slot: "body_armor".into(),
             rust_amount: 1,
             sleep_condition: "sleep".into(),
-            sleep_duration: 200,
+            sleep_duration: tor_world::TrapDuration::Ticks(200),
             sleep_exposure: None,
             hazards: Some(HazardTraps {
                 bear_condition: "bear".into(),
@@ -981,16 +985,18 @@ fn discovery_stages_preserve_geometry_stairs_and_each_others_streams() {
         id: "hidden_traps".into(),
         version: 1,
         operation: Operation::HiddenTraps {
-            config: HiddenTraps {
+            config: Box::new(HiddenTraps {
+                depth_roll: None,
+                landing_slots: None,
                 count: [8, 8],
                 dc: 12,
                 rust_slot: "body_armor".into(),
                 rust_amount: 1,
                 sleep_condition: "rogue.sleep".into(),
-                sleep_duration: 200,
+                sleep_duration: tor_world::TrapDuration::Ticks(200),
                 sleep_exposure: None,
                 hazards: None,
-            },
+            }),
         },
     };
     let mut secret_recipe = baseline_recipe.clone();
@@ -1058,12 +1064,14 @@ fn hidden_trap_minimum_cannot_silently_exceed_room_capacity() {
         lighting: None,
         secret_entrances: None,
         hidden_traps: Some(HiddenTraps {
+            depth_roll: None,
+            landing_slots: None,
             count: [10, 10],
             dc: 12,
             rust_slot: "body_armor".into(),
             rust_amount: 1,
             sleep_condition: "rogue.sleep".into(),
-            sleep_duration: 200,
+            sleep_duration: tor_world::TrapDuration::Ticks(200),
             sleep_exposure: None,
             hazards: None,
         }),
@@ -1173,6 +1181,7 @@ fn malformed_recipes_and_duplicate_members_reject_before_generation() {
 fn physical_trapdoor_endpoints_are_order_independent_clear_and_absent_at_terminal_depth() {
     use crate::procedural_world::{Domain, FamilyKind, WorldFamily};
     let family = WorldFamily {
+        distinct_stair_rooms: false,
         kind: FamilyKind::GridChain,
         version: 1,
         base_region: 1,
@@ -1193,12 +1202,14 @@ fn physical_trapdoor_endpoints_are_order_independent_clear_and_absent_at_termina
         lighting: None,
         secret_entrances: None,
         hidden_traps: Some(HiddenTraps {
+            depth_roll: None,
+            landing_slots: None,
             count: [2, 2],
             dc: 12,
             rust_slot: "body_armor".into(),
             rust_amount: 1,
             sleep_condition: "sleep".into(),
-            sleep_duration: 200,
+            sleep_duration: tor_world::TrapDuration::Ticks(200),
             sleep_exposure: None,
             hazards: Some(HazardTraps {
                 bear_condition: "bear".into(),
@@ -1259,3 +1270,45 @@ fn physical_trapdoor_endpoints_are_order_independent_clear_and_absent_at_termina
     assert!(doors > 0, "witness actual generated trapdoors");
 }
 include!("generation_maze_tests.rs");
+
+#[test]
+fn depth_trap_roll_tracks_shallow_absence_and_caps_deep_rolls_after_sampling() {
+    let (mut group, _, defs) = fixture();
+    let mut recipe = hazard_recipe();
+    let Operation::HiddenTraps { config } = &mut recipe.stages.last_mut().unwrap().operation else {
+        panic!()
+    };
+    config.count = [1, 10];
+    config.depth_roll = Some(DepthTrapRoll {
+        chance_denominator: 10,
+        count_divisor: 4,
+    });
+    config.landing_slots = Some(2);
+    for depth in [1, 10, 80] {
+        group.depth = depth;
+        let mut counts = Vec::new();
+        for seed in 0..128 {
+            let floor = super::materialize("floor", &group, &recipe, defs.clone(), seed).unwrap();
+            counts.push(
+                floor
+                    .regions
+                    .values()
+                    .map(|region| region.traps.len())
+                    .sum::<usize>(),
+            );
+        }
+        match depth {
+            1 => assert!(
+                counts.iter().all(|n| *n <= 1) && (3..28).contains(&counts.iter().sum::<usize>())
+            ),
+            10 => assert_eq!(
+                counts.into_iter().collect::<BTreeSet<_>>(),
+                BTreeSet::from([1, 2])
+            ),
+            _ => assert!(
+                counts.iter().all(|n| (1..=10).contains(n))
+                    && counts.iter().filter(|n| **n == 10).count() > 40
+            ),
+        }
+    }
+}

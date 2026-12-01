@@ -860,7 +860,9 @@ impl Game {
         // avoids a new index/invalidation contract and is stable on the absent
         // path, which only clears obsolete actor-owned contact receipts.
         let has_ground_scare = self.items.values().any(|item| {
-            matches!(item.location, ItemLocation::Ground(_)) && item.spec.ground_scare.is_some()
+            matches!(item.location, ItemLocation::Ground(_))
+                && item.spec.ground_scare.is_some()
+                && item.spec.drop_ward_ticks.is_none()
         });
         let recipients: Vec<_> = self.actors.keys().copied().collect();
         for recipient in recipients {
@@ -920,6 +922,9 @@ impl Game {
                                     && self.hostile(recipient, *other)
                             });
                     for item in self.items.at(ItemLocation::Ground(at)) {
+                        if self.items[&item].spec.drop_ward_ticks.is_some() {
+                            continue;
+                        }
                         if let Some(spec) = &self.items[&item].spec.ground_scare {
                             contacts.insert(item, (beneficiary, at, spec.clone()));
                         }

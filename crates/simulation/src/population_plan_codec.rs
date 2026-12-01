@@ -53,6 +53,10 @@ enum PooledContentRef<'a> {
         chance: CarryChance,
         item_count: [u16; 2],
         actor_count: [u16; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guards_above_loot: Option<u16>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        aggressive_guards: bool,
         actor_depth_offset: u32,
         item_bands: Vec<PooledDepthBandRef<PooledItemChoiceRef<'a>>>,
         actor_bands: Vec<PooledDepthBandRef<PooledActorChoiceRef<'a>>>,
@@ -75,6 +79,8 @@ enum PooledContentRef<'a> {
         food: &'a [String],
     },
     Actors {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        room_chance: Option<&'a RoomChance>,
         bands: Vec<PooledDepthBandRef<PooledActorChoiceRef<'a>>>,
         avoid_protagonist_sight: bool,
     },
@@ -203,6 +209,8 @@ pub(super) fn serialize<S: Serializer>(
                             chance,
                             item_count,
                             actor_count,
+                            guards_above_loot,
+                            aggressive_guards,
                             actor_depth_offset,
                             item_bands,
                             actor_bands,
@@ -211,6 +219,8 @@ pub(super) fn serialize<S: Serializer>(
                             chance: *chance,
                             item_count: *item_count,
                             actor_count: *actor_count,
+                            guards_above_loot: *guards_above_loot,
+                            aggressive_guards: *aggressive_guards,
                             actor_depth_offset: *actor_depth_offset,
                             item_bands: encode_item_bands(item_bands, &mut item_specs),
                             actor_bands: encode_actor_bands(actor_bands, &mut actors),
@@ -241,9 +251,11 @@ pub(super) fn serialize<S: Serializer>(
                             food,
                         },
                         PopulationContent::Actors {
+                            room_chance,
                             bands,
                             avoid_protagonist_sight,
                         } => PooledContentRef::Actors {
+                            room_chance: room_chance.as_ref(),
                             bands: encode_actor_bands(bands, &mut actors),
                             avoid_protagonist_sight: *avoid_protagonist_sight,
                         },
@@ -330,6 +342,10 @@ enum PooledContent {
         chance: CarryChance,
         item_count: [u16; 2],
         actor_count: [u16; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guards_above_loot: Option<u16>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        aggressive_guards: bool,
         actor_depth_offset: u32,
         #[serde(deserialize_with = "read_pooled_bands")]
         item_bands: Vec<PooledDepthBand<PooledItemChoice>>,
@@ -358,6 +374,8 @@ enum PooledContent {
         food: Vec<String>,
     },
     Actors {
+        #[serde(default)]
+        room_chance: Option<RoomChance>,
         #[serde(deserialize_with = "read_pooled_bands")]
         bands: Vec<PooledDepthBand<PooledActorChoice>>,
         avoid_protagonist_sight: bool,
@@ -543,6 +561,8 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
                             chance,
                             item_count,
                             actor_count,
+                            guards_above_loot,
+                            aggressive_guards,
                             actor_depth_offset,
                             item_bands,
                             actor_bands,
@@ -551,6 +571,8 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
                             chance,
                             item_count,
                             actor_count,
+                            guards_above_loot,
+                            aggressive_guards,
                             actor_depth_offset,
                             item_bands: decode_item_bands(
                                 item_bands,
@@ -597,9 +619,11 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
                             food,
                         },
                         PooledContent::Actors {
+                            room_chance,
                             bands,
                             avoid_protagonist_sight,
                         } => PopulationContent::Actors {
+                            room_chance,
                             bands: decode_actor_bands(bands, &fields.actors, &mut used_actors)?,
                             avoid_protagonist_sight,
                         },

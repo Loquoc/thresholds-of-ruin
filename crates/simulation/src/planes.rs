@@ -483,6 +483,7 @@ impl Game {
             .filter(|stay| stay.returns == ReturnPolicy::Action)
             .ok_or(GameError::NoPlaneReturn)?;
         self.shift_destination(id, stay.home)
+            .filter(|p| self.wards_allow_move(id, p.location, p.orientation))
             .ok_or(GameError::PlaneShiftBlocked)
     }
 

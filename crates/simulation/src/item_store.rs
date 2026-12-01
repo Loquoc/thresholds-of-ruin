@@ -77,6 +77,8 @@ pub(crate) struct ItemStore {
     locations: Locations,
     claimed: Shared<BTreeSet<ItemId>>,
     fuel: Shared<BTreeSet<ItemId>>,
+    hunger_items: Shared<BTreeSet<ItemId>>,
+    ward_count: usize,
     mutations: MutationLedger<ItemId, ItemMutation>,
 }
 
@@ -131,6 +133,8 @@ impl ItemStore {
         let mut locations = Locations::default();
         let mut claimed = BTreeSet::new();
         let mut fuel = BTreeSet::new();
+        let mut ward_count = 0;
+        let mut hunger_items = BTreeSet::new();
         for (&id, item) in &entries {
             mutations.publish(
                 id,
@@ -141,6 +145,10 @@ impl ItemStore {
                 true,
             );
             locations.insert(item.location, id);
+            ward_count += usize::from(item.ward.is_some());
+            if suspends_hunger(item) {
+                hunger_items.insert(id);
+            }
             if item.fuel.is_some() {
                 fuel.insert(id);
             }
@@ -153,6 +161,8 @@ impl ItemStore {
             locations,
             claimed: Shared::new(claimed),
             fuel: Shared::new(fuel),
+            hunger_items: Shared::new(hunger_items),
+            ward_count,
             mutations,
         }
     }
@@ -227,7 +237,25 @@ impl ItemStore {
         }
     }
 
+    pub(crate) fn hunger_suspending_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        self.hunger_items
+            .iter()
+            .filter_map(|id| match self.entries[id].location {
+                ItemLocation::Carried(owner) => Some(owner),
+                ItemLocation::Ground(_) => None,
+            })
+    }
+    pub(crate) fn has_wards(&self) -> bool {
+        self.ward_count != 0
+    }
+
     pub fn insert(&mut self, id: ItemId, item: Item) -> Option<Item> {
+        self.ward_count += usize::from(item.ward.is_some());
+        if suspends_hunger(&item) {
+            self.hunger_items.insert(id);
+        } else if self.hunger_items.contains(&id) {
+            self.hunger_items.remove(&id);
+        }
         let at = item.location;
         if item.fuel.is_some() != self.fuel.contains(&id) {
             if item.fuel.is_some() {
@@ -243,6 +271,7 @@ impl ItemStore {
         }
         let previous = self.entries.insert(id, item);
         if let Some(previous) = &previous {
+            self.ward_count -= usize::from(previous.ward.is_some());
             self.locations.remove(previous.location, id);
         }
         self.locations.insert(at, id);
@@ -259,6 +288,10 @@ impl ItemStore {
 
     pub fn remove(&mut self, id: &ItemId) -> Option<Item> {
         let item = self.entries.remove(id)?;
+        self.ward_count -= usize::from(item.ward.is_some());
+        if suspends_hunger(&item) {
+            self.hunger_items.remove(id);
+        }
         self.claimed.remove(id);
         if item.fuel.is_some() {
             self.fuel.remove(id);
@@ -288,6 +321,10 @@ impl ItemStore {
             id,
             before: item.location,
             had_fuel: item.fuel.is_some(),
+            suspended_hunger: suspends_hunger(item),
+            had_ward: item.ward.is_some(),
+            ward_count: &mut self.ward_count,
+            hunger_items: &mut self.hunger_items,
             fuel: &mut self.fuel,
             item,
             locations: &mut self.locations,
@@ -344,7 +381,15 @@ impl<'a> Iterator for PerceivedItems<'a> {
 }
 
 // Maintain indexes on early return and unwinding as well as ordinary edits.
+fn suspends_hunger(item: &Item) -> bool {
+    item.spec.suspends_baseline_hunger && matches!(item.location, ItemLocation::Carried(_))
+}
+
 struct ItemEdit<'a> {
+    suspended_hunger: bool,
+    had_ward: bool,
+    ward_count: &'a mut usize,
+    hunger_items: &'a mut Shared<BTreeSet<ItemId>>,
     mutations: &'a mut MutationLedger<ItemId, ItemMutation>,
     id: ItemId,
     before: ItemLocation,
@@ -364,6 +409,24 @@ impl Drop for ItemEdit<'_> {
             },
             true,
         );
+        if self.had_ward && matches!(self.item.location, ItemLocation::Carried(_)) {
+            self.item.ward = None;
+        }
+        if self.had_ward != self.item.ward.is_some() {
+            if self.had_ward {
+                *self.ward_count -= 1;
+            } else {
+                *self.ward_count += 1;
+            }
+        }
+        let suspended = suspends_hunger(self.item);
+        if self.suspended_hunger != suspended {
+            if suspended {
+                self.hunger_items.insert(self.id);
+            } else {
+                self.hunger_items.remove(&self.id);
+            }
+        }
         if self.had_fuel != self.item.fuel.is_some() {
             if self.item.fuel.is_some() {
                 self.fuel.insert(self.id);
@@ -400,6 +463,7 @@ mod tests {
         Item {
             condition: crate::armor::ItemCondition::default(),
             charges: None,
+            ward: None,
             relocation_elapsed: None,
             fuel: None,
             corpse: None,

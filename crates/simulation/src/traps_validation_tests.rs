@@ -38,7 +38,7 @@ fn sleeping_gas_requires_finite_actor_active_incapacity() {
     let content = crate::test_creatures::content();
     let kind = TrapKind::SleepingGas {
         condition: "fixture_trap_sleep".into(),
-        duration: 100,
+        duration: tor_world::TrapDuration::Ticks(100),
         exposure: None,
     };
     for (timing, expected) in [
@@ -86,7 +86,7 @@ fn placement_rejects_unknown_effect_reference_without_mutating_world() {
         },
         TrapKind::SleepingGas {
             condition: "missing_condition".into(),
-            duration: 100,
+            duration: tor_world::TrapDuration::Ticks(100),
             exposure: None,
         },
     ] {

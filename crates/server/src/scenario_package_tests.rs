@@ -580,6 +580,7 @@ fn compact_package(domain: crate::procedural_world::Domain) -> Package {
     manifest.procedural_worlds.insert(
         "caves".into(),
         crate::procedural_world::WorldFamily {
+            distinct_stair_rooms: false,
             kind: crate::procedural_world::FamilyKind::GridChain,
             version: 1,
             base_region: 1,

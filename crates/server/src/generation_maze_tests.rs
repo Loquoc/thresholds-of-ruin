@@ -307,6 +307,7 @@ fn maze_minimum_and_maximum_rectangles_preserve_every_mandatory_point() {
 fn mixed_maze_family_preserves_reciprocal_ports_and_future_landing_owners() {
     use crate::procedural_world::{Domain, FamilyKind, WorldFamily};
     let family = WorldFamily {
+        distinct_stair_rooms: false,
         kind: FamilyKind::GridChain,
         version: 1,
         base_region: 1,

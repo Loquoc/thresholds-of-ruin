@@ -152,6 +152,8 @@ pub(super) struct PreparedArchetype {
     pub consumable: Option<tor_simulation::ConsumableSpec>,
     pub readable: Option<tor_simulation::ReadableSpec>,
     pub ground_scare: Option<tor_simulation::control_scrolls::ScareSpec>,
+    pub drop_ward_ticks: Option<std::num::NonZeroU32>,
+    pub suspends_baseline_hunger: bool,
     pub device: Option<tor_simulation::DeviceSpec>,
     pub held_light: Option<tor_simulation::HeldLightSpec>,
     pub edible: Option<tor_simulation::EdibleSpec>,
@@ -245,6 +247,8 @@ impl PreparedArchetype {
                 .map(|consumable| consumable.compile(catalog.content().rules()))
                 .transpose()?,
             ground_scare: author.ground_scare.clone(),
+            drop_ward_ticks: author.drop_ward_ticks,
+            suspends_baseline_hunger: author.suspends_baseline_hunger,
             readable: author
                 .readable
                 .as_ref()
@@ -898,6 +902,8 @@ impl PreparedDefinitions {
             consumable: inherited.consumable.clone(),
             readable: inherited.readable.clone(),
             ground_scare: inherited.ground_scare.clone(),
+            drop_ward_ticks: inherited.drop_ward_ticks,
+            suspends_baseline_hunger: inherited.suspends_baseline_hunger,
             device: inherited.device.clone(),
             held_light: inherited.held_light,
             edible: inherited.edible.clone(),

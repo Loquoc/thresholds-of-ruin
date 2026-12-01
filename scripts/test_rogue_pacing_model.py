@@ -7,7 +7,7 @@ import rogue_pacing_model as pacing
 class PacingModel(unittest.TestCase):
     def setUp(self):
         self.growth = pacing.load_growth()
-        _, self.actors, self.species, self.stages = pacing.load_population()
+        self.manifest, self.actors, self.species, self.stages = pacing.load_population()
 
     def test_growth_values_come_from_the_package_overrides(self):
         self.assertEqual((self.growth.threshold_base, self.growth.threshold_per_tier), (85, 0))
@@ -24,10 +24,10 @@ class PacingModel(unittest.TestCase):
                                             self.growth), 2)
 
     def test_kills_per_floor_follow_the_package_and_wandering_rate(self):
-        initial, wanderers, treasure = pacing.kills_per_floor(self.stages, 940)
-        self.assertEqual(initial, 4)
+        initial, wanderers, treasure = pacing.kills_per_floor(self.manifest, self.stages, 940)
+        self.assertAlmostEqual(initial, 7.5 * (0.8 + 0.25) / 2)
         self.assertAlmostEqual(wanderers, 10.0)
-        self.assertAlmostEqual(treasure, 7.5 / 20)
+        self.assertAlmostEqual(treasure, 8.046875 / 20)
 
     def test_committed_values_stay_within_one_level_of_the_rogue_model(self):
         levels = pacing.levels_by_depth(self.growth)

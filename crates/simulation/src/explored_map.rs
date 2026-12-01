@@ -806,6 +806,7 @@ impl Game {
                     corpse,
                     condition,
                     charges,
+                    ward,
                     relocation_elapsed,
                     fuel,
                     motion,
@@ -818,6 +819,7 @@ impl Game {
                 corpse == &old.corpse
                     && condition == &old.condition
                     && charges == &old.charges
+                    && ward == &old.ward
                     && relocation_elapsed == &old.relocation_elapsed
                     && motion == &old.motion
                     && orientation == &old.orientation

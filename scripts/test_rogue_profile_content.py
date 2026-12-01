@@ -29,6 +29,16 @@ def ranks(build):
 
 
 class RogueProfileContent(unittest.TestCase):
+    def test_gas_rolls_400_to_600_ticks_with_poison_resistance(self):
+        gas = load(PACKAGE / "scenario.toml")["generation_recipes"]["exploration"]["hidden_traps"]
+        self.assertEqual(gas["sleep_exposure"], "poison")
+        self.assertEqual(gas["sleep_duration"], {"ticks": [400, 600]})
+
+    def test_timed_drop_ward_and_uncapped_wandering(self):
+        self.assertNotIn("living_cap", load(PACKAGE / "scenario.toml")["floor_activation"]["wandering"])
+        items = load(PACKAGE / "catalog/items.toml")["items"]
+        self.assertEqual(items["rogue.scare_monster"]["drop_ward_ticks"], 10000)
+
     def test_haste_wand_is_not_an_ai_hostile_device_in_either_rogue_package(self):
         definitions = []
         for package in (PACKAGE, STARTER):
@@ -80,8 +90,38 @@ class RogueProfileContent(unittest.TestCase):
         [character] = self.manifest["characters"]
         kit = {row["archetype"]: row["quantity"] for row in character["loadout"]}
         self.assertEqual(kit, {"rogue.mace": 1, "rogue.ring_mail": 1, "rogue.shortbow": 1,
-                               "rogue.arrow": 32, "rogue.ration": 1})
+                               "rogue.arrow": {"kind": "uniform", "minimum": 25, "maximum": 39}, "rogue.ration": 1})
         self.assertTrue({IDENTITIES[key] for key in kit} <= set(character["known_identities"]))
+
+    def test_linked_treasure_counts_and_carried_amulet(self):
+        stages = self.manifest["floor_activation"]["profiles"]["rogue.low_depth"]["stages"]
+        treasure = next(s for s in stages if s["kind"] == "room_cluster")
+        self.assertEqual(treasure["guards_above_loot"], 2)
+        self.assertTrue(treasure["aggressive_guards"])
+        amulet = load(PACKAGE / "catalog/items.toml")["items"]["rogue.amulet_of_yendor"]
+        self.assertTrue(amulet["suspends_baseline_hunger"])
+
+    def test_room_population_trap_roll_and_polymorph_roster(self):
+        stages = self.manifest["floor_activation"]["profiles"]["rogue.low_depth"]["stages"]
+        gold, foes = stages[:2]
+        self.assertEqual(gold["id"], "rogue.room_gold")
+        self.assertEqual(foes["room_chance"], {"item_stage": gold["id"],
+                         "with_item": {"numerator": 4, "denominator": 5},
+                         "without_item": {"numerator": 1, "denominator": 4}})
+        traps = self.manifest["generation_recipes"]["exploration"]["hidden_traps"]
+        self.assertEqual(traps["count"], [1, 10])
+        self.assertEqual(traps["depth_roll"], {"chance_denominator": 10, "count_divisor": 4})
+        actors = load(PACKAGE / "catalog/actors.toml")["actors"]
+        forms = [actor["creature"]["body_package"] for actor in actors.values()]
+        self.assertEqual(len(set(forms)), 26)
+        wand, = [row["value"] for row in self.rules["overrides"]
+                 if row["path"] == ["abilities", "rogue.wand_polymorph"]]
+        self.assertCountEqual(wand["strikes"]["strikes"][0]["on_failure"][0]["forms"], forms)
+
+    def test_dark_rooms_roll_for_mazes(self):
+        recipe = self.manifest["generation_recipes"]["exploration"]
+        self.assertEqual(recipe.get("room_omissions"), {"count": [0, 3]})
+        self.assertEqual(recipe.get("maze_rooms"), {"one_in": 15})
 
     def test_no_bandage_stock_or_universal_care(self):
         stages = self.manifest["floor_activation"]["profiles"]["rogue.low_depth"]["stages"]
@@ -132,17 +172,15 @@ class RogueProfileContent(unittest.TestCase):
         self.assertEqual(rogue_item_table.rewrite(text), text)
 
     def test_only_listed_sources_differ_from_the_starter_package(self):
-        self.assertEqual((PACKAGE / "catalog/items.toml").read_bytes(),
-                         (STARTER / "catalog/items.toml").read_bytes())
-        # The medusa confuses with its first strike, as Rogue's does, instead of
-        # spending a turn on a separate gaze: its first racial row buys nothing.
-        gaze = ('{ source = "racial", purchases = [{ pool = "advancement", selection = '
-                '{ kind = "talent", talent = "rogue.confusing_gaze" } }] }')
-        for name in ["catalog/actors.toml", "catalog/bodies.toml"]:
-            starter = (STARTER / name).read_text(encoding="utf-8")
-            self.assertEqual(starter.count(gaze), 1, name)
-            self.assertEqual((PACKAGE / name).read_text(encoding="utf-8"),
-                             starter.replace(gaze, '{ source = "racial", purchases = [] }'), name)
+        items = load(PACKAGE / "catalog/items.toml")
+        self.assertTrue(items["items"]["rogue.amulet_of_yendor"].pop("suspends_baseline_hunger"))
+        self.assertEqual(items["items"]["rogue.scare_monster"].pop("drop_ward_ticks"), 10000)
+        self.assertEqual(items, load(STARTER / "catalog/items.toml"))
+        self.assertEqual((PACKAGE / "catalog/actors.toml").read_bytes(), (STARTER / "catalog/actors.toml").read_bytes())
+        reference = load(STARTER / "catalog/bodies.toml")
+        for name, body in reference["creatures"]["body_packages"].items():
+            body["polymorph_eligible"] = name != "rogue.body.human"
+        self.assertEqual(load(PACKAGE / "catalog/bodies.toml"), reference)
         # Species differ only in tuned values: Health, defense and accuracy
         # modifiers, the melee bonus and damage amounts. Orcs are greedy, as in
         # Rogue, where the starter package keeps them passive.
@@ -170,11 +208,12 @@ class RogueProfileContent(unittest.TestCase):
         changed = sorted(path for path in starter if tuned[path] != starter[path])
         self.assertEqual(changed, [("abilities", "rogue.drain_vitality"),
                                    ("abilities", "rogue.energy_drain"),
+                                   ("abilities", "rogue.wand_polymorph"),
                                    ("conditions", "rogue.confused"),
                                    ("constants", "default_abilities"), ("nutrition",)])
         self.assertEqual(sorted(set(tuned) - set(starter)), [
             ("abilities", "filch_charm", "strikes"), ("abilities", "filch_gold", "strikes"),
-            ("growth", "threshold_base"), ("growth", "threshold_per_tier"), ("health_recovery",)])
+            ("constants", "polymorph_exact_roster"), ("growth", "threshold_base"), ("growth", "threshold_per_tier"), ("health_recovery",)])
 
     def test_confusion_lengthens_as_in_rogue(self):
         by_path = {tuple(row["path"]): row["value"] for row in self.rules["overrides"]}
@@ -200,11 +239,7 @@ class RogueProfileContent(unittest.TestCase):
             self.assertEqual(row["check"], natural)
             self.assertEqual(row["effects"][0]["kind"], "theft")
         species = load(PACKAGE / "catalog/creatures.toml")["creatures"]["species"]
-        [confusion] = species["rogue.medusa"]["melee"]["strikes"][0]["riders"]
-        self.assertEqual(confusion["check"], natural)
-        self.assertEqual(confusion["effects"],
-                         [{"kind": "apply_condition", "condition": "rogue.confused", "duration": 300}])
-        self.assertTrue(all(not strike["riders"] for strike in species["rogue.medusa"]["melee"]["strikes"][1:]))
+        self.assertTrue(all(not strike["riders"] for strike in species["rogue.medusa"]["melee"]["strikes"]))
 
     def test_orcs_are_greedy_and_every_other_species_keeps_its_disposition(self):
         tuned = load(PACKAGE / "catalog/creatures.toml")["creatures"]["species"]

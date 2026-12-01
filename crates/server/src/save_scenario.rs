@@ -141,6 +141,14 @@ impl<T: Stored> Stored for Option<T> {
         Option::<Owned<T>>::deserialize(deserializer).map(|value| value.map(|value| value.0))
     }
 }
+impl<T: Stored> Stored for Box<T> {
+    fn encode<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_ref().encode(serializer)
+    }
+    fn decode<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::decode(deserializer).map(Box::new)
+    }
+}
 impl<T: Stored> Stored for Arc<T> {
     fn encode<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.as_ref().encode(serializer)
@@ -503,6 +511,10 @@ enum PopulationStage {
         chance: source::CarryChance,
         item_count: [u16; 2],
         actor_count: [u16; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guards_above_loot: Option<u16>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        aggressive_guards: bool,
         actor_depth_offset: u32,
         #[serde(
             serialize_with = "mapped::serialize",
@@ -575,6 +587,8 @@ enum PopulationStage {
         quantity: source::QuantityExpression,
     },
     Actors {
+        #[serde(default, with = "mapped", skip_serializing_if = "Option::is_none")]
+        room_chance: Option<tor_simulation::floor_activation::RoomChance>,
         id: String,
         version: u32,
         count: [u16; 2],
@@ -754,11 +768,53 @@ struct CarryChance {
     denominator: u32,
 }
 
+// Preserve the scalar quantity in existing saved kits.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "source::QuantityExpression", untagged)]
+enum LoadoutQuantity {
+    Fixed(u64),
+    Expression(#[serde(with = "mapped")] source::PopulationQuantityExpr),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "tor_simulation::floor_activation::CarryChance",
+    deny_unknown_fields
+)]
+struct StoredRoomProbability {
+    numerator: u32,
+    denominator: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "tor_simulation::floor_activation::RoomChance",
+    deny_unknown_fields
+)]
+struct StoredRoomChance {
+    item_stage: String,
+    #[serde(with = "mapped")]
+    with_item: tor_simulation::floor_activation::CarryChance,
+    #[serde(with = "mapped")]
+    without_item: tor_simulation::floor_activation::CarryChance,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "crate::generation_recipe::DepthTrapRoll",
+    deny_unknown_fields
+)]
+struct StoredDepthTrapRoll {
+    chance_denominator: u32,
+    count_divisor: u32,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "source::CharacterLoadout", deny_unknown_fields)]
 struct CharacterLoadout {
     archetype: String,
-    quantity: u64,
+    #[serde(with = "LoadoutQuantity")]
+    quantity: source::QuantityExpression,
     #[serde(deserialize_with = "required_option")]
     equipped_slot: Option<u16>,
 }
@@ -836,7 +892,7 @@ enum Operation {
     },
     HiddenTraps {
         #[serde(with = "mapped")]
-        config: crate::generation_recipe::HiddenTraps,
+        config: Box<crate::generation_recipe::HiddenTraps>,
     },
 }
 #[derive(Serialize, Deserialize)]
@@ -867,6 +923,10 @@ struct SecretEntrances {
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "crate::generation_recipe::HiddenTraps", deny_unknown_fields)]
 struct HiddenTraps {
+    #[serde(default, with = "mapped", skip_serializing_if = "Option::is_none")]
+    depth_roll: Option<crate::generation_recipe::DepthTrapRoll>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    landing_slots: Option<u32>,
     #[serde(deserialize_with = "required_option")]
     sleep_exposure: Option<String>,
     count: [u32; 2],
@@ -874,7 +934,7 @@ struct HiddenTraps {
     rust_slot: String,
     rust_amount: u32,
     sleep_condition: String,
-    sleep_duration: u64,
+    sleep_duration: tor_world::TrapDuration,
     #[serde(with = "mapped")]
     hazards: Option<crate::generation_recipe::HazardTraps>,
 }
@@ -986,6 +1046,10 @@ struct Archetype {
     readable: Option<source::ReadableSpec>,
     #[serde(with = "mapped")]
     ground_scare: Option<tor_simulation::control_scrolls::ScareSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    drop_ward_ticks: Option<std::num::NonZeroU32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    suspends_baseline_hunger: bool,
     #[serde(with = "mapped")]
     device: Option<source::DeviceSpec>,
     #[serde(with = "mapped")]
@@ -1128,6 +1192,8 @@ struct RulesAnatomySpec {
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "tor_simulation::rules::Constants", deny_unknown_fields)]
 struct RulesConstants {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    polymorph_exact_roster: bool,
     base_defense: i32,
     attribute_cap: u16,
     derived_attribute_cap: u16,
@@ -2749,7 +2815,7 @@ enum TrapKind {
         #[serde(deserialize_with = "required_option")]
         exposure: Option<String>,
         condition: String,
-        duration: u64,
+        duration: tor_world::TrapDuration,
     },
     TrapDoor {
         #[serde(with = "mapped")]
@@ -2872,6 +2938,8 @@ struct ItemPool {
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "crate::procedural_world::WorldFamily", deny_unknown_fields)]
 struct WorldFamily {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    distinct_stair_rooms: bool,
     #[serde(deserialize_with = "required_option")]
     gravity: Option<[i32; 3]>,
     #[serde(with = "mapped")]
@@ -4300,6 +4368,9 @@ named_remote!(
     CarriedItemChoice => source::CarriedItemChoice,
     CarriedLoot => source::CarriedLoot,
     CarryChance => source::CarryChance,
+    StoredRoomProbability => tor_simulation::floor_activation::CarryChance,
+    StoredRoomChance => tor_simulation::floor_activation::RoomChance,
+    StoredDepthTrapRoll => crate::generation_recipe::DepthTrapRoll,
     CharacterLoadout => source::CharacterLoadout,
     RegionDef => source::RegionDef,
     IndexedRegion => source::IndexedRegion,

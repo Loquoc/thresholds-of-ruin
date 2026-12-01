@@ -779,6 +779,16 @@ impl Game {
         direction: Direction,
         allow_stairs: bool,
     ) -> Option<(Location, u8)> {
+        self.unwarded_translation(id, direction, allow_stairs)
+            .filter(|&(to, frame)| self.wards_allow_move(id, to, frame))
+    }
+
+    fn unwarded_translation(
+        &self,
+        id: ActorId,
+        direction: Direction,
+        allow_stairs: bool,
+    ) -> Option<(Location, u8)> {
         let a = &self.actors[&id];
         let locomotion = self.movement_locomotion(id);
         if locomotion.stationary {
@@ -1060,6 +1070,7 @@ impl Game {
     }
 
     pub(crate) fn advance_physics(&mut self, until: u64) -> Result<u64, GameError> {
+        self.reconcile_carried_hunger()?;
         // Never analytically step over an indexed stochastic depletion deadline.
         // The caller resumes through the shared scheduler after this boundary.
         let until = if self
@@ -1264,6 +1275,7 @@ impl Game {
                 }
                 game.resolve_preparations()?;
                 game.settle_script_hooks()?;
+                game.reconcile_carried_hunger()?;
                 game.check_run_policy()?;
                 if game.run_outcome().terminal {
                     game.settle_creature_time()?;

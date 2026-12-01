@@ -124,13 +124,93 @@ pub(crate) struct ItemStackKey {
     charges: Option<u16>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GroundWard {
+    pub dropper: ActorId,
+    pub faction: Option<String>,
+    pub expires_at: u64,
+}
+
+impl Game {
+    pub(crate) fn arm_dropped_ward(
+        &mut self,
+        item: ItemId,
+        dropper: ActorId,
+    ) -> Result<(), GameError> {
+        let Some(duration) = self.items[&item].spec.drop_ward_ticks else {
+            return Ok(());
+        };
+        let faction = self.actors[&dropper]
+            .combat
+            .as_ref()
+            .map(|combat| combat.identity.faction.clone())
+            .filter(|name| !name.is_empty());
+        let expires_at = self
+            .tick
+            .checked_add(u64::from(duration.get()))
+            .ok_or(GameError::Schedule(crate::ScheduleError::TimeExhausted))?;
+        self.items
+            .edit(item, |item| {
+                item.ward = Some(GroundWard {
+                    dropper,
+                    faction,
+                    expires_at,
+                })
+            })
+            .ok_or(GameError::ItemUnavailable)?;
+        Ok(())
+    }
+
+    fn ward_denies_entry(&self, at: tor_world::Location, actor: ActorId) -> bool {
+        self.items.at(ItemLocation::Ground(at)).any(|id| {
+            self.items[&id].ward.as_ref().is_some_and(|ward| {
+                self.tick < ward.expires_at
+                    && actor != ward.dropper
+                    && !ward.faction.as_ref().is_some_and(|faction| {
+                        self.actors[&actor]
+                            .combat
+                            .as_ref()
+                            .is_some_and(|combat| &combat.identity.faction == faction)
+                    })
+            })
+        })
+    }
+
+    pub(crate) fn wards_allow_move(
+        &self,
+        actor: ActorId,
+        to: tor_world::Location,
+        frame: u8,
+    ) -> bool {
+        if !self.items.has_wards() {
+            return true;
+        }
+        let a = &self.actors[&actor];
+        if a.body.cells.len() == 1 {
+            return !self.ward_denies_entry(to, actor);
+        }
+        let Some(next) = self.body_cells(to, frame, &a.body) else {
+            return false;
+        };
+        next.iter()
+            .filter(|(cell, _)| self.ward_denies_entry(*cell, actor))
+            .all(|(cell, _)| {
+                self.body_cells(a.location, a.orientation, &a.body)
+                    .is_some_and(|old| old.iter().any(|(at, _)| at == cell))
+            })
+    }
+}
+
 impl Item {
     pub(crate) fn stack_key(&self) -> Option<ItemStackKey> {
         // Corpse appearance is exact provenance, never an interchangeable unit.
-        (self.spec.stackable && self.corpse.is_none()).then(|| ItemStackKey {
-            spec: self.spec.clone(),
-            condition: self.condition,
-            charges: self.charges,
+        (self.spec.stackable && self.corpse.is_none() && self.ward.is_none()).then(|| {
+            ItemStackKey {
+                spec: self.spec.clone(),
+                condition: self.condition,
+                charges: self.charges,
+            }
         })
     }
 
@@ -160,6 +240,10 @@ pub struct ItemSpec {
     pub readable: Option<crate::ReadableSpec>,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     pub ground_scare: Option<crate::control_scrolls::ScareSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_ward_ticks: Option<std::num::NonZeroU32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspends_baseline_hunger: bool,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     pub device: Option<crate::DeviceSpec>,
     #[serde(deserialize_with = "crate::bounded::required_option")]
@@ -200,6 +284,10 @@ impl<'de> serde::Deserialize<'de> for ItemSpec {
             readable: Option<crate::ReadableSpec>,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             ground_scare: Option<crate::control_scrolls::ScareSpec>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            drop_ward_ticks: Option<std::num::NonZeroU32>,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            suspends_baseline_hunger: bool,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             device: Option<crate::DeviceSpec>,
             #[serde(deserialize_with = "crate::bounded::required_option")]
@@ -228,6 +316,8 @@ impl<'de> serde::Deserialize<'de> for ItemSpec {
             consumable: fields.consumable,
             readable: fields.readable,
             ground_scare: fields.ground_scare,
+            drop_ward_ticks: fields.drop_ward_ticks,
+            suspends_baseline_hunger: fields.suspends_baseline_hunger,
             device: fields.device,
             edible: fields.edible,
             supply: fields.supply,
@@ -263,6 +353,8 @@ impl Clone for ItemSpec {
             consumable: self.consumable.clone(),
             readable: self.readable.clone(),
             ground_scare: self.ground_scare.clone(),
+            drop_ward_ticks: self.drop_ward_ticks,
+            suspends_baseline_hunger: self.suspends_baseline_hunger,
             device: self.device.clone(),
             edible: self.edible.clone(),
             supply: self.supply.clone(),
@@ -296,6 +388,8 @@ impl ItemSpec {
             consumable: None,
             readable: None,
             ground_scare: None,
+            drop_ward_ticks: None,
+            suspends_baseline_hunger: false,
             device: None,
             edible: None,
             supply: None,
@@ -572,6 +666,7 @@ impl Game {
     ) -> Result<PreparedTransfer, GameError> {
         let item = self.items.get(&source).ok_or(GameError::ItemUnavailable)?;
         let mut transferred = item.clone();
+        transferred.ward = None;
         transferred.condition = condition_after;
         if transferred.condition != item.condition && !transferred.condition_valid() {
             return Err(GameError::ItemUnavailable);
@@ -1002,31 +1097,33 @@ impl Game {
             });
         }
         let mut transferred = source.clone();
+        transferred.ward = None;
         if scare_pickup {
             transferred.condition.cursed = true;
         }
-        let destination = if source.spec.stackable {
-            self.items
-                .at(to)
-                .map(|id| (id, &self.items[&id]))
-                .find(|(_id, i)| {
-                    crate::diagnostics::stack_candidate();
-                    i.stacks_with(&transferred)
-                        && self.merge_destination_available(*_id)
-                        && (!taking
-                            || !source.spec.has_instance_condition()
-                            || self.pickup_merge_allowed(actor, item, *_id))
-                        && (taking
-                            || (i.motion.same_kinematics(&self.actors[&actor].motion)
-                                && i.orientation == self.actors[&actor].orientation)
-                            || (i.motion == crate::MotionState::default()
-                                && self.actors[&actor]
-                                    .motion
-                                    .same_kinematics(&crate::MotionState::default())))
-                })
-        } else {
-            None
-        };
+        let destination =
+            if source.spec.stackable && (taking || source.spec.drop_ward_ticks.is_none()) {
+                self.items
+                    .at(to)
+                    .map(|id| (id, &self.items[&id]))
+                    .find(|(_id, i)| {
+                        crate::diagnostics::stack_candidate();
+                        i.stacks_with(&transferred)
+                            && self.merge_destination_available(*_id)
+                            && (!taking
+                                || !source.spec.has_instance_condition()
+                                || self.pickup_merge_allowed(actor, item, *_id))
+                            && (taking
+                                || (i.motion.same_kinematics(&self.actors[&actor].motion)
+                                    && i.orientation == self.actors[&actor].orientation)
+                                || (i.motion == crate::MotionState::default()
+                                    && self.actors[&actor]
+                                        .motion
+                                        .same_kinematics(&crate::MotionState::default())))
+                    })
+            } else {
+                None
+            };
         self.prepare_stack_transfer_with_condition(
             item,
             destination.map(|(id, _)| id),
@@ -1076,6 +1173,7 @@ impl Game {
     ) -> Result<(), GameError> {
         let item = self.items.get(&source).ok_or(GameError::ItemUnavailable)?;
         let mut transferred = item.clone();
+        transferred.ward = None;
         transferred.condition = condition;
         if transferred.condition != item.condition && !transferred.condition_valid() {
             return Err(GameError::ItemUnavailable);
@@ -1217,6 +1315,7 @@ impl Game {
                 Item {
                     condition,
                     charges,
+                    ward: None,
                     relocation_elapsed,
                     fuel,
                     corpse: None,

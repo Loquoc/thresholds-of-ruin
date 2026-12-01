@@ -221,6 +221,45 @@ fn quantity(game: &Game, actor: ActorId, item: u64) -> Option<u64> {
 }
 
 #[test]
+fn carried_gear_suspends_baseline_once_and_preserves_partial_digestion_on_drop() {
+    let actor = ActorId(1);
+    let mut game = game(actor, 8, 50);
+    for id in [20, 21] {
+        let mut spec = ItemSpec::ordinary("item.test.charm".parse().unwrap(), "charm".into());
+        spec.suspends_baseline_hunger = true;
+        game.place_item_stack(id, at(1, 1), Some(actor), 1, spec)
+            .unwrap();
+    }
+    rest(&mut game, 200);
+    assert_eq!(nutrition(&game.creature(actor).unwrap()), required(8, 50));
+    let mut game = edit_checkpoint(&game, |_, _| {});
+    for id in [20, 21] {
+        while game.next_actor() != Some(actor) {
+            game.act(game.next_actor().unwrap(), Action::Wait).unwrap();
+        }
+        game.act(
+            actor,
+            Action::Drop {
+                item: ItemId(id),
+                quantity: Some(1),
+            },
+        )
+        .unwrap();
+        if id == 20 {
+            rest(&mut game, 200);
+            assert_eq!(nutrition(&game.creature(actor).unwrap()), required(8, 50));
+        }
+    }
+    rest(&mut game, 100);
+    assert!(
+        nutrition(&game.creature(actor).unwrap())["reserve"]
+            .as_i64()
+            .unwrap()
+            < 8
+    );
+}
+
+#[test]
 fn required_nutrition_uses_active_deadlines_without_query_or_frozen_catchup() {
     for detach in [false, true] {
         let subject = ActorId(2);
@@ -1030,6 +1069,7 @@ fn population_game(requirement: tor_simulation::nutrition::NutritionRequirement)
                     version: 1,
                     count: [1, 1],
                     population: PopulationContent::Actors {
+                        room_chance: None,
                         bands: vec![DepthBand {
                             depth: DepthInterval::Open { minimum: 1 },
                             choices: vec![PreparedActorChoice {

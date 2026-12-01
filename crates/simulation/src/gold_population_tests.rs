@@ -433,3 +433,84 @@ fn changing_gold_quantity_does_not_reroll_room_chance_or_placement() {
         assert_eq!(normalize(&variable), normalize(&fixed));
     }
 }
+
+#[test]
+fn conditional_room_actors_use_actual_item_placement_and_stay_in_the_selected_rooms() {
+    for guard_stocked in [true, false] {
+        for seed in 0..8 {
+            let mut game = game();
+            game.seed = seed;
+            game.spawn_actor(at(1, 0, 1), NonZeroU64::new(100).unwrap())
+                .unwrap();
+            let mut definition = carried_plan([1, 1]);
+            let stages = &mut definition.profiles.get_mut("baseline").unwrap().stages;
+            let mut actors = stages[0].clone();
+            actors.count = [0, 3];
+            let PopulationContent::Actors {
+                room_chance,
+                avoid_protagonist_sight,
+                ..
+            } = &mut actors.population
+            else {
+                panic!()
+            };
+            *avoid_protagonist_sight = false;
+            *room_chance = Some(RoomChance {
+                item_stage: "room-gold".into(),
+                with_item: CarryChance {
+                    numerator: u32::from(guard_stocked),
+                    denominator: 1,
+                },
+                without_item: CarryChance {
+                    numerator: u32::from(!guard_stocked),
+                    denominator: 1,
+                },
+            });
+            *stages = vec![room_gold_stage([1, 2]), actors];
+            game.configure_population(definition).unwrap();
+            let mut prepared = scope(1, vec![at(1, 2, 1), at(1, 3, 1), at(1, 4, 1)]);
+            prepared.rooms = prepared
+                .cells
+                .iter()
+                .enumerate()
+                .map(|(i, at)| PreparedRoomGroup {
+                    id: i as u32 + 1,
+                    cells: vec![*at],
+                })
+                .collect();
+            game.register_activation_scope(prepared.clone()).unwrap();
+            game.activate_initial_floor().unwrap();
+            let record = game.activations_since(0).unwrap().remove(0);
+            let StageResult::RoomsEvaluated { rooms } = &record.decisions[0].result else {
+                panic!()
+            };
+            let expected: Vec<_> = rooms
+                .iter()
+                .zip(&prepared.rooms)
+                .filter(|(r, _)| {
+                    matches!(
+                        r.result,
+                        RoomResult::Attempt {
+                            decision: PlacementDecision::Placed { .. }
+                        }
+                    ) == guard_stocked
+                })
+                .map(|(_, g)| g.cells[0])
+                .collect();
+            let actual: Vec<_> = record.decisions[1]
+                .result
+                .attempts()
+                .map(|a| match a {
+                    PlacementDecision::Placed {
+                        location,
+                        entity: PopulationEntity::Actor { .. },
+                        ..
+                    } => *location,
+                    _ => panic!("ordinary guard must fit"),
+                })
+                .collect();
+            assert_eq!(actual, expected);
+            game.validate_activation_record(&record).unwrap();
+        }
+    }
+}

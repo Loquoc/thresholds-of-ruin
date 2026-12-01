@@ -57,6 +57,10 @@ struct ItemDefinition {
     consumable: Option<ConsumableSpec>,
     readable: Option<ReadableSpec>,
     ground_scare: Option<tor_simulation::control_scrolls::ScareSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    drop_ward_ticks: Option<std::num::NonZeroU32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    suspends_baseline_hunger: bool,
     device: Option<DeviceSpec>,
     held_light: Option<HeldLightSpec>,
     edible: Option<EdibleSpec>,
@@ -120,6 +124,8 @@ fn normalize_catalog_views(
                     consumable: item.consumable,
                     readable: item.readable,
                     ground_scare: item.ground_scare,
+                    drop_ward_ticks: item.drop_ward_ticks,
+                    suspends_baseline_hunger: item.suspends_baseline_hunger,
                     device: item.device,
                     held_light: item.held_light,
                     edible: item.edible,

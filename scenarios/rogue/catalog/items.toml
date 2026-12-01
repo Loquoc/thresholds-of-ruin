@@ -48,6 +48,7 @@ edible = { nutrition = { kind = "rolled", dice = { count = 1, sides = 400, bonus
 
 # Bound by the retrieval objective; never ordinary population or starter stock.
 [items."rogue.amulet_of_yendor"]
+suspends_baseline_hunger = true
 asset = "item.amulet"
 name = "Amulet of Yendor"
 identity = "item.amulet.amulet-of-yendor"
@@ -815,6 +816,7 @@ class = "scroll"
 stackable = true
 appearance_pool = "rogue.scrolls"
 readable = { control = { kind = "scare_visible", fear = { condition = "rogue.scared", duration = 1000 }, wake_conditions = ["rogue.sleep", "rogue.frozen"] }, discovery = "never" }
+drop_ward_ticks = 10000
 ground_scare = { condition = "rogue.scared", duration = 1000 }
 
 # Supplemental live stock; no starting-kit entry. The paid effect remains empty.

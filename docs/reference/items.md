@@ -419,6 +419,12 @@ item can also be an explicitly authored supply, sharing its one physical stock.
 Appearance pools must share edible affordances so concealed identity cannot leak
 through choices.
 
+An item with `suspends_baseline_hunger = true` cancels its carrier's baseline
+digestion while food reserves are positive. Carrying multiple such items has
+the same effect as carrying one. Ring modifiers, regeneration costs, and the
+starvation clock after depletion retain their usual rules. Dropping the last
+item resumes baseline digestion with the existing fractional progress.
+
 Eat freezes one declared fixed or rolled Nourish effect and the normal consumption
 duration, holds exactly one unit of the selected carried stack, and spends that unit once at
 resolution. It never chooses another stack or creates a second quantity ledger.

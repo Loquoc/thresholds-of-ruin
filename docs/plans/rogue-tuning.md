@@ -110,7 +110,7 @@ other element is tuned against.
 
 - **Start.** A human with one racial body HD and one Warrior HD, carrying
   Rogue's [starting kit](../research/rogue-5.4.4/rules.md#r01--run-goal-and-starting-state):
-  mace, ring mail, shortbow, 32 arrows (the midpoint of Rogue's 25–39) and one
+  mace, ring mail, shortbow, 25–39 arrows and one
   ration, all known. The mace and ring mail keep the starter values; Rogue's +1
   bow, 12 HP and Strength 16 mappings are milestone 6 tuning.
 - **Each level.** One Warrior HD (d10, like Rogue's +1d10) plus the next row of
@@ -239,8 +239,8 @@ defense and the vampire's Spellcasting against Cognitive; the flytrap gains one
 point of accuracy; the thieves gain accuracy and their theft riders use natural
 attack against Spiritual (a theft rider must keep a check, so Rogue's certain
 nymph theft becomes the easiest pairing); the leprechaun deals 1d5 so its damage
-survives ring mail as Rogue's does; the medusa confuses with its first strike, as
-in Rogue, instead of spending turns on a separate gaze; the ice monster and bat
+survives ring mail as Rogue's does; the medusa used a first-strike confusion rider in this study
+(the live package subsequently adopted the exploration package’s ranged gaze); the ice monster and bat
 gain defense and Health, and the bat accuracy and damage, so they live to strike
 back. A per-action [timeline](../development/arena.md#offline-evaluation) showed
 why they never did: a provoked passive monster's next decision falls at the tick
@@ -334,14 +334,17 @@ rate of 19 and 7. Regeneration's nutrition cost is zero, as in Rogue.
 
 ## Population, wandering, items and traps
 
-- **Population.** Four initial attempts already match Rogue's 3.9 initial
-  monsters per floor. A treasure room appears on 1 in 20 floors, with monsters
-  drawn one level deeper; its items omit rings and wands to fit one band.
+- **Population.** The original calibration used four initial attempts per floor.
+  The shipped scenario now rolls once per present room, with an 80% chance
+  after successful gold placement and 25% otherwise. A treasure room appears on 1 in 20 floors, with monsters
+  drawn one level deeper. The room limits the treasure roll, and the guard count
+  is at least the treasure count plus two, up to room capacity. Guards acquire
+  visible enemies even for normally passive species.
 - **Wandering.** The existing cadence (6,700–7,300 ticks, then 1 in 6 every 400)
-  matches Rogue's one wanderer per 94 turns.
+  matches Rogue's one wanderer per 94 turns on average. Rogue omits the shared policy's optional living cap.
 - **Items.** Rogue's counts and category/subtype weights, as above.
-- **Traps.** Hidden traps stay at one or two per floor, averaging Rogue's count
-  over depths 1–26; generation has no depth-scaled trap count.
+- **Traps.** The original calibration used one or two per floor. The shipped
+  scenario now uses Rogue's depth-based chance and count, capped at ten.
 
 ## Progression pacing
 
@@ -349,7 +352,7 @@ Deep floors are too slow and dangerous for the fixed bot to measure pacing, so
 [`rogue_pacing_model.py`](../../scripts/rogue_pacing_model.py) predicts it from
 the tuned values: each foe's threat tier from its authored Hit Dice, ranks,
 talents and sources, TOR's kill reward and threshold rules, and kills per floor
-from the four initial attempts, Rogue's wanderer rate and treasure rooms. Like
+from the expected 3.9375 initial room encounters, Rogue's wanderer rate and treasure rooms. Like
 the reference model, it assumes every monster is killed.
 
 With the shared thresholds (100 + 100 per Hit Die) or the first early fit

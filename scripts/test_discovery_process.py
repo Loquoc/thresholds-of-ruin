@@ -143,7 +143,7 @@ class DiscoveryProcesses(ProcessTestCase):
         self.assertLessEqual(self.generated_actions, 512, "Generated witness action budget")
         return settle_rogue_action(self, player, self.act(player, action))
 
-    def explore_generated_floor(self, player, current, expected=None):
+    def explore_generated_floor(self, player, current, expected=None, *, trap_count=2):
         """Visit only disclosed keys; open/examine only disclosed reachable facts."""
         graph = DisclosedFloorGraph()
         visited, entrances, plates = set(), {}, {}
@@ -186,7 +186,7 @@ class DiscoveryProcesses(ProcessTestCase):
             route = graph.route_to_any(here, set(graph.edges) - visited)
             if route is None:
                 self.assertEqual(len(entrances), 2, "Both generated corridor closures were exercised")
-                self.assertEqual(len(plates), 2, "Both generated trap identities were exercised")
+                self.assertEqual(len(plates), trap_count, "Expected generated trap identities")
                 self.assertTrue(all(row["open"] for row in entrances.values()))
                 self.assertTrue(all(row["family"] in ("rust", "sleeping_gas") for row in plates.values()))
                 self.assertTrue({row["key"] for row in entrances.values()} <= visited,
@@ -208,6 +208,17 @@ class DiscoveryProcesses(ProcessTestCase):
             self.assertEqual(underfoot(current["state"])["key"], target)
         self.assertTrue(underfoot(current["state"])["stairs_" + direction])
         return current
+
+    @non_graphical
+    def test_depth_scaled_traps_on_two_generated_floors(self):
+        self.generated_actions = 0
+        source = generated_package(self, depth_roll={"chance_denominator": 2, "count_divisor": 4})
+        self.server(scenario=source, seed=0)
+        player, current = self.client()
+        current, floor = self.explore_generated_floor(player, current, trap_count=0)
+        self.generated_stair(player, current, floor, "down")
+        current = self.generated_action(player, {"type": "move", "direction": "down"})
+        self.explore_generated_floor(player, current, trap_count=1)
 
     @non_graphical
     def test_generated_features_open_traverse_and_survive_source_free_reopen(self):
@@ -365,6 +376,32 @@ class DiscoveryProcesses(ProcessTestCase):
         self.assertIn("read-only", refused["status"])
         self.assertEqual(refused["state"], watched["state"])
         self.assertEqual(search_actions(refused), search_actions(watched))
+
+    @non_graphical
+    def test_rolled_gas_sleep_uses_individual_ticks_after_source_free_restart(self):
+        data = fixture()
+        # Isolate the duration from resistance, which has separate simulation coverage.
+        data["regions"][0]["traps"] = [{
+            "id": 1, "at": [2, 2, 0], "dc": 100, "avoidance_dc": 100,
+            "kind": {"kind": "sleeping_gas", "condition": "rogue.sleep",
+                     "duration": {"ticks": [400, 600]}},
+        }]
+        source = write_package(self, data, "rolled-sleep")
+        server = self.server("--checkpoint-interval", 1, scenario=source, seed=42)
+        text, _ = self.adventure()
+        self.say(text, "save")
+        text.stop(save=False)
+        server.stop(save=False)
+        source.rename(self.directory / "original-rolled-sleep")
+        self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        text, _ = self.adventure()
+        peer, before = self.client(SPECTATOR_TOKEN)
+        self.say(text, "step east")
+        after = self.snapshot(peer)
+        self.assertNotEqual(underfoot(before["state"])["key"], underfoot(after["state"])["key"])
+        elapsed = int(observation(after)["tick"]) - int(observation(before)["tick"])
+        self.assertTrue(400 <= elapsed <= 600, elapsed)
+        self.assertNotEqual(elapsed % 100, 0, "this seed witnesses a fractional turn")
 
     @non_graphical
     def test_text_bear_trap_failure_spends_a_turn_and_persists_after_restart(self):

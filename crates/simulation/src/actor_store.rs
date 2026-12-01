@@ -231,6 +231,7 @@ pub(crate) struct ActorStore {
     suspended_timers: Shared<BTreeSet<ActorId>>,
     contextual_recovery: Shared<BTreeSet<ActorId>>,
     active_falls: Shared<BTreeSet<ActorId>>,
+    suspended_hunger: Shared<BTreeSet<ActorId>>,
     pending_searches: Shared<BTreeSet<ActorId>>,
     pending_relocations: Shared<BTreeSet<ActorId>>,
     pending_aggravation: Shared<BTreeSet<ActorId>>,
@@ -257,6 +258,7 @@ impl Clone for ActorStore {
             suspended_timers: self.suspended_timers.clone(),
             contextual_recovery: self.contextual_recovery.clone(),
             active_falls: self.active_falls.clone(),
+            suspended_hunger: self.suspended_hunger.clone(),
             pending_searches: self.pending_searches.clone(),
             pending_relocations: self.pending_relocations.clone(),
             pending_aggravation: self.pending_aggravation.clone(),
@@ -373,6 +375,7 @@ impl ActorStore {
         let mut regions = Members::default();
         let mut held_owners = Members::default();
         let mut timer_deadlines = BTreeSet::new();
+        let mut suspended_hunger = BTreeSet::new();
         let mut pending_searches = BTreeSet::new();
         let mut pending_relocations = BTreeSet::new();
         let mut pending_aggravation = BTreeSet::new();
@@ -388,6 +391,9 @@ impl ActorStore {
             }
             if actor.periodic_relocations.pending() {
                 pending_relocations.insert(id);
+            }
+            if hunger_suspended(actor) {
+                suspended_hunger.insert(id);
             }
             if actor.search_clock.pending() {
                 pending_searches.insert(id);
@@ -419,6 +425,7 @@ impl ActorStore {
             suspended_timers: Shared::default(),
             contextual_recovery: Shared::new(contextual_recovery),
             active_falls: Shared::new(active_falls),
+            suspended_hunger: Shared::new(suspended_hunger),
             pending_searches: Shared::new(pending_searches),
             pending_relocations: Shared::new(pending_relocations),
             pending_aggravation: Shared::new(pending_aggravation),
@@ -447,6 +454,9 @@ impl ActorStore {
 
     /// Derived pending owners, ordered like ordinary timer settlement. This is
     /// rebuilt from authoritative actor clocks, never serialized or polled by UI.
+    pub(crate) fn suspended_hunger(&self) -> &BTreeSet<ActorId> {
+        &self.suspended_hunger
+    }
     pub(crate) fn pending_searches(&self) -> impl Iterator<Item = ActorId> + '_ {
         self.pending_searches.iter().copied()
     }
@@ -623,6 +633,7 @@ impl ActorStore {
             id,
             actor.guise.appearance().is_some(),
         );
+        update_pending_search(&mut self.suspended_hunger, id, hunger_suspended(&actor));
         update_pending_search(&mut self.pending_searches, id, actor.search_clock.pending());
         update_pending_search(&mut self.pending_aggravation, id, actor.awareness.pending());
         update_pending_search(
@@ -704,6 +715,7 @@ impl ActorStore {
         self.suspended_timers.remove(id);
         self.contextual_recovery.remove(id);
         self.active_falls.remove(id);
+        self.suspended_hunger.remove(id);
         self.pending_searches.remove(id);
         self.pending_relocations.remove(id);
         self.pending_aggravation.remove(id);
@@ -758,6 +770,7 @@ impl ActorStore {
             timer_deadlines: &mut self.timer_deadlines,
             contextual_recovery: &mut self.contextual_recovery,
             active_falls: &mut self.active_falls,
+            suspended_hunger: &mut self.suspended_hunger,
             pending_searches: &mut self.pending_searches,
             pending_relocations: &mut self.pending_relocations,
             pending_aggravation: &mut self.pending_aggravation,
@@ -784,6 +797,7 @@ pub(crate) struct ActorEdit<'a> {
     timer_deadlines: &'a mut Shared<BTreeSet<(u64, ActorId)>>,
     contextual_recovery: &'a mut Shared<BTreeSet<ActorId>>,
     active_falls: &'a mut Shared<BTreeSet<ActorId>>,
+    suspended_hunger: &'a mut Shared<BTreeSet<ActorId>>,
     pending_searches: &'a mut Shared<BTreeSet<ActorId>>,
     pending_relocations: &'a mut Shared<BTreeSet<ActorId>>,
     pending_aggravation: &'a mut Shared<BTreeSet<ActorId>>,
@@ -802,6 +816,7 @@ impl DerefMut for ActorEdit<'_> {
 }
 impl Drop for ActorEdit<'_> {
     fn drop(&mut self) {
+        update_pending_search(self.suspended_hunger, self.id, hunger_suspended(self.actor));
         update_pending_search(
             self.guised_owners,
             self.id,
@@ -879,6 +894,13 @@ fn update_pending_search(index: &mut Shared<BTreeSet<ActorId>>, id: ActorId, pen
             index.remove(&id);
         }
     }
+}
+
+fn hunger_suspended(actor: &Actor) -> bool {
+    actor
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.creature().baseline_hunger_suspended)
 }
 
 fn watches_recovery(actor: &Actor) -> bool {

@@ -137,6 +137,8 @@ impl<'de> Deserialize<'de> for Engagement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Behavior {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aggressive: bool,
     pub engagement: Option<Engagement>,
     /// SplitMix state: zero is valid and produces an ordinary first draw.
     pub rng: u64,
@@ -146,12 +148,15 @@ impl<'de> Deserialize<'de> for Behavior {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Fields {
+            #[serde(default)]
+            aggressive: bool,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             engagement: Option<Engagement>,
             rng: u64,
         }
         let fields: Fields = crate::bounded::named_map(d)?;
         Ok(Self {
+            aggressive: fields.aggressive,
             engagement: fields.engagement,
             rng: fields.rng,
         })
@@ -160,6 +165,7 @@ impl<'de> Deserialize<'de> for Behavior {
 impl Behavior {
     pub fn new(seed: u64, actor: ActorId) -> Self {
         Self {
+            aggressive: false,
             engagement: None,
             rng: seed.wrapping_add(actor.0.wrapping_sub(1)),
         }
@@ -180,9 +186,13 @@ impl Behavior {
 }
 impl crate::Actor {
     pub(crate) fn behavior_policy(&self) -> Option<BehaviorPolicy> {
-        self.combat
-            .as_ref()
-            .map(|combat| combat.creature().derived().behavior)
+        self.combat.as_ref().map(|combat| {
+            let mut policy = combat.creature().derived().behavior;
+            if self.behavior.aggressive && policy.disposition == Disposition::Passive {
+                policy.disposition = Disposition::Mean;
+            }
+            policy
+        })
     }
     pub(crate) fn engagement_deadline(&self) -> Option<u64> {
         self.behavior

@@ -14,6 +14,7 @@ mod tests {
     use super::*;
     fn family(domain: Domain) -> WorldFamily {
         WorldFamily {
+            distinct_stair_rooms: false,
             kind: FamilyKind::GridChain,
             version: 1,
             base_region: 100,
@@ -102,6 +103,39 @@ recipe = "rooms"
         assert!(slots.len() > 1);
         assert_eq!(f.address(106), Some((2, 0)));
     }
+    #[test]
+    fn distinct_stair_rooms_keep_logical_ports_and_generated_rooms_in_agreement() {
+        let original = family(Domain::Open { max_depth: 100 });
+        for grid in [[2, 1], [1, 3], [3, 3]] {
+            let mut family = original.clone();
+            family.grid = grid;
+            family.distinct_stair_rooms = true;
+            family.check().unwrap();
+            for seed in 0..32 {
+                for depth in [1, 2, 26, 100] {
+                    let up = family.port_region("dungeon", seed, depth, "up");
+                    let down = family.port_region("dungeon", seed, depth, "down");
+                    assert_ne!(up, down);
+                    for (port, region) in [("up", up), ("down", down)] {
+                        assert_eq!(
+                            family
+                                .resolve_port("dungeon", seed, &depth.to_string(), port)
+                                .unwrap(),
+                            format!("{region}/{port}")
+                        );
+                        let def = family.describe("dungeon", seed, region).unwrap().unwrap();
+                        assert_eq!(def.generate.unwrap().stair_anchors, [port]);
+                    }
+                }
+            }
+        }
+        let mut one = original;
+        one.grid = [1, 1];
+        assert!(one.check().is_ok());
+        one.distinct_stair_rooms = true;
+        assert!(one.check().is_err());
+    }
+
     #[test]
     fn shared_family_catalog_resolves_ports_owners_and_limits_consistently() {
         let families = BTreeMap::from([("caves".into(), family(Domain::Open { max_depth: 2 }))]);
@@ -199,6 +233,8 @@ pub struct WorldFamily {
     pub base_region: u64,
     pub domain: Domain,
     pub grid: [u32; 2],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub distinct_stair_rooms: bool,
     pub size: [i32; 3],
     pub recipe: String,
     pub zone: Option<String>,
@@ -285,6 +321,7 @@ impl WorldFamily {
         if self.version != 1
             || self.base_region == 0
             || self.grid.iter().any(|n| !(1..=8).contains(n))
+            || (self.distinct_stair_rooms && self.slots() < 2)
             || self.size[0] < 5
             || self.size[0] > 32
             || self.size[1] < 5
@@ -343,9 +380,17 @@ impl WorldFamily {
             .checked_add(u64::from(depth - 1).checked_mul(self.slots())?)
     }
     fn port_region(&self, identity: &str, seed: u64, depth: u32, port: &str) -> u64 {
-        self.base_region
-            + u64::from(depth - 1) * self.slots()
-            + draw(identity, seed, depth, port) % self.slots()
+        let slots = self.slots();
+        let mut slot = draw(identity, seed, depth, port) % slots;
+        if self.distinct_stair_rooms && port == "down" {
+            let up = draw(identity, seed, depth, "up") % slots;
+            if slot == up {
+                // Uniformly choose from every other slot, without retrying.
+                let other = draw(identity, seed, depth, "down-alternate") % (slots - 1);
+                slot = other + u64::from(other >= up);
+            }
+        }
+        self.base_region + u64::from(depth - 1) * slots + slot
     }
     pub fn group(&self, identity: &str, seed: u64, depth: u32) -> Result<GenerationGroup, Failure> {
         self.check()?;

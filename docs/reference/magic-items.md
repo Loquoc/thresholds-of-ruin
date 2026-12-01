@@ -311,7 +311,7 @@ attempt per first-entered floor; its five equal weights are provisional tuning.
 | Scroll | Completed effect |
 | --- | --- |
 | Aggravate monster | One shared location-alert pulse. The position is a snapshot, not a disclosed identity or continuously tracked actor. |
-| Create monster | One depth-appropriate prepared creature in a legal adjacent horizontal cell, without birth loot. Failed placement still consumes the scroll. Created creatures neither consume wandering slots nor obey the eight-live-wanderer cap. |
+| Create monster | One depth-appropriate prepared creature in a legal adjacent horizontal cell, without birth loot. Failed placement still consumes the scroll. Created creatures are counted separately from wanderers. Any scenario-configured cap applies only to wandering births. |
 | Hold monster | Intellect + Lore against each engaged, disclosed hostile's Spiritual Defense within two horizontal cells and unobstructed sight. An ordinary actor-active condition denies voluntary actions and pauses preparations; a committed hostile attack attempt releases it whether the attempt hits or misses. |
 | Monster confusion | Arms one next-successful-physical-hit charge. Misses retain it; the first successful natural, selected-melee or projectile primary consumes it, including when the mental application is resisted. Another read replaces rather than banks a charge. Delivery uses Intellect + Lore against Spiritual Defense and the same ordinary Confused movement condition as the PC's confusion potion. |
 | Scare monster | An ordinary read checks Intellect + Lore against Spiritual Defense for susceptible monsters on physically visible squares and starts finite flight on success. A cursed scroll or confused reader instead ends flight and removes ordinary sleep and freeze. Hallucination does not change the effect. |
@@ -322,7 +322,15 @@ Confusion does not choose targets, change allegiance or invent random attacks.
 The authored 2,000-active-tick confusion and 1,000-active-tick Hold/Scare durations
 are provisional TOR balance settings, not exact classic Rogue durations.
 
-An occupied ground Scare scroll automatically applies a finite AI Flee objective
+An item with `drop_ward_ticks` (a positive duration in simulation ticks) wards
+its square on a deliberate drop. Entry is open to the dropper and actors sharing
+the nonempty faction recorded at drop time. A factionless dropper admits only
+itself. An expired or picked-up ward stops blocking entry. Generated items start
+unwarded, and forced movement ignores wards. Rogue uses this capability on Scare
+Monster with a duration of 10,000 ticks. Its ward replaces the occupied-scroll
+recoil described below.
+
+An occupied ground Scare scroll without a drop ward automatically applies a finite AI Flee objective
 to an approaching hostile AI creature within one horizontal square, including
 diagonals. Walls and closed doors block the contact. There is **no resistance
 roll**; ordinary mind-affecting immunity remains effective. The objective retains

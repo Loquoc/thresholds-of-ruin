@@ -4623,7 +4623,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
             "kind": "grid_rooms", "version": 1, "room_width": [5, 5],
             "room_height": [3, 3], "extra_connections": [0, 0],
         }}
-        manifest["procedural_worlds"]["dungeon"].update(grid=[1, 1], size=[7, 5, 2])
+        # The full-depth victory smoke uses a single room on each floor.
+        manifest["procedural_worlds"]["dungeon"].update(grid=[1, 1], size=[7, 5, 2], distinct_stair_rooms=False)
         manifest["floor_activation"] = {
             "version": 1, "protagonist": "selected_character",
             "families": {"dungeon": "empty"},

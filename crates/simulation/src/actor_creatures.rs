@@ -130,6 +130,9 @@ impl CombatState {
             creature: Shared::new(creature),
         }
     }
+    pub(crate) fn set_baseline_hunger_suspended(&mut self, suspended: bool) {
+        self.creature.baseline_hunger_suspended = suspended;
+    }
     pub fn creature(&self) -> &CreatureState {
         &self.creature
     }

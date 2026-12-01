@@ -221,6 +221,7 @@ impl Features<'_, '_> {
         config: &HiddenTraps,
         definitions: &mut BTreeMap<u64, RegionDef>,
     ) -> Result<(), Failure> {
+        let landing_slots = config.landing_slots.unwrap_or(config.count[1]) as usize;
         let mut landing_cells = BTreeSet::new();
         if self.maze_active {
             for (slot, id) in self.run.group.members.iter().enumerate() {
@@ -289,14 +290,10 @@ impl Features<'_, '_> {
                     let j = landing_rng.range(0, i as i32) as usize;
                     available.swap(i, j);
                 }
-                if available.len() < config.count[1] as usize {
+                if available.len() < landing_slots {
                     return Err(fail("Trapdoor landing capacity exceeds clear floor"));
                 }
-                for (ordinal, (x, y)) in available
-                    .into_iter()
-                    .take(config.count[1] as usize)
-                    .enumerate()
-                {
+                for (ordinal, (x, y)) in available.into_iter().take(landing_slots).enumerate() {
                     let name = format!("trapdoor_landing_{ordinal}");
                     if definitions
                         .get_mut(&region)
@@ -363,7 +360,21 @@ impl Features<'_, '_> {
                 "Hidden trap minimum exceeds room-interior placement capacity",
             ));
         }
-        let count = rng.range(config.count[0] as i32, maximum as i32) as usize;
+        let count = if let Some(roll) = &config.depth_roll {
+            let depth = self.run.group.depth;
+            if rng.next() % u64::from(roll.chance_denominator) >= u64::from(depth) {
+                0
+            } else {
+                let width = (depth / roll.count_divisor).max(1);
+                let extra = (rng.next() % u64::from(width)) as u32;
+                config.count[0].saturating_add(extra).min(config.count[1])
+            }
+        } else {
+            rng.range(config.count[0] as i32, maximum as i32) as u32
+        } as usize;
+        if count > candidates.len() {
+            return Err(fail("Rolled trap count exceeds eligible room cells"));
+        }
         for i in (1..candidates.len()).rev() {
             let j = rng.range(0, i as i32) as usize;
             candidates.swap(i, j);
@@ -373,7 +384,7 @@ impl Features<'_, '_> {
             let (region, at) = self.to_local(candidate);
             let ordinal = ordinals.entry(region).or_default();
             let id = identity(self.bases.traps, region, *ordinal)?;
-            let trap_ordinal = *ordinal;
+            let trap_ordinal = *ordinal % landing_slots.max(1);
             *ordinal += 1;
             let mut family = stream(
                 self.run.seed,

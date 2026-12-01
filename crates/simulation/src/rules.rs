@@ -144,6 +144,8 @@ impl<'de> serde::Deserialize<'de> for RulesetDocument {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Constants {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub polymorph_exact_roster: bool,
     pub base_defense: i32,
     pub attribute_cap: u16,
     pub derived_attribute_cap: u16,

@@ -72,18 +72,180 @@ class ScenarioCapabilityProcesses(ProcessTestCase):
         partner.stop()
 
     def test_rogue_package_starts_locked_with_rogue_kit_and_no_care(self):
-        self.server(scenario=ROOT / "scenarios/rogue")
+        self.server(scenario=ROOT / "scenarios/rogue", seed=11)
         player, initial = self.client()
         value = overview(self, player)
         self.assertTrue(value["locked"])
         self.assertEqual(value["growth"]["future"], {"kind": "authored"})
         names = sorted(row["name"] for row in observation(initial)["inventory"])
         self.assertIn("shortbow", names)
-        self.assertIn("arrow", names)
+        arrow, = [row for row in observation(initial)["inventory"] if row["name"] == "arrow"]
+        self.assertEqual(u64(arrow["quantity"]), 25)
         self.assertFalse([name for name in names if "bandage" in name])
         abilities = {row["id"] for row in observation(initial)["combat"]["own_stats"]["abilities"]}
         self.assertNotIn("bind_wounds", abilities)
         self.assertIn("basic_melee", abilities)
+
+    def test_room_guards_follow_real_gold_receipts_and_reopen(self):
+        from process_harness import inspect_save
+
+        def configure(manifest):
+            stages = manifest["floor_activation"]["profiles"]["rogue.low_depth"]["stages"]
+            guards = next(stage for stage in stages if stage["id"] == "rogue.eight_species_foes")
+            guards["room_chance"]["with_item"] = {"numerator": 1, "denominator": 1}
+            guards["room_chance"]["without_item"] = {"numerator": 0, "denominator": 1}
+
+        package = self.validated_rogue_copy(configure)
+        server = self.server(scenario=package, seed=42)
+        player, initial = self.client()
+        self.flush_save()
+        record, = inspect_save(self.save)["initial_activations"]
+        gold, guards = (stage["result"] for stage in record["decisions"][:2])
+        stocked = [row["result"]["decision"]["location"]["region"] for row in gold["rooms"]
+                   if row["result"]["kind"] == "attempt" and row["result"]["decision"]["kind"] == "placed"]
+        self.assertTrue(0 < len(stocked) < len(gold["rooms"]))
+        self.assertEqual(guards["requested"], len(stocked))
+        self.assertEqual([row["location"]["region"] for row in guards["attempts"]], stocked)
+        player.stop()
+        server.stop()
+        package.rename(self.directory / "retired-guard-package")
+        self.server(seed=None)
+        _, reopened = self.client()
+        self.assertEqual(observation(initial)["inventory"], observation(reopened)["inventory"])
+
+    def test_rogue_polymorph_wand_draws_a_species_outside_the_old_roster(self):
+        from status_condition_package import actor_creature, checkpoint
+
+        def give_wand(manifest):
+            manifest["characters"][0]["known_identities"].append("item.wand.wand-polymorph")
+            manifest["characters"][0]["loadout"].append(
+                {"archetype": "rogue.wand_polymorph", "quantity": 1})
+
+        package = self.validated_rogue_copy(give_wand)
+        self.server("--checkpoint-interval", 1, scenario=package, seed=42)
+        player, initial = self.client()
+        wand, = [row for row in observation(initial)["inventory"] if row["class"] == "wand"]
+        self.assertIsNone(self.act(player, {"type": "zap", "item": wand["id"],
+                                            "aim": {"kind": "self_target"}})["error"])
+        creature = actor_creature(checkpoint(self, player))
+        active = creature["build"]["body_build"]["active"]["id"]
+        self.assertNotIn(active, {"rogue.body.human", "rogue.body.emu",
+                                  "rogue.body.snake", "rogue.body.troll"})
+
+    def test_paired_stairs_belong_to_different_present_rooms(self):
+        # Seed 6 put both stairs in room 2 under independent draws.
+        self.check_paired_stair_rooms(ROOT / "scenarios/rogue")
+
+    def test_paired_stairs_with_three_omissions_and_dark_mazes(self):
+        def force_layout(manifest):
+            recipe = manifest["generation_recipes"]["exploration"]
+            recipe["room_omissions"] = {"count": [3, 3]}
+            recipe["maze_rooms"] = {"one_in": 1}
+            recipe["lighting"] = {"darkness_roll": 1, "darkness_start": 0}
+
+        rooms = self.check_paired_stair_rooms(self.validated_rogue_copy(force_layout))
+        self.assertEqual(len(rooms), 6)
+        def has_interior_wall(room):
+            xs, ys = zip(*[(cell["position"]["x"], cell["position"]["y"]) for cell in room["cells"]])
+            return len(xs) < (max(xs) - min(xs) + 1) * (max(ys) - min(ys) + 1)
+        self.assertTrue(any(has_interior_wall(room) for room in rooms))
+
+    def check_paired_stair_rooms(self, package):
+        import sqlite3
+        import json
+        from checkpoint_payload import decode_checkpoint_payload, authoritative_floor_activation
+
+        self.server("--checkpoint-interval", 1, scenario=package, seed=6)
+        player, _ = self.client()
+        self.assertIsNone(self.act(player, {"type": "wait"})["error"])
+        self.flush_save()
+        with sqlite3.connect(self.save) as db:
+            payload, = db.execute("SELECT payload FROM checkpoint").fetchone()
+        saved = json.loads(decode_checkpoint_payload(payload))
+        shared, game = saved["shared"], saved["game"]
+        world = shared["worlds"]
+        geometry = world["geometry"][world["instances"][game["world"]]["geometry"]]
+        activation = authoritative_floor_activation(game["floor_activation"], shared)
+        rooms = activation["scopes"]["dungeon/1"]["rooms"]
+        stair_rooms = {}
+        for room in rooms:
+            for cell in room["cells"]:
+                anchors = geometry["named_anchors"].get(str(cell["region"]), {})
+                for port in ("up", "down"):
+                    if anchors.get(port) == cell["position"]:
+                        self.assertNotIn(port, stair_rooms)
+                        stair_rooms[port] = room["id"]
+        self.assertEqual(set(stair_rooms), {"up", "down"})
+        self.assertNotEqual(stair_rooms["up"], stair_rooms["down"])
+        return rooms
+
+    def test_treasure_room_guards_scale_with_loot(self):
+        def force_treasure(manifest):
+            stages = manifest["floor_activation"]["profiles"]["rogue.low_depth"]["stages"]
+            treasure = next(stage for stage in stages if stage["kind"] == "room_cluster")
+            treasure["chance"] = {"numerator": 1, "denominator": 1}
+
+        package = self.validated_rogue_copy(force_treasure)
+        server = self.server(scenario=package, seed=42)
+        player, _ = self.client()
+        receipt, = self.private_receipts()
+        stage = next(row for row in receipt["decisions"] if row["id"] == "rogue.treasure_room")
+        room = stage["result"]["selection"]
+        items, guards, area = (room[k] for k in ("item_requested", "actor_requested", "room_area"))
+        self.assertTrue(2 <= items <= max(2, min(area - 1, 9)))
+        self.assertTrue(min(items + 2, area) <= guards <= min(11, area))
+        self.assertEqual(len(room["actors"]), guards)
+        player.stop()
+        server.stop()
+        package.rename(self.directory / "retired-treasure-package")
+        self.server(seed=None)
+        self.client()
+        self.assertEqual(self.private_receipts(), [receipt])
+
+    def test_carried_amulet_stops_base_digestion_and_keeps_ring_cost(self):
+        def pack_amulet(manifest):
+            manifest.pop("unique_retrieval")
+            manifest.pop("floor_activation")
+            character = manifest["characters"][0]
+            character["loadout"].append({"archetype": "rogue.amulet_of_yendor", "quantity": 1})
+            character["loadout"].append({"archetype": "rogue.ring_sustain_strength",
+                                         "quantity": 1, "equipped_slot": 7})
+
+        def reserve(frame):
+            return int(observation(frame)["combat"]["own_stats"]["nutrition"]["reserve"])
+
+        package = self.validated_rogue_copy(pack_amulet)
+        server = self.server(scenario=package, seed=42)
+        player, initial = self.client()
+        amulet, = [row for row in observation(initial)["inventory"] if row["class"] == "amulet"]
+        def wait():
+            self.assertIsNone(self.act(player, {"type": "wait"})["error"])
+            return reserve(self.request(player, {"type": "snapshot"}))
+
+        before = reserve(initial)
+        self.assertEqual(wait(), before - 1)
+        self.flush_save()
+        player.stop()
+        server.stop()
+        package.rename(self.directory / "retired-nutrition-package")
+        self.server(seed=None)
+        player, restored = self.client()
+        self.assertEqual(wait(), reserve(restored) - 1)
+        self.assertIsNone(self.act(player, {"type": "drop", "item": amulet["id"]})["error"])
+        dropped = reserve(self.request(player, {"type": "snapshot"}))
+        self.assertEqual(wait(), dropped - 2)
+
+    def test_rogue_can_start_with_a_full_quiver_of_39_arrows(self):
+        server = self.server(scenario=ROOT / "scenarios/rogue", seed=4)
+        player, initial = self.client()
+        arrow, = [row for row in observation(initial)["inventory"] if row["name"] == "arrow"]
+        self.assertEqual(u64(arrow["quantity"]), 39)
+        self.flush_save()
+        player.stop()
+        server.stop()
+        self.server(seed=None)
+        _, resumed = self.client()
+        self.assertEqual(observation(resumed)["inventory"], observation(initial)["inventory"])
 
     def test_rogue_adventurer_grows_its_scheduled_row_through_ordinary_play(self):
         # A copy of the Rogue package whose kit adds one known Raise Level potion.
@@ -116,14 +278,19 @@ class ScenarioCapabilityProcesses(ProcessTestCase):
         self.assertEqual(manifest["characters"][0]["creature"]["growth_schedule"][0]["purchases"][0]
                          ["selection"]["skill"], "light_weaponry")
 
-    def check_mutated_rogue(self, edit):
+    def validated_rogue_copy(self, edit):
+        result = self.check_mutated_rogue(edit, command="validate")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.directory / "rogue-mutated"
+
+    def check_mutated_rogue(self, edit, command="check"):
         package = self.directory / "rogue-mutated"
         shutil.copytree(ROOT / "scenarios/rogue", package, dirs_exist_ok=True)
         manifest = tomllib.loads((package / "scenario.toml").read_text(encoding="utf-8"))
         edit(manifest)
         (package / "scenario.toml").write_text(toml_source(manifest), encoding="utf-8", newline="\n")
         compiler = self.bin / ("tor-scenario" + self.suffix)
-        return subprocess.run([str(compiler), "check", str(package)], capture_output=True,
+        return subprocess.run([str(compiler), command, str(package)], capture_output=True,
                               text=True, encoding="utf-8", timeout=120)
 
     def test_compiler_rejects_a_schedule_without_authored_growth_and_unknown_switches(self):

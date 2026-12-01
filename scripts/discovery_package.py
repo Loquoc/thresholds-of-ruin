@@ -60,7 +60,7 @@ def package(test, *, dc=0):
     return write_package(test, fixture(dc=dc), "discovery-" + str(dc))
 
 
-def generated_package(test):
+def generated_package(test, *, depth_roll=None):
     """Two lit rooms per floor with guaranteed narrow corridor mouths.
 
     Fixed 3x3 rooms in 7x5 slots share y=2, so their sole joining corridor
@@ -78,6 +78,9 @@ def generated_package(test):
         "hidden_traps": {"count": [2, 2], "dc": 0, "rust_slot": "body_armor",
                          "rust_amount": 1, "sleep_condition": "rogue.sleep",
                          "sleep_duration": 200}}}
+    if depth_roll is not None:
+        manifest["generation_recipes"]["discovery"]["hidden_traps"].update(
+            count=[1, 4], depth_roll=depth_roll, landing_slots=2)
     manifest["procedural_worlds"] = {"dungeon": {
         "kind": "grid_chain", "version": 1, "grid": [2, 1],
         "size": [7, 5, 2], "recipe": "discovery",

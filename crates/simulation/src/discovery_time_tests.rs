@@ -285,7 +285,7 @@ fn sleep_trap_uses_ordinary_timed_condition_and_no_query_retrigger() {
             avoidance_dc: None,
             kind: TrapKind::SleepingGas {
                 condition: "fixture_sleep".into(),
-                duration: 200,
+                duration: tor_world::TrapDuration::Ticks(200),
                 exposure: None,
             },
         },

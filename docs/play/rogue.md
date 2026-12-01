@@ -17,7 +17,7 @@ The separate [`rogue` package](../../scenarios/rogue/scenario.toml) is the
 scenario being tuned toward Rogue's experience; see the
 [tuning plan](../plans/rogue-tuning.md). It shares this package's dungeon,
 roster and items but keeps only Rogue's mechanics active. You play one
-adventurer with Rogue's kit (mace, ring mail, shortbow, 32 arrows, one ration)
+adventurer with Rogue's kit (mace, ring mail, shortbow, 25–39 arrows, one ration)
 and no bandages. Each new Hit Die applies the next row of the authored build
 automatically; the advancement screen shows the build as locked, and purchases,
 source choices and respec are refused. Bind Wounds is not granted, and the dead
@@ -26,7 +26,22 @@ leave no corpses, though what they carried still drops. Load it with
 
 Ordinary item placement uses nine attempts at 36%, with Rogue's category and
 type weights. Arrows and darts come in groups of 8 to 15. About one floor in
-twenty has a treasure room that draws from the same weighted item table.
+twenty has a treasure room that draws from the same weighted item table before
+ordinary loot is placed. Its size limits the loot roll. It requests at least two
+more guards than pieces of treasure, up to room capacity, and draws guards from
+one level deeper. Normally passive monsters defend these rooms aggressively.
+Dropping a Scare Monster scroll wards its square for 10,000 simulation ticks
+(100 ordinary turns). The dropper and creatures in the dropper's faction can
+enter voluntarily. Others can cross when the ward expires or the scroll leaves
+the ground. A scroll found on the floor starts unwarded. Forced movement and
+attacks can cross a ward. Wandering monsters have no living-count cap in Rogue.
+
+Sleeping gas retains its poison immunity and resistance check. On failed resistance,
+it puts the creature to sleep for a uniformly rolled 400–600 active ticks.
+
+Carrying the Amulet cancels baseline hunger while food remains positive. Worn
+rings still affect digestion.
+
 If three new floors in a row
 produced no food, the next new floor places a ration. Natural healing
 follows Rogue's level-based rate, and healing does not cost food. Monster
@@ -35,8 +50,19 @@ Rogue's at its usual depth; see the [tuning plan](../plans/rogue-tuning.md) for
 what is calibrated and what remains open. As in Rogue, orcs are greedy: they
 collect Gold they can safely reach and otherwise come after you. No monster flees
 because it is wounded, though a scare effect still drives monsters off. The
-medusa confuses with its claws rather than a separate gaze, and confusion that
-lands while you are confused lasts longer.
+medusa can use Confusing Gaze within four cells when she and her target can see
+each other. The gaze has a 700-tick cooldown. Another successful gaze extends
+active confusion.
+
+Present rooms roll for an initial monster after room gold is placed: 80% with
+gold and 25% without. A floor rolls for traps with probability depth/10 (certain
+from depth 10). On a hit, roll uniformly from 1 through max(1, floor(depth/4)),
+then cap the result at 10. The polymorph wand draws uniformly from all 26
+monster forms, including the target’s current monster form.
+
+Each new floor can omit zero to three room interiors, leaving passages through
+those slots. Eligible dark rooms still have a 1-in-15 chance to become mazes.
+The up and down staircases occupy different present rooms on each floor.
 
 Creatures follow explicit species defaults before engaging a foe, using only
 their own senses and known surroundings. Most explore and prefer less-visited
@@ -115,7 +141,7 @@ previews, prerequisites, future-source selection and respec controls.
 
 ## Floors keep their history
 
-Each first entry by the selected character evaluates the ordered floor stages.
+In `rogue-exploration`, each first entry by the selected character evaluates the ordered floor stages.
 The original `rogue.eight_species_foes` makes four weighted actor attempts, then
 `rogue.bandages` and `rogue.rations` stages each attempt one stack, containing two
 bandages and one ration respectively. The appended `rogue.restore_strength` stage

@@ -8,8 +8,7 @@ witnesses, not actual starter-kit survival, autonomous AI or balance evidence.
 
 The separate tuned-Xeroc autonomous witness below keeps its real starter kit and
 checks touch-owned continuation through pending source-free restart. Separate
-autonomous Medusa cases distinguish tuned Rogue claw attacks from exploration
-gaze/cooldown behavior, including opaque separation and source-free reopen.
+autonomous Medusa cases exercise ranged gaze and cooldowns in both packages, including opaque separation and source-free reopen.
 
 All five original fresh encounters use seed 42, without retries or seed search. Assertions
 use client-visible state and ordinary commands, never wizard edits or checkpoint
@@ -251,7 +250,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
         player.stop(save=False)
         server.stop(save=False)
 
-    def test_tuned_medusa_uses_authored_claws_after_source_free_reopen(self):
+    def test_tuned_medusa_gaze_cooldown_survives_source_free_reopen(self):
         self.autonomous_medusa("rogue", blocked=False)
 
     def test_exploration_medusa_gaze_cooldown_survives_source_free_reopen(self):
@@ -314,7 +313,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
         saved = checkpoint(self, player)
         cooldowns = actor_creature(saved, 3)["cooldowns"]
         gaze_cooldowns = [row for row in cooldowns if row["ability"] == GAZE]
-        if variant == "rogue-exploration" and not blocked:
+        if not blocked:
             self.assertEqual(len(gaze_cooldowns), 1)
             self.assertGreater(gaze_cooldowns[0]["remaining"], 0)
         else:
@@ -342,9 +341,6 @@ class RoguePerceptionProcesses(ProcessTestCase):
         self.assertTrue(starts, "autonomous control must actually run")
         if blocked:
             self.assertTrue(all(action["type"] in ("move", "wait") for _, action in starts))
-        elif variant == "rogue":
-            self.assertEqual([(at, action["type"], action.get("id")) for at, action in starts],
-                             [(0, "move", None), (112, "move", None), (224, "use_ability", "basic_melee")])
         else:
             self.assertEqual([(at, action["type"], action.get("id")) for at, action in starts],
                              [(0, "use_ability", GAZE), (200, "move", None)])

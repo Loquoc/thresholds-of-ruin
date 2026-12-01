@@ -12,6 +12,7 @@ fn checkpoint_population_game_with_wandering(wandering: bool) -> Game {
         version: 1,
         count: [1, 1],
         population: PopulationContent::Actors {
+            room_chance: None,
             bands: vec![DepthBand {
                 depth: DepthInterval::Open { minimum: 1 },
                 choices: vec![PreparedActorChoice {
@@ -49,7 +50,7 @@ fn checkpoint_population_game_with_wandering(wandering: bool) -> Game {
                 numerator: 1,
                 denominator: 6,
             },
-            living_cap: 8,
+            living_cap: Some(8),
         })
         .unwrap();
     }

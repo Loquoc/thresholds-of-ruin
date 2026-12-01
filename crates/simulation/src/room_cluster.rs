@@ -1,5 +1,4 @@
 //! One chance and one stable room, then ordinary finite item/actor births.
-//! Independent area-capped counts are an explicit TOR adaptation, not Rogue RNG parity.
 use super::*;
 
 fn requested(
@@ -13,6 +12,43 @@ fn requested(
 ) -> u16 {
     let mut rng = stream(seed, scope, profile_id, profile, stage, 0, role);
     count[0] + index(&mut rng, usize::from(count[1] - count[0]) + 1) as u16
+}
+
+// A linked cluster draws both roles from the room-limited loot range.
+// The guard minimum follows the loot roll even if some loot cannot be placed.
+fn cluster_counts(
+    seed: u64,
+    scope: &str,
+    profile_id: &str,
+    profile: &PopulationProfile,
+    stage: &PopulationStage,
+    area: u16,
+) -> (u16, u16) {
+    let PopulationContent::RoomCluster {
+        item_count,
+        actor_count,
+        guards_above_loot,
+        ..
+    } = &stage.population
+    else {
+        unreachable!()
+    };
+    let roll = |range, role| requested(seed, scope, profile_id, profile, stage, range, role);
+    if let Some(extra) = guards_above_loot {
+        let upper = item_count[1].min(area.saturating_sub(1)).max(item_count[0]);
+        let range = [item_count[0], upper];
+        let loot = roll(range, "cluster/items/count");
+        let guards = roll(range, "cluster/actors/count")
+            .max(loot.saturating_add(*extra))
+            .clamp(actor_count[0], actor_count[1])
+            .min(area);
+        (loot, guards)
+    } else {
+        (
+            roll(*item_count, "cluster/items/count"),
+            roll(*actor_count, "cluster/actors/count"),
+        )
+    }
 }
 
 fn role_stage(stage: &PopulationStage, room: u32, count: u16, actors: bool) -> PopulationStage {
@@ -38,6 +74,7 @@ fn role_stage(stage: &PopulationStage, room: u32, count: u16, actors: bool) -> P
         count: [count, count],
         population: if actors {
             PopulationContent::Actors {
+                room_chance: None,
                 bands: actor_bands.clone(),
                 avoid_protagonist_sight: *avoid_protagonist_sight,
             }
@@ -61,9 +98,8 @@ impl Game {
     ) -> Result<StageResult, GameError> {
         let PopulationContent::RoomCluster {
             chance,
-            item_count,
-            actor_count,
             actor_depth_offset,
+            aggressive_guards,
             ..
         } = &stage.population
         else {
@@ -94,23 +130,13 @@ impl Game {
             );
             let room = &scope.rooms[index(&mut room_rng, scope.rooms.len())];
             let room_area = u16::try_from(room.cells.len()).map_err(|_| invalid())?;
-            let item_requested = requested(
+            let (item_requested, actor_requested) = cluster_counts(
                 self.seed,
                 &scope.scope,
                 &scope.profile,
                 profile,
                 stage,
-                *item_count,
-                "cluster/items/count",
-            );
-            let actor_requested = requested(
-                self.seed,
-                &scope.scope,
-                &scope.profile,
-                profile,
-                stage,
-                *actor_count,
-                "cluster/actors/count",
+                room_area,
             );
             let actor_depth = scope
                 .depth
@@ -126,9 +152,11 @@ impl Game {
                 item_requested.min(room_area),
                 newborn,
                 true,
+                None,
                 food_clock,
             )?;
             local.depth = actor_depth;
+            let first_guard = newborn.len();
             let actors = self.evaluate_population_attempts(
                 entrant,
                 &local,
@@ -137,8 +165,18 @@ impl Game {
                 actor_requested.min(room_area),
                 newborn,
                 true,
+                None,
                 food_clock,
             )?;
+            if *aggressive_guards {
+                for id in &newborn[first_guard..] {
+                    self.actors
+                        .get_mut(id)
+                        .ok_or_else(invalid)?
+                        .behavior
+                        .aggressive = true;
+                }
+            }
             ClusterSelection::Selected {
                 room: room.id,
                 room_area,
@@ -163,8 +201,6 @@ impl Game {
     ) -> Result<(), GameError> {
         let PopulationContent::RoomCluster {
             chance,
-            item_count,
-            actor_count,
             actor_depth_offset,
             ..
         } = &stage.population
@@ -222,25 +258,14 @@ impl Game {
             || room_area == 0
             || usize::from(room_area) > MAX_ROOM_CELLS
             || Some(actor_depth) != depth.checked_add(*actor_depth_offset)
-            || item_requested
-                != requested(
+            || (item_requested, actor_requested)
+                != cluster_counts(
                     self.seed,
                     &record.scope,
                     &record.profile,
                     profile,
                     stage,
-                    *item_count,
-                    "cluster/items/count",
-                )
-            || actor_requested
-                != requested(
-                    self.seed,
-                    &record.scope,
-                    &record.profile,
-                    profile,
-                    stage,
-                    *actor_count,
-                    "cluster/actors/count",
+                    room_area,
                 )
             || items.len() != usize::from(item_requested.min(room_area))
             || actors.len() != usize::from(actor_requested.min(room_area))
@@ -422,25 +447,14 @@ impl PopulationStage {
         if *room != selected.id
             || usize::from(*room_area) != selected.cells.len()
             || Some(*actor_depth) != scope.depth.checked_add(*actor_depth_offset)
-            || *item_requested
-                != requested(
+            || (*item_requested, *actor_requested)
+                != cluster_counts(
                     seed,
                     &scope.scope,
                     &scope.profile,
                     profile,
                     self,
-                    *item_count,
-                    "cluster/items/count",
-                )
-            || *actor_requested
-                != requested(
-                    seed,
-                    &scope.scope,
-                    &scope.profile,
-                    profile,
-                    self,
-                    *actor_count,
-                    "cluster/actors/count",
+                    *room_area,
                 )
             || items.len() != usize::from((*item_requested).min(*room_area))
             || actors.len() != usize::from((*actor_requested).min(*room_area))

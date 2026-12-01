@@ -297,6 +297,10 @@ pub struct Archetype {
     pub consumable: Option<ConsumableSpec>,
     pub readable: Option<ReadableSpec>,
     pub ground_scare: Option<tor_simulation::control_scrolls::ScareSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_ward_ticks: Option<std::num::NonZeroU32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspends_baseline_hunger: bool,
     pub device: Option<DeviceSpec>,
     pub held_light: Option<HeldLightSpec>,
     pub edible: Option<EdibleSpec>,
@@ -334,6 +338,10 @@ impl<'de> serde::Deserialize<'de> for Archetype {
             consumable: Option<ConsumableSpec>,
             readable: Option<ReadableSpec>,
             ground_scare: Option<tor_simulation::control_scrolls::ScareSpec>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            drop_ward_ticks: Option<std::num::NonZeroU32>,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            suspends_baseline_hunger: bool,
             device: Option<DeviceSpec>,
             held_light: Option<HeldLightSpec>,
             edible: Option<EdibleSpec>,
@@ -376,6 +384,8 @@ impl<'de> serde::Deserialize<'de> for Archetype {
             consumable: fields.consumable,
             readable: fields.readable,
             ground_scare: fields.ground_scare,
+            drop_ward_ticks: fields.drop_ward_ticks,
+            suspends_baseline_hunger: fields.suspends_baseline_hunger,
             device: fields.device,
             held_light: fields.held_light,
             edible: fields.edible,
@@ -413,6 +423,8 @@ impl Clone for Archetype {
             consumable: self.consumable.clone(),
             readable: self.readable.clone(),
             ground_scare: self.ground_scare.clone(),
+            drop_ward_ticks: self.drop_ward_ticks,
+            suspends_baseline_hunger: self.suspends_baseline_hunger,
             device: self.device.clone(),
             held_light: self.held_light,
             edible: self.edible.clone(),
@@ -616,7 +628,7 @@ pub enum TrapKind {
     SleepingGas {
         exposure: Option<String>,
         condition: String,
-        duration: u64,
+        duration: tor_world::TrapDuration,
     },
 }
 impl TrapKind {
@@ -3357,7 +3369,7 @@ impl Package {
                             crate::generation_recipe::Operation::HiddenTraps { config }
                                 if config.hazards.is_some() =>
                             {
-                                Some(config.count[1])
+                                Some(config.landing_slots.unwrap_or(config.count[1]))
                             }
                             _ => None,
                         })

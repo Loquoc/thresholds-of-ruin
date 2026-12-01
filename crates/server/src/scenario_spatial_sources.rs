@@ -772,7 +772,7 @@ mod tests {
                 .loadout
                 .push(CharacterLoadout {
                     archetype: "fixture.room_light".into(),
-                    quantity: 1,
+                    quantity: crate::scenario_package::QuantityExpression::Fixed(1),
                     equipped_slot: None,
                 });
             assert!(
@@ -826,7 +826,7 @@ mod tests {
             .loadout
             .push(CharacterLoadout {
                 archetype: "fixture.room_light".into(),
-                quantity: 1,
+                quantity: crate::scenario_package::QuantityExpression::Fixed(1),
                 equipped_slot: None,
             });
         assert!(spatial_effect_enabled(&package).unwrap());
@@ -899,7 +899,7 @@ mod tests {
             .loadout
             .push(CharacterLoadout {
                 archetype: "fixture.light_equipment".into(),
-                quantity: 1,
+                quantity: crate::scenario_package::QuantityExpression::Fixed(1),
                 equipped_slot: None,
             });
         assert!(spatial_effect_enabled(&package).unwrap());
@@ -1028,7 +1028,7 @@ mod cancellation_source_tests {
             .loadout
             .push(CharacterLoadout {
                 archetype: "fixture.cancellation".into(),
-                quantity: 1,
+                quantity: crate::scenario_package::QuantityExpression::Fixed(1),
                 equipped_slot: None,
             });
     }
@@ -1184,7 +1184,7 @@ mod optional_mapping_source_tests {
         );
         manifest.characters[0].loadout.push(CharacterLoadout {
             archetype: "fixture.mapping".into(),
-            quantity: 1,
+            quantity: crate::scenario_package::QuantityExpression::Fixed(1),
             equipped_slot: None,
         });
         let region: RegionDef =

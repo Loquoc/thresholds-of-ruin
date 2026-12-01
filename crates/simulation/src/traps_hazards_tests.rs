@@ -210,7 +210,7 @@ fn nonspatial_trap_kinds() -> [TrapKind; 6] {
         },
         TrapKind::SleepingGas {
             condition: "fixture_sleep".into(),
-            duration: 200,
+            duration: tor_world::TrapDuration::Ticks(200),
             exposure: Some("poison".into()),
         },
         TrapKind::BearTrap {
@@ -460,12 +460,12 @@ fn plain_body_contact_rejects_invalid_raw_world_payload_without_partial_movement
         },
         TrapKind::SleepingGas {
             condition: "missing_condition".into(),
-            duration: 200,
+            duration: tor_world::TrapDuration::Ticks(200),
             exposure: Some("poison".into()),
         },
         TrapKind::SleepingGas {
             condition: "fixture_sleep".into(),
-            duration: 200,
+            duration: tor_world::TrapDuration::Ticks(200),
             exposure: Some("missing_exposure".into()),
         },
         TrapKind::BearTrap {
@@ -1501,7 +1501,7 @@ fn authored_gas_exposure_uses_athletics_and_failed_sleep_expires_at_200_active_t
             at(2),
             TrapKind::SleepingGas {
                 condition: "fixture_sleep".into(),
-                duration: 200,
+                duration: tor_world::TrapDuration::Ticks(200),
                 exposure: Some("poison".into()),
             },
         )
@@ -1531,6 +1531,55 @@ fn authored_gas_exposure_uses_athletics_and_failed_sleep_expires_at_200_active_t
     }
 }
 #[test]
+fn gas_duration_roll_follows_resistance_and_uses_individual_ticks() {
+    use crate::dice::{DicePool, Edge};
+    let mut seen = std::collections::BTreeSet::new();
+    for difficulty in [0, 100] {
+        let (base, actor) = fixture_with_resistance(vec![], difficulty);
+        for seed in 1..=20 {
+            let mut game = base.clone();
+            game.rules_rng = seed;
+            game.actors.get_mut(&actor).unwrap().turn_ticks = NonZeroU64::new(75).unwrap();
+            let mut expected = seed;
+            crate::dice::roll_check(&mut expected, Edge::default());
+            game.apply_trap_contact(
+                actor,
+                at(2),
+                TrapKind::SleepingGas {
+                    condition: "fixture_sleep".into(),
+                    duration: tor_world::TrapDuration::TickRange { ticks: [400, 600] },
+                    exposure: Some("poison".into()),
+                },
+            )
+            .unwrap();
+            if difficulty == 100 {
+                let rolled = DicePool::new(1, 201, 399)
+                    .unwrap()
+                    .roll(&mut expected, Edge::default())
+                    .total;
+                seen.insert(rolled);
+                let ticks = u64::from(rolled);
+                game.advance_physics(ticks - 1).unwrap();
+                assert!(game
+                    .creature(actor)
+                    .unwrap()
+                    .conditions()
+                    .has_active(&condition("fixture_sleep")));
+                game.advance_physics(ticks).unwrap();
+            }
+            assert!(!game
+                .creature(actor)
+                .unwrap()
+                .conditions()
+                .has_active(&condition("fixture_sleep")));
+            assert_eq!(game.rules_rng, expected);
+        }
+    }
+    assert!(seen.len() > 3 && seen.iter().all(|n| (400..=600).contains(n)));
+    assert!(seen.iter().any(|n| n % 100 != 0));
+}
+
+#[test]
 fn poison_immunity_blocks_gas_without_a_check_but_does_not_classify_ordinary_sleep() {
     let (mut game, actor) = fixture(vec![Modifier {
         cancellable: false,
@@ -1547,7 +1596,7 @@ fn poison_immunity_blocks_gas_without_a_check_but_does_not_classify_ordinary_sle
         at(2),
         TrapKind::SleepingGas {
             condition: "fixture_sleep".into(),
-            duration: 200,
+            duration: tor_world::TrapDuration::Ticks(200),
             exposure: Some("poison".into()),
         },
     )
