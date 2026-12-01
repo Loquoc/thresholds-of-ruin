@@ -241,7 +241,7 @@ impl GridRoomsPreset {
             stages.push((
                 "hidden_traps",
                 Operation::HiddenTraps {
-                    config: config.clone(),
+                    config: Box::new(config.clone()),
                 },
             ));
         }
@@ -315,7 +315,7 @@ pub enum Operation {
         config: SecretEntrances,
     },
     HiddenTraps {
-        config: HiddenTraps,
+        config: Box<HiddenTraps>,
     },
 }
 

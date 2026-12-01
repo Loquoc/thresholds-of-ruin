@@ -141,6 +141,14 @@ impl<T: Stored> Stored for Option<T> {
         Option::<Owned<T>>::deserialize(deserializer).map(|value| value.map(|value| value.0))
     }
 }
+impl<T: Stored> Stored for Box<T> {
+    fn encode<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_ref().encode(serializer)
+    }
+    fn decode<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::decode(deserializer).map(Box::new)
+    }
+}
 impl<T: Stored> Stored for Arc<T> {
     fn encode<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.as_ref().encode(serializer)
@@ -884,7 +892,7 @@ enum Operation {
     },
     HiddenTraps {
         #[serde(with = "mapped")]
-        config: crate::generation_recipe::HiddenTraps,
+        config: Box<crate::generation_recipe::HiddenTraps>,
     },
 }
 #[derive(Serialize, Deserialize)]

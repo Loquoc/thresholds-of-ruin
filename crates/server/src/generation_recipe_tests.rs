@@ -985,7 +985,7 @@ fn discovery_stages_preserve_geometry_stairs_and_each_others_streams() {
         id: "hidden_traps".into(),
         version: 1,
         operation: Operation::HiddenTraps {
-            config: HiddenTraps {
+            config: Box::new(HiddenTraps {
                 depth_roll: None,
                 landing_slots: None,
                 count: [8, 8],
@@ -996,7 +996,7 @@ fn discovery_stages_preserve_geometry_stairs_and_each_others_streams() {
                 sleep_duration: tor_world::TrapDuration::Ticks(200),
                 sleep_exposure: None,
                 hazards: None,
-            },
+            }),
         },
     };
     let mut secret_recipe = baseline_recipe.clone();
