@@ -268,6 +268,23 @@ retention or test workloads. It keeps the existing external evidence limits
 and both post-merge readers, and avoids an unusable retained plan rather than
 treating missing smoke evidence as success.
 
+## December 2 cargo-deny action update
+
+Dependabot PR #145 updates the pinned action in both dependency workflows.
+The upstream wrapper diff changes only the cargo-deny release selected by
+its Dockerfile, from 0.22.0 to 0.22.2. The base image, entrypoint, inputs,
+release destination, commands, permissions, triggers, runner types,
+timeouts and artifacts are unchanged. The embedded patch releases correct
+scoped advisory emission when several crate versions are present, exit
+status across output formats, workspace dependency accounting for source
+replacement, and malformed package-spec handling. They add a diagnostic for
+ignored advisories with a compatible patched release; this candidate does
+not set a new override or change the existing explicit direct and transitive
+unmaintained advisory coverage. The manual check remains advisory-only.
+See the upstream [0.22.1](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.1)
+and [0.22.2](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.2) notes.
+
+
 ## November 25 cargo-deny action update
 
 Both dependency workflows update the same pinned action, from 2.1.1 to
