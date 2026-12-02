@@ -411,3 +411,14 @@ The change does not add jobs, runs, permissions, destinations, or artifacts.
 Existing native process coverage verifies that both close paths confirm and
 that failed saves leave a usable window for retry; the normal Windows desktop
 lanes verify their own native input and close behavior.
+
+### December 2 ASCII dependency review
+
+The maintainer approved ISC for exactly `libloading 0.8.9`, used through
+Winit's X11 keyboard loader. The workspace remains GPL-3.0-only and carries
+the dependency's copyright and permission notice. The exception does not
+allow ISC generally or qualify another version. Bans, sources, advisories,
+and remaining license checks keep their existing policies and job scope.
+The ordinary lockfile also replaces yanked `pin-project-lite 0.2.17` with
+`0.2.19` without changing other resolved versions. No workflow changes,
+expanded jobs, or new dependency sources were introduced by this review.

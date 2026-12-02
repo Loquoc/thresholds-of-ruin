@@ -109,4 +109,5 @@ separate tooling/dependency jobs and evidence-reuse rules are in the
 GPL-3.0-only. See [LICENSE](LICENSE). Distributed derivative works must comply
 with the GPL; merely operating a modified network service does not trigger a
 source-disclosure requirement. See the
-[GNU GPL text](https://www.gnu.org/licenses/gpl-3.0.html).
+[GNU GPL text](https://www.gnu.org/licenses/gpl-3.0.html). Preserve the
+[third-party notices](THIRD_PARTY_NOTICES.md) when distributing their components.

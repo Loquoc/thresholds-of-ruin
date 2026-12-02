@@ -597,7 +597,10 @@ impl App {
     }
 
     fn close_input(&mut self, input: &Input) -> Option<Effect> {
-        if matches!(self.close_prompt, ClosePrompt::Saving | ClosePrompt::Closing) {
+        if matches!(
+            self.close_prompt,
+            ClosePrompt::Saving | ClosePrompt::Closing
+        ) {
             return Some(Effect::None);
         }
         let window_close = matches!(input, Input::CloseRequested);

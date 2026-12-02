@@ -75,11 +75,12 @@ Linux CI installs these packages in addition to its compiler/Python toolchain:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y xvfb xauth xdotool libx11-dev libxcursor-dev libxrandr-dev
+sudo apt-get install -y xvfb xauth xdotool libx11-dev libxcursor-dev libxrandr-dev libxkbcommon-x11-0
 ```
 
-Both CI partitions install the Linux development libraries needed by the ASCII
-crate. Only Python/native partitions install the virtual display/input tools or
+The ASCII client loads `libxkbcommon-x11-0` at runtime on Linux/X11,
+including on a regular desktop without Xvfb. Both CI partitions install the
+Linux development libraries needed by the ASCII crate. Only Python/native partitions install the virtual display/input tools or
 check the Windows desktop; Rust-only partitions do not require a display.
 
 A real desktop or Xvfb must be available for native ASCII tests and benchmark

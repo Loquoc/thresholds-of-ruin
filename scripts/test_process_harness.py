@@ -1023,6 +1023,7 @@ class NativeKeyNames(unittest.TestCase):
         harness = ProcessTestCase()
         with patch.object(harness, "_native_window", return_value="42"), \
                 patch("process_harness.os.name", "posix"), \
+                patch("process_harness.subprocess.check_output", return_value="42\n") as focus, \
                 patch("process_harness.subprocess.run") as run:
             native = harness.native_keys(object())
             for name, keysym in (("PageDown", "Next"), ("PageUp", "Prior"), ("Down", "Down")):
@@ -1030,8 +1031,58 @@ class NativeKeyNames(unittest.TestCase):
                     with self.subTest(name=name, down=down):
                         native(name, down)
                         run.assert_called_with(
-                            ["xdotool", "keydown" if down else "keyup", "--window", "42", keysym],
+                            ["xdotool", "keydown" if down else "keyup", keysym],
                             check=True, timeout=10)
+                        focus.assert_called_with(["xdotool", "getwindowfocus", "-f"],
+                                                 text=True, timeout=10)
+
+    def test_x11_input_stops_before_dispatch_when_focus_is_elsewhere(self):
+        harness = ProcessTestCase()
+        with patch.object(harness, "_native_window", return_value="42"), \
+                patch("process_harness.os.name", "posix"), \
+                patch("process_harness.subprocess.check_output", return_value="43\n"), \
+                patch("process_harness.subprocess.run") as run:
+            native = harness.native_keys(object())
+            with self.assertRaisesRegex(AssertionError, "game window in focus"):
+                native("PageDown", True)
+            run.assert_not_called()
+
+    def test_windows_window_lookup_requires_process_visibility_and_exact_caption(self):
+        import ctypes
+        harness = ProcessTestCase()
+        client = Mock()
+        client.child.poll.return_value = None
+        client.child.pid = 40
+        user32 = Mock()
+        candidates = {
+            1: (40, True, "helper"),
+            2: (40, True, "Thresholds of Ruin | ASCII"),
+            3: (41, True, "Thresholds of Ruin | ASCII"),
+            4: (40, False, "Thresholds of Ruin | ASCII"),
+        }
+
+        def enumerate_windows(callback, _):
+            return all(callback(hwnd, None) for hwnd in candidates)
+
+        def owner(hwnd, pid):
+            pid._obj.value = candidates[hwnd][0]
+            return 1
+
+        def caption(hwnd, buffer, _):
+            buffer.value = candidates[hwnd][2]
+            return len(buffer.value)
+
+        user32.GetWindowThreadProcessId.side_effect = owner
+        user32.IsWindowVisible.side_effect = lambda hwnd: candidates[hwnd][1]
+        user32.GetWindowTextW.side_effect = caption
+        user32.EnumWindows.side_effect = enumerate_windows
+        with patch("process_harness.os.name", "nt"), \
+                patch.object(ctypes, "WinDLL", return_value=user32, create=True), \
+                patch.object(ctypes, "WINFUNCTYPE", lambda *_: lambda f: f, create=True):
+            self.assertEqual(harness._native_window(client), 2)
+            candidates[5] = (40, True, "Thresholds of Ruin | ASCII")
+            with self.assertRaisesRegex(AssertionError, "expected one ASCII game window"):
+                harness._native_window(client)
 
     def test_windows_page_keys_send_extended_navigation_messages(self):
         import ctypes

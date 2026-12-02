@@ -2175,3 +2175,11 @@ verified window before sending those events. This was a fixture problem, not
 three application defects. Native close tests separately exercise keyboard and
 window-manager requests, failed storage followed by retry, and an explicit
 choice to close without saving after disconnection.
+
+### ASCII native test window targeting
+
+Windows native fixtures counted two visible windows for the process and
+returned before sending input. Match the known game caption as well as process
+and visibility, preserving the uniqueness assertion. X11 native keyboard and
+text tests use device events only after confirming the intended window has
+focus; a lost focus is a fixture failure, not permission to send to another app.

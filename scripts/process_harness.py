@@ -27,6 +27,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -1313,6 +1314,7 @@ class ProcessTestCase(unittest.TestCase):
     def _native_window(self, client):
         """Find the native game window; fail unless it is unique."""
         self.assertIsNone(client.child.poll(), "native client exited before window lookup")
+        title = "Thresholds of Ruin | ASCII"
         if os.name == "nt":
             import ctypes
             from ctypes import wintypes
@@ -1321,21 +1323,28 @@ class ProcessTestCase(unittest.TestCase):
             user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
             user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
             user32.IsWindowVisible.argtypes = [wintypes.HWND]
-            handles = []
+            user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            candidates = []
+
             @callback_type
             def find(hwnd, _):
                 pid = wintypes.DWORD()
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                 if pid.value == client.child.pid and user32.IsWindowVisible(hwnd):
-                    handles.append(hwnd)
+                    caption = ctypes.create_unicode_buffer(256)
+                    user32.GetWindowTextW(hwnd, caption, len(caption))
+                    candidates.append((hwnd, caption.value))
                 return True
-            user32.EnumWindows(find, 0)
-            self.assertEqual(len(handles), 1)
+
+            self.assertTrue(user32.EnumWindows(find, 0))
+            handles = [hwnd for hwnd, caption in candidates if caption == title]
+            self.assertEqual(len(handles), 1,
+                             f"expected one ASCII game window; visible titles: {[t for _, t in candidates]!r}")
             return handles[0]
         # Native process tests run serially. Require the exact ASCII title
         # and a unique X11 window before delivering any GUI input.
         windows = subprocess.check_output(["xdotool", "search", "--onlyvisible",
-            "--name", r"^Thresholds of Ruin \| ASCII$"], text=True, timeout=10).split()
+            "--name", "^" + re.escape(title) + "$"], text=True, timeout=10).split()
         self.assertEqual(len(windows), 1)
         subprocess.run(["xdotool", "windowfocus", "--sync", windows[0]], check=True, timeout=10)
         return windows[0]
@@ -1433,7 +1442,16 @@ class ProcessTestCase(unittest.TestCase):
             ))
             self.assertEqual(user32.SendInput(len(events), events, ctypes.sizeof(Input)), len(events))
         else:
-            subprocess.run(["xdotool", "type", "--window", handle, "--clearmodifiers", "--", text], check=True, timeout=10)
+            self._require_x11_input_focus(handle)
+            subprocess.run(["xdotool", "type", "--clearmodifiers", "--", text],
+                           check=True, timeout=10)
+
+    def _require_x11_input_focus(self, handle):
+        # Without --window, xdotool uses XTEST rather than XSendEvent. Check
+        # the isolated display's focus before sending device-like input.
+        focus = subprocess.check_output(["xdotool", "getwindowfocus", "-f"],
+                                        text=True, timeout=10).strip()
+        self.assertEqual(focus, handle, "native input requires the ASCII game window in focus")
 
     def native_keys(self, client):
         """Send genuine OS key events to the client's only visible window."""
@@ -1456,8 +1474,9 @@ class ProcessTestCase(unittest.TestCase):
                     | (0 if down else 0xC0000000)))
             return key
         def key(name, down):
+            self._require_x11_input_focus(handle)
             keysym = {"PageUp": "Prior", "PageDown": "Next"}.get(name, name)
-            subprocess.run(["xdotool", "keydown" if down else "keyup", "--window", handle, keysym], check=True, timeout=10)
+            subprocess.run(["xdotool", "keydown" if down else "keyup", keysym], check=True, timeout=10)
         return key
 
 
