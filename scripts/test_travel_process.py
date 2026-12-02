@@ -222,26 +222,15 @@ class TravelProcesses(ProcessTestCase):
             import ctypes
             from ctypes import wintypes
             user32 = ctypes.WinDLL("user32", use_last_error=True)
-            callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-            user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+            hwnd = self._native_window(client)
             user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-            user32.IsWindowVisible.argtypes = [wintypes.HWND]
             user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-            handles = []
-            @callback_type
-            def find_window(hwnd, _):
-                pid = wintypes.DWORD()
-                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                if pid.value == client.child.pid and user32.IsWindowVisible(hwnd): handles.append(hwnd)
-                return True
-            user32.EnumWindows(find_window, 0)
-            self.assertEqual(len(handles), 1)
             def underscore():
                 self.native_text(client, "_")
             def key(key, down):
                 vk = {"Right":0x27, "Return":0x0D}[key]
                 scan = user32.MapVirtualKeyW(vk, 0)
-                self.assertTrue(user32.PostMessageW(handles[0], 0x100 if down else 0x101, vk, 1 | (scan << 16) | (0x01000000 if key == "Right" else 0) | (0 if down else 0xC0000000)))
+                self.assertTrue(user32.PostMessageW(hwnd, 0x100 if down else 0x101, vk, 1 | (scan << 16) | (0x01000000 if key == "Right" else 0) | (0 if down else 0xC0000000)))
             user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
             user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
             original = wintypes.POINT()
@@ -261,14 +250,14 @@ class TravelProcesses(ProcessTestCase):
                 return f"window {hwnd} (class {name.value!r}, process {pid.value})"
             # Hosted desktops can be smaller than the default game window.
             # Keep the test window and click target on screen and unobscured.
-            self.assertTrue(user32.SetWindowPos(handles[0], wintypes.HWND(-1), 0, 0,
+            self.assertTrue(user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0,
                 min(1000, user32.GetSystemMetrics(0)), min(700, user32.GetSystemMetrics(1)), 0x0040))
             def mouse(down):
                 rect = wintypes.RECT()
-                user32.GetClientRect(handles[0], ctypes.byref(rect))
+                user32.GetClientRect(hwnd, ctypes.byref(rect))
                 scale = min(rect.right / 1200, rect.bottom / 800)
                 point = wintypes.POINT(int((rect.right - 1200 * scale) / 2 + click["x"] * scale), int((rect.bottom - 800 * scale) / 2 + click["y"] * scale))
-                user32.ClientToScreen(handles[0], ctypes.byref(point))
+                user32.ClientToScreen(hwnd, ctypes.byref(point))
                 self.assertTrue(user32.SetCursorPos(point.x, point.y))
                 actual = wintypes.POINT()
                 self.assertTrue(user32.GetCursorPos(ctypes.byref(actual)))
@@ -276,13 +265,13 @@ class TravelProcesses(ProcessTestCase):
                 # The window manager can take a moment to apply the resize and
                 # z-order, so re-assert them briefly before requiring the hit.
                 for _ in range(20):
-                    user32.SetForegroundWindow(handles[0])
+                    user32.SetForegroundWindow(hwnd)
                     hit = user32.WindowFromPoint(actual)
-                    if hit == handles[0]:
+                    if hit == hwnd:
                         break
-                    user32.SetWindowPos(handles[0], wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                    user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
                     time.sleep(0.05)
-                self.assertEqual(hit, handles[0], f"Native click must hit the game window, not {describe(hit)}")
+                self.assertEqual(hit, hwnd, f"Native click must hit the game window, not {describe(hit)}")
                 # Use real button state: synthetic WM_LBUTTONDOWN can be undone
                 # by a queued native WM_MOUSEMOVE reporting no held button.
                 user32.mouse_event(0x0002 if down else 0x0004, 0, 0, 0, 0)
