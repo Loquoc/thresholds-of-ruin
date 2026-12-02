@@ -161,8 +161,8 @@ impl Game {
     }
 
     /// After care, erratic movement, escape and frozen-prefix fallback: defense,
-    /// tactical attack/reposition, then remembered pursuit. Failed pursuit clears
-    /// only the drafts before the coordinator considers anonymous investigation.
+    /// tactical attack/reposition, then remembered pursuit. Temporary occupancy
+    /// leaves the exact lead intact; no static route still releases the draft.
     pub(super) fn choose_ai_engagement(
         &self,
         id: ActorId,
@@ -229,9 +229,28 @@ impl Game {
                 }
             }
             if ai.state != State::Flee {
+                // A disclosed bystander at the destination cannot be routed around.
+                // The currently perceived target itself is not such a bystander.
+                let goal_blocked = view.visible_actors.iter().any(|row| {
+                    row.id != id
+                        && row.id != target
+                        && row.location == at
+                        && row.disclosure == crate::perception::ActorDisclosure::Creature
+                });
+                if goal_blocked {
+                    return Some(AiChoice::Request(Action::Wait));
+                }
                 if let Some(step) = route(at).and_then(|r| r.first().copied()) {
                     if self.actor_translation(id, step.direction).is_some() {
                         return Some(AiChoice::Request(Action::Move(step.direction)));
+                    }
+                    if self.step_refusal(id, step.direction) == crate::GameError::Occupied {
+                        let mut occupied = crate::ai_approach::disclosed_bodies(id, view);
+                        // Failed admission is the only current-state witness to an
+                        // undisclosed occupant. Do not inspect occupancy further ahead.
+                        occupied.insert(step.destination);
+                        let next = self.pursuit_detour(id, at, &occupied);
+                        return Some(AiChoice::Request(next.map_or(Action::Wait, Action::Move)));
                     }
                 }
                 behavior.engagement = None;

@@ -215,13 +215,24 @@ impl Game {
         self.isolate_equipped_unit(id, &mut resolved, &mut completion)?;
         // Capture identity and the exact source's curse before its last
         // unit can disappear. Effects may also kill the consumer.
-        let (consumed_identity, source_cursed) = match &resolved.plan {
+        let (source, source_cursed) = match &resolved.plan {
             crate::abilities::Plan::Read { item, .. }
             | crate::abilities::Plan::Zap { item, .. }
             | crate::abilities::Plan::Drink { item, .. }
             | crate::abilities::Plan::Eat { item, .. } => {
                 let source = self.items.get(item).ok_or(GameError::ItemUnavailable)?;
-                (Some(source.spec.identity.clone()), source.condition.cursed)
+                let concealed_scroll_name =
+                    (matches!(resolved.plan, crate::abilities::Plan::Read { .. })
+                        && source.spec.concealed
+                        && !self.knows_item_identity(id, &source.spec.identity))
+                    .then(|| source.spec.name.clone());
+                (
+                    Some(crate::interactions::ItemWorkSource {
+                        identity: source.spec.identity.clone(),
+                        concealed_scroll_name,
+                    }),
+                    source.condition.cursed,
+                )
             }
             _ => (None, false),
         };
@@ -358,7 +369,7 @@ impl Game {
                                     crate::abilities::ResolvedEffect::BalefulPolymorph { changed: true, .. })),
                             )
                         })),
-                    consumed_identity,
+                    source,
                 )?;
                 if let Some(outcome) = self_outcome {
                     self.finish_combat_diagnostic(diagnostic, outcome.outcome);
@@ -388,7 +399,7 @@ impl Game {
                     resolved.intention,
                     *discovery == crate::ItemDiscovery::OnUse
                         || (effective && *discovery == crate::ItemDiscovery::SelfEffect),
-                    consumed_identity,
+                    source,
                 )?;
             }
             Work::Read { .. }
@@ -400,13 +411,7 @@ impl Game {
                     }
                 ) =>
             {
-                self.finish_item_work(
-                    id,
-                    &resolved.plan,
-                    resolved.intention,
-                    true,
-                    consumed_identity,
-                )?;
+                self.finish_item_work(id, &resolved.plan, resolved.intention, true, source)?;
                 let crate::abilities::Plan::Read {
                     identify: Some(classes),
                     ..
@@ -427,13 +432,7 @@ impl Game {
                 }
             }
             Work::Drink { .. } if resolved.plan.on_success().is_empty() => {
-                self.finish_item_work(
-                    id,
-                    &resolved.plan,
-                    resolved.intention,
-                    false,
-                    consumed_identity,
-                )?;
+                self.finish_item_work(id, &resolved.plan, resolved.intention, false, source)?;
             }
             Work::Read { .. } | Work::Drink { .. } | Work::Eat { .. } => {
                 let outcome = self.resolve_consumed_item(&resolved)?;
@@ -461,7 +460,7 @@ impl Game {
                                 ..
                             }
                         )),
-                    consumed_identity,
+                    source,
                 )?;
                 if matches!(&resolved.plan, crate::abilities::Plan::Read { .. }) {
                     self.narrate_read_effects(id, &outcome.outcome)?;
@@ -472,13 +471,7 @@ impl Game {
             | Work::Unequip { .. }
             | Work::Ignite { .. }
             | Work::Extinguish { .. } => {
-                self.finish_item_work(
-                    id,
-                    &resolved.plan,
-                    resolved.intention,
-                    false,
-                    consumed_identity,
-                )?;
+                self.finish_item_work(id, &resolved.plan, resolved.intention, false, source)?;
             }
         }
         if next.is_none() || self.run_outcome().terminal {

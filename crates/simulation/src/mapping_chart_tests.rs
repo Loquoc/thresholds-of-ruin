@@ -498,6 +498,222 @@ fn paid_read_acquires_private_historical_chart_without_exploration_discovery_or_
     );
 }
 
+#[test]
+fn admitted_mapping_adds_terrain_only_to_the_readers_aligned_map_and_survives_save() {
+    use crate::explored_map::{MapAppearance, MapCellInput, MapWindow};
+
+    let mut game = game_fixture(true);
+    let origin = game.actors[&OWNER].location;
+    let target = [at(1, 1, 2, 0), at(1, 3, 2, 0)]
+        .into_iter()
+        .find(|location| *location != origin)
+        .unwrap();
+    let world_scene = game.scene(OWNER).unwrap();
+    let scene = world_scene
+        .into_iter()
+        .filter(|cell| cell.location == origin && cell.physical)
+        .collect::<Vec<_>>();
+    assert!(!scene.is_empty());
+    let appearance = MapAppearance {
+        object_presentation: None,
+        wall: false,
+        material: "already observed".into(),
+        asset: None,
+        place_hint: true,
+        stairs_up: false,
+        stairs_down: false,
+        door: None,
+        trap: None,
+        ground_items: Vec::new(),
+    };
+    game.record_explored_observation(
+        OWNER,
+        &[MapCellInput {
+            location: origin,
+            appearance: appearance.clone(),
+        }],
+        &scene,
+    )
+    .unwrap();
+    let old = game.map_knowledge_root(OWNER);
+    let peer = game.map_knowledge_root(SUBJECT);
+    let discovery = game.actors[&OWNER].discovery.clone();
+    let window = MapWindow {
+        min: Position {
+            x: -12,
+            y: -12,
+            z: -2,
+        },
+        max: Position { x: 12, y: 12, z: 3 },
+    };
+    let initial = game.project_explored_map(OWNER, &scene, window).unwrap();
+    assert!(initial.cells.iter().all(|cell| cell.location != target));
+
+    let first = game
+        .complete_mapping_chart_with_budget(OWNER, budget())
+        .unwrap();
+    assert!(first.admitted_nonempty() && first.mapped_terrain_changed);
+    assert!(!game.map_knowledge_is_current(OWNER, &old));
+    assert!(game.map_knowledge_is_current(SUBJECT, &peer));
+    assert_eq!(game.actors[&OWNER].discovery, discovery);
+    let new_projection = game.project_explored_map(OWNER, &scene, window).unwrap();
+    let placed = new_projection
+        .cells
+        .iter()
+        .find(|cell| cell.location == target)
+        .expect("certified passage is projected against the same still reader");
+    assert_eq!(
+        placed.position,
+        Position {
+            x: target.position.x - origin.position.x,
+            y: target.position.y - origin.position.y,
+            z: target.position.z - origin.position.z,
+        }
+    );
+    assert!(!placed.appearance.wall);
+    assert!(placed.appearance.ground_items.is_empty());
+    assert!(placed.appearance.trap.is_none() && placed.appearance.door.is_none());
+    assert_eq!(
+        &**game.explored_maps[&OWNER].cells.get(&origin).unwrap(),
+        &appearance,
+    );
+    let stable = game.map_knowledge_root(OWNER);
+    let repeat = game
+        .complete_mapping_chart_with_budget(OWNER, budget())
+        .unwrap();
+    assert!(repeat.admitted_nonempty() && !repeat.mapped_terrain_changed);
+    assert!(game.map_knowledge_is_current(OWNER, &stable));
+
+    let restored = crate::hallucination_clock::integration_tests::roundtrip(&game);
+    assert_eq!(
+        restored
+            .project_explored_map(OWNER, &scene, window)
+            .unwrap(),
+        new_projection
+    );
+}
+
+#[test]
+fn mapped_terrain_uses_rotated_physical_proof_but_never_a_disconnected_panel() {
+    let mut world = chamber_world(3, [3, 3, 3]);
+    let reader = at(1, 0, 0, 0);
+    let mouth = at(1, 2, 0, 0);
+    let landing = at(2, 0, 0, 0);
+    let raised = at(2, 0, 0, 1);
+    let remote = at(3, 0, 0, 0);
+    let portal_rotation = 1;
+    world
+        .connect(
+            Passage {
+                from: mouth,
+                direction: Direction::East,
+                to: landing,
+            },
+            portal_rotation,
+        )
+        .unwrap();
+    let mut scope = source_scope(&world, &[], &[], &[reader, mouth, landing, raised, remote]);
+    certify(&world, &mut scope, &[], &[]);
+    let id = scope.id.clone();
+    let content = crate::perception::contract_fixtures::fixture(&[], &[])
+        .content()
+        .clone();
+    let mut game = Game::new(world, 42, content);
+    assert_eq!(
+        crate::perception::contract_fixtures::spawn(&mut game, "fixture_perception_owner", reader),
+        OWNER
+    );
+    game.register_spatial_scope(
+        scope,
+        &crate::spatial_scope::registry::Budget {
+            scopes: 1,
+            members: 3,
+            rooms: 0,
+            passages: 1,
+            runs: 32,
+            expanded_refs: 32,
+            label_bytes: 128,
+        },
+    )
+    .unwrap();
+    let prepared = game.prepare_mapping_chart(OWNER, budget()).unwrap();
+    let chart = prepared.candidate.chart().unwrap();
+    assert_eq!(chart.components().len(), 2);
+    assert!(prepared
+        .source_rows
+        .iter()
+        .any(|source| source.location == remote));
+    let terrain = game
+        .prepare_mapped_terrain(OWNER, &id, &prepared.source_rows, budget())
+        .unwrap();
+    assert!(terrain.iter().all(|tile| tile.location != remote));
+    let landing = terrain
+        .iter()
+        .find(|tile| tile.location == landing)
+        .unwrap();
+    assert_eq!(landing.delta, [3, 0, 0]);
+    assert_eq!(landing.rotation, portal_rotation);
+    let raised = terrain.iter().find(|tile| tile.location == raised).unwrap();
+    let [x, y, z] =
+        tor_world::rotate_vector(tor_world::inverse_rotation(portal_rotation), [0, 0, 1]);
+    assert_eq!(raised.delta, [3 + x, y, z]);
+    assert_eq!(raised.rotation, portal_rotation);
+
+    use crate::explored_map::{MapAppearance, MapCellInput, MapWindow};
+    let scene = game.scene(OWNER).unwrap();
+    let anchor = scene
+        .into_iter()
+        .filter(|cell| cell.location == reader && cell.physical)
+        .collect::<Vec<_>>();
+    game.record_explored_observation(
+        OWNER,
+        &[MapCellInput {
+            location: reader,
+            appearance: MapAppearance {
+                object_presentation: None,
+                wall: false,
+                material: String::new(),
+                asset: None,
+                place_hint: false,
+                stairs_up: false,
+                stairs_down: false,
+                door: None,
+                trap: None,
+                ground_items: Vec::new(),
+            },
+        }],
+        &anchor,
+    )
+    .unwrap();
+    assert!(game.remember_mapped_terrain(OWNER, terrain).unwrap());
+    let window = MapWindow {
+        min: Position {
+            x: -8,
+            y: -8,
+            z: -2,
+        },
+        max: Position { x: 8, y: 8, z: 3 },
+    };
+    let before = game.project_explored_map(OWNER, &anchor, window).unwrap();
+    assert!(before
+        .cells
+        .iter()
+        .any(|cell| cell.location == at(2, 0, 0, 1)));
+    // This is a relocation, not sight or an observed portal traversal. The
+    // saved map survives, but the new isolated scene supplies no anchor to it.
+    game.teleport(OWNER, remote).unwrap();
+    let after = game
+        .project_explored_map(OWNER, &game.scene(OWNER).unwrap(), window)
+        .unwrap();
+    assert!(after
+        .cells
+        .iter()
+        .all(|cell| cell.location.region == remote.region));
+    assert!(game.explored_maps[&OWNER]
+        .cells
+        .contains_key(&at(2, 0, 0, 1)));
+}
+
 /// Shared lawful wall proof fixture for strict historical replay mutations.
 pub(crate) fn foreign_game_fixture() -> Game {
     let mut world = chamber_world(2, [2, 2, 2]);

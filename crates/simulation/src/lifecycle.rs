@@ -723,8 +723,10 @@ impl Game {
             match &mut outcome.effects[0] {
                 ResolvedEffect::DetectMonsters { changed: value, .. }
                 | ResolvedEffect::DetectFood { changed: value }
-                | ResolvedEffect::MapTopology { changed: value }
                 | ResolvedEffect::DetectMagic { changed: value } => *value = changed,
+                ResolvedEffect::MapTopology { changed: value } => {
+                    *value = completed.mapped_terrain_changed
+                }
                 _ => unreachable!("closed detection kind"),
             }
             chart_completion = Some(receipt);

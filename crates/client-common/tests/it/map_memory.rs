@@ -600,6 +600,74 @@ fn newer_observations_cancel_staging_and_limited_results_keep_an_aligned_cache()
 }
 
 #[test]
+fn new_mapping_acquisition_rehydrates_already_covered_view_without_moving() {
+    use tor_protocol::chart_pages::{
+        ChartAttempt, ChartAttemptStatus, ChartKind, ChartMode, ChartStatus, ChartSummary,
+    };
+
+    let mut client = ClientState::from_snapshot(oriented_snapshot(0, 0, 0, 0)).unwrap();
+    let known = Position { x: 8, y: 3, z: 0 };
+    let mapped = Position { x: 20, y: 8, z: 0 };
+    bind_map(&mut client, "initial-map");
+    let page = map_page(&client, vec![map_cell(known, "remembered")], 1, 0, 0);
+    accept_map(&mut client, "initial-map", &page).unwrap();
+    assert!(client.map_hydration().complete);
+    assert!(client.next_map_query().is_none());
+    assert!(client.map_cell(mapped).is_none());
+    let start = client.state().observation.position;
+
+    let chart = ChartSummary {
+        kind: ChartKind::Mapping,
+        supported: true,
+        mode: ChartMode::Historical,
+        status: ChartStatus::Available,
+        acquired_at: Some(1),
+        chart: Some("mapping-one".into()),
+        latest_attempt: Some(ChartAttempt {
+            attempted_at: 1,
+            status: ChartAttemptStatus::Positive,
+        }),
+    };
+    let mut updated = oriented_snapshot(0, 0, 0, 1);
+    Arc::make_mut(&mut updated.state).observation.charts = vec![chart.clone()];
+    advance(&mut client, updated);
+    assert_eq!(client.state().observation.position, start);
+    let query = bind_map(&mut client, "mapped-window");
+    assert_eq!(query.window, MapWindow::normal());
+    assert!(
+        client.map_cell(known).is_some(),
+        "retain the last aligned map while refreshing"
+    );
+    assert!(
+        client.map_cell(mapped).is_none(),
+        "chart success is not an invented map cell"
+    );
+    let page = map_page(
+        &client,
+        vec![map_cell(known, "remembered"), map_cell(mapped, "mapped")],
+        2,
+        0,
+        0,
+    );
+    accept_map(&mut client, "mapped-window", &page).unwrap();
+    assert!(client.map_cell(mapped).is_some());
+    assert!(client.map_hydration().complete);
+
+    let mut later = oriented_snapshot(0, 0, 0, 2);
+    let mut chart = chart;
+    chart.latest_attempt = Some(ChartAttempt {
+        attempted_at: 2,
+        status: ChartAttemptStatus::Empty,
+    });
+    Arc::make_mut(&mut later.state).observation.charts = vec![chart];
+    advance(&mut client, later);
+    assert!(
+        client.next_map_query().is_none(),
+        "retaining an older chart does not requery"
+    );
+}
+
+#[test]
 fn map_hydration_queries_only_initial_unaligned_or_uncovered_windows() {
     let mut client = ClientState::from_snapshot(oriented_snapshot(0, 0, 0, 0)).unwrap();
     bind_map(&mut client, "initial");

@@ -18,6 +18,60 @@ from rogue_roster_package import roster_package
 
 
 class AiInteractionProcesses(ProcessTestCase):
+    def test_two_emu_pursuit_retries_after_a_remembered_hall_square_clears(self):
+        from status_condition_package import checkpoint
+        package = roster_package(self, "emu", autonomous=True, height=2,
+                                 production=ROOT / "scenarios/rogue")
+        path = package / "regions/1.toml"
+        region = tomllib.loads(path.read_text(encoding="utf-8"))
+        region["size"] = [9, 7, 2]
+        region["anchors"] = {"start": [1, 2, 0]}
+        region["walls"] = [[x, y, z] for x in range(9) for y in [1, 3] for z in range(2)]
+        region["walls"] += [[4, y, z] for y in range(4, 7) for z in range(2)]
+        region["actors"][0]["at"] = [6, 2, 0]
+        # The leading body holds position until the staged unblock. Both
+        # creatures still use the stock emu build and perception policy.
+        manifest_path = package / "scenario.toml"
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["ai_profiles"]["lead_emu"] = {**manifest["ai_profiles"]["rogue_hostile"],
+                                                 "idle": "wait"}
+        manifest_path.write_text(toml_source(manifest), encoding="utf-8", newline="\n")
+        region["actors"].append({**region["actors"][0], "id": 4, "at": [7, 5, 0],
+                                 "ai": "lead_emu"})
+        path.write_text(toml_source(region), encoding="utf-8", newline="\n")
+        self.validate_item_package(package)
+        self.server("--checkpoint-interval", 1, scenario=package, wizard=True, seed=42)
+        player, _ = self.client()
+        wizard = self.wizard()
+
+        def trailing_state():
+            return checkpoint(self, player)["actors"]["3"]
+
+        self.completed_idle_wait(player)
+        approaching = trailing_state()
+        lead = approaching["behavior"]["engagement"]
+        remembered = {"region": 1, "position": {"x": 1, "y": 2, "z": 0}}
+        self.assertIsNotNone(lead, "the trailing emu must first perceive the player")
+        self.assertEqual((lead["target"], lead["location"]), (1, remembered))
+        self.assertGreater(approaching["location"]["position"]["x"], 1)
+        # These are staged positions only. A full-height wall prevents fresh
+        # sight; ordinary Wait produces every subsequent AI choice.
+        self.wizard_command(wizard, "teleport 1 1 1 5 0")
+        self.wizard_command(wizard, "teleport 4 1 1 2 0")
+        for _ in range(2):
+            self.completed_idle_wait(player)
+        waiting = trailing_state()
+        self.assertEqual(waiting["behavior"]["engagement"], lead)
+        self.assertEqual(waiting["location"], approaching["location"])
+
+        self.wizard_command(wizard, "teleport 4 1 7 5 0")
+        self.completed_idle_wait(player)
+        resumed = trailing_state()
+        self.assertEqual(resumed["behavior"]["engagement"], lead,
+                         "moving toward the lead cannot refresh or move it")
+        self.assertLess(resumed["location"]["position"]["x"], waiting["location"]["position"]["x"])
+        self.assertEqual(resumed["location"]["position"]["y"], 2)
+
     def test_tuned_flytrap_repeats_one_escalating_hold_through_source_free_reopen(self):
         from process_work_budget import ProcessWorkBudget
         from status_condition_package import checkpoint, observation

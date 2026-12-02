@@ -690,7 +690,11 @@ impl Game {
                     continue;
                 }
             }
-            self.apply_trap_contact(actor, at, kind)?;
+            if self.apply_trap_contact(actor, at, kind)? {
+                for &observer in &observers {
+                    self.narrate_trapdoor_opening(actor, observer)?;
+                }
+            }
             for observer in observers {
                 self.reveal_feature_family(observer, ConcealedFeatureId::Trap(id))?;
             }
@@ -701,12 +705,83 @@ impl Game {
         Ok(())
     }
 
+    fn narrate_trapdoor_opening(
+        &mut self,
+        actor: ActorId,
+        observer: ActorId,
+    ) -> Result<(), GameError> {
+        let sight = self.actors[&observer].perception().sight;
+        let hallucinating = self.projected_hallucination(observer)?.is_some();
+        let cue = match (observer == actor, sight, hallucinating) {
+            (true, false, _) => "The floor drops away beneath you.",
+            (true, true, true) => "The floor seems to melt beneath you.",
+            (true, true, false) => "A trapdoor opens beneath you.",
+            (false, _, true) => "The floor seems to fold open.",
+            (false, _, false) => "A trapdoor opens.",
+        };
+        self.narrate_gameplay(observer, cue.into());
+        Ok(())
+    }
+
+    /// Called only after physics accepts the crossing and publishes the new
+    /// placement. A lid opening alone never licenses this cue.
+    pub(crate) fn narrate_trapdoor_fall(
+        &mut self,
+        actor: ActorId,
+        from: Location,
+        to: Location,
+    ) -> Result<(), GameError> {
+        if from.region == to.region
+            || !self.world.trap(from).is_some_and(|trap| {
+                matches!(&trap.kind, TrapKind::TrapDoor { open: true, destination }
+                    if self.world.named_anchor(destination) == Some(to))
+            })
+        {
+            return Ok(());
+        }
+        let sight = self.actors[&actor].perception().sight;
+        let hallucinating = self.projected_hallucination(actor)?.is_some();
+        let cue = match (sight, hallucinating) {
+            (true, false) => "You fall through the trapdoor.",
+            (_, true) => "Your stomach lurches as you tumble downward.",
+            (false, false) => "You feel yourself falling.",
+        };
+        self.narrate_gameplay(actor, cue.into());
+
+        // Seeing the lid or a head still protruding at the source is not
+        // enough. The witness needs sight of the far side as well as the body.
+        let mut witnesses = Vec::new();
+        for (&observer, owner) in self.actors.iter() {
+            if observer == actor
+                || !owner.alive()
+                || !owner.perception().sight
+                || self.actor_frozen(observer)
+                || !self.condition_allows_voluntary_input(observer)
+            {
+                continue;
+            }
+            let (_, sight) = self.scene_snapshot(observer)?;
+            if sight
+                .iter()
+                .any(|cell| cell.physical && cell.location == to)
+                && self.actor_visible_in_sight(observer, actor, &sight)
+            {
+                witnesses.push(observer);
+            }
+        }
+        for observer in witnesses {
+            self.narrate_gameplay(observer, "You see someone fall.".into());
+        }
+        Ok(())
+    }
+
+    /// Returns true only when a closed trapdoor actually opened.
     fn apply_trap_contact(
         &mut self,
         actor: ActorId,
         at: Location,
         kind: TrapKind,
-    ) -> Result<(), GameError> {
+    ) -> Result<bool, GameError> {
         use crate::rules::{AmountExpr, Effect};
         // Exploration bodies are valid contact owners, but have no creature
         // checks, injury pool or condition/equipment-effect recipient. Keep
@@ -798,10 +873,12 @@ impl Game {
                 self.anchor_bear_trap_condition(actor, at, condition)?;
             }
             TrapKind::TrapDoor { .. } => {
-                self.world
+                let opened = self
+                    .world
                     .open_trapdoor(at)
                     .map_err(|_| GameError::InvalidLocation)?;
                 self.reconcile_trap_contacts(actor, None)?;
+                return Ok(opened);
             }
             TrapKind::Teleport {} => {
                 let mut rng = self.rules_rng;
@@ -859,7 +936,7 @@ impl Game {
             // invent a damaging, summoning or information-revealing mechanic.
             TrapKind::Mysterious {} => {}
         }
-        Ok(())
+        Ok(false)
     }
 }
 fn trap_damage(sides: u16) -> crate::rules::Effect {

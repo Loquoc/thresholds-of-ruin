@@ -896,6 +896,110 @@ fn hidden_movement_does_not_update_target_memory_and_memory_expires() {
     assert!(expired.engagement.is_none());
     assert_eq!(ai.state, State::Search);
 }
+fn blocked_pursuit_fixture(
+    goal_occupied: bool,
+    narrow: bool,
+) -> (Game, ActorId, crate::behavior::Engagement) {
+    let mut game = fixture();
+    let pursuer = ActorId(2);
+    let target = ActorId(1);
+    game.teleport(pursuer, at(1, 3, 1)).unwrap();
+    if narrow {
+        for x in 0..=4 {
+            for y in [0, 2] {
+                game.set_wall(at(1, x, y), true).unwrap();
+            }
+        }
+    }
+    game.refresh_navigation();
+    let acquired = game.choose_ai(pursuer).unwrap();
+    let lead = acquired.behavior.engagement.unwrap();
+    assert_eq!(
+        (lead.target, lead.location, lead.last_seen),
+        (target, at(1, 1, 1), 0)
+    );
+    game.install_behavior(pursuer, acquired.behavior).unwrap();
+    game.combat.ai.insert(pursuer, acquired.ai);
+    game.set_region_light(RegionId(2), false).unwrap();
+    game.teleport(target, at(2, 4, 2)).unwrap();
+    let blocked = if goal_occupied {
+        lead.location
+    } else {
+        at(1, 2, 1)
+    };
+    let blocker = game
+        .spawn_actor(blocked, NonZeroU64::new(100).unwrap())
+        .unwrap();
+    game.configure_creature(
+        blocker,
+        crate::CreatureIdentity {
+            corpse_identity: "item.corpse.test.pursuit-blocker".parse().unwrap(),
+            name: "leading pursuer".into(),
+            faction: "foe".into(),
+        },
+        game.creature(pursuer).unwrap().build().clone(),
+    )
+    .unwrap();
+    game.refresh_navigation();
+    assert!(game
+        .observe(pursuer)
+        .unwrap()
+        .visible_actors
+        .iter()
+        .all(|row| row.id != target));
+    let route = game.travel_route(pursuer, lead.location).unwrap();
+    assert_eq!(route[0].direction, Direction::West);
+    (game, blocker, lead)
+}
+
+#[test]
+fn pursuit_waits_for_an_occupied_lead_and_retries_until_original_expiry() {
+    let pursuer = ActorId(2);
+    for goal_occupied in [false, true] {
+        let (mut game, blocker, lead) = blocked_pursuit_fixture(goal_occupied, true);
+        let first = game.choose_ai(pursuer).unwrap();
+        assert_eq!(first.behavior.engagement, Some(lead));
+        assert_eq!(first.action, Action::Wait);
+        game.install_behavior(pursuer, first.behavior).unwrap();
+        game.combat.ai.insert(pursuer, first.ai);
+        game.tick = 25;
+        game.teleport(ActorId(1), at(2, 4, 0)).unwrap();
+        let waiting = game.choose_ai(pursuer).unwrap();
+        assert_eq!(waiting.behavior.engagement, Some(lead));
+        assert_eq!(waiting.action, Action::Wait);
+        let mut cleared = game.clone();
+        cleared.teleport(blocker, at(2, 3, 2)).unwrap();
+        let retry = cleared.choose_ai(pursuer).unwrap();
+        assert_eq!(retry.behavior.engagement, Some(lead));
+        assert_eq!(retry.action, Action::Move(Direction::West));
+
+        game.tick = 50;
+        let expired = game.choose_ai(pursuer).unwrap();
+        assert_eq!(expired.behavior.engagement, None);
+    }
+}
+
+#[test]
+fn pursuit_detours_around_the_blocked_next_step_toward_the_original_lead() {
+    let pursuer = ActorId(2);
+    let (game, _, lead) = blocked_pursuit_fixture(false, false);
+    assert!(game.actor_translation(pursuer, Direction::West).is_none());
+    let before = game.clone();
+    let decision = game.choose_ai(pursuer).unwrap();
+    assert_eq!(decision.behavior.engagement, Some(lead));
+    let Action::Move(direction) = decision.action else {
+        panic!("a detour is available")
+    };
+    let (to, _) = game
+        .actor_translation(pursuer, direction)
+        .expect("legal detour");
+    assert_ne!(
+        to.position.y, 1,
+        "the detour must leave the blocked hall axis"
+    );
+    assert_eq!(game, before, "planning cannot change authoritative state");
+}
+
 #[test]
 fn wounded_ai_flees_and_a_cornered_ai_fights() {
     let mut game = fixture();

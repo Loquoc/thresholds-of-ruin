@@ -241,6 +241,16 @@ impl<'a> RouteSearch<'a> {
         destination: Location,
         remaining: &mut usize,
     ) -> Result<Option<Vec<TravelStep>>, GameError> {
+        self.route_filtered(destination, remaining, |_, _, _| true)
+    }
+
+    // Filtering applies only to a fresh frontier, held privately by its caller.
+    fn route_filtered(
+        &mut self,
+        destination: Location,
+        remaining: &mut usize,
+        allows: impl Fn(Node, Direction, Node) -> bool,
+    ) -> Result<Option<Vec<TravelStep>>, GameError> {
         if self.knowledge.cells.get(&destination) != Some(&false) {
             return Err(GameError::Blocked);
         }
@@ -260,7 +270,7 @@ impl<'a> RouteSearch<'a> {
             }
             *remaining -= 1;
             self.settled.entry(node.0).or_insert(node);
-            self.expand(cost, node);
+            self.expand(cost, node, &allows);
         }
         let mut route = Vec::new();
         let mut cursor = self.settled[&destination];
@@ -293,7 +303,7 @@ impl<'a> RouteSearch<'a> {
             .collect()
     }
 
-    fn expand(&mut self, cost: u128, node: Node) {
+    fn expand(&mut self, cost: u128, node: Node, allows: &impl Fn(Node, Direction, Node) -> bool) {
         if self.actor.locomotion().stationary {
             return;
         }
@@ -303,6 +313,9 @@ impl<'a> RouteSearch<'a> {
                 .filter(|d| d.components().is_some()),
         ) {
             if let Some(next) = self.step(node, direction) {
+                if !allows(node, direction, next) {
+                    continue;
+                }
                 let Ok(duration) = self.actor.movement_duration(direction) else {
                     continue;
                 };
@@ -581,6 +594,29 @@ impl Game {
             knowledge,
             (actor_state.location, actor_state.orientation),
         ))
+    }
+
+    /// One bounded retry: current movement must admit the first remembered edge,
+    /// while onward planning sees only known topology and disclosed blockers.
+    pub(crate) fn pursuit_detour(
+        &self,
+        actor: ActorId,
+        destination: Location,
+        occupied: &BTreeSet<Location>,
+    ) -> Option<Direction> {
+        let mut search = self.route_search(actor).ok()?;
+        let start = search.start;
+        let mut remaining = crate::ai_approach::DETOUR_NODE_BUDGET;
+        let route = search
+            .route_filtered(destination, &mut remaining, |node, direction, next| {
+                next.0 != start.0
+                    && !occupied.contains(&next.0)
+                    && (node != start
+                        || (!self.condition_blocks_action(actor, &crate::Action::Move(direction))
+                            && self.actor_translation(actor, direction) == Some(next)))
+            })
+            .ok()??;
+        route.first().map(|step| step.direction)
     }
 
     /// Evaluate a prospective disclosed step without moving the actor or

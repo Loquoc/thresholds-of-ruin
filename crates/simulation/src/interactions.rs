@@ -6,6 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use crate::content_ids::EquipmentSlot;
 
+/// The paid source can disappear before its effects and knowledge settle.
+pub(crate) struct ItemWorkSource {
+    pub(crate) identity: crate::ItemIdentity,
+    pub(crate) concealed_scroll_name: Option<String>,
+}
+
 /// Stable index into this actor's anatomy; two rings occupy different sockets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -1573,11 +1579,12 @@ impl Game {
         plan: &crate::abilities::Plan,
         intention: Option<crate::IntentionId>,
         observed: bool,
-        consumed_identity: Option<crate::ItemIdentity>,
+        source: Option<ItemWorkSource>,
     ) -> Result<(), GameError> {
         use crate::lifecycle::{ItemChange, ItemOutcome};
         let work = plan.work();
         let item = work.item().ok_or(GameError::ItemUnavailable)?;
+        let mut learned_scroll = None;
         let change = match work {
             Work::Equip { slot, .. } => {
                 let mut equipment = self
@@ -1662,10 +1669,10 @@ impl Game {
             Work::Drink { .. } | Work::Eat { .. } | Work::Read { .. } | Work::Zap { .. } => {
                 let mut outcome = self.actor_outcome(actor)?;
                 if observed {
-                    outcome
-                        .state
-                        .knowledge
-                        .insert(consumed_identity.ok_or(GameError::ItemUnavailable)?);
+                    let source = source.ok_or(GameError::ItemUnavailable)?;
+                    if outcome.state.knowledge.insert(source.identity) {
+                        learned_scroll = source.concealed_scroll_name;
+                    }
                 }
                 ItemChange::Consumed { actor: outcome }
             }
@@ -1678,7 +1685,11 @@ impl Game {
             work,
             intention,
             change,
-        })
+        })?;
+        if let Some(name) = learned_scroll {
+            self.narrate_gameplay(actor, format!("You recognize the {name}."));
+        }
+        Ok(())
     }
     pub(crate) fn token_reservations_valid(&self, actor: ActorId, allow_detached: bool) -> bool {
         let state = &self.actors[&actor];
