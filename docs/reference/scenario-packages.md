@@ -509,12 +509,61 @@ probability table. Existing carried-supply pools and their source policies are u
 | --- | --- |
 | `rogue.items` | Nine attempts, each with a 36% chance to draw from the 79 weighted choices in `scenarios/rogue/scenario.toml` |
 | `rogue.food_drought` | An additional ration or fruit when the floor sequence has gone too long without food |
-| `rogue.treasure_room` | 1 in 20 floors, 2–9 item attempts from the ordinary weighted table and 4–11 actor attempts at floor depth + 1 |
+| `rogue.treasure_room` | 1 in 20 floors, 2–9 item attempts from its own weighted table and 4–11 actor attempts at floor depth + 1 |
 
 Treasure actor counts and item counts are independent. Treasure actors use the
 ordinary depth bands with `rogue_hostile` AI and `racial_after` growth at depth 26.
 They may spawn in sight where body fit and protected-cell rules allow placement.
 Failed placements are recorded. Revisits and reloads preserve the outcome.
+
+Ordinary replacement arrows have a separate draw weight. Treasure-room loot,
+creature-carried loot, trap arrows, and starting supplies use separate policies.
+Ordinary stacks remain 8–15 arrows. The starting stack remains a seeded uniform
+25–39 arrows (32 on average).
+
+To reproduce a paired balance check, validate both packages, then sample the
+same seeds with the local-only placement survey. The baseline should have the
+same population rules and the old arrow weight. Only the ordinary arrow weight
+should differ. The paired measurement below used the same temporary two-Health
+centaur correction in both local comparison packages so that three previously
+failing seeds could complete. This arrow-weight update does not change creature
+tuning.
+
+```sh
+cargo build --locked -p tor-server --features rogue-loot-survey --example rogue_loot_survey
+target/debug/examples/rogue_loot_survey BASELINE_PACKAGE 0 2048 > before.jsonl
+target/debug/examples/rogue_loot_survey CANDIDATE_PACKAGE 0 2048 > after.jsonl
+python3 scripts/rogue_loot_report.py --before before.jsonl --after after.jsonl
+```
+
+The example reads committed production floor-population receipts for first
+entry to floors 1–15, including skipped placement attempts. It uses controlled
+stair landings and does not simulate ordinary gameplay between floors. Generated
+arrow traps are potential sources, not recovered arrows. The report accepts
+multiple files per arm, so large runs can be split into disjoint seed ranges.
+
+Measured on 2,048 paired seeds (0–2047) across 30,720 actual first entries
+per arm. `>15` means the percentile lies beyond the sampled floors. Food in
+this table is from ordinary loot only; it does not include the food-drought
+guarantee. The report also breaks down all ordinary archetypes and skipped
+attempts by recipe.
+
+| Outcome | Original arrow weight (84) | Tuned arrow weight (633) |
+| --- | ---: | ---: |
+| Ordinary arrow stacks per floor | 0.028 | 0.200 |
+| Seeds with a stack by floor 10 | 25.1% | 87.8% |
+| Seeds with a stack by floor 15 | 34.8% | 95.0% |
+| First-stack floor, median | >15 | 4 |
+| First-stack floor, 90th percentile | >15 | 12 |
+| Seeds with any ten-floor ordinary-arrow drought | 86.2% | 25.6% |
+| Ordinary shortbows per floor | 0.028 | 0.026 |
+| Other ordinary stacks per floor, excluding arrows and shortbows | 3.185 | 3.016 |
+| Ordinary food stacks per floor | 0.520 | 0.491 |
+| Unplaced ordinary attempts, all items | 0 | 0 |
+| Unplaced ordinary arrow attempts | 0 | 0 |
+| Treasure-room arrow stacks | 81 | 81 |
+| Creature-carried arrow stacks | 83 | 83 |
+| Generated arrow traps | 4204 | 4204 |
 
 #### Existing magic-item behavior
 
