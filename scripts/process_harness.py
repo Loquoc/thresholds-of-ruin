@@ -1447,11 +1447,42 @@ class ProcessTestCase(unittest.TestCase):
                            check=True, timeout=10)
 
     def _require_x11_input_focus(self, handle):
-        # Without --window, xdotool uses XTEST rather than XSendEvent. Check
-        # the isolated display's focus before sending device-like input.
+        # Input is sent to the focused window, not addressed with XSendEvent.
         focus = subprocess.check_output(["xdotool", "getwindowfocus", "-f"],
                                         text=True, timeout=10).strip()
         self.assertEqual(focus, handle, "native input requires the ASCII game window in focus")
+
+    def _send_x11_physical_key(self, keysym, down):
+        import ctypes
+
+        # xdotool keydown/keyup can add layout-inferred modifiers, e.g. Alt
+        # to bare F10 with xkeyboard-config 2.46. Inject only the resolved
+        # keycode; callers send their intentional modifiers separately.
+        x11 = ctypes.CDLL("libX11.so.6")
+        xtest = ctypes.CDLL("libXtst.so.6")
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+        x11.XStringToKeysym.restype = ctypes.c_ulong
+        x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        xtest.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                           ctypes.c_int, ctypes.c_ulong]
+        xtest.XTestFakeKeyEvent.restype = ctypes.c_int
+        display = x11.XOpenDisplay(None)
+        self.assertTrue(display, "native input requires an X11 display")
+        try:
+            symbol = x11.XStringToKeysym(keysym.encode("ascii"))
+            self.assertTrue(symbol, f"unknown X11 keysym: {keysym}")
+            code = x11.XKeysymToKeycode(display, symbol)
+            self.assertTrue(code, f"no physical keycode for X11 keysym: {keysym}")
+            self.assertTrue(xtest.XTestFakeKeyEvent(display, code, down, 0),
+                            f"could not send X11 key: {keysym}")
+            x11.XSync(display, False)
+        finally:
+            x11.XCloseDisplay(display)
 
     def native_keys(self, client):
         """Send genuine OS key events to the client's only visible window."""
@@ -1476,7 +1507,7 @@ class ProcessTestCase(unittest.TestCase):
         def key(name, down):
             self._require_x11_input_focus(handle)
             keysym = {"PageUp": "Prior", "PageDown": "Next"}.get(name, name)
-            subprocess.run(["xdotool", "keydown" if down else "keyup", keysym], check=True, timeout=10)
+            self._send_x11_physical_key(keysym, down)
         return key
 
 

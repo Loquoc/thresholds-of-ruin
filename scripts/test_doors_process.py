@@ -61,9 +61,16 @@ class DoorProcesses(ProcessTestCase):
         watched = self.request(observer, {"type":"snapshot"})
         self.assertSpectatorStateEqual(watched["state"], closed_again["state"])
         self.assertEqual(watched["history"][-1]["content"]["event"]["type"], "door_changed")
-        # Native S saves and closes; successful exit destroys the key target.
+        # A native save request must be confirmed before the window closes.
         key("Shift_L", True)
-        key("s", True)
+        try:
+            prompt = self.native_press(window, key, "s", "save_quit")
+        finally:
+            if window.child.poll() is None:
+                key("Shift_L", False)
+        self.assertEqual(prompt.get("close_dialog"), "confirm")
+        self.assertEqual(prompt["state"], closed_again["state"])
+        self.native_text(window, "y")
         self.assertEqual(window.child.wait(timeout=15), 0)
         self.assertTrue(capture.read_bytes().startswith(b"P6\n1200 800\n255\n"))
         player.stop(); observer.stop(); server.stop()
