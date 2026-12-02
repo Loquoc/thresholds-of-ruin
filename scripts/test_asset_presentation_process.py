@@ -132,7 +132,7 @@ class AssetPresentationProcesses(ProcessTestCase):
                  for tile in frame["map_tiles"] if tile["kind"] == "item"}
         self.assertEqual(tiles[(0, 1)], ("!", 0xFFBF3F))
         self.assertEqual(tiles[(1, 1)], ("!", 0xA6A3AE))
-        self.assertEqual(tiles[(2, 1)], ("?", 0xFFFFFF))
+        self.assertEqual(tiles[(2, 1)], ("?", 0xF4DF9B))
 
     def test_native_client_repairs_an_asset_disclosed_only_in_self_appearance(self):
         package = prepare(self)

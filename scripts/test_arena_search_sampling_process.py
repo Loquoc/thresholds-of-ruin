@@ -30,18 +30,21 @@ class SearchSamplingProcesses(unittest.TestCase):
             self.assertEqual(json.loads(first.stdout), next_proposal(state))
             self.assertEqual(verify().stdout, first.stdout)
             self.assertEqual(path.read_bytes(), original)
-            old = copy.deepcopy(state)
-            old["environment"]["packages"].update(
+            for old_packages in (
                 {"optuna": "5.0.0", "numpy": "2.5.4", "sqlalchemy": "2.1.8", "PyYAML": "6.0.3"},
-            )
-            old["header_sha256"] = hash_json({key: old[key] for key in
-                                             ("format", "seed", "space", "environment")})
-            path.write_text(json.dumps(old), encoding="utf-8")
-            historical = path.read_bytes()
-            rejected = verify()
-            self.assertEqual(rejected.returncode, 2)
-            self.assertIn("environment differs from retained history", rejected.stderr)
-            self.assertEqual(path.read_bytes(), historical)
+                {"packaging": "26.3"},
+            ):
+                with self.subTest(old_packages=old_packages):
+                    old = copy.deepcopy(state)
+                    old["environment"]["packages"].update(old_packages)
+                    old["header_sha256"] = hash_json({key: old[key] for key in
+                                                     ("format", "seed", "space", "environment")})
+                    path.write_text(json.dumps(old), encoding="utf-8")
+                    historical = path.read_bytes()
+                    rejected = verify()
+                    self.assertEqual(rejected.returncode, 2)
+                    self.assertIn("environment differs from retained history", rejected.stderr)
+                    self.assertEqual(path.read_bytes(), historical)
             bad = copy.deepcopy(state)
             bad["records"][-1]["value"] = 100
             path.write_text(json.dumps(bad), encoding="utf-8")
