@@ -20,6 +20,7 @@ own implemented behavior. Preserve useful rationale and label future work explic
 | [Scripting](scripting.md) | Accepted Luau runtime; original rationale and open questions beyond the first milestone |
 | [Planes](planes.md) | Implemented coexisting planes, overlaps and generator identity blocks; the planes reference owns behavior |
 | [Presentation](presentation.md) | Implemented vocabulary foundations plus future authoring/traits/player choices |
+| [Scenario atmospherics](scenario-atmospherics.md) | Proposed biome recipes, face decoration, scenario coverage and client rollout |
 | [Appearance composition](appearance-composition-contract.md) | First slice versus proposed general disclosure/composition contract |
 | [3D art continuation](3d-art-continuation.md) | Implemented art foundations, visual-review limits and unfinished model work |
 | [Model handoff](procedural-model-handoff.md) | Retained boundary/design and implementation handoff |

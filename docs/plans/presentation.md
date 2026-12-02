@@ -264,6 +264,10 @@ assembled from the cache.
 
 ## Atmosphere
 
+- The [scenario atmospherics proposal](scenario-atmospherics.md) develops
+  this design for places. It proposes server placement of shared marks,
+  client-local rendering variation and optional ASCII map treatment. Its
+  scenario coverage and process checks define the proposed implementation sequence.
 - Themes carry place traits. With no scenario opinion, clients choose from the
   vocabulary's defaults by deterministic place seeds (region and cell keys), so
   a place always looks and reads the same.
