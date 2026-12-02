@@ -542,7 +542,10 @@ class DetectionChartAsciiProcesses(ProcessTestCase):
         capture = self.directory / "detection-chart-modal.ppm"
         window = self.launch("tor-client-ascii", ["--connect", relay.address, "--actor", "1",
                              "--automation", "--capture", capture], token=SPECTATOR_TOKEN)
-        initial = self.ascii_frame(window, lambda frame: frame.get("state") and not frame["busy"])
+        initial = self.ascii_frame(window, lambda frame: frame.get("state") and not frame["busy"]
+            and any(frame["map_hydration"][flag] for flag in ("complete", "failed", "limited")))
+        self.assertTrue(initial["map_hydration"]["complete"], initial["map_hydration"])
+        self.assertFalse(initial["map_hydration"]["failed"] or initial["map_hydration"]["limited"])
         self.assertTrue(initial["window_open"])
         self.assertEqual(initial["role"], "spectator")
         self.assertFalse(initial["has_control"])

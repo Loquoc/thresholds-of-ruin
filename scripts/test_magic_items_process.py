@@ -287,8 +287,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         remaining = hallucination_item(mapped, scroll["id"])
         self.assertEqual((remaining["quantity"], remaining["name"], remaining["identified"]),
                          ("1", "scroll of magic mapping", True))
-        self.assertEqual(self.detection_memory(owner, mapped), ordinary_memory,
-                         "paid Mapping does not acquire ordinary map cells or action keys")
+        self.assert_mapping_adds_only_terrain(owner, before_mapping, mapped, ordinary_memory)
         _, mapping_requested, mapping_pages = self.detection_pages(owner, "mapping")
         self.assertGreaterEqual(len(mapping_pages), 3, "Mapping must cross real wire page boundaries")
         mapping_rows = detection.rows(mapping_pages)
@@ -809,7 +808,12 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertNotIn("aggravate monster", json.dumps(first["state"]))
 
         def settled_window(frame):
-            return frame["state"] and not frame["busy"] and frame["can_admit_intention"]
+            # Queue admission can reopen while the old observation still
+            # shows pickup recovery. A later replacement can close the picker.
+            return (frame["state"] and not frame["busy"] and frame["can_admit_intention"]
+                    and frame["observation_current"] and frame["character_ready"]
+                    and not frame["intentions"]
+                    and int(observation(frame)["combat"]["recovery_remaining"]) == 0)
 
         def read_only_scroll(frame):
             previous, = items(frame, "scroll")
@@ -2109,6 +2113,24 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                                   if key not in ("last_seen_tick", "last_seen_revision")}, sort_keys=True)
                       for cell in frame["memory"])
 
+    def assert_mapping_adds_only_terrain(self, client, before, after, prior_memory):
+        prior = set(prior_memory)
+        mapped = set(self.detection_memory(client, after))
+        self.assertTrue(prior <= mapped, "Mapping must preserve already observed facts")
+        fresh = [json.loads(row) for row in mapped - prior]
+        self.assertTrue(fresh, "the certified room adds previously unknown terrain")
+        self.assertTrue(any(row["position"] == {"x": 29, "y": 12, "z": 0} for row in fresh),
+                        "the far floor-side wall anchor must be mapped")
+        for row in fresh:
+            self.assertEqual(row["ground_items"], [])
+            self.assertIsNone(row["object_presentation"])
+            self.assertIsNone(row["trap"])
+            self.assertIsNone(row["door"])
+            self.assertFalse(row["place_hint"] or row["stairs_up"] or row["stairs_down"])
+        for field in ("position", "visible_cells", "visible_actors", "ground_items"):
+            self.assertEqual(observation(after)[field], observation(before)[field],
+                             "Mapping must not acquire current sight or action targets")
+
     def detection_use(self, owner, peer, identity):
         before = self.snapshot(owner)
         selected = hallucination_item(before, identity)
@@ -2229,8 +2251,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         remaining = hallucination_item(mapped, scroll["id"])
         self.assertEqual((remaining["quantity"], remaining["name"], remaining["identified"]),
                          ("1", "scroll of magic mapping", True))
-        self.assertEqual(self.detection_memory(owner, mapped), ordinary_memory,
-                         "paid Mapping does not acquire ordinary map cells or action keys")
+        self.assert_mapping_adds_only_terrain(owner, before_mapping, mapped, ordinary_memory)
         _, mapping_requested, mapping_pages = self.detection_pages(owner, "mapping")
         self.assertGreaterEqual(len(mapping_pages), 3, "Mapping must cross real wire page boundaries")
         mapping_rows = detection.rows(mapping_pages)

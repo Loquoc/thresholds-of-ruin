@@ -2099,9 +2099,56 @@ a Nymph during the reach. It compares both fey rigs during the reach and
 the tuck for all three falls, checking both arms, unchanged lower-body
 motion, and convergence to the ordinary fall.
 
+### Cargo-deny workflow pin
+
+The advisory-only workflow's contract test still expected the previous
+cargo-deny action pin after the reviewed update. Linux and Windows
+failed the same stale assertion; the scans themselves passed. The test
+now expects the reviewed pin and still checks exact scope, permissions,
+bounds and blocking behavior.
+
+### Arena sampler and packaging dependency agreement
+
+The lock-to-allowlist assertion caught one stale dependency pin after an
+automated wheel update: packaging 26.4 in the requirements versus 26.3 in
+the sampler. Align both pins and keep the CLI witness for rejecting older
+retained histories without writing them. The CLI now separately covers a
+26.3 packaging history as well as the earlier multi-package refresh.
+
+### ASCII item appearance palette
+
+The existing native map test for disclosed assets still expected a scroll
+to be white after #132 intentionally made scrolls parchment-colored.
+Both hosted platforms observed the expected parchment value and failed
+the stale assertion (one fixture defect, two executions). The native
+test now checks parchment and still checks both disclosed potion colors
+independently; the inventory and identified-potion witnesses are unchanged.
+
 ### ASCII condition status
 
 One presentation omission: the compact ASCII HUD did not surface the personal
 condition facts already present in the snapshot. A fitted-row regression first
 failed with both active labels absent. The native witness checks simultaneous
 authored status names, an undisclosed peer status, persistence and clearing.
+
+### Save 78 and Mapping qualification follow-up
+
+The archive cutover invalidated seven server test expectations: six
+used the missing save-78 scenario corpus and one still expected format
+77. The real writer emitted a byte-identical scenario corpus under the
+new golden name; the save-77 corpus was not changed.
+
+Two Detection history tests still expected paid Mapping to leave
+explored terrain unchanged. They now verify that existing memory is
+preserved, newly mapped terrain is non-actionable, and current sight
+does not change. The native modal takes its comparison baseline after
+ordinary map hydration, so delayed memory does not masquerade as a
+chart-navigation action. Chart contents, history and no-action checks
+remain independent.
+
+In release CI the scroll narration witness opened its read menu while
+the previous pickup still had recovery remaining. One frame exposed
+the picked-up scroll and allowed queue admission, but the next settled
+observation replaced the menu. The test now waits for the current,
+recovered character view before reading. Its learned-identity, cursed
+wail, repeat and journal checks are unchanged.

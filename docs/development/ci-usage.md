@@ -268,6 +268,23 @@ retention or test workloads. It keeps the existing external evidence limits
 and both post-merge readers, and avoids an unusable retained plan rather than
 treating missing smoke evidence as success.
 
+## December 2 cargo-deny action update
+
+Dependabot PR #145 updates the pinned action in both dependency workflows.
+The upstream wrapper diff changes only the cargo-deny release selected by
+its Dockerfile, from 0.22.0 to 0.22.2. The base image, entrypoint, inputs,
+release destination, commands, permissions, triggers, runner types,
+timeouts and artifacts are unchanged. The embedded patch releases correct
+scoped advisory emission when several crate versions are present, exit
+status across output formats, workspace dependency accounting for source
+replacement, and malformed package-spec handling. They add a diagnostic for
+ignored advisories with a compatible patched release; this candidate does
+not set a new override or change the existing explicit direct and transitive
+unmaintained advisory coverage. The manual check remains advisory-only.
+See the upstream [0.22.1](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.1)
+and [0.22.2](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.2) notes.
+
+
 ## November 25 cargo-deny action update
 
 Both dependency workflows update the same pinned action, from 2.1.1 to
@@ -362,3 +379,19 @@ analysis CLI against temporary files. The source references also associate
 the fall and position study modules with the existing local game-server
 tests, and the player module with the cohort tests. These entries let the
 existing planner select the affected tests.
+
+## December 2 arena packaging dependency update
+
+Dependabot PR #147 moves packaging from 26.3 to 26.4 in the arena test
+environment. The existing install remains wheel-only and hash-pinned; keep
+only the universal wheel SHA-256, not the source distribution. Packaging
+26.4 needs Python 3.10 or newer, satisfied by the supported CI runners.
+The sampler's exact dependency allowlist moves in step with the lock. A
+retained sampling history stamped with packaging 26.3 is rejected unchanged
+by the existing environment match instead of being silently replayed under a
+different environment. This does not change game saves or the protocol.
+The Python tool job does not perform an arena search on hosted runners.
+No commands, jobs, triggers, permissions, outbound destinations, runner
+types, timeouts, caches, artifacts, or retention change.
+See the [upstream release](https://pypi.org/project/packaging/26.4/)
+and [wheel listing](https://pypi.org/project/packaging/26.4/#files).
