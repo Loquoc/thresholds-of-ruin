@@ -60,6 +60,7 @@ grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 
 | Area | Current capability | Exact owner |
 | --- | --- | --- |
+| Biomes | Understone Passage connects a limestone gallery, a cooled basalt tube and an ancient ashlar cistern, with face details shared by Text, ASCII and 3D. | [Play and author the biomes](reference/scenario-packages.md#understone-passage) |
 | Default adventure | Five-chamber retrieval/escape dungeon, persistent death, shared Text/ASCII play | [Gameplay](play/gameplay.md) |
 | Clients | Text parsing/clarification, graphical ASCII with NetHack-shaped controls, headless JSON-lines automation, private save-owned image/text captures, an ASCII screenshot key available in menus, playtest report notes, spectators and explicit control transfer | [Clients](architecture/clients.md), [Text](play/text.md), [ASCII](play/ascii.md), [headless](reference/headless.md) |
 | Simulation | One mutation owner, admitted intentions, deterministic scheduling, private candidates, paid immutable plans, pause/resume/cancel and partial-sequence debt | [Cycle](architecture/simulation-cycle.md), [actions](architecture/simulation.md) |

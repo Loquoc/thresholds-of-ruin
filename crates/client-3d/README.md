@@ -9,9 +9,10 @@ Offline [scripted model review](review-scripts/README.md#windowless-capture) als
 supports `--offscreen` PNG capture without a window or display server, using a
 hardware or software graphics adapter. Normal windowed play is unchanged.
 
-Live play currently omits disclosed terrain two or more levels above the
-character's feet, keeping the overhead view open. Nearby walls retain their
-camera cutaway. There is no ceiling display toggle.
+In live play the camera lowers walls that stand between it and the character's
+visible floor, creatures, or items. Doorways and stairs keep their usual models.
+A narrow edge of a disclosed ceiling can show attached formations where it
+meets a wall. Rotate the camera with Q or E to inspect the room from another side.
 
 Windows defaults to Direct3D 12 for live play and both offline showcases.
 All three modes use single-sample rendering and Bevy's built-in FXAA.
@@ -1006,10 +1007,9 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   Remembered terrain stays dim. Shared map hydration restores terrain after
   reconnecting, without inventing live actors, item targets or door controls.
   The player's warm fill is artistic lighting, not a simulated portable torch.
-- Walls down: rock on the camera's side of the character is cut to a
-  knee-high stub across the view, so the near row of every room (stairs,
-  items, creatures) stays visible; taller rock nearer the character dissolves
-  in a dithered circle as before.
+- An intervening wall shows a solid cross section near the floor. Turning the
+  camera restores the full wall when it clears the sightline. The character's
+  current view determines which cells can open the cutaway.
 - Overlay map: N shows or hides a see-through map of the character's level
   centred on the screen, turning with the camera so the camera's heading is
   always up (an N marker on the rim points north). It shows seen and (dimmer)

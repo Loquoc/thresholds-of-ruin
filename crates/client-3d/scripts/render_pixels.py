@@ -122,3 +122,34 @@ def portrait_pixels(data, bounds):
         if seeds > 1000 and not touches_edge and size > largest[0]:
             largest = (size, (ys[high] - ys[low]) / ((bottom - top) * height))
     return sum(colored), largest[1]
+
+def front_rim_gaps(width, height, channels, rows):
+    """Measure sky-colored slits bounded by rock on the near edge of the pillar fixture."""
+    from itertools import groupby
+
+    # At the registered north-facing camera and distance 14, this span crosses
+    # the clear foreground wall to the right of the player, outside the HUD.
+    covered = 0
+    gaps = 0
+    for sample in range(21):
+        x = int(width / 2 + height * (0.08 + 0.016 * sample))
+        if x >= width:
+            continue
+        offset = x * channels
+
+        def brightness(y):
+            return max(rows[y][offset:offset + 3])
+
+        sky = brightness(int(height * 0.91))
+        values = [brightness(y) for y in range(int(height * 0.64), int(height * 0.88))]
+        rock = [i for i, value in enumerate(values) if value > sky + 32]
+        if not rock or rock[-1] - rock[0] < height * 0.03:
+            continue
+        covered += 1
+        # A slit must have rock on both sides. The sky beyond the silhouette
+        # and a one-pixel antialiasing transition do not count.
+        interior = values[rock[0]:rock[-1] + 1]
+        if any(sum(1 for _ in run) >= max(3, round(height * 0.009))
+               for dark, run in groupby(interior, key=lambda value: value <= sky + 16) if dark):
+            gaps += 1
+    return covered, gaps

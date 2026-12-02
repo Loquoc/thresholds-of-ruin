@@ -1255,6 +1255,54 @@ fn a_place_seen_before_is_named_briefly() {
 }
 
 #[test]
+fn look_uses_the_disclosed_style_of_each_lit_face() {
+    let mut s = walled(&["#####", "#.@.#", "#####"]);
+    let recipe = |pattern: &str| AtmosphereView {
+        gravity: Some([0, 0, -1]),
+        decorations: vec![DecorationRuleView {
+            id: "ribs".into(),
+            pattern: pattern.into(),
+            on: FaceSelector::Any,
+            coverage: DecorationCoverage::Dense,
+            tone: None,
+        }],
+        ..Default::default()
+    };
+    s.observation.atmosphere = Some(recipe("mark.stain"));
+    s.observation.cell_styles = vec![recipe("relief.columns")];
+    for cell in s
+        .observation
+        .visible_cells
+        .iter_mut()
+        .filter(|cell| cell.wall)
+    {
+        cell.style = Some(0);
+        cell.visible_faces = 1;
+    }
+    let wall = s
+        .observation
+        .visible_cells
+        .iter_mut()
+        .find(|cell| cell.wall)
+        .unwrap();
+    wall.lit = false;
+    wall.face_overrides.push(FaceOverrideView {
+        face: 0,
+        marks: vec!["mark.tool".into()],
+        ..Default::default()
+    });
+    let look = tor_client_text::adventure::look_with(&s, &Palette::default(), &NO_PLACES);
+    assert!(look.contains("basalt columns"), "{look}");
+    assert!(!look.contains("mineral staining"), "{look}");
+    assert!(!look.contains("shallow tool nicks"), "{look}");
+    let walls = said("examine walls", &s);
+    assert!(walls.contains("basalt columns"), "{walls}");
+    assert!(!walls.contains("shallow tool nicks"), "{walls}");
+    let floor = said("examine floor", &s);
+    assert!(!floor.contains("basalt columns"), "{floor}");
+}
+
+#[test]
 fn look_leaves_the_objective_to_status() {
     let mut s = walled(&["#####", "#.@.#", "#####"]);
     s.observation.combat = Some(

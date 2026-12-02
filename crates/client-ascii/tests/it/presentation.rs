@@ -2802,6 +2802,68 @@ fn fitted_status_preserves_paused_state_with_large_counters() {
 }
 
 #[test]
+fn dark_faces_do_not_disclose_marks_in_look_mode() {
+    let mut snapshot = state().reset_snapshot().unwrap();
+    let o = &mut Arc::make_mut(&mut snapshot.state).observation;
+    o.ground_items.clear();
+    o.visible_actors.clear();
+    let cell = o
+        .visible_cells
+        .iter_mut()
+        .find(|cell| {
+            cell.position.x == o.position.x + 1
+                && cell.position.y == o.position.y
+                && cell.position.z == o.position.z
+        })
+        .unwrap();
+    cell.wall = true;
+    cell.visible_faces = 5;
+    cell.style = Some(0);
+    cell.face_overrides = vec![
+        FaceOverrideView {
+            face: 0,
+            marks: vec!["mark.tool".into()],
+            suppress_procedural: true,
+            ..Default::default()
+        },
+        FaceOverrideView {
+            face: 2,
+            marks: vec!["relief.spiral".into()],
+            ..Default::default()
+        },
+    ];
+    let position = cell.position;
+    o.cell_styles = vec![AtmosphereView {
+        surface: Some("stone.basalt".into()),
+        ..Default::default()
+    }];
+    for lit in [true, false] {
+        let mut snapshot = snapshot.clone();
+        let cell = Arc::make_mut(&mut snapshot.state)
+            .observation
+            .visible_cells
+            .iter_mut()
+            .find(|cell| cell.position == position)
+            .unwrap();
+        cell.lit = lit;
+        let state = ClientState::from_snapshot(snapshot).unwrap();
+        let description =
+            tor_client_ascii::describe(&state, &Default::default(), position.x, position.y);
+        assert_eq!(
+            description.contains("shallow tool nicks"),
+            lit,
+            "{description}"
+        );
+        assert_eq!(description.contains("carved spirals"), lit, "{description}");
+        assert_eq!(
+            description.contains("charcoal basalt"),
+            lit,
+            "{description}"
+        );
+    }
+}
+
+#[test]
 fn discovered_trap_draws_and_selected_adjacent_look_examines_without_moving() {
     for key in [Key::Period, Key::Enter, Key::Wait] {
         assert_look_examines_adjacent_trap(key);

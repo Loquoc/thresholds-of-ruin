@@ -1,0 +1,17 @@
+id = 1
+name = "Spring Gallery"
+zone = "gallery"
+size = [9, 7, 4]
+chamber = true
+lit = true
+gravity = [0, 0, -1]
+anchors = { start = [2, 3, 0], gate = [8, 3, 0] }
+places = [{ at = [2, 3, 0], name = "Spring Gallery" }]
+walls = [
+    [0, 0, 0], [0, 0, 1], [0, 0, 2], [0, 0, 3],
+    [1, 0, 0], [1, 0, 1], [0, 1, 0], [0, 1, 1],
+    [5, 5, 0], [5, 5, 1], [5, 6, 0], [5, 6, 1], [5, 6, 2],
+    [8, 2, 0], [8, 2, 1], [8, 4, 0], [8, 4, 1],
+]
+portals = [{ at = [8, 3, 0], direction = "east", to = "2/gate", height = 2 }]
+doors = [{ id = 1, at = [8, 3, 0], open = true, height = 2 }]

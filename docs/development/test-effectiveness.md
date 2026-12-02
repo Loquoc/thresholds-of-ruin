@@ -57,6 +57,19 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Biome boundaries and disguised doors
+
+A view across a biome boundary can contain a styled cell and an unstyled
+neighbor. The observation helper used to give that neighbor the observer's
+material. Keep both cells in the same test. Change only the style table in a
+second test to exercise the decision to redraw a stationary picture.
+
+A disguised closed door and an ordinary wall in the same opening must report
+the same exposed faces. Comparing the two barriers from the same eye position
+caught a zero face mask on the door. The world regression exercises both sight
+implementations. Text and ASCII inspect the marks on currently illuminated
+faces.
+
 ## Magic Mapping and an already-hydrated viewport
 
 A paid read already saved a historical chart, but the server did not add its

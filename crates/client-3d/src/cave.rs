@@ -46,9 +46,13 @@ pub struct CaveExtension {
     pub sums: Option<Handle<Image>>,
 }
 
+mod cutaway;
+mod relief;
 #[cfg(test)]
 mod tests;
 mod uniform;
+pub use cutaway::RoofLip;
+use relief::FaceMarks;
 pub use uniform::CaveParams;
 
 impl MaterialExtension for CaveExtension {
@@ -149,6 +153,17 @@ pub enum CaveForm {
     Packed,
 }
 
+impl CaveForm {
+    fn displacement(self) -> f32 {
+        match self {
+            Self::Sculpted => 1.0,
+            Self::Packed => 0.35,
+            Self::Cut => 0.2,
+            Self::Coursed | Self::Planked => 0.0,
+        }
+    }
+}
+
 /// Visual rock/material palette derived from `AtmosphereView`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CaveSurface {
@@ -159,10 +174,11 @@ pub enum CaveSurface {
     Limestone,
     Basalt,
     GreyMist,
+    Ancient,
 }
 
 impl CaveSurface {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Sculpted,
         Self::Stone,
@@ -170,6 +186,7 @@ impl CaveSurface {
         Self::Limestone,
         Self::Basalt,
         Self::GreyMist,
+        Self::Ancient,
     ];
 
     pub const fn index(self) -> usize {
@@ -180,6 +197,7 @@ impl CaveSurface {
             Self::Limestone => 3,
             Self::Basalt => 4,
             Self::GreyMist => 5,
+            Self::Ancient => 6,
         }
     }
 
@@ -191,11 +209,12 @@ impl CaveSurface {
             Self::Limestone => 0.52,
             Self::Basalt => 0.94,
             Self::GreyMist => 0.90,
+            Self::Ancient => 0.89,
         }
     }
 
     /// Shader uniform `CaveParams` for this surface material.
-    /// `light.w` encodes the procedural shader mode (`0.0..=5.0`).
+    /// `light.w` encodes the procedural shader mode.
     pub fn cave_params(self) -> CaveParams {
         let mut params = CaveParams::default();
         let (wall_a, wall_b, floor_a, floor_b, moss, accent, mode) = match self {
@@ -253,6 +272,15 @@ impl CaveSurface {
                 Vec4::new(0.56, 0.58, 0.62, 1.0),
                 5.0,
             ),
+            Self::Ancient => (
+                Vec4::new(0.17, 0.12, 0.075, 1.0),
+                Vec4::new(0.42, 0.34, 0.23, 1.0),
+                Vec4::new(0.16, 0.13, 0.10, 1.0),
+                Vec4::new(0.34, 0.28, 0.20, 1.0),
+                Vec4::new(0.12, 0.11, 0.08, 0.0),
+                Vec4::new(0.52, 0.40, 0.24, 1.0),
+                6.0,
+            ),
         };
         params.wall_a = wall_a;
         params.wall_b = wall_b;
@@ -308,6 +336,7 @@ impl CaveStyle {
             CaveSurface::GreyMist
         } else {
             match atmo.surface.as_deref() {
+                Some("stone.ashlar") => CaveSurface::Ancient,
                 Some(s) if s.starts_with("stone.limestone") => CaveSurface::Limestone,
                 Some(s) if s.starts_with("stone.basalt") => CaveSurface::Basalt,
                 Some(s) if s.starts_with("wood") => CaveSurface::Wood,
@@ -317,10 +346,12 @@ impl CaveStyle {
                 _ => CaveSurface::Sculpted,
             }
         };
-        let formations = atmo
-            .decorations
-            .iter()
-            .any(|r| r.pattern.starts_with("formation."));
+        let formations = atmo.decorations.iter().any(|r| {
+            matches!(
+                r.pattern.as_str(),
+                "formation.crystal" | "formation.spire" | "formation.rubble"
+            )
+        });
         // Convert observer-frame TOR gravity `(x, south, up)` to Bevy support normal `(x, up, south)`.
         let support_dir = match atmo.gravity {
             Some([0, 0, 0]) => IVec3::ZERO,
@@ -348,6 +379,31 @@ pub struct FaceStyle {
     pub relief_faces: u8,
     pub incised_faces: u8,
     pub cut_faces: u8,
+    marks: [FaceMarks; 6],
+}
+
+impl FaceStyle {
+    pub fn set_resolved(
+        &mut self,
+        face: u8,
+        resolved: &tor_client_common::atmosphere::ResolvedFace<'_>,
+    ) {
+        let bit = 1 << face;
+        if resolved.form == Some("shell.cut") {
+            self.cut_faces |= bit;
+        }
+        for &mark in &resolved.marks {
+            if mark == "relief.ribs" || mark.starts_with("relief.ribs.") {
+                self.relief_faces |= bit;
+            } else if (mark == "relief.incised" || mark.starts_with("relief.incised."))
+                && resolved.surface != Some("stone.ashlar")
+            {
+                self.incised_faces |= bit;
+            } else {
+                self.marks[usize::from(face)].add(mark);
+            }
+        }
+    }
 }
 
 fn bevy_dir_to_tor_face(d: IVec3) -> Option<u8> {
@@ -374,6 +430,8 @@ pub struct CaveWorld {
     /// Absent cells use `CaveStyle::default()` (sculpted crystal cave).
     pub cell_styles: HashMap<IVec3, CaveStyle>,
     pub face_styles: HashMap<IVec3, FaceStyle>,
+    cut_level: Option<i32>,
+    pub roof_lips: HashMap<IVec3, RoofLip>,
     displacement: HashMap<IVec3, Vec3>,
 }
 
@@ -445,12 +503,12 @@ impl CaveWorld {
         let mut dirty = HashSet::new();
         for (cell, st) in &cell_styles {
             if self.cell_styles.get(cell) != Some(st) {
-                dirty.insert(chunk_of(*cell));
+                Self::dirty_shared_edges(&mut dirty, *cell);
             }
         }
         for cell in self.cell_styles.keys() {
             if !cell_styles.contains_key(cell) {
-                dirty.insert(chunk_of(*cell));
+                Self::dirty_shared_edges(&mut dirty, *cell);
             }
         }
         for (cell, fs) in &face_styles {
@@ -470,6 +528,41 @@ impl CaveWorld {
 
     fn solid(&self, cell: IVec3) -> bool {
         self.solids.contains_key(&cell)
+    }
+
+    fn dirty_shared_edges(dirty: &mut HashSet<IVec3>, cell: IVec3) {
+        let lo = chunk_of(cell - IVec3::ONE);
+        let hi = chunk_of(cell + IVec3::ONE);
+        for x in lo.x..=hi.x {
+            for y in lo.y..=hi.y {
+                for z in lo.z..=hi.z {
+                    dirty.insert(IVec3::new(x, y, z));
+                }
+            }
+        }
+    }
+
+    /// All solids meeting at this edge/corner use the least displaced form.
+    /// A cave against masonry therefore meets the straight mortar line exactly.
+    fn edge_displacement(&self, cell: IVec3, lattice: IVec3, mut amount: f32) -> f32 {
+        if self.cell_styles.is_empty() {
+            return amount;
+        }
+        // A component is ±1 only on a boundary plane, 0 between them.
+        let edge = (lattice - cell * (2 * N)) / N;
+        let lo = edge.min(IVec3::ZERO);
+        let hi = edge.max(IVec3::ZERO);
+        for x in lo.x..=hi.x {
+            for y in lo.y..=hi.y {
+                for z in lo.z..=hi.z {
+                    let at = cell + IVec3::new(x, y, z);
+                    if let Some(style) = self.cell_styles.get(&at).filter(|_| self.solid(at)) {
+                        amount = amount.min(style.form.displacement());
+                    }
+                }
+            }
+        }
+        amount
     }
 
     /// Displacement at a lattice point, identical for every face sharing it.
@@ -498,15 +591,30 @@ impl CaveWorld {
             let rock = &mut builders[cell_style.surface.index()];
             let tint = cell_style.tint();
             let appearance = Appearance::terrain(solid.seen, solid.lit);
+            let mut cap_edges = Vec::new();
+            let level = self.cut_level;
             for d in DIRS {
-                if self.solid(cell + d) {
+                let buried = self.solid(cell + d);
+                if buried && (d.y != 0 || !level.is_some_and(|y| cell.y >= y)) {
                     continue;
                 }
+                rock.owner = cutaway::owner(cell, if buried { Some(d) } else { None });
                 // A floor is seen from the open square it supports. A known
                 // wall also takes that face's chart state where available.
                 rock.coverage = self.open.get(&(cell + d)).copied().unwrap_or(appearance);
-                self.face(rock, cell, d, tint, cell_style.form);
+                let first = rock.positions.len();
+                self.face(rock, cell, d, tint, cell_style);
+                if level == Some(cell.y) && d.y == 0 {
+                    cutaway::slice_edges(
+                        &rock.positions[first..],
+                        cell.y as f32 - 0.15,
+                        &mut cap_edges,
+                    );
+                }
             }
+            rock.coverage = appearance;
+            cutaway::cap(rock, cell, &cap_edges);
+            rock.owner = cutaway::owner(cell, None);
             if cell_style.formations && cell_style.support_dir != IVec3::ZERO {
                 let above = cell + cell_style.support_dir;
                 if let Some(&open) = self
@@ -518,6 +626,13 @@ impl CaveWorld {
                     self.decorate(rock, &mut crystals, &mut lights, cell, solid, tint);
                 }
             }
+        }
+        for (&cell, lip) in self
+            .roof_lips
+            .iter()
+            .filter(|(at, _)| chunk_of(**at) == chunk)
+        {
+            lip.mesh(cell, &mut builders[lip.surface.index()]);
         }
         let mut finished = builders.map(Builder::finish);
         let rock = finished[CaveSurface::Sculpted.index()].take();
@@ -538,50 +653,7 @@ impl CaveWorld {
         }
     }
 
-    fn form_displacement(form: CaveForm) -> f32 {
-        match form {
-            CaveForm::Sculpted => 1.0,
-            CaveForm::Packed => 0.35,
-            CaveForm::Cut => 0.2,
-            // Architectural masonry and planked timber use crisp straight planes
-            // so walls, corners, and doorways stay razor-sharp and watertight.
-            CaveForm::Coursed | CaveForm::Planked => 0.0,
-        }
-    }
-
-    /// Displacement scale for a boundary vertex at `lattice`, shared identically
-    /// across every adjoining solid cell touching `lattice`.
-    fn shared_edge_displacement(&self, lattice: IVec3, default_disp: f32) -> f32 {
-        let s = 2 * N;
-        let axis_cells = |coord: i32| -> [Option<i32>; 2] {
-            if (coord - N).rem_euclid(s) == 0 {
-                [
-                    Some((coord - N).div_euclid(s)),
-                    Some((coord + N).div_euclid(s)),
-                ]
-            } else {
-                [Some((coord + N).div_euclid(s)), None]
-            }
-        };
-        let xs = axis_cells(lattice.x);
-        let ys = axis_cells(lattice.y);
-        let zs = axis_cells(lattice.z);
-        let mut min_disp = default_disp;
-        for cx in xs.into_iter().flatten() {
-            for cy in ys.into_iter().flatten() {
-                for cz in zs.into_iter().flatten() {
-                    let neighbor = IVec3::new(cx, cy, cz);
-                    if self.solid(neighbor) {
-                        let style = self.cell_styles.get(&neighbor).copied().unwrap_or_default();
-                        min_disp = min_disp.min(Self::form_displacement(style.form));
-                    }
-                }
-            }
-        }
-        min_disp
-    }
-
-    fn face(&mut self, out: &mut Builder, cell: IVec3, d: IVec3, dim: Vec3, form: CaveForm) {
+    fn face(&mut self, out: &mut Builder, cell: IVec3, d: IVec3, dim: Vec3, style: CaveStyle) {
         let u = if d.y != 0 { IVec3::X } else { IVec3::Y };
         let v = d.cross(u);
         // Lattice units are 1/(2N) of a cell, so cell edges land on integers.
@@ -590,30 +662,40 @@ impl CaveWorld {
         let mut grid = [[Vec3::ZERO; (N + 1) as usize]; (N + 1) as usize];
         let mut shade = [[1.0f32; (N + 1) as usize]; (N + 1) as usize];
         let front = cell + d;
-        let face_style = self.face_styles.get(&cell).copied().unwrap_or_default();
-        let face_bit = bevy_dir_to_tor_face(d).map_or(0u8, |f| 1u8 << f);
+        // A cut through contiguous rock exposes its common interior interface.
+        // Both cells must slice the same triangles, even across material/chunk
+        // boundaries. Exterior decoration belongs only on actual exposed faces.
+        let buried = self.solid(front);
+        let face_style = self
+            .face_styles
+            .get(&cell)
+            .filter(|_| !buried)
+            .copied()
+            .unwrap_or_default();
+        let face = bevy_dir_to_tor_face(d).expect("cardinal cave face");
+        let face_bit = 1u8 << face;
         let has_ribs = (face_style.relief_faces & face_bit) != 0;
         let has_incised = (face_style.incised_faces & face_bit) != 0;
         let is_cut = (face_style.cut_faces & face_bit) != 0;
         let normal = d.as_vec3();
-        let form_disp = Self::form_displacement(form);
+        let mut form_disp = style.form.displacement();
+        if buried {
+            let adjacent = self.cell_styles.get(&front).copied().unwrap_or_default();
+            form_disp = form_disp.min(adjacent.form.displacement());
+        }
         for i in 0..=N {
             for j in 0..=N {
                 let lattice = center + u * (2 * i - N) + v * (2 * j - N);
                 let flat = lattice.as_vec3() / (2.0 * N as f32);
                 let interior = i > 0 && i < N && j > 0 && j < N;
-                // Boundary vertices shared with adjoining panels use the minimum
-                // displacement across all solid cells touching `lattice` so
-                // mismatched forms (e.g. Sculpted next to Coursed/Planked) stay
-                // watertight with zero cracks or overlaps.
-                let disp = if interior {
+                let amount = if interior || form_disp == 0.0 {
                     form_disp
                 } else {
-                    self.shared_edge_displacement(lattice, form_disp)
+                    self.edge_displacement(cell, lattice, form_disp)
                 };
-                let mut pos = if disp > 0.0 {
+                let mut pos = if amount > 0.0 {
                     let organic = self.displaced(lattice);
-                    flat.lerp(organic, disp)
+                    flat.lerp(organic, amount)
                 } else {
                     flat
                 };
@@ -644,6 +726,35 @@ impl CaveWorld {
                 shade[i as usize][j as usize] = ((1.0 - 0.42 * occ).max(0.35)) * extra_shade;
             }
         }
+        let marks = face_style.marks[usize::from(face)];
+        if !marks.is_empty() {
+            let seed = self.solids[&cell].key ^ (u64::from(face) << 56);
+            // Seat larger calcite deposits against a real wall. A one-cell
+            // throat bounded on both sides gets the shallow floor treatment.
+            let footwall = if d == style.support_dir && marks.has_stalagmite() {
+                DIRS.into_iter().find(|side| {
+                    side.dot(d) == 0 && self.solid(front + *side) && !self.solid(front - *side)
+                })
+            } else {
+                None
+            };
+            let clearance = if self.blocked.contains(&front) {
+                0.0
+            } else if footwall.is_some() {
+                0.32
+            } else if d == style.support_dir {
+                0.020
+            } else if d == -style.support_dir {
+                0.29
+            } else {
+                0.075
+            };
+            let vertical = footwall.unwrap_or(style.support_dir);
+            let up_uv = Vec2::new(u.dot(vertical) as f32, v.dot(vertical) as f32);
+            let up_uv = if up_uv == Vec2::ZERO { Vec2::Y } else { up_uv };
+            marks.mesh(out, &grid, &shade, dim, normal, up_uv, seed, clearance);
+            return;
+        }
         for i in 0..N as usize {
             for j in 0..N as usize {
                 let (a, b, c, e) = (
@@ -658,8 +769,15 @@ impl CaveWorld {
                     shade[i + 1][j + 1],
                     shade[i][j + 1],
                 );
-                out.tri_shaded([a, b, c], [sa, sb, sc], dim);
-                out.tri_shaded([a, c, e], [sa, sc, se], dim);
+                // Opposite normals reverse the face's v axis. Flip the local
+                // diagonal on one side to preserve its world-space diagonal.
+                if buried && d.x + d.z < 0 {
+                    out.tri_shaded([a, b, e], [sa, sb, se], dim);
+                    out.tri_shaded([b, c, e], [sb, sc, se], dim);
+                } else {
+                    out.tri_shaded([a, b, c], [sa, sb, sc], dim);
+                    out.tri_shaded([a, c, e], [sa, sc, se], dim);
+                }
             }
         }
     }
@@ -773,6 +891,8 @@ fn displacement(p: Vec3) -> Vec3 {
 
 struct Builder {
     coverage: Appearance,
+    owner: [f32; 2],
+    owners: Vec<[f32; 2]>,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
@@ -782,6 +902,8 @@ impl Default for Builder {
     fn default() -> Self {
         Self {
             coverage: Appearance::Lit,
+            owner: [0.0; 2],
+            owners: Vec::new(),
             positions: Vec::new(),
             normals: Vec::new(),
             colors: Vec::new(),
@@ -791,14 +913,19 @@ impl Default for Builder {
 
 impl Builder {
     fn tri_shaded(&mut self, p: [Vec3; 3], shade: [f32; 3], dim: Vec3) {
+        self.tri_colored(p, shade.map(|value| dim * value));
+    }
+
+    fn tri_colored(&mut self, p: [Vec3; 3], tint: [Vec3; 3]) {
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
         if n == Vec3::ZERO {
             return;
         }
         for k in 0..3 {
+            self.owners.push(self.owner);
             self.positions.push(p[k].to_array());
             self.normals.push(n.to_array());
-            let c = dim * shade[k];
+            let c = tint[k];
             let coverage = match self.coverage {
                 Appearance::Lit => 1.0,
                 Appearance::Unlit => 0.5,
@@ -830,6 +957,7 @@ impl Builder {
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners)
             .with_inserted_indices(Indices::U32((0..count).collect())),
         )
     }

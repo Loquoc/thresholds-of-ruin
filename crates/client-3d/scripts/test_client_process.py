@@ -2524,13 +2524,149 @@ class Native3DProcesses(ProcessTestCase):
             native('a', False)
         self.escape_window(window, native)
 
+    def launch_observing(self, captures, *, distance=None):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        return self.launch("tor-client-3d", [
+            "--connect", self.address, "--actor", "1", "--observe", "--capture", self.directory / captures,
+            "--capture-every", "0.15",
+            *(["--distance", str(distance)] if distance is not None else []),
+        ], executable=executable, token=SPECTATOR_TOKEN, extra_env={"TOR_3D_DEBUG": "1"})
+
+    def walk_understone(self, player, steps):
+        for direction in steps:
+            result = self.act(player, {"type": "move", "direction": direction})
+            self.assertFalse(result.get("error"), result.get("error"))
+
+    def understone_frames(self, player, window):
+        for name, surface, steps in [
+            ("limestone", "stone.limestone", ()),
+            ("basalt", "stone.basalt", ("east",) * 6),
+            ("ancient-blocks", "stone.ashlar", ("east", "east", "down", "east", "east", "east")),
+        ]:
+            self.walk_understone(player, steps)
+            ready = self.request(player, {"type": "observe"})
+            self.assertTrue(ready["has_control"])
+            view = ready["state"]["observation"]
+            foot = next(cell for cell in view["visible_cells"] if cell["position"] == view["position"])
+            self.assertEqual(view["cell_styles"][foot["style"]]["surface"], surface)
+            self.assertTrue(any(cell.get("visible_faces") for cell in view["visible_cells"]))
+
+            def settled(frame):
+                return (not frame["has_control"] and frame["foot_cell"] == foot["key"]
+                        and frame["tick"] == str(view["tick"]) and frame["lit_cells"] > 0
+                        and frame["pending_models"] == frame["failed_models"] == 0
+                        and not (frame["own_walk"] or {}).get("walking"))
+
+            shot = self.captured(window, settled)
+            self.assertGreater(shot["scene_luminance"], 0, name)
+            if name == "limestone":
+                self.assertTrue(any(door["open"] for door in shot["doors"]))
+            if name == "basalt":
+                stair = next(cell for cell in view["visible_cells"] if cell["stairs_down"])
+                self.assertIn(stair["key"], shot["visible_keys"])
+            yield name, surface, view, shot
+
+    def test_understone_passage_renders_three_disclosed_biomes(self):
+        from render_pixels import decode_png
+
+        self.server(scenario="understone-passage", seed=7)
+        player, _ = self.client(actor=1)
+        self.walk_understone(player, ("east",) * 4)
+        window = self.launch_observing("understone")
+        for name, _, _, shot in self.understone_frames(player, window):
+            # Sample the playfield on both sides of the centered actor, excluding HUD margins.
+            width, height, channels, rows = decode_png(Path(shot["png"]).read_bytes())
+            colors = {bytes(rows[y][x * channels:x * channels + 3])
+                      for y in range(height // 2, height * 2 // 3, 5)
+                      for x in range(width // 3, width * 2 // 3, 5)
+                      if abs(x - width // 2) > width // 20}
+            self.assertGreater(len(colors), 1, f"{name} terrain readback is flat")
+
+    def oblique_pillar_fixture(self, source):
+        package = self.directory / "oblique-pillar"
+        shutil.copytree(source, package, ignore=shutil.ignore_patterns(".compiled"))
+        path = package / "regions/1.toml"
+        region = tomllib.loads(path.read_text(encoding="utf-8"))
+        region.update(size=[10, 8, 3], lit=True, gravity=[0, 0, -1],
+                      anchors={"start": [1, 5, 0]}, places=[],
+                      walls=[[5, 3, 0], [5, 3, 1]],
+                      actors=[{"id": 2, "at": [5, 2, 0], "turn_ticks": 100}],
+                      items=[{"id": 1, "at": [1, 2, 0], "archetype": "token"}],
+                      doors=[{"id": 1, "at": [8, 3, 0], "height": 2, "open": True}])
+        path.write_text(toml_source(region), encoding="utf-8", newline="\n")
+        self.validate_package(package)
+        return package
+
+    def oblique_pillar_frames(self, window, wizard):
+        # The player sees the other actor diagonally past the wall. At the
+        # initial heading, the camera-to-actor ray crosses the two-block pillar.
+        def target(frame):
+            return next((actor for actor in frame["actors"] if not actor["is_self"]), None)
+
+        def at_target(frame):
+            actor = target(frame)
+            return (not frame["has_control"] and actor and actor["model_ready"]
+                    and frame["ground_items"] and frame["ground_items"][0]["screen"])
+
+        witness = self.captured(window, at_target)
+        start = target(witness)["world"]
+        native = self.native_keys(window)
+
+        def stationary(frame):
+            return not frame["busy"] and frame["ground_items"] and frame["ground_items"][0]["screen"]
+
+        def settled(predicate):
+            frame = self.captured(window, predicate)
+            for _ in range(30):
+                previous = frame["ground_items"][0]["screen"]
+                frame = self.captured(window, predicate)
+                if math.dist(previous, frame["ground_items"][0]["screen"]) < 0.0002:
+                    return frame
+            self.fail("The camera kept moving against the stationary floor token.")
+
+        for heading in ("north", "south"):
+            present = settled(at_target)
+            point = target(present)["screen"]
+            self.wizard_command(wizard, "teleport 2 1 0 0 0")
+            absent = settled(lambda f: stationary(f) and (not target(f)
+                             or math.dist(target(f)["world"], start) > 3))
+            yield heading, present, absent, point
+            if heading == "north":
+                self.wizard_command(wizard, "teleport 2 1 5 2 0")
+                self.captured(window, lambda f: at_target(f) and math.dist(target(f)["world"], start) < 0.01)
+                for _ in range(4):
+                    self.tap(window, native, "e", stationary)
+
+    def test_oblique_pillar_keeps_disclosed_actor_visible_from_both_camera_sides(self):
+        from render_pixels import decode_png, front_rim_gaps
+
+        package = self.oblique_pillar_fixture(ROOT / "scenarios/tests/sight-3d")
+        self.server(scenario=package, wizard=True, seed=7)
+        wizard = self.wizard()
+        window = self.launch_observing("oblique-pillar-frames", distance=14)
+        for heading, present, absent, point in self.oblique_pillar_frames(window, wizard):
+            # Removing just the actor from a stationary shot must change pixels
+            # around its projected torso even on the far side of the pillar.
+            width, height, channels, before = decode_png(Path(present["png"]).read_bytes())
+            if heading == "north":
+                covered, gaps = front_rim_gaps(width, height, channels, before)
+                with self.subTest(heading=heading, feature="foreground rock"):
+                    self.assertGreaterEqual(covered, 16, "the registered scanlines must cross the foreground rock")
+                    self.assertLessEqual(gaps, 1, "a background-colored band split the near wall into strips")
+            _, _, _, after = decode_png(Path(absent["png"]).read_bytes())
+            cx, cy = round(point[0] * width), round(point[1] * height)
+            radius = max(3, round(height * 0.009))
+            self.assertTrue(radius <= cx < width - radius and radius <= cy < height - radius)
+            changed = sum(max(abs(a - b) for a, b in zip(before[y][x:x + 3], after[y][x:x + 3])) > 24
+                          for y in range(cy - radius, cy + radius + 1)
+                          for x in range((cx - radius) * channels, (cx + radius + 1) * channels, channels))
+            area = (2 * radius + 1) ** 2
+            with self.subTest(heading=heading, feature="actor visibility"):
+                self.assertGreater(changed, area // 4, "the camera hid the disclosed actor's torso")
+
     def test_observer_keeps_up_with_external_steps_and_narrates_each_once(self):
         self.server(scenario="travel")
-        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
-        window = self.launch("tor-client-3d", [
-            "--connect", self.address, "--observe", "--capture", self.directory / "observer",
-            "--capture-every", "0.15",
-        ], executable=executable, token=SPECTATOR_TOKEN, extra_env={"TOR_3D_DEBUG": "1"})
+        window = self.launch_observing("observer")
         initial = self.captured(window, lambda frame: frame["foot_cell"] and not frame["has_control"])
         driver, _ = self.client()
         for _ in range(7):

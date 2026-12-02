@@ -286,3 +286,81 @@ fn moving_focus_and_camera_publish_current_cutaway_then_settle() {
     app.update();
     assert_eq!(modifications(&mut app, &material), 0);
 }
+
+#[test]
+fn the_material_opens_a_pillar_only_while_the_floor_behind_it_is_in_sight() {
+    let (mut app, material, camera) = fixture();
+    let eye = Transform::from_xyz(0.0, 11.5, 8.1).looking_at(Vec3::ZERO, Vec3::Y);
+    *app.world_mut().get_mut::<Transform>(camera).unwrap() = eye;
+    // Use the gameplay viewport aspect so the off-axis floor is on screen.
+    *app.world_mut().get_mut::<Projection>(camera).unwrap() =
+        Projection::Perspective(PerspectiveProjection {
+            aspect_ratio: 1.6,
+            ..default()
+        });
+    let mut view = crate::test_support::view(1);
+    view.visible.push(tor_protocol::CellView {
+        position: Position { x: 4, y: -3, z: 0 },
+        key: "visible-floor".into(),
+        wall: false,
+        lit: true,
+        material: String::new(),
+        object_presentation: None,
+        asset: None,
+        door: None,
+        stairs_up: false,
+        stairs_down: false,
+        trap: None,
+        place_hint: false,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
+        style: None,
+    });
+    let mut game = Game {
+        view: Some(view),
+        ..default()
+    };
+    let floor = IVec3::new(4, 0, -3);
+    game.cave
+        .open
+        .insert(floor, crate::lighting::Appearance::Lit);
+    for at in [floor - IVec3::Y, IVec3::new(4, 0, -2), IVec3::new(4, 1, -2)] {
+        game.cave.solids.insert(
+            at,
+            crate::cave::Solid {
+                seen: true,
+                lit: true,
+                key: 1,
+            },
+        );
+    }
+    app.insert_resource(game);
+    app.update();
+    let words = |app: &App| {
+        app.world()
+            .resource::<Assets<CaveMaterial>>()
+            .get(&material)
+            .unwrap()
+            .extension
+            .params
+            .cut_columns
+    };
+    let mut cut = [UVec4::ZERO; 32];
+    cut[15][1] = 1 << 4;
+    assert_eq!(words(&app), cut);
+    {
+        let mut game = app.world_mut().resource_mut::<Game>();
+        game.view.as_mut().unwrap().visible[0].lit = false;
+        game.view_serial += 1;
+    }
+    app.update();
+    assert_eq!(
+        words(&app),
+        [UVec4::ZERO; 32],
+        "memory of the floor cannot open a wall"
+    );
+    app.update();
+    modifications(&mut app, &material);
+    app.update();
+    assert_eq!(modifications(&mut app, &material), 0);
+}

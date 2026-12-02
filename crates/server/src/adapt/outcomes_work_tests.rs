@@ -9,7 +9,7 @@ fn at(x: i32) -> w::Location {
     }
 }
 
-fn fixture(portal: bool, rows: usize) -> (s::Observation, Vec<w::SightCell>) {
+fn corridor(portal: bool) -> w::World {
     let mut world = w::World::new(vec![], vec![]).unwrap();
     world
         .add_region(w::Region {
@@ -35,7 +35,15 @@ fn fixture(portal: bool, rows: usize) -> (s::Observation, Vec<w::SightCell>) {
                 .unwrap();
         }
     }
-    let mut game = s::Game::new(world, 42, crate::engine::diagnostic_content().unwrap());
+    world
+}
+
+fn fixture(portal: bool, rows: usize) -> (s::Observation, Vec<w::SightCell>) {
+    let mut game = s::Game::new(
+        corridor(portal),
+        42,
+        crate::engine::diagnostic_content().unwrap(),
+    );
     let observer = game
         .spawn_actor(at(0), std::num::NonZeroU64::new(100).unwrap())
         .unwrap();
@@ -351,4 +359,49 @@ fn same_location_other_frame_is_not_disclosed_and_multicell_identity_keeps_occur
             y: 98,
             z: 97
         }));
+}
+
+#[test]
+fn opposite_views_of_one_wall_only_disclose_each_occurrences_facing_side() {
+    let mut world = corridor(true);
+    world.set_wall(at(2), true).unwrap();
+    for face in [0, 1] {
+        world
+            .set_face_override(at(2), face, w::FaceOverride::excavated())
+            .unwrap();
+    }
+    let mut game = s::Game::new(world, 42, crate::engine::diagnostic_content().unwrap());
+    let actor = game
+        .spawn_actor(at(0), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    let (view, scene) = game.observe_scene(actor).unwrap();
+    let scope = crate::wire_adapter::TargetScope::new(uuid::Uuid::from_u128(7), actor);
+    let wire = observation(
+        view,
+        &scene,
+        "two-faces",
+        true,
+        &|_| [None, None, None],
+        &scope,
+    );
+    for (x, face) in [(2, 0), (-2, 1)] {
+        let cell = wire
+            .visible_cells
+            .iter()
+            .find(|cell| cell.position == p::Position { x, y: 0, z: 0 })
+            .unwrap();
+        assert!(cell.wall);
+        assert_eq!(
+            cell.visible_faces & 0b11,
+            1 << face,
+            "wall occurrence at x={x}"
+        );
+        assert_eq!(
+            cell.face_overrides
+                .iter()
+                .map(|o| o.face)
+                .collect::<Vec<_>>(),
+            [face]
+        );
+    }
 }

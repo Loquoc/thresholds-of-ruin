@@ -777,3 +777,26 @@ fn extended_body_awareness_never_collides_with_the_abstract_stair_occurrence() {
         .filter(|c| c.physical)
         .all(|c| c.offset != projected.offset));
 }
+
+#[test]
+fn biome_face_masks_require_eye_sight_and_survive_neighbourhood_merging() {
+    for (x, lit) in [(21, true), (22, false)] {
+        let mut game = fixture(3, &[]);
+        let wall = point(1, x, 2, 0);
+        game.set_wall(wall, true).unwrap();
+        if !lit {
+            dark(&mut game);
+        }
+        let mask = |g: &Game| {
+            g.scene(fixtures::OWNER)
+                .unwrap()
+                .into_iter()
+                .find(|c| c.location == wall)
+                .unwrap()
+                .visible_faces
+        };
+        assert_eq!(mask(&game) & 1 != 0, lit, "sighted wall at x={x}");
+        fixtures::apply(&mut game, fixtures::OWNER, "fixture_blind", 1000);
+        assert_eq!(mask(&game), 0, "blind wall at x={x}");
+    }
+}

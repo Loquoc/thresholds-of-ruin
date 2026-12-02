@@ -66,6 +66,28 @@ indexes every region file afresh instead. It prints a
 warning and permits structurally valid development input. It does not enable
 wizard access or permit unavailable mechanics. Invalid geometry is always rejected.
 
+### Understone Passage
+
+In the 3D **New game** menu choose `understone-passage`, or pass
+`--scenario scenarios/understone-passage` to the server. From Spring Gallery,
+walk east through the open gate into Cinder Tube. The staircase farther east
+leads down to the Old Cistern. Text's `look` and ASCII's terrain inspection
+describe details on illuminated faces. The same disclosed marks shape the 3D
+surface.
+
+Set `biome` on a zone to reuse one of the three recipes.
+
+| Recipe | Visible character |
+| --- | --- |
+| `cave.limestone` | Pale flowstone curtains, mineral bands and tapered calcite deposits on the floor and overhead |
+| `dungeon.ancient_blocks` | Worn ashlar in broad courses, occasional carved spirals and panels, incised slabs and coffers |
+| `tube.volcanic` | Fractured basalt columns, frozen drips, ropy floor ridges, ash and iron stains on cooled stone |
+
+Face decorations use a cell's disclosed identity, the face and its recipe.
+They leave the traversable cells, door state and stair connection in the
+scenario's control. See the [package](../../scenarios/understone-passage/scenario.toml)
+for the zone declarations and paired stair.
+
 ## Source resolution and catalog modules
 
 `tor-scenario inspect <directory>` resolves the authoring source closure and

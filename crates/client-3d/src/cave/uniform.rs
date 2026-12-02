@@ -21,6 +21,11 @@ pub struct CaveParams {
     /// y: above a half, surface noise is read from the baked textures.
     /// z: above a half, the rock is lit as a matte surface.
     pub light: Vec4,
+    /// Lower x/z of the packed wall grid, standing voxel height and mode.
+    /// Offline display stages use a negative mode in place of live disclosure.
+    pub cut_origin: IVec4,
+    /// Two words per grid row. One set bit opens the corresponding rock column.
+    pub cut_columns: [UVec4; 32],
 }
 
 impl Default for CaveParams {
@@ -35,6 +40,8 @@ impl Default for CaveParams {
             moss: Vec4::new(0.16, 0.34, 0.27, 0.22),
             accent: Vec4::new(0.45, 0.95, 0.9, 1.0),
             light: Vec4::new(0.42, 0.0, 0.0, 0.0),
+            cut_origin: IVec4::new(0, 0, 0, -1),
+            cut_columns: [UVec4::ZERO; 32],
         }
     }
 }

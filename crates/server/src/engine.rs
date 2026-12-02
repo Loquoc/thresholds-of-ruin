@@ -2279,6 +2279,8 @@ impl Candidate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CachedObservation {
     observation: tor_simulation::Observation,
+    observer_gravity: Option<[i8; 3]>,
+    gravity: tor_world::GravitySnapshot,
     charts: Arc<crate::chart_view::PreparedCharts>,
     scene: Arc<Vec<tor_world::SightCell>>,
     ready: bool,
@@ -2482,6 +2484,8 @@ fn revision_view(game: &Game, actor: ActorId) -> Result<CachedObservation, Failu
         .observe_event_shared_scene(SimActor(actor.0))
         .map_err(|_| invalid_archive())?;
     Ok(CachedObservation {
+        observer_gravity: game.observer_unit_gravity(SimActor(actor.0), view.location),
+        gravity: game.gravity_snapshot(),
         charts: Arc::new(crate::chart_view::PreparedCharts::for_game(
             game, actor, false,
         )?),
@@ -3471,6 +3475,17 @@ impl Engine {
             .collect())
     }
 
+    fn styled_package(&self) -> Option<&crate::scenario_package::Package> {
+        self.archive.scenario.package.as_deref().filter(|p| {
+            p.manifest.biome.is_some()
+                || p.manifest.atmosphere.is_some()
+                || p.manifest
+                    .zones
+                    .values()
+                    .any(|z| z.biome.is_some() || z.atmosphere.is_some())
+        })
+    }
+
     /// Everything in a picture except remembered places: a function of the
     /// retained view, the archive (salt, terrain), the observer, the branch
     /// and the display generation alone.
@@ -3493,6 +3508,37 @@ impl Engine {
                     [t.floor.clone(), t.wall.clone(), t.door.clone()]
                 })
         };
+        let styled_package = self.styled_package();
+        let mut style_cache = BTreeMap::new();
+        let mut cell_styles = Vec::new();
+        let cell_style = |cell: &tor_simulation::CellView| {
+            let package = styled_package?;
+            let gravity = crate::atmosphere::observer_unit_gravity(
+                view.gravity.at(cell.location),
+                cell.frame,
+            );
+            let key = (cell.location.region, gravity);
+            if let Some(index) = style_cache.get(&key) {
+                return *index;
+            }
+            let index = package
+                .region_atmosphere(cell.location.region.0, gravity)
+                .and_then(|style| {
+                    if let Some(existing) = cell_styles.iter().position(|s| *s == style) {
+                        return Some(existing as u8);
+                    }
+                    if cell_styles.len() >= MAX_CELL_STYLES {
+                        return None;
+                    }
+                    let index = cell_styles.len() as u8;
+                    cell_styles.push(style);
+                    Some(index)
+                });
+            if style_cache.len() < MAX_CELL_STYLES {
+                style_cache.insert(key, index);
+            }
+            index
+        };
         let mut observation = self.cell_keys.with(&self.archive.view_salt, actor, |keys| {
             adapt::observation_keyed(
                 view.observation.clone(),
@@ -3500,6 +3546,7 @@ impl Engine {
                 keys,
                 view.ready,
                 &terrain,
+                cell_style,
                 &self.target_scope(actor),
             )
         });
@@ -3515,53 +3562,10 @@ impl Engine {
                 )
                 .map(std::borrow::Cow::into_owned)
         });
-        let observer_gravity = self
-            .game
-            .observer_unit_gravity(SimActor(actor.0), view.observation.location);
-        observation.atmosphere = package.and_then(|package| {
-            package.region_atmosphere(view.observation.location.region.0, observer_gravity)
+        observation.atmosphere = styled_package.and_then(|package| {
+            package.region_atmosphere(view.observation.location.region.0, view.observer_gravity)
         });
-        if let Some(package) = package {
-            let mut region_cache: BTreeMap<(u64, Option<[i8; 3]>), Option<u8>> = BTreeMap::new();
-            let mut cell_styles: Vec<tor_protocol::AtmosphereView> = Vec::new();
-            let scene_occurrences: BTreeMap<tor_protocol::Position, (tor_world::Location, u8)> =
-                view.scene
-                    .iter()
-                    .map(|c| {
-                        (
-                            tor_protocol::Position {
-                                x: c.offset.x,
-                                y: c.offset.y,
-                                z: c.offset.z,
-                            },
-                            (c.location, c.rotation),
-                        )
-                    })
-                    .collect();
-            for cell in &mut observation.visible_cells {
-                let Some(&(location, rotation)) = scene_occurrences.get(&cell.position) else {
-                    continue;
-                };
-                let cell_gravity = self.game.occurrence_unit_gravity(location, rotation);
-                let region_id = location.region.0;
-                let style_idx = *region_cache
-                    .entry((region_id, cell_gravity))
-                    .or_insert_with(|| {
-                        let atmo = package.region_atmosphere(region_id, cell_gravity)?;
-                        if let Some(existing) = cell_styles.iter().position(|s| *s == atmo) {
-                            return Some(existing as u8);
-                        }
-                        if cell_styles.len() >= tor_protocol::MAX_CELL_STYLES {
-                            return None;
-                        }
-                        let idx = cell_styles.len() as u8;
-                        cell_styles.push(atmo);
-                        Some(idx)
-                    });
-                cell.style = style_idx;
-            }
-            observation.cell_styles = cell_styles;
-        }
+        observation.cell_styles = cell_styles;
         observation.charts = view.charts.summaries(
             &self.archive.view_salt,
             actor,
@@ -3635,6 +3639,12 @@ impl Engine {
             || before.boundary.branch != after.boundary.branch
             || before.boundary.owner != after.boundary.owner
             || before.boundary.wizard_game != after.boundary.wizard_game
+        {
+            return Ok(false);
+        }
+        if (!before.view.gravity.shares_storage(&after.view.gravity)
+            || before.view.observer_gravity != after.view.observer_gravity)
+            && self.styled_package().is_some()
         {
             return Ok(false);
         }
@@ -6686,6 +6696,67 @@ mod retention_tests;
 #[cfg(test)]
 mod presentation_boundary_tests {
     use super::*;
+
+    #[test]
+    fn cell_styles_use_each_cells_gravity_at_the_observed_boundary() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/haunted-chapel");
+        let scenario = crate::scenario_package::load(&root, 42, None, false).unwrap();
+        let mut engine = Engine::memory(scenario).unwrap();
+        let actor = ActorId(1);
+        engine.enable_wizard().unwrap();
+        let before = engine.presentation_boundary();
+        let style_gravity = |view: &Observation, x| {
+            let cell = view
+                .visible_cells
+                .iter()
+                .find(|cell| cell.position == (tor_protocol::Position { x, y: 0, z: 0 }))
+                .unwrap();
+            view.cell_styles[usize::from(cell.style.unwrap())].gravity
+        };
+        let baseline = engine.observation_at(&before, actor, 0).unwrap();
+        assert_eq!(style_gravity(&baseline, 0), Some([0, 0, -1]));
+        assert_eq!(style_gravity(&baseline, 1), Some([0, 0, -1]));
+
+        let set_gravity = |engine: &mut Engine, request_id, x, vector| {
+            engine
+                .command(
+                    "test",
+                    "test",
+                    actor,
+                    request_id,
+                    &engine.branch().clone(),
+                    Command::Wizard {
+                        display_basis: None,
+                        expected_boundary: engine.causal_boundary(actor).unwrap(),
+                        operation: WizardOperation::SetCellGravity {
+                            position: Position {
+                                region: 1,
+                                x,
+                                y: 1,
+                                z: 0,
+                            },
+                            vector,
+                        },
+                    },
+                )
+                .unwrap();
+        };
+        set_gravity(&mut engine, "zero-gravity", 1, [0, 0, 0]);
+        let current = engine.observation(actor).unwrap();
+        assert_eq!(current.atmosphere.as_ref().unwrap().gravity, Some([0; 3]));
+        assert_eq!(style_gravity(&current, 0), Some([0; 3]));
+        assert_eq!(style_gravity(&current, 1), Some([0, 0, -1]));
+        assert_eq!(engine.observation_at(&before, actor, 0).unwrap(), baseline);
+
+        let before_sideways = engine.semantic_observation(actor).unwrap();
+        set_gravity(&mut engine, "sideways-wall", 2, [8, 0, 0]);
+        let after_sideways = engine.semantic_observation(actor).unwrap();
+        assert!(!engine
+            .semantic_picture_unchanged(&before_sideways, &after_sideways)
+            .unwrap());
+        let current = engine.observation(actor).unwrap();
+        assert_eq!(style_gravity(&current, 1), Some([1, 0, 0]));
+    }
 
     #[test]
     fn frozen_presentation_survives_actions_without_durable_display_counters() {

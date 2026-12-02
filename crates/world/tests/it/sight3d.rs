@@ -1217,3 +1217,24 @@ fn every_three_by_three_blocker_pattern_has_reciprocal_3d_sight_at_every_eye_hei
     assert_eq!(viewpoints, 31_488);
     assert_eq!(reciprocal_pairs, 308_736);
 }
+
+#[test]
+fn a_closed_door_and_stone_wall_have_the_same_front_face_for_disguise() {
+    let eye = at(1, 0, 1, 0);
+    let target = at(1, 3, 1, 0);
+    let mut stone = chamber(6, 3, 2);
+    let mut door = stone.clone();
+    stone.set_wall(target, true).unwrap();
+    door.place_door(target, 1, false, 1).unwrap();
+    for project in [World::eye_scene, World::eye_scene_reference] {
+        let mask = |world: &World| {
+            project(world, eye, 0, 5)
+                .into_iter()
+                .find(|c| c.location == target)
+                .unwrap()
+                .visible_faces
+        };
+        assert_ne!(mask(&stone) & 1, 0);
+        assert_eq!(mask(&door), mask(&stone));
+    }
+}
