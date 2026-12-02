@@ -2099,6 +2099,14 @@ a Nymph during the reach. It compares both fey rigs during the reach and
 the tuck for all three falls, checking both arms, unchanged lower-body
 motion, and convergence to the ordinary fall.
 
+### Cargo-deny workflow pin
+
+The advisory-only workflow's contract test still expected the previous
+cargo-deny action pin after the reviewed update. Linux and Windows
+failed the same stale assertion; the scans themselves passed. The test
+now expects the reviewed pin and still checks exact scope, permissions,
+bounds and blocking behavior.
+
 ### Arena sampler and packaging dependency agreement
 
 The lock-to-allowlist assertion caught one stale dependency pin after an
@@ -2122,3 +2130,18 @@ One presentation omission: the compact ASCII HUD did not surface the personal
 condition facts already present in the snapshot. A fitted-row regression first
 failed with both active labels absent. The native witness checks simultaneous
 authored status names, an undisclosed peer status, persistence and clearing.
+
+### Save 78 and Mapping qualification follow-up
+
+The archive cutover invalidated seven server test expectations: six
+used the missing save-78 scenario corpus and one still expected format
+77. The real writer emitted a byte-identical scenario corpus under the
+new golden name; the save-77 corpus was not changed.
+
+Two Detection history tests still expected paid Mapping to leave
+explored terrain unchanged. They now verify that existing memory is
+preserved, newly mapped terrain is non-actionable, and current sight
+does not change. The native modal takes its comparison baseline after
+ordinary map hydration, so delayed memory does not masquerade as a
+chart-navigation action. Chart contents, history and no-action checks
+remain independent.

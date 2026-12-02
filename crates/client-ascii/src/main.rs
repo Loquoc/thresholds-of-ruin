@@ -513,6 +513,7 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
                 "state":state.map(|s|s.state()),"branch":state.map(|s|s.branch()),"history":state.map(|s|s.history()),
                 "projectile_frame":app.playback.current().map(|beat|beat.frame()),
                 "map_tiles":presented.as_ref().map(|(_, tiles)| tiles.as_ref()),
+                "map_hydration":state.map(|s|s.map_hydration()),
                 "effect_glyphs":presented.as_ref().map(|(view, _)|tor_client_ascii::render::effect_glyphs(app, view).collect::<Vec<_>>()),
                 "palette":{"revision":app.palette.revision(),"stale":app.palette.stale()},
                 "role":app.role,"travel":state.and_then(|s|s.travel()),"travel_cursor":app.travel_cursor,"door_direction":app.door_direction,
