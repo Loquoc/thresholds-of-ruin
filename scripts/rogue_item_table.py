@@ -53,6 +53,9 @@ CATEGORIES = {
         "wand_teleport_to": 6, "wand_cancellation": 5}),
 }
 FOOD = ["rogue.fruit", "rogue.ration"]
+# Ordinary replenishment only. Keep original treasure-room and carrier odds.
+ORDINARY_ARROW_WEIGHT = 633
+ORDINARY_ARROW = "rogue.generated_arrow"
 
 
 def choices(categories=tuple(CATEGORIES)):
@@ -75,9 +78,11 @@ def foe_bands(text):
     return text[bands + len("bands = "):end]
 
 
-def choice_rows():
+def choice_rows(*, ordinary=False):
     rows = []
     for archetype, weight, quantity in choices():
+        if ordinary and archetype == ORDINARY_ARROW:
+            weight = ORDINARY_ARROW_WEIGHT
         extra = f", quantity = {quantity}" if quantity else ""
         rows.append(f'{{ archetype = "{archetype}", weight = {weight}{extra} }}')
     return rows
@@ -86,14 +91,14 @@ def choice_rows():
 def render(text):
     lines = [BEGIN,
              "# Rogue's ordinary item placement: nine attempts at 36%, weights are\n",
-             "# category percent x subtype percent. Values match the research tables.\n"]
+             "# category percent x subtype percent except for replacement arrows.\n"]
     ordinary = ['[[floor_activation.profiles."rogue.low_depth".stages]]\n',
               'id = "rogue.items"\n', "version = 1\n", 'kind = "chance_items"\n',
               "attempts = 9\n",
               "chance = { numerator = 36, denominator = 100 }\n",
               "quantity = 1\n",
               'bands = [{ depth = { kind = "open", minimum = 1 }, choices = [\n']
-    ordinary += [f"  {row},\n" for row in choice_rows()]
+    ordinary += [f"  {row},\n" for row in choice_rows(ordinary=True)]
     ordinary += ["] }]\n", "\n"]
     ordinary += ["# Rogue forces food on the fourth new floor in a row without any: its\n",
               "# counter includes the new floor, while this threshold counts earlier floors.\n",

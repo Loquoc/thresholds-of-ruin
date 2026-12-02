@@ -12,6 +12,8 @@ publish = false
 service-contract-host = []
 # Canned offline measurement workload, excluded from normal library/CLI builds.
 retention-profile = []
+# Offline balance survey; no server command or protocol capability.
+rogue-loot-survey = []
 
 [[bin]]
 name = "tor-service-contract-host"
@@ -51,3 +53,7 @@ tor-client-ascii = { path = "../client-ascii" }
 [[example]]
 name = "retention_bench"
 required-features = ["retention-profile"]
+
+[[example]]
+name = "rogue_loot_survey"
+required-features = ["rogue-loot-survey"]

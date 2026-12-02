@@ -1725,6 +1725,37 @@ impl Package {
             .ok_or_else(|| fail("Generated feature namespace exceeds identity capacity"))
     }
 
+    #[cfg(feature = "rogue-loot-survey")]
+    pub(crate) fn survey_rogue_floor(
+        &self,
+        depth: u32,
+        seed: u64,
+    ) -> Result<(crate::journal::Position, usize), Failure> {
+        let group = self.generated_group(&format!("dungeon/{depth}"), seed)?;
+        let arrival = group
+            .regions
+            .iter()
+            .find_map(|(region, definition)| {
+                definition
+                    .anchors
+                    .get("up")
+                    .map(|&[x, y, z]| crate::journal::Position {
+                        region: *region,
+                        x,
+                        y,
+                        z,
+                    })
+            })
+            .ok_or_else(|| fail("Missing Rogue up stair"))?;
+        let arrow_traps = group
+            .regions
+            .values()
+            .flat_map(|definition| &definition.traps)
+            .filter(|trap| matches!(trap.kind, TrapKind::Arrow { .. }))
+            .count();
+        Ok((arrival, arrow_traps))
+    }
+
     fn generated_group(
         &self,
         identity: &str,

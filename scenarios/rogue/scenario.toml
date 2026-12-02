@@ -277,7 +277,7 @@ avoid_protagonist_sight = false
 
 # BEGIN generated Rogue item table (scripts/rogue_item_table.py)
 # Rogue's ordinary item placement: nine attempts at 36%, weights are
-# category percent x subtype percent. Values match the research tables.
+# category percent x subtype percent except for replacement arrows.
 # Rogue's treasure room: 1 in 20 floors, monsters drawn as if one level
 # deeper. Room area bounds the loot roll; more loot requires more guards.
 [[floor_activation.profiles."rogue.low_depth".stages]]
@@ -375,7 +375,7 @@ bands = [{ depth = { kind = "open", minimum = 1 }, choices = [
   { archetype = "rogue.generated_mace", weight = 77 },
   { archetype = "rogue.long_sword", weight = 77 },
   { archetype = "rogue.shortbow", weight = 84 },
-  { archetype = "rogue.generated_arrow", weight = 84, quantity = { kind = "uniform", minimum = 8, maximum = 15 } },
+  { archetype = "rogue.generated_arrow", weight = 633, quantity = { kind = "uniform", minimum = 8, maximum = 15 } },
   { archetype = "rogue.dagger", weight = 56, quantity = { kind = "uniform", minimum = 2, maximum = 5 } },
   { archetype = "rogue.two_handed_sword", weight = 70 },
   { archetype = "rogue.dart", weight = 84, quantity = { kind = "uniform", minimum = 8, maximum = 15 } },

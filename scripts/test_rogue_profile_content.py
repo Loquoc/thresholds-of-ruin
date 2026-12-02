@@ -6,6 +6,7 @@ tuning milestone, so any catalog difference must be listed here.
 from pathlib import Path
 import tomllib
 import unittest
+import copy
 
 from rogue_identity_contracts import IDENTITIES
 
@@ -143,6 +144,8 @@ class RogueProfileContent(unittest.TestCase):
         import rogue_item_table
         expected = {archetype: weight for archetype, weight, _ in rogue_item_table.choices()}
         actual = {row["archetype"]: row["weight"] for row in stage["bands"][0]["choices"]}
+        self.assertEqual(actual.pop("rogue.generated_arrow"), 633)
+        self.assertEqual(expected.pop("rogue.generated_arrow"), 84)
         self.assertEqual(actual, expected)
 
     def test_item_stages_follow_rogue_generation(self):
@@ -153,13 +156,17 @@ class RogueProfileContent(unittest.TestCase):
         weights = {row["archetype"]: row["weight"] for row in stage["bands"][0]["choices"]}
         expected = {item: stage["attempts"] * chance * weight / sum(weights.values())
                     for item, weight in weights.items()}
-        self.assertEqual(stages["rogue.treasure_room"]["item_bands"][0]["choices"],
-                         stage["bands"][0]["choices"])
+        treasure = stages["rogue.treasure_room"]["item_bands"][0]["choices"]
+        ordinary = copy.deepcopy(stage["bands"][0]["choices"])
+        [arrow] = [row for row in ordinary if row["archetype"] == "rogue.generated_arrow"]
+        self.assertEqual(arrow["quantity"], {"kind": "uniform", "minimum": 8, "maximum": 15})
+        arrow["weight"] = 84
+        self.assertEqual(treasure, ordinary, "Arrow boost is ordinary-only")
         self.assertAlmostEqual(sum(expected.values()), 9 * 0.36)
         food = expected["rogue.ration"] + expected["rogue.fruit"]
-        self.assertAlmostEqual(food, 9 * 0.36 * 0.16)
+        self.assertAlmostEqual(food, 9 * 0.36 * 1600 / sum(weights.values()))
         self.assertAlmostEqual(expected["rogue.ration"] / food, 0.9)
-        self.assertAlmostEqual(expected["rogue.healing"], 9 * 0.36 * 0.26 * 0.13)
+        self.assertAlmostEqual(expected["rogue.healing"], 9 * 0.36 * 338 / sum(weights.values()))
         drought = stages["rogue.food_drought"]
         # TOR's threshold counts earlier floors and places food when more than
         # it were foodless; Rogue's fourth foodless level is forced, so 2.

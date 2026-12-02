@@ -53,6 +53,9 @@ mod input_basis_generation;
 mod intention;
 #[path = "outcome_activity.rs"]
 mod outcome_activity;
+#[cfg(feature = "rogue-loot-survey")]
+#[path = "rogue_loot_survey.rs"]
+mod rogue_loot_survey;
 use input_basis_generation::InputGenerations;
 #[path = "intention_lifecycle.rs"]
 mod intention_lifecycle;
