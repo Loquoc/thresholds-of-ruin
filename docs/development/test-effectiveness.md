@@ -2061,3 +2061,11 @@ The new rig witness measured a 0.766-radian first-frame shoulder jump for
 a Nymph during the reach. It compares both fey rigs during the reach and
 the tuck for all three falls, checking both arms, unchanged lower-body
 motion, and convergence to the ordinary fall.
+
+### Arena sampler and packaging dependency agreement
+
+The lock-to-allowlist assertion caught one stale dependency pin after an
+automated wheel update: packaging 26.4 in the requirements versus 26.3 in
+the sampler. Align both pins and keep the CLI witness for rejecting older
+retained histories without writing them. The CLI now separately covers a
+26.3 packaging history as well as the earlier multi-package refresh.
