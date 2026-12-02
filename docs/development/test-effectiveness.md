@@ -2145,3 +2145,10 @@ does not change. The native modal takes its comparison baseline after
 ordinary map hydration, so delayed memory does not masquerade as a
 chart-navigation action. Chart contents, history and no-action checks
 remain independent.
+
+In release CI the scroll narration witness opened its read menu while
+the previous pickup still had recovery remaining. One frame exposed
+the picked-up scroll and allowed queue admission, but the next settled
+observation replaced the menu. The test now waits for the current,
+recovered character view before reading. Its learned-identity, cursed
+wail, repeat and journal checks are unchanged.

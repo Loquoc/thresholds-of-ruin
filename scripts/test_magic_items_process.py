@@ -808,7 +808,12 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertNotIn("aggravate monster", json.dumps(first["state"]))
 
         def settled_window(frame):
-            return frame["state"] and not frame["busy"] and frame["can_admit_intention"]
+            # Queue admission can reopen while the old observation still
+            # shows pickup recovery. A later replacement can close the picker.
+            return (frame["state"] and not frame["busy"] and frame["can_admit_intention"]
+                    and frame["observation_current"] and frame["character_ready"]
+                    and not frame["intentions"]
+                    and int(observation(frame)["combat"]["recovery_remaining"]) == 0)
 
         def read_only_scroll(frame):
             previous, = items(frame, "scroll")
