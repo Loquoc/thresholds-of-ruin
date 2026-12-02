@@ -7,15 +7,13 @@ use tor_protocol::{
 
 /// Resolve a dotted semantic token by progressively falling back to parent
 /// prefixes (`a.b.c` -> `a.b` -> `a`).
-pub fn lookup_dotted<'a, T: Copy>(table: &[(&str, T)], token: &'a str) -> Option<T> {
+pub fn lookup_dotted<T: Copy>(table: &[(&str, T)], token: &str) -> Option<T> {
     let mut current = token;
     loop {
         if let Some((_, value)) = table.iter().find(|(k, _)| *k == current) {
             return Some(*value);
         }
-        let Some((parent, _)) = current.rsplit_once('.') else {
-            return None;
-        };
+        let (parent, _) = current.rsplit_once('.')?;
         current = parent;
     }
 }

@@ -238,6 +238,9 @@ fn cell(x: i32, y: i32, z: i32, key: &str) -> CellView {
         position: Position { x, y, z },
         wall: false,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
     }
 }
 
@@ -260,6 +263,8 @@ fn room(ox: i32, oy: i32, revision: u64) -> StateView {
         observation: Observation {
             plane: None,
             level_name: None,
+            atmosphere: None,
+            cell_styles: Vec::new(),
             known_item_uses: Vec::new(),
             self_appearance: None,
             interactions: None,
