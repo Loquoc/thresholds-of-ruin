@@ -2152,3 +2152,12 @@ the picked-up scroll and allowed queue admission, but the next settled
 observation replaced the menu. The test now waits for the current,
 recovered character view before reading. Its learned-identity, cursed
 wail, repeat and journal checks are unchanged.
+
+### Keep the Rogue loot survey assertions in the reviewed profile owner
+
+PR #150's full plan discovered a new unreviewed Python test class, which
+correctly blocked selected-plan self-tests rather than silently omitting it.
+The three survey assertions now live beside the ordinary loot rules in the
+existing Rogue profile owner. Counting placement sources, censored droughts,
+and rejecting incomplete or duplicate evidence retains the same assertions;
+no CI inventory rules or hosted workload controls change.
