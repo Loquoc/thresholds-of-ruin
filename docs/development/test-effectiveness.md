@@ -2069,3 +2069,19 @@ automated wheel update: packaging 26.4 in the requirements versus 26.3 in
 the sampler. Align both pins and keep the CLI witness for rejecting older
 retained histories without writing them. The CLI now separately covers a
 26.3 packaging history as well as the earlier multi-package refresh.
+
+### ASCII item appearance palette
+
+The existing native map test for disclosed assets still expected a scroll
+to be white after #132 intentionally made scrolls parchment-colored.
+Both hosted platforms observed the expected parchment value and failed
+the stale assertion (one fixture defect, two executions). The native
+test now checks parchment and still checks both disclosed potion colors
+independently; the inventory and identified-potion witnesses are unchanged.
+
+### ASCII condition status
+
+One presentation omission: the compact ASCII HUD did not surface the personal
+condition facts already present in the snapshot. A fitted-row regression first
+failed with both active labels absent. The native witness checks simultaneous
+authored status names, an undisclosed peer status, persistence and clearing.

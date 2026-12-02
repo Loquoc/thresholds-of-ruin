@@ -47,6 +47,61 @@ fn narrow_status_keeps_the_authored_level_whole_and_current() {
 }
 
 #[test]
+fn fitted_status_prioritizes_disclosed_active_conditions_and_clears_ended_ones() {
+    let app = App::default();
+    let mut snapshot = creature_snapshot();
+    let condition = |id: &str, name: &str, phase| PersonalCondition {
+        condition: ContentRef {
+            id: id.into(),
+            name: name.into(),
+        },
+        phase,
+        appearance: EffectAppearance::StatusIndicator,
+        cue: EffectCue::Status,
+        remaining_ticks: Some(200),
+    };
+    fn conditions(snapshot: &mut Snapshot) -> &mut Vec<PersonalCondition> {
+        &mut Arc::make_mut(&mut snapshot.state)
+            .observation
+            .combat
+            .as_mut()
+            .unwrap()
+            .own_stats
+            .as_mut()
+            .unwrap()
+            .conditions
+    }
+    *conditions(&mut snapshot) = vec![
+        condition(
+            "fixture.hallucination",
+            "Hallucinating",
+            ConditionPhase::Active,
+        ),
+        condition("fixture.sight", "See Invisible", ConditionPhase::Active),
+        condition(
+            "fixture.ward",
+            "Ward Protection",
+            ConditionPhase::Protection,
+        ),
+    ];
+    let fitted = |snapshot| {
+        let state = ClientState::from_snapshot(snapshot).unwrap();
+        let rows = tor_client_ascii::status_lines_at_width(&app, &state, 24);
+        assert!(rows.iter().all(|row| row.chars().count() <= 24), "{rows:?}");
+        assert!(rows[1].starts_with("HP:7(12)"), "{rows:?}");
+        rows[1..].join(" ")
+    };
+    let active = fitted(snapshot.clone());
+    assert!(active.contains("Hallucinating"), "{active}");
+    assert!(active.contains("See Invisible"), "{active}");
+    assert!(!active.contains("Ward"), "{active}");
+    conditions(&mut snapshot).remove(0);
+    let ended = fitted(snapshot);
+    assert!(!ended.contains("Hallucinating"), "{ended}");
+    assert!(ended.contains("See Invisible"), "{ended}");
+}
+
+#[test]
 fn clipped_level_name_uses_a_supported_glyph_in_the_frame() {
     use tor_client_ascii::render::{Canvas, WIDTH};
     const COLUMNS: usize = (WIDTH - 48) / 16;

@@ -558,6 +558,54 @@ class StatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
 class NativeStatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
     graphical = True
 
+    def test_native_hud_follows_owned_active_conditions_through_reload_and_clear(self):
+        package = prepare(self, "status-native-hud")
+        server = self.server(scenario=package, wizard=True)
+        wizard = self.wizard()
+        self.wizard_command(wizard, f"condition apply 2 {LAPSE} 1000")
+
+        def open_hud():
+            window = self.launch("tor-client-ascii", ["--connect", self.address,
+                                 "--actor", "1", "--observe", "--report-frames"],
+                                 token=SPECTATOR_TOKEN)
+            frame = self.ascii_frame(window, lambda row: row["state"] and not row["busy"])
+            self.assertTrue(frame["window_open"])
+            return window, frame
+
+        def hud(frame):
+            rows = frame["rendered_status_lines"]
+            self.assertTrue(all(len(row) <= 72 for row in rows), rows)
+            return " ".join(rows[1:])
+
+        window, initial = open_hud()
+        self.assertNotIn("Brief Lapse", hud(initial), "Actor 2's active condition is undisclosed")
+        self.wizard_command(wizard, f"condition apply 1 {STILLNESS} 1000")
+        self.wizard_command(wizard, f"condition apply 1 {LAPSE} 1000")
+        def conditions(frame):
+            if not frame["state"]:
+                return set()
+            return {row["condition"]["id"] for row in combat(frame)["own_stats"]["conditions"]
+                    if row["phase"] == "active"}
+
+        current = self.ascii_frame(window, lambda frame: conditions(frame) == {STILLNESS, LAPSE})
+        self.assertIn("Crystal Pause", hud(current))
+        self.assertIn("Brief Lapse", hud(current))
+        self.assertIsNone(self.request(wizard, {"type": "save"})["error"])
+        window.stop()
+        wizard.stop()
+        server.stop(save=False)
+
+        self.server(scenario=package, wizard=True, seed=None)
+        window, reopened = open_hud()
+        self.assertEqual(conditions(reopened), {STILLNESS, LAPSE})
+        self.assertIn("Crystal Pause", hud(reopened))
+        self.assertIn("Brief Lapse", hud(reopened))
+        wizard = self.wizard()
+        self.wizard_command(wizard, f"condition clear 1 {LAPSE}")
+        cleared = self.ascii_frame(window, lambda frame: conditions(frame) == {STILLNESS})
+        self.assertIn("Crystal Pause", hud(cleared))
+        self.assertNotIn("Brief Lapse", hud(cleared))
+
     def test_native_private_inspection_distinguishes_active_status_from_protection(self):
         package = prepare(self, "status-native")
         self.server("--checkpoint-interval", 1, scenario=package, wizard=True)
