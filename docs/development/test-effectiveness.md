@@ -2062,6 +2062,14 @@ a Nymph during the reach. It compares both fey rigs during the reach and
 the tuck for all three falls, checking both arms, unchanged lower-body
 motion, and convergence to the ordinary fall.
 
+### Cargo-deny workflow pin
+
+The advisory-only workflow's contract test still expected the previous
+cargo-deny action pin after the reviewed update. Linux and Windows
+failed the same stale assertion; the scans themselves passed. The test
+now expects the reviewed pin and still checks exact scope, permissions,
+bounds and blocking behavior.
+
 ### Arena sampler and packaging dependency agreement
 
 The lock-to-allowlist assertion caught one stale dependency pin after an
