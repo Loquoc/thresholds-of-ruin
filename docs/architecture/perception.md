@@ -604,8 +604,11 @@ produce a legal agreeing endpoint/frame when both exist; one valid side route
 can suffice under the movement rule. A stationary actor expands no movement.
 
 Target ranking and pursuit share one search across destinations within a decision.
-It incrementally
-expands until a requested destination is settled, then reconstructs a complete
+If another creature blocks the usual first step, pursuit can run one bounded
+alternative search. Only its first edge checks current movement legality; later
+edges use remembered topology and avoid disclosed occupied destinations.
+The ordinary frontier incrementally expands until a requested destination is
+settled, then reconstructs a complete
 `Vec<TravelStep>` through predecessors. Thus it is not a separate full search per
 target, but repeated long destinations still reconstruct route vectors. The
 algorithm finds a minimum cost in **remembered** topology; it is not an omniscient

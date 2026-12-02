@@ -10,6 +10,20 @@ fn at(x: i32) -> Location {
         position: Position { x, y: 1, z: 0 },
     }
 }
+fn trapdoor_lines(game: &mut Game, actor: ActorId) -> Vec<String> {
+    use crate::scripting::{Audience, MessageSegment};
+    game.take_script_report()
+        .gameplay_narration
+        .into_iter()
+        .filter(|message| message.audience == Audience::Actor(actor))
+        .flat_map(|message| message.segments)
+        .filter_map(|segment| match segment {
+            MessageSegment::Text(text) if text.to_lowercase().contains("trapdoor") => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
 fn fixture(modifiers: Vec<Modifier>) -> (Game, ActorId) {
     fixture_with_resistance(modifiers, 100)
 }
@@ -38,6 +52,18 @@ fn fixture_with_resistance(modifiers: Vec<Modifier>, difficulty: i32) -> (Game, 
             "id":"fixture_persistent_bear","family":"fixture_persistent_bear","name":"Caught","lifecycle":"timed",
             "modifiers":[],"stacking":{"kind":"keep"},"source_scoped":false,"descriptors":[],"capacity":"reject",
             "timing":{"kind":"until_removed"},"restrictions":["ordinary_movement","movement_abilities"],"preparation":"preserve"
+        }),
+        serde_json::json!({
+            "id":"fixture_blind","family":"fixture_blind","name":"Blind","lifecycle":"timed",
+            "modifiers":[{"scope":"always","op":{"kind":"perception","value":{"kind":"sight","enabled":false}}}],
+            "stacking":{"kind":"extend"},"source_scoped":false,"descriptors":[],"capacity":"reject",
+            "timing":{"kind":"actor_active","on_expiry":{"kind":"remove"}},"restrictions":[],"preparation":"preserve"
+        }),
+        serde_json::json!({
+            "id":"fixture_hallucination","family":"fixture_hallucination","name":"Hallucinating","lifecycle":"timed",
+            "hallucinating":true,"modifiers":[],"stacking":{"kind":"extend"},"source_scoped":false,
+            "descriptors":[],"capacity":"reject",
+            "timing":{"kind":"actor_active","on_expiry":{"kind":"remove"}},"restrictions":[],"preparation":"preserve"
         }),
         serde_json::json!({
             "id":"fixture_hover","family":"fixture_hover","name":"Hovering","lifecycle":"timed",
@@ -857,6 +883,135 @@ fn bear_expiry_cleans_only_its_anchor_at_exact_active_tick() {
         .has_active(&condition("fixture_bear")));
     assert!(game.actors[&actor].spatial_condition_anchors.0.is_empty());
 }
+fn floor_with_trapdoor(game: &mut Game) -> Location {
+    let target = Location {
+        region: RegionId(2),
+        position: Position { x: 3, y: 1, z: 1 },
+    };
+    game.add_chamber(Region {
+        id: target.region,
+        name: "below".into(),
+        bounds: Extent::new(6, 4, 2).unwrap(),
+    })
+    .unwrap();
+    game.register_named_anchors(
+        target.region,
+        BTreeMap::from([("landing".into(), target.position)]),
+    )
+    .unwrap();
+    for region in [RegionId(1), RegionId(2)] {
+        game.set_gravity(region, [0, 0, -1]).unwrap();
+    }
+    place(
+        game,
+        TrapKind::TrapDoor {
+            destination: tor_world::NamedAnchor {
+                region: target.region,
+                name: "landing".into(),
+            },
+            open: false,
+        },
+    );
+    target
+}
+
+#[test]
+fn trapdoor_owner_narration_uses_sight_and_hallucination_at_each_event() {
+    use crate::scripting::{Audience, MessageSegment};
+    for (conditions, expected) in [
+        (
+            &[][..],
+            [
+                "A trapdoor opens beneath you.",
+                "You fall through the trapdoor.",
+            ],
+        ),
+        (
+            &["fixture_blind"][..],
+            [
+                "The floor drops away beneath you.",
+                "You feel yourself falling.",
+            ],
+        ),
+        (
+            &["fixture_hallucination"][..],
+            [
+                "The floor seems to melt beneath you.",
+                "Your stomach lurches as you tumble downward.",
+            ],
+        ),
+        (
+            &["fixture_blind", "fixture_hallucination"][..],
+            [
+                "The floor drops away beneath you.",
+                "Your stomach lurches as you tumble downward.",
+            ],
+        ),
+    ] {
+        let (mut game, actor) = fixture(vec![]);
+        let landing = floor_with_trapdoor(&mut game);
+        for &id in conditions {
+            game.apply_effects_in_transaction(
+                actor,
+                &[crate::rules::Effect::ApplyCondition {
+                    condition: condition(id),
+                    duration: 500,
+                }],
+            )
+            .unwrap();
+        }
+        game.take_script_report();
+        game.act(actor, crate::Action::Move(Direction::East))
+            .unwrap();
+        game.advance_physics(200).unwrap();
+        assert_eq!(game.actors[&actor].location.region, landing.region);
+        let report = game.take_script_report();
+        let lines: Vec<_> = report
+            .gameplay_narration
+            .iter()
+            .filter(|message| message.audience == Audience::Actor(actor))
+            .flat_map(|message| message.segments.iter())
+            .cloned()
+            .collect();
+        assert_eq!(
+            lines,
+            expected.map(|line| MessageSegment::Text(line.into()))
+        );
+    }
+}
+
+#[test]
+fn trapdoor_witness_seeing_only_the_lid_gets_no_fall_cue() {
+    use crate::scripting::{Audience, MessageSegment};
+    let (mut game, actor) = fixture(vec![]);
+    let landing = floor_with_trapdoor(&mut game);
+    let witness = game
+        .spawn_actor(at(4), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    let (_, initial_sight) = game.scene_snapshot(witness).unwrap();
+    assert!(initial_sight
+        .iter()
+        .any(|cell| cell.physical && cell.location == at(2)));
+    game.teleport(actor, at(2)).unwrap();
+    let (_, open_sight) = game.scene_snapshot(witness).unwrap();
+    assert!(!open_sight
+        .iter()
+        .any(|cell| cell.physical && cell.location == landing));
+    advance_with_paid_waits(&mut game, 200);
+    assert_eq!(game.actors[&actor].location.region, landing.region);
+    let (_, final_sight) = game.scene_snapshot(witness).unwrap();
+    assert!(!game.actor_visible_in_sight(witness, actor, &final_sight));
+    let report = game.take_script_report();
+    let lines: Vec<_> = report
+        .gameplay_narration
+        .iter()
+        .filter(|message| message.audience == Audience::Actor(witness))
+        .flat_map(|message| message.segments.iter())
+        .cloned()
+        .collect();
+    assert_eq!(lines, [MessageSegment::Text("A trapdoor opens.".into())]);
+}
+
 #[test]
 fn trapdoor_opens_before_any_actor_or_loose_item_falls_and_never_teleports_them() {
     let (mut game, actor) = fixture(vec![]);
@@ -1165,6 +1320,10 @@ fn occupied_trapdoor_landing_opens_but_uses_collision_not_an_alternate_destinati
         game.world.trap(at(2)).unwrap().kind,
         TrapKind::TrapDoor { open: true, .. }
     ));
+    assert_eq!(
+        trapdoor_lines(&mut game, actor),
+        ["A trapdoor opens beneath you."]
+    );
 }
 
 #[test]
@@ -1675,6 +1834,10 @@ fn walking_into_an_already_open_known_trapdoor_falls_without_an_avoidance_roll()
     );
     game.advance_physics(200).unwrap();
     assert_eq!(game.actors[&actor].location.region, target.region);
+    assert_eq!(
+        trapdoor_lines(&mut game, actor),
+        ["You fall through the trapdoor."]
+    );
 }
 
 #[test]

@@ -499,7 +499,9 @@ The eight families use ordinary shared mechanics:
   Actors and loose items then pass through a real aperture under gravity, not
   teleportation. An occupied landing uses normal collision, never an alternate
   destination. An already-open hole cannot be defeated with an avoidance check:
-  it requires an actual crossing or hovering capability.
+  it requires an actual crossing or hovering capability. The opening and an
+  actual fall are reported separately in turn messages and History. A bystander
+  who sees only the lid open is not told that someone fell or where they went.
 - **Mysterious traps** have no invented harmful payload.
 
 Flight and levitation avoid ordinary ground contact, not collisions imposed by

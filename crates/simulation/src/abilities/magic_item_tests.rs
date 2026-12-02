@@ -765,10 +765,11 @@ fn paid_self_teleport_reads_exact_unit_and_only_successful_displacement_is_disco
         let mut game = fixture();
         let mut spec = ItemSpec::ordinary(
             "item.test.unread-escape-page".parse().unwrap(),
-            "unread escape page".into(),
+            "scroll of escape".into(),
         );
         spec.identity = "item.test.fixture-escape-page".parse().unwrap();
         spec.concealed = true;
+        spec.appearance = "unread escape page".into();
         spec.stackable = true;
         spec.readable = Some(ReadableSpec {
             control: None,
@@ -828,6 +829,23 @@ fn paid_self_teleport_reads_exact_unit_and_only_successful_displacement_is_disco
                     .parse::<crate::ItemIdentity>()
                     .unwrap()
             ));
+            let report = current.take_script_report();
+            let learned: Vec<_> = report
+                .gameplay_narration
+                .iter()
+                .filter(|message| {
+                    message.segments
+                        == [crate::scripting::MessageSegment::Text(
+                            "You recognize the scroll of escape.".into(),
+                        )]
+                })
+                .map(|message| message.audience)
+                .collect();
+            if blocked {
+                assert!(learned.is_empty());
+            } else {
+                assert_eq!(learned, [crate::scripting::Audience::Actor(ActorId(1))]);
+            }
             assert!(!current.combat_events().iter().any(|event| matches!(
                 event,
                 crate::combat::CombatEvent::Interrupted {

@@ -22,7 +22,9 @@ impl Senses {
     }
 
     fn read_cue(self, effect: &ResolvedEffect) -> Option<&'static str> {
-        if !effect.changed() {
+        // Mapping reports the empty result too: it tells the reader why
+        // a consumed scroll did not change the remembered viewport.
+        if !effect.changed() && !matches!(effect, ResolvedEffect::MapTopology { .. }) {
             return None;
         }
         match effect {
@@ -54,7 +56,11 @@ impl Senses {
                 "You feel a sudden shift beneath your feet.",
                 "It feels as if the floor skipped a beat.",
             )),
-            ResolvedEffect::MapTopology { .. } => Some(self.perceived(
+            ResolvedEffect::MapTopology { changed: false } => Some(self.perceived(
+                "The scroll reveals no new terrain.",
+                "A familiar maze goes around in your head.",
+            )),
+            ResolvedEffect::MapTopology { changed: true } => Some(self.perceived(
                 "You sense the layout of the level.",
                 "A maze clicks into place in your head.",
             )),
@@ -72,7 +78,12 @@ impl Game {
         reader: ActorId,
         outcome: &Outcome,
     ) -> Result<(), GameError> {
-        if outcome.result != OutcomeStatus::Applied {
+        let empty_mapping = outcome.result == OutcomeStatus::Unaffected
+            && matches!(
+                outcome.effects.as_slice(),
+                [ResolvedEffect::MapTopology { changed: false }]
+            );
+        if outcome.result != OutcomeStatus::Applied && !empty_mapping {
             return Ok(());
         }
         let senses = Senses {
@@ -102,6 +113,22 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_mapping_reports_no_new_terrain_without_unsuppressing_other_noops() {
+        let senses = Senses {
+            sight: true,
+            hallucinating: false,
+        };
+        assert_eq!(
+            senses.read_cue(&ResolvedEffect::MapTopology { changed: false }),
+            Some("The scroll reveals no new terrain.")
+        );
+        assert_eq!(
+            senses.read_cue(&ResolvedEffect::DetectFood { changed: false }),
+            None
+        );
+    }
 
     #[test]
     fn blind_hallucination_distorts_a_sensation_but_does_not_supply_sight() {

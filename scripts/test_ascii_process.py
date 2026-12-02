@@ -400,6 +400,104 @@ class DetectionChartAsciiProcesses(ProcessTestCase):
         pages = [reply["page"] for reply in exchange["pages"]]
         return [record for record in detection.validate_pages(pages, query) if record["record"] == "row"]
 
+    def test_paid_mapping_read_refreshes_the_hydrated_native_view_and_survives_restart(self):
+        import time
+
+        import detection_process_package as detection
+        from discovery_package import write_package
+        from process_harness import read_capture
+        from stream_relay import StreamRelay
+
+        data = detection.fixture(mapping=True)
+        data["regions"][0]["actors"] = []  # no unrelated actor can stall the paid read
+        # The mapped-only target really has loot. A floor tile returned with
+        # no ground items must mean no disclosure, not an empty fixture.
+        data["regions"][0]["items"].append({
+            "id": 4000, "at": [31, 14, 0], "archetype": "rogue.ration", "quantity": 1,
+        })
+        package = write_package(self, data, "live-mapping-viewport")
+        self.game = self.server("--checkpoint-interval", 1, scenario=package)
+        traffic = []
+        relay = StreamRelay(self.address, on_server_message=traffic.append)
+        self.addCleanup(relay.close)
+        capture = self.directory / "live-mapped-viewport.ppm"
+        window = self.launch("tor-client-ascii", ["--connect", relay.address, "--automation", "--capture", capture])
+
+        def view(frame):
+            return frame["state"]["observation"]
+
+        def full_map(messages, start=0):
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                pages = [m["page"] for m in messages[start:] if m.get("type") == "map_page"]
+                if pages and pages[-1]["complete"] and pages[-1]["next"] is None:
+                    return pages
+                time.sleep(0.02)
+            self.fail("expected a completed ordinary map transfer")
+
+        def native_tile(frame, at):
+            return next((tile for tile in frame["map_tiles"] if tile["position"] == at), None)
+
+        def read_scroll(window, frame, tick):
+            # The fixture's mapping stack has two doses; other scrolls have five.
+            item, = [i for i in view(frame)["inventory"] if i["class"] == "scroll" and i["quantity"] == ("2" if tick == 0 else "1")]
+            picker = self.key(window, "read")
+            target, = [index for index, row in enumerate(picker["item_rows"]) if item["name"] in row]
+            for _ in range(target):
+                self.key(window, "down")
+            read = self.key(window, "enter", wait_for_admission=True)
+            if int(view(read)["tick"]) <= tick:
+                read = self.ascii_frame(window, lambda f: f["state"] and not f["busy"] and int(view(f)["tick"]) > tick)
+            return read
+
+        ready = self.ascii_frame(window, lambda f: f["state"] and f["can_admit_intention"] and not f["busy"])
+        initial_wire = full_map(traffic)
+        initial = self.key(window, "inventory")
+        self.key(window, "escape")
+        origin = view(ready)["position"]
+        self.assertEqual(origin, {"x": 0, "y": 0, "z": 0})
+        # Authored floor-side anchor on the east wall: absolute (31, 14, 0),
+        # relative to player (2, 2, 0). It is in the viewport but beyond sight.
+        target = {"x": 29, "y": 12, "z": 0}
+        self.assertIsNone(native_tile(initial, target))
+        self.assertFalse(any(c["position"] == target for p in initial_wire for c in p["cells"]))
+        cut = len(traffic)
+        read = read_scroll(window, initial, 0)
+        self.assertEqual(view(read)["position"], origin)
+        self.assertEqual(int(view(read)["tick"]), 100)
+        self.assertTrue(detection.summary(read, "mapping")["chart"])
+        wire = full_map(traffic, cut)
+        mapped, = [c for p in wire for c in p["cells"] if c["position"] == target]
+        self.assertEqual(mapped["ground_items"], [])
+        self.assertIsNone(mapped["trap"])
+        if native_tile(read, target) is None:
+            read = self.ascii_frame(window, lambda f: f["state"] and native_tile(f, target) is not None)
+        tile = native_tile(read, target)
+        self.assertTrue(tile["remembered"])
+        self.assertEqual(tile["glyph"], ".")
+        self.assertFalse(any(c["position"] == target for c in view(read)["visible_cells"]))
+        pixels = read_capture(capture).split(b"\n", 3)[3]
+        cx, cy = tile["center"]
+        self.assertTrue(any(
+            pixels[(y * 1200 + x) * 3:(y * 1200 + x) * 3 + 3] == b"bbb"
+            for y in range(cy - 8, cy + 8) for x in range(cx - 8, cx + 8)
+        ), "remembered terrain must render in the real presented framebuffer")
+
+        self.flush_save()
+        window.stop()
+        self.game.stop(save=False)
+        self.game = self.server("--checkpoint-interval", 1, scenario=package, seed=None)
+        fresh = self.launch("tor-client-ascii", ["--connect", self.address, "--automation"])
+        restored = self.ascii_frame(fresh, lambda f: f["state"] and not f["busy"]
+                                    and f["can_admit_intention"] and native_tile(f, target) is not None)
+        self.assertTrue(native_tile(restored, target)["remembered"])
+        self.assertEqual(view(restored)["position"], origin)
+        repeated = read_scroll(fresh, restored, 100)
+        if "no new terrain" not in repeated["messages"]["turn"]:
+            repeated = self.ascii_frame(fresh, lambda f: "no new terrain" in f["messages"]["turn"])
+        self.assertEqual(view(repeated)["position"], origin)
+        self.assertTrue(native_tile(repeated, target)["remembered"])
+
     def test_source_free_food_and_mapping_chart_modal_pages_capture_and_never_submit_actions(self):
         import detection_process_package as detection
         package = detection.prepare(self, paging=True, mapping=True)
@@ -481,7 +579,7 @@ class DetectionChartAsciiProcesses(ProcessTestCase):
         self.assertIn("Mapping: historical, available", text)
         self.assertIn("wall face (normal", text)
         self.assertEqual(mapping["state"], initial["state"])
-        self.assertEqual(mapping["map_tiles"], initial["map_tiles"], "Mapping cannot discover ordinary map cells")
+        self.assertEqual(mapping["map_tiles"], initial["map_tiles"], "opening a historical chart must not mutate map memory")
         self.assertNotEqual(self.chart_capture(capture), baseline)
         mapping_rows = self.chart_wire_pages(relay, "mapping")
         self.assertEqual(len(mapping_rows), 1024, "32x32x8 room: eight heights of four side walls only")

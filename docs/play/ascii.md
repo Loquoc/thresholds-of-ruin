@@ -101,9 +101,14 @@ stair keys do not act on chart marks. Closing restores ordinary controls. Charts
 never add sight, ordinary map coverage, item/actor targets or navigation routes.
 
 Mapping charts show sparse historical geometry and generic presence facts in
-separate component panels; they never grant stair movement, trap operations or
-ordinary-map discovery. Wall normals use all three axes. Unsupported current
-scope is labeled independently of any retained historical sample.
+separate component panels. Reading a Magic Mapping scroll also records new
+terrain in the ordinary map where the survey can be aligned to the reader.
+Newly mapped tiles use the same remembered styling as visited terrain. They
+do not reveal items or creatures, grant stair travel or trap operations, or
+place disconnected areas relative to the player. Opening an old chart is a
+read-only action. A repeated read with no new ordinary terrain says so. Wall
+normals use all three axes. Unsupported current scope is labeled independently
+of any retained historical sample.
 
 ### The map
 
