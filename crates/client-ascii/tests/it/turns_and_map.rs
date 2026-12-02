@@ -1980,7 +1980,7 @@ fn unnamed_actor_look_uses_the_shared_english_indefinite_form() {
 }
 
 #[test]
-fn potion_color_comes_from_disclosed_appearance_and_scrolls_are_white() {
+fn potion_color_comes_from_disclosed_appearance_and_scrolls_use_parchment() {
     let mut potion = snapshot().state.observation.inventory[0].clone();
     potion.class = ItemClass::Potion;
     potion.asset = Some("item.potion.amber".into());
@@ -2013,7 +2013,7 @@ fn potion_color_comes_from_disclosed_appearance_and_scrolls_are_white() {
     potion.class = ItemClass::Scroll;
     potion.asset = None;
     let scroll = map::item(&palette, &potion);
-    assert_eq!((scroll.glyph, scroll.color), ('?', 0xffffff));
+    assert_eq!((scroll.glyph, scroll.color), ('?', 0xf4df9b));
 }
 
 #[test]

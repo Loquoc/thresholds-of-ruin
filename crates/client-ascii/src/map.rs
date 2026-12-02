@@ -189,26 +189,40 @@ pub fn item(palette: &Palette, item: &ItemView) -> AsciiAppearance {
 }
 
 fn item_appearance(palette: &Palette, class: ItemClass, asset: Option<&str>) -> AsciiAppearance {
+    let glyph = crate::item_glyph(class);
     if class == ItemClass::Scroll {
         return AsciiAppearance {
-            glyph: '?',
-            color: 0xffffff,
+            glyph,
+            color: 0xf4df9b,
         };
     }
-    let mut look = presentation::resolve(palette, asset).map_or(
-        AsciiAppearance {
-            glyph: crate::item_glyph(class),
-            color: ITEM,
-        },
-        |entry| entry.ascii,
-    );
-    if class == ItemClass::Potion {
-        if let Some(color) = asset
-            .filter(|asset| palette.holds(asset))
-            .and_then(potion_color)
-        {
-            look.color = color;
+    let resolved = presentation::resolve(palette, asset);
+    let mut look = resolved.map_or(AsciiAppearance { glyph, color: ITEM }, |entry| entry.ascii);
+    match class {
+        ItemClass::Weapon | ItemClass::Armor | ItemClass::Wand => {
+            // Keep specific disclosed art, including deliberate disguises. The
+            // generic item asset is not a specific mark: unstyled wands and
+            // staves would otherwise inherit its star instead of '/'.
+            if resolved == presentation::vocabulary().get("item") {
+                look.glyph = glyph;
+            }
+            if look.glyph == glyph {
+                look.color = match class {
+                    ItemClass::Weapon => 0xf2a084,
+                    ItemClass::Armor => 0x92c4f4,
+                    _ => look.color,
+                };
+            }
         }
+        ItemClass::Potion => {
+            if let Some(color) = asset
+                .filter(|asset| palette.holds(asset))
+                .and_then(potion_color)
+            {
+                look.color = color;
+            }
+        }
+        _ => {}
     }
     look
 }
@@ -655,4 +669,41 @@ pub fn echo_tiles(o: &Observation, occupied: &BTreeSet<(i32, i32)>) -> Vec<EchoT
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod item_appearance_tests {
+    use super::*;
+    use tor_protocol::{PaletteBody, PaletteUpdate};
+
+    #[test]
+    fn device_glyph_and_category_colors_do_not_depend_on_generic_asset_fallback() {
+        let wand = "item.wand.copper";
+        let staff = "item.wand.staff.oak";
+        let mace = "item.weapon.mace";
+        let armor = "item.armor.mail.ring";
+        let scroll = "item.scroll.vel-mor";
+        let mut palette = Palette::default();
+        palette.apply(&PaletteUpdate {
+            revision: 1,
+            body: PaletteBody::Full {
+                assets: [wand, staff, mace, armor, scroll]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            },
+        });
+        for (class, asset, glyph, color) in [
+            (ItemClass::Wand, wand, '/', 0xedc579),
+            (ItemClass::Wand, staff, '/', 0xedc579),
+            (ItemClass::Weapon, mace, ')', 0xf2a084),
+            (ItemClass::Armor, armor, '[', 0x92c4f4),
+            (ItemClass::Scroll, scroll, '?', 0xf4df9b),
+        ] {
+            for asset in [Some(asset), None] {
+                let actual = item_appearance(&palette, class, asset);
+                assert_eq!((actual.glyph, actual.color), (glyph, color), "{asset:?}");
+            }
+        }
+    }
 }

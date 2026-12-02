@@ -123,6 +123,13 @@ Each column of cells is drawn as what stands at your own height there:
 | `)` `[` `!` `%` `(` `=` `"` `?` `/` `$` `*` | Items, by disclosed asset with class fallback, at your level or down in a drop |
 | grey | Remembered, not in sight now |
 
+Weapons (`)`), armor (`[`) and scrolls (`?`) use coral,
+light blue and parchment glyphs, respectively. Both wands and staves use `/`;
+read the item name in Look or Inventory to tell them apart from each other or
+an open door. Inventory uses the same item glyphs and colors as the live map,
+including potion colors. A potion's glyph and color follow the appearance assigned
+for the game and stay the same when you identify it.
+
 Undiscovered closed secret entrances look like walls. After discovery, use the
 ordinary open/close controls; finding an entrance does not open it. A trap marker
 does not mean the trap is disarmed. With **;**, select a current adjacent trap and
@@ -517,6 +524,11 @@ frames, native input, control transfer, notes, memory, travel, recovery and save
 continuation. Input-model injection supplements genuine Win32/X11 events; it does
 not replace them. Missing displays and failed native launches are test failures,
 not successful headless fallback coverage.
+
+The status lines show the current character's disclosed active conditions by
+name, such as Hallucinating or See Invisible. A protection phase is not an
+active condition. If the compact display runs out of room, `+` marks omitted
+fields; use `#stats` for the full disclosed condition list.
 
 Required nutrition appears as a hunger label on the status line and as reserve,
 capacity and active-time progress in personal stats. Exempt creatures have no

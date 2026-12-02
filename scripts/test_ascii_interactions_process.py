@@ -1,5 +1,6 @@
 """Equipment and consumption through the ASCII client's native keyboard."""
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -149,6 +150,142 @@ class AsciiInteractionProcesses(ProcessTestCase):
         self.assertIsNone(unavailable["projectile_selection"])
         self.assertIsNone(unavailable["quiver_notice"])
         self.assertEqual(view(unavailable), view(empty))
+
+    def test_native_item_palette_matches_viewport_and_inventory(self):
+        self.server(wizard=True, scenario="rogue", seed=42)
+        wizard = self.wizard()
+        capture = self.directory / "item-palette.ppm"
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--automation", "--capture", capture])
+
+        def view(frame):
+            return frame["state"]["observation"]
+
+        def assert_pixels_at(pixels, x, y, color):
+            expected = color.to_bytes(3, "big")
+            self.assertTrue(any(
+                pixels[start:start + 3] == expected
+                for row in range(y, y + 16)
+                for col in range(x, x + 16)
+                for start in [(row * 1200 + col) * 3]
+            ), f"expected RGB {color:06x} at ({x}, {y})")
+
+        initial = self.ascii_frame(window, lambda f: f["state"] and not f["busy"])
+        # Seed 42 discloses the fire device as a staff and light as a wand.
+        samples = [
+            ("identity item.wand.wand-fire", "staff", "/", None),
+            ("identity item.wand.wand-light", "wand", "/", None),
+            ("recipe rogue.generated_mace", "mace", ")", 0xF2A084),
+            ("recipe rogue.generated_ring_mail", "ring mail", "[", 0x92C4F4),
+            ("identity item.scroll.teleportation", "scroll titled", "?", 0xF4DF9B),
+            ("identity item.potion.hallucination", "potion", "!", None),
+        ]
+        # Nearby known empty floor columns so no creature, door or pre-existing item
+        # can hide a sample. The wizard changes fixtures, not the client's palette.
+        origin = view(initial)["position"]
+        tiles = sorted(
+            (tile["position"] for tile in initial["map_tiles"]
+             if tile["kind"] == "floor" and not tile["remembered"] and tile["position"]["z"] == origin["z"]),
+            key=lambda p: (abs(p["x"] - origin["x"]) + abs(p["y"] - origin["y"]), p["y"], p["x"]),
+        )
+        self.assertGreaterEqual(len(tiles), len(samples))
+        places = tiles[:len(samples)]
+        prior_inventory = {item["id"] for item in view(initial)["inventory"]}
+        for (selector, *_), at in zip(samples, places):
+            dx = at["x"] - origin["x"]
+            dy = at["y"] - origin["y"]
+            self.wizard_command(wizard, f"item spawn here offset {dx:+d} {dy:+d} +0 {selector}")
+            given = self.wizard_command(wizard, f"item give self {selector}")
+            if selector == "identity item.potion.hallucination":
+                # Use the privileged creation receipt, not the ordinary
+                # player's opaque item handle, for the identification fixture.
+                potion_actor, potion_id = next(
+                    (match[2], match[1])
+                    for entry in reversed(given["history"])
+                    if entry["content"]["type"] == "wizard"
+                    and (match := re.fullmatch(
+                        r"Gave item (\d+) to actor (\d+)\.", entry["content"]["summary"]
+                    ))
+                )
+
+        def setup_presented(frame):
+            if not frame["state"] or frame["busy"] or frame["palette"]["stale"]:
+                return False
+            observed = view(frame)
+            return (sum(item["id"] not in prior_inventory for item in observed["inventory"]) == len(samples)
+                    and all(any(row["position"] == at for row in observed["ground_items"]) for at in places))
+
+        present = self.ascii_frame(window, setup_presented)
+        ground = view(present)["ground_items"]
+        map_tiles = {tuple(tile["position"][axis] for axis in "xyz"): tile for tile in present["map_tiles"]}
+        map_pixels = read_capture(capture).split(b"\n", 3)[3]
+        witnesses = []
+        for (_, label, glyph, color), at in zip(samples, places):
+            item, = [row["item"] for row in ground if row["position"] == at]
+            tile = map_tiles[tuple(at[axis] for axis in "xyz")]
+            self.assertIn(label, item["name"])
+            if label in {"staff", "wand", "scroll titled", "potion"}:
+                self.assertFalse(item["identified"])
+            self.assertEqual((tile["kind"], tile["glyph"]), ("item", glyph), item["name"])
+            if color is not None:
+                self.assertEqual(tile["color"], color, item["name"])
+            if label == "potion":
+                self.assertTrue(item["asset"].startswith("item.potion."))
+                self.assertNotEqual(tile["color"], 0xD98CF0, "keep the disclosed potion hue")
+            cx, cy = tile["center"]
+            assert_pixels_at(map_pixels, cx - 8, cy - 8, tile["color"])
+            witnesses.append((item, glyph, tile["color"]))
+
+        inventory = self.key(window, "inventory")
+        self.assertTrue(inventory["screen"]["inventory"])
+        self.assertEqual(view(inventory)["tick"], view(initial)["tick"], "no gameplay input required")
+        pixels = read_capture(capture).split(b"\n", 3)[3]
+        owned = view(inventory)["inventory"]
+        for item, glyph, color in witnesses:
+            row, = [i for i, entry in enumerate(owned) if entry["id"] not in prior_inventory
+                    and entry["name"] == item["name"]]
+            self.assertEqual(owned[row].get("asset"), item.get("asset"))
+            text = inventory["inventory_rows"][row]
+            self.assertEqual(text[4], glyph)
+            self.assertIn(item["name"], text, "item remains recognizable by name without color")
+            assert_pixels_at(pixels, 136, 156 + row * 22, color)
+
+        potion_before, glyph, color = witnesses[-1]
+        self.assertEqual(potion_before["class"], "potion")
+        owned_before, = [entry for entry in owned if entry["name"] == potion_before["name"]]
+        potion_at = places[-1]
+        self.key(window, "escape")
+        self.wizard_command(wizard, f"identify {potion_actor} {potion_id}")
+
+        def identified(frame):
+            if not frame["state"] or frame["busy"] or frame["palette"]["stale"]:
+                return False
+            observed = view(frame)
+            return (any(row["position"] == potion_at and row["item"]["identified"]
+                        for row in observed["ground_items"])
+                    and any(entry["id"] == owned_before["id"] and entry["identified"]
+                            for entry in observed["inventory"]))
+
+        after = self.ascii_frame(window, identified)
+        ground_after, = [row["item"] for row in view(after)["ground_items"]
+                         if row["position"] == potion_at]
+        self.assertEqual(ground_after["identity"], "item.potion.hallucination")
+        self.assertNotEqual(ground_after["name"], potion_before["name"])
+        self.assertEqual(ground_after["appearance"], potion_before["appearance"])
+        self.assertEqual(ground_after["asset"], potion_before["asset"])
+        tile_after, = [row for row in after["map_tiles"] if row["position"] == potion_at]
+        self.assertEqual((tile_after["glyph"], tile_after["color"]), (glyph, color))
+        cx, cy = tile_after["center"]
+        assert_pixels_at(read_capture(capture).split(b"\n", 3)[3], cx - 8, cy - 8, color)
+
+        inventory_after = self.key(window, "inventory")
+        row_after, = [i for i, entry in enumerate(view(inventory_after)["inventory"])
+                      if entry["id"] == owned_before["id"]]
+        item_after = view(inventory_after)["inventory"][row_after]
+        self.assertEqual(item_after["identity"], ground_after["identity"])
+        self.assertEqual(item_after["asset"], owned_before["asset"])
+        self.assertEqual(inventory_after["inventory_rows"][row_after][4], glyph)
+        self.assertIn(ground_after["name"], inventory_after["inventory_rows"][row_after])
+        assert_pixels_at(read_capture(capture).split(b"\n", 3)[3], 136, 156 + row_after * 22, color)
 
     def test_native_equipment_removal_and_unknown_potion_choices(self):
         self.server(scenario="interactions")

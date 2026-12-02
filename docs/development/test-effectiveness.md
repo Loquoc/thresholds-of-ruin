@@ -2061,3 +2061,10 @@ The new rig witness measured a 0.766-radian first-frame shoulder jump for
 a Nymph during the reach. It compares both fey rigs during the reach and
 the tuck for all three falls, checking both arms, unchanged lower-body
 motion, and convergence to the ordinary fall.
+
+### ASCII condition status
+
+One presentation omission: the compact ASCII HUD did not surface the personal
+condition facts already present in the snapshot. A fitted-row regression first
+failed with both active labels absent. The native witness checks simultaneous
+authored status names, an undisclosed peer status, persistence and clearing.
