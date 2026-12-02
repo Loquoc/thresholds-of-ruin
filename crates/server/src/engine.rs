@@ -3542,18 +3542,7 @@ impl Engine {
                 let Some(&(location, rotation)) = scene_occurrences.get(&cell.position) else {
                     continue;
                 };
-                let cell_gravity = self.game.world.gravity(location).map(|g| {
-                    if g == [0, 0, 0] {
-                        [0, 0, 0]
-                    } else {
-                        let unit_local = g.map(|c| i64::from(c.signum()));
-                        let unit_obs = tor_world::rotate_vector(
-                            tor_world::inverse_rotation(rotation),
-                            unit_local,
-                        );
-                        unit_obs.map(|c| c as i8)
-                    }
-                });
+                let cell_gravity = self.game.occurrence_unit_gravity(location, rotation);
                 let region_id = location.region.0;
                 let style_idx = *region_cache
                     .entry((region_id, cell_gravity))

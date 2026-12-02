@@ -1423,14 +1423,20 @@ impl Game {
     /// Return the unit gravity axis at `location` rotated into `actor`'s
     /// observation frame (`None` when the region has no gravity).
     pub fn observer_unit_gravity(&self, actor: ActorId, location: Location) -> Option<[i8; 3]> {
+        let orientation = self.actors.get(&actor).map(|a| a.orientation).unwrap_or(0);
+        self.occurrence_unit_gravity(location, orientation)
+    }
+
+    /// Resolve the unit gravity direction at `location` transformed into an
+    /// observer frame via `rotation` (observer-to-local rotation, as stored on
+    /// `SightCell::rotation`).
+    pub fn occurrence_unit_gravity(&self, location: Location, rotation: u8) -> Option<[i8; 3]> {
         let g = self.world.gravity(location)?;
         if g == [0, 0, 0] {
             return Some([0, 0, 0]);
         }
-        let orientation = self.actors.get(&actor).map(|a| a.orientation).unwrap_or(0);
         let unit_local = g.map(|c| i64::from(c.signum()));
-        let unit_obs =
-            tor_world::rotate_vector(tor_world::inverse_rotation(orientation), unit_local);
+        let unit_obs = tor_world::rotate_vector(tor_world::inverse_rotation(rotation), unit_local);
         Some(unit_obs.map(|c| c as i8))
     }
 
