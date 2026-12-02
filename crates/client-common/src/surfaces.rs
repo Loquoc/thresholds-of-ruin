@@ -46,6 +46,7 @@ pub struct Roles<'a> {
 /// #         key: format!("{x},{y},{z}"), lit: true, asset: None, door: None,
 /// #         trap: None, object_presentation: None, stairs_up: false,
 /// #         stairs_down: false, place_hint: false,
+/// #         style: None, visible_faces: 0, face_overrides: Vec::new(),
 /// #     }
 /// # }
 /// use tor_client_common::surfaces::material;
@@ -90,6 +91,7 @@ fn open(map: &BTreeMap<(i32, i32, i32), &CellView>, key: (i32, i32, i32)) -> boo
 /// #         key: format!("{x},{y},{z}"), lit: true, asset: None, door: None,
 /// #         trap: None, object_presentation: None, stairs_up: false,
 /// #         stairs_down: false, place_hint: false,
+/// #         style: None, visible_faces: 0, face_overrides: Vec::new(),
 /// #     }
 /// # }
 /// use tor_client_common::surfaces::roles;
@@ -133,6 +135,7 @@ pub fn roles(cells: &[CellView]) -> Roles<'_> {
 /// #         key: format!("{x},{y},{z}"), lit: true, asset: None, door: None,
 /// #         trap: None, object_presentation: None, stairs_up: false,
 /// #         stairs_down: false, place_hint: false,
+/// #         style: None, visible_faces: 0, face_overrides: Vec::new(),
 /// #     }
 /// # }
 /// use tor_client_common::surfaces::roles_by;
@@ -189,6 +192,7 @@ pub fn roles_by<'a>(cells: &'a [CellView], name: impl Fn(&'a CellView) -> &'a st
 /// #         key: format!("{x},{y},{z}"), lit: true, asset: None, door: None,
 /// #         trap: None, object_presentation: None, stairs_up: false,
 /// #         stairs_down: false, place_hint: false,
+/// #         style: None, visible_faces: 0, face_overrides: Vec::new(),
 /// #     }
 /// # }
 /// use tor_client_common::surfaces::floor_below;
@@ -224,6 +228,7 @@ pub fn floor_below(cells: &[CellView], at: Position) -> Option<&CellView> {
 /// #         key: format!("{x},{y},{z}"), lit: true, asset: None, door: None,
 /// #         trap: None, object_presentation: None, stairs_up: false,
 /// #         stairs_down: false, place_hint: false,
+/// #         style: None, visible_faces: 0, face_overrides: Vec::new(),
 /// #     }
 /// # }
 /// use tor_client_common::surfaces::ceiling_above;
