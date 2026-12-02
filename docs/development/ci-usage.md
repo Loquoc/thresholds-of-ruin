@@ -379,3 +379,19 @@ analysis CLI against temporary files. The source references also associate
 the fall and position study modules with the existing local game-server
 tests, and the player module with the cohort tests. These entries let the
 existing planner select the affected tests.
+
+## December 2 arena packaging dependency update
+
+Dependabot PR #147 moves packaging from 26.3 to 26.4 in the arena test
+environment. The existing install remains wheel-only and hash-pinned; keep
+only the universal wheel SHA-256, not the source distribution. Packaging
+26.4 needs Python 3.10 or newer, satisfied by the supported CI runners.
+The sampler's exact dependency allowlist moves in step with the lock. A
+retained sampling history stamped with packaging 26.3 is rejected unchanged
+by the existing environment match instead of being silently replayed under a
+different environment. This does not change game saves or the protocol.
+The Python tool job does not perform an arena search on hosted runners.
+No commands, jobs, triggers, permissions, outbound destinations, runner
+types, timeouts, caches, artifacts, or retention change.
+See the [upstream release](https://pypi.org/project/packaging/26.4/)
+and [wheel listing](https://pypi.org/project/packaging/26.4/#files).
