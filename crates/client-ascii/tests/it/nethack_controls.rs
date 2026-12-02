@@ -1,6 +1,6 @@
 //! Conventional keys route through disclosed actions, never guessed game rules.
 use std::sync::Arc;
-use tor_client_ascii::{App, BumpAttacks, Effect, Input, Key};
+use tor_client_ascii::{App, BumpAttacks, ClosePrompt, Effect, Input, Key};
 use tor_client_common::{test_support, ClientState};
 use tor_protocol::*;
 
@@ -285,7 +285,15 @@ fn escape_never_quits_and_save_quit_is_explicit() {
         assert_eq!(key(&mut app, Key::Inventory), Effect::None);
         assert_eq!(key(&mut app, Key::Escape), Effect::None);
         assert!(!app.inventory_open);
-        assert_eq!(key(&mut app, Key::SaveQuit), Effect::Quit);
+        assert_eq!(key(&mut app, Key::SaveQuit), Effect::None);
+        assert_eq!(app.close_prompt, ClosePrompt::Confirm);
+        assert_eq!(key(&mut app, Key::Enter), Effect::None);
+        assert_eq!(app.close_prompt, ClosePrompt::Hidden);
+        assert_eq!(key(&mut app, Key::SaveQuit), Effect::None);
+        assert_eq!(
+            app.input(Input::Text { text: "y".into() }),
+            Effect::SaveAndClose
+        );
     }
 }
 

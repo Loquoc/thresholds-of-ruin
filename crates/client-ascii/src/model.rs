@@ -285,6 +285,7 @@ pub enum Key {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    CloseRequested,
     Click { x: usize, y: usize },
     Key { key: Key },
     Text { text: String },
@@ -301,12 +302,31 @@ pub enum Effect {
     /// A fresh, basis-free overview. The worker presents Observe before querying.
     OpenOverview(Box<tor_client_common::advancement::OpenOverview>),
     None,
-    Quit,
+    SaveAndClose,
+    CloseWithoutSave,
     Request(Box<Request>),
     /// Show the rest of a journey without waiting.
     Skip,
     /// Space shown updates this many milliseconds apart.
     Pace(u64),
+}
+
+/// The client stays on the same screen throughout confirmation and retry.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum ClosePrompt {
+    #[default]
+    Hidden,
+    Confirm,
+    ConfirmWithoutSave,
+    Saving,
+    Closing,
+    Failed(String),
+}
+
+impl ClosePrompt {
+    pub fn visible(&self) -> bool {
+        *self != Self::Hidden
+    }
 }
 
 /// The step delays [`Key::Slower`] and [`Key::Faster`] move between.
@@ -352,6 +372,7 @@ pub struct WeaponDraft {
 /// Public fields support rendering and diagnostics; their values are not a second
 /// rules engine. Transport and native-window ownership remain outside this type.
 pub struct App {
+    pub close_prompt: ClosePrompt,
     pub playback: crate::effects::Playback,
     pub charts_open: bool,
     pub charts: tor_client_common::charts::ChartPages,
@@ -517,6 +538,7 @@ impl App {
             role: AccessRole::Spectator,
             state: None,
             connected: false,
+            close_prompt: ClosePrompt::Hidden,
             busy: true,
             submitted: None,
             status: "Connecting to the local server...".into(),
@@ -1064,7 +1086,8 @@ impl App {
 
     /// Whether typed text goes to an open editor or letter-chosen menu.
     pub fn accepts_text(&self) -> bool {
-        self.note.is_some()
+        self.close_prompt.visible()
+            || self.note.is_some()
             || (self.advancement_open && self.supply_selection.is_none())
             || self.wizard_command.is_some()
             || self.command_line.is_some()
@@ -1075,7 +1098,8 @@ impl App {
 
     /// Whether a typed `_` means Travel rather than editor text.
     pub fn accepts_typed_travel(&self) -> bool {
-        self.note.is_none()
+        !self.close_prompt.visible()
+            && self.note.is_none()
             && !self.advancement_open
             && self.wizard_command.is_none()
             && self.command_line.is_none()
@@ -3188,7 +3212,7 @@ impl App {
                     cursor.position.y = cursor.origin.y.saturating_add(dy);
                 }
             }
-            Input::Text { .. } => {}
+            Input::Text { .. } | Input::CloseRequested => {}
         }
         Effect::None
     }

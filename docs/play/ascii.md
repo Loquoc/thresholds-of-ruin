@@ -74,7 +74,12 @@ shown as plain text. The server names a control, never a key, so the message
 always shows this client's own key: a direction key (`hjklyubn`) to move, `.`
 to wait or rest, `s` search, `,` pick up, `i` inventory, `w`, `W` or `P` equip,
 `q` drink, `r` read, `z` zap, `t` throw, `_` travel, `;` look, `o` open a door,
-`S` save and `?` help.
+`S` save and close, and `?` help. Pressing `S` or the window close button
+opens **Save and close? [y/N]**. Press Y to request a save. The window closes
+only after the server confirms that the save is durable. N, Enter, or Escape
+keeps the window open. If saving fails, the prompt explains why and lets you
+retry. If the server has disconnected, cancel and reopen the prompt to confirm
+closing **without saving**. Spectators can close their view without requesting a save.
 
 When a turn's messages need more than three rows, the last row ends with
 `--More--`. Your next key shows the next rows and does nothing else, so no
@@ -486,7 +491,7 @@ appearances. Scrolls use a white `?`.
 
 ## Diagnostics and acceptance
 
-The native frontend uses minifb and bitmap glyphs. Windows and Linux/X11 are
+The native frontend uses Winit, a software pixel buffer, and bitmap glyphs. Windows and Linux/X11 are
 supported; native Wayland is not enabled, so use XWayland or Xvfb. Follow
 [setup](../development/setup.md) and [verification](../development/testing.md)
 for native desktop prerequisites and the maintained test commands.

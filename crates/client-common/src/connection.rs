@@ -1348,6 +1348,12 @@ impl Connection {
             .await
             .map_err(|_| "Save timed out; recent play may not be durable")??;
         }
+        self.disconnect().await
+    }
+
+    /// Close only the connection. A caller that needs durability must first
+    /// observe the matching Save acknowledgement or use `close`.
+    pub async fn disconnect(&mut self) -> Result<(), ConnectionError> {
         timeout(DEADLINE, self.socket.close(None)).await??;
         Ok(())
     }

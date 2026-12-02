@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use tor_client_ascii::{glyph_at, App, Effect, Input, Key};
+use tor_client_ascii::{glyph_at, App, ClosePrompt, Effect, Input, Key};
 use tor_client_common::test_support::equipment_slot;
 use tor_client_common::ClientState;
 use tor_protocol::*;
@@ -1311,7 +1311,14 @@ fn losing_control_or_disconnect_prevents_actions() {
     app.disconnect("Lost connection".into());
     assert_eq!(app.input(Input::Key { key: Key::Control }), Effect::None);
     assert_eq!(app.input(Input::Key { key: Key::Escape }), Effect::None);
-    assert_eq!(app.input(Input::Key { key: Key::SaveQuit }), Effect::Quit);
+    assert_eq!(app.input(Input::Key { key: Key::SaveQuit }), Effect::None);
+    assert_eq!(app.close_prompt, ClosePrompt::ConfirmWithoutSave);
+    assert_eq!(app.input(Input::Key { key: Key::Escape }), Effect::None);
+    assert_eq!(app.input(Input::CloseRequested), Effect::None);
+    assert_eq!(
+        app.input(Input::Text { text: "y".into() }),
+        Effect::CloseWithoutSave
+    );
 }
 
 #[test]
@@ -1523,7 +1530,12 @@ fn spectator_can_browse_but_cannot_create_any_mutation_or_note_draft() {
     assert_eq!(app.input(Input::Key { key: Key::Down }), Effect::None);
     assert_eq!(app.input(Input::Key { key: Key::Escape }), Effect::None);
     assert_eq!(app.input(Input::Key { key: Key::Escape }), Effect::None);
-    assert_eq!(app.input(Input::Key { key: Key::SaveQuit }), Effect::Quit);
+    assert_eq!(app.input(Input::Key { key: Key::SaveQuit }), Effect::None);
+    assert_eq!(app.close_prompt, ClosePrompt::Confirm);
+    assert_eq!(
+        app.input(Input::Text { text: "y".into() }),
+        Effect::SaveAndClose
+    );
 }
 
 #[test]

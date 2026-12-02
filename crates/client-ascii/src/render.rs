@@ -212,6 +212,41 @@ impl Canvas {
         }
         self.draw_status(app);
         self.draw_screens(app);
+        if app.close_prompt.visible() {
+            use crate::ClosePrompt;
+            self.panel(240, 300, 720, 152);
+            let (title, help) = if app.close_prompt == ClosePrompt::Saving {
+                ("Saving...", "Waiting for the server to confirm the save.")
+            } else if app.close_prompt == ClosePrompt::Closing {
+                ("Closing...", "")
+            } else if app.close_prompt == ClosePrompt::ConfirmWithoutSave {
+                (
+                    "Close without saving? [y/N]",
+                    "The server is not connected. N, Enter, or Esc keeps the window open.",
+                )
+            } else if app.role == AccessRole::Spectator {
+                (
+                    "Close spectator view? [y/N]",
+                    "Y: close    N, Enter, Esc: keep open",
+                )
+            } else {
+                (
+                    "Save and close? [y/N]",
+                    "Y: save and close    N, Enter, Esc: keep open",
+                )
+            };
+            self.text(264, 322, title, ACCENT, 2, 40);
+            self.text(264, 351, help, TEXT, 1, 82);
+            if let ClosePrompt::Failed(reason) = &app.close_prompt {
+                for (row, line) in crate::wrap(&format!("Save failed: {reason}"), 82)
+                    .iter()
+                    .take(3)
+                    .enumerate()
+                {
+                    self.text(264, 374 + row * 14, line, GOLD, 1, 82);
+                }
+            }
+        }
     }
 
     /// Messages, then any prompt or refusal on the next row, as NetHack
@@ -1015,18 +1050,92 @@ impl Canvas {
     }
 }
 
-/// Convert native mouse pixels through the window's aspect-ratio letterboxing.
-pub fn logical_mouse(x: f32, y: f32, width: usize, height: usize) -> Option<(usize, usize)> {
-    let scale = (width as f32 / WIDTH as f32).min(height as f32 / HEIGHT as f32);
-    if scale <= 0.0 {
-        return None;
-    }
-    let x = (x - (width as f32 - WIDTH as f32 * scale) / 2.0) / scale;
-    let y = (y - (height as f32 - HEIGHT as f32 * scale) / 2.0) / scale;
-    (x >= 0.0 && y >= 0.0 && x < WIDTH as f32 && y < HEIGHT as f32)
-        .then_some((x as usize, y as usize))
+/// Shared letterboxed rectangle for both software pixels and mouse hit testing.
+pub struct AspectViewport {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
 }
 
+impl AspectViewport {
+    pub fn fit(width: usize, height: usize) -> Option<Self> {
+        // Compare ratios without overflowing window pixel dimensions.
+        let (w, h) = (width as u128, height as u128);
+        let (logical_w, logical_h) = (WIDTH as u128, HEIGHT as u128);
+        let (scaled_width, scaled_height) = if w * logical_h <= h * logical_w {
+            (width, (w * logical_h / logical_w) as usize)
+        } else {
+            ((h * logical_w / logical_h) as usize, height)
+        };
+        (scaled_width > 0 && scaled_height > 0).then_some(Self {
+            x: (width - scaled_width) / 2,
+            y: (height - scaled_height) / 2,
+            width: scaled_width,
+            height: scaled_height,
+        })
+    }
+
+    pub fn logical(&self, x: f64, y: f64) -> Option<(usize, usize)> {
+        let x = x - self.x as f64;
+        let y = y - self.y as f64;
+        (x >= 0.0 && y >= 0.0 && x < self.width as f64 && y < self.height as f64).then(|| {
+            (
+                (x * WIDTH as f64 / self.width as f64) as usize,
+                (y * HEIGHT as f64 / self.height as f64) as usize,
+            )
+        })
+    }
+
+    pub fn copy_to(&self, source: &[u32], target: &mut [u32], stride: usize) {
+        if self.x == 0
+            && self.y == 0
+            && self.width == WIDTH
+            && self.height == HEIGHT
+            && target.len() == source.len()
+        {
+            target.copy_from_slice(source);
+            return;
+        }
+        target.fill(0);
+        for y in 0..self.height {
+            let start = (self.y + y) * stride + self.x;
+            let source_start = y * HEIGHT / self.height * WIDTH;
+            for (x, pixel) in target[start..start + self.width].iter_mut().enumerate() {
+                *pixel = source[source_start + x * WIDTH / self.width];
+            }
+        }
+    }
+}
+
+/// Convert native mouse pixels through the same fit used for rendering.
+pub fn logical_mouse(x: f32, y: f32, width: usize, height: usize) -> Option<(usize, usize)> {
+    AspectViewport::fit(width, height)?.logical(f64::from(x), f64::from(y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resize_shares_one_aspect_fit_between_pixels_and_clicks() {
+        let view = AspectViewport::fit(800, 800).unwrap();
+        assert_eq!(
+            (view.x, view.y, view.width, view.height),
+            (0, 133, 800, 533)
+        );
+        assert_eq!(view.logical(0.0, 132.0), None);
+        assert_eq!(view.logical(0.0, 133.0), Some((0, 0)));
+        assert_eq!(view.logical(799.0, 665.0), Some((1198, 798)));
+        assert_eq!(view.logical(100.0, 666.0), None);
+        let source = (0..(WIDTH * HEIGHT) as u32).collect::<Vec<_>>();
+        let mut target = vec![u32::MAX; 800 * 800];
+        view.copy_to(&source, &mut target, 800);
+        assert_eq!(target[132 * 800 + 111], 0);
+        let (x, y) = view.logical(111.0, 456.0).unwrap();
+        assert_eq!(target[456 * 800 + 111], source[y * WIDTH + x]);
+    }
+}
 #[cfg(test)]
 mod borrowed_map_tests {
     use super::*;

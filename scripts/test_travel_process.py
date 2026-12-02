@@ -237,7 +237,7 @@ class TravelProcesses(ProcessTestCase):
             user32.EnumWindows(find_window, 0)
             self.assertEqual(len(handles), 1)
             def underscore():
-                self.assertTrue(user32.PostMessageW(handles[0], 0x102, ord('_'), 1))
+                self.native_text(client, "_")
             def key(key, down):
                 vk = {"Right":0x27, "Return":0x0D}[key]
                 scan = user32.MapVirtualKeyW(vk, 0)
@@ -289,6 +289,7 @@ class TravelProcesses(ProcessTestCase):
         else:
             windows = subprocess.check_output(["xdotool", "search", "--onlyvisible", "--name", r"^Thresholds of Ruin \| ASCII$"], text=True, timeout=10).split()
             self.assertEqual(len(windows), 1)
+            subprocess.run(["xdotool", "windowfocus", "--sync", windows[0]], check=True, timeout=10)
             def underscore():
                 subprocess.run(["xdotool", "key", "--window", windows[0], "underscore"], check=True, timeout=10)
             def key(key, down):
@@ -434,6 +435,7 @@ class TravelFrameBarriers(unittest.TestCase):
         self.assertIs(presented[-1], returned)
         self.assertEqual(list(pending), [], "The return wait stopped before its complete picture")
         self.assertEqual(commands, [
+            ["xdotool", "windowfocus", "--sync", "123"],
             ["xdotool", "key", "--window", "123", "underscore"],
             ["xdotool", "keydown", "--window", "123", "Right"],
             ["xdotool", "keyup", "--window", "123", "Right"],

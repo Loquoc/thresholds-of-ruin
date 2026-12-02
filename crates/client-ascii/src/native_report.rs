@@ -1,5 +1,5 @@
 //! Opt-in process diagnostics, independent of presentation and game authority.
-use minifb::Key;
+use winit::keyboard::KeyCode as Key;
 
 struct Press {
     key: Key,
@@ -45,9 +45,8 @@ impl NativeReport {
         let mut released = Vec::new();
         self.pending.retain_mut(|press| {
             let up = !is_down(press.key);
-            // minifb advances held durations before dispatching Windows/X11
-            // events. The first up sample may still have a held duration;
-            // require that up level to span the following real native pump.
+            // Wait for a stable release across consecutive native turns. A
+            // focus change or immediately repeated press may race the first sample.
             if up && press.released_last_pump {
                 released.push(press.sequence);
                 false
@@ -65,15 +64,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_waits_for_the_pump_that_resets_minifb_held_duration() {
+    fn release_requires_two_consecutive_up_samples() {
         let mut report = NativeReport::new(true);
-        let first = report.pressed(Key::Down).unwrap();
+        let first = report.pressed(Key::ArrowDown).unwrap();
         assert!(report.after_pump(|_| true).is_empty());
-        // Windows minifb advances held duration before applying WM_KEYUP.
-        // Its first released level alone does not prove a new press can register.
+        // A single up sample is not the diagnostics release barrier.
         assert!(report.after_pump(|_| false).is_empty());
         assert_eq!(report.after_pump(|_| false), [first]);
-        let second = report.pressed(Key::Down).unwrap();
+        let second = report.pressed(Key::ArrowDown).unwrap();
         assert!(second > first);
         assert!(report.after_pump(|_| true).is_empty());
         assert!(report.after_pump(|_| false).is_empty());
@@ -96,8 +94,8 @@ mod tests {
     #[test]
     fn diagnostic_tracking_is_bounded_fresh_and_independent_per_key() {
         let mut report = NativeReport::new(true);
-        let old = report.pressed(Key::Down).unwrap();
-        let current = report.pressed(Key::Down).unwrap();
+        let old = report.pressed(Key::ArrowDown).unwrap();
+        let current = report.pressed(Key::ArrowDown).unwrap();
         let other = report.pressed(Key::Enter).unwrap();
         assert!(current > old);
         assert_eq!(report.pending.len(), 2);
@@ -110,7 +108,7 @@ mod tests {
     #[test]
     fn reporting_disabled_does_not_track_or_sample_native_keys() {
         let mut report = NativeReport::new(false);
-        assert_eq!(report.pressed(Key::Down), None);
+        assert_eq!(report.pressed(Key::ArrowDown), None);
         assert_eq!(report.sequence, 0);
         assert!(report
             .after_pump(|_| panic!("disabled diagnostics sampled input"))
