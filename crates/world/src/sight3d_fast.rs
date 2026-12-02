@@ -690,7 +690,7 @@ impl World {
                                 }
                             }
                         }
-                        (mask != 0, if state == WALL { mask } else { 0 })
+                        (mask != 0, mask)
                     };
                     if visible {
                         let i = scene.index(o).expect("targets lie within reach");

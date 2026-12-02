@@ -846,6 +846,7 @@ pub fn describe_place_with(state: &dyn ScenicView, palette: &Palette, places: &P
     if let Some(atmo) = &state.current().observation.atmosphere {
         if let Some(summary) = tor_client_common::atmosphere::describe_area_look(
             atmo,
+            &state.current().observation.cell_styles,
             &state.current().observation.visible_cells,
         ) {
             about.push(summary);

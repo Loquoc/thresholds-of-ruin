@@ -214,7 +214,7 @@ impl World {
                                 }
                             }
                         }
-                        (mask != 0, if wall { mask } else { 0 })
+                        (mask != 0, mask)
                     } else {
                         (volume.sees(centre), 0)
                     };

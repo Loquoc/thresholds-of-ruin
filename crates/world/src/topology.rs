@@ -1362,13 +1362,14 @@ impl World {
                 Terrain::Empty
             },
         );
-        // Clear any stale overrides attached to the edited cell itself.
-        if !self.face_overrides.is_empty() {
-            for face in 0..6u8 {
-                self.face_overrides.remove(&(location, face));
-            }
-        }
         if was_wall != wall {
+            // Clear any stale overrides attached to the edited cell itself
+            // only when solidity actually transitions.
+            if !self.face_overrides.is_empty() {
+                for face in 0..6u8 {
+                    self.face_overrides.remove(&(location, face));
+                }
+            }
             const CARDINAL: [(Direction, [i64; 3]); 6] = [
                 (Direction::West, [-1, 0, 0]),
                 (Direction::East, [1, 0, 0]),
@@ -1921,5 +1922,25 @@ mod historical_structure_tests {
         assert!(world.historical_checkpoint_valid());
         world.region_gravity.insert(RegionId(999), [0, 0, -1]);
         assert!(!world.historical_checkpoint_valid());
+    }
+
+    #[test]
+    fn redundant_set_wall_preserves_face_overrides() {
+        let mut world = fixture();
+        let wall_loc = at(1);
+        world.set_wall(wall_loc, true).unwrap();
+        let ov = crate::FaceOverride {
+            form: Some("shell.cut".into()),
+            marks: vec!["mark.tool".into()],
+            suppress_procedural: true,
+            ..Default::default()
+        };
+        world.set_face_override(wall_loc, 0, ov.clone()).unwrap();
+        // Repeating SetWall(true) on an already-solid wall must not erase its marks.
+        world.set_wall(wall_loc, true).unwrap();
+        assert_eq!(world.face_override(wall_loc, 0), Some(&ov));
+        // Actually clearing the wall removes the overrides.
+        world.set_wall(wall_loc, false).unwrap();
+        assert_eq!(world.face_override(wall_loc, 0), None);
     }
 }

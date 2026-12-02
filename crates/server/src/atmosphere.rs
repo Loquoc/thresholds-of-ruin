@@ -689,7 +689,9 @@ mod tests {
             .collect();
         let looks: Vec<String> = presets
             .iter()
-            .map(|atmo| tor_client_common::atmosphere::describe_area_look(atmo, &cells).unwrap())
+            .map(|atmo| {
+                tor_client_common::atmosphere::describe_area_look(atmo, &[], &cells).unwrap()
+            })
             .collect();
         assert_ne!(looks[0], looks[1]);
         assert_ne!(looks[1], looks[2]);

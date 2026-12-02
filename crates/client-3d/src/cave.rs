@@ -538,6 +538,49 @@ impl CaveWorld {
         }
     }
 
+    fn form_displacement(form: CaveForm) -> f32 {
+        match form {
+            CaveForm::Sculpted => 1.0,
+            CaveForm::Packed => 0.35,
+            CaveForm::Cut => 0.2,
+            // Architectural masonry and planked timber use crisp straight planes
+            // so walls, corners, and doorways stay razor-sharp and watertight.
+            CaveForm::Coursed | CaveForm::Planked => 0.0,
+        }
+    }
+
+    /// Displacement scale for a boundary vertex at `lattice`, shared identically
+    /// across every adjoining solid cell touching `lattice`.
+    fn shared_edge_displacement(&self, lattice: IVec3, default_disp: f32) -> f32 {
+        let s = 2 * N;
+        let axis_cells = |coord: i32| -> [Option<i32>; 2] {
+            if (coord - N).rem_euclid(s) == 0 {
+                [
+                    Some((coord - N).div_euclid(s)),
+                    Some((coord + N).div_euclid(s)),
+                ]
+            } else {
+                [Some((coord + N).div_euclid(s)), None]
+            }
+        };
+        let xs = axis_cells(lattice.x);
+        let ys = axis_cells(lattice.y);
+        let zs = axis_cells(lattice.z);
+        let mut min_disp = default_disp;
+        for cx in xs.into_iter().flatten() {
+            for cy in ys.into_iter().flatten() {
+                for cz in zs.into_iter().flatten() {
+                    let neighbor = IVec3::new(cx, cy, cz);
+                    if self.solid(neighbor) {
+                        let style = self.cell_styles.get(&neighbor).copied().unwrap_or_default();
+                        min_disp = min_disp.min(Self::form_displacement(style.form));
+                    }
+                }
+            }
+        }
+        min_disp
+    }
+
     fn face(&mut self, out: &mut Builder, cell: IVec3, d: IVec3, dim: Vec3, form: CaveForm) {
         let u = if d.y != 0 { IVec3::X } else { IVec3::Y };
         let v = d.cross(u);
@@ -553,25 +596,27 @@ impl CaveWorld {
         let has_incised = (face_style.incised_faces & face_bit) != 0;
         let is_cut = (face_style.cut_faces & face_bit) != 0;
         let normal = d.as_vec3();
-        let form_disp = match form {
-            CaveForm::Sculpted => 1.0,
-            CaveForm::Packed => 0.35,
-            CaveForm::Cut => 0.2,
-            // Architectural masonry and planked timber use crisp straight planes
-            // so walls, corners, and doorways stay razor-sharp and watertight.
-            CaveForm::Coursed | CaveForm::Planked => 0.0,
-        };
+        let form_disp = Self::form_displacement(form);
         for i in 0..=N {
             for j in 0..=N {
                 let lattice = center + u * (2 * i - N) + v * (2 * j - N);
                 let flat = lattice.as_vec3() / (2.0 * N as f32);
-                let mut pos = if form_disp > 0.0 {
+                let interior = i > 0 && i < N && j > 0 && j < N;
+                // Boundary vertices shared with adjoining panels use the minimum
+                // displacement across all solid cells touching `lattice` so
+                // mismatched forms (e.g. Sculpted next to Coursed/Planked) stay
+                // watertight with zero cracks or overlaps.
+                let disp = if interior {
+                    form_disp
+                } else {
+                    self.shared_edge_displacement(lattice, form_disp)
+                };
+                let mut pos = if disp > 0.0 {
                     let organic = self.displaced(lattice);
-                    flat.lerp(organic, form_disp)
+                    flat.lerp(organic, disp)
                 } else {
                     flat
                 };
-                let interior = i > 0 && i < N && j > 0 && j < N;
                 let mut extra_shade = 1.0f32;
                 if interior {
                     if is_cut {

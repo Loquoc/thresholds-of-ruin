@@ -978,7 +978,11 @@ pub(crate) fn observation_keyed(
             continue;
         };
         let [floor, wall, door_asset] = terrain(cell.location.region);
-        let visible_faces = if visible.wall { cell.visible_faces } else { 0 };
+        let visible_faces = if visible.wall {
+            visible.visible_faces
+        } else {
+            0
+        };
         let face_overrides = if visible_faces != 0 && !visible.face_overrides.is_empty() {
             let mut out = Vec::new();
             for (local_face, ov) in &visible.face_overrides {

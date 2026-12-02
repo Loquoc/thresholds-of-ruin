@@ -953,13 +953,17 @@ pub struct Observation {
 }
 
 impl Observation {
-    /// Resolve the effective atmosphere for one visible cell, preferring its
-    /// own indexed entry in `cell_styles` and falling back to the observer's
-    /// current area `atmosphere`.
+    /// Resolve the effective atmosphere for one visible cell. When `cell_styles`
+    /// is populated, `cell.style == None` explicitly means an unstyled region
+    /// and returns `None` instead of borrowing the observer's current room style.
     pub fn cell_atmosphere(&self, cell: &CellView) -> Option<&crate::AtmosphereView> {
-        cell.style
-            .and_then(|idx| self.cell_styles.get(idx as usize))
-            .or(self.atmosphere.as_ref())
+        if let Some(idx) = cell.style {
+            self.cell_styles.get(idx as usize)
+        } else if self.cell_styles.is_empty() {
+            self.atmosphere.as_ref()
+        } else {
+            None
+        }
     }
 }
 

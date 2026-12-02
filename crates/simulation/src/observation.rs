@@ -286,6 +286,13 @@ impl RawWorldFacts {
         let indexes = snapshot.projection();
         crate::diagnostics::raw_world_facts(indexes.occurrences.len());
         let portable_lit = game.portable_lit_cells();
+        let mut sight_faces: std::collections::BTreeMap<(Location, u8), u8> =
+            std::collections::BTreeMap::new();
+        for cell in snapshot.sight.iter() {
+            *sight_faces
+                .entry((cell.location, cell.rotation))
+                .or_insert(0) |= cell.visible_faces;
+        }
         let mut features = Vec::new();
         let cells = indexes
             .occurrences
@@ -332,6 +339,7 @@ impl RawWorldFacts {
                     location,
                     wall,
                     place_hint: game.world.has_place_hint(location),
+                    visible_faces: sight_faces.get(&(location, frame)).copied().unwrap_or(0),
                     face_overrides,
                 }
             })
@@ -682,8 +690,11 @@ pub struct CellView {
     pub location: Location,
     pub wall: bool,
     pub place_hint: bool,
+    /// Observer-frame face bitmask derived strictly from eye-visible sight
+    /// (never nonvisual awareness); gated by `wall` at the wire adapter.
+    pub visible_faces: u8,
     /// Sparse local-frame face overrides on this solid cell; projected and
-    /// gated by `SightCell::visible_faces` at the wire adapter boundary.
+    /// gated by `visible_faces` at the wire adapter boundary.
     pub face_overrides: Vec<(u8, tor_world::FaceOverride)>,
 }
 

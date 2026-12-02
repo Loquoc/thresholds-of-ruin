@@ -298,7 +298,16 @@ pub fn resolve_face<'a>(
 }
 
 /// Summarize an area's atmosphere and observed face marks for `look` / entry narration.
-pub fn describe_area_look(atmosphere: &AtmosphereView, cells: &[CellView]) -> Option<String> {
+///
+/// The area description itself uses `atmosphere` (the observer's current room),
+/// while each visible wall face resolves its decorations against that cell's
+/// own disclosed style in `cell_styles` (leaving unstyled cells unstyled when
+/// `cell_styles` is non-empty).
+pub fn describe_area_look(
+    atmosphere: &AtmosphereView,
+    cell_styles: &[AtmosphereView],
+    cells: &[CellView],
+) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(surface) = atmosphere.surface.as_deref() {
         let surf = describe_surface(surface);
@@ -322,11 +331,18 @@ pub fn describe_area_look(atmosphere: &AtmosphereView, cells: &[CellView]) -> Op
         if !cell.wall || cell.visible_faces == 0 {
             continue;
         }
+        let cell_atmo = if let Some(idx) = cell.style {
+            cell_styles.get(idx as usize)
+        } else if cell_styles.is_empty() {
+            Some(atmosphere)
+        } else {
+            None
+        };
         for face in 0..6u8 {
             if cell.visible_faces & (1u8 << face) == 0 {
                 continue;
             }
-            let resolved = resolve_face(cell, face, Some(atmosphere));
+            let resolved = resolve_face(cell, face, cell_atmo);
             if resolved.overridden && resolved.form == Some("shell.cut") {
                 saw_cut = true;
             }
@@ -461,5 +477,56 @@ mod tests {
         }
         assert!(hits_standard > 20);
         assert_eq!(hits_zero_g, 0);
+    }
+
+    #[test]
+    fn describe_area_look_uses_each_cells_own_style_and_keeps_unstyled_cells_unstyled() {
+        let near = AtmosphereView {
+            surface: Some("wood".into()),
+            gravity: Some([0, 0, -1]),
+            decorations: vec![DecorationRuleView {
+                id: "near_ribs".into(),
+                pattern: "relief.ribs".into(),
+                on: FaceSelector::Lateral,
+                coverage: DecorationCoverage::Dense,
+                tone: None,
+            }],
+            ..Default::default()
+        };
+        let far = AtmosphereView {
+            surface: Some("stone.basalt".into()),
+            gravity: Some([0, 0, -1]),
+            decorations: vec![DecorationRuleView {
+                id: "far_tools".into(),
+                pattern: "mark.tool".into(),
+                on: FaceSelector::Lateral,
+                coverage: DecorationCoverage::Dense,
+                tone: None,
+            }],
+            ..Default::default()
+        };
+        let styles = vec![near.clone(), far];
+        // A cell in the far room (style = Some(1)) and an unstyled cave cell (style = None).
+        let mut far_cells: Vec<CellView> = (0..12)
+            .map(|i| {
+                let mut c = solid_cell(&format!("far-{i}"), 1 << 0, vec![]);
+                c.style = Some(1);
+                c
+            })
+            .collect();
+        let unstyled = solid_cell("unstyled-0", 1 << 0, vec![]);
+        far_cells.push(unstyled);
+
+        let look = describe_area_look(&near, &styles, &far_cells).unwrap();
+        // Near room's ribs must NOT be reported on far-room or unstyled walls.
+        assert!(
+            !look.contains("shallow folds"),
+            "unexpected near-room mark: {look}"
+        );
+        // Far room's tool marks SHOULD be reported.
+        assert!(
+            look.contains("shallow tool nicks"),
+            "expected far-room mark: {look}"
+        );
     }
 }

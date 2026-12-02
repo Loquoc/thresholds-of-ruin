@@ -262,8 +262,8 @@ fn observed_position(at: Vec3, goal: Vec3, dt: f32) -> Vec3 {
 pub(super) fn follow_actors(
     time: Res<Time>,
     game: Option<Res<crate::Game>>,
-    mut bodies: Query<(&mut ActorBody, &mut Transform)>,
-    mut labels: Query<(&mut Node, &mut Visibility), With<Label>>,
+    mut bodies: Query<(&mut ActorBody, &mut Transform, Option<&Visibility>)>,
+    mut labels: Query<(&mut Node, &mut Visibility), (With<Label>, Without<ActorBody>)>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
 ) {
     let smooth = 1.0 - (-time.delta_secs() * 12.0).exp();
@@ -282,7 +282,14 @@ pub(super) fn follow_actors(
         .as_ref()
         .and_then(|game| game.view.as_ref())
         .map(|view| view.picture_sequence);
-    for (mut body, mut transform) in &mut bodies {
+    for (mut body, mut transform, body_visibility) in &mut bodies {
+        // Parked dormant actors stay hidden; never project or unhide their labels.
+        if matches!(body_visibility, Some(Visibility::Hidden)) {
+            if let Ok((_, mut visibility)) = labels.get_mut(body.label) {
+                *visibility = Visibility::Hidden;
+            }
+            continue;
+        }
         // Disclosed steps walk their timed legs back to back at a steady pace;
         // anything else (a snap, a teleport, a finished walk) eases to the goal.
         let pose = body.walk.at(now, skips);

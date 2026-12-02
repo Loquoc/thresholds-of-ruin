@@ -297,3 +297,96 @@ fn three_rock_presets_and_relief_cut_styles_produce_distinct_geometry() {
     assert_ne!(positions(&base_mesh), positions(&cut_mesh));
     assert_ne!(positions(&ribbed_mesh), positions(&cut_mesh));
 }
+
+#[test]
+fn adjacent_cells_with_different_forms_share_exact_edge_vertices() {
+    let mut world = CaveWorld::default();
+    let sculpted_cell = IVec3::new(0, 0, 0);
+    let coursed_cell = IVec3::new(1, 0, 0);
+    world.update(
+        HashMap::from([
+            (
+                sculpted_cell,
+                Solid {
+                    seen: true,
+                    lit: true,
+                    key: 1,
+                },
+            ),
+            (
+                coursed_cell,
+                Solid {
+                    seen: true,
+                    lit: true,
+                    key: 2,
+                },
+            ),
+        ]),
+        HashMap::from([
+            (IVec3::new(0, 1, 0), Appearance::Lit),
+            (IVec3::new(1, 1, 0), Appearance::Lit),
+        ]),
+        HashSet::new(),
+    );
+    world.update_styles(
+        HashMap::from([
+            (
+                sculpted_cell,
+                CaveStyle {
+                    form: CaveForm::Sculpted,
+                    surface: CaveSurface::Sculpted,
+                    ..Default::default()
+                },
+            ),
+            (
+                coursed_cell,
+                CaveStyle {
+                    form: CaveForm::Coursed,
+                    surface: CaveSurface::Stone,
+                    ..Default::default()
+                },
+            ),
+        ]),
+        HashMap::new(),
+    );
+    let built = world.build(IVec3::ZERO);
+    let extract_seam = |mesh: &Mesh| -> Vec<[i32; 3]> {
+        let Some(VertexAttributeValues::Float32x3(pts)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("expected positions");
+        };
+        let mut seam: Vec<[i32; 3]> = pts
+            .iter()
+            .filter(|p| (p[0] - 0.5).abs() < 1e-4 && (p[1] - 0.5).abs() < 1e-4)
+            .map(|p| {
+                [
+                    (p[0] * 1000.0).round() as i32,
+                    (p[1] * 1000.0).round() as i32,
+                    (p[2] * 1000.0).round() as i32,
+                ]
+            })
+            .collect();
+        seam.sort();
+        seam.dedup();
+        seam
+    };
+    let sculpted_mesh = built
+        .styled_rock
+        .iter()
+        .find(|(s, _)| *s == CaveSurface::Sculpted)
+        .map(|(_, m)| m)
+        .expect("sculpted mesh");
+    let coursed_mesh = built
+        .styled_rock
+        .iter()
+        .find(|(s, _)| *s == CaveSurface::Stone)
+        .map(|(_, m)| m)
+        .expect("coursed mesh");
+    let sculpted_seam = extract_seam(sculpted_mesh);
+    let coursed_seam = extract_seam(coursed_mesh);
+    assert!(!sculpted_seam.is_empty());
+    assert_eq!(
+        sculpted_seam, coursed_seam,
+        "shared edge vertices between Sculpted and Coursed panels must match identically"
+    );
+}

@@ -3522,38 +3522,53 @@ impl Engine {
             package.region_atmosphere(view.observation.location.region.0, observer_gravity)
         });
         if let Some(package) = package {
-            let mut region_cache: BTreeMap<u64, Option<u8>> = BTreeMap::new();
+            let mut region_cache: BTreeMap<(u64, Option<[i8; 3]>), Option<u8>> = BTreeMap::new();
             let mut cell_styles: Vec<tor_protocol::AtmosphereView> = Vec::new();
-            let scene_regions: BTreeMap<tor_protocol::Position, u64> = view
-                .scene
-                .iter()
-                .map(|c| {
-                    (
-                        tor_protocol::Position {
-                            x: c.offset.x,
-                            y: c.offset.y,
-                            z: c.offset.z,
-                        },
-                        c.location.region.0,
-                    )
-                })
-                .collect();
+            let scene_occurrences: BTreeMap<tor_protocol::Position, (tor_world::Location, u8)> =
+                view.scene
+                    .iter()
+                    .map(|c| {
+                        (
+                            tor_protocol::Position {
+                                x: c.offset.x,
+                                y: c.offset.y,
+                                z: c.offset.z,
+                            },
+                            (c.location, c.rotation),
+                        )
+                    })
+                    .collect();
             for cell in &mut observation.visible_cells {
-                let Some(&region_id) = scene_regions.get(&cell.position) else {
+                let Some(&(location, rotation)) = scene_occurrences.get(&cell.position) else {
                     continue;
                 };
-                let style_idx = *region_cache.entry(region_id).or_insert_with(|| {
-                    let atmo = package.region_atmosphere(region_id, observer_gravity)?;
-                    if let Some(existing) = cell_styles.iter().position(|s| *s == atmo) {
-                        return Some(existing as u8);
+                let cell_gravity = self.game.world.gravity(location).map(|g| {
+                    if g == [0, 0, 0] {
+                        [0, 0, 0]
+                    } else {
+                        let unit_local = g.map(|c| i64::from(c.signum()));
+                        let unit_obs = tor_world::rotate_vector(
+                            tor_world::inverse_rotation(rotation),
+                            unit_local,
+                        );
+                        unit_obs.map(|c| c as i8)
                     }
-                    if cell_styles.len() >= tor_protocol::MAX_CELL_STYLES {
-                        return None;
-                    }
-                    let idx = cell_styles.len() as u8;
-                    cell_styles.push(atmo);
-                    Some(idx)
                 });
+                let region_id = location.region.0;
+                let style_idx = *region_cache
+                    .entry((region_id, cell_gravity))
+                    .or_insert_with(|| {
+                        let atmo = package.region_atmosphere(region_id, cell_gravity)?;
+                        if let Some(existing) = cell_styles.iter().position(|s| *s == atmo) {
+                            return Some(existing as u8);
+                        }
+                        if cell_styles.len() >= tor_protocol::MAX_CELL_STYLES {
+                            return None;
+                        }
+                        let idx = cell_styles.len() as u8;
+                        cell_styles.push(atmo);
+                        Some(idx)
+                    });
                 cell.style = style_idx;
             }
             observation.cell_styles = cell_styles;

@@ -254,9 +254,12 @@ pub(super) fn receive(
                         _ => None,
                     })
                     .fold(0.0, f64::max);
+                let discontinuous = game.discontinuous_snap;
                 // Ordered spatial facts are injected once by net, not replayed from
                 // retained picture history. They can arrive without a new revision.
-                let timed = if view.has_control {
+                let timed = if discontinuous {
+                    Vec::new()
+                } else if view.has_control {
                     game.playback.time_view(&view.activity, happened, lead)
                 } else {
                     // External controllers do not wait for our playback. Keep bodies
@@ -264,7 +267,11 @@ pub(super) fn receive(
                     game.pending.extend(happened);
                     Vec::new()
                 };
-                let walking = crate::playback::walking_from(&view, &game, &bodies);
+                let walking = if discontinuous {
+                    HashMap::new()
+                } else {
+                    crate::playback::walking_from(&view, &game, &bodies)
+                };
                 let died: HashSet<ActorTarget> = view
                     .events
                     .iter()
@@ -490,15 +497,14 @@ fn build_cells(
         blocked.insert(bevy_cell(at));
         wanted.entry(at).or_insert((look(&cell), cell));
     }
-    // Remember each visible cell's own biome style by cell key so adjacent and
-    // remembered rooms retain their own surface/form across doorways.
+    // Remember each visible cell's own biome style by cell key (including
+    // explicit default/unstyled regions) so adjacent and remembered rooms
+    // retain their own surface/form across doorways without bleeding.
     for cell in &view.visible {
-        if let Some(atmo) = view.cell_atmosphere(cell) {
-            game.remembered_styles.insert(
-                cell.key.clone(),
-                crate::cave::CaveStyle::from_atmosphere(Some(atmo)),
-            );
-        }
+        game.remembered_styles.insert(
+            cell.key.clone(),
+            crate::cave::CaveStyle::from_atmosphere(view.cell_atmosphere(cell)),
+        );
     }
     let fallback_style = view
         .atmosphere
