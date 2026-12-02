@@ -25,11 +25,11 @@ mod fixture;
 
 mod actions;
 mod adapt;
-pub mod atmosphere;
 mod advancement_adapter;
 mod advancement_page;
 #[cfg(test)]
 mod advancement_test_support;
+pub mod atmosphere;
 mod attachments;
 mod chart_view;
 pub mod creature_authoring;

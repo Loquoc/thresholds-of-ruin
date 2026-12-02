@@ -299,7 +299,10 @@ impl CaveStyle {
             Some(f) if f.starts_with("shell.packed") => CaveForm::Packed,
             _ => CaveForm::Sculpted,
         };
-        let surface = if atmo.effect.as_deref().is_some_and(|e| e.starts_with("effect.haze"))
+        let surface = if atmo
+            .effect
+            .as_deref()
+            .is_some_and(|e| e.starts_with("effect.haze"))
             || atmo.tone.as_deref() == Some("grey")
         {
             CaveSurface::GreyMist
@@ -486,9 +489,8 @@ impl CaveWorld {
             .filter(|(c, _)| chunk_of(**c) == chunk)
             .map(|(c, s)| (*c, *s))
             .collect();
-        let mut builders = std::array::from_fn::<Builder, { CaveSurface::COUNT }, _>(|_| {
-            Builder::default()
-        });
+        let mut builders =
+            std::array::from_fn::<Builder, { CaveSurface::COUNT }, _>(|_| Builder::default());
         let mut crystals = [Builder::default(), Builder::default()];
         let mut lights = Vec::new();
         for (cell, solid) in cells {
@@ -513,14 +515,7 @@ impl CaveWorld {
                     .filter(|_| !self.solid(above) && !self.blocked.contains(&above))
                 {
                     rock.coverage = open;
-                    self.decorate(
-                        rock,
-                        &mut crystals,
-                        &mut lights,
-                        cell,
-                        solid,
-                        tint,
-                    );
+                    self.decorate(rock, &mut crystals, &mut lights, cell, solid, tint);
                 }
             }
         }

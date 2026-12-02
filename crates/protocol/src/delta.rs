@@ -352,9 +352,10 @@ impl StateDelta {
         cells.extend(changed);
         if removed.next().is_some()
             || !sorted(&cells)
-            || cells
-                .iter()
-                .any(|c| c.style.is_some_and(|i| usize::from(i) >= self.cell_styles.len()))
+            || cells.iter().any(|c| {
+                c.style
+                    .is_some_and(|i| usize::from(i) >= self.cell_styles.len())
+            })
         {
             return Err(DeltaError::InvalidChange);
         }

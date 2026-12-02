@@ -4081,11 +4081,12 @@ pub fn describe(
                 && c.position.y == y
                 && c.position.z == target_z
         }) {
-            let preferred = if tile.kind == crate::map::Kind::Floor && (cell.visible_faces & (1 << 5)) != 0 {
-                Some(5u8)
-            } else {
-                (0..6u8).find(|f| cell.visible_faces & (1u8 << f) != 0)
-            };
+            let preferred =
+                if tile.kind == crate::map::Kind::Floor && (cell.visible_faces & (1 << 5)) != 0 {
+                    Some(5u8)
+                } else {
+                    (0..6u8).find(|f| cell.visible_faces & (1u8 << f) != 0)
+                };
             if let Some(face) = preferred {
                 let resolved = tor_client_common::atmosphere::resolve_face(
                     cell,

@@ -2,8 +2,7 @@
 //! decoration placement for Text, ASCII, headless, and 3D clients.
 
 use tor_protocol::{
-    face_normal, AtmosphereView, CellView, DecorationCoverage, DecorationRuleView,
-    FaceOverrideView,
+    face_normal, AtmosphereView, CellView, DecorationCoverage, DecorationRuleView, FaceOverrideView,
 };
 
 /// Resolve a dotted semantic token by progressively falling back to parent
@@ -73,11 +72,17 @@ const MARKS: &[(&str, &str)] = &[
 
 const SOUNDS: &[(&str, &str)] = &[
     ("ambient.quiet", "The air is quiet."),
-    ("ambient.drip.occasional", "Water ticks occasionally against stone."),
+    (
+        "ambient.drip.occasional",
+        "Water ticks occasionally against stone.",
+    ),
     ("ambient.drip", "Water drips steadily against stone."),
     ("ambient.wind", "A dry wind moves past the stone."),
     ("ambient.leaves", "Leaves rustle softly overhead."),
-    ("ambient.water", "A steady wash of moving water carries through the air."),
+    (
+        "ambient.water",
+        "A steady wash of moving water carries through the air.",
+    ),
     ("ambient.echo", "Faint echoes linger against the walls."),
     ("ambient", "A quiet ambient murmur fills the space."),
 ];
@@ -86,7 +91,10 @@ const SCENTS: &[(&str, &str)] = &[
     ("scent.earth", "The air smells of damp earth."),
     ("scent.wood", "A faint smell of dry wood hangs in the air."),
     ("scent.stale", "The air smells flat and stale."),
-    ("scent.wax", "A lingering scent of candle wax hangs in the air."),
+    (
+        "scent.wax",
+        "A lingering scent of candle wax hangs in the air.",
+    ),
     ("scent", "A faint scent lingers in the air."),
 ];
 

@@ -101,8 +101,7 @@ impl GenericTemplate {
             .values()
             .filter_map(|handle| mesh_assets.get(handle))
             .map(|mesh| {
-                mesh.get_vertex_buffer_size()
-                    + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
             })
             .sum();
         Self {
@@ -241,10 +240,9 @@ impl GenericStandIns {
         {
             return None;
         }
-        self.palette
-            .iter()
-            .copied()
-            .find(|model| *model != CreatureModel::Placeholder && !self.templates.contains_key(model))
+        self.palette.iter().copied().find(|model| {
+            *model != CreatureModel::Placeholder && !self.templates.contains_key(model)
+        })
     }
 
     fn insert(&mut self, model: CreatureModel, template: GenericTemplate) {
@@ -317,8 +315,14 @@ struct Generator {
 }
 
 enum Job {
-    Live { entity: Entity, egg: Entity },
-    Generic { model: CreatureModel, base_scale: f32 },
+    Live {
+        entity: Entity,
+        egg: Entity,
+    },
+    Generic {
+        model: CreatureModel,
+        base_scale: f32,
+    },
 }
 
 struct Finished {
@@ -604,12 +608,13 @@ pub(crate) fn poll(world: &mut World) {
                 }
                 Job::Generic { model, base_scale } => match finished.result {
                     Ok(prepared) => {
-                        let clock = world
-                            .get_resource_mut::<GenericStandIns>()
-                            .map_or(1, |mut g| {
-                                g.clock += 1;
-                                g.clock
-                            });
+                        let clock =
+                            world
+                                .get_resource_mut::<GenericStandIns>()
+                                .map_or(1, |mut g| {
+                                    g.clock += 1;
+                                    g.clock
+                                });
                         let template =
                             GenericTemplate::from_prepared(prepared, world, base_scale, clock);
                         if let Some(mut generics) = world.get_resource_mut::<GenericStandIns>() {
@@ -629,7 +634,15 @@ pub(crate) fn poll(world: &mut World) {
             .query::<(Entity, &PendingModel)>()
             .iter(world)
             .min_by_key(|(e, _)| e.to_bits())
-            .map(|(e, p)| (Job::Live { entity: e, egg: p.egg }, p.look.clone()));
+            .map(|(e, p)| {
+                (
+                    Job::Live {
+                        entity: e,
+                        egg: p.egg,
+                    },
+                    p.look.clone(),
+                )
+            });
         let next = next_live.or_else(|| {
             let model = world.get_resource::<GenericStandIns>()?.next_to_warm()?;
             let look = Look::of(model, 0);

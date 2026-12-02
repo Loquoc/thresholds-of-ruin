@@ -381,7 +381,7 @@ fn app(model: CreatureModel) -> App {
         place_hint: false,
         visible_faces: 0,
         face_overrides: Vec::new(),
-            style: None,
+        style: None,
     };
     let mut view = crate::test_support::view(0);
     view.visible = vec![cell];

@@ -406,7 +406,8 @@ impl Governor {
                     1.0
                 } else {
                     let blend_start = 0.5 * BACKLOG_SECONDS;
-                    let t = ((ahead - blend_start) / (BACKLOG_SECONDS - blend_start)).clamp(0.0, 1.0);
+                    let t =
+                        ((ahead - blend_start) / (BACKLOG_SECONDS - blend_start)).clamp(0.0, 1.0);
                     raw + (1.0 - raw) * t
                 }
             }
@@ -1077,7 +1078,9 @@ mod tests {
         playback.clock.reserve(playback.now + 0.4);
         assert!((supply_rate(&playback) - raw).abs() < 1e-6);
         // Midway through the blend window, it is halfway between raw and 1.0.
-        playback.clock.reserve(playback.now + 0.75 * BACKLOG_SECONDS);
+        playback
+            .clock
+            .reserve(playback.now + 0.75 * BACKLOG_SECONDS);
         let mid = supply_rate(&playback);
         assert!(
             (mid - (raw + 0.5 * (1.0 - raw))).abs() < 1e-6,

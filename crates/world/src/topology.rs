@@ -1430,7 +1430,8 @@ impl World {
         if local_face >= 6 || !self.contains(location) || !self.is_wall(location) {
             return Err(WorldError::InvalidEndpoint);
         }
-        self.face_overrides.insert((location, local_face), override_);
+        self.face_overrides
+            .insert((location, local_face), override_);
         Ok(())
     }
 

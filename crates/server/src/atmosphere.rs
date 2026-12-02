@@ -247,14 +247,8 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
 }
 
 /// Look up an authored biome first, falling back to the built-in catalog.
-pub fn lookup_biome(
-    authored: &BTreeMap<String, BiomeDecl>,
-    name: &str,
-) -> Option<BiomeDecl> {
-    authored
-        .get(name)
-        .cloned()
-        .or_else(|| builtin_biome(name))
+pub fn lookup_biome(authored: &BTreeMap<String, BiomeDecl>, name: &str) -> Option<BiomeDecl> {
+    authored.get(name).cloned().or_else(|| builtin_biome(name))
 }
 
 fn validate_field(
@@ -317,10 +311,7 @@ pub fn validate_biome_decl(name: &str, decl: &BiomeDecl) -> Result<(), String> {
     Ok(())
 }
 
-pub fn validate_atmosphere_override(
-    scope: &str,
-    ov: &AtmosphereOverride,
-) -> Result<(), String> {
+pub fn validate_atmosphere_override(scope: &str, ov: &AtmosphereOverride) -> Result<(), String> {
     let prefix = |field: &str| format!("{scope}.atmosphere.{field}");
     validate_field(&prefix("form"), ov.form.as_deref(), Some(FORM_ROOTS))?;
     validate_field(
@@ -395,8 +386,7 @@ pub fn resolve_atmosphere(
 
     let mut view = AtmosphereView::default();
     if let Some(name) = selected_biome {
-        let decl = lookup_biome(biomes, name)
-            .ok_or_else(|| format!("unknown biome '{name}'"))?;
+        let decl = lookup_biome(biomes, name).ok_or_else(|| format!("unknown biome '{name}'"))?;
         view.form = decl.form;
         view.surface = decl.surface;
         view.finish = decl.finish;
@@ -464,13 +454,17 @@ pub fn resolve_atmosphere(
 
 /// Convert a world-space gravity vector (in region frame) rotated into observer
 /// frame to an observer-frame unit axis (`[-1|0|1; 3]`).
-pub fn observer_unit_gravity(region_gravity: Option<[i32; 3]>, observer_frame: u8) -> Option<[i8; 3]> {
+pub fn observer_unit_gravity(
+    region_gravity: Option<[i32; 3]>,
+    observer_frame: u8,
+) -> Option<[i8; 3]> {
     let g = region_gravity?;
     if g == [0, 0, 0] {
         return Some([0, 0, 0]);
     }
     let unit_local = g.map(|c| i64::from(c.signum()));
-    let unit_obs = tor_world::rotate_vector(tor_world::inverse_rotation(observer_frame), unit_local);
+    let unit_obs =
+        tor_world::rotate_vector(tor_world::inverse_rotation(observer_frame), unit_local);
     Some(unit_obs.map(|c| c as i8))
 }
 
@@ -674,7 +668,10 @@ mod tests {
                 door: None,
                 trap: None,
                 material: "stone".into(),
-                key: format!("{},{},{}", c.location.position.x, c.location.position.y, c.location.position.z),
+                key: format!(
+                    "{},{},{}",
+                    c.location.position.x, c.location.position.y, c.location.position.z
+                ),
                 stairs_up: false,
                 stairs_down: false,
                 position: tor_protocol::Position {
@@ -692,9 +689,7 @@ mod tests {
             .collect();
         let looks: Vec<String> = presets
             .iter()
-            .map(|atmo| {
-                tor_client_common::atmosphere::describe_area_look(atmo, &cells).unwrap()
-            })
+            .map(|atmo| tor_client_common::atmosphere::describe_area_look(atmo, &cells).unwrap())
             .collect();
         assert_ne!(looks[0], looks[1]);
         assert_ne!(looks[1], looks[2]);

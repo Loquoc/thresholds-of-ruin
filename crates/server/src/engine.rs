@@ -6035,9 +6035,7 @@ impl Candidate {
                         .set_wall_with_exposure(location, false, Some(&bare))
                         .map_err(|_| invalid())?;
                 } else {
-                    self.game
-                        .set_wall(location, *wall)
-                        .map_err(|_| invalid())?;
+                    self.game.set_wall(location, *wall).map_err(|_| invalid())?;
                 }
                 WizardResult::WallSet
             }

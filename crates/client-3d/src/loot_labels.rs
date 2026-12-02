@@ -390,7 +390,7 @@ mod tests {
                     place_hint: false,
                     visible_faces: 0,
                     face_overrides: Vec::new(),
-            style: None,
+                    style: None,
                 });
             }
             for n in 0..5 {
