@@ -288,6 +288,9 @@ fn the_first_returning_3d_projection_draws_remembered_terrain_without_a_map_repl
             position: Position { x, y, z: 0 },
             wall: false,
             place_hint: false,
+            style: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
             asset: None,
         })
         .collect();
@@ -391,6 +394,9 @@ fn visible_terrain_uses_explicit_illumination_instead_of_visibility() {
         stairs_down: false,
         material: "stone".into(),
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
         asset: None,
         trap: None,
         door: None,
@@ -562,6 +568,9 @@ fn actual_stair_cosmetic_models_use_the_palette_and_cure_to_factual_art() {
         position: at,
         wall: false,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
         asset: None,
     });
     let mut palette = Palette::default();
@@ -617,6 +626,9 @@ fn hydrated_stair_art_repairs_with_palette_then_current_none_overrides_only_that
         material: "stone".into(),
         asset: None,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
         stairs_up: false,
         stairs_down: false,
         trap: None,
@@ -710,6 +722,9 @@ fn hydrated_stair_art_repairs_with_palette_then_current_none_overrides_only_that
         material: "stone".into(),
         asset: None,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
         stairs_up: true,
         stairs_down: false,
         trap: None,
@@ -883,6 +898,9 @@ fn reset_picture_spatial_history_does_not_replay_ordered_effects() {
         stairs_up: false,
         stairs_down: false,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
     });
     let cell = &observed.visible_cells[0];
     observed.combat.as_mut().unwrap().events = vec![CombatEventView::Effect {
@@ -925,6 +943,9 @@ fn public_effect_lifecycle_replaces_shared_state_and_model_without_start_or_end_
         stairs_up: false,
         stairs_down: false,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
     });
     let effect = PublicEffectView {
         id: "b".repeat(40),

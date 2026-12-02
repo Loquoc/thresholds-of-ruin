@@ -399,6 +399,7 @@ impl World {
                                 rotation,
                                 offset: Position { x, y, z },
                                 wall: self.is_wall(location),
+                                visible_faces: 0,
                             });
                         }
                     }
@@ -675,19 +676,21 @@ impl World {
                         continue;
                     }
                     let centre = o.map(|v| 2 * i64::from(v));
-                    let visible = if scene.unoccluded[index] {
-                        true
-                    } else if state == EMPTY {
-                        scene.sees(centre)
+                    let (visible, visible_faces) = if state == EMPTY {
+                        (scene.unoccluded[index] || scene.sees(centre), 0)
                     } else {
                         let bits = scene.exposed_faces(o);
-                        (0..6).any(|face| {
-                            bits & (1 << face) != 0 && {
+                        let mut mask = 0u8;
+                        for face in 0..6u8 {
+                            if bits & (1 << face) != 0 {
                                 let mut point = centre;
-                                point[face / 2] += if face % 2 == 0 { -1 } else { 1 };
-                                scene.sees(point)
+                                point[(face / 2) as usize] += if face % 2 == 0 { -1 } else { 1 };
+                                if scene.sees(point) {
+                                    mask |= 1u8 << face;
+                                }
                             }
-                        })
+                        }
+                        (mask != 0, if state == WALL { mask } else { 0 })
                     };
                     if visible {
                         let i = scene.index(o).expect("targets lie within reach");
@@ -698,6 +701,7 @@ impl World {
                             offset: Position { x, y, z },
                             rotation,
                             wall: state == WALL,
+                            visible_faces,
                         });
                     }
                 }

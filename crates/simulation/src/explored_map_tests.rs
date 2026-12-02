@@ -56,6 +56,7 @@ fn seen(location: Location, offset: Position, rotation: u8) -> SightCell {
         rotation,
         wall: true,
         physical: true,
+        visible_faces: 0,
     }
 }
 fn window() -> MapWindow {

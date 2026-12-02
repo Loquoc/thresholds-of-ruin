@@ -861,6 +861,7 @@ mod refresh_tests {
                 y: 0,
                 z: 0,
             },
+            visible_faces: 0,
         };
         let translated = tor_world::SightCell {
             offset: Position {

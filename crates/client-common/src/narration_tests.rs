@@ -563,6 +563,8 @@ fn attire_names_visible_armour_and_weapons_without_control_text() {
 fn observation() -> Observation {
     Observation {
         plane: None,
+        atmosphere: None,
+        cell_styles: Vec::new(),
         public_effects: vec![],
         level_name: None,
         known_item_uses: Vec::new(),
@@ -726,6 +728,9 @@ fn doors_require_consecutive_sight_and_do_not_name_a_cause() {
         stairs_up: false,
         stairs_down: false,
         asset: None,
+        visible_faces: 0,
+        face_overrides: vec![],
+        style: None,
         trap: None,
         door: Some(DoorView {
             id: tor_protocol::DoorTarget::from_digest([3; 32]),

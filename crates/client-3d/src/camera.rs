@@ -42,14 +42,14 @@ pub(super) fn input(
     let pressed = |codes: &[KeyCode]| codes.iter().any(|&code| down(code));
     let fresh = |codes: &[KeyCode]| keys.any_just_pressed(codes.iter().copied());
 
-    let command = if fresh(&[KeyCode::Tab]) {
-        Some(Cmd::Control)
+    let (command, tapped_move) = if fresh(&[KeyCode::Tab]) {
+        (Some(Cmd::Control), false)
     } else if fresh(&[KeyCode::KeyP]) {
-        Some(Cmd::ReturnPlane)
+        (Some(Cmd::ReturnPlane), false)
     } else if fresh(&[KeyCode::KeyR, KeyCode::PageUp]) || (shift && fresh(&[KeyCode::Comma])) {
-        Some(Cmd::Move(Direction::Up))
+        (Some(Cmd::Move(Direction::Up)), true)
     } else if fresh(&[KeyCode::KeyF, KeyCode::PageDown]) || (shift && fresh(&[KeyCode::Period])) {
-        Some(Cmd::Move(Direction::Down))
+        (Some(Cmd::Move(Direction::Down)), true)
     } else {
         // A screen-relative heading from held keys: up is away from the camera.
         let numpad = [
@@ -107,16 +107,19 @@ pub(super) fn input(
                 .iter()
                 .position(|d| *d == (x, y))
                 .unwrap_or(0) as i32;
-                Some(Cmd::Move(
-                    COMPASS[(local + rig.facing).rem_euclid(8) as usize],
-                ))
+                (
+                    Some(Cmd::Move(
+                        COMPASS[(local + rig.facing).rem_euclid(8) as usize],
+                    )),
+                    tapped,
+                )
             }
             _ if fresh(&[KeyCode::Space, KeyCode::Numpad5])
                 || (!shift && fresh(&[KeyCode::Period])) =>
             {
-                Some(Cmd::Wait)
+                (Some(Cmd::Wait), false)
             }
-            _ => None,
+            _ => (None, false),
         }
     };
     let aimed = match (&command, &game.aiming) {
@@ -131,7 +134,11 @@ pub(super) fn input(
         None => command,
     };
     if let Some(command) = command {
-        game.send(&net, command);
+        if matches!(command, Cmd::Move(_)) {
+            game.send_move(&net, command, tapped_move);
+        } else {
+            game.send(&net, command);
+        }
     }
 }
 
@@ -212,7 +219,7 @@ fn framed_camera(
     Transform::from_translation(eye + shift).looking_at(focus + shift, Vec3::Y)
 }
 
-/// Tell the cave shader where the player and camera are, for the cutaway.
+/// Tell every surface material where the player and camera are, for the cutaway.
 pub(super) fn update_cave_params(
     rig: Res<CameraRig>,
     palette: Res<Palette>,
@@ -225,17 +232,20 @@ pub(super) fn update_cave_params(
     let floor = rig.focus.y - 0.65;
     let player = (rig.focus + Vec3::Y * 0.1).extend(floor);
     let camera = eye.translation.extend(1.55);
-    let Some(material) = materials.get(&palette.cave_mat) else {
-        return;
-    };
-    // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
-    // causing the renderer to recreate this material's GPU bind group.
-    if material.extension.params.player == player && material.extension.params.camera == camera {
-        return;
-    }
-    if let Some(material) = materials.get_mut(&palette.cave_mat) {
-        material.extension.params.player = player;
-        material.extension.params.camera = camera;
+    for handle in &palette.surface_mats {
+        let Some(material) = materials.get(handle) else {
+            continue;
+        };
+        // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
+        // causing the renderer to recreate this material's GPU bind group.
+        if material.extension.params.player == player && material.extension.params.camera == camera
+        {
+            continue;
+        }
+        if let Some(material) = materials.get_mut(handle) {
+            material.extension.params.player = player;
+            material.extension.params.camera = camera;
+        }
     }
 }
 

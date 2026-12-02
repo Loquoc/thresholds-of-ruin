@@ -96,9 +96,18 @@ pub(super) fn receive(
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut bodies: Query<&mut ActorBody>,
-    transforms: Query<&Transform, With<ActorBody>>,
+    mut actor_states: Query<
+        (
+            &mut Transform,
+            &mut Anim,
+            &mut creatures::Rig,
+            Has<creatures::loading::PendingModel>,
+        ),
+        With<ActorBody>,
+    >,
     effects: Query<Entity, TransientEffects>,
     assets: SceneAssets,
+    mut generics: Option<ResMut<creatures::loading::GenericStandIns>>,
     mut pursuit: Option<ResMut<interact::Pursuit>>,
     settings: Res<crate::settings::Settings>,
 ) {
@@ -265,15 +274,19 @@ pub(super) fn receive(
                     })
                     .collect();
                 let actors_started = profile_started.map(|_| Instant::now());
+                if let Some(generics) = generics.as_deref_mut() {
+                    generics.set_palette(&view.palette_creatures);
+                }
                 build_actors(
                     &mut commands,
                     &mut game,
                     &palette,
                     &mut library,
                     &mut meshes,
+                    generics.as_deref_mut(),
                     &view,
                     &mut bodies,
-                    &transforms,
+                    &mut actor_states,
                     &died,
                 );
                 crate::playback::start_walks(
@@ -356,8 +369,24 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
     if !change.discontinuous {
         return;
     }
-    for (_, entity) in game.actors.drain() {
-        commands.entity(entity).try_despawn();
+    if new_scope {
+        for (_, entity) in game.actors.drain() {
+            commands.entity(entity).try_despawn();
+        }
+        for (_, dormant) in game.dormant_actors.drain() {
+            commands.entity(dormant.entity).try_despawn();
+        }
+        for entity in game.labels.drain() {
+            commands.entity(entity).try_despawn();
+        }
+        game.hands.clear();
+        game.held.clear();
+        game.discontinuous_snap = false;
+    } else {
+        // Same session/branch discontinuous jump (plane shift, stairs, teleport):
+        // keep actor entities alive so build_actors reconciles co-present actors
+        // in-place and parks departing ones in the dormant pool without reloading.
+        game.discontinuous_snap = true;
     }
     for (_, (entity, _, _)) in game.cells.drain() {
         commands.entity(entity).try_despawn();
@@ -374,13 +403,9 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
     for body in game.dying.drain(..) {
         commands.entity(body.entity).try_despawn();
     }
-    for entity in game.labels.drain() {
-        commands.entity(entity).try_despawn();
-    }
     game.cave = CaveWorld::default();
+    game.remembered_styles.clear();
     game.door_leaves.clear();
-    game.hands.clear();
-    game.held.clear();
     game.pending.clear();
     // Scheduled playback belongs to the old frame; it cannot be mapped into this one.
     game.playback.reset();
@@ -465,8 +490,114 @@ fn build_cells(
         blocked.insert(bevy_cell(at));
         wanted.entry(at).or_insert((look(&cell), cell));
     }
+    // Remember each visible cell's own biome style by cell key so adjacent and
+    // remembered rooms retain their own surface/form across doorways.
+    for cell in &view.visible {
+        if let Some(atmo) = view.cell_atmosphere(cell) {
+            game.remembered_styles.insert(
+                cell.key.clone(),
+                crate::cave::CaveStyle::from_atmosphere(Some(atmo)),
+            );
+        }
+    }
+    let fallback_style = view
+        .atmosphere
+        .as_ref()
+        .map(|a| crate::cave::CaveStyle::from_atmosphere(Some(a)));
+    let mut cell_styles = HashMap::new();
+    let mut unstyled_remembered: Vec<IVec3> = Vec::new();
+    for cell in view.terrain() {
+        if !cell.wall || cell.door.is_some() {
+            continue;
+        }
+        let dz = cell.position.z - feet_z;
+        if dz >= 2 {
+            continue;
+        }
+        let pos = bevy_cell(ivec(cell.position) + game.offset);
+        if let Some(&style) = game.remembered_styles.get(cell.key) {
+            cell_styles.entry(pos).or_insert(style);
+        } else {
+            unstyled_remembered.push(pos);
+        }
+    }
+    // For remembered cells loaded via map_page (e.g., fresh spectator or save
+    // reload) whose own style hasn't been seen live yet, propagate from adjacent
+    // known cells before falling back to the observer's current room style.
+    if !unstyled_remembered.is_empty() {
+        const NEIGHBORS: [IVec3; 6] = [
+            IVec3::X,
+            IVec3::NEG_X,
+            IVec3::Y,
+            IVec3::NEG_Y,
+            IVec3::Z,
+            IVec3::NEG_Z,
+        ];
+        for _ in 0..4 {
+            let mut progressed = false;
+            unstyled_remembered.retain(|&pos| {
+                if let Some(style) = NEIGHBORS
+                    .iter()
+                    .find_map(|d| cell_styles.get(&(pos + *d)).copied())
+                {
+                    cell_styles.insert(pos, style);
+                    progressed = true;
+                    false
+                } else {
+                    true
+                }
+            });
+            if !progressed {
+                break;
+            }
+        }
+        if let Some(style) = fallback_style {
+            for pos in unstyled_remembered {
+                cell_styles.entry(pos).or_insert(style);
+            }
+        }
+    }
+    let mut face_styles = HashMap::new();
+    for cell in &view.visible {
+        if !cell.wall || cell.visible_faces == 0 {
+            continue;
+        }
+        let dz = cell.position.z - feet_z;
+        if dz >= 2 {
+            continue;
+        }
+        let atmo = view.cell_atmosphere(cell);
+        if atmo.is_none() && cell.face_overrides.is_empty() {
+            continue;
+        }
+        let mut fs = crate::cave::FaceStyle::default();
+        for face in 0..6u8 {
+            if cell.visible_faces & (1u8 << face) == 0 {
+                continue;
+            }
+            let resolved = tor_client_common::atmosphere::resolve_face(cell, face, atmo);
+            if resolved.form == Some("shell.cut") {
+                fs.cut_faces |= 1u8 << face;
+            }
+            if resolved.marks.iter().any(|m| m.starts_with("relief.ribs")) {
+                fs.relief_faces |= 1u8 << face;
+            }
+            if resolved
+                .marks
+                .iter()
+                .any(|m| m.starts_with("relief.incised"))
+            {
+                fs.incised_faces |= 1u8 << face;
+            }
+        }
+        if fs != crate::cave::FaceStyle::default() {
+            let at = ivec(cell.position) + game.offset;
+            face_styles.insert(bevy_cell(at), fs);
+        }
+    }
     let started = std::time::Instant::now();
-    let dirty = game.cave.update(solids, open, blocked);
+    let mut dirty = game.cave.update(solids, open, blocked);
+    dirty.extend(game.cave.update_styles(cell_styles, face_styles));
     let count = dirty.len();
     rebuild_chunks(commands, game, palette, meshes, dirty);
     if std::env::var_os("TOR_3D_DEBUG").is_some() {
@@ -634,7 +765,7 @@ fn rebuild_chunks(
             commands.entity(entity).despawn();
         }
         let built = game.cave.build(chunk);
-        if built.rock.is_none() && built.lights.is_empty() {
+        if built.rock.is_none() && built.styled_rock.is_empty() && built.lights.is_empty() {
             continue;
         }
         let entity = commands
@@ -648,6 +779,12 @@ fn rebuild_chunks(
                     parent.spawn((
                         Mesh3d(meshes.add(rock)),
                         MeshMaterial3d(palette.cave_mat.clone()),
+                    ));
+                }
+                for (surface, mesh) in built.styled_rock {
+                    parent.spawn((
+                        Mesh3d(meshes.add(mesh)),
+                        MeshMaterial3d(palette.surface_mat(surface)),
                     ));
                 }
                 for (mesh, material) in built.crystals.into_iter().zip(&palette.crystal_mat) {
@@ -680,28 +817,43 @@ pub(super) fn stand(at: IVec3) -> Vec3 {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "actor reconciliation touches scene state, asset caches, and entity queries together"
+)]
 fn build_actors(
     commands: &mut Commands,
     game: &mut Game,
     palette: &Palette,
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
+    mut generics: Option<&mut creatures::loading::GenericStandIns>,
     view: &View,
     bodies: &mut Query<&mut ActorBody>,
-    transforms: &Query<&Transform, With<ActorBody>>,
+    actor_states: &mut Query<
+        (
+            &mut Transform,
+            &mut Anim,
+            &mut creatures::Rig,
+            Has<creatures::loading::PendingModel>,
+        ),
+        With<ActorBody>,
+    >,
     died: &HashSet<ActorTarget>,
 ) {
     let present: HashSet<ActorTarget> = view.actors.iter().map(|a| a.id).collect();
     let mut fallen = Vec::new();
+    let mut parked = Vec::new();
+    let view_serial = game.view_serial;
     game.actors.retain(|id, entity| {
         let keep = present.contains(id);
         if !keep {
             let hand = game.hands.remove(entity);
-            if let Ok(body) = bodies.get(*entity) {
-                commands.entity(body.label).despawn();
-                game.labels.remove(&body.label);
-                commands.entity(body.ring).insert(Visibility::Hidden);
-                if died.contains(id) {
+            if died.contains(id) {
+                if let Ok(body) = bodies.get(*entity) {
+                    commands.entity(body.label).despawn();
+                    game.labels.remove(&body.label);
+                    commands.entity(body.ring).insert(Visibility::Hidden);
                     if let Some(hand) = hand {
                         commands.entity(hand).insert(FallenGrip);
                     }
@@ -722,11 +874,56 @@ fn build_actors(
                     });
                     return false;
                 }
+                commands.entity(*entity).try_despawn();
+                return false;
             }
-            commands.entity(*entity).despawn();
+            let pending = actor_states
+                .get(*entity)
+                .is_ok_and(|(_, _, _, pending)| pending);
+            if !pending {
+                if let Ok(mut body) = bodies.get_mut(*entity) {
+                    // Park departing living built rigs in the visual-only dormant pool:
+                    // hidden and unpickable so they never leak hidden state, yet
+                    // reactivate in O(1) if they return to view or across planes.
+                    body.walk = Default::default();
+                    commands
+                        .entity(*entity)
+                        .insert(Visibility::Hidden)
+                        .remove::<crate::picking::Pick>();
+                    commands.entity(body.label).insert(Visibility::Hidden);
+                    commands.entity(body.ring).insert(Visibility::Hidden);
+                    parked.push((
+                        *id,
+                        crate::DormantActor {
+                            entity: *entity,
+                            model: body.model,
+                            hand,
+                            last_seen: view_serial,
+                        },
+                    ));
+                    return false;
+                }
+            }
+            if let Ok(body) = bodies.get(*entity) {
+                commands.entity(body.label).try_despawn();
+                game.labels.remove(&body.label);
+            }
+            commands.entity(*entity).try_despawn();
         }
         keep
     });
+    for (id, dormant) in parked {
+        if let Some(old) = game.dormant_actors.insert(id, dormant) {
+            if old.entity != dormant.entity {
+                if let Ok(body) = bodies.get(old.entity) {
+                    commands.entity(body.label).try_despawn();
+                    game.labels.remove(&body.label);
+                }
+                game.hands.remove(&old.entity);
+                commands.entity(old.entity).try_despawn();
+            }
+        }
+    }
     game.dying.extend(fallen);
     // Anchor within this individual's disclosed body cells. Do not infer
     // support, gravity, or a floor below what the observer was told.
@@ -746,6 +943,7 @@ fn build_actors(
         }
         at
     };
+    let snap = game.discontinuous_snap;
     let mut represented = HashSet::new();
     for actor in &view.actors {
         // This renderer keeps one representative rig per target. Use the
@@ -768,11 +966,15 @@ fn build_actors(
         };
         let mut at = goal;
         let mut walk = crate::playback::Walk::default();
-        if let Some(entity) = game.actors.get(&actor.id).copied() {
-            commands.entity(entity).insert((
-                lit,
-                crate::picking::Pick(tor_client_3d_model::Focus::Actor(actor.id)),
-            ));
+        let existing = match game.actors.get(&actor.id).copied() {
+            Some(entity) => Some((entity, None)),
+            None => game
+                .dormant_actors
+                .remove(&actor.id)
+                .map(|dormant| (dormant.entity, Some(dormant.hand))),
+        };
+        if let Some((entity, dormant_hand)) = existing {
+            let from_dormant = dormant_hand.is_some();
             if let Ok(mut body) = bodies.get_mut(entity) {
                 // Held weapons follow the hand; only worn pieces rebuild the body.
                 if body.model == actor.model
@@ -780,6 +982,27 @@ fn build_actors(
                     && creatures::Equipment::disclosed(&body.wearing)
                         == creatures::Equipment::disclosed(&actor.wearing)
                 {
+                    commands.entity(entity).insert((
+                        lit,
+                        crate::picking::Pick(tor_client_3d_model::Focus::Actor(actor.id)),
+                    ));
+                    if let Some(hand) = dormant_hand {
+                        commands.entity(entity).insert(Visibility::Inherited);
+                        game.actors.insert(actor.id, entity);
+                        if let Some(hand) = hand {
+                            game.hands.insert(entity, hand);
+                        }
+                    }
+                    if from_dormant || snap {
+                        body.walk = Default::default();
+                        if let Ok((mut transform, mut anim, mut rig, _)) =
+                            actor_states.get_mut(entity)
+                        {
+                            transform.translation = goal;
+                            anim.snap(goal);
+                            rig.reset_presentation();
+                        }
+                    }
                     body.wearing = actor.wearing;
                     body.goal = goal;
                     body.own = actor.is_self;
@@ -798,13 +1021,17 @@ fn build_actors(
                 }
                 // The recipe changed, not the actor. Keep its position and
                 // disclosed path; contacts and poses belong to the old rig.
-                if body.own == actor.is_self && (body.goal == goal || body.walk.walking()) {
-                    if let Ok(current) = transforms.get(entity) {
+                if !from_dormant
+                    && !snap
+                    && body.own == actor.is_self
+                    && (body.goal == goal || body.walk.walking())
+                {
+                    if let Ok((current, _, _, _)) = actor_states.get(entity) {
                         at = current.translation;
                         walk = std::mem::take(&mut body.walk);
                     }
                 }
-                commands.entity(body.label).despawn();
+                commands.entity(body.label).try_despawn();
                 game.labels.remove(&body.label);
             }
             commands.entity(entity).try_despawn();
@@ -868,7 +1095,15 @@ fn build_actors(
             ))
             .add_child(ring)
             .id();
-        let rig = creatures::loading::request(commands, library, meshes, entity, &look);
+        let rig = creatures::loading::request_with_generics(
+            commands,
+            library,
+            meshes,
+            generics.as_deref_mut(),
+            entity,
+            actor.model,
+            &look,
+        );
         if let Some(hand) = rig.joint(J::HandR) {
             game.hands.insert(entity, hand);
         }
@@ -877,6 +1112,61 @@ fn build_actors(
             crate::picking::Pick(tor_client_3d_model::Focus::Actor(actor.id)),
         ));
         game.actors.insert(actor.id, entity);
+    }
+    game.discontinuous_snap = false;
+}
+
+/// Maximum parked individual rigs retained in the dormant pool.
+const DORMANT_ACTOR_LIMIT: usize = 16;
+/// Views of absence before an off-palette dormant rig becomes eligible for
+/// background eviction even when under `DORMANT_ACTOR_LIMIT`.
+const DORMANT_OFF_PALETTE_TTL: u64 = 120;
+/// Cap despawns per frame so eviction never causes a frame spike.
+const DORMANT_EVICT_PER_FRAME: usize = 2;
+
+/// Amortized off-critical-path eviction for parked dormant actor rigs.
+pub(super) fn evict_dormant(
+    mut commands: Commands,
+    mut game: ResMut<Game>,
+    bodies: Query<&ActorBody>,
+    loading: Option<Res<creatures::loading::ModelLoading>>,
+    generics: Option<Res<creatures::loading::GenericStandIns>>,
+) {
+    if game.dormant_actors.is_empty() || loading.is_some_and(|l| l.busy()) {
+        return;
+    }
+    let now = game.view_serial;
+    for _ in 0..DORMANT_EVICT_PER_FRAME {
+        let over_limit = game.dormant_actors.len() > DORMANT_ACTOR_LIMIT;
+        let off_palette = |model| generics.as_ref().is_some_and(|g| !g.in_palette(model));
+        let victim = game
+            .dormant_actors
+            .iter()
+            .filter(|(_, d)| {
+                off_palette(d.model)
+                    && (over_limit || now.saturating_sub(d.last_seen) >= DORMANT_OFF_PALETTE_TTL)
+            })
+            .min_by_key(|(_, d)| d.last_seen)
+            .map(|(id, _)| *id)
+            .or_else(|| {
+                over_limit.then(|| {
+                    game.dormant_actors
+                        .iter()
+                        .min_by_key(|(_, d)| d.last_seen)
+                        .map(|(id, _)| *id)
+                })?
+            });
+        let Some(id) = victim else {
+            break;
+        };
+        if let Some(dormant) = game.dormant_actors.remove(&id) {
+            if let Ok(body) = bodies.get(dormant.entity) {
+                commands.entity(body.label).try_despawn();
+                game.labels.remove(&body.label);
+            }
+            game.hands.remove(&dormant.entity);
+            commands.entity(dormant.entity).try_despawn();
+        }
     }
 }
 
@@ -1716,5 +2006,261 @@ pub(super) fn animate_props(
     let smooth = 1.0 - (-time.delta_secs() * 6.0).exp();
     for (leaf, mut transform) in &mut leaves {
         transform.rotation = transform.rotation.slerp(leaf_rotation(leaf.open), smooth);
+    }
+}
+
+#[cfg(test)]
+mod residency_tests {
+    use super::*;
+    use bevy::ecs::system::SystemState;
+    use tor_client_3d_model::{Actor, CreatureModel, Wearing};
+    use tor_protocol::{ActorTarget, CellView, Position};
+
+    fn actor(id: u8, model: CreatureModel, pos: Position, is_self: bool) -> Actor {
+        Actor {
+            appearance_seed: None,
+            model,
+            wearing: Wearing::default(),
+            attire: Default::default(),
+            id: ActorTarget::from_digest([id; 32]),
+            name: format!("actor-{id}"),
+            description: String::new(),
+            position: pos,
+            hostile: !is_self,
+            injury: None,
+            is_self,
+        }
+    }
+
+    fn cell(key: &str, x: i32) -> CellView {
+        CellView {
+            key: key.into(),
+            position: Position { x, y: 0, z: 0 },
+            wall: false,
+            lit: true,
+            door: None,
+            trap: None,
+            stairs_up: false,
+            stairs_down: false,
+            material: String::new(),
+            asset: None,
+            object_presentation: None,
+            place_hint: false,
+            style: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
+        }
+    }
+
+    fn test_world() -> World {
+        let mut world = World::new();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let meshes = Assets::<Mesh>::default();
+        world.insert_resource(PropLibrary::new(crate::props::PropMaterials::new(
+            &mut materials,
+        )));
+        world.insert_resource(Palette {
+            ring: default(),
+            cave_mat: default(),
+            surface_mats: default(),
+            crystal_mat: default(),
+            hostile_ring: default(),
+        });
+        world.insert_resource(materials);
+        world.insert_resource(meshes);
+        world.init_resource::<Game>();
+        world.init_resource::<creatures::loading::GenericStandIns>();
+        world
+    }
+
+    fn apply_view(world: &mut World, view: &View) {
+        let mut state = SystemState::<(
+            Commands,
+            ResMut<Game>,
+            Res<Palette>,
+            ResMut<PropLibrary>,
+            ResMut<Assets<Mesh>>,
+            ResMut<creatures::loading::GenericStandIns>,
+            Query<&mut ActorBody>,
+            Query<
+                (
+                    &mut Transform,
+                    &mut Anim,
+                    &mut creatures::Rig,
+                    Has<creatures::loading::PendingModel>,
+                ),
+                With<ActorBody>,
+            >,
+        )>::new(world);
+        let (
+            mut commands,
+            mut game,
+            palette,
+            mut library,
+            mut meshes,
+            mut generics,
+            mut bodies,
+            mut actor_states,
+        ) = state.get_mut(world);
+        align(&mut commands, &mut game, view);
+        generics.set_palette(&view.palette_creatures);
+        build_actors(
+            &mut commands,
+            &mut game,
+            &palette,
+            &mut library,
+            &mut meshes,
+            Some(&mut generics),
+            view,
+            &mut bodies,
+            &mut actor_states,
+            &HashSet::new(),
+        );
+        game.view = Some(view.clone());
+        game.view_serial += 1;
+        state.apply(world);
+    }
+
+    #[test]
+    fn discontinuous_plane_jump_preserves_co_present_actors_and_parks_departed_ones() {
+        let mut world = test_world();
+        let player_id = ActorTarget::from_digest([1; 32]);
+        let mob_id = ActorTarget::from_digest([2; 32]);
+
+        // Initial view on Material plane: player + mob both visible.
+        let mut material = crate::test_support::view(1);
+        material.visible = vec![cell("mat-0", 0)];
+        material.actors = vec![
+            actor(1, CreatureModel::Human, Position { x: 0, y: 0, z: 0 }, true),
+            actor(2, CreatureModel::Orc, Position { x: 2, y: 0, z: 0 }, false),
+        ];
+        apply_view(&mut world, &material);
+        let player_entity = world.resource::<Game>().actors[&player_id];
+        let mob_entity = world.resource::<Game>().actors[&mob_id];
+
+        // Simulate that the mob's model finished loading before departing.
+        world
+            .entity_mut(mob_entity)
+            .remove::<creatures::loading::PendingModel>();
+
+        // Plane shift to Ethereal (discontinuous cell keys, same session/branch):
+        // player is present on Ethereal; Orc stays on Material.
+        let mut ethereal = crate::test_support::view(2);
+        ethereal.visible = vec![cell("eth-0", 0)];
+        ethereal.actors = vec![actor(
+            1,
+            CreatureModel::Human,
+            Position { x: 0, y: 0, z: 0 },
+            true,
+        )];
+        apply_view(&mut world, &ethereal);
+
+        let game = world.resource::<Game>();
+        assert_eq!(
+            game.actors.get(&player_id).copied(),
+            Some(player_entity),
+            "player entity must stay resident across plane shifts without reloading"
+        );
+        assert!(
+            !game.actors.contains_key(&mob_id),
+            "departed mob must leave active game.actors"
+        );
+        assert_eq!(
+            game.dormant_actors.get(&mob_id).map(|d| d.entity),
+            Some(mob_entity),
+            "departed mob must park in dormant_actors"
+        );
+        assert_eq!(
+            world.get::<Visibility>(mob_entity),
+            Some(&Visibility::Hidden),
+            "dormant mob must be hidden"
+        );
+        assert!(
+            world.get::<crate::picking::Pick>(mob_entity).is_none(),
+            "dormant mob must not remain pickable"
+        );
+
+        // Return to Material plane: both player and Orc reuse their exact entities!
+        let mut back = crate::test_support::view(3);
+        back.visible = vec![cell("mat-0", 0)];
+        back.actors = material.actors.clone();
+        apply_view(&mut world, &back);
+
+        let game = world.resource::<Game>();
+        assert_eq!(game.actors.get(&player_id).copied(), Some(player_entity));
+        assert_eq!(
+            game.actors.get(&mob_id).copied(),
+            Some(mob_entity),
+            "returning mob must reactivate its parked entity in O(1)"
+        );
+        assert!(game.dormant_actors.is_empty());
+        assert_eq!(
+            world.get::<Visibility>(mob_entity),
+            Some(&Visibility::Inherited)
+        );
+        assert!(world.get::<crate::picking::Pick>(mob_entity).is_some());
+    }
+
+    #[test]
+    fn amortized_dormant_eviction_caps_per_frame_and_prefers_off_palette() {
+        let mut world = test_world();
+        world
+            .resource_mut::<creatures::loading::GenericStandIns>()
+            .set_palette(&[CreatureModel::Orc]);
+
+        // Park 3 off-palette Trolls and 1 on-palette Orc past the TTL.
+        for i in 1_u8..=4 {
+            let model = if i == 4 {
+                CreatureModel::Orc
+            } else {
+                CreatureModel::Troll
+            };
+            let label = world.spawn_empty().id();
+            let ring = world.spawn_empty().id();
+            let entity = world
+                .spawn(ActorBody {
+                    appearance_seed: None,
+                    appearance_key: String::new(),
+                    model,
+                    wearing: Wearing::default(),
+                    hostile: true,
+                    goal: Vec3::ZERO,
+                    walk: Default::default(),
+                    own: false,
+                    label,
+                    ring,
+                    name: String::new(),
+                    height: 1.0,
+                })
+                .id();
+            let mut game = world.resource_mut::<Game>();
+            game.labels.insert(label);
+            game.dormant_actors.insert(
+                ActorTarget::from_digest([i; 32]),
+                crate::DormantActor {
+                    entity,
+                    model,
+                    hand: None,
+                    last_seen: u64::from(i),
+                },
+            );
+        }
+        world.resource_mut::<Game>().view_serial = DORMANT_OFF_PALETTE_TTL + 10;
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(evict_dormant);
+
+        // First frame evicts at most DORMANT_EVICT_PER_FRAME (2) oldest off-palette Trolls.
+        schedule.run(&mut world);
+        let remaining = &world.resource::<Game>().dormant_actors;
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.contains_key(&ActorTarget::from_digest([3; 32])));
+        assert!(remaining.contains_key(&ActorTarget::from_digest([4; 32])));
+
+        // Second frame evicts the 3rd off-palette Troll and keeps on-palette Orc.
+        schedule.run(&mut world);
+        let remaining = &world.resource::<Game>().dormant_actors;
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining.contains_key(&ActorTarget::from_digest([4; 32])));
     }
 }

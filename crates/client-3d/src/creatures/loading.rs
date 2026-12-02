@@ -20,10 +20,283 @@ pub(crate) struct PendingModel {
 #[derive(Component)]
 pub(crate) struct LoadFailed;
 
+/// Maximum mesh payload bytes retained across warmed generic stand-in templates.
+const GENERIC_PAYLOAD_BUDGET: usize = 24 * 1024 * 1024;
+/// Stop idle palette pre-warming above this watermark (~67% of budget) so
+/// pre-warming never drives evictions or page swaps.
+const GENERIC_PREWARM_WATERMARK: usize = 16 * 1024 * 1024;
+/// Maximum distinct generic creature archetypes kept resident at once.
+const GENERIC_MODEL_LIMIT: usize = 16;
+
+/// A warmed, read-only prototype rig for one `CreatureModel` (`Look::of(model, 0)`).
+/// Instantiating it clones lightweight joint entities and shares `Handle<Mesh>`es
+/// so newly appearing creatures show their species silhouette immediately while
+/// their individualized model builds asynchronously.
+struct GenericTemplate {
+    world: World,
+    root: Entity,
+    base_scale: f32,
+    payload_bytes: usize,
+    last_used: u64,
+}
+
+impl GenericTemplate {
+    fn from_prepared(
+        mut prepared: Prepared,
+        world: &mut World,
+        base_scale: f32,
+        clock: u64,
+    ) -> Self {
+        let meshes = world.resource_scope(|world, mut library: Mut<PropLibrary>| {
+            library.import_prepared(
+                &mut world.resource_mut::<Assets<Mesh>>(),
+                prepared.models,
+                prepared.meshes,
+            )
+        });
+        let mut inverse_poses = HashMap::new();
+        let mut distinct_meshes: HashMap<AssetId<Mesh>, Handle<Mesh>> = HashMap::new();
+        let sources: Vec<_> = prepared.world.iter_entities().map(|e| e.id()).collect();
+        for &source in &sources {
+            if source == prepared.root {
+                continue;
+            }
+            if let Some(skin) = prepared.world.get::<SkinnedMesh>(source) {
+                let id = skin.inverse_bindposes.id();
+                inverse_poses.entry(id).or_insert_with(|| {
+                    let poses = prepared
+                        .world
+                        .resource::<Assets<SkinnedMeshInverseBindposes>>()
+                        .get(id)
+                        .expect("prepared bind poses")
+                        .to_vec();
+                    world
+                        .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
+                        .add(poses)
+                });
+            }
+        }
+        for source in sources {
+            if source == prepared.root {
+                continue;
+            }
+            if let Some(mut mesh) = prepared.world.get_mut::<Mesh3d>(source) {
+                let mapped = meshes[&mesh.0.id()].clone();
+                distinct_meshes.insert(mapped.id(), mapped.clone());
+                mesh.0 = mapped;
+            }
+            if let Some(mut skin) = prepared.world.get_mut::<SkinnedMesh>(source) {
+                let id = skin.inverse_bindposes.id();
+                skin.inverse_bindposes = inverse_poses[&id].clone();
+            }
+        }
+        if let Some(mut rig) = prepared.world.get_mut::<Rig>(prepared.root) {
+            rig.map_render_references(|e| e, |h| meshes[&h.id()].clone());
+            // Stand-ins share read-only meshes across any number of pending
+            // instances; individualized rigs restore dynamic cloth/hair solvers.
+            rig.detach_mutable_mesh_solvers();
+        }
+        let mesh_assets = world.resource::<Assets<Mesh>>();
+        let payload_bytes = distinct_meshes
+            .values()
+            .filter_map(|handle| mesh_assets.get(handle))
+            .map(|mesh| {
+                mesh.get_vertex_buffer_size()
+                    + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+            })
+            .sum();
+        Self {
+            world: prepared.world,
+            root: prepared.root,
+            base_scale,
+            payload_bytes,
+            last_used: clock,
+        }
+    }
+
+    fn instantiate(&self, commands: &mut Commands, parent: Entity, target_scale: f32) -> Rig {
+        let mut entities = HashMap::new();
+        for entity_ref in self.world.iter_entities() {
+            let source = entity_ref.id();
+            let target = if source == self.root {
+                parent
+            } else {
+                commands.spawn_empty().id()
+            };
+            entities.insert(source, target);
+        }
+        let map = |id: Entity| entities[&id];
+        let source_rig = self.world.get::<Rig>(self.root).expect("template rig");
+        let lift_source = source_rig.joint(J::Lift);
+        let scale_ratio = if self.base_scale > 1e-4 && (target_scale - self.base_scale).abs() > 1e-4
+        {
+            Some(target_scale / self.base_scale)
+        } else {
+            None
+        };
+        for (&source, &target) in &entities {
+            if source == self.root {
+                continue;
+            }
+            let node = self.world.entity(source);
+            let mut cmd = commands.entity(target);
+            if let Some(mut transform) = node.get::<Transform>().copied() {
+                if lift_source == Some(source) {
+                    if let Some(ratio) = scale_ratio {
+                        transform.scale *= ratio;
+                    }
+                }
+                cmd.insert(transform);
+            }
+            if let Some(visibility) = node.get::<Visibility>().copied() {
+                cmd.insert(visibility);
+            }
+            if let Some(material) = node.get::<MeshMaterial3d<StandardMaterial>>().cloned() {
+                cmd.insert(material);
+            }
+            if node.contains::<bevy::pbr::NotShadowCaster>() {
+                cmd.insert(bevy::pbr::NotShadowCaster);
+            }
+            if let Some(soft) = node.get::<crate::props::SoftBone>().cloned() {
+                cmd.insert(soft);
+            }
+            if let Some(aabb) = node.get::<Aabb>().copied() {
+                cmd.insert(aabb);
+            }
+            if let Some(bounds) = node.get::<crate::picking::LooseBounds>().cloned() {
+                cmd.insert(bounds);
+            }
+            if node.contains::<BodySurface>() {
+                cmd.insert(BodySurface);
+            }
+            if node.contains::<AuthoredCentaurSpear>() {
+                cmd.insert(AuthoredCentaurSpear);
+            }
+            if let Some(light) = node.get::<PointLight>().copied() {
+                cmd.insert(light);
+            }
+            if let Some(mesh) = node.get::<Mesh3d>().cloned() {
+                cmd.insert(mesh);
+            }
+            if let Some(mut skin) = node.get::<SkinnedMesh>().cloned() {
+                for joint in &mut skin.joints {
+                    *joint = map(*joint);
+                }
+                cmd.insert(skin);
+            }
+            if let Some(parent_ref) = node.get::<ChildOf>() {
+                commands.entity(map(parent_ref.parent())).add_child(target);
+            }
+        }
+        source_rig.clone_standin(map)
+    }
+}
+
+/// Palette-driven generic creature stand-ins warmed during idle worker time and
+/// bounded by an explicit byte + count budget.
+#[derive(Resource, Default)]
+pub(crate) struct GenericStandIns {
+    templates: HashMap<CreatureModel, GenericTemplate>,
+    palette: Vec<CreatureModel>,
+    palette_set: HashSet<CreatureModel>,
+    clock: u64,
+    payload_bytes: usize,
+}
+
+impl GenericStandIns {
+    pub(crate) fn set_palette(&mut self, models: &[CreatureModel]) {
+        if self.palette == models {
+            return;
+        }
+        self.palette.clear();
+        self.palette.extend_from_slice(models);
+        self.palette_set.clear();
+        self.palette_set.extend(models.iter().copied());
+    }
+
+    pub(crate) fn in_palette(&self, model: CreatureModel) -> bool {
+        self.palette_set.contains(&model)
+    }
+
+    pub(crate) fn has(&self, model: CreatureModel) -> bool {
+        self.templates.contains_key(&model)
+    }
+
+    pub(crate) fn instantiate(
+        &mut self,
+        commands: &mut Commands,
+        parent: Entity,
+        model: CreatureModel,
+        target_scale: f32,
+    ) -> Option<Rig> {
+        let template = self.templates.get_mut(&model)?;
+        self.clock += 1;
+        template.last_used = self.clock;
+        Some(template.instantiate(commands, parent, target_scale))
+    }
+
+    fn next_to_warm(&self) -> Option<CreatureModel> {
+        if self.payload_bytes >= GENERIC_PREWARM_WATERMARK
+            || self.templates.len() >= GENERIC_MODEL_LIMIT
+        {
+            return None;
+        }
+        self.palette
+            .iter()
+            .copied()
+            .find(|model| *model != CreatureModel::Placeholder && !self.templates.contains_key(model))
+    }
+
+    fn insert(&mut self, model: CreatureModel, template: GenericTemplate) {
+        self.payload_bytes += template.payload_bytes;
+        if let Some(old) = self.templates.insert(model, template) {
+            self.payload_bytes = self.payload_bytes.saturating_sub(old.payload_bytes);
+        }
+    }
+
+    /// Evict at most one off-palette or LRU generic template when over budget.
+    pub(crate) fn evict_one(&mut self) -> bool {
+        let over_budget = self.payload_bytes > GENERIC_PAYLOAD_BUDGET
+            || self.templates.len() > GENERIC_MODEL_LIMIT;
+        let off_palette_pressure = self.payload_bytes > GENERIC_PREWARM_WATERMARK;
+        if !over_budget && !off_palette_pressure {
+            return false;
+        }
+        let off_palette = self
+            .templates
+            .iter()
+            .filter(|(model, _)| !self.palette_set.contains(model))
+            .min_by_key(|(_, template)| template.last_used)
+            .map(|(model, _)| *model);
+        let victim = off_palette.or_else(|| {
+            over_budget.then(|| {
+                self.templates
+                    .iter()
+                    .min_by_key(|(_, template)| template.last_used)
+                    .map(|(model, _)| *model)
+            })?
+        });
+        let Some(model) = victim else {
+            return false;
+        };
+        if let Some(removed) = self.templates.remove(&model) {
+            self.payload_bytes = self.payload_bytes.saturating_sub(removed.payload_bytes);
+            return true;
+        }
+        false
+    }
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct ModelLoading {
     generator: Option<Generator>,
     task: Option<Task<Finished>>,
+}
+
+impl ModelLoading {
+    pub(crate) fn busy(&self) -> bool {
+        self.task.is_some()
+    }
 }
 
 #[cfg(test)]
@@ -43,10 +316,14 @@ struct Generator {
     maintenance: World,
 }
 
+enum Job {
+    Live { entity: Entity, egg: Entity },
+    Generic { model: CreatureModel, base_scale: f32 },
+}
+
 struct Finished {
     generator: Generator,
-    entity: Entity,
-    egg: Entity,
+    job: Job,
     result: Result<Prepared, String>,
 }
 
@@ -64,9 +341,33 @@ pub(crate) fn request(
     parent: Entity,
     look: &Look,
 ) -> Rig {
-    let mut egg = Look::of(CreatureModel::Placeholder, 0);
-    egg.scale = look.scale;
-    let rig = spawn(commands, library, meshes, parent, &egg);
+    request_with_generics(
+        commands,
+        library,
+        meshes,
+        None,
+        parent,
+        CreatureModel::Placeholder,
+        look,
+    )
+}
+
+pub(crate) fn request_with_generics(
+    commands: &mut Commands,
+    library: &mut PropLibrary,
+    meshes: &mut Assets<Mesh>,
+    generics: Option<&mut GenericStandIns>,
+    parent: Entity,
+    model: CreatureModel,
+    look: &Look,
+) -> Rig {
+    let rig = generics
+        .and_then(|generics| generics.instantiate(commands, parent, model, look.scale))
+        .unwrap_or_else(|| {
+            let mut egg = Look::of(CreatureModel::Placeholder, 0);
+            egg.scale = look.scale;
+            spawn(commands, library, meshes, parent, &egg)
+        });
     commands.entity(parent).insert(PendingModel {
         look: look.clone(),
         egg: rig.joint(J::Lift).expect("stand-in root"),
@@ -252,59 +553,90 @@ impl Prepared {
 /// completed-result memory, including when an entire crowd enters the view.
 pub(crate) fn poll(world: &mut World) {
     let mut loading = world.remove_resource::<ModelLoading>().unwrap_or_default();
+    let mut installed_live = false;
     if let Some(task) = &mut loading.task {
         if let Some(finished) =
             bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(task))
         {
             loading.task = None;
             loading.generator = Some(finished.generator);
-            let current = world
-                .get::<PendingModel>(finished.entity)
-                .is_some_and(|p| p.egg == finished.egg);
-            if current {
-                match finished.result {
+            match finished.job {
+                Job::Live { entity, egg } => {
+                    let current = world
+                        .get::<PendingModel>(entity)
+                        .is_some_and(|p| p.egg == egg);
+                    if current {
+                        match finished.result {
+                            Ok(prepared) => {
+                                installed_live = true;
+                                let rig = prepared.install(world, entity);
+                                let hand = rig.joint(J::HandR);
+                                world.entity_mut(egg).despawn();
+                                world
+                                    .entity_mut(entity)
+                                    .remove::<(PendingModel, LoadFailed, Snuffed)>()
+                                    .insert(rig);
+                                if let Some(hand) = hand.filter(|_| {
+                                    world
+                                        .resource::<crate::Game>()
+                                        .actors
+                                        .values()
+                                        .any(|&e| e == entity)
+                                }) {
+                                    world
+                                        .resource_mut::<crate::Game>()
+                                        .hands
+                                        .insert(entity, hand);
+                                    world
+                                        .run_system_cached(crate::scene::refresh_held)
+                                        .expect("ready-hand reconciliation");
+                                }
+                            }
+                            Err(message) => {
+                                error!("Creature model preparation failed: {message}");
+                                world
+                                    .entity_mut(entity)
+                                    .remove::<PendingModel>()
+                                    .insert(LoadFailed);
+                            }
+                        }
+                    }
+                }
+                Job::Generic { model, base_scale } => match finished.result {
                     Ok(prepared) => {
-                        let rig = prepared.install(world, finished.entity);
-                        let hand = rig.joint(J::HandR);
-                        world.entity_mut(finished.egg).despawn();
-                        world
-                            .entity_mut(finished.entity)
-                            .remove::<(PendingModel, LoadFailed, Snuffed)>()
-                            .insert(rig);
-                        if let Some(hand) = hand.filter(|_| {
-                            world
-                                .resource::<crate::Game>()
-                                .actors
-                                .values()
-                                .any(|&e| e == finished.entity)
-                        }) {
-                            world
-                                .resource_mut::<crate::Game>()
-                                .hands
-                                .insert(finished.entity, hand);
-                            world
-                                .run_system_cached(crate::scene::refresh_held)
-                                .expect("ready-hand reconciliation");
+                        let clock = world
+                            .get_resource_mut::<GenericStandIns>()
+                            .map_or(1, |mut g| {
+                                g.clock += 1;
+                                g.clock
+                            });
+                        let template =
+                            GenericTemplate::from_prepared(prepared, world, base_scale, clock);
+                        if let Some(mut generics) = world.get_resource_mut::<GenericStandIns>() {
+                            generics.insert(model, template);
                         }
                     }
                     Err(message) => {
-                        error!("Creature model preparation failed: {message}");
-                        world
-                            .entity_mut(finished.entity)
-                            .remove::<PendingModel>()
-                            .insert(LoadFailed);
+                        error!("Generic stand-in preparation failed for {model:?}: {message}");
                     }
-                }
+                },
             }
         }
     }
     if loading.task.is_none() {
-        let next = world
+        // Live visible actors always take strict priority over idle pre-warming.
+        let next_live = world
             .query::<(Entity, &PendingModel)>()
             .iter(world)
             .min_by_key(|(e, _)| e.to_bits())
-            .map(|(e, p)| (e, p.egg, p.look.clone()));
-        if let Some((entity, egg, look)) = next {
+            .map(|(e, p)| (Job::Live { entity: e, egg: p.egg }, p.look.clone()));
+        let next = next_live.or_else(|| {
+            let model = world.get_resource::<GenericStandIns>()?.next_to_warm()?;
+            let look = Look::of(model, 0);
+            let base_scale = look.scale;
+            Some((Job::Generic { model, base_scale }, look))
+        });
+        if let Some((job, look)) = next {
             let generator = loading.generator.take();
             let materials = world.resource::<PropLibrary>().materials.clone();
             let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
@@ -325,11 +657,15 @@ pub(crate) fn poll(world: &mut World) {
                 }
                 Finished {
                     generator,
-                    entity,
-                    egg,
+                    job,
                     result,
                 }
             }));
+        }
+    }
+    if !installed_live {
+        if let Some(mut generics) = world.get_resource_mut::<GenericStandIns>() {
+            generics.evict_one();
         }
     }
     world.insert_resource(loading);

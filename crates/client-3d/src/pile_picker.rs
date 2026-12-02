@@ -324,6 +324,9 @@ mod tests {
             stairs_down: false,
             place_hint: false,
             object_presentation: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
+            style: None,
         });
         for i in 0..6 {
             view.items.push(GroundItem {

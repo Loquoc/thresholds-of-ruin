@@ -383,6 +383,14 @@ pub struct World {
         with = "crate::checkpoint_map::location_map::shared"
     )]
     place_hints: Shared<BTreeMap<Location, String>>,
+    /// Sparse authored or runtime-mutated face overrides keyed by supporting
+    /// solid cell and local outward face (`0..6`). Omitted from saves while empty.
+    #[serde(
+        default,
+        skip_serializing_if = "no_face_overrides",
+        with = "crate::checkpoint_map::shared"
+    )]
+    face_overrides: Shared<BTreeMap<(Location, u8), crate::FaceOverride>>,
     /// Metadata of detached regions, whose content is held elsewhere as a
     /// [`RegionSlice`]. Omitted from saves while empty.
     #[serde(default, skip_serializing_if = "no_absent_regions")]
@@ -431,6 +439,9 @@ fn no_chambers(chambers: &Shared<BTreeMap<RegionId, Extent>>) -> bool {
 }
 fn no_place_hints(hints: &Shared<BTreeMap<Location, String>>) -> bool {
     hints.is_empty()
+}
+fn no_face_overrides(overrides: &Shared<BTreeMap<(Location, u8), crate::FaceOverride>>) -> bool {
+    overrides.is_empty()
 }
 
 /// A barrier entity, unrelated to portal identity. It is stored at its base
@@ -706,6 +717,10 @@ impl World {
                 .place_hints
                 .keys()
                 .all(|location| self.contains(*location))
+            && self
+                .face_overrides
+                .keys()
+                .all(|(location, face)| *face < 6 && self.contains(*location))
             && self.chambers.keys().all(|id| self.regions.contains_key(id))
             && self.passages.iter().all(|((from, direction), passage)| {
                 // A link may lead into a detached region.
@@ -882,6 +897,7 @@ impl World {
             lighting: Shared::default(),
             chambers: Shared::new(BTreeMap::new()),
             place_hints: Shared::new(BTreeMap::new()),
+            face_overrides: Shared::new(BTreeMap::new()),
             absent: Shared::default(),
             planes: Shared::default(),
             sight: Default::default(),
@@ -1317,9 +1333,27 @@ impl World {
     }
 
     pub fn set_wall(&mut self, location: Location, wall: bool) -> Result<(), WorldError> {
+        self.set_wall_with_exposure(location, wall, None)
+    }
+
+    /// Update solidity at `location` and synchronize sparse face overrides
+    /// across physical adjacencies (including rotated portals).
+    ///
+    /// - Removing a solid cell (`wall == false`) drops overrides on `location`
+    ///   itself and, when `exposure` is `Some`, applies it to newly exposed
+    ///   faces of adjacent solid cells.
+    /// - Adding a solid cell (`wall == true`) drops overrides on `location` and
+    ///   any neighbor faces that are now buried against solid terrain.
+    pub fn set_wall_with_exposure(
+        &mut self,
+        location: Location,
+        wall: bool,
+        exposure: Option<&crate::FaceOverride>,
+    ) -> Result<(), WorldError> {
         if !self.contains(location) || (wall && self.door(location).is_some()) {
             return Err(WorldError::InvalidEndpoint);
         }
+        let was_wall = self.is_wall(location);
         self.terrain.insert(
             location,
             if wall {
@@ -1328,8 +1362,82 @@ impl World {
                 Terrain::Empty
             },
         );
+        // Clear any stale overrides attached to the edited cell itself.
+        if !self.face_overrides.is_empty() {
+            for face in 0..6u8 {
+                self.face_overrides.remove(&(location, face));
+            }
+        }
+        if was_wall != wall {
+            const CARDINAL: [(Direction, [i64; 3]); 6] = [
+                (Direction::West, [-1, 0, 0]),
+                (Direction::East, [1, 0, 0]),
+                (Direction::North, [0, -1, 0]),
+                (Direction::South, [0, 1, 0]),
+                (Direction::Down, [0, 0, -1]),
+                (Direction::Up, [0, 0, 1]),
+            ];
+            for (dir, delta) in CARDINAL {
+                let Some((neighbor, turns)) = self.geometry_step(location, dir) else {
+                    continue;
+                };
+                if !self.is_wall(neighbor) {
+                    continue;
+                }
+                // Outward normal on `neighbor` pointing back toward `location`
+                // in `neighbor`'s local frame is the rotated opposite of `delta`.
+                let rotated = crate::rotate_vector(turns, [-delta[0], -delta[1], -delta[2]]);
+                let Some(neighbor_face) = crate::normal_face(rotated) else {
+                    continue;
+                };
+                if wall {
+                    if !self.face_overrides.is_empty() {
+                        self.face_overrides.remove(&(neighbor, neighbor_face));
+                    }
+                } else if let Some(ov) = exposure {
+                    self.face_overrides
+                        .insert((neighbor, neighbor_face), ov.clone());
+                }
+            }
+        }
         self.sight.region_changed(location.region);
         Ok(())
+    }
+
+    pub fn face_override(
+        &self,
+        location: Location,
+        local_face: u8,
+    ) -> Option<&crate::FaceOverride> {
+        self.face_overrides.get(&(location, local_face))
+    }
+
+    pub fn face_overrides_at(
+        &self,
+        location: Location,
+    ) -> impl Iterator<Item = (u8, &crate::FaceOverride)> {
+        self.face_overrides
+            .range((location, 0)..=(location, 5))
+            .map(|((_, face), ov)| (*face, ov))
+    }
+
+    pub fn set_face_override(
+        &mut self,
+        location: Location,
+        local_face: u8,
+        override_: crate::FaceOverride,
+    ) -> Result<(), WorldError> {
+        if local_face >= 6 || !self.contains(location) || !self.is_wall(location) {
+            return Err(WorldError::InvalidEndpoint);
+        }
+        self.face_overrides.insert((location, local_face), override_);
+        Ok(())
+    }
+
+    pub fn clear_face_override(&mut self, location: Location, local_face: u8) {
+        if !self.face_overrides.is_empty() {
+            self.face_overrides.remove(&(location, local_face));
+        }
     }
 
     /// Unnamed spatial anchors, independent of region boundaries and topology.

@@ -25,7 +25,7 @@ sound = "ambient.drip.occasional"
 [[biomes."cave.limestone".decorations]]
 id = "wall_folds"
 pattern = "relief.ribs"
-on = "wall"
+on = "lateral"
 coverage = "sparse"
 
 [biomes."tube.volcanic"]
@@ -37,7 +37,7 @@ sound = "ambient.quiet"
 [[biomes."tube.volcanic".decorations]]
 id = "floor_folds"
 pattern = "relief.ribs"
-on = "floor"
+on = "support"
 coverage = "sparse"
 
 [zones.lower_gallery]
@@ -61,21 +61,58 @@ rule can be replaced or disabled locally. Reject duplicate assignments at
 equal precedence. Rule IDs are local to the selected recipe. An override of
 an unknown rule fails validation. Resolve overlaps to one surface and dominant finish per face plus a
 bounded list of distinct marks. A physical change such as a door opening
-removes marks with their supporting face. A package with no biome declarations
-keeps its established gameplay and presentation defaults.
+removes marks with their supporting face.
 
-Use `on` only for generated placement. It selects one kind of exposed solid
-face in the region's authored cell frame. A face borders open space through a
-physical adjacency. Its outward normal is +Z for a floor, −Z for a ceiling,
-or ±X/±Y for a wall. A single solid cell can contribute more than one
-eligible face. This convention also works in zero gravity. Carry the chosen
-face through the portal transforms when projecting it to an observer.
-When an author places a mark on an exact face, that face already specifies
-the attachment and needs no selector.
+Reconcile biomes explicitly with existing `zones.*.terrain` (`TerrainAssets`)
+and `CellView.asset` assignments. Today `adapt.rs` attaches `terrain.floor` to
+open cells and `terrain.wall` to solid cells, and `scenario_package.rs`
+validates every terrain asset against the region's `themes` for structural
+palette forecasting. A package or zone with no biome declaration keeps its
+established `terrain` assets and presentation defaults unchanged. When a zone
+declares a biome, its recipe supplies the styled surface/form presentation and
+participates in the same theme-based palette forecast without reading region
+contents; explicit `zones.*.terrain` entries remain a fallback for clients or
+fields that only read legacy terrain assets. Because `tor_world::Material`
+currently defines only `Stone`, substrate compatibility validates against
+`Stone` now and expands as additional physical `Material` variants land.
+
+Use `on` only for generated placement on exposed solid faces (faces bordering
+open space through a physical adjacency). Regions have no global up axis,
+portals apply any of the 24 proper cube rotations, and gravity is authored per
+region or per cell ([geometry](../architecture/geometry.md)). Therefore `on`
+must not hardcode `+Z` as a floor:
+
+- **Gravity-relative selectors** (`support`, `overhead`, `lateral`, `any`)
+  resolve against the local cell's gravity vector (falling back to the region's
+  gravity). Under ordinary `[0, 0, -1]` gravity, `support` matches `+Z`,
+  `overhead` matches `−Z`, and `lateral` matches `±X/±Y`. Under rotated gravity
+  such as `[1, 0, 0]`, `support` follows the actual supporting face (`−X`). In
+  explicit zero gravity (`[0, 0, 0]`) or regions with no gravity, `support`,
+  `overhead` and `lateral` match nothing; use `any` or an explicit local-axis
+  selector instead.
+- **Explicit local-axis selectors** (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`) select
+  a face in the region's authored cell frame when a zero-gravity or
+  gravity-less space intentionally wants coordinate-aligned dressing.
+
+A single solid cell can contribute more than one eligible face. Carry the
+chosen face normal through portal transforms when projecting it to an observer,
+so clients (including 3D cave builders, which currently inspect observer
+`IVec3::Y`) never infer orientation from observer axes. When an author places a
+mark on an exact face, that face already specifies the attachment and needs no
+selector.
+
+Split procedural cosmetics from server-stored face state. Purely procedural
+biome decorations (such as sparse `relief.ribs`) are derived deterministically
+in `client-common` from `(cell_key, face_normal, recipe)` once the server
+discloses the cell, its visible-face mask and its area recipe. The server does
+not store, clip or stream procedural patch geometry. Only **explicitly authored
+face marks** and **runtime-mutated faces** (such as excavation cuts) live as
+sparse server face overrides, which supersede procedural biome decorations on
+those faces.
 
 The shared facts for these ribs are their pattern and the faces they cover.
 The 3D client can continue the grain across those faces. Text can describe
-low folds in the floor. Neither needs to know which way lava once flowed.
+low folds underfoot. Neither needs to know which way lava once flowed.
 An arrow pointing to an exit would require an authored, perceivable bearing
 with gameplay-facing inspection. The first version has no generic direction field.
 
@@ -203,13 +240,16 @@ cave. The two excavations change the world and the descriptions players receive.
 
 Integrate at the committed terrain-change boundary. Compare the old and new
 solid/open adjacencies around the edit, through physical links where applicable.
-Remove marks whose supporting faces disappeared. Clip a surviving band where it
-was cut. Preserve unrelated marks. Apply the scenario's treatment for excavation
-only to the newly exposed surfaces. Scope that treatment to the changed
-passage as well as its faces, so a scenario can describe what the place has
-become. Default to the substrate's newly exposed appearance when no treatment
-is authored. It would be surprising to find ancient flowstone or a painted
-frieze already covering the inside of a freshly opened wall.
+Drop any sparse face overrides whose supporting faces disappeared, clip any
+explicitly authored multi-face marks where they were cut, and preserve
+unrelated overrides. Apply the scenario's treatment for excavation as sparse
+face overrides on the newly exposed surfaces only; those overrides supersede
+procedural biome decoration on the new faces without requiring the server to
+store or clip procedural patches. Scope an optional passage-level cue to the
+changed passage as well as its faces, so a scenario can describe what the place
+has become. Default to the substrate's newly exposed appearance when no
+treatment is authored. It would be surprising to find ancient flowstone or a
+painted frieze already covering the inside of a freshly opened wall.
 
 Use the same persisted face override when an action changes an appearance
 without changing topology, for example when a player carves a mark into a
@@ -242,109 +282,125 @@ for the same sequence. [World terrain edit](../../crates/world/src/topology.rs) 
 
 ### Delivery order
 
-1. **Catalog and authoring.** Extend the single Rust scenario compiler and its
-   bounded immutable content bundle. Keep existing terrain asset assignments
-   meaningful. New style fields supply compatible surface treatment for the
-   physical material. Resolve dotted fallback and same-field overrides once,
-   intern names, validate references, and bound rules, values and description
-   bytes before allocation. Give declarations stable identities and canonical
-   ordering. Deliver the three rock recipes, the authoring examples above and
-   focused rejection tests for invalid parents, incompatible fields, duplicate
-   rules and excessive sizes. Verify equivalent authored and generated inputs.
+Split delivery into two phases so area styling and the three-cave checkpoint
+land without blocking on mutable face storage, per-face sight changes or save
+schema churn.
+
+#### Phase 1 — Area atmospherics, rock presets and cross-client styling
+
+1. **Catalog, authoring and `zones.*.terrain` reconciliation.** Extend the
+   single Rust scenario compiler (`scenario_package.rs`, `save_scenario.rs`)
+   and its bounded immutable content bundle. Keep existing `zones.*.terrain`
+   (`TerrainAssets`) assignments meaningful as the unstyled/legacy fallback,
+   and forecast biome vocabulary IDs through the same structural theme palette
+   channel without reading region contents. Validate substrate compatibility
+   against `tor_world::Material` (currently `Stone`, expanding as new backend
+   materials land). Resolve dotted fallback and same-field overrides once,
+   intern names, validate references and gravity/axis `on` selectors, and bound
+   rules, values and description bytes before allocation. Give declarations
+   stable identities and canonical ordering. Deliver the three rock recipes
+   (`cave.sculpted`, `cave.limestone`, `tube.volcanic`), the authoring examples
+   above and focused rejection tests for invalid parents, incompatible fields,
+   duplicate rules and excessive sizes. Verify equivalent authored and
+   generated inputs.
    [Scenario compilation](../architecture/scenario-compilation.md)
 
-2. **Place and generate.** Store area defaults once. Encode an exceptional
-   face by supporting solid cell and outward normal in its local physical
-   frame. Generate connected patches and explicit authored marks into the
-   same bounded representation. Use eligible exposed walls, floors and ceilings,
-   stable area identities and a dedicated scenery seed stream. Choose broad
-   features once independently of visit order or client attachment. Keep
-   grain, chip shapes and mesh subdivision client-local. Prevent decoration
-   from narrowing real openings, blocking stairs or exposing an undiscovered
-   feature through a change in density. Account for rotated portals, shared
-   walls, multiple floors, zero gravity and areas without registered rooms.
-   Test the same attached patch through a rotated portal, from the other side
-   of the wall and in a passage junction. Retain deterministic compiled input or canonical
-   placements under the pinned generator contract. Store runtime changes
-   as part of the region/save lifecycle and deliver the excavation fixture
-   described above. Exercise unloaded regions,
-   restart, replay and rewind. [Spatial ownership](../architecture/spatial-registry.md)
+2. **Shared lookup, deterministic placement and area transport.** Expose typed
+   descriptors with safe parent and unknown-value fallbacks through
+   `client-common`, along with a pure deterministic cosmetic placement rule
+   keyed by `(cell_key, face_normal, recipe)` so Text, ASCII, headless and 3D
+   agree on procedural biome decorations without server-stored patch geometry.
+   Send area recipes and area cues (sound, scent, air, exposure) with existing
+   full observations and atomic deltas; IDs, forecast contents and ordering
+   must not reveal hidden areas or true plane identities. Cosmetic sound in a
+   dark area is possible when the observer can hear it; never restore a current
+   smell, actionable target or sound from map memory. Text selects a few
+   visible facts on entry, groups contiguous marks, recalls stable descriptions
+   on return, and serves `look`, `listen` and `smell` through existing
+   interaction paths. ASCII keeps its ordinary terrain glyph, tactical colour,
+   hit target and overlay priorities, surfacing cosmetics in inspection. Give
+   authorized spectators the same observed scenery as the followed actor.
+   [Clients](../architecture/clients.md) · [Protocol](../reference/protocol.md#asset-palettes)
 
-3. **Project and transport.** Reuse the actor's physical sight computation to
-   identify eligible observed faces. Current helpers derive surface roles from
-   disclosed neighbors. Visibility of a cell alone does not authorize all six
-   visual treatments. Transform normals into the actor's observation frame.
-   Send area cues and sparse decorations with existing full observations and
-   atomic deltas. Share repeated descriptions once in a bounded table as
-   warranted by encoded-size measurements. Only send visible portions of a
-   patch, with face normals and enough grouping to join observed parts. IDs, extents,
-   forecast contents and ordering must not reveal hidden areas or true plane
-   identities. Cosmetic sound in a dark area is possible when the observer
-   can hear it. A visual stain cannot appear through body awareness alone.
-   Distinguish current observations from authorized last-seen map appearances.
-   Never restore a current smell, actionable target or sound from map memory.
-   Exercise client switching, stream replacement, spectator redaction and
-   dark/rotated/opposite-face cases. Review protocol, compiled and save format
-   effects separately and obtain approval before a breaking decision.
-   [Perception](../architecture/perception.md) · [Protocol](../reference/protocol.md#asset-palettes)
-
-4. **Implement shared lookup and client interpretation.** Expose typed
-   descriptors with safe parent and unknown-value fallbacks through client-common.
-   Text selects a few visible facts on entry, groups contiguous marks, recalls
-   stable descriptions on return, and serves `look`, `listen` and `smell` through
-   existing interaction paths. ASCII keeps its ordinary terrain glyph, tactical
-   colour, hit target and overlay priorities. Inspection can describe a selected
-   face. A gameplay clue needs a normal route to discovery in Text, ASCII and
-   3D, including when sound or colour is disabled. Headless and bot consumers
-   can inspect sparse facts or ignore them. Give authorized spectators the same
-   observed scenery as the followed actor. Use observer-owned descriptions of
-   meaningful clues through existing gameplay paths where available. Register
-   an explicit feature dependency for any future vista, legible inscription or
-   dynamic source whose required interaction/perception does not yet exist.
-   [Clients](../architecture/clients.md)
-
-5. **Adapt the 3D cave before adding another terrain renderer.** Wrap the
+3. **Adapt the 3D cave before adding another terrain renderer.** Wrap the
    existing continuous noise-displaced, faceted rock surface as `shell.sculpted`.
    Retain shared edge coordinates across chunks, current/light/memory masks,
    camera cutaway and depth/shadow behavior. Map the present cell-seeded crystal
-   clusters, stalagmites and rubble to the three formation values. When an
-   area supplies explicit placement, use its disclosed anchors for placement
-   and let the current builders vary individual forms. Use a single placement
-   owner per area to avoid double dressing existing caves. Keep the existing
-   presentation for unstyled areas. Crystal highlights obey current physical
-   lighting and never grant visibility. Render limestone ribs and basalt folds
-   with one relief operation attached to the parent face. Cover a camera
-   cutaway, seam between chunks, sparse and dense patches, remembered rock,
-   dark adjacent terrain and a real stair landing. Inspect connected frames on
-   both sides of the change. [Cave implementation](../../crates/client-3d/src/cave.rs) · [3D art direction](../art/3d-art-direction.md)
+   clusters, stalagmites and rubble to the three formation values, migrating
+   face-orientation checks away from hardcoded observer `IVec3::Y` to projected
+   face normals. Use a single placement owner per area to avoid double dressing
+   existing caves, and keep the existing presentation for unstyled areas.
+   Crystal highlights obey current physical lighting and never grant visibility.
+   Render limestone ribs and basalt folds with one relief operation attached to
+   the parent face. Cover a camera cutaway, seam between chunks, sparse and
+   dense patches, remembered rock, dark adjacent terrain and a real stair
+   landing. Inspect connected frames on both sides of the change.
+   [Cave implementation](../../crates/client-3d/src/cave.rs) · [3D art direction](../art/3d-art-direction.md)
+
+   **Phase 1 checkpoint:** one generated passage rendered as the existing
+   sculpted cave, natural limestone and cooled basalt, with identical gameplay
+   geometry in each run. A player can distinguish them in Text and 3D, inspect
+   the same mark in ASCII, and play all three with decoration hidden.
+
+#### Phase 2 — Visible-face projection, sparse face overrides and mutable scenery
+
+4. **Per-face sight mask and sparse override transport.** Extend
+   `sight3d` / `sight3d_fast` to emit a 6-bit visible-face mask on visible
+   solid `SightCell`s. Today `sight3d_fast` already computes `exposed_faces(o)`
+   and tests `scene.sees(point)` per face, short-circuiting with `(0..6).any(...)`;
+   accumulating all visible exposed faces on `WALL` cells produces the exact
+   observer-frame mask (and `SightCell.rotation` maps cleanly between local and
+   observer frames). Current helpers in `client-common/src/surfaces.rs` derive
+   surface roles only from disclosed neighbors; visibility of a cell alone does
+   not authorize all six visual treatments. Project sparse authored or mutated
+   face overrides only for faces set in that mask, transform normals into the
+   actor's observation frame, and prevent visual stains from appearing through
+   body awareness alone. Distinguish current observations from authorized
+   last-seen map appearances, and exercise client switching, stream
+   replacement, spectator redaction, rotated portals, opposite-face walls and
+   dark-room cases. Review protocol, compiled and save format effects
+   separately and obtain approval before a breaking decision.
+   [Perception](../architecture/perception.md)
+
+5. **Mutable scenery and authored face overrides.** Store sparse exceptional
+   faces keyed by `(supporting_solid_cell, local_outward_normal)` as part of
+   the region/save lifecycle. Explicit authored marks and runtime mutations
+   (starting with wizard `SetWall(false)` bare exposure and an identified
+   excavation treatment with `shell.cut` / `mark.tool`) write to this same
+   bounded representation, superseding procedural biome decoration on affected
+   faces. Account for rotated portals, shared walls, multiple floors, zero
+   gravity, non-standard gravity vectors and areas without registered rooms.
+   Prevent decoration from narrowing real openings, blocking stairs or exposing
+   an undiscovered feature through a change in density. Exercise unloaded
+   regions, restart, replay and rewind.
+   [Spatial ownership](../architecture/spatial-registry.md)
 
 6. **Prove coverage and cost before expanding the library.** Apply recipes to
    Rogue and the shipped Chapel in independent authoring changes. For NetHack
    and Zork, use small original scenario fixtures covering the matrix above.
    Pair each new reusable operation with a fixture and an expected observer
-   description. In one real-process run, drive the same seed and route with
-   Text, ASCII and a headless observer, then verify the independent 3D client
-   on that route. Compare topology, actions, timing, AI and loot with atmosphere
-   enabled and omitted. Check selected faces, unknown dotted values, stale
-   palettes, transitions, scripted clues and disclosure equality in paired
-   worlds differing only in hidden facts. Regenerate affected certificates
-   and versioned goldens through their normal writers.
+   description. Register an explicit feature dependency for any future vista,
+   legible inscription or dynamic source whose required interaction/perception
+   does not yet exist. In one real-process run, drive the same seed and route
+   with Text, ASCII and a headless observer, then verify the independent 3D
+   client on that route. Compare topology, actions, timing, AI and loot with
+   atmosphere enabled and omitted. Check selected faces, unknown dotted values,
+   stale palettes, transitions, scripted clues and disclosure equality in
+   paired worlds differing only in hidden facts. Regenerate affected
+   certificates and versioned goldens through their normal writers.
 
    Use release comparisons for an unstyled Rogue floor, a dense decorated
    cave, a long marked wall visible in pieces, and a connected 3D walk across
-   a chunk seam. Record server observation time and encoded snapshot/delta
-   bytes, save bytes, placement counts, client frame time and rebuilt chunks.
-   Report p50/p95/max, sample count, machine fingerprint and failures.
-   Require zero new decoration records for an unstyled area, zero scenery
-   changes on an unchanged view, no six-record allocation per ordinary cell,
-   and invalidation confined to affected chunks and seam neighbors. Record
-   the baseline and agree timing and byte regression thresholds before
-   accepting the rollout. Run affected layer and real-process tests and the
-   independent native-client checks under the project's testing policy.
+   a chunk seam. Record `sight3d_fast` visible-face mask overhead, server
+   observation time and encoded snapshot/delta bytes, save bytes, override
+   counts, client frame time and rebuilt chunks. Report p50/p95/max, sample
+   count, machine fingerprint and failures. Require zero new override records
+   for an unstyled area, zero scenery changes on an unchanged view, no
+   six-record allocation per ordinary cell, and invalidation confined to
+   affected chunks and seam neighbors. Record the baseline and agree timing and
+   byte regression thresholds before accepting the rollout. Run affected layer
+   and real-process tests and the independent native-client checks under the
+   project's testing policy.
    [Testing](../development/testing.md) · [Performance harness](../development/performance.md)
 
-The first playable checkpoint is one generated passage rendered as the existing
-sculpted cave, natural limestone and cooled basalt, with identical gameplay
-geometry in each run. A player should be able to distinguish them in Text and
-3D, inspect the same mark in ASCII, and play all three with decoration hidden.
 Expand the catalog when a later fixture demonstrates a missing distinction.

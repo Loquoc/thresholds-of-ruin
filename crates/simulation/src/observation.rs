@@ -309,6 +309,15 @@ impl RawWorldFacts {
                         trap,
                     });
                 }
+                let wall = game.world.is_wall(location);
+                let face_overrides = if wall {
+                    game.world
+                        .face_overrides_at(location)
+                        .map(|(face, ov)| (face, ov.clone()))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 CellView {
                     object_presentation: None,
                     lit: game.world.is_lit(location) == Some(true)
@@ -321,8 +330,9 @@ impl RawWorldFacts {
                     door_approaches: Vec::new(),
                     material: material_name(&game.world, location),
                     location,
-                    wall: game.world.is_wall(location),
+                    wall,
                     place_hint: game.world.has_place_hint(location),
+                    face_overrides,
                 }
             })
             .collect();
@@ -672,6 +682,9 @@ pub struct CellView {
     pub location: Location,
     pub wall: bool,
     pub place_hint: bool,
+    /// Sparse local-frame face overrides on this solid cell; projected and
+    /// gated by `SightCell::visible_faces` at the wire adapter boundary.
+    pub face_overrides: Vec<(u8, tor_world::FaceOverride)>,
 }
 
 /// The cosmetic material name a disclosed cell reports.
@@ -1826,6 +1839,7 @@ impl Game {
                     ),
                     offset: stair_landing_offset(body, direction),
                     wall: self.world.is_wall(to),
+                    visible_faces: 0,
                 });
             }
         }
@@ -1863,6 +1877,7 @@ impl Game {
                         z: offset[2],
                     },
                     wall: self.world.is_wall(location),
+                    visible_faces: 0,
                 });
             }
             for (offset, (location, frame)) in occupied {

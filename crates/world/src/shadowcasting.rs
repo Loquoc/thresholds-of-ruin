@@ -50,6 +50,7 @@ impl Scan<'_> {
                 rotation,
                 offset: Position { x, y, z: 0 },
                 wall: self.world.is_wall(location),
+                visible_faces: 0,
             });
         self.cells[index] = Some(cell);
         cell
@@ -143,6 +144,7 @@ impl World {
                     },
                     rotation: frame,
                     wall: self.is_wall(current),
+                    visible_faces: 0,
                 });
                 if self.opaque(current) {
                     break;

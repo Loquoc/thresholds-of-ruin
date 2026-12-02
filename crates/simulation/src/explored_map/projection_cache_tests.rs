@@ -32,6 +32,7 @@ fn seen(x: i32, offset: i32) -> SightCell {
         rotation: 0,
         wall: true,
         physical: true,
+        visible_faces: 0,
     }
 }
 fn window() -> MapWindow {

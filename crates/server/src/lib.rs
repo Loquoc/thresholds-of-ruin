@@ -25,6 +25,7 @@ mod fixture;
 
 mod actions;
 mod adapt;
+pub mod atmosphere;
 mod advancement_adapter;
 mod advancement_page;
 #[cfg(test)]

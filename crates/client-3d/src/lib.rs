@@ -454,6 +454,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .init_resource::<interact::Panel>()
     .init_resource::<interact::Pursuit>()
     .init_resource::<playback::Pace>()
+    .init_resource::<creatures::loading::GenericStandIns>()
     .insert_resource(settings::Settings::load(settings::Settings::default_path()))
     .init_resource::<loot_labels::LootLabels>()
     .init_resource::<pile_picker::PilePicker>()
@@ -491,6 +492,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             (
                 receive,
                 creatures::loading::poll,
+                scene::evict_dormant,
                 startup::fit_window,
                 startup::tick,
             )
@@ -725,6 +727,16 @@ impl Diagnostics {
 #[derive(Resource)]
 struct Net(Arc<Mutex<Network>>);
 
+/// A parked, hidden actor rig retained for O(1) reactivation when the actor
+/// re-enters view or the observer returns across a plane/stairs boundary.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DormantActor {
+    pub entity: Entity,
+    pub model: tor_client_3d_model::CreatureModel,
+    pub hand: Option<Entity>,
+    pub last_seen: u64,
+}
+
 /// What the window remembers between views.
 #[derive(Resource, Default)]
 struct Game {
@@ -738,6 +750,9 @@ struct Game {
     feet_world: IVec3,
     cells: HashMap<IVec3, (Entity, CellLook, bool)>,
     cave: CaveWorld,
+    /// Per-cell biome style remembered by opaque cell key so adjacent and
+    /// remembered rooms keep their own surface/form across doorways.
+    remembered_styles: HashMap<String, cave::CaveStyle>,
     chunks: HashMap<IVec3, Entity>,
     door_leaves: HashMap<IVec3, Entity>,
     /// The weapon shown in each figure's hand: hand joint to recipe and model.
@@ -766,6 +781,12 @@ struct Game {
     public_effects: HashMap<String, scene::PublicEffectBody>,
     last_revision: Option<u64>,
     actors: HashMap<ActorTarget, Entity>,
+    /// Visual-only parked rigs for actors temporarily out of view or on another
+    /// plane. Stripped of `Pick`, labels, and rings so they never leak hidden state.
+    dormant_actors: HashMap<ActorTarget, DormantActor>,
+    /// Set on `!new_scope` discontinuous jumps (plane shifts, stairs, teleports)
+    /// so surviving actors snap to their new frame without despawning their rigs.
+    discontinuous_snap: bool,
     labels: HashSet<Entity>,
     items: Vec<Entity>,
     log: VecDeque<String>,
@@ -829,6 +850,22 @@ impl Game {
             return false;
         }
         self.dispatch(net, command)
+    }
+
+    /// Movement input chains smoothly onto an in-progress walk while playback
+    /// is quiet and within its bounded lead, avoiding accidental fast-forward
+    /// snaps that suppress the walk cycle. Held-key repeats (`allow_skip ==
+    /// false`) never fast-forward; explicit taps or clicks beyond the lead (or
+    /// while combat happenings are playing) still catch up via [`Self::send`].
+    fn send_move(&mut self, net: &Net, command: Cmd, allow_skip: bool) -> bool {
+        if self.playback.quiet() && self.playback.within_lead() {
+            return self.send_planned(net, command);
+        }
+        if allow_skip {
+            self.send(net, command)
+        } else {
+            false
+        }
     }
 
     fn dispatch(&mut self, net: &Net, command: Cmd) -> bool {
@@ -975,8 +1012,15 @@ enum CellLook {
 struct Palette {
     ring: Handle<Mesh>,
     cave_mat: Handle<CaveMaterial>,
+    surface_mats: [Handle<CaveMaterial>; cave::CaveSurface::COUNT],
     crystal_mat: [Handle<StandardMaterial>; 2],
     hostile_ring: Handle<StandardMaterial>,
+}
+
+impl Palette {
+    fn surface_mat(&self, surface: cave::CaveSurface) -> Handle<CaveMaterial> {
+        self.surface_mats[surface.index()].clone()
+    }
 }
 
 #[derive(Component)]
@@ -1056,20 +1100,25 @@ fn setup(
             ..default()
         })
     };
-    let palette = Palette {
-        ring: meshes.add(Torus::new(0.36, 0.44)),
-        cave_mat: cave_materials.add(CaveMaterial {
+    let surface_mats = cave::CaveSurface::ALL.map(|surface| {
+        cave_materials.add(CaveMaterial {
             base: StandardMaterial {
                 base_color: Color::WHITE,
-                perceptual_roughness: 0.88,
+                perceptual_roughness: surface.roughness(),
                 ..default()
             },
             extension: CaveExtension {
-                params: CaveParams::default(),
+                params: surface.cave_params(),
                 lattice: None,
                 sums: None,
             },
-        }),
+        })
+    });
+    let cave_mat = surface_mats[cave::CaveSurface::Sculpted.index()].clone();
+    let palette = Palette {
+        ring: meshes.add(Torus::new(0.36, 0.44)),
+        cave_mat,
+        surface_mats,
         crystal_mat: [
             materials.add(StandardMaterial {
                 base_color: Color::srgb(0.35, 0.95, 0.85),

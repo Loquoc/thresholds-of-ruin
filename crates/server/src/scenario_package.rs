@@ -204,6 +204,15 @@ pub struct Manifest {
     /// Coexisting planes besides the material one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub planes: BTreeMap<String, planes::PlaneDecl>,
+    /// Authored reusable biome recipes (`[biomes."..."]`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub biomes: BTreeMap<String, crate::atmosphere::BiomeDecl>,
+    /// Optional world-default biome name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biome: Option<String>,
+    /// Optional world-default atmospheric field overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<crate::atmosphere::AtmosphereOverride>,
 }
 /// Arena source settings; runtime counters and outcomes belong to simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -259,6 +268,12 @@ pub struct StairPair {
 pub struct Zone {
     pub themes: Option<Vec<String>>,
     pub terrain: Option<TerrainAssets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<crate::atmosphere::AtmosphereOverride>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub decoration_overrides: BTreeMap<String, crate::atmosphere::DecorationRuleOverride>,
 }
 /// Assets for a region's floor, walls and doors.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2777,6 +2792,35 @@ impl Package {
             .or(self.manifest.terrain.as_ref())
     }
 
+    /// A region's resolved atmospheric defaults and procedural decoration rules.
+    pub fn region_atmosphere(
+        &self,
+        region: u64,
+        observer_gravity: Option<[i8; 3]>,
+    ) -> Option<tor_protocol::AtmosphereView> {
+        let zone_name = self
+            .index
+            .region(region)
+            .and_then(|r| r.zone.as_deref())
+            .or_else(|| {
+                self.procedural_family(region)
+                    .and_then(|(_, f)| f.zone.as_deref())
+            });
+        let zone = zone_name.and_then(|z| self.manifest.zones.get(z));
+        let empty_overrides = BTreeMap::new();
+        crate::atmosphere::resolve_atmosphere(
+            &self.manifest.biomes,
+            self.manifest.biome.as_deref(),
+            self.manifest.atmosphere.as_ref(),
+            zone.and_then(|z| z.biome.as_deref()),
+            zone.and_then(|z| z.atmosphere.as_ref()),
+            zone.map_or(&empty_overrides, |z| &z.decoration_overrides),
+            observer_gravity,
+        )
+        .ok()
+        .flatten()
+    }
+
     /// Explicit regional forecast. Keep this separate from portable defaults:
     /// globally forecast archetypes must not mask a missing local actor theme.
     fn theme_assets<'a>(&self, themes: impl IntoIterator<Item = &'a String>) -> BTreeSet<String> {
@@ -3078,6 +3122,37 @@ impl Package {
                 }),
             "Invalid zone/theme identifier",
         )?;
+        for (name, decl) in &self.manifest.biomes {
+            crate::atmosphere::validate_biome_decl(name, decl).map_err(fail)?;
+        }
+        if let Some(ov) = &self.manifest.atmosphere {
+            crate::atmosphere::validate_atmosphere_override("world", ov).map_err(fail)?;
+        }
+        crate::atmosphere::resolve_atmosphere(
+            &self.manifest.biomes,
+            self.manifest.biome.as_deref(),
+            self.manifest.atmosphere.as_ref(),
+            None,
+            None,
+            &BTreeMap::new(),
+            None,
+        )
+        .map_err(fail)?;
+        for (zone_id, zone) in &self.manifest.zones {
+            if let Some(ov) = &zone.atmosphere {
+                crate::atmosphere::validate_atmosphere_override(zone_id, ov).map_err(fail)?;
+            }
+            crate::atmosphere::resolve_atmosphere(
+                &self.manifest.biomes,
+                self.manifest.biome.as_deref(),
+                self.manifest.atmosphere.as_ref(),
+                zone.biome.as_deref(),
+                zone.atmosphere.as_ref(),
+                &zone.decoration_overrides,
+                None,
+            )
+            .map_err(fail)?;
+        }
         self.appearance_mapping(0)?;
         let known_themes: BTreeSet<&String> = self
             .manifest

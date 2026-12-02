@@ -9,6 +9,10 @@ pub struct SightCell {
     pub offset: Position,
     pub rotation: u8,
     pub wall: bool,
+    /// Observer-frame 6-bit mask of visible exposed faces on a solid cell
+    /// (`bit 2*axis + side`: `0=-X, 1=+X, 2=-Y, 3=+Y, 4=-Z, 5=+Z`).
+    /// Always `0` for open cells, abstract landings, and body awareness.
+    pub visible_faces: u8,
 }
 
 impl World {

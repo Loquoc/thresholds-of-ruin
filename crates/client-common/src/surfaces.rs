@@ -272,6 +272,9 @@ mod tests {
             position: Position { x, y, z },
             wall,
             place_hint: false,
+            visible_faces: 0,
+            face_overrides: vec![],
+            style: None,
         }
     }
 

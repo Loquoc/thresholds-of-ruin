@@ -1,5 +1,6 @@
 id = 3
 name = "Vestry"
+zone = "vestry"
 size = [4, 3, 2]
 chamber = true
 gravity = [0,0,-1]

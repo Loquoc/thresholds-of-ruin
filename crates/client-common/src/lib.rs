@@ -29,6 +29,7 @@ mod fixture;
 pub mod abilities;
 pub mod advancement;
 pub mod annotations;
+pub mod atmosphere;
 pub mod captures;
 pub mod charts;
 pub mod compositor;

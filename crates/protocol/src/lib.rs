@@ -30,6 +30,8 @@
 #[path = "../tests/support/fixture.rs"]
 mod fixture;
 
+mod atmosphere;
+pub use atmosphere::*;
 mod attachments;
 pub use attachments::*;
 mod item_identity;

@@ -57,6 +57,7 @@ fn view(eye: (i32, i32), radius: i32) -> Vec<SightCell> {
                     offset: Position { x: dx, y: dy, z: 0 },
                     rotation: 0,
                     wall: (x + y) % 5 == 0,
+                    visible_faces: 0,
                 });
             }
         }

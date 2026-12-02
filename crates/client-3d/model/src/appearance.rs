@@ -330,6 +330,32 @@ pub fn creature_model(palette: &Palette, asset: Option<&str>) -> CreatureModel {
         .unwrap_or(CreatureModel::Placeholder)
 }
 
+/// Distinct non-placeholder creature archetypes currently approved by `palette`.
+pub(crate) fn palette_creatures(palette: &Palette, chapel_ethereal: bool) -> Vec<CreatureModel> {
+    if palette.stale() {
+        return Vec::new();
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut models = Vec::new();
+    for asset in palette.assets() {
+        let Some(&base) = creatures().get(asset) else {
+            continue;
+        };
+        let model = if chapel_ethereal
+            && asset == "creature.undead.ghost"
+            && base == CreatureModel::Ghost
+        {
+            CreatureModel::SolidGhost
+        } else {
+            base
+        };
+        if model != CreatureModel::Placeholder && seen.insert(model) {
+            models.push(model);
+        }
+    }
+    models
+}
+
 /// Class is a disclosed shape fallback; display text never identifies a model.
 pub fn item_model(palette: &Palette, item: &ItemView) -> ItemModel {
     item_shape(palette, item.class, item.asset.as_deref())

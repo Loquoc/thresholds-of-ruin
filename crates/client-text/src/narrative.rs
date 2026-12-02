@@ -244,13 +244,25 @@ pub fn atmosphere(state: &dyn ScenicView, palette: &Palette, places: &Places) ->
 
 /// What `smell` notices here. Flavour only.
 pub fn smell(state: &dyn ScenicView, palette: &Palette, places: &Places) -> String {
+    if let Some(atmo) = &state.current().observation.atmosphere {
+        if let Some(text) = tor_client_common::atmosphere::describe_area_smell(atmo) {
+            return text;
+        }
+    }
     atmosphere(state, palette, places).smell.to_owned()
 }
 
 /// What `listen` hears here. Flavour only, and never a claim about what is
 /// happening: the place's own sound, and a reminder of whoever is in sight.
 pub fn listen(state: &dyn ScenicView, palette: &Palette, places: &Places) -> String {
-    let mut text = atmosphere(state, palette, places).sound.to_owned();
+    let mut text = state
+        .current()
+        .observation
+        .atmosphere
+        .as_ref()
+        .and_then(tor_client_common::atmosphere::describe_area_listen)
+        .map(str::to_owned)
+        .unwrap_or_else(|| atmosphere(state, palette, places).sound.to_owned());
     // Each figure once, however many cells it fills; alike ones counted.
     let mut seen = std::collections::BTreeSet::new();
     let mut names: Vec<(String, u64)> = Vec::new();

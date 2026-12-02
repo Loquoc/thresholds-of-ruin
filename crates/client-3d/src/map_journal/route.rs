@@ -314,6 +314,9 @@ mod tests {
                 stairs_up: false,
                 stairs_down: false,
                 place_hint: false,
+                visible_faces: 0,
+                face_overrides: Vec::new(),
+            style: None,
             })
             .collect();
         let mut app = App::new();

@@ -3512,6 +3512,49 @@ impl Engine {
                 )
                 .map(std::borrow::Cow::into_owned)
         });
+        let observer_gravity = self
+            .game
+            .observer_unit_gravity(SimActor(actor.0), view.observation.location);
+        observation.atmosphere = package.and_then(|package| {
+            package.region_atmosphere(view.observation.location.region.0, observer_gravity)
+        });
+        if let Some(package) = package {
+            let mut region_cache: BTreeMap<u64, Option<u8>> = BTreeMap::new();
+            let mut cell_styles: Vec<tor_protocol::AtmosphereView> = Vec::new();
+            let scene_regions: BTreeMap<tor_protocol::Position, u64> = view
+                .scene
+                .iter()
+                .map(|c| {
+                    (
+                        tor_protocol::Position {
+                            x: c.offset.x,
+                            y: c.offset.y,
+                            z: c.offset.z,
+                        },
+                        c.location.region.0,
+                    )
+                })
+                .collect();
+            for cell in &mut observation.visible_cells {
+                let Some(&region_id) = scene_regions.get(&cell.position) else {
+                    continue;
+                };
+                let style_idx = *region_cache.entry(region_id).or_insert_with(|| {
+                    let atmo = package.region_atmosphere(region_id, observer_gravity)?;
+                    if let Some(existing) = cell_styles.iter().position(|s| *s == atmo) {
+                        return Some(existing as u8);
+                    }
+                    if cell_styles.len() >= tor_protocol::MAX_CELL_STYLES {
+                        return None;
+                    }
+                    let idx = cell_styles.len() as u8;
+                    cell_styles.push(atmo);
+                    Some(idx)
+                });
+                cell.style = style_idx;
+            }
+            observation.cell_styles = cell_styles;
+        }
         observation.charts = view.charts.summaries(
             &self.archive.view_salt,
             actor,
@@ -4831,6 +4874,7 @@ impl Engine {
                     &entry_id,
                     &self.archive.records,
                     self.regions.as_mut(),
+                    self.archive.scenario.package.as_deref(),
                 )?;
                 tick = candidate.game.tick();
                 (
@@ -5791,6 +5835,7 @@ impl Candidate {
         entry_id: &EntryId,
         history: &[Record],
         regions: Option<&mut crate::regions::Regions>,
+        package: Option<&crate::scenario_package::Package>,
     ) -> Result<WizardResult, Failure> {
         let invalid = wizard_unavailable;
         let before = self.actors();
@@ -5976,9 +6021,21 @@ impl Candidate {
                 WizardResult::PlaceHintSet
             }
             WizardOperation::SetWall { position, wall } => {
-                self.game
-                    .set_wall(adapt::location(*position), *wall)
-                    .map_err(|_| invalid())?;
+                let location = adapt::location(*position);
+                let styled = !*wall
+                    && package
+                        .and_then(|p| p.region_atmosphere(location.region.0, None))
+                        .is_some();
+                if styled {
+                    let bare = tor_world::FaceOverride::bare_exposure();
+                    self.game
+                        .set_wall_with_exposure(location, false, Some(&bare))
+                        .map_err(|_| invalid())?;
+                } else {
+                    self.game
+                        .set_wall(location, *wall)
+                        .map_err(|_| invalid())?;
+                }
                 WizardResult::WallSet
             }
             WizardOperation::IdentifyItem { actor, item } => {

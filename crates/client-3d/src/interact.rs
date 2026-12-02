@@ -428,7 +428,11 @@ pub fn click(
         Some(Intent::Charge(actor)) => pursuit.goal = Some(Goal::Attack(*actor)),
         Some(intent) => {
             if let Some(command) = intent.command() {
-                send(&net, &mut game, command);
+                if matches!(command, Cmd::Move(_) | Cmd::Travel(_)) {
+                    game.send_move(&net, command, true);
+                } else {
+                    send(&net, &mut game, command);
+                }
             }
         }
         None => {}
@@ -1103,6 +1107,9 @@ mod pile_tests {
             stairs_down: false,
             place_hint: false,
             object_presentation: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
+            style: None,
         });
         for i in 0..5 {
             view.items.push(tor_client_3d_model::GroundItem {

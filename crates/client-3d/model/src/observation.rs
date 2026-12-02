@@ -42,11 +42,18 @@ pub struct View {
     pub picture_current: bool,
     pub feet: Position,
     pub visible: Vec<CellView>,
+    /// Disclosed atmospheric defaults and procedural decoration rules for the
+    /// observer's current area, when authored.
+    pub atmosphere: Option<AtmosphereView>,
+    /// Bounded table of distinct area styles referenced by `CellView::style`.
+    pub cell_styles: Vec<AtmosphereView>,
     /// Palette-resolved sampled cell art; never used for navigation or collision.
     pub object_models: std::collections::BTreeMap<Position, ItemModel>,
     /// Remembered cells aligned to this frame that are not currently seen.
     pub memory: Vec<RememberedMapCell>,
     pub actors: Vec<Actor>,
+    /// Distinct non-placeholder creature archetypes currently approved by the palette.
+    pub palette_creatures: Vec<CreatureModel>,
     pub items: Vec<GroundItem>,
     pub inventory: Vec<Carried>,
     pub equipment: crate::Equipment,
@@ -316,8 +323,11 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         picture_current: state.observation_current(),
         feet: o.position,
         visible: o.visible_cells.clone(),
+        atmosphere: o.atmosphere.clone(),
+        cell_styles: o.cell_styles.clone(),
         memory,
         actors,
+        palette_creatures: crate::appearance::palette_creatures(palette, chapel_ethereal),
         items: o
             .ground_items
             .iter()
@@ -674,6 +684,14 @@ pub struct Terrain<'a> {
     pub lit: bool,
 }
 impl View {
+    /// Resolve the effective atmosphere for one visible cell, preferring its
+    /// own indexed entry in `cell_styles` and falling back to `atmosphere`.
+    pub fn cell_atmosphere(&self, cell: &CellView) -> Option<&AtmosphereView> {
+        cell.style
+            .and_then(|idx| self.cell_styles.get(idx as usize))
+            .or(self.atmosphere.as_ref())
+    }
+
     /// Current cell appearances followed by aligned remembered appearances.
     /// Remembered entries are unlit and carry no live door/item/actor targets.
     /// This iterator does not deduplicate repeated disclosed cell identities.

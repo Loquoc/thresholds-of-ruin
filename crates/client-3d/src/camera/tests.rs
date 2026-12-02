@@ -61,6 +61,13 @@ fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
     app.insert_resource(Palette {
         ring: default(),
         cave_mat: material.clone(),
+        surface_mats: std::array::from_fn(|i| {
+            if i == 0 {
+                material.clone()
+            } else {
+                default()
+            }
+        }),
         crystal_mat: default(),
         hostile_ring: default(),
     });

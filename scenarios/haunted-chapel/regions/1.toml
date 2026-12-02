@@ -1,5 +1,6 @@
 id = 1
 name = "Lychgate"
+zone = "lychgate"
 size = [4, 3, 2]
 chamber = true
 gravity = [0,0,-1]
