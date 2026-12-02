@@ -1,4 +1,4 @@
-//! Sparse private topology acquisition. Never sight, navigation, or explored-map mutation.
+//! Sparse private topology acquisition. It does not grant sight or live targets.
 use crate::chart::{self, Candidate, Component, Kind, MappingMark, Mark, Row, Unavailable};
 use crate::detection::CensusBudget;
 use crate::spatial_scope::{mapping, registry::Scope, PrimarySpace, RoomId};
@@ -337,6 +337,113 @@ pub(crate) fn prepare_scope_mapping(
     };
     build().unwrap_or_else(PreparedMapping::unavailable)
 }
+impl Game {
+    /// Prepare terrain only from an admitted survey. Historical chart coordinates
+    /// are not viewport coordinates: the reader is projected as a separate
+    /// anchor, and only its unambiguous connected component can supply proof.
+    pub(crate) fn prepare_mapped_terrain(
+        &self,
+        actor: ActorId,
+        scope_id: &str,
+        sources: &[SourceRow],
+        mut budget: CensusBudget,
+    ) -> Option<Vec<crate::explored_map::MappedTerrain>> {
+        let scope = self
+            .spatial_registry
+            .scopes()
+            .find(|scope| scope.id == scope_id)?;
+        let origin = self.actors.get(&actor)?.location;
+        let mut locations =
+            reserve::<Location>(sources.len().checked_mul(2)?.checked_add(1)?, &mut budget).ok()?;
+        locations.push(origin);
+        for source in sources {
+            pay(&mut budget.work, 1 + usize::BITS as usize).ok()?;
+            // A wall-face mark also certifies the floor-side anchor. A virtual
+            // wall has no physical cell and must not turn that anchor solid.
+            if matches!(
+                source.mark,
+                SourceMark::TrapPresence | SourceMark::SecretDoor
+            ) {
+                continue; // The ordinary map must not turn these into hints.
+            }
+            locations.push(source.location);
+            if let SourceMark::WallFace { toward, .. } = source.mark {
+                if let Some((wall, _)) = self
+                    .world
+                    .physical_geometry_neighbor(source.location, toward)
+                {
+                    if scope.members.binary_search(&wall.region).is_ok() && self.world.is_wall(wall)
+                    {
+                        locations.push(wall);
+                    }
+                }
+            }
+        }
+        sorting(locations.len(), &mut budget).ok()?;
+        locations[1..].sort_unstable();
+        let (projection, frames) = crate::scope_projection::project_oriented(
+            &self.world,
+            &scope.members,
+            &locations,
+            crate::scope_projection::Budget {
+                work: budget.work,
+                allocation_bytes: budget.allocation_bytes,
+                regions: scope.members.len(),
+                directed_constraints: budget.work,
+                samples: locations.len(),
+            },
+        )
+        .ok()?;
+        pay(&mut budget.work, projection.usage.work).ok()?;
+        pay(
+            &mut budget.allocation_bytes,
+            projection.usage.allocation_bytes,
+        )
+        .ok()?;
+        let anchor = projection.samples.first()?;
+        let anchor_pos = anchor.position?;
+        let anchor_frame = frames[0]?;
+        let mut terrain = reserve::<crate::explored_map::MappedTerrain>(
+            locations.len().saturating_sub(1),
+            &mut budget,
+        )
+        .ok()?;
+        let mut previous = None;
+        for ((at, sample), frame) in locations
+            .into_iter()
+            .zip(projection.samples.iter())
+            .zip(frames)
+            .skip(1)
+        {
+            if at == origin || previous == Some(at) {
+                continue;
+            }
+            previous = Some(at);
+            if sample.component != anchor.component {
+                continue;
+            }
+            let (Some(pos), Some(frame)) = (sample.position, frame) else {
+                continue;
+            };
+            let delta = [
+                i64::from(i32::try_from(pos[0].checked_sub(anchor_pos[0])?).ok()?),
+                i64::from(i32::try_from(pos[1].checked_sub(anchor_pos[1])?).ok()?),
+                i64::from(i32::try_from(pos[2].checked_sub(anchor_pos[2])?).ok()?),
+            ];
+            terrain.push(crate::explored_map::MappedTerrain {
+                location: at,
+                delta: tor_world::rotate_vector(tor_world::inverse_rotation(anchor_frame), delta),
+                rotation: tor_world::compose_rotation(
+                    anchor_frame,
+                    tor_world::inverse_rotation(frame),
+                ),
+                wall: self.world.is_wall(at),
+            });
+        }
+        Some(terrain)
+    }
+}
+
 impl Game {
     /// Supplemental immutable geometry only; never recursive floor families or
     /// transport-stair destinations. These pins do not expand chart membership.

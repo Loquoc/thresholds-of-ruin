@@ -67,7 +67,7 @@ impl MapHydration {
         actor: ActorId,
         branch: BranchId,
         base: ObservationBase,
-        moved: bool,
+        refresh_window: bool,
     ) {
         let boundary = Boundary {
             context,
@@ -84,12 +84,12 @@ impl MapHydration {
                     || old.actor != boundary.actor
                     || old.branch != boundary.branch
             });
-            if self.active.is_some() || reattached || moved {
+            if self.active.is_some() || reattached || refresh_window {
                 self.attempted = None;
             }
             self.active = None;
             self.status.pending = false;
-            if moved || reattached {
+            if refresh_window || reattached {
                 self.status.complete = false;
             }
             self.boundary = Some(boundary);

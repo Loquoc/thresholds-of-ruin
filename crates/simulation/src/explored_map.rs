@@ -740,6 +740,77 @@ fn root(parents: &mut [usize], mut at: usize) -> usize {
     at
 }
 
+/// Terrain and a topology proof relative to the actually sighted reader cell.
+/// Not a SightCell: this proof cannot refresh perception or navigation.
+pub(crate) struct MappedTerrain {
+    pub location: Location,
+    pub delta: [i64; 3],
+    pub rotation: u8,
+    pub wall: bool,
+}
+
+impl Game {
+    pub(crate) fn remember_mapped_terrain(
+        &mut self,
+        actor: ActorId,
+        terrain: Vec<MappedTerrain>,
+    ) -> Result<bool, GameError> {
+        let origin = self
+            .actors
+            .get(&actor)
+            .ok_or(GameError::UnknownActor)?
+            .location;
+        let Some(previous) = self.explored_maps.get(&actor) else {
+            return Ok(false);
+        };
+        if !previous.cells.contains_key(&origin) {
+            return Ok(false);
+        }
+        if !self.map_validation.loaded_matches(actor, previous)
+            && !previous.checkpoint_valid(&self.world)
+        {
+            return Err(GameError::InvalidLocation);
+        }
+        let mut new = terrain;
+        new.retain(|entry| !previous.cells.contains_key(&entry.location));
+        if new.is_empty() {
+            return Ok(false);
+        }
+        // Only newly acquired cells are inserted. Existing observations and
+        // witnesses remain authoritative even if surveyed geometry changed.
+        self.map_validation.forget_loaded(actor);
+        let map = &mut **self.explored_maps.get_mut(&actor).expect("checked owner");
+        for tile in new {
+            let at = tile.location;
+            map.cells.insert(
+                at,
+                Shared::new(MapAppearance {
+                    object_presentation: None,
+                    wall: tile.wall,
+                    material: String::new(),
+                    asset: None,
+                    place_hint: false,
+                    stairs_up: false,
+                    stairs_down: false,
+                    door: None,
+                    trap: None,
+                    ground_items: Vec::new(),
+                }),
+            );
+            let witness = Witness::Placed {
+                anchor: origin,
+                delta: tile.delta,
+                rotation: tile.rotation,
+            };
+            map.witnesses.insert(at, witness);
+            map.children.insert((origin, tile.delta, at), tile.rotation);
+        }
+        self.map_validation
+            .accept_loaded(actor, &self.explored_maps[&actor]);
+        Ok(true)
+    }
+}
+
 impl Game {
     /// Dependency identities only skip work. A changed identity conservatively
     /// rebuilds ordinary disclosure; identities never enter saved knowledge.

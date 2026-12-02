@@ -12,6 +12,16 @@ use tor_protocol::*;
 const RETAINED_FINISHED_INTENTIONS: usize = 32;
 const RETAINED_COMBAT_UPDATES: usize = 16;
 
+fn latest_mapping_acquisition(observation: &Observation) -> Option<u64> {
+    use tor_protocol::chart_pages::{ChartKind, ChartStatus};
+
+    observation.charts.iter().find_map(|chart| {
+        (chart.kind == ChartKind::Mapping && chart.status == ChartStatus::Available)
+            .then_some(chart.acquired_at)
+            .flatten()
+    })
+}
+
 /// Last disclosed appearance. Hydrated records have no invented sighting time,
 /// entity handles, occupants, reachability or supply affordances.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -132,7 +142,7 @@ impl ClientState {
             narration: Vec::new(),
             narration_lines: Vec::new(),
         };
-        client.remember_view();
+        client.remember_view(false);
         Ok(client)
     }
 
@@ -186,18 +196,24 @@ impl ClientState {
         let mut candidate = Self::from_snapshot(snapshot)?;
         if candidate.branch() == self.branch() {
             candidate.map_memory = std::mem::take(&mut self.map_memory);
-            candidate.remember_view();
+            candidate.remember_view(false);
             candidate.map_memory.coverage = None;
         }
         *self = candidate;
         Ok(())
     }
 
-    fn remember_view(&mut self) {
+    fn remember_view(&mut self, mapping_acquired: bool) {
         let moved = self.map_memory.observe(
             &self.session.picture.observation,
             self.session.picture.revision,
         );
+        if mapping_acquired {
+            // A read can add facts inside an already-covered rectangle. Keep
+            // aligned remembered cells until the server supplies a fresh page;
+            // no chart metadata can manufacture an ordinary map cell.
+            self.map_memory.coverage = None;
+        }
         let context = self.context().clone();
         let branch = self.branch().clone();
         self.map_hydration.observe(
@@ -205,7 +221,7 @@ impl ClientState {
             self.session.metadata.actor,
             branch,
             self.observation_base.clone(),
-            moved,
+            moved || mapping_acquired,
         );
         if self.map_memory.limited {
             self.map_hydration.status.limited = true;
@@ -914,8 +930,10 @@ impl ClientState {
                     cursor: update.cursor,
                     revision: state.revision,
                 };
+                let mapping_acquired = latest_mapping_acquisition(&state.observation)
+                    > latest_mapping_acquisition(&self.session.picture.observation);
                 self.session.picture = state;
-                self.remember_view();
+                self.remember_view(mapping_acquired);
             }
             UpdateBody::ObservationDelta { .. } => unreachable!("expanded above"),
             UpdateBody::Annotation { entry } => {

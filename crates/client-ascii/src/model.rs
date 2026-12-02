@@ -4102,17 +4102,41 @@ pub fn describe(
     out
 }
 
+fn base_status_lines(app: &App, state: &ClientState) -> [String; 2] {
+    let running = app.running.is_some().then_some("Running");
+    tor_client_common::status::lines(state, running.as_slice())
+}
+
+/// Active personal conditions are already filtered for this observer by the server.
+/// Do not infer a status from history, other creatures, or its protection phase.
+fn active_condition_names(state: &ClientState) -> impl Iterator<Item = &str> {
+    state
+        .state()
+        .observation
+        .combat
+        .iter()
+        .filter_map(|combat| combat.own_stats.as_ref())
+        .flat_map(|stats| &stats.conditions)
+        .filter(|condition| condition.phase == ConditionPhase::Active)
+        .map(|condition| condition.condition.name.trim())
+        .filter(|name| !name.is_empty())
+}
+
 /// Compact disclosed attributes and location, then health, resource balances,
 /// reserved amounts, identified gold, time and conditions.
 pub fn status_lines(app: &App, state: &ClientState) -> [String; 2] {
-    let running = app.running.is_some().then_some("Running");
-    tor_client_common::status::lines(state, running.as_slice())
+    let [first, mut second] = base_status_lines(app, state);
+    for condition in active_condition_names(state) {
+        second.push_str("  ");
+        second.push_str(condition);
+    }
+    [first, second]
 }
 
 /// Readable, bounded status rows. Whole fields wrap before optional details are
 /// omitted; `+` marks omissions, never an abbreviated numeric value.
 pub fn status_lines_at_width(app: &App, state: &ClientState, columns: usize) -> [String; 3] {
-    let [first, second] = status_lines(app, state);
+    let [first, second] = base_status_lines(app, state);
     let mut fields = Vec::new();
     for field in second.split("  ") {
         if field.starts_with("Sequence") {
@@ -4129,7 +4153,7 @@ pub fn status_lines_at_width(app: &App, state: &ClientState, columns: usize) -> 
             fields.push(field.to_owned());
         }
     }
-    fields.sort_by_key(|field| {
+    let priority = |field: &String| {
         if field.starts_with("HP:") || matches!(field.as_str(), "Starving" | "Fainting") {
             0
         } else if matches!(
@@ -4152,7 +4176,15 @@ pub fn status_lines_at_width(app: &App, state: &ClientState, columns: usize) -> 
         } else {
             4
         }
-    });
+    };
+    fields.sort_by_key(priority);
+    let below_conditions = fields.partition_point(|field| priority(field) < 2);
+    // Keep each condition a single field even if its authored name contains spaces.
+    // Critical readiness and health stay ahead; conditions precede optional detail.
+    fields.splice(
+        below_conditions..below_conditions,
+        active_condition_names(state).map(str::to_owned),
+    );
     fn fit(fields: impl IntoIterator<Item = String>, columns: usize, rows: &mut [String]) {
         let mut packed: Vec<Vec<String>> = vec![Vec::new(); rows.len()];
         let mut row = 0;

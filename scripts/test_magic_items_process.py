@@ -287,8 +287,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         remaining = hallucination_item(mapped, scroll["id"])
         self.assertEqual((remaining["quantity"], remaining["name"], remaining["identified"]),
                          ("1", "scroll of magic mapping", True))
-        self.assertEqual(self.detection_memory(owner, mapped), ordinary_memory,
-                         "paid Mapping does not acquire ordinary map cells or action keys")
+        self.assert_mapping_adds_only_terrain(owner, before_mapping, mapped, ordinary_memory)
         _, mapping_requested, mapping_pages = self.detection_pages(owner, "mapping")
         self.assertGreaterEqual(len(mapping_pages), 3, "Mapping must cross real wire page boundaries")
         mapping_rows = detection.rows(mapping_pages)
@@ -798,6 +797,100 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(charges(reopened, wand["id"]), 2)
         self.assertEqual(observation(reopened)["combat"]["own_stats"]["attributes"]["strength"], 3)
         self.assertEqual(checkpoint(self, probe), saved, "reopening the native UI cannot pay twice")
+
+    def test_native_scroll_read_announces_only_newly_learned_identity(self):
+        server = self.server("--checkpoint-interval", 0, wizard=True, scenario="rogue", seed=42)
+        wizard = self.wizard()
+        self.wizard_command(wizard, "item give self identity item.scroll.aggravate-monster")
+        window, first = self.window()
+        initial, = items(first, "scroll")
+        self.assertFalse(initial["identified"])
+        self.assertNotIn("aggravate monster", json.dumps(first["state"]))
+
+        def settled_window(frame):
+            # Queue admission can reopen while the old observation still
+            # shows pickup recovery. A later replacement can close the picker.
+            return (frame["state"] and not frame["busy"] and frame["can_admit_intention"]
+                    and frame["observation_current"] and frame["character_ready"]
+                    and not frame["intentions"]
+                    and int(observation(frame)["combat"]["recovery_remaining"]) == 0)
+
+        def read_only_scroll(frame):
+            previous, = items(frame, "scroll")
+            tick = int(observation(frame)["tick"])
+            if frame["messages"]["more"]:
+                self.key(window, "escape")
+            picker = self.key(window, "read")
+            self.assertEqual(len(picker["item_rows"]), 1)
+            self.assertIn(previous["name"], picker["item_rows"][0])
+            def finished(current):
+                return (settled_window(current) and int(observation(current)["tick"]) > tick
+                        and not items(current, "scroll") and not current["intentions"])
+            after = self.key(window, "enter")
+            return after if finished(after) else self.ascii_frame(window, finished)
+
+        learned = read_only_scroll(first)
+        if learned["messages"]["more"]:
+            self.key(window, "escape")
+        self.key(window, "commands")
+        window.write(json.dumps({"type": "text", "text": "discoveries"}))
+        self.ascii_frame(window, lambda f: f.get("command_line") == "discoveries")
+        window.write(json.dumps({"type": "key", "key": "enter"}))
+        discoveries = self.ascii_frame(window, lambda f: f["discovery_rows"] is not None and not f["busy"])
+        self.assertIn(f'{initial["name"]} -> scroll of aggravate monster', discoveries["discovery_rows"])
+        self.key(window, "escape")
+
+        self.wizard_command(wizard, "item spawn here identity item.scroll.scare-monster")
+        visible = self.ascii_frame(window, lambda f: settled_window(f) and any(
+            row["position"] == observation(f)["position"] and row["item"]["class"] == "scroll"
+            for row in observation(f)["ground_items"]))
+        ground, = [row["item"] for row in observation(visible)["ground_items"]
+                   if row["position"] == observation(visible)["position"] and row["item"]["class"] == "scroll"]
+        self.assertFalse(ground["identified"])
+        picked = self.key(window, "pickup")
+        if not (settled_window(picked) and items(picked, "scroll")):
+            picked = self.ascii_frame(window, lambda f: settled_window(f) and items(f, "scroll"))
+        carried, = items(picked, "scroll")
+        self.assertEqual(carried["name"], ground["name"])
+        self.assertFalse(carried["identified"])
+        # A normal transfer curses a scare scroll. The reversal wail, not
+        # ordinary laughter, is the observable witness to that exact path.
+        scare = read_only_scroll(picked)
+        self.assertIn("You hear a drawn-out wail", scare["messages"]["turn"])
+        self.assertNotIn("scare monster", scare["messages"]["turn"])
+        self.assertNotIn("scare monster", json.dumps(scare["history"]))
+
+        self.wizard_command(wizard, "item give self identity item.scroll.aggravate-monster")
+        again = self.ascii_frame(window, lambda f: settled_window(f) and items(f, "scroll"))
+        known, = items(again, "scroll")
+        self.assertTrue(known["identified"])
+        reread = read_only_scroll(again)
+        announcement = "You recognize the scroll of aggravate monster."
+        self.flush_save()
+        self.assertEqual(learned["messages"]["turn"].count(announcement), 1)
+        self.assertNotIn(announcement, reread["messages"]["turn"])
+        def history_cues():
+            probe, _ = self.client(observe=True)
+            probe.write(json.dumps({"type": "request", "request": {
+                "type": "history", "before": None, "limit": 50}}))
+            page = self.frame(probe, lambda f: (f.get("message") or {}).get("type") == "history")
+            probe.stop(save=False)
+            return [line for row in page["message"]["page"]["entries"]
+                    for line in row.get("narration", [])]
+
+        # The live snapshot need not contain a foreign action's private cue;
+        # query the actual History page, as the ASCII History screen does.
+        archived = history_cues()
+        self.assertEqual(archived.count(announcement), 1)
+        self.assertEqual(sum(line.startswith("You hear a drawn-out wail") for line in archived), 1)
+
+        # No checkpoint: verify literal narration by replaying the paid journal,
+        # then reading it from a newly connected ASCII process.
+        wizard.stop(save=False)
+        window.stop(save=False)
+        server.stop(save=False)
+        self.server("--checkpoint-interval", 0, seed=None)
+        self.assertEqual(history_cues(), archived)
 
     def test_native_discoveries_retains_consumed_scroll_appearance(self):
         package = self.package()
@@ -2020,6 +2113,24 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                                   if key not in ("last_seen_tick", "last_seen_revision")}, sort_keys=True)
                       for cell in frame["memory"])
 
+    def assert_mapping_adds_only_terrain(self, client, before, after, prior_memory):
+        prior = set(prior_memory)
+        mapped = set(self.detection_memory(client, after))
+        self.assertTrue(prior <= mapped, "Mapping must preserve already observed facts")
+        fresh = [json.loads(row) for row in mapped - prior]
+        self.assertTrue(fresh, "the certified room adds previously unknown terrain")
+        self.assertTrue(any(row["position"] == {"x": 29, "y": 12, "z": 0} for row in fresh),
+                        "the far floor-side wall anchor must be mapped")
+        for row in fresh:
+            self.assertEqual(row["ground_items"], [])
+            self.assertIsNone(row["object_presentation"])
+            self.assertIsNone(row["trap"])
+            self.assertIsNone(row["door"])
+            self.assertFalse(row["place_hint"] or row["stairs_up"] or row["stairs_down"])
+        for field in ("position", "visible_cells", "visible_actors", "ground_items"):
+            self.assertEqual(observation(after)[field], observation(before)[field],
+                             "Mapping must not acquire current sight or action targets")
+
     def detection_use(self, owner, peer, identity):
         before = self.snapshot(owner)
         selected = hallucination_item(before, identity)
@@ -2140,8 +2251,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         remaining = hallucination_item(mapped, scroll["id"])
         self.assertEqual((remaining["quantity"], remaining["name"], remaining["identified"]),
                          ("1", "scroll of magic mapping", True))
-        self.assertEqual(self.detection_memory(owner, mapped), ordinary_memory,
-                         "paid Mapping does not acquire ordinary map cells or action keys")
+        self.assert_mapping_adds_only_terrain(owner, before_mapping, mapped, ordinary_memory)
         _, mapping_requested, mapping_pages = self.detection_pages(owner, "mapping")
         self.assertGreaterEqual(len(mapping_pages), 3, "Mapping must cross real wire page boundaries")
         mapping_rows = detection.rows(mapping_pages)

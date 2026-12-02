@@ -123,6 +123,11 @@ No target, a successful dodge or immunity still spends a charged launch. Pausing
 resuming, dropping, death, checkpoint restoration and transaction rollback reuse
 the existing exact-item hold and preparation rules.
 
+When a paid read teaches a previously concealed scroll identity, the reader is
+told its name in the result and in History. Re-reading a known scroll does not
+repeat the discovery message. A perceptible effect alone does not imply discovery
+or replace its own sensory feedback.
+
 ### Device aim and hidden delivery
 
 Requested aim and actual device delivery are separate. An unknown device exposes

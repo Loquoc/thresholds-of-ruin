@@ -122,7 +122,7 @@ because they might appear tactically better to an observer with hidden knowledge
 | 9 | Resume committed paused prefix when no retreat chosen | Do not replace it with new gear/healing/attacks or repeat its first strike |
 | 10 | Proactive self-defense | Requires a current sensed engaged target and a narrowly recognized useful self-condition plan |
 | 11 | Engaged attack | Current matching visible target; supported ranged positioning before hostile ability choice outside Flee, basic attacks only when cornered in Flee |
-| 12 | Remembered pursuit | Outside Flee, first legal route step toward last seen; unusable pursuit clears engagement and returns to Search |
+| 12 | Remembered pursuit | Outside Flee, take the first legal route step toward last seen. For temporary creature blockage, take a bounded remembered detour or wait without refreshing the lead. An unusable route not blocked by a creature returns to Search. |
 | 13 | Anonymous-alert investigation | Outside Flee and without engagement, route to licensed alert location; do not invent a target attack |
 | 14 | Safe Search items | Equipment improvement, then useful nearby loot, then known Gold; each has policy and visible-hostile gates |
 | 15 | Doors | Search plus door permission and voluntary input: first disclosed reachable closed door |
@@ -375,7 +375,9 @@ retains the original source-only finding and its subsequent confirmation.
   label, not a promise that movement always precedes self-care or erratic choice.
 - A lost visible target can leave a last-seen pursuit location. Reaching that cell
   without redisclosure clears engagement; the actor cannot attack an imagined
-  hidden occupant by private identity.
+  hidden occupant by private identity. A creature obstructing the approach does
+  not erase or refresh the lead. A legal remembered detour, or waiting and
+  retrying, keeps the same target location and original expiry.
 - A guised Xeroc remains waiting when another actor privately recognizes it.
   The readied touch branch requires actual touch, not recognition or adjacency.
 - Gold under an actor can be useful while idle roaming is disabled, if the

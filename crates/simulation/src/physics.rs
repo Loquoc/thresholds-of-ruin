@@ -1346,6 +1346,7 @@ impl Game {
         actor.motion = motion.clone();
         let first_visit = actor.visited.insert(at.region);
         drop(actor);
+        self.narrate_trapdoor_fall(id, from, at)?;
         if first_visit {
             self.note_first_visit(id, at.region);
         }

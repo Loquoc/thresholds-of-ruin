@@ -68,12 +68,14 @@ impl Game {
         let mut result = ChartCompletion {
             candidate: prepared.candidate,
             history_changed: false,
+            mapped_terrain_changed: false,
         };
         let mut replacement = None;
         if result.admitted_nonempty() {
             let scope = prepared
                 .scope
                 .ok_or(GameError::Rule(crate::abilities::RuleError::InvalidPlan))?;
+            let terrain = self.prepare_mapped_terrain(actor, &scope, &prepared.source_rows, budget);
             let captured = HistoricalChart::checked_mapping(
                 self.tick,
                 scope,
@@ -90,7 +92,13 @@ impl Game {
                 chart_history::archive_budget(),
             );
             match captured {
-                Ok(root) => replacement = Some(Shared::new(root)),
+                Ok(root) => {
+                    replacement = Some(Shared::new(root));
+                    if let Some(terrain) = terrain {
+                        result.mapped_terrain_changed =
+                            self.remember_mapped_terrain(actor, terrain)?;
+                    }
+                }
                 Err(chart_history::Error::Capacity) => {
                     result.candidate = Candidate::unavailable(Unavailable::Budget)
                 }

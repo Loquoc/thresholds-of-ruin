@@ -340,6 +340,7 @@ pub struct DetectionView {
 pub(crate) struct ChartCompletion {
     pub(crate) candidate: Candidate,
     pub(crate) history_changed: bool,
+    pub(crate) mapped_terrain_changed: bool,
 }
 impl ChartCompletion {
     pub(crate) fn admitted_nonempty(&self) -> bool {
@@ -413,6 +414,7 @@ impl Game {
         let mut result = ChartCompletion {
             candidate: prepared.candidate,
             history_changed: false,
+            mapped_terrain_changed: false,
         };
         if kind == Kind::Monsters {
             return Ok(result);

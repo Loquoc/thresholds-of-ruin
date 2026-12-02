@@ -513,6 +513,7 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
                 "state":state.map(|s|s.state()),"branch":state.map(|s|s.branch()),"history":state.map(|s|s.history()),
                 "projectile_frame":app.playback.current().map(|beat|beat.frame()),
                 "map_tiles":presented.as_ref().map(|(_, tiles)| tiles.as_ref()),
+                "map_hydration":state.map(|s|s.map_hydration()),
                 "effect_glyphs":presented.as_ref().map(|(view, _)|tor_client_ascii::render::effect_glyphs(app, view).collect::<Vec<_>>()),
                 "palette":{"revision":app.palette.revision(),"stale":app.palette.stale()},
                 "role":app.role,"travel":state.and_then(|s|s.travel()),"travel_cursor":app.travel_cursor,"door_direction":app.door_direction,
@@ -524,6 +525,8 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
                 "messages":{"shown":app.messages.shown(app.role!=tor_protocol::AccessRole::Spectator),"more":app.messages.more(),"turn":app.messages.text(),"log":app.messages.log().collect::<Vec<_>>()},
                 "screen":{"pickup":!app.pickup.is_empty(),"inventory":app.inventory_open,"charts":app.charts_open,"help":app.help_page.is_some(),"help_page":app.help_page.map(|page| page.title()),"stats":app.stats_open,"stats_scroll":app.stats_scroll,"message_log":app.message_log,"look_cursor":app.look_cursor,"running":app.running},
                 "inventory_rows":if app.inventory_open { state.map(|s|tor_client_ascii::inventory_entries(app,&s.state().observation).iter().take(26).map(|entry|entry.long()).collect::<Vec<_>>()) } else { None },
+                "history_rows":app.history_page.as_ref().map(|page|tor_client_ascii::history_lines(&page.entries)
+                    .into_iter().skip(app.history_scroll).take(tor_client_ascii::HISTORY_ROWS).collect::<Vec<_>>()),
                 "discovery_rows":app.discovery_rows,
                 "chart_rows":if app.charts_open { Some(app.chart_lines()) } else { None },
                 "stats_rows":if app.stats_open { Some(app.stats_rows()) } else { None },

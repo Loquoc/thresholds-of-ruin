@@ -57,6 +57,18 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Magic Mapping and an already-hydrated viewport
+
+A paid read already saved a historical chart, but the server did not add its
+terrain to ordinary memory and the client did not requery a window it already
+considered covered. The client first-red isolates the missing query. The
+native fixture hydrates first, then verifies a mapped-only cell enters the
+ordinary wire projection and appears as remembered terrain, without a move
+or exposing the item hidden there. It survives a real save/restart. The
+repeat-read check also caught unchanged-effect narration being suppressed;
+the final control expects the specific no-new-terrain cue, while opening a
+historical chart remains a read-only action.
+
 ## Explicit status and ordinary narration
 
 When suppressing routine preparation and recovery feedback, keep one full text
@@ -65,6 +77,23 @@ room description separately. The integrated suite caught an obsolete expectation
 that explicit diagnosis would never show a recovery count, although the new
 contract requires it. Updating that expectation did not relax the controls that
 keep timing out of ambient description and self-examination.
+
+## Scroll identification and sensory feedback
+
+The live Rogue ASCII read caught a committed knowledge change that reached
+Discoveries but did not name the scroll in the paid result. Keep the control
+scroll witness alongside the effect-dependent simulation check: require one
+reader-owned event-time line for the first learning, no repeat when already
+known, and the cursed scare-scroll wail without any identity disclosure.
+
+### Trapdoor opening and fall are separate
+
+On baseline `06525409`, the occupied-landing and already-open-lid tests
+proved that the topology and gravity were correct before failing their new
+narration assertions. This was one missing-feedback defect, seen by two
+methods: an occupied landing should narrate the opening alone and a later
+entrant should narrate the fall alone. Keep both controls; a success-only
+fall cannot rule out emitting both messages at the initial contact.
 
 ## Projectile selection and empty ammunition
 
@@ -1002,6 +1031,14 @@ medicine and care-disabled Emu remain negative controls. Seeded process knowledg
 is not evidence that autonomous creatures learn by experimentation; scenario AI
 cannot be taken over through ordinary client control. Deliberate first-red
 regressions remain separate from naturally failing test counts.
+
+### Remembered pursuit through temporary occupancy
+
+Both standalone pursuit regressions first failed after acquiring a valid lead,
+losing sight, and certifying a remembered route. A failed occupied step cleared
+the lead before the pursuer could wait or detour. Keep separate checks for a
+blocked corridor, an occupied goal, a genuine alternate first step, and expiry
+without a refreshed sighting. Hidden movement must not update the destination.
 
 ### Completing anonymous investigations (2026-11-17)
 
@@ -2061,3 +2098,66 @@ The new rig witness measured a 0.766-radian first-frame shoulder jump for
 a Nymph during the reach. It compares both fey rigs during the reach and
 the tuck for all three falls, checking both arms, unchanged lower-body
 motion, and convergence to the ordinary fall.
+
+### Cargo-deny workflow pin
+
+The advisory-only workflow's contract test still expected the previous
+cargo-deny action pin after the reviewed update. Linux and Windows
+failed the same stale assertion; the scans themselves passed. The test
+now expects the reviewed pin and still checks exact scope, permissions,
+bounds and blocking behavior.
+
+### Arena sampler and packaging dependency agreement
+
+The lock-to-allowlist assertion caught one stale dependency pin after an
+automated wheel update: packaging 26.4 in the requirements versus 26.3 in
+the sampler. Align both pins and keep the CLI witness for rejecting older
+retained histories without writing them. The CLI now separately covers a
+26.3 packaging history as well as the earlier multi-package refresh.
+
+### ASCII item appearance palette
+
+The existing native map test for disclosed assets still expected a scroll
+to be white after #132 intentionally made scrolls parchment-colored.
+Both hosted platforms observed the expected parchment value and failed
+the stale assertion (one fixture defect, two executions). The native
+test now checks parchment and still checks both disclosed potion colors
+independently; the inventory and identified-potion witnesses are unchanged.
+
+### ASCII condition status
+
+One presentation omission: the compact ASCII HUD did not surface the personal
+condition facts already present in the snapshot. A fitted-row regression first
+failed with both active labels absent. The native witness checks simultaneous
+authored status names, an undisclosed peer status, persistence and clearing.
+
+### Save 78 and Mapping qualification follow-up
+
+The archive cutover invalidated seven server test expectations: six
+used the missing save-78 scenario corpus and one still expected format
+77. The real writer emitted a byte-identical scenario corpus under the
+new golden name; the save-77 corpus was not changed.
+
+Two Detection history tests still expected paid Mapping to leave
+explored terrain unchanged. They now verify that existing memory is
+preserved, newly mapped terrain is non-actionable, and current sight
+does not change. The native modal takes its comparison baseline after
+ordinary map hydration, so delayed memory does not masquerade as a
+chart-navigation action. Chart contents, history and no-action checks
+remain independent.
+
+In release CI the scroll narration witness opened its read menu while
+the previous pickup still had recovery remaining. One frame exposed
+the picked-up scroll and allowed queue admission, but the next settled
+observation replaced the menu. The test now waits for the current,
+recovered character view before reading. Its learned-identity, cursed
+wail, repeat and journal checks are unchanged.
+
+### Keep the Rogue loot survey assertions in the reviewed profile owner
+
+PR #150's full plan discovered a new unreviewed Python test class, which
+correctly blocked selected-plan self-tests rather than silently omitting it.
+The three survey assertions now live beside the ordinary loot rules in the
+existing Rogue profile owner. Counting placement sources, censored droughts,
+and rejecting incomplete or duplicate evidence retains the same assertions;
+no CI inventory rules or hosted workload controls change.
