@@ -571,8 +571,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         Update,
         (
             demo,
-            capture.after(lighting::lamps),
-            portrait::update.after(lighting::lamps).before(capture),
+            portrait::update.after(lighting::lamps),
             autoplay::run,
             autoplay::hunt,
             minimap::toggle.after(inventory::typing),
@@ -594,7 +593,9 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         scene::prefer_disclosed_weapon
             .before(bevy::render::view::VisibilitySystems::VisibilityPropagate),
     )
-    .add_systems(Last, (props::maintain_cache, shutdown_on_exit));
+    // Capture the transforms and propagated UI visibility of the frame that
+    // the renderer is about to extract, including a menu folded this update.
+    .add_systems(Last, (capture, props::maintain_cache, shutdown_on_exit));
     // Timing frames also attributes the animation work in them.
     if app.world().resource::<Diagnostics>().frame_stats.is_some() {
         app.insert_resource(creatures::MotionProfile::default());

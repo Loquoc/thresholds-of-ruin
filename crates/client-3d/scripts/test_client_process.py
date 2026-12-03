@@ -405,6 +405,9 @@ class Native3DProcesses(ProcessTestCase):
 
         def click_control(frame, predicate, done):
             control = next(control for control in frame["inventory_browser"]["controls"] if predicate(control))
+            mouse(control["screen"])
+            self.captured(window, lambda f: any(predicate(button) and button["hovered"]
+                                                for button in f["inventory_browser"]["controls"]))
             try:
                 mouse(control["screen"], True)
                 self.captured(window, done)
