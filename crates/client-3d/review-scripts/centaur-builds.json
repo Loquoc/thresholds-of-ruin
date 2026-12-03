@@ -203,7 +203,7 @@
   ],
   "events": [
     {
-      "tick": 0,
+      "tick": 1,
       "actor": "slender-man",
       "operation": {
         "type": "teleport",
@@ -216,7 +216,7 @@
       }
     },
     {
-      "tick": 0,
+      "tick": 1,
       "actor": "average-man",
       "operation": {
         "type": "teleport",
@@ -229,7 +229,7 @@
       }
     },
     {
-      "tick": 0,
+      "tick": 1,
       "actor": "sturdy-man",
       "operation": {
         "type": "teleport",
@@ -242,7 +242,7 @@
       }
     },
     {
-      "tick": 0,
+      "tick": 1,
       "actor": "slender-woman",
       "operation": {
         "type": "teleport",
@@ -255,7 +255,7 @@
       }
     },
     {
-      "tick": 0,
+      "tick": 1,
       "actor": "average-woman",
       "operation": {
         "type": "teleport",
@@ -268,7 +268,7 @@
       }
     },
     {
-      "tick": 0,
+      "tick": 1,
       "actor": "sturdy-woman",
       "operation": {
         "type": "teleport",
@@ -281,7 +281,7 @@
       }
     },
     {
-      "tick": 1,
+      "tick": 2,
       "actor": "slender-man",
       "operation": {
         "type": "velocity",
@@ -293,7 +293,7 @@
       }
     },
     {
-      "tick": 1,
+      "tick": 2,
       "actor": "average-man",
       "operation": {
         "type": "velocity",
@@ -305,7 +305,7 @@
       }
     },
     {
-      "tick": 1,
+      "tick": 2,
       "actor": "sturdy-man",
       "operation": {
         "type": "velocity",
@@ -317,7 +317,7 @@
       }
     },
     {
-      "tick": 1,
+      "tick": 2,
       "actor": "slender-woman",
       "operation": {
         "type": "velocity",
@@ -329,7 +329,7 @@
       }
     },
     {
-      "tick": 1,
+      "tick": 2,
       "actor": "average-woman",
       "operation": {
         "type": "velocity",
@@ -341,7 +341,7 @@
       }
     },
     {
-      "tick": 1,
+      "tick": 2,
       "actor": "sturdy-woman",
       "operation": {
         "type": "velocity",
@@ -355,62 +355,62 @@
   ],
   "captures": [
     {
-      "tick": 0,
+      "tick": 1,
       "name": "slender-man-rest",
       "camera": "slender-man"
     },
     {
-      "tick": 0,
+      "tick": 1,
       "name": "average-man-rest",
       "camera": "average-man"
     },
     {
-      "tick": 0,
+      "tick": 1,
       "name": "sturdy-man-rest",
       "camera": "sturdy-man"
     },
     {
-      "tick": 0,
+      "tick": 1,
       "name": "slender-woman-rest",
       "camera": "slender-woman"
     },
     {
-      "tick": 0,
+      "tick": 1,
       "name": "average-woman-rest",
       "camera": "average-woman"
     },
     {
-      "tick": 0,
+      "tick": 1,
       "name": "sturdy-woman-rest",
       "camera": "sturdy-woman"
     },
     {
-      "tick": 25,
+      "tick": 26,
       "name": "slender-man-walk",
       "camera": "slender-man"
     },
     {
-      "tick": 25,
+      "tick": 26,
       "name": "average-man-walk",
       "camera": "average-man"
     },
     {
-      "tick": 25,
+      "tick": 26,
       "name": "sturdy-man-walk",
       "camera": "sturdy-man"
     },
     {
-      "tick": 25,
+      "tick": 26,
       "name": "slender-woman-walk",
       "camera": "slender-woman"
     },
     {
-      "tick": 25,
+      "tick": 26,
       "name": "average-woman-walk",
       "camera": "average-woman"
     },
     {
-      "tick": 25,
+      "tick": 26,
       "name": "sturdy-woman-walk",
       "camera": "sturdy-woman"
     }

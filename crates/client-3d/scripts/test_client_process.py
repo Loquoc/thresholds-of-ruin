@@ -669,7 +669,9 @@ class Native3DProcesses(ProcessTestCase):
         from render_pixels import decode_png
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         images = {}
+        above_choker = {}
         states = {}
+        neck_height = 1.122  # The fitted band sits just above this wearer's head joint.
         for initial, final in [("commoner", "commoner"), ("princess", "princess"),
                                ("commoner", "princess"), ("princess", "commoner")]:
             name = f"{initial}-to-{final}"
@@ -678,13 +680,14 @@ class Native3DProcesses(ProcessTestCase):
                 "actors": [{"id": "wearer", "model": "Human", "seed": 17,
                             "body": {"woman": True, "hair": 2}, "outfit": initial,
                             "equipment": [], "position": [0, 0, 0], "yaw": 0}],
-                "cameras": [{"id": "neck", "position": [0, 1.078, 1.5],
-                             "target": [0, 1.078, 0], "fov_degrees": 10}],
-                "events": [{"tick": 0, "actor": "wearer",
+                "cameras": [{"id": "neck", "position": [0, neck_height, 1.5],
+                             "target": [0, neck_height, 0], "fov_degrees": 10}],
+                "events": [{"tick": 1, "actor": "wearer",
                             "operation": {"type": "teleport", "position": [0, 0, 0], "yaw": 0}},
-                           {"tick": 0, "actor": "wearer",
+                           {"tick": 1, "actor": "wearer",
                             "operation": {"type": "dress", "outfit": final}}],
-                "captures": [{"tick": 0, "name": "head", "camera": "neck"}],
+                "captures": [{"tick": 0, "name": "initial", "camera": "neck"},
+                             {"tick": 1, "name": "head", "camera": "neck"}],
             }
             source = self.directory / f"{name}.json"
             source.write_text(json.dumps(script), encoding="utf-8")
@@ -695,20 +698,29 @@ class Native3DProcesses(ProcessTestCase):
                              window.stdout_path.read_text(encoding="utf-8")[-3000:])
             manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["status"], "complete")
-            actor = manifest["captures"][0]["actors"][0]
+            first, last = manifest["captures"]
+            before, actor = first["actors"][0], last["actors"][0]
+            self.assertEqual(before["composition"]["outfit"], initial)
+            self.assertEqual(before["resolved_key"] != actor["resolved_key"], initial != final)
             states[initial, final] = actor
             self.assertEqual(actor["composition"]["outfit"], final)
-            self.assertEqual(manifest["captures"][0]["clock_ns"], "0")
+            self.assertEqual((first["clock_ns"], last["clock_ns"]), ("0", "20000000"))
             width, height, channels, rows = decode_png((output / "head.png").read_bytes())
             self.assertEqual((width, height), (320, 320))
             # The close-up isolates the neck. Quantized darkness tolerates small
             # shading differences while preserving the actual choker silhouette.
-            images[initial, final] = [max(rows[y][x * channels:x * channels + 3]) < 80
-                                      for y in range(int(height * 0.46), int(height * 0.54))
-                                      for x in range(int(width * 0.25), int(width * 0.75))]
+            def dark_pixels(top, bottom):
+                return [max(rows[y][x * channels:x * channels + 3]) < 80
+                        for y in range(int(height * top), int(height * bottom))
+                        for x in range(int(width * 0.25), int(width * 0.75))]
+            images[initial, final] = dark_pixels(0.46, 0.54)
+            if initial == final:
+                above_choker[final] = dark_pixels(0.40, 0.44)
         plain, choker = images["commoner", "commoner"], images["princess", "princess"]
-        self.assertGreater(sum(a != b for a, b in zip(plain, choker)), 200,
+        self.assertGreater(sum(choker) - sum(plain), 200,
                            "positive witness: the camera must see the neck ornament")
+        self.assertLess(sum(a != b for a, b in zip(above_choker["commoner"], above_choker["princess"])), 50,
+                        "changing the outfit must leave the skin above the choker visible")
         for initial, final in [("commoner", "princess"), ("princess", "commoner")]:
             self.assertEqual(states[initial, final]["joints"], states[final, final]["joints"],
                              "compare the same explicit pose, not construction versus refreshed idle")
@@ -788,7 +800,7 @@ class Native3DProcesses(ProcessTestCase):
         images = {}
         for shot in report["captures"]:
             tick = shot["tick"]
-            self.assertIn(tick, (0, 25))
+            self.assertIn(tick, (1, 26))
             self.assertEqual(shot["clock_ns"], str(tick * 20_000_000))
             actors = {actor["id"]: actor for actor in shot["actors"]}
             self.assertEqual(set(actors), expected_ids)
@@ -815,11 +827,12 @@ class Native3DProcesses(ProcessTestCase):
 
         for requested in script["actors"]:
             identity = requested["id"]
-            rest, walking = snapshots[0][identity], snapshots[25][identity]
+            rest, walking = snapshots[1][identity], snapshots[26][identity]
             self.assertEqual(rest["composition"]["model"], "Centaur")
             self.assertEqual(rest["composition"]["body"], walking["composition"]["body"])
             self.assertGreater(rest["root_children"], 0)
             self.assertEqual(rest["root_children"], walking["root_children"])
+            self.assertEqual(rest["position"], requested["position"], "capture refreshed rest before the first stride")
             self.assertAlmostEqual(walking["position"][2], 24 * 0.65 / 50, places=5)
             self.assertNotEqual(rest["joints"]["HandR"][:12], walking["joints"]["HandR"][:12])
             self.assertNotEqual(images[identity + "-rest"], images[identity + "-walk"])
@@ -828,7 +841,7 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertTrue(0.30 < math.hypot(local[1], local[2]) < 0.65,
                                 "the spear grip must stay beyond the elbow during the held pose")
         for sex in ("man", "woman"):
-            for tick in (0, 25):
+            for tick in (1, 26):
                 hands = [hand_in_torso(snapshots[tick][f"{build}-{sex}"])
                          for build in ("slender", "average", "sturdy")]
                 widths = [abs(hand[0]) for hand in hands]
