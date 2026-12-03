@@ -903,6 +903,117 @@ fn cut_walls_have_a_closed_cross_section_and_stable_mask_owner() {
 }
 
 #[test]
+fn rotated_occurrences_of_one_rock_keep_their_own_mesh_style_and_memory() {
+    use bevy::render::mesh::VertexAttributeValues;
+    use tor_protocol::{AtmosphereView, FaceOverrideView, RememberedMapCell};
+
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    let walls = {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        let view = &mut fixture.0;
+        view.actors.clear();
+        view.cell_styles = [[0, 0, -1], [1, 0, 0]]
+            .map(|gravity| AtmosphereView {
+                surface: Some("stone.basalt".into()),
+                form: Some("shell.coursed".into()),
+                gravity: Some(gravity),
+                ..Default::default()
+            })
+            .into();
+        // Keep a unique anchor as the two sightings recede into chart memory.
+        let anchor = view.visible[0].clone();
+        let walls = [(2, 0), (5, 1)].map(|(x, style)| CellView {
+            key: "same-rock".into(),
+            position: Position { x, y: 0, z: 0 },
+            wall: true,
+            style: Some(style),
+            visible_faces: 1 << 1,
+            face_overrides: vec![FaceOverrideView {
+                face: 1,
+                marks: vec!["formation.lava_drip".into()],
+                ..Default::default()
+            }],
+            ..anchor.clone()
+        });
+        view.visible.extend(walls.clone());
+        walls
+    };
+    let check = |app: &App, seen| {
+        let game = app.world().resource::<Game>();
+        for (wall, expected) in walls.iter().zip([IVec3::Y, IVec3::NEG_X]) {
+            let at = bevy_cell(ivec(wall.position));
+            assert_eq!(game.cave.solids[&at].seen, seen);
+            let style = game.cave.cell_styles[&at];
+            assert_eq!(style.surface, crate::cave::CaveSurface::Basalt);
+            assert_eq!(style.support_dir, expected, "mesh style at {at}");
+        }
+    };
+    app.update();
+    check(&app, true);
+    // The same mark on +X projects farther from the overhead face at x=5
+    // than from the upright wall at x=2. Sample their emitted basalt vertices.
+    {
+        let mut game = app.world_mut().resource_mut::<Game>();
+        let chunk = game.cave.build(crate::cave::chunk_of(IVec3::X * 2));
+        let (_, basalt) = chunk
+            .styled_rock
+            .iter()
+            .find(|(surface, _)| *surface == crate::cave::CaveSurface::Basalt)
+            .unwrap();
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            basalt.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("basalt has no vertices");
+        };
+        let peak = |x: f32| {
+            points
+                .iter()
+                .map(|p| p[0] - (x + 0.5))
+                .filter(|&distance| (0.0..0.5).contains(&distance))
+                .fold(0.0, f32::max)
+        };
+        assert!(peak(2.0) > 0.0 && peak(5.0) > peak(2.0) + 0.03);
+    }
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.visible.truncate(1);
+        // The observer moved one step. Recorded positions follow the anchor.
+        fixture.0.visible[0].position.x -= 1;
+        fixture.0.memory = walls
+            .iter()
+            .map(|wall| RememberedMapCell {
+                key: wall.key.clone(),
+                position: Position {
+                    x: wall.position.x - 1,
+                    ..wall.position
+                },
+                wall: true,
+                material: wall.material.clone(),
+                asset: None,
+                object_presentation: None,
+                place_hint: false,
+                door: None,
+                trap: None,
+                stairs_up: false,
+                stairs_down: false,
+                ground_items: vec![],
+            })
+            .collect();
+    }
+    app.update();
+    check(&app, false);
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.memory.clear();
+        fixture.0.visible[0].position.x += 1;
+        fixture.0.visible.extend(walls.iter().rev().cloned());
+    }
+    app.update();
+    check(&app, true);
+}
+
+#[test]
 fn chart_memory_uses_only_the_style_observed_for_that_cell() {
     use tor_protocol::{AtmosphereView, RememberedMapCell};
 

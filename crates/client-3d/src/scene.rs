@@ -377,6 +377,7 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
     if !change.discontinuous {
         return;
     }
+    game.remembered_support.clear();
     if new_scope {
         for (_, entity) in game.actors.drain() {
             commands.entity(entity).try_despawn();
@@ -552,32 +553,56 @@ fn build_cells(
         blocked.insert(bevy_cell(at));
         wanted.entry(at).or_insert((look(&cell), cell));
     }
-    // A fresh neutral observation clears this cell's former style. Charted
-    // cells otherwise keep their own last observed material across doorways.
+    let mut cell_styles = HashMap::new();
     for cell in &view.visible {
+        let pos = bevy_cell(ivec(cell.position) + game.offset);
+        if !cell.wall || cell.door.is_some() {
+            game.remembered_support.remove(&pos);
+            continue;
+        }
         if let Some(atmo) = view.cell_atmosphere(cell) {
-            game.remembered_styles.insert(
-                cell.key.clone(),
-                crate::cave::CaveStyle::from_atmosphere(Some(atmo)),
-            );
+            let style = crate::cave::CaveStyle::from_atmosphere(Some(atmo));
+            game.remembered_support
+                .insert(pos, (cell.key.clone(), style.support_dir));
+            if solids.get(&pos).is_some_and(|solid| solid.seen) {
+                cell_styles.insert(pos, style);
+            }
+            // Material survives chart realignment. Keep a direction by key
+            // alone only when all observations of that rock agree.
+            let prior = game
+                .remembered_styles
+                .entry(cell.key.clone())
+                .or_insert(style);
+            let support_dir = if prior.support_dir == style.support_dir {
+                style.support_dir
+            } else {
+                IVec3::ZERO
+            };
+            *prior = crate::cave::CaveStyle {
+                support_dir,
+                ..style
+            };
         } else {
             game.remembered_styles.remove(&cell.key);
+            game.remembered_support.remove(&pos);
         }
     }
-    let mut cell_styles = HashMap::new();
-    for cell in view.terrain() {
-        if !cell.wall || cell.door.is_some() {
-            continue;
-        }
-        let dz = cell.position.z - feet_z;
-        if dz >= 2 && !(cell.seen && high_walls.contains(&ivec(cell.position))) {
-            continue;
-        }
+    for cell in &view.memory {
         let pos = bevy_cell(ivec(cell.position) + game.offset);
-        if !cell.seen && solids.get(&pos).is_some_and(|solid| solid.seen) {
+        if !cell.wall || cell.door.is_some() || solids.get(&pos).is_none_or(|solid| solid.seen) {
             continue;
         }
-        if let Some(&style) = game.remembered_styles.get(cell.key) {
+        if let Some(mut style) = game.remembered_styles.get(&cell.key).copied() {
+            // The same physical rock can appear through two rotated passages.
+            // Its aligned sighting supplies the direction even when the key
+            // alone is ambiguous.
+            if let Some((_, direction)) = game
+                .remembered_support
+                .get(&pos)
+                .filter(|(key, _)| key == &cell.key)
+            {
+                style.support_dir = *direction;
+            }
             cell_styles.entry(pos).or_insert(style);
         }
     }
