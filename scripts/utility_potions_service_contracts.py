@@ -54,9 +54,45 @@ class UtilityServiceHarness(unittest.TestCase):
                           request_id=f"potion-{self.serial}", request=request)
         return self.drain(actor)
 
+    def snapshots_from_rows(self, rows):
+        snapshots = []
+        pending = None
+        for row in rows:
+            kind = row["type"]
+            if kind == "snapshot":
+                self.assertIsNone(pending, "snapshot_part sequence interrupted by snapshot")
+                snapshots.append(row["snapshot"])
+            elif kind == "snapshot_part":
+                part = row["part"]
+                chunk = part["data"].encode("utf-8")
+                if pending is None:
+                    self.assertEqual(part["offset"], 0)
+                    pending = {
+                        "request_id": part["request_id"],
+                        "context": part["context"],
+                        "total_bytes": part["total_bytes"],
+                        "chunks": bytearray(chunk),
+                    }
+                else:
+                    self.assertEqual(part["request_id"], pending["request_id"])
+                    self.assertEqual(part["context"], pending["context"])
+                    self.assertEqual(part["total_bytes"], pending["total_bytes"])
+                    self.assertEqual(part["offset"], len(pending["chunks"]))
+                    pending["chunks"].extend(chunk)
+                self.assertLessEqual(len(pending["chunks"]), pending["total_bytes"])
+                if len(pending["chunks"]) == pending["total_bytes"]:
+                    envelope = json.loads(pending["chunks"].decode("utf-8"))
+                    self.assertEqual(envelope["type"], "snapshot")
+                    snapshots.append(envelope["snapshot"])
+                    pending = None
+            else:
+                self.assertIsNone(pending, f"snapshot_part sequence interrupted by {kind}")
+        self.assertIsNone(pending, "incomplete snapshot_part sequence")
+        return snapshots
+
     def snapshot(self, actor=1):
         rows = self.request(actor, {"type": "snapshot"})
-        snapshots = [row["snapshot"] for row in rows if row["type"] == "snapshot"]
+        snapshots = self.snapshots_from_rows(rows)
         self.assertEqual(len(snapshots), 1)
         return snapshots[0]
 
