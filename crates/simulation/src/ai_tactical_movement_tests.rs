@@ -17,6 +17,7 @@ fn local_retreat_frame_uses_physical_occurrences_not_occupancy() {
         offset: Position { x: 1, y: 0, z: 0 },
         rotation: 0,
         wall: true,
+        visible_faces: 0,
     };
     let folded = SightCell {
         location: at(1, 12, 20, 0),

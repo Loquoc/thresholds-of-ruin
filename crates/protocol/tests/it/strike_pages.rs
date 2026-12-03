@@ -622,6 +622,8 @@ fn ordered_strikes_legitimate_large_snapshot_keeps_its_independent_32_mib_assemb
         observation: Observation {
             plane: None,
             level_name: None,
+            atmosphere: None,
+            cell_styles: Vec::new(),
             known_item_uses: Vec::new(),
             self_appearance: None,
             actor: ActorId(1),
@@ -645,6 +647,9 @@ fn ordered_strikes_legitimate_large_snapshot_keeps_its_independent_32_mib_assemb
                 position: Position { x: 0, y: 0, z: 0 },
                 wall: false,
                 place_hint: false,
+                style: None,
+                visible_faces: 0,
+                face_overrides: Vec::new(),
             }],
             ground_items: vec![],
             inventory: vec![],

@@ -444,6 +444,9 @@ fn directional_ray_commands_select_direction_without_a_visible_creature() {
         wall: false,
         place_hint: false,
         asset: None,
+        visible_faces: 0,
+        face_overrides: vec![],
+        style: None,
     });
     assert!(matches!(
         parse("arbitrary ray cell 4 -2 1", &state).unwrap(),

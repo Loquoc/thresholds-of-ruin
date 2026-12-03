@@ -110,6 +110,9 @@ fn anchor_resolution_and_zone_pools_do_not_need_loaded_regions() {
         scenario_package::Zone {
             themes: Some(vec![]),
             terrain: None,
+            biome: None,
+            atmosphere: None,
+            decoration_overrides: Default::default(),
         },
     );
     package.manifest.zones.insert(
@@ -117,6 +120,9 @@ fn anchor_resolution_and_zone_pools_do_not_need_loaded_regions() {
         scenario_package::Zone {
             themes: None,
             terrain: None,
+            biome: None,
+            atmosphere: None,
+            decoration_overrides: Default::default(),
         },
     );
     package.manifest.zones.insert(
@@ -124,6 +130,9 @@ fn anchor_resolution_and_zone_pools_do_not_need_loaded_regions() {
         scenario_package::Zone {
             themes: Some(vec!["ice".into(), "ice".into()]),
             terrain: None,
+            biome: None,
+            atmosphere: None,
+            decoration_overrides: Default::default(),
         },
     );
     index(&mut package)[0].zone = Some("empty".into());

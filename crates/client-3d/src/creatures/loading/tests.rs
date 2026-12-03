@@ -160,8 +160,10 @@ fn disappearance_and_replacement_discard_the_old_completion() {
             task: Some(pool.spawn(async move {
                 Finished {
                     generator,
-                    entity: parent,
-                    egg,
+                    job: Job::Live {
+                        entity: parent,
+                        egg,
+                    },
                     result: Ok(prepared),
                 }
             })),
@@ -237,8 +239,10 @@ fn failed_generation_keeps_the_egg_and_does_not_poison_the_next_request() {
         task: Some(pool.spawn(async move {
             Finished {
                 generator,
-                entity: parent,
-                egg,
+                job: Job::Live {
+                    entity: parent,
+                    egg,
+                },
                 result: Err("injected preparation failure".into()),
             }
         })),
@@ -511,8 +515,7 @@ fn a_ready_model_replaces_its_egg_on_the_next_poll_while_others_are_queued() {
     let task = pool.spawn(async move {
         Finished {
             generator,
-            entity: first,
-            egg,
+            job: Job::Live { entity: first, egg },
             result: Ok(prepared),
         }
     });
@@ -646,4 +649,88 @@ fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
         check(&app, spectral);
         app.world_mut().despawn(root);
     }
+}
+
+#[test]
+fn palette_idle_prewarm_populates_generic_standin_and_replaces_egg_on_request() {
+    let mut world = world();
+    let mut generics = GenericStandIns::default();
+    generics.set_palette(&[CreatureModel::Bat]);
+    world.insert_resource(generics);
+
+    // Idle worker pre-warms the palette generic stand-in.
+    finish(&mut world);
+    assert!(
+        world.resource::<GenericStandIns>().has(CreatureModel::Bat),
+        "idle worker should warm palette creature archetypes"
+    );
+
+    // Requesting a specific individualized Bat uses the generic Bat stand-in
+    // immediately instead of the placeholder egg, while still queuing the
+    // individualized model for async swap-in.
+    let parent = world.spawn_empty().id();
+    let look = Look::of(CreatureModel::Bat, 42);
+    {
+        let mut state = SystemState::<(
+            Commands,
+            ResMut<PropLibrary>,
+            ResMut<Assets<Mesh>>,
+            ResMut<GenericStandIns>,
+        )>::new(&mut world);
+        let (mut commands, mut library, mut meshes, mut generics) = state.get_mut(&mut world);
+        let rig = request_with_generics(
+            &mut commands,
+            &mut library,
+            &mut meshes,
+            Some(&mut generics),
+            parent,
+            CreatureModel::Bat,
+            &look,
+        );
+        commands.entity(parent).insert(rig);
+        state.apply(&mut world);
+    }
+    let standin_rig = world.get::<Rig>(parent).expect("stand-in rig");
+    assert_ne!(
+        standin_rig.plan,
+        Plan::Marker,
+        "warm generic stand-in must replace the placeholder egg immediately"
+    );
+    assert!(
+        world.get::<PendingModel>(parent).is_some(),
+        "individualized model must still be queued for swap-in"
+    );
+
+    finish(&mut world);
+    assert!(
+        world.get::<PendingModel>(parent).is_none(),
+        "individualized model must finish and replace the generic stand-in"
+    );
+}
+
+#[test]
+fn generic_prewarm_stops_at_watermark_and_evicts_off_palette_first() {
+    let mut generics = GenericStandIns::default();
+    generics.set_palette(&[CreatureModel::Orc, CreatureModel::Bat]);
+    let dummy = |bytes, last_used| {
+        let mut w = World::new();
+        let root = w.spawn_empty().id();
+        GenericTemplate {
+            world: w,
+            root,
+            base_scale: 1.0,
+            payload_bytes: bytes,
+            last_used,
+        }
+    };
+    generics.insert(CreatureModel::Troll, dummy(10 * 1024 * 1024, 1));
+    generics.insert(CreatureModel::Orc, dummy(10 * 1024 * 1024, 2));
+    // Above GENERIC_PREWARM_WATERMARK (16 MiB): do not warm Bat yet.
+    assert_eq!(generics.next_to_warm(), None);
+    // Eviction drops off-palette Troll before on-palette Orc.
+    assert!(generics.evict_one());
+    assert!(!generics.has(CreatureModel::Troll));
+    assert!(generics.has(CreatureModel::Orc));
+    // Now back below watermark: Bat becomes eligible to warm.
+    assert_eq!(generics.next_to_warm(), Some(CreatureModel::Bat));
 }

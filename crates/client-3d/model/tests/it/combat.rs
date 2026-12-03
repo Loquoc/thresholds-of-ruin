@@ -153,6 +153,9 @@ fn ordered_effects_align_each_cell_and_split_missing_or_rotated_picture_points()
         stairs_up: false,
         stairs_down: false,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
     };
     let cells: Vec<_> = (0..3)
         .map(|i| {

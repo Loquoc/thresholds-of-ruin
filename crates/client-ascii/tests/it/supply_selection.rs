@@ -958,6 +958,9 @@ fn assert_cell_aim_confirms_with(confirm: Key) {
             stairs_down: false,
             wall: false,
             place_hint: false,
+            style: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
             asset: None,
         })
         .collect();
@@ -1349,6 +1352,9 @@ fn ray_cell_click_preserves_exact_offset_and_cancellation() {
         position: Position { x: 4, y: -2, z: 0 },
         wall: false,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
         asset: None,
     });
     app.set_state(ClientState::from_snapshot(snapshot).unwrap());

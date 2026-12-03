@@ -437,6 +437,12 @@ struct Manifest {
     scripting: Option<source::ScriptingManifest>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     planes: BTreeMap<String, source::planes::PlaneDecl>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    biomes: BTreeMap<String, crate::atmosphere::BiomeDecl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    biome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    atmosphere: Option<crate::atmosphere::AtmosphereOverride>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -959,6 +965,12 @@ struct Zone {
     themes: Option<Vec<String>>,
     #[serde(with = "mapped")]
     terrain: Option<source::TerrainAssets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    biome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    atmosphere: Option<crate::atmosphere::AtmosphereOverride>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    decoration_overrides: BTreeMap<String, crate::atmosphere::DecorationRuleOverride>,
 }
 
 #[derive(Serialize, Deserialize)]

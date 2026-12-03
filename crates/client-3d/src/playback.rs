@@ -307,18 +307,19 @@ impl Pace {
 /// so nothing lasts more than twice its timed length.
 const MIN_RATE: f64 = 0.5;
 
-/// Weight of the newest sample in the moving averages.
-const AVERAGE_WEIGHT: f64 = 0.3;
+/// Weight of the newest sample in the moving averages. Kept modest so a single
+/// coalesced or jittered packet does not yank the walk speed.
+const AVERAGE_WEIGHT: f64 = 0.25;
 
 /// Arrivals further apart than this, in real seconds, follow a rest: the
 /// averages restart instead of reading it as a slow server.
 const SUPPLY_RESET_SECONDS: f64 = 1.5;
 
-/// Time constants with which the pace eases toward its target: it slows
-/// promptly when the server falls behind and recovers gently, so a starving
-/// stream is absorbed early without the pace hunting up and down.
-const PACE_SLOW_SECONDS: f64 = 0.15;
-const PACE_RECOVER_SECONDS: f64 = 0.5;
+/// Time constants with which the pace eases toward its target: slowing eases
+/// smoothly so a bogged-down server bends the walk gently instead of braking
+/// abruptly, and recovery returns to full pace even more gradually.
+const PACE_SLOW_SECONDS: f64 = 0.2;
+const PACE_RECOVER_SECONDS: f64 = 0.8;
 
 /// How long a late disclosure keeps slowing presentation, and the lateness
 /// that slows it fully: steps arriving late slow presentation until they
@@ -394,13 +395,21 @@ impl Governor {
     }
 
     /// The pace that matches the supply: presentation arriving slower than it
-    /// plays stretches it, down to `MIN_RATE`; a backlog plays at full pace.
+    /// plays stretches it, down to `MIN_RATE`; as a backlog builds toward
+    /// `BACKLOG_SECONDS`, the pace blends smoothly back to full speed.
     fn supply_rate(&self, clock: &TickClock, now: f64) -> f64 {
         match (self.supply_interval, self.supply_seconds) {
-            (Some(interval), Some(seconds))
-                if interval > 0.0 && clock.ahead(now) <= BACKLOG_SECONDS =>
-            {
-                (seconds / interval).clamp(MIN_RATE, 1.0)
+            (Some(interval), Some(seconds)) if interval > 0.0 => {
+                let raw = (seconds / interval).clamp(MIN_RATE, 1.0);
+                let ahead = clock.ahead(now);
+                if ahead >= BACKLOG_SECONDS {
+                    1.0
+                } else {
+                    let blend_start = 0.5 * BACKLOG_SECONDS;
+                    let t =
+                        ((ahead - blend_start) / (BACKLOG_SECONDS - blend_start)).clamp(0.0, 1.0);
+                    raw + (1.0 - raw) * t
+                }
             }
             _ => 1.0,
         }
@@ -587,6 +596,12 @@ impl Playback {
     /// no more than the bounded lead behind the simulation.
     pub fn within_lead(&self) -> bool {
         self.clock.ahead(self.now) <= PLAN_LEAD_SECONDS
+    }
+
+    /// Whether no scheduled happenings (blows, hurts, deaths) are still waiting
+    /// to play out.
+    pub fn quiet(&self) -> bool {
+        self.scheduled.is_empty()
     }
 
     /// A disclosed flight reaches `actor` this many seconds from now.
@@ -1026,7 +1041,7 @@ mod tests {
             "interval {interval}"
         );
         let target = supply_rate(&playback);
-        assert!(target > 0.7 && target < 0.8, "target {target}");
+        assert!(target > 0.75 && target <= 0.85, "target {target}");
         // The pace eases toward it instead of jumping.
         let start = playback.governor.wall.unwrap();
         playback.advance(start + 1.0 / 60.0, true);
@@ -1040,16 +1055,40 @@ mod tests {
         playback.advance(start + 2.0 / 60.0, true);
         let step = playback.now - shown;
         assert!(step > 0.0 && step < 1.0 / 60.0, "slowed step {step}");
-        // It slows promptly and recovers gently: a quarter second covers most
-        // of the slowing, but less than half of the way back.
+        // It slows smoothly and recovers even more gently: a quarter second
+        // covers more than half the slowing, but less than a third of recovery.
         playback.advance(start + 2.0 / 60.0 + 0.25, true);
         let slowed = 1.0 - playback.pace();
-        assert!(slowed > 0.75 * (1.0 - target), "slowed {slowed}");
+        assert!(slowed > 0.55 * (1.0 - target), "slowed {slowed}");
         playback.advance(start + 2.0 / 60.0 + 0.5, false);
-        assert!(1.0 - playback.pace() > 0.5 * slowed, "recovers gently");
+        assert!(1.0 - playback.pace() > 0.65 * slowed, "recovers gently");
         // Once the server has finished, it eases back to full pace.
-        playback.advance(start + 5.0, false);
+        playback.advance(start + 6.0, false);
         assert!(playback.pace() > 0.999);
+    }
+
+    #[test]
+    fn supply_rate_blends_smoothly_across_the_backlog_threshold() {
+        let mut playback = Playback::default();
+        playback.advance(1.0, true);
+        playback.governor.supply_interval = Some(0.6);
+        playback.governor.supply_seconds = Some(0.325);
+        let raw = (0.325 / 0.6_f64).clamp(MIN_RATE, 1.0);
+        // Below half of BACKLOG_SECONDS, supply_rate stays at the raw ratio.
+        playback.clock.reserve(playback.now + 0.4);
+        assert!((supply_rate(&playback) - raw).abs() < 1e-6);
+        // Midway through the blend window, it is halfway between raw and 1.0.
+        playback
+            .clock
+            .reserve(playback.now + 0.75 * BACKLOG_SECONDS);
+        let mid = supply_rate(&playback);
+        assert!(
+            (mid - (raw + 0.5 * (1.0 - raw))).abs() < 1e-6,
+            "mid {mid} vs raw {raw}"
+        );
+        // At BACKLOG_SECONDS, it reaches full pace smoothly.
+        playback.clock.reserve(playback.now + BACKLOG_SECONDS);
+        assert_eq!(supply_rate(&playback), 1.0);
     }
 
     /// Travel at exactly real-time supply, where each update also discloses

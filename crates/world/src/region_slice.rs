@@ -122,6 +122,12 @@ pub struct RegionSlice {
         with = "crate::checkpoint_map::location_map"
     )]
     place_hints: BTreeMap<Location, String>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::checkpoint_map"
+    )]
+    face_overrides: BTreeMap<(Location, u8), crate::FaceOverride>,
 }
 
 impl RegionSlice {
@@ -160,6 +166,7 @@ impl RegionSlice {
                 cells: Shared::default(),
             }),
             place_hints: BTreeMap::new(),
+            face_overrides: BTreeMap::new(),
         })
     }
 
@@ -316,6 +323,10 @@ impl RegionSlice {
             })
             && self.terrain.keys().all(inside)
             && self.place_hints.keys().all(inside)
+            && self
+                .face_overrides
+                .keys()
+                .all(|(loc, face)| *face < 6 && inside(loc))
     }
 }
 
@@ -340,6 +351,15 @@ impl RegionKey for Location {
                 z: i32::MIN,
             },
         }
+    }
+}
+
+impl RegionKey for (Location, u8) {
+    fn region(&self) -> RegionId {
+        self.0.region
+    }
+    fn first(region: RegionId) -> Self {
+        (Location::first(region), 0)
     }
 }
 
@@ -570,6 +590,7 @@ impl World {
             lighting,
             chambers,
             place_hints,
+            face_overrides,
             absent,
             // Structural, like named anchors: overlaps outlive residency.
             planes: _,
@@ -598,6 +619,7 @@ impl World {
             terrain: take_region(terrain, id),
             lighting: lighting.remove(&id),
             place_hints: take_region(place_hints, id),
+            face_overrides: take_region(face_overrides, id),
             region,
         };
         if slice.chamber.is_some() {
@@ -686,6 +708,7 @@ impl World {
             terrain,
             lighting,
             place_hints,
+            face_overrides,
         } = slice;
         self.absent.remove(&id);
         if !named_stairs.is_empty() {
@@ -730,6 +753,9 @@ impl World {
         }
         if !place_hints.is_empty() {
             self.place_hints.extend(place_hints);
+        }
+        if !face_overrides.is_empty() {
+            self.face_overrides.extend(face_overrides);
         }
         self.sight.region_presence_changed(id);
         Ok(())

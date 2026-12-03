@@ -57,7 +57,10 @@ mod topology;
 pub use scene::SightCell;
 pub use sight_cache::{GeometrySnapshot, PerceptionSnapshot};
 mod material;
-pub use material::{Material, Terrain};
+pub use material::{
+    face_normal, local_face_to_observer, normal_face, observer_face_to_local, FaceOverride,
+    Material, Terrain,
+};
 
 /// Physical scale shared by horizontal and vertical world cells.
 pub const CELL_SIZE_FEET: u32 = 5;

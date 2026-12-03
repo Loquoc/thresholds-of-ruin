@@ -22,7 +22,7 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **79**, save format **78**, scenario format **38**,
+**Current formats:** protocol **80**, save format **78**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
 Unsupported identities are rejected rather than migrated. Save format 78 records
 newly recognized scroll names in action history. Replay checks those messages, so
@@ -34,8 +34,10 @@ Frame Format 7 (bounded zlib framing across `TORB`/`TORR`/`TORH`/`TORP`/`TORS`,
 `TORH` history segments), pools duplicate population actors and item specs,
 encodes world geometry and region navigation maps as strictly ordered tuples,
 and omits empty default archive and record fields.
-Identification results remain available in the turn and History. Protocol 79
-adds [read-only command receipt lookup](reference/protocol.md#connection-and-control)
+Identification results remain available in the turn and History. Protocol 80
+adds optional area `atmosphere` and solid-cell `visible_faces` / `face_overrides`
+for [scenario atmospherics](plans/scenario-atmospherics.md), alongside
+[read-only command receipt lookup](reference/protocol.md#connection-and-control)
 for an attached player’s own accepted requests. The protocol also exposes the
 `return_plane` action and `plane_returned` event for
 [coexisting planes](reference/planes.md), and delivers the rollback reason in

@@ -434,6 +434,9 @@ mod tests {
             wall: false,
             place_hint: false,
             asset: None,
+            visible_faces: 0,
+            face_overrides: vec![],
+            style: None,
         });
         assert!(validate_cell_aim(&view, [0, 0, 0]).is_err());
         let cell = view

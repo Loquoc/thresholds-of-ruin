@@ -45,6 +45,12 @@ pub struct StateDelta {
     /// Full replacement of the observer's plane view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane: Option<crate::PlaneView>,
+    /// Full replacement of the observer's area atmosphere view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<crate::AtmosphereView>,
+    /// Full replacement of the visible cell style table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cell_styles: Vec<crate::AtmosphereView>,
     /// Exact visual allocation this delta was derived from, independent of revisions.
     pub base_snapshot: SnapshotId,
     /// Destination visual identity, retained exactly after reconstruction.
@@ -195,6 +201,9 @@ impl StateDelta {
                         wall,
                         place_hint,
                         asset,
+                        visible_faces,
+                        face_overrides,
+                        style,
                     } = was;
                     if *object_presentation != is.object_presentation
                         || *lit != is.lit
@@ -207,6 +216,9 @@ impl StateDelta {
                         || *stairs_down != is.stairs_down
                         || *wall != is.wall
                         || *place_hint != is.place_hint
+                        || *visible_faces != is.visible_faces
+                        || *face_overrides != is.face_overrides
+                        || *style != is.style
                     {
                         changed.push(is.clone());
                     }
@@ -235,6 +247,8 @@ impl StateDelta {
             level_name: observation.level_name.clone(),
             known_item_uses: observation.known_item_uses.clone(),
             plane: observation.plane.clone(),
+            atmosphere: observation.atmosphere.clone(),
+            cell_styles: observation.cell_styles.clone(),
             self_appearance: observation.self_appearance.clone(),
             interactions: observation.interactions.clone(),
             base_revision: base.revision,
@@ -285,6 +299,12 @@ impl StateDelta {
             || !self.base_snapshot.is_valid()
             || crate::chart_pages::validate_summaries(&self.charts).is_err()
             || self.self_target != base.observation.self_target
+            || self
+                .atmosphere
+                .as_ref()
+                .is_some_and(|atmosphere| atmosphere.validate().is_err())
+            || self.cell_styles.len() > crate::MAX_CELL_STYLES
+            || self.cell_styles.iter().any(|s| s.validate().is_err())
             || self.combat.as_ref().is_some_and(|combat| {
                 !combat.valid_sequence()
                     || combat
@@ -330,7 +350,13 @@ impl StateDelta {
             }
         }
         cells.extend(changed);
-        if removed.next().is_some() || !sorted(&cells) {
+        if removed.next().is_some()
+            || !sorted(&cells)
+            || cells.iter().any(|c| {
+                c.style
+                    .is_some_and(|i| usize::from(i) >= self.cell_styles.len())
+            })
+        {
             return Err(DeltaError::InvalidChange);
         }
         Ok(StateView {
@@ -341,6 +367,8 @@ impl StateDelta {
                 level_name: self.level_name,
                 known_item_uses: self.known_item_uses,
                 plane: self.plane,
+                atmosphere: self.atmosphere,
+                cell_styles: self.cell_styles,
                 self_appearance: self.self_appearance,
                 interactions: self.interactions,
                 combat: self.combat,

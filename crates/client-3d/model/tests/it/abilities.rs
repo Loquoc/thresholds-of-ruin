@@ -202,6 +202,9 @@ fn examining_a_trap_sends_only_for_an_unknown_one_within_reach() {
         stairs_up: false,
         stairs_down: false,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
     };
     observed.visible_cells = vec![cell(0, near, None), cell(1, known, Some(TrapFamily::Arrow))];
     let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
@@ -326,6 +329,9 @@ fn cell_ray_uses_current_disclosed_cell_and_never_turns_a_step_into_a_ray() {
             position: Position { x: 4, y: -2, z: 1 },
             wall: false,
             place_hint: false,
+            style: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
             asset: None,
         });
     let current = ClientState::from_snapshot(snapshot).unwrap();

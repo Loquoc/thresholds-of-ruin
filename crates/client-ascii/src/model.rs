@@ -4057,12 +4057,50 @@ pub fn describe(
         crate::map::Kind::Player => "you".into(),
         crate::map::Kind::Creature => "a creature".into(),
     };
-    format!(
+    let mut out = format!(
         "{} - {}{}.",
         tile.glyph,
         what,
         if tile.remembered { " (remembered)" } else { "" }
-    )
+    );
+    if !tile.remembered
+        && matches!(
+            tile.kind,
+            crate::map::Kind::Wall | crate::map::Kind::LowWall | crate::map::Kind::Floor
+        )
+    {
+        let target_z = if tile.kind == crate::map::Kind::Floor {
+            o.position.z - 1
+        } else {
+            o.position.z
+        };
+        if let Some(cell) = o.visible_cells.iter().find(|c| {
+            c.wall
+                && c.visible_faces != 0
+                && c.position.x == x
+                && c.position.y == y
+                && c.position.z == target_z
+        }) {
+            let preferred =
+                if tile.kind == crate::map::Kind::Floor && (cell.visible_faces & (1 << 5)) != 0 {
+                    Some(5u8)
+                } else {
+                    (0..6u8).find(|f| cell.visible_faces & (1u8 << f) != 0)
+                };
+            if let Some(face) = preferred {
+                let resolved = tor_client_common::atmosphere::resolve_face(
+                    cell,
+                    face,
+                    o.cell_atmosphere(cell),
+                );
+                if let Some(desc) = resolved.describe_inspection() {
+                    out.push(' ');
+                    out.push_str(&desc);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn base_status_lines(app: &App, state: &ClientState) -> [String; 2] {
@@ -4841,6 +4879,9 @@ mod cosmetic_tests {
             wall: false,
             place_hint: false,
             asset: None,
+            visible_faces: 0,
+            face_overrides: vec![],
+            style: None,
         };
         let false_art = ObjectPresentation {
             name: "silver flask".into(),

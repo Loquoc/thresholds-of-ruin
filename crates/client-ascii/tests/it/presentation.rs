@@ -1262,6 +1262,9 @@ fn only_disclosed_current_level_cells_are_drawn_and_actor_wins_over_item() {
         position: Position { x: 2, y: 1, z: 0 },
         wall: true,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
     });
     assert_eq!(glyph_at(&other_level, &Default::default(), 2, 1), '#');
     other_level.ground_items[0].position = Position { x: 3, y: 1, z: 0 };

@@ -263,7 +263,15 @@ fn project(
     mut meshes: ResMut<Assets<Mesh>>,
     view: Res<Fixture>,
     mut bodies: Query<&mut ActorBody>,
-    transforms: Query<&Transform, With<ActorBody>>,
+    mut actor_states: Query<
+        (
+            &mut Transform,
+            &mut Anim,
+            &mut creatures::Rig,
+            Has<creatures::loading::PendingModel>,
+        ),
+        With<ActorBody>,
+    >,
 ) {
     align(&mut commands, &mut game, &view.0);
     let died = view
@@ -281,9 +289,10 @@ fn project(
         &palette,
         &mut library,
         &mut meshes,
+        None,
         &view.0,
         &mut bodies,
-        &transforms,
+        &mut actor_states,
         &died,
     );
     game.pending.extend(view.0.events.iter().cloned());
@@ -370,6 +379,9 @@ fn app(model: CreatureModel) -> App {
         stairs_up: false,
         stairs_down: false,
         place_hint: false,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
+        style: None,
     };
     let mut view = crate::test_support::view(0);
     view.visible = vec![cell];
@@ -388,6 +400,7 @@ fn app(model: CreatureModel) -> App {
         .insert_resource(Palette {
             ring: default(),
             cave_mat: default(),
+            surface_mats: default(),
             crystal_mat: default(),
             hostile_ring: default(),
         })

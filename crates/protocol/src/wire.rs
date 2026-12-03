@@ -5,7 +5,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const PROTOCOL_VERSION: u32 = 79;
+pub const PROTOCOL_VERSION: u32 = 80;
 /// The maximum disclosed primary strike ordinal plus one.
 pub const MAX_SEQUENCE_STRIKES: u16 = 16;
 
@@ -941,6 +941,30 @@ pub struct Observation {
     /// without planes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane: Option<crate::PlaneView>,
+    /// Disclosed atmospheric defaults and procedural decoration rules for the
+    /// observer's current area; absent in unstyled areas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<crate::AtmosphereView>,
+    /// Bounded table of distinct area styles referenced by `CellView::style`
+    /// across currently visible cells (supports multi-zone views across doorways
+    /// and breaches without leaking unseen regions).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cell_styles: Vec<crate::AtmosphereView>,
+}
+
+impl Observation {
+    /// Resolve the effective atmosphere for one visible cell. When `cell_styles`
+    /// is populated, `cell.style == None` explicitly means an unstyled region
+    /// and returns `None` instead of borrowing the observer's current room style.
+    pub fn cell_atmosphere(&self, cell: &CellView) -> Option<&crate::AtmosphereView> {
+        if let Some(idx) = cell.style {
+            self.cell_styles.get(idx as usize)
+        } else if self.cell_styles.is_empty() {
+            self.atmosphere.as_ref()
+        } else {
+            None
+        }
+    }
 }
 
 /// The display and authoring limits are shared so a valid package cannot put an
@@ -1766,13 +1790,53 @@ pub struct CellView {
     /// scenario names none; clients then fall back to their own look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    /// Observer-frame 6-bit mask of visible exposed faces on a solid cell
+    /// (`bit 2*axis + side`, `0=-X, 1=+X, 2=-Y, 3=+Y, 4=-Z, 5=+Z`). Always `0`
+    /// for open cells and body-awareness-only cells.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub visible_faces: u8,
+    /// Sparse per-face overrides projected only for faces set in `visible_faces`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub face_overrides: Vec<crate::FaceOverrideView>,
+    /// Optional index into `Observation::cell_styles` identifying this cell's
+    /// area style (absent for unstyled cells).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<u8>,
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
 
 impl CellView {
     pub(crate) fn valid_presentation(&self) -> bool {
-        self.object_presentation.as_ref().is_none_or(|p| {
+        let object_ok = self.object_presentation.as_ref().is_none_or(|p| {
             p.validate().is_ok() && !self.wall && (self.stairs_up || self.stairs_down)
-        })
+        });
+        if !object_ok {
+            return false;
+        }
+        if self.visible_faces & !0x3f != 0 {
+            return false;
+        }
+        if !self.wall && (self.visible_faces != 0 || !self.face_overrides.is_empty()) {
+            return false;
+        }
+        if self.face_overrides.len() > crate::MAX_FACE_OVERRIDES {
+            return false;
+        }
+        let mut seen_faces = 0u8;
+        for ov in &self.face_overrides {
+            if ov.validate().is_err() {
+                return false;
+            }
+            let bit = 1u8 << ov.face;
+            if seen_faces & bit != 0 || self.visible_faces & bit == 0 {
+                return false;
+            }
+            seen_faces |= bit;
+        }
+        true
     }
 }
 impl<'de> Deserialize<'de> for CellView {
@@ -1796,6 +1860,12 @@ impl<'de> Deserialize<'de> for CellView {
             place_hint: bool,
             #[serde(default)]
             asset: Option<String>,
+            #[serde(default)]
+            visible_faces: u8,
+            #[serde(default)]
+            face_overrides: Vec<crate::FaceOverrideView>,
+            #[serde(default)]
+            style: Option<u8>,
         }
         let f: Fields = crate::bounded::named_map(d)?;
         let value = Self {
@@ -1811,9 +1881,12 @@ impl<'de> Deserialize<'de> for CellView {
             wall: f.wall,
             place_hint: f.place_hint,
             asset: f.asset,
+            visible_faces: f.visible_faces,
+            face_overrides: f.face_overrides,
+            style: f.style,
         };
         if !value.valid_presentation() {
-            return Err(serde::de::Error::custom("invalid cell object presentation"));
+            return Err(serde::de::Error::custom("invalid cell presentation"));
         }
         Ok(value)
     }

@@ -1454,6 +1454,8 @@ impl OutcomeFacts {
             visible_actors,
             ready,
             plane,
+            atmosphere: _,
+            cell_styles: _,
         } = before;
         known_item_uses != &after.known_item_uses
             || charts != &after.charts
@@ -1483,6 +1485,8 @@ mod tests {
     fn observation() -> Observation {
         Observation {
             plane: None,
+            atmosphere: None,
+            cell_styles: Vec::new(),
             charts: vec![],
             level_name: None,
             known_item_uses: Vec::new(),

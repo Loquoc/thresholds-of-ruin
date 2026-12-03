@@ -843,6 +843,15 @@ pub fn describe_place_with(state: &dyn ScenicView, palette: &Palette, places: &P
     let mut about = vec![crate::narrative::describe_surveyed(
         state, palette, &place, places,
     )];
+    if let Some(atmo) = &state.current().observation.atmosphere {
+        if let Some(summary) = tor_client_common::atmosphere::describe_area_look(
+            atmo,
+            &state.current().observation.cell_styles,
+            &state.current().observation.visible_cells,
+        ) {
+            about.push(summary);
+        }
+    }
     about.extend(ways_sentences(state, &place));
     about.extend(exit_sentence(state));
     lines.push(prose::paragraph(&about));

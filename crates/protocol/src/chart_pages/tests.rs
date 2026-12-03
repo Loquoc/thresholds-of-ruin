@@ -744,6 +744,8 @@ fn state() -> crate::StateView {
         revision: 10,
         observation: crate::Observation {
             plane: None,
+            atmosphere: None,
+            cell_styles: Vec::new(),
             charts: vec![
                 inactive(ChartKind::Monsters),
                 inactive(ChartKind::Food),

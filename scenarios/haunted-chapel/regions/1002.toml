@@ -1,5 +1,6 @@
 id = 1002
 name = "Grey nave"
+zone = "grey_nave"
 size = [8, 3, 2]
 gravity = [0,0,0]
 anchors = { "haunt" = [5, 1, 0] }
