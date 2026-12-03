@@ -2370,7 +2370,7 @@ mod navigation_regions {
 mod explored_map_regions {
     use super::*;
     use crate::explored_map::{ChildKey, MapAppearance, Neighbor, Witness};
-    use crate::navigation_map::{RegionKey, RegionMap};
+    use crate::navigation_map::{RegionBucket, RegionKey, RegionMap};
     use serde::{Deserializer, Serializer};
     use std::rc::Rc;
     use tor_world::{Direction, Position, RegionId};
@@ -2749,7 +2749,7 @@ mod explored_map_regions {
     /// Full content equality is used only once per distinct bucket allocation.
     /// Entry comparisons are observable so near-equal historical versions cannot
     /// hide a linear candidate search behind validation-only counters.
-    struct BucketContent<K, V>(Shared<BTreeMap<K, V>>, Rc<AppearanceRanks>);
+    struct BucketContent<K, V>(Shared<RegionBucket<K, V>>, Rc<AppearanceRanks>);
     impl<K: Ord, V: PoolValue> PartialEq for BucketContent<K, V> {
         fn eq(&self, other: &Self) -> bool {
             self.cmp(other).is_eq()
@@ -2784,7 +2784,7 @@ mod explored_map_regions {
         saved: Vec<RegionMap<K, V>>,
         // This identity never escapes collect(). All input roots remain held
         // for that call, so even a noncanonical equal allocation stays alive.
-        allocations: BTreeMap<*const BTreeMap<K, V>, usize>,
+        allocations: BTreeMap<*const RegionBucket<K, V>, usize>,
         contents: BTreeMap<BucketContent<K, V>, usize>,
         appearance_ranks: Rc<AppearanceRanks>,
     }
@@ -2802,7 +2802,7 @@ mod explored_map_regions {
         fn indices(&mut self, map: &RegionMap<K, V>) -> Vec<usize> {
             map.shared_regions()
                 .map(|(&region, bucket)| {
-                    let allocation = std::ptr::from_ref::<BTreeMap<K, V>>(bucket);
+                    let allocation = std::ptr::from_ref::<RegionBucket<K, V>>(bucket);
                     if let Some(&index) = self.allocations.get(&allocation) {
                         crate::explored_map::count(|n| n.pool_identity_hits += 1);
                         return index;
@@ -2835,7 +2835,7 @@ mod explored_map_regions {
             .flat_map(|map| {
                 map.cells.shared_regions().map(|(_, bucket)| {
                     (
-                        std::ptr::from_ref::<BTreeMap<Location, Shared<MapAppearance>>>(bucket),
+                        std::ptr::from_ref::<RegionBucket<Location, Shared<MapAppearance>>>(bucket),
                         bucket,
                     )
                 })

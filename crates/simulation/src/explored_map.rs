@@ -282,6 +282,9 @@ pub struct MapWorkCounts {
     pub placement_proposals: usize,
     /// Neighbor facts unchanged since the actor's last recording, not proposed again.
     pub placement_proposals_reused: usize,
+    /// Physical cells a projection recording omitted because the actor's
+    /// stored appearance still stands for them.
+    pub appearances_reused: usize,
     pub appearance_changes: usize,
     pub neighbor_changes: usize,
     pub witness_changes: usize,
@@ -305,7 +308,7 @@ pub struct MapWorkCounts {
 
 thread_local! { static COUNTS: std::cell::Cell<MapWorkCounts> = const {
     std::cell::Cell::new(MapWorkCounts { observed_cells:0, placement_proposals:0,
-        placement_proposals_reused:0,
+        placement_proposals_reused:0, appearances_reused:0,
         appearance_changes:0, neighbor_changes:0, witness_changes:0, owner_copies:0,
         directory_entries_copied:0, bucket_entries_copied:0, appearance_payload_copies:0,
         projection_states:0, candidate_relations:0, inverse_checks:0, range_seeks:0,
@@ -363,20 +366,135 @@ impl Eq for MapSceneMemo {}
 #[derive(Debug)]
 struct SceneMemo {
     map: tor_world::SharedIdentity<ExploredMap>,
-    /// Each physical location: how often it was disclosed, and the rotation
-    /// and offset of its (last) occurrence.
+    /// Each physical location: how often it was disclosed, the rotation and
+    /// offset of its (last) occurrence, and whether its recorded appearance
+    /// can stand for a later projection (see [`AppearanceSources`]).
     placed: Placements,
+    /// What the recorded appearances were projected from, when the recording
+    /// was the actor's ordinary current projection.
+    sources: Option<AppearanceSources>,
 }
 
-type Placements = std::collections::HashMap<Location, (u32, u8, Position)>;
+type Placements = std::collections::HashMap<Location, (u32, u8, Position, bool)>;
 
 impl SceneMemo {
     /// Where a location disclosed exactly once sat: rotation and offset.
     fn once(&self, location: &Location) -> Option<(u8, Position)> {
         self.placed
             .get(location)
-            .filter(|(count, _, _)| *count == 1)
-            .map(|&(_, rotation, offset)| (rotation, offset))
+            .filter(|(count, _, _, _)| *count == 1)
+            .map(|&(_, rotation, offset, _)| (rotation, offset))
+    }
+}
+
+/// Everything an ordinary appearance projection of a disclosed cell reads,
+/// besides the session's fixed scenario terrain assets: the World (geometry,
+/// materials, hints, stairs, doors, traps), ground items, the observer's item
+/// identities and concealed-feature discoveries, the content catalog and the
+/// retrieval exit. Each is copy-on-write storage, so any later mutation moves
+/// it to a new allocation and these weak identities stop matching.
+///
+/// Two inputs are not covered and are excluded instead: hallucinated
+/// presentation (no sources are taken while one is projected) and corpse
+/// identity, which depends on direct sight (cells recorded with ground items
+/// are never reused).
+#[derive(Debug)]
+struct AppearanceSources {
+    world: tor_world::SharedIdentity<tor_world::World>,
+    items: tor_world::SharedIdentity<BTreeMap<crate::ItemId, crate::Item>>,
+    knowledge: tor_world::SharedIdentity<BTreeSet<crate::ItemIdentity>>,
+    discovery: tor_world::SharedIdentity<crate::discovery::DiscoveryKnowledge>,
+    content: std::sync::Weak<crate::creatures::Content>,
+    retrieval: Option<tor_world::SharedIdentity<crate::unique_retrieval::UniqueRetrievalPolicy>>,
+}
+
+impl Game {
+    fn appearance_sources(&self, actor: ActorId) -> Option<AppearanceSources> {
+        if !matches!(self.projected_hallucination(actor), Ok(None)) {
+            return None;
+        }
+        let record = self.actors.get(&actor)?;
+        Some(AppearanceSources {
+            world: self.world.weak_identity(),
+            items: self.items.weak_identity(),
+            knowledge: record.knowledge.weak_identity(),
+            discovery: record.discovery.weak_identity(),
+            content: std::sync::Arc::downgrade(&self.content),
+            retrieval: self
+                .unique_retrieval
+                .as_ref()
+                .map(|state| state.policy.weak_identity()),
+        })
+    }
+
+    fn appearance_sources_current(&self, actor: ActorId, sources: &AppearanceSources) -> bool {
+        let Some(record) = self.actors.get(&actor) else {
+            return false;
+        };
+        sources.world.matches(&self.world)
+            && self.items.matches_identity(&sources.items)
+            && sources.knowledge.matches(&record.knowledge)
+            && sources.discovery.matches(&record.discovery)
+            && sources
+                .content
+                .upgrade()
+                .is_some_and(|content| std::sync::Arc::ptr_eq(&content, &self.content))
+            && match (&sources.retrieval, &self.unique_retrieval) {
+                (None, None) => true,
+                (Some(policy), Some(state)) => policy.matches(&state.policy),
+                _ => false,
+            }
+            && matches!(self.projected_hallucination(actor), Ok(None))
+    }
+
+    /// The physical locations of the actor's last recorded projection whose
+    /// stored appearance is still exactly what its ordinary projection would
+    /// give now: the stored map is that recording's result and nothing the
+    /// projection reads has changed since.
+    fn reusable_placements(&self, actor: ActorId) -> Option<&Placements> {
+        let memo = self
+            .map_scenes
+            .current(actor, self.explored_maps.get(&actor))?;
+        let sources = memo.sources.as_ref()?;
+        self.appearance_sources_current(actor, sources)
+            .then_some(&memo.placed)
+    }
+
+    /// Which cells [`Game::record_explored_projection`] may omit for `actor`
+    /// right now. Valid only until the game next changes.
+    pub fn map_appearance_reuse(&self, actor: ActorId) -> Option<MapAppearanceReuse<'_>> {
+        Some(MapAppearanceReuse {
+            placed: self.reusable_placements(actor)?,
+            map: self.explored_maps.get(&actor)?,
+        })
+    }
+}
+
+/// Locations whose stored explored appearance already equals the actor's
+/// ordinary current projection, so a projection recording may omit them.
+#[derive(Debug)]
+pub struct MapAppearanceReuse<'a> {
+    placed: &'a Placements,
+    map: &'a ExploredMap,
+}
+
+impl MapAppearanceReuse<'_> {
+    pub fn covers(&self, location: Location) -> bool {
+        self.placed
+            .get(&location)
+            .is_some_and(|&(_, _, _, reusable)| reusable)
+    }
+    /// Oracle: every covered cell among `cells` equals its stored appearance.
+    pub fn agrees(&self, cells: &[MapCellInput]) -> bool {
+        cells
+            .iter()
+            .filter(|cell| self.covers(cell.location))
+            .all(|cell| {
+                self.map
+                    .cells
+                    .get(&cell.location)
+                    .is_some_and(|stored| **stored == cell.appearance)
+            })
     }
 }
 
@@ -509,6 +627,9 @@ impl RegionKey for ChildKey {
     type Compact = (i32, i32, i32, [i64; 3], u64, i32, i32, i32);
     fn region(&self) -> RegionId {
         self.0.region
+    }
+    fn chunk(&self) -> i32 {
+        crate::navigation_map::column_chunk(self.0.position.x)
     }
     fn to_compact(&self) -> Self::Compact {
         (
@@ -923,6 +1044,29 @@ impl Game {
         cells: &[MapCellInput],
         scene: &[SightCell],
     ) -> Result<(), GameError> {
+        self.record_explored(actor, cells, scene, false)
+    }
+
+    /// Record the actor's ordinary appearance projection of the current game.
+    /// `cells` may omit any location [`Game::map_appearance_reuse`] covers
+    /// now: its stored appearance stands for it. Unlike arbitrary observations,
+    /// a projection recording lets the next one omit unchanged cells.
+    pub fn record_explored_projection(
+        &mut self,
+        actor: ActorId,
+        cells: &[MapCellInput],
+        scene: &[SightCell],
+    ) -> Result<(), GameError> {
+        self.record_explored(actor, cells, scene, true)
+    }
+
+    fn record_explored(
+        &mut self,
+        actor: ActorId,
+        cells: &[MapCellInput],
+        scene: &[SightCell],
+        projection: bool,
+    ) -> Result<(), GameError> {
         let origin = self
             .actors
             .get(&actor)
@@ -958,19 +1102,35 @@ impl Game {
             }
         }
         let physical: Vec<_> = scene.iter().filter(|c| c.physical).collect();
+        let reusable = projection
+            .then(|| self.reusable_placements(actor))
+            .flatten();
         let mut seen_offsets = std::collections::HashSet::with_capacity(physical.len());
         let mut placed = Placements::with_capacity(physical.len());
+        let mut omitted = 0;
         for cell in &physical {
-            if cell.rotation >= 24
-                || !appearances.contains_key(&cell.location)
-                || !seen_offsets.insert(cell.offset)
-            {
+            // A present cell can stand for later projections unless corpse
+            // identity (direct sight) might change it. An omitted one must be
+            // covered by the last projection, so it stays reusable.
+            let stands = match appearances.get(&cell.location) {
+                Some(appearance) => appearance.ground_items.is_empty(),
+                None if reusable
+                    .and_then(|placed| placed.get(&cell.location))
+                    .is_some_and(|&(_, _, _, reusable)| reusable) =>
+                {
+                    omitted += 1;
+                    true
+                }
+                None => return Err(GameError::InvalidLocation),
+            };
+            if cell.rotation >= 24 || !seen_offsets.insert(cell.offset) {
                 return Err(GameError::InvalidLocation);
             }
-            let entry = placed
-                .entry(cell.location)
-                .or_insert((0, cell.rotation, cell.offset));
-            *entry = (entry.0 + 1, cell.rotation, cell.offset);
+            let entry =
+                placed
+                    .entry(cell.location)
+                    .or_insert((0, cell.rotation, cell.offset, stands));
+            *entry = (entry.0 + 1, cell.rotation, cell.offset, stands);
         }
         drop(seen_offsets);
         let index = crate::travel::OffsetIndex::new(
@@ -990,7 +1150,7 @@ impl Game {
             .map(|cell| {
                 placed
                     .get(&cell.location)
-                    .is_some_and(|(count, _, _)| *count == 1)
+                    .is_some_and(|(count, _, _, _)| *count == 1)
             })
             .collect();
         let before: Vec<Option<(u8, Position)>> = physical
@@ -1105,6 +1265,7 @@ impl Game {
             n.observed_cells += cells.len();
             n.placement_proposals += neighbors.len() + witnesses.len();
             n.placement_proposals_reused += reused;
+            n.appearances_reused += omitted;
         });
         let recorded = placed;
         let previous = self.explored_maps.get(&actor);
@@ -1119,11 +1280,13 @@ impl Game {
             if let Some(map) = self.explored_maps.get(&actor) {
                 self.map_validation.accept_loaded(actor, map);
                 let map = map.weak_identity();
+                let sources = projection.then(|| self.appearance_sources(actor)).flatten();
                 self.map_scenes.remember(
                     actor,
                     SceneMemo {
                         map,
                         placed: recorded,
+                        sources,
                     },
                 );
             }
@@ -1135,23 +1298,21 @@ impl Game {
             count(|n| {
                 n.appearance_changes += 1;
                 n.appearance_payload_copies += 1;
-                n.bucket_entries_copied += map.cells.copy_on_write_entries(at.region);
+                n.bucket_entries_copied += map.cells.copy_on_write_entries(&at);
             });
             map.cells.insert(at, Shared::new(appearance.clone()));
         }
         for (key, value) in neighbors {
             count(|n| {
                 n.neighbor_changes += 1;
-                n.bucket_entries_copied += map.neighbors.copy_on_write_entries(key.0.region);
+                n.bucket_entries_copied += map.neighbors.copy_on_write_entries(&key);
             });
             map.neighbors.insert(key, value);
         }
         for (child, value) in witnesses {
             if let Some(Witness::Placed { anchor, delta, .. }) = map.witnesses.get(&child) {
                 let key = (*anchor, *delta, child);
-                count(|n| {
-                    n.bucket_entries_copied += map.children.copy_on_write_entries(anchor.region)
-                });
+                count(|n| n.bucket_entries_copied += map.children.copy_on_write_entries(&key));
                 map.children.remove(&key);
             }
             if let Witness::Placed {
@@ -1160,25 +1321,26 @@ impl Game {
                 rotation,
             } = value
             {
-                count(|n| {
-                    n.bucket_entries_copied += map.children.copy_on_write_entries(anchor.region)
-                });
-                map.children.insert((anchor, delta, child), rotation);
+                let key = (anchor, delta, child);
+                count(|n| n.bucket_entries_copied += map.children.copy_on_write_entries(&key));
+                map.children.insert(key, rotation);
             }
             count(|n| {
                 n.witness_changes += 1;
-                n.bucket_entries_copied += map.witnesses.copy_on_write_entries(child.region);
+                n.bucket_entries_copied += map.witnesses.copy_on_write_entries(&child);
             });
             map.witnesses.insert(child, value);
         }
         self.map_validation
             .accept_loaded(actor, &self.explored_maps[&actor]);
         let map = self.explored_maps[&actor].weak_identity();
+        let sources = projection.then(|| self.appearance_sources(actor)).flatten();
         self.map_scenes.remember(
             actor,
             SceneMemo {
                 map,
                 placed: recorded,
+                sources,
             },
         );
         Ok(())

@@ -718,3 +718,34 @@ fn apparent_actor_and_ground_item_with_equal_ids_do_not_share_timing_streams() {
         "actor and item ID namespaces must not share a duration stream"
     );
 }
+
+#[test]
+fn a_projection_recorded_while_hallucinating_lets_no_cell_be_omitted() {
+    // Hallucinated presentation depends on the clock, sight and the map
+    // itself, so a recording made under it is no witness for later views.
+    let record = |game: &mut Game| {
+        let (scene, _) = game.scene_snapshot(OWNER).unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        let cells: Vec<_> = scene
+            .iter()
+            .filter(|cell| seen.insert(cell.location))
+            .map(|cell| MapCellInput {
+                location: cell.location,
+                appearance: blank_map(),
+            })
+            .collect();
+        game.record_explored_projection(OWNER, &cells, &scene)
+            .unwrap();
+    };
+    let mut sober = fixture();
+    record(&mut sober);
+    assert!(
+        sober.map_appearance_reuse(OWNER).is_some(),
+        "positive witness: a sober projection grants omission"
+    );
+    let mut game = fixture();
+    drink(&mut game);
+    assert!(game.projected_hallucination(OWNER).unwrap().is_some());
+    record(&mut game);
+    assert!(game.map_appearance_reuse(OWNER).is_none());
+}

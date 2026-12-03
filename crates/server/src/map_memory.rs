@@ -32,6 +32,17 @@ pub(crate) fn appearance_inputs(
     ground_items: &[s::GroundItemView],
     terrain: crate::adapt::Terrain<'_>,
 ) -> Vec<s::MapCellInput> {
+    appearance_inputs_except(visible_cells, exits, ground_items, terrain, |_| false)
+}
+
+/// Inputs for the cells `omit` does not exclude, in location order.
+pub(crate) fn appearance_inputs_except(
+    visible_cells: &[s::CellView],
+    exits: &[s::ExitView],
+    ground_items: &[s::GroundItemView],
+    terrain: crate::adapt::Terrain<'_>,
+    omit: impl Fn(tor_world::Location) -> bool,
+) -> Vec<s::MapCellInput> {
     let mut items: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for item in ground_items {
         items
@@ -58,7 +69,11 @@ pub(crate) fn appearance_inputs(
         .filter(|e| e.direction == tor_world::Direction::Down)
         .map(|e| e.location)
         .collect();
-    let visible: BTreeMap<_, _> = visible_cells.iter().map(|c| (c.location, c)).collect();
+    let visible: BTreeMap<_, _> = visible_cells
+        .iter()
+        .filter(|c| !omit(c.location))
+        .map(|c| (c.location, c))
+        .collect();
     visible
         .into_iter()
         .map(|(location, cell)| {

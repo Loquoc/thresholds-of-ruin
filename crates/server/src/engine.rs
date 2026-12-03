@@ -2015,18 +2015,55 @@ impl Candidate {
         &mut self,
         actors: Vec<SimActor>,
         terrain: adapt::Terrain<'_>,
+        profile: Option<&mut CommandProfile>,
+    ) -> Result<(), Failure> {
+        self.record_explored_for_actors_using(actors, terrain, profile, true)
+    }
+
+    /// `allow_reuse` false projects and compares every disclosed cell (test
+    /// oracle).
+    pub(crate) fn record_explored_for_actors_using(
+        &mut self,
+        actors: Vec<SimActor>,
+        terrain: adapt::Terrain<'_>,
         mut profile: Option<&mut CommandProfile>,
+        allow_reuse: bool,
     ) -> Result<(), Failure> {
         let _span = tor_simulation::diagnostics::spans::span("map_acquisition");
         for actor in actors {
             let actor = ActorId(actor.0);
+            // Cells whose stored appearance still equals this projection are
+            // neither converted nor compared again.
+            let reuse = allow_reuse
+                .then(|| self.game.map_appearance_reuse(SimActor(actor.0)))
+                .flatten();
+            let build = |cells: &[tor_simulation::CellView],
+                         exits: &[tor_simulation::ExitView],
+                         items: &[tor_simulation::GroundItemView]| {
+                #[cfg(debug_assertions)]
+                if let Some(reuse) = &reuse {
+                    let full = crate::map_memory::appearance_inputs(cells, exits, items, terrain);
+                    assert!(
+                        reuse.agrees(&full),
+                        "reused explored appearance differs from the current projection"
+                    );
+                }
+                crate::map_memory::appearance_inputs_except(cells, exits, items, terrain, |at| {
+                    reuse.as_ref().is_some_and(|reuse| reuse.covers(at))
+                })
+            };
             let (inputs, scene) = match self.observations.get(&actor) {
                 Some(view) => {
                     if let Some(profile) = profile.as_deref_mut() {
                         profile.map_rich_views_reused += 1;
                     }
+                    let observation = &view.observation;
                     (
-                        crate::map_memory::inputs(&view.observation, terrain),
+                        build(
+                            &observation.visible_cells,
+                            &observation.exits,
+                            &observation.ground_items,
+                        ),
                         view.scene.clone(),
                     )
                 }
@@ -2039,12 +2076,7 @@ impl Candidate {
                             .observe_map_shared_scene(SimActor(actor.0))
                             .map_err(|_| invalid_archive())?
                     };
-                    let inputs = crate::map_memory::appearance_inputs(
-                        &view.visible_cells,
-                        &view.exits,
-                        &view.ground_items,
-                        terrain,
-                    );
+                    let inputs = build(&view.visible_cells, &view.exits, &view.ground_items);
                     if let Some(profile) = profile.as_deref_mut() {
                         profile.perception += started.elapsed();
                         profile.map_appearance_projections += 1;
@@ -2055,7 +2087,7 @@ impl Candidate {
             let _span = tor_simulation::diagnostics::spans::span("map_record_explored");
             let started = profile.as_ref().map(|_| Instant::now());
             self.game
-                .record_explored_observation(SimActor(actor.0), &inputs, &scene)
+                .record_explored_projection(SimActor(actor.0), &inputs, &scene)
                 .map_err(|_| invalid_archive())?;
             if let Some(profile) = profile.as_deref_mut() {
                 profile.map_recording += started.expect("profile clock").elapsed();
@@ -2621,7 +2653,7 @@ impl Engine {
             .collect::<Vec<_>>()
         {
             let view = Arc::new(revision_view(&game, actor)?);
-            game.record_explored_observation(
+            game.record_explored_projection(
                 SimActor(actor.0),
                 &crate::map_memory::inputs(&view.observation, &terrain),
                 &view.scene,

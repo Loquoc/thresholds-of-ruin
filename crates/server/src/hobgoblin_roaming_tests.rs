@@ -256,13 +256,25 @@ fn roaming_decision_work_records_growing_personal_history_without_extra_route_se
             let mut shared = tor_simulation::checkpoint::SharedState::default();
             let saved = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
             let shared = serde_json::to_value(shared).unwrap();
-            let history: usize = shared["ai_records"]
+            let groups = shared["ai_records"]
                 [saved["combat"]["ai"]["3"].as_u64().unwrap() as usize]["visits"]
                 .as_array()
                 .unwrap()
+                .clone();
+            let history: usize = groups
                 .iter()
                 .map(|group| group[1].as_array().unwrap().len())
                 .sum();
+            // Storage chunks of 16 columns each: rows are [[x, y, z], count].
+            let chunks: std::collections::BTreeSet<_> = groups
+                .iter()
+                .flat_map(|group| group[1].as_array().unwrap().iter())
+                .map(|row| row[0][0].as_i64().unwrap().div_euclid(16))
+                .collect();
+            assert!(
+                chunks.len() <= 1,
+                "fixture: history stays in one column chunk"
+            );
             assert!(history <= decisions);
             if decisions > 0 {
                 assert!(history > 0, "roaming records its own visited locations");
@@ -275,11 +287,12 @@ fn roaming_decision_work_records_growing_personal_history_without_extra_route_se
             let after = tor_simulation::diagnostics::work_counts();
             assert_eq!(after.route_searches - before.route_searches, 0);
             assert_eq!(after.scenes - before.scenes, 0);
-            // This fixture stays in one region: the chosen visit update copies
-            // that region's bucket, not every loaded actor's history. Structural
-            // cross-region sharing is covered by simulation ai::idle_tests.
+            // This fixture stays in one region and column chunk: the chosen
+            // visit update copies that chunk and the region's chunk handles,
+            // not every loaded actor's history. Structural cross-region and
+            // cross-chunk sharing is covered by simulation tests.
             let copied = after.ai_visit_entries_copied - before.ai_visit_entries_copied;
-            assert_eq!(copied, history);
+            assert_eq!(copied, chunks.len() + history);
             println!("roaming decisions={decisions} copied_current_region_entries={copied} route_searches=0 scenes=0");
         }
         if decisions < 16 {

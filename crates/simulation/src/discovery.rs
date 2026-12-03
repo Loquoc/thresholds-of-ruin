@@ -177,6 +177,11 @@ impl DiscoveryKnowledge {
         fact.family |= family;
         Ok(())
     }
+    /// Fixture: learn a feature's presence without World validation.
+    #[cfg(test)]
+    pub(crate) fn learn_for_test(&mut self, feature: ConcealedFeatureId) {
+        self.update(feature, false, true, false).unwrap();
+    }
     fn mark_attempt(
         &mut self,
         feature: DiscoveryTarget,

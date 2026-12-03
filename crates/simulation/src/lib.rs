@@ -199,9 +199,9 @@ pub mod earned_growth;
 mod explored_map;
 mod fixture;
 pub use explored_map::{
-    map_work_counts, reset_map_work_counts, MapAppearance, MapCellInput, MapDoorAppearance,
-    MapItemAppearance, MapKnowledgeRoot, MapProjection, MapTrapAppearance, MapWindow,
-    MapWorkCounts, ProjectedMapCell,
+    map_work_counts, reset_map_work_counts, MapAppearance, MapAppearanceReuse, MapCellInput,
+    MapDoorAppearance, MapItemAppearance, MapKnowledgeRoot, MapProjection, MapTrapAppearance,
+    MapWindow, MapWorkCounts, ProjectedMapCell,
 };
 mod navigation_map;
 mod observation;

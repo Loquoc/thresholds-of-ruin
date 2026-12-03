@@ -219,7 +219,7 @@ impl Game {
                     .unwrap_or(0)
                     .saturating_add(1);
                 crate::diagnostics::ai_visit_entries_copied(
-                    ai.visits.copy_on_write_entries(view.location.region),
+                    ai.visits.copy_on_write_entries(&view.location),
                 );
                 ai.visits.insert(view.location, count);
             }
