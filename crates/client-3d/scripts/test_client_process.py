@@ -2048,7 +2048,7 @@ class Native3DProcesses(ProcessTestCase):
         self.server(scenario=scenario) if scenario else self.server()
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", ["--connect", self.address, "--capture", self.directory / name, "--capture-every", "0.4", "--quit-after", "600"], executable=executable)
-        initial = self.captured(window, lambda frame: frame["has_control"] and frame["can_act"] and not frame["busy"])
+        self.captured(window, lambda frame: frame["has_control"] and frame["can_act"] and not frame["busy"])
         native = self.native_keys(window)
         def route(frame):
             return (frame.get("map_journal") or {}).get("route") or {}
