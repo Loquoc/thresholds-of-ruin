@@ -226,7 +226,8 @@ class Native3DProcesses(ProcessTestCase):
         previous = initial
         for _ in range(3):
             tick = int(previous["tick"])
-            previous = self.tap(window, native, "space", lambda frame: int(frame["tick"]) > tick)
+            previous = self.tap(window, native, "space",
+                                lambda frame: int(frame["tick"]) > tick and frame["playback_drained"])
             self.assertTrue(all(not actor["hostile"] for actor in previous["actors"]))
         self.assertEqual(previous["world_feet"], initial["world_feet"])
 
@@ -246,8 +247,10 @@ class Native3DProcesses(ProcessTestCase):
         previous = initial
         for _ in range(3):
             tick = int(previous["tick"])
+            # A key while the previous turn is still playing fast-forwards it.
+            # Let each completed turn play before requesting the next one.
             previous = self.tap(window, native, "space",
-                                lambda frame, tick=tick: int(frame["tick"]) > tick and not frame["busy"])
+                                lambda frame: int(frame["tick"]) > tick and frame["playback_drained"])
         settled = self.captured(window, lambda frame: frame["png"] != previous["png"] and not frame["busy"])
         self.assertEqual(settled["late_timeline_views"], 0,
                          "mob moves of a turn arrived after input was already released")

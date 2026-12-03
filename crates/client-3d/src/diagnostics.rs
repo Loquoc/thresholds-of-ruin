@@ -348,6 +348,7 @@ pub(super) fn capture(
         "failed_models": failed_models.iter().count(),
         "fatal": game.as_ref().is_some_and(|game| game.fatal),
         "busy": game.as_ref().is_some_and(|game| game.busy),
+        "playback_drained": game.as_ref().is_some_and(|game| game.playback.drained()),
         // Timeline content that arrived after input was released for it.
         "late_timeline_views": game.as_ref().map_or(0, |game| game.late_timeline_views),
         // The player's own walk: legs played, stops between chained legs, and
