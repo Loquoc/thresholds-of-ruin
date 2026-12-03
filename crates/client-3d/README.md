@@ -732,18 +732,18 @@ richer resource presentation and pause/accessibility settings remain unfinished.
 - Observations are in an observer frame that moves with the character. The
   window matches cell keys that appear once in consecutive views to recover the
   shift, so the world stays still and the camera glides after the player.
-- The cave motif (`cave.rs`, `cave.wgsl`): every exposed face of a known solid
-  cell is subdivided and displaced by a world-space noise field, so shared
-  edges move together and the rock is seamless across cells and 8x8x8 chunks.
-  Only chunks whose cells changed are rebuilt (about 1 ms per view). Faces are
-  flat shaded for a faceted look, with per-vertex occlusion in corners.
-- The shader paints walls as stratified slate with mineral flecks and floors
-  as umber earth with cracks, gravel, damp patches and faintly glowing moss.
-  It dissolves rock between the camera and the player with a dither, and
-  darkens wall tops cut off above head height. Remembered cells are dimmed.
-- Floors grow crystal clusters (teal or violet, each casting light),
-  stalagmites and rubble, chosen from each cell's identity so a place looks
-  the same on every visit. Cells two or more above the feet are cut away.
+- Cave surfaces share their edges across cells and 8×8×8 mesh chunks. Flat
+  shading and darker corners bring out the facets. The default cave has
+  stratified slate, umber earth and patches of moss. Crystal clusters can
+  cast teal or violet light on illuminated ground.
+- Biome recipes give limestone its folded flowstone, ashlar its recessed
+  carvings and basalt its ropy ridges. A disclosed face keeps the same
+  decoration when the player returns. [Understone Passage](../../docs/reference/scenario-packages.md#understone-passage)
+- When known rock blocks the camera's view of a currently perceived floor,
+  item or creature, the shader lowers the obstructing column and caps it with
+  a dark stone cross section. Remembered terrain stays dim. Most ceilings
+  are omitted, but a visible ceiling edge can retain stalactites, coffers or
+  hardened lava drips where it meets a disclosed wall.
 - Creatures are reported by a body cell, so each is stood on the first solid
   cell beneath it. Hostile creatures get a red ring; a wound flashes the torch.
 
