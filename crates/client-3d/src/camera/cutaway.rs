@@ -15,7 +15,7 @@ struct CameraView {
 }
 
 #[derive(Default)]
-pub(super) struct Cutaway {
+pub(crate) struct Cutaway {
     origin: IVec4,
     words: Words,
     top: f32,
