@@ -11,6 +11,27 @@ from process_harness import ROOT, ProcessTestCase, read_capture
 class AsciiInteractionProcesses(ProcessTestCase):
     graphical = True
 
+    def test_understone_look_inspects_limestone_in_a_presented_frame(self):
+        self.server(scenario="understone-passage", seed=7)
+        window, initial = self.window()
+        observation = initial["state"]["observation"]
+        feet = observation["position"]
+        # Inspect the nearest disclosed wall at foot height through the normal cursor.
+        walls = [cell for cell in observation["visible_cells"]
+                 if cell["wall"] and cell["lit"] and cell.get("visible_faces")
+                 and cell["position"]["z"] == feet["z"]]
+        self.assertTrue(walls)
+        wall = min(walls, key=lambda c: abs(c["position"]["x"] - feet["x"])
+                   + abs(c["position"]["y"] - feet["y"]))
+        self.key(window, "look")
+        for axis, negative, positive in (("x", "left", "right"), ("y", "up", "down")):
+            distance = wall["position"][axis] - feet[axis]
+            for _ in range(abs(distance)):
+                self.key(window, negative if distance < 0 else positive)
+        looked = self.key(window, "look")
+        self.assertIn("pale limestone", looked["messages"]["turn"])
+        self.assertEqual(looked["state"], initial["state"])
+
     def test_fire_quiver_depletion_replacement_and_cancel(self):
         package = self.directory / "rogue-quiver"
         shutil.copytree(ROOT / "scenarios/rogue", package)

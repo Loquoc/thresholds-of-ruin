@@ -217,6 +217,7 @@ impl GenericStandIns {
         self.palette_set.contains(&model)
     }
 
+    #[cfg(test)]
     pub(crate) fn has(&self, model: CreatureModel) -> bool {
         self.templates.contains_key(&model)
     }

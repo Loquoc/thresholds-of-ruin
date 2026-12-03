@@ -13,6 +13,26 @@ from stream_relay import StreamRelay
 
 
 class AdventureProcesses(ProcessTestCase):
+    def test_understone_passage_reveals_three_biomes(self):
+        self.server(scenario="understone-passage", seed=7)
+        player, _ = self.adventure()
+
+        def look(surface, marks):
+            description = self.say(player, "look")
+            self.assertIn(surface, description)
+            self.assertTrue(any(mark in description for mark in marks), description)
+
+        look("pale limestone", ("folds of flowstone", "stalagmites", "stalactites"))
+        for _ in range(7):
+            self.say(player, "step east")
+        look("charcoal basalt", ("basalt columns", "hardened lava drips", "ropy lava ridges"))
+        for _ in range(5):
+            self.say(player, "step east")
+        self.assertIn("You go down.", self.say(player, "down"))
+        look("dressed stone blocks", ("carved spirals", "carved wall panels", "recessed coffers"))
+        self.assertIn("You go up.", self.say(player, "up"))
+        look("charcoal basalt", ("basalt columns", "hardened lava drips", "ropy lava ridges"))
+
     def test_current_starter_help_is_read_only_for_player_and_spectator(self):
         package = self.directory / "help-package"
         shutil.copytree(ROOT / "scenarios/two-room", package)

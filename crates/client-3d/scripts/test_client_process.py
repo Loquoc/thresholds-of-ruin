@@ -226,7 +226,8 @@ class Native3DProcesses(ProcessTestCase):
         previous = initial
         for _ in range(3):
             tick = int(previous["tick"])
-            previous = self.tap(window, native, "space", lambda frame: int(frame["tick"]) > tick)
+            previous = self.tap(window, native, "space",
+                                lambda frame: int(frame["tick"]) > tick and frame["playback_drained"])
             self.assertTrue(all(not actor["hostile"] for actor in previous["actors"]))
         self.assertEqual(previous["world_feet"], initial["world_feet"])
 
@@ -246,8 +247,10 @@ class Native3DProcesses(ProcessTestCase):
         previous = initial
         for _ in range(3):
             tick = int(previous["tick"])
+            # A key while the previous turn is still playing fast-forwards it.
+            # Let each completed turn play before requesting the next one.
             previous = self.tap(window, native, "space",
-                                lambda frame, tick=tick: int(frame["tick"]) > tick and not frame["busy"])
+                                lambda frame: int(frame["tick"]) > tick and frame["playback_drained"])
         settled = self.captured(window, lambda frame: frame["png"] != previous["png"] and not frame["busy"])
         self.assertEqual(settled["late_timeline_views"], 0,
                          "mob moves of a turn arrived after input was already released")
@@ -402,6 +405,9 @@ class Native3DProcesses(ProcessTestCase):
 
         def click_control(frame, predicate, done):
             control = next(control for control in frame["inventory_browser"]["controls"] if predicate(control))
+            mouse(control["screen"])
+            self.captured(window, lambda f: any(predicate(button) and button["hovered"]
+                                                for button in f["inventory_browser"]["controls"]))
             try:
                 mouse(control["screen"], True)
                 self.captured(window, done)
@@ -663,7 +669,9 @@ class Native3DProcesses(ProcessTestCase):
         from render_pixels import decode_png
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         images = {}
+        above_choker = {}
         states = {}
+        neck_height = 1.122  # The fitted band sits just above this wearer's head joint.
         for initial, final in [("commoner", "commoner"), ("princess", "princess"),
                                ("commoner", "princess"), ("princess", "commoner")]:
             name = f"{initial}-to-{final}"
@@ -672,13 +680,14 @@ class Native3DProcesses(ProcessTestCase):
                 "actors": [{"id": "wearer", "model": "Human", "seed": 17,
                             "body": {"woman": True, "hair": 2}, "outfit": initial,
                             "equipment": [], "position": [0, 0, 0], "yaw": 0}],
-                "cameras": [{"id": "neck", "position": [0, 1.078, 1.5],
-                             "target": [0, 1.078, 0], "fov_degrees": 10}],
-                "events": [{"tick": 0, "actor": "wearer",
+                "cameras": [{"id": "neck", "position": [0, neck_height, 1.5],
+                             "target": [0, neck_height, 0], "fov_degrees": 10}],
+                "events": [{"tick": 1, "actor": "wearer",
                             "operation": {"type": "teleport", "position": [0, 0, 0], "yaw": 0}},
-                           {"tick": 0, "actor": "wearer",
+                           {"tick": 1, "actor": "wearer",
                             "operation": {"type": "dress", "outfit": final}}],
-                "captures": [{"tick": 0, "name": "head", "camera": "neck"}],
+                "captures": [{"tick": 0, "name": "initial", "camera": "neck"},
+                             {"tick": 1, "name": "head", "camera": "neck"}],
             }
             source = self.directory / f"{name}.json"
             source.write_text(json.dumps(script), encoding="utf-8")
@@ -689,20 +698,29 @@ class Native3DProcesses(ProcessTestCase):
                              window.stdout_path.read_text(encoding="utf-8")[-3000:])
             manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["status"], "complete")
-            actor = manifest["captures"][0]["actors"][0]
+            first, last = manifest["captures"]
+            before, actor = first["actors"][0], last["actors"][0]
+            self.assertEqual(before["composition"]["outfit"], initial)
+            self.assertEqual(before["resolved_key"] != actor["resolved_key"], initial != final)
             states[initial, final] = actor
             self.assertEqual(actor["composition"]["outfit"], final)
-            self.assertEqual(manifest["captures"][0]["clock_ns"], "0")
+            self.assertEqual((first["clock_ns"], last["clock_ns"]), ("0", "20000000"))
             width, height, channels, rows = decode_png((output / "head.png").read_bytes())
             self.assertEqual((width, height), (320, 320))
             # The close-up isolates the neck. Quantized darkness tolerates small
             # shading differences while preserving the actual choker silhouette.
-            images[initial, final] = [max(rows[y][x * channels:x * channels + 3]) < 80
-                                      for y in range(int(height * 0.46), int(height * 0.54))
-                                      for x in range(int(width * 0.25), int(width * 0.75))]
+            def dark_pixels(top, bottom):
+                return [max(rows[y][x * channels:x * channels + 3]) < 80
+                        for y in range(int(height * top), int(height * bottom))
+                        for x in range(int(width * 0.25), int(width * 0.75))]
+            images[initial, final] = dark_pixels(0.46, 0.54)
+            if initial == final:
+                above_choker[final] = dark_pixels(0.40, 0.44)
         plain, choker = images["commoner", "commoner"], images["princess", "princess"]
-        self.assertGreater(sum(a != b for a, b in zip(plain, choker)), 200,
+        self.assertGreater(sum(choker) - sum(plain), 200,
                            "positive witness: the camera must see the neck ornament")
+        self.assertLess(sum(a != b for a, b in zip(above_choker["commoner"], above_choker["princess"])), 50,
+                        "changing the outfit must leave the skin above the choker visible")
         for initial, final in [("commoner", "princess"), ("princess", "commoner")]:
             self.assertEqual(states[initial, final]["joints"], states[final, final]["joints"],
                              "compare the same explicit pose, not construction versus refreshed idle")
@@ -782,7 +800,7 @@ class Native3DProcesses(ProcessTestCase):
         images = {}
         for shot in report["captures"]:
             tick = shot["tick"]
-            self.assertIn(tick, (0, 25))
+            self.assertIn(tick, (1, 26))
             self.assertEqual(shot["clock_ns"], str(tick * 20_000_000))
             actors = {actor["id"]: actor for actor in shot["actors"]}
             self.assertEqual(set(actors), expected_ids)
@@ -809,11 +827,12 @@ class Native3DProcesses(ProcessTestCase):
 
         for requested in script["actors"]:
             identity = requested["id"]
-            rest, walking = snapshots[0][identity], snapshots[25][identity]
+            rest, walking = snapshots[1][identity], snapshots[26][identity]
             self.assertEqual(rest["composition"]["model"], "Centaur")
             self.assertEqual(rest["composition"]["body"], walking["composition"]["body"])
             self.assertGreater(rest["root_children"], 0)
             self.assertEqual(rest["root_children"], walking["root_children"])
+            self.assertEqual(rest["position"], requested["position"], "capture refreshed rest before the first stride")
             self.assertAlmostEqual(walking["position"][2], 24 * 0.65 / 50, places=5)
             self.assertNotEqual(rest["joints"]["HandR"][:12], walking["joints"]["HandR"][:12])
             self.assertNotEqual(images[identity + "-rest"], images[identity + "-walk"])
@@ -822,7 +841,7 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertTrue(0.30 < math.hypot(local[1], local[2]) < 0.65,
                                 "the spear grip must stay beyond the elbow during the held pose")
         for sex in ("man", "woman"):
-            for tick in (0, 25):
+            for tick in (1, 26):
                 hands = [hand_in_torso(snapshots[tick][f"{build}-{sex}"])
                          for build in ("slender", "average", "sturdy")]
                 widths = [abs(hand[0]) for hand in hands]
@@ -1746,8 +1765,11 @@ class Native3DProcesses(ProcessTestCase):
         self.assertIn("live appearance is server-owned", log.read_text(encoding="utf-8"))
 
     def test_dark_awareness_has_no_decorative_lights_and_a_dimmer_presented_scene(self):
+        from render_pixels import awareness_luminance, decode_png
+
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         luminance = {}
+        floor, distant = {}, {}
         for lit in (True, False):
             mode = "lit" if lit else "dark"
             package = self.directory / f"lighting-{mode}"
@@ -1776,6 +1798,9 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(frame["active_point_lights"], 0, "darkness must suppress every decorative point light")
             self.assertIsNotNone(frame["scene_luminance"], "brightness evidence must come from actual GPU pixels")
             luminance[lit] = frame["scene_luminance"]
+            observer = next(actor for actor in frame["actors"] if actor["is_self"])
+            pixels = decode_png(Path(frame["png"]).read_bytes())
+            floor[lit], distant[lit] = awareness_luminance(pixels, observer["screen"])
             native = self.native_keys(window)
             try:
                 native("Escape", True)
@@ -1785,8 +1810,11 @@ class Native3DProcesses(ProcessTestCase):
                     native("Escape", False)
             server.stop(save=False)
         self.assertGreater(luminance[True], luminance[False], luminance)
-        self.assertGreater(luminance[False], luminance[True] * 0.50,
-                           f"the currently disclosed scene is too dark to read: {luminance}")
+        self.assertLess(floor[False], floor[True], floor)
+        self.assertGreater(floor[False], floor[True] * 0.50,
+                           f"the currently disclosed floor is too dark to read: {floor}")
+        self.assertLess(distant[False], min(distant[True], floor[False]) * 0.10,
+                        f"the undisclosed background should stay dark: {distant}")
 
     def _native_window(self, client, *, expected_title="Thresholds of Ruin \u2014 3D prototype"):
         if os.name == "nt":
@@ -2020,7 +2048,7 @@ class Native3DProcesses(ProcessTestCase):
         self.server(scenario=scenario) if scenario else self.server()
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", ["--connect", self.address, "--capture", self.directory / name, "--capture-every", "0.4", "--quit-after", "600"], executable=executable)
-        initial = self.captured(window, lambda frame: frame["has_control"] and frame["can_act"] and not frame["busy"])
+        self.captured(window, lambda frame: frame["has_control"] and frame["can_act"] and not frame["busy"])
         native = self.native_keys(window)
         def route(frame):
             return (frame.get("map_journal") or {}).get("route") or {}
@@ -2524,13 +2552,165 @@ class Native3DProcesses(ProcessTestCase):
             native('a', False)
         self.escape_window(window, native)
 
+    def launch_observing(self, captures, *, distance=None):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        return self.launch("tor-client-3d", [
+            "--connect", self.address, "--actor", "1", "--observe", "--capture", self.directory / captures,
+            "--capture-every", "0.15",
+            *(["--distance", str(distance)] if distance is not None else []),
+        ], executable=executable, token=SPECTATOR_TOKEN, extra_env={"TOR_3D_DEBUG": "1"})
+
+    def walk_understone(self, player, steps):
+        for direction in steps:
+            result = self.act(player, {"type": "move", "direction": direction})
+            self.assertFalse(result.get("error"), result.get("error"))
+
+    def understone_frames(self, player, window):
+        for name, surface, steps in [
+            ("limestone", "stone.limestone", ()),
+            ("basalt", "stone.basalt", ("east",) * 6),
+            ("ancient-blocks", "stone.ashlar", ("east", "east", "down", "east", "east", "east")),
+        ]:
+            self.walk_understone(player, steps)
+            ready = self.request(player, {"type": "observe"})
+            self.assertTrue(ready["has_control"])
+            view = ready["state"]["observation"]
+            foot = next(cell for cell in view["visible_cells"] if cell["position"] == view["position"])
+            self.assertEqual(view["cell_styles"][foot["style"]]["surface"], surface)
+            self.assertTrue(any(cell.get("visible_faces") for cell in view["visible_cells"]))
+
+            def settled(frame):
+                return (not frame["has_control"] and frame["foot_cell"] == foot["key"]
+                        and frame["tick"] == str(view["tick"]) and frame["lit_cells"] > 0
+                        and frame["pending_models"] == frame["failed_models"] == 0
+                        and not (frame["own_walk"] or {}).get("walking"))
+
+            shot = self.captured(window, settled)
+            self.assertGreater(shot["scene_luminance"], 0, name)
+            if name == "limestone":
+                self.assertTrue(any(door["open"] for door in shot["doors"]))
+            if name == "basalt":
+                stair = next(cell for cell in view["visible_cells"] if cell["stairs_down"])
+                self.assertIn(stair["key"], shot["visible_keys"])
+            yield name, surface, view, shot
+
+    def test_understone_passage_renders_three_disclosed_biomes(self):
+        from render_pixels import decode_png
+
+        self.server(scenario="understone-passage", seed=7)
+        player, _ = self.client(actor=1)
+        self.walk_understone(player, ("east",) * 4)
+        window = self.launch_observing("understone")
+        for name, surface, view, shot in self.understone_frames(player, window):
+            feet = view["position"]
+            cells = {tuple(c["position"][a] - feet[a] for a in "xyz"): c for c in view["visible_cells"]}
+            if name == "basalt":
+                # The stair two east must not project the cistern's west wall
+                # onto this row of Cinder Tube floor or the adjacent control row.
+                self.assertTrue(cells[2, 0, 0]["stairs_down"])
+                for x in (0, 1):
+                    for y in range(-2, 4):
+                        support = cells[x, y, -1]
+                        self.assertTrue(support["wall"] and support.get("visible_faces", 0) & 32)
+                        self.assertEqual(view["cell_styles"][support["style"]]["surface"], surface, (x, y, -1))
+            if name == "ancient-blocks":
+                for y in (-1, 1):
+                    headroom = cells[0, y, 1]
+                    self.assertFalse(headroom["wall"], (0, y, 1))
+                    self.assertEqual(view["cell_styles"][headroom["style"]]["surface"], surface)
+            # Sample the playfield on both sides of the centered actor, excluding HUD margins.
+            width, height, channels, rows = decode_png(Path(shot["png"]).read_bytes())
+            colors = {bytes(rows[y][x * channels:x * channels + 3])
+                      for y in range(height // 2, height * 2 // 3, 5)
+                      for x in range(width // 3, width * 2 // 3, 5)
+                      if abs(x - width // 2) > width // 20}
+            self.assertGreater(len(colors), 1, f"{name} terrain readback is flat")
+
+    def oblique_pillar_fixture(self, source):
+        package = self.directory / "oblique-pillar"
+        shutil.copytree(source, package, ignore=shutil.ignore_patterns(".compiled"))
+        path = package / "regions/1.toml"
+        region = tomllib.loads(path.read_text(encoding="utf-8"))
+        region.update(size=[10, 8, 3], lit=True, gravity=[0, 0, -1],
+                      anchors={"start": [1, 5, 0]}, places=[],
+                      walls=[[5, 3, 0], [5, 3, 1]],
+                      actors=[{"id": 2, "at": [5, 2, 0], "turn_ticks": 100}],
+                      items=[{"id": 1, "at": [1, 2, 0], "archetype": "token"}],
+                      doors=[{"id": 1, "at": [8, 3, 0], "height": 2, "open": True}])
+        path.write_text(toml_source(region), encoding="utf-8", newline="\n")
+        self.validate_package(package)
+        return package
+
+    def oblique_pillar_frames(self, window, wizard):
+        # The player sees the other actor diagonally past the wall. At the
+        # initial heading, the camera-to-actor ray crosses the two-block pillar.
+        def target(frame):
+            return next((actor for actor in frame["actors"] if not actor["is_self"]), None)
+
+        def at_target(frame):
+            actor = target(frame)
+            return (not frame["has_control"] and actor and actor["model_ready"]
+                    and frame["ground_items"] and frame["ground_items"][0]["screen"])
+
+        witness = self.captured(window, at_target)
+        start = target(witness)["world"]
+        native = self.native_keys(window)
+
+        def stationary(frame):
+            return not frame["busy"] and frame["ground_items"] and frame["ground_items"][0]["screen"]
+
+        def settled(predicate):
+            frame = self.captured(window, predicate)
+            for _ in range(30):
+                previous = frame["ground_items"][0]["screen"]
+                frame = self.captured(window, predicate)
+                if math.dist(previous, frame["ground_items"][0]["screen"]) < 0.0002:
+                    return frame
+            self.fail("The camera kept moving against the stationary floor token.")
+
+        for heading in ("north", "south"):
+            present = settled(at_target)
+            point = target(present)["screen"]
+            self.wizard_command(wizard, "teleport 2 1 0 0 0")
+            absent = settled(lambda f: stationary(f) and (not target(f)
+                             or math.dist(target(f)["world"], start) > 3))
+            yield heading, present, absent, point
+            if heading == "north":
+                self.wizard_command(wizard, "teleport 2 1 5 2 0")
+                self.captured(window, lambda f: at_target(f) and math.dist(target(f)["world"], start) < 0.01)
+                for _ in range(4):
+                    self.tap(window, native, "e", stationary)
+
+    def test_oblique_pillar_keeps_disclosed_actor_visible_from_both_camera_sides(self):
+        from render_pixels import decode_png, front_rim_gaps
+
+        package = self.oblique_pillar_fixture(ROOT / "scenarios/tests/sight-3d")
+        self.server(scenario=package, wizard=True, seed=7)
+        wizard = self.wizard()
+        window = self.launch_observing("oblique-pillar-frames", distance=14)
+        for heading, present, absent, point in self.oblique_pillar_frames(window, wizard):
+            # Removing just the actor from a stationary shot must change pixels
+            # around its projected torso even on the far side of the pillar.
+            width, height, channels, before = decode_png(Path(present["png"]).read_bytes())
+            if heading == "north":
+                covered, gaps = front_rim_gaps(width, height, channels, before)
+                with self.subTest(heading=heading, feature="foreground rock"):
+                    self.assertGreaterEqual(covered, 16, "the registered scanlines must cross the foreground rock")
+                    self.assertLessEqual(gaps, 1, "a background-colored band split the near wall into strips")
+            _, _, _, after = decode_png(Path(absent["png"]).read_bytes())
+            cx, cy = round(point[0] * width), round(point[1] * height)
+            radius = max(3, round(height * 0.009))
+            self.assertTrue(radius <= cx < width - radius and radius <= cy < height - radius)
+            changed = sum(max(abs(a - b) for a, b in zip(before[y][x:x + 3], after[y][x:x + 3])) > 24
+                          for y in range(cy - radius, cy + radius + 1)
+                          for x in range((cx - radius) * channels, (cx + radius + 1) * channels, channels))
+            area = (2 * radius + 1) ** 2
+            with self.subTest(heading=heading, feature="actor visibility"):
+                self.assertGreater(changed, area // 4, "the camera hid the disclosed actor's torso")
+
     def test_observer_keeps_up_with_external_steps_and_narrates_each_once(self):
         self.server(scenario="travel")
-        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
-        window = self.launch("tor-client-3d", [
-            "--connect", self.address, "--observe", "--capture", self.directory / "observer",
-            "--capture-every", "0.15",
-        ], executable=executable, token=SPECTATOR_TOKEN, extra_env={"TOR_3D_DEBUG": "1"})
+        window = self.launch_observing("observer")
         initial = self.captured(window, lambda frame: frame["foot_cell"] and not frame["has_control"])
         driver, _ = self.client()
         for _ in range(7):
@@ -2542,6 +2722,80 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(abs(actor["world"][0] - (start + 7)), 1.0,
                              "the rendered observer must be within its current step")
         self.assertEqual(window.stdout_path.read_text(encoding="utf-8").splitlines().count("log: You move east."), 7)
+
+    def test_dark_awareness_floor_remains_visible_behind_a_pillar(self):
+        from render_pixels import decode_png
+
+        package = self.directory / "dark-floor"
+        shutil.copytree(ROOT / "scenarios/tests/lighting", package, ignore=shutil.ignore_patterns(".compiled"))
+        with (package / "scenario.toml").open("a", encoding="utf-8", newline="\n") as manifest:
+            manifest.write('\n[zones.dark_floor]\nbiome = "cave.limestone"\n')
+        region = package / "regions/1.toml"
+        region.write_text('zone = "dark_floor"\n' + region.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        self.validate_package(package)
+        self.server(scenario=package, wizard=True, seed=7)
+        player, _ = self.client(actor=1)
+        wizard = self.wizard()
+        # Excavating above the support authors a face override. Body awareness
+        # must still disclose only the unlit geometry at and below the target.
+        for state in ("closed", "open"):
+            self.wizard_command(wizard, f"wall 1 3 2 0 {state}")
+
+        samples = {}
+        for closed in (False, True):
+            if closed:
+                for height in range(2):
+                    self.wizard_command(wizard, f"wall 1 3 3 {height} closed")
+            view = self.request(player, {"type": "observe"})["state"]["observation"]
+            feet = view["position"]
+            cells = {tuple(c["position"][a] - feet[a] for a in "xyz"): c for c in view["visible_cells"]}
+            floor, support, pillar = (cells[at] for at in ((1, -1, 0), (1, -1, -1), (1, 0, 0)))
+            self.assertFalse(floor["wall"])
+            self.assertTrue(support["wall"])
+            self.assertEqual(pillar["wall"], closed)
+            for cell in (floor, support, pillar):
+                self.assertFalse(cell["lit"] or cell.get("visible_faces") or cell.get("face_overrides"))
+            self.assertFalse(any(item["position"] == floor["position"] for item in view["ground_items"]))
+            visible = {c["key"] for c in cells.values()}
+
+            def matches(frame):
+                return not frame["has_control"] and set(frame["visible_keys"]) == visible and not frame["pending_models"]
+
+            # Each new observer starts after the world edit, at the same feet.
+            window = self.launch_observing("floor-closed" if closed else "floor-open", distance=14)
+            self.captured(window, matches)
+            for sign in (1, -1):
+                if sign == -1:
+                    native = self.native_keys(window)
+                    for _ in range(4):
+                        self.tap(window, native, "e", matches)
+                for _ in range(10):  # 0.15 s per readback for the half-turn to settle
+                    self.frame(window, lambda f: f.get("type") == "3d_frame" and matches(f), seconds=90)
+                shot = self.captured(window, matches)
+                width, height, channels, rows = decode_png(Path(shot["png"]).read_bytes())
+                # Project the empty floor one east and one north, using the normal
+                # gameplay FOV (45°), pitch (0.95 rad) and focus height (0.65).
+                focal = height / (2 * math.tan(math.pi / 8))
+                depth = 14 + 0.65 * math.sin(0.95) + sign * math.cos(0.95)
+                rise = -0.65 * math.cos(0.95) + sign * math.sin(0.95)
+                cx, cy = round(width / 2 + sign * focal / depth), round(height / 2 - rise * focal / depth)
+                radius = max(3, round(height * 0.009))
+                samples[sign, closed] = [rows[y][x * channels:x * channels + 3]
+                                         for y in range(cy - radius, cy + radius + 1)
+                                         for x in range(cx - radius, cx + radius + 1)]
+                if not closed:
+                    background = max(rows[round(height * 0.91)][cx * channels:cx * channels + 3])
+                    floor_pixels = sorted(max(rgb) for rgb in samples[sign, closed])
+                    self.assertGreater(floor_pixels[len(floor_pixels) // 2], background + 24)
+            window.stop(save=False)
+
+        def floor_change(sign):
+            delta = sorted(max(abs(a - b) for a, b in zip(floor, walled))
+                           for floor, walled in zip(samples[sign, False], samples[sign, True]))
+            return delta[3 * len(delta) // 4]
+
+        self.assertLessEqual(floor_change(1), max(16, 2 * floor_change(-1)),
+                             "the intervening wall hid the dark floor relative to the unobstructed side")
 
     def test_native_movement_doors_and_fetch_preserve_disclosed_cells(self):
         package = self.directory / "native-traversal"

@@ -166,3 +166,21 @@ pub fn compose_rotation(first: u8, second: u8) -> u8 {
 pub fn inverse_rotation(rotation: u8) -> u8 {
     INVERSE[usize::from(rotation)]
 }
+
+/// Express local gravity in the observer's frame. `frame` rotates observer
+/// coordinates into the region's local coordinates.
+///
+/// ```
+/// use tor_world::observer_unit_gravity;
+/// assert_eq!(observer_unit_gravity(Some([9, 0, 0]), 1), Some([0, -1, 0]));
+/// assert_eq!(observer_unit_gravity(Some([0; 3]), 1), Some([0; 3]));
+/// assert_eq!(observer_unit_gravity(None, 1), None);
+/// ```
+pub fn observer_unit_gravity(gravity: Option<[i32; 3]>, frame: u8) -> Option<[i8; 3]> {
+    let gravity = gravity?;
+    if gravity == [0; 3] {
+        return Some([0; 3]);
+    }
+    let local = gravity.map(|c| i64::from(c.signum()));
+    Some(rotate_vector(inverse_rotation(frame), local).map(|c| c as i8))
+}

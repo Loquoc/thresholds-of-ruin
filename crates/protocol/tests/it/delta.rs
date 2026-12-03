@@ -2237,3 +2237,48 @@ fn public_effect_snapshot_rejects_undisclosed_geometry_time_and_identity() {
         .remove("public_effects");
     assert!(serde_json::from_value::<StateView>(missing).is_err());
 }
+
+#[test]
+fn an_atmosphere_only_update_requests_a_fresh_picture() {
+    let base = room(5, 5, 1).observation;
+    let mut changed = base.clone();
+    let ashlar = AtmosphereView {
+        surface: Some("stone.ashlar".into()),
+        ..Default::default()
+    };
+    changed.atmosphere = Some(ashlar.clone());
+    assert!(OutcomeFacts::picture_changed(&base, &changed));
+    changed.atmosphere = None;
+    let mut before = base;
+    before.cell_styles.push(AtmosphereView {
+        surface: Some("stone".into()),
+        ..Default::default()
+    });
+    before.visible_cells[0].style = Some(0);
+    changed.visible_cells[0].style = Some(0);
+    changed.cell_styles.push(ashlar);
+    assert!(OutcomeFacts::picture_changed(&before, &changed));
+}
+
+#[test]
+fn an_unstyled_cell_beside_a_styled_room_keeps_its_own_appearance() {
+    let mut observation = room(5, 5, 1).observation;
+    let stone = AtmosphereView {
+        surface: Some("stone.ashlar".into()),
+        ..Default::default()
+    };
+    observation.atmosphere = Some(stone.clone());
+    assert_eq!(
+        observation.cell_atmosphere(&observation.visible_cells[1]),
+        Some(&stone)
+    );
+    observation.cell_styles.push(stone.clone());
+    observation.visible_cells[0].style = Some(0);
+    assert_eq!(
+        observation.cell_atmosphere(&observation.visible_cells[0]),
+        Some(&stone)
+    );
+    assert!(observation
+        .cell_atmosphere(&observation.visible_cells[1])
+        .is_none());
+}

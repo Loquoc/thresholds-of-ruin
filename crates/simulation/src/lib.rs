@@ -1431,13 +1431,11 @@ impl Game {
     /// observer frame via `rotation` (observer-to-local rotation, as stored on
     /// `SightCell::rotation`).
     pub fn occurrence_unit_gravity(&self, location: Location, rotation: u8) -> Option<[i8; 3]> {
-        let g = self.world.gravity(location)?;
-        if g == [0, 0, 0] {
-            return Some([0, 0, 0]);
-        }
-        let unit_local = g.map(|c| i64::from(c.signum()));
-        let unit_obs = tor_world::rotate_vector(tor_world::inverse_rotation(rotation), unit_local);
-        Some(unit_obs.map(|c| c as i8))
+        tor_world::observer_unit_gravity(self.world.gravity(location), rotation)
+    }
+
+    pub fn gravity_snapshot(&self) -> tor_world::GravitySnapshot {
+        self.world.gravity_snapshot()
     }
 
     /// Stable ordering: earliest ready time, then actor identity. Frozen

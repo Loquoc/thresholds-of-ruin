@@ -185,7 +185,12 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
         let comparison = comparison_slot(view, panel);
         body.spawn(Node {
             display: Display::Grid,
-            grid_template_columns: RepeatedGridTrack::flex(3, 1.),
+            grid_template_columns: RepeatedGridTrack::minmax(
+                GridTrackRepetition::AutoFit,
+                MinTrackSizingFunction::Px(164.),
+                MaxTrackSizingFunction::Fraction(1.),
+            ),
+            width: Val::Percent(100.),
             column_gap: Val::Px(6.),
             row_gap: Val::Px(6.),
             flex_shrink: 0.,
@@ -213,7 +218,7 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
                         Node {
                             flex_direction: FlexDirection::Row,
                             align_items: AlignItems::Center,
-                            min_height: Val::Px(64.),
+                            min_height: Val::Px(52.),
                             padding: UiRect::all(Val::Px(6.)),
                             border: UiRect::all(Val::Px(1.)),
                             column_gap: Val::Px(8.),
@@ -421,13 +426,24 @@ mod tests {
                 "missing {expected}: {text:?}"
             );
         }
+        let sockets: Vec<_> = app
+            .world_mut()
+            .query::<(&Control, &ChildOf)>()
+            .iter(app.world())
+            .filter(|(control, _)| matches!(control, Control::Socket(_)))
+            .map(|(_, parent)| parent.parent())
+            .collect();
+        assert_eq!(sockets.len(), 2);
+        assert_eq!(sockets[0], sockets[1]);
+        let slot_grid = app.world().get::<Node>(sockets[0]).unwrap();
         assert_eq!(
-            app.world_mut()
-                .query::<&Control>()
-                .iter(app.world())
-                .filter(|control| matches!(control, Control::Socket(_)))
-                .count(),
-            2
+            slot_grid.grid_template_columns,
+            RepeatedGridTrack::minmax::<Vec<_>>(
+                GridTrackRepetition::AutoFit,
+                MinTrackSizingFunction::Px(164.),
+                MaxTrackSizingFunction::Fraction(1.),
+            ),
+            "slot columns must adapt to the comparison pane width"
         );
         assert_eq!(
             app.world_mut()

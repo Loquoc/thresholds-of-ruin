@@ -22,6 +22,7 @@ const SURFACES: &[(&str, &str)] = &[
     ("stone.limestone", "pale limestone"),
     ("stone.basalt", "charcoal basalt"),
     ("stone.granite", "speckled granite"),
+    ("stone.ashlar", "dressed stone blocks"),
     ("stone", "stone"),
     ("earth.clay", "clay"),
     ("earth.sand", "packed sand"),
@@ -52,6 +53,12 @@ const FINISHES: &[(&str, &str)] = &[
 
 const MARKS: &[(&str, &str)] = &[
     ("relief.ribs", "shallow folds"),
+    ("relief.flowstone", "folds of flowstone"),
+    ("relief.columns", "basalt columns"),
+    ("relief.ropy", "ropy lava ridges"),
+    ("relief.spiral", "carved spirals"),
+    ("relief.panel", "carved wall panels"),
+    ("relief.coffer", "recessed coffers"),
     ("relief.incised", "incised lines"),
     ("relief", "carved relief"),
     ("mark.band", "thin mineral banding"),
@@ -61,10 +68,14 @@ const MARKS: &[(&str, &str)] = &[
     ("mark", "surface markings"),
     ("cover.scatter", "scattered grit"),
     ("cover.growth", "clinging moss"),
+    ("cover.ash", "patches of ash"),
     ("cover", "surface cover"),
     ("formation.crystal", "crystal clusters"),
     ("formation.spire", "stone spires"),
     ("formation.rubble", "loose rubble"),
+    ("formation.stalagmite", "stalagmites"),
+    ("formation.stalactite", "stalactites"),
+    ("formation.lava_drip", "hardened lava drips"),
     ("formation", "rock formations"),
 ];
 
@@ -297,19 +308,37 @@ pub fn resolve_face<'a>(
     }
 }
 
-/// Summarize an area's atmosphere and observed face marks for `look` / entry narration.
-///
-/// The area description itself uses `atmosphere` (the observer's current room),
-/// while each visible wall face resolves its decorations against that cell's
-/// own disclosed style in `cell_styles` (leaving unstyled cells unstyled when
-/// `cell_styles` is non-empty).
-pub fn describe_area_look(
-    atmosphere: &AtmosphereView,
-    cell_styles: &[AtmosphereView],
-    cells: &[CellView],
+/// Detailed appearance is observable only on a disclosed, lit face of a solid.
+pub fn visible_faces<'a>(
+    cell: &'a CellView,
+    atmosphere: Option<&'a AtmosphereView>,
+) -> impl Iterator<Item = ResolvedFace<'a>> + 'a {
+    (0..6)
+        .filter(move |face| cell.wall && cell.lit && cell.visible_faces & (1 << face) != 0)
+        .map(move |face| resolve_face(cell, face, atmosphere))
+}
+
+/// Report each distinct observed face description once, in observation order.
+pub fn inspect_faces<'a>(faces: impl Iterator<Item = ResolvedFace<'a>>) -> Vec<String> {
+    let mut descriptions = Vec::new();
+    for description in faces.filter_map(|face| face.describe_inspection()) {
+        if !descriptions.contains(&description) {
+            descriptions.push(description);
+        }
+    }
+    descriptions
+}
+
+/// Summarize the observer's area and marks on lit faces, including other visible areas.
+pub fn describe_area_look<'a>(
+    atmosphere: Option<&AtmosphereView>,
+    cells: &'a [CellView],
+    cell_atmosphere: impl Fn(&CellView) -> Option<&'a AtmosphereView>,
 ) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(surface) = atmosphere.surface.as_deref() {
+    if let Some((atmosphere, surface)) =
+        atmosphere.and_then(|a| a.surface.as_deref().map(|s| (a, s)))
+    {
         let surf = describe_surface(surface);
         let fin = atmosphere.finish.as_deref().map(describe_finish);
         let form = atmosphere.form.as_deref().map(describe_form);
@@ -328,21 +357,7 @@ pub fn describe_area_look(
     let mut seen_marks: Vec<&'static str> = Vec::new();
     let mut saw_cut = false;
     for cell in cells {
-        if !cell.wall || cell.visible_faces == 0 {
-            continue;
-        }
-        let cell_atmo = if let Some(idx) = cell.style {
-            cell_styles.get(idx as usize)
-        } else if cell_styles.is_empty() {
-            Some(atmosphere)
-        } else {
-            None
-        };
-        for face in 0..6u8 {
-            if cell.visible_faces & (1u8 << face) == 0 {
-                continue;
-            }
-            let resolved = resolve_face(cell, face, cell_atmo);
+        for resolved in visible_faces(cell, cell_atmosphere(cell)) {
             if resolved.overridden && resolved.form == Some("shell.cut") {
                 saw_cut = true;
             }
@@ -360,7 +375,10 @@ pub fn describe_area_look(
     if !seen_marks.is_empty() {
         parts.push(format!("Visible faces show {}.", seen_marks.join(", ")));
     }
-    if let Some(effect) = atmosphere.effect.as_deref().and_then(describe_effect) {
+    if let Some(effect) = atmosphere
+        .and_then(|a| a.effect.as_deref())
+        .and_then(describe_effect)
+    {
         parts.push(effect.into());
     }
     if parts.is_empty() {
@@ -409,6 +427,25 @@ mod tests {
             visible_faces,
             face_overrides: overrides,
             style: None,
+        }
+    }
+
+    #[test]
+    fn understone_recipes_name_distinct_forms_and_surfaces() {
+        assert_eq!(describe_surface("stone.ashlar"), "dressed stone blocks");
+        for (token, phrase) in [
+            ("relief.flowstone", "folds of flowstone"),
+            ("formation.stalagmite", "stalagmites"),
+            ("formation.stalactite", "stalactites"),
+            ("relief.columns", "basalt columns"),
+            ("formation.lava_drip", "hardened lava drips"),
+            ("relief.ropy", "ropy lava ridges"),
+            ("cover.ash", "patches of ash"),
+            ("relief.spiral", "carved spirals"),
+            ("relief.panel", "carved wall panels"),
+            ("relief.coffer", "recessed coffers"),
+        ] {
+            assert_eq!(describe_mark(token), phrase, "{token}");
         }
     }
 
@@ -517,7 +554,16 @@ mod tests {
         let unstyled = solid_cell("unstyled-0", 1 << 0, vec![]);
         far_cells.push(unstyled);
 
-        let look = describe_area_look(&near, &styles, &far_cells).unwrap();
+        let mut observation = crate::test_support::observation();
+        observation.atmosphere = Some(near);
+        observation.cell_styles = styles;
+        observation.visible_cells = far_cells;
+        let look = describe_area_look(
+            observation.atmosphere.as_ref(),
+            &observation.visible_cells,
+            |cell| observation.cell_atmosphere(cell),
+        )
+        .unwrap();
         // Near room's ribs must NOT be reported on far-room or unstyled walls.
         assert!(
             !look.contains("shallow folds"),

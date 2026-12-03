@@ -404,6 +404,32 @@ pub struct World {
     pub(crate) sight: crate::sight_cache::SightCache,
 }
 
+/// The immutable gravity fields at an observation boundary. Retaining a
+/// snapshot shares both maps; only styled cells need to look up a vector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GravitySnapshot {
+    regions: Shared<BTreeMap<RegionId, [i32; 3]>>,
+    cells: Shared<BTreeMap<Location, [i32; 3]>>,
+}
+
+impl GravitySnapshot {
+    pub fn at(&self, at: Location) -> Option<[i32; 3]> {
+        effective_gravity(&self.regions, &self.cells, at)
+    }
+
+    pub fn shares_storage(&self, other: &Self) -> bool {
+        self.regions.shares_storage(&other.regions) && self.cells.shares_storage(&other.cells)
+    }
+}
+
+fn effective_gravity(
+    regions: &BTreeMap<RegionId, [i32; 3]>,
+    cells: &BTreeMap<Location, [i32; 3]>,
+    at: Location,
+) -> Option<[i32; 3]> {
+    cells.get(&at).or_else(|| regions.get(&at.region)).copied()
+}
+
 fn no_doors(doors: &Shared<BTreeMap<Location, Door>>) -> bool {
     doors.is_empty()
 }
@@ -1530,7 +1556,11 @@ impl World {
     /// opening. Several incompatible transforms leave the geometry unresolved.
     fn rim_step(&self, from: Location, direction: Direction) -> Option<(Location, u8)> {
         let mut projected = None;
-        for passage in self.exits(from.region).filter(|p| p.direction == direction) {
+        // Transport stairs have a landing but no physical rim on this plane.
+        for passage in self
+            .exits(from.region)
+            .filter(|p| p.direction == direction && !self.is_stair(p.from, p.direction))
+        {
             let a = passage.from.position;
             let b = from.position;
             let same_plane = match direction {
@@ -1574,10 +1604,13 @@ impl World {
     }
 
     pub fn gravity(&self, at: Location) -> Option<[i32; 3]> {
-        self.cell_gravity
-            .get(&at)
-            .or_else(|| self.region_gravity.get(&at.region))
-            .copied()
+        effective_gravity(&self.region_gravity, &self.cell_gravity, at)
+    }
+    pub fn gravity_snapshot(&self) -> GravitySnapshot {
+        GravitySnapshot {
+            regions: self.region_gravity.clone(),
+            cells: self.cell_gravity.clone(),
+        }
     }
     pub fn has_gravity(&self) -> bool {
         !self.region_gravity.is_empty() || !self.cell_gravity.is_empty()
@@ -1861,11 +1894,16 @@ mod gravity_sharing_tests {
         original.set_gravity(region, [0, 0, -1]).unwrap();
         original.set_cell_gravity(at, [0; 3]).unwrap();
         let mut edited = original.clone();
+        let retained = original.gravity_snapshot();
+        assert!(retained.shares_storage(&edited.gravity_snapshot()));
         assert!(edited
             .region_gravity
             .shares_storage(&original.region_gravity));
         assert!(edited.cell_gravity.shares_storage(&original.cell_gravity));
         edited.set_cell_gravity(at, [0, 0, 1]).unwrap();
+        assert!(!retained.shares_storage(&edited.gravity_snapshot()));
+        assert_eq!(retained.at(at), Some([0; 3]));
+        assert_eq!(edited.gravity_snapshot().at(at), Some([0, 0, 1]));
         assert_eq!(original.gravity(at), Some([0; 3]));
         assert_eq!(edited.gravity(at), Some([0, 0, 1]));
         assert!(edited

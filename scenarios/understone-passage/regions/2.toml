@@ -1,0 +1,15 @@
+id = 2
+name = "Cinder Tube"
+zone = "tube"
+size = [8, 7, 3]
+chamber = true
+lit = true
+gravity = [0, 0, -1]
+anchors = { gate = [0, 3, 0], descent = [5, 3, 0] }
+places = [{ at = [5, 3, 0], name = "Cistern Steps" }]
+walls = [
+    [2, 0, 0], [2, 0, 1], [2, 0, 2], [2, 1, 0],
+    [3, 0, 0], [3, 0, 1], [6, 5, 0], [6, 6, 0], [6, 6, 1],
+    [7, 5, 0], [7, 5, 1], [7, 6, 0], [7, 6, 1], [7, 6, 2],
+]
+portals = [{ at = [0, 3, 0], direction = "west", to = "1/gate", height = 2 }]

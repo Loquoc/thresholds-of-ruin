@@ -4070,33 +4070,19 @@ pub fn describe(
         )
     {
         let target_z = if tile.kind == crate::map::Kind::Floor {
-            o.position.z - 1
+            o.position.z.checked_sub(1)
         } else {
-            o.position.z
+            Some(tile.position.z)
         };
-        if let Some(cell) = o.visible_cells.iter().find(|c| {
-            c.wall
-                && c.visible_faces != 0
-                && c.position.x == x
-                && c.position.y == y
-                && c.position.z == target_z
-        }) {
-            let preferred =
-                if tile.kind == crate::map::Kind::Floor && (cell.visible_faces & (1 << 5)) != 0 {
-                    Some(5u8)
-                } else {
-                    (0..6u8).find(|f| cell.visible_faces & (1u8 << f) != 0)
-                };
-            if let Some(face) = preferred {
-                let resolved = tor_client_common::atmosphere::resolve_face(
-                    cell,
-                    face,
-                    o.cell_atmosphere(cell),
-                );
-                if let Some(desc) = resolved.describe_inspection() {
-                    out.push(' ');
-                    out.push_str(&desc);
-                }
+        if let Some(cell) = o
+            .visible_cells
+            .iter()
+            .find(|c| c.position.x == x && c.position.y == y && Some(c.position.z) == target_z)
+        {
+            let faces = tor_client_common::atmosphere::visible_faces(cell, o.cell_atmosphere(cell));
+            for description in tor_client_common::atmosphere::inspect_faces(faces) {
+                out.push(' ');
+                out.push_str(&description);
             }
         }
     }

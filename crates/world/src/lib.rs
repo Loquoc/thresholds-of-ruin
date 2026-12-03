@@ -67,9 +67,9 @@ pub const CELL_SIZE_FEET: u32 = 5;
 
 pub use topology::checkpoint as checkpoint_worlds;
 pub use topology::{
-    ConcealedFeatureId, Concealment, Direction, Door, Location, NamedAnchor, Passage, Region,
-    RegionId, RegionSlice, Trap, TrapDuration, TrapFamily, TrapKind, World, WorldError,
-    MAX_DOOR_HEIGHT,
+    ConcealedFeatureId, Concealment, Direction, Door, GravitySnapshot, Location, NamedAnchor,
+    Passage, Region, RegionId, RegionSlice, Trap, TrapDuration, TrapFamily, TrapKind, World,
+    WorldError, MAX_DOOR_HEIGHT,
 };
 
 /// Integer cell position in a region's local coordinate system.
@@ -195,7 +195,7 @@ pub use shared::{Shared, SharedIdentity};
 
 mod rotation;
 pub use planes::{overlap_groups, Overlap, OverlapRange, PlaneId, MAX_OVERLAP_SCALE};
-pub use rotation::{compose_rotation, inverse_rotation, rotate_vector};
+pub use rotation::{compose_rotation, inverse_rotation, observer_unit_gravity, rotate_vector};
 
 mod reach;
 mod sight3d;

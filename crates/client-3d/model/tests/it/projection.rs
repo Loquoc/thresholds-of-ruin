@@ -1151,3 +1151,34 @@ fn chapel_ghost_optics_use_the_observers_plane_without_inventing_targets() {
     observed.plane.as_mut().unwrap().plane.description = "an unrelated plane".into();
     check(observed, CreatureModel::Ghost);
 }
+
+#[test]
+fn an_unindexed_cell_uses_the_area_only_with_an_empty_style_table() {
+    let mut observed = observation();
+    let stone = tor_protocol::AtmosphereView {
+        surface: Some("stone.ashlar".into()),
+        ..Default::default()
+    };
+    observed.atmosphere = Some(stone.clone());
+    let mut projected = view(&from_observation(observed), &Palette::default());
+    let cell = tor_protocol::CellView {
+        key: "plain".into(),
+        position: projected.feet,
+        wall: true,
+        material: "stone".into(),
+        lit: true,
+        door: None,
+        trap: None,
+        asset: None,
+        stairs_up: false,
+        stairs_down: false,
+        place_hint: false,
+        object_presentation: None,
+        visible_faces: 1,
+        face_overrides: vec![],
+        style: None,
+    };
+    assert_eq!(projected.cell_atmosphere(&cell), Some(&stone));
+    projected.cell_styles.push(stone);
+    assert!(projected.cell_atmosphere(&cell).is_none());
+}

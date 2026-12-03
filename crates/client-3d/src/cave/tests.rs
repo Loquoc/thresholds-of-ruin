@@ -1,6 +1,170 @@
 use super::*;
 use bevy::render::mesh::VertexAttributeValues;
 
+#[test]
+fn concept_silhouettes_fit_wall_feet_and_travel_lanes() {
+    use tor_client_common::atmosphere::ResolvedFace;
+    use tor_protocol::{AtmosphereView, DecorationCoverage, DecorationRuleView, FaceSelector};
+
+    let style = CaveStyle::from_atmosphere(Some(&AtmosphereView {
+        surface: Some("stone.limestone".into()),
+        form: Some("shell.coursed".into()), // Flat reference plane to measure the actual relief.
+        gravity: Some([0, 0, -1]),
+        decorations: vec![DecorationRuleView {
+            id: "caps".into(),
+            pattern: "formation.stalagmite".into(),
+            on: FaceSelector::Support,
+            coverage: DecorationCoverage::Sparse,
+            tone: None,
+        }],
+        ..Default::default()
+    }));
+    assert!(
+        !style.formations,
+        "attached calcite enabled legacy crystal dressing"
+    );
+    let points = |mark: &str, dir: IVec3, footwall: bool, blocked: bool| {
+        let mut cave = CaveWorld::default();
+        let solid = Solid {
+            key: 53,
+            seen: true,
+            lit: false,
+        };
+        let mut solids = HashMap::from([(IVec3::ZERO, solid)]);
+        if footwall {
+            solids.insert(dir + IVec3::X, solid);
+        }
+        cave.update(
+            solids,
+            HashMap::from([(dir, Appearance::Unlit)]),
+            if blocked {
+                HashSet::from([dir])
+            } else {
+                HashSet::new()
+            },
+        );
+        let face = bevy_dir_to_tor_face(dir).unwrap();
+        let mut faces = FaceStyle::default();
+        faces.set_resolved(
+            face,
+            &ResolvedFace {
+                marks: vec![mark],
+                ..Default::default()
+            },
+        );
+        cave.update_styles(
+            HashMap::from([(IVec3::ZERO, style)]),
+            HashMap::from([(IVec3::ZERO, faces)]),
+        );
+        let mut shell = Builder {
+            coverage: Appearance::Unlit,
+            ..Default::default()
+        };
+        cave.face(&mut shell, IVec3::ZERO, dir, Vec3::ONE, style);
+        assert!(shell.colors.iter().all(|c| c[3] == 0.5));
+        shell
+            .positions
+            .into_iter()
+            .map(Vec3::from_array)
+            .collect::<Vec<_>>()
+    };
+    for mark in ["relief.flowstone", "relief.columns"] {
+        let mesh = points(mark, IVec3::Z, false, false);
+        let (low, high) = mesh
+            .iter()
+            .map(|p| p.z - 0.5)
+            .fold((0.0_f32, 0.0_f32), |(lo, hi), depth| {
+                (lo.min(depth), hi.max(depth))
+            });
+        assert!(
+            high - low > 0.14,
+            "{mark} is too flat to break the wall silhouette: {low}..{high}"
+        );
+    }
+    let clusters = points("formation.stalagmite", IVec3::Y, true, false);
+    assert!(
+        clusters.iter().any(|p| p.y > 0.64),
+        "missing a readable wall-foot silhouette"
+    );
+    assert!(
+        clusters.iter().filter(|p| p.y > 0.53).all(|p| p.x > 0.17),
+        "spike entered the clear lane"
+    );
+    let open_floor = points("formation.stalagmite", IVec3::Y, false, false);
+    assert!(
+        open_floor.iter().all(|p| p.y <= 0.521),
+        "a tall spike grew in the open floor"
+    );
+    let stair = points("formation.stalagmite", IVec3::Y, true, true);
+    assert!(
+        stair.iter().all(|p| p.y <= 0.5),
+        "spike protruded into a real stair"
+    );
+    let ropes = points("relief.ropy", IVec3::Y, false, false);
+    assert!(
+        ropes.iter().any(|p| p.y > 0.508) && ropes.iter().all(|p| p.y <= 0.521),
+        "ropy lava should be shallow walking relief"
+    );
+}
+
+#[test]
+fn mixed_forms_share_edge_vertices_across_chunks() {
+    let left = IVec3::new(CHUNK - 1, 0, 0);
+    let right = left + IVec3::X;
+    let solid = Solid {
+        key: 7,
+        seen: true,
+        lit: true,
+    };
+    let mut cave = CaveWorld::default();
+    cave.update(
+        HashMap::from([(left, solid), (right, solid), (left + IVec3::Z, solid)]),
+        HashMap::new(),
+        HashSet::new(),
+    );
+    let masonry = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Stone,
+        ..Default::default()
+    };
+    let mut carving = FaceStyle::default();
+    carving.set_resolved(
+        1,
+        &tor_client_common::atmosphere::ResolvedFace {
+            marks: vec!["relief.flowstone"],
+            ..Default::default()
+        },
+    );
+    let dirty = cave.update_styles(
+        HashMap::from([(right, masonry)]),
+        HashMap::from([(left + IVec3::Z, carving)]),
+    );
+    assert!(dirty.contains(&chunk_of(left)) && dirty.contains(&chunk_of(right)));
+    let natural = cave.build(chunk_of(left)).rock.unwrap();
+    let built = cave.build(chunk_of(right)).styled_rock.pop().unwrap().1;
+    let points = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(VertexAttributeValues::Float32x3(points)) => points.clone(),
+        _ => panic!("missing rock positions"),
+    };
+    let natural = points(&natural);
+    let built = points(&built);
+    // The straight masonry floor meets the cave floor across this chunk edge.
+    for j in 0..=N {
+        let point = [CHUNK as f32 - 0.5, 0.5, (2 * j - N) as f32 / (2 * N) as f32];
+        assert!(built.contains(&point));
+        assert!(natural.contains(&point), "open seam at {point:?}");
+        // Around the inside of this L the two exposed walls belong to
+        // diagonal solids. Both share a vertical rim, fine relief against
+        // plain coursed stone.
+        let corner = [point[0], point[2], 0.5];
+        assert!(built.contains(&corner));
+        assert!(
+            natural.contains(&corner),
+            "open inside corner at {corner:?}"
+        );
+    }
+}
+
 fn cave(key: u64, seen: bool, lit: bool, above_lit: bool) -> CaveWorld {
     let mut world = CaveWorld::default();
     world.update(
@@ -190,6 +354,7 @@ fn three_rock_presets_and_relief_cut_styles_produce_distinct_geometry() {
                 relief_faces: 1 << 5,
                 incised_faces: 0,
                 cut_faces: 0,
+                ..Default::default()
             },
         )]),
     );
@@ -212,6 +377,7 @@ fn three_rock_presets_and_relief_cut_styles_produce_distinct_geometry() {
                 relief_faces: 0,
                 incised_faces: 0,
                 cut_faces: 1 << 5,
+                ..Default::default()
             },
         )]),
     );
@@ -350,32 +516,21 @@ fn adjacent_cells_with_different_forms_share_exact_edge_vertices() {
         HashMap::new(),
     );
     let built = world.build(IVec3::ZERO);
-    let extract_seam = |mesh: &Mesh| -> Vec<[i32; 3]> {
+    let extract_seam = |mesh: &Mesh| -> Vec<f32> {
         let Some(VertexAttributeValues::Float32x3(pts)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
             panic!("expected positions");
         };
-        let mut seam: Vec<[i32; 3]> = pts
+        let mut seam: Vec<f32> = pts
             .iter()
-            .filter(|p| (p[0] - 0.5).abs() < 1e-4 && (p[1] - 0.5).abs() < 1e-4)
-            .map(|p| {
-                [
-                    (p[0] * 1000.0).round() as i32,
-                    (p[1] * 1000.0).round() as i32,
-                    (p[2] * 1000.0).round() as i32,
-                ]
-            })
+            .filter(|p| p[0] == 0.5 && p[1] == 0.5)
+            .map(|p| p[2])
             .collect();
-        seam.sort();
+        seam.sort_by(f32::total_cmp);
         seam.dedup();
         seam
     };
-    let sculpted_mesh = built
-        .styled_rock
-        .iter()
-        .find(|(s, _)| *s == CaveSurface::Sculpted)
-        .map(|(_, m)| m)
-        .expect("sculpted mesh");
+    let sculpted_mesh = built.rock.as_ref().expect("sculpted mesh");
     let coursed_mesh = built
         .styled_rock
         .iter()
@@ -384,7 +539,13 @@ fn adjacent_cells_with_different_forms_share_exact_edge_vertices() {
         .expect("coursed mesh");
     let sculpted_seam = extract_seam(sculpted_mesh);
     let coursed_seam = extract_seam(coursed_mesh);
-    assert!(!sculpted_seam.is_empty());
+    let expected: Vec<_> = (0..=N)
+        .map(|i| (2 * i - N) as f32 / (2 * N) as f32)
+        .collect();
+    assert_eq!(
+        coursed_seam, expected,
+        "the full floor edge must be present"
+    );
     assert_eq!(
         sculpted_seam, coursed_seam,
         "shared edge vertices between Sculpted and Coursed panels must match identically"

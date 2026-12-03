@@ -586,6 +586,499 @@ fn project_terrain(
 }
 
 #[test]
+fn concept_kit_marks_are_attached_keyed_and_face_scoped() {
+    use bevy::render::mesh::VertexAttributeValues;
+    use tor_protocol::{AtmosphereView, FaceOverrideView};
+
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    let mut render = |surface: &str, mark: &str, key: &str, visible_faces: u8| {
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            fixture.0.actors.clear();
+            fixture.0.cell_styles = vec![AtmosphereView {
+                form: Some(
+                    if surface == "stone.ashlar" {
+                        "shell.coursed"
+                    } else {
+                        "shell.sculpted"
+                    }
+                    .into(),
+                ),
+                surface: Some(surface.into()),
+                ..Default::default()
+            }];
+            let cell = &mut fixture.0.visible[0];
+            cell.style = Some(0);
+            cell.wall = true;
+            cell.key = key.into();
+            cell.visible_faces = visible_faces;
+            cell.face_overrides = vec![FaceOverrideView {
+                face: 1,
+                marks: if mark.is_empty() {
+                    vec![]
+                } else {
+                    vec![mark.into()]
+                },
+                ..Default::default()
+            }];
+        }
+        app.update();
+        let mut game = app.world_mut().resource_mut::<Game>();
+        let chunk = game.cave.build(IVec3::ZERO);
+        assert!(chunk.lights.is_empty() && chunk.crystals.iter().all(Option::is_none));
+        assert!(game.items.is_empty());
+        let mesh = &chunk.styled_rock[0].1;
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing points")
+        };
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("missing colors")
+        };
+        (points.clone(), colors.clone())
+    };
+    for (surface, mark) in [
+        ("stone.limestone", "relief.flowstone"),
+        ("stone.limestone", "mark.band"),
+        ("stone.limestone", "formation.stalagmite"),
+        ("stone.limestone", "formation.stalactite"),
+        ("stone.ashlar", "relief.spiral"),
+        ("stone.ashlar", "relief.panel"),
+        ("stone.ashlar", "relief.incised"),
+        ("stone.ashlar", "relief.coffer"),
+        ("stone.basalt", "relief.columns"),
+        ("stone.basalt", "formation.lava_drip"),
+        ("stone.basalt", "relief.ropy"),
+        ("stone.basalt", "mark.stain"),
+        ("stone.basalt", "cover.ash"),
+    ] {
+        let plain = render(surface, "", "one", 2);
+        let marked = render(surface, mark, "one", 2);
+        assert!(marked != plain, "{mark} had no visible effect");
+        if matches!(mark, "cover.ash" | "mark.stain") {
+            assert_eq!(
+                marked.0, plain.0,
+                "flat pigment changed the mesh for {mark}"
+            );
+        }
+        assert!(
+            render(surface, mark, "one", 1) == plain,
+            "{mark} leaked onto the opposite face"
+        );
+        assert!(
+            render(surface, mark, "two", 2) != marked,
+            "{mark} ignored its cell identity"
+        );
+        assert!(
+            render(surface, mark, "one", 2) == marked,
+            "{mark} changed on revisit"
+        );
+    }
+}
+
+#[test]
+fn overhead_kit_uses_only_a_disclosed_wall_edge_and_keeps_the_room_open() {
+    use bevy::render::mesh::VertexAttributeValues;
+    use tor_protocol::{AtmosphereView, FaceOverrideView};
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    let mut render = |face_mask: u8, support: bool, marked: bool| {
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            let mut cell = fixture.0.visible[0].clone();
+            fixture.0.actors.clear();
+            fixture.0.cell_styles = vec![AtmosphereView {
+                surface: Some("stone.ashlar".into()),
+                form: Some("shell.coursed".into()),
+                ..Default::default()
+            }];
+            cell.wall = true;
+            cell.style = Some(0);
+            cell.face_overrides.clear();
+            cell.position = Position { x: 1, y: 2, z: 3 };
+            cell.visible_faces = face_mask;
+            cell.key = "observed-ceiling".into();
+            if marked {
+                cell.face_overrides.push(FaceOverrideView {
+                    face: 4,
+                    marks: vec!["relief.coffer".into()],
+                    ..Default::default()
+                });
+            }
+            fixture.0.visible = vec![cell.clone()];
+            if support {
+                for z in 0..=2 {
+                    cell.key = format!("wall-{z}");
+                    cell.position = Position { x: 1, y: 3, z };
+                    cell.visible_faces = 1 << 2;
+                    cell.face_overrides.clear();
+                    fixture.0.visible.push(cell.clone());
+                }
+            }
+        }
+        app.update();
+        let mut game = app.world_mut().resource_mut::<Game>();
+        let offset = bevy_cell(game.offset).as_vec3();
+        let chunk = crate::cave::chunk_of(bevy_cell(game.offset + IVec3::new(1, 2, 3)));
+        let built = game.cave.build(chunk);
+        built
+            .styled_rock
+            .iter()
+            .flat_map(|(_, mesh)| {
+                let Some(VertexAttributeValues::Float32x3(v)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("missing vertices")
+                };
+                v.iter().map(|v| Vec3::from_array(*v) - offset)
+            })
+            .filter(|p| p.y > 2.35 && p.z < 2.48)
+            .collect::<Vec<_>>()
+    };
+    let lip = render(1 << 4, true, true);
+    assert!(
+        !lip.is_empty(),
+        "visible ceiling coffer next to its actual supporting wall disappeared"
+    );
+    assert!(
+        lip.iter().all(|p| p.z > 2.10),
+        "the ceiling covered the open center of the cell"
+    );
+    for (mask, support, marked) in [
+        (1 << 5, true, true),
+        (1 << 4, false, true),
+        (1 << 4, true, false),
+    ] {
+        assert!(
+            render(mask, support, marked).is_empty(),
+            "fabricated an overhead detail"
+        );
+    }
+}
+
+#[test]
+fn adjoining_cut_walls_fill_the_entire_perimeter_across_a_negative_chunk_seam() {
+    use bevy::render::mesh::VertexAttributeValues;
+    use tor_protocol::AtmosphereView;
+
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        let view = &mut fixture.0;
+        view.actors.clear();
+        view.cell_styles = ["shell.sculpted", "shell.packed", "shell.coursed"]
+            .map(|form| AtmosphereView {
+                form: Some(form.into()),
+                surface: Some("stone.limestone".into()),
+                ..Default::default()
+            })
+            .into();
+        let template = view.visible[0].clone();
+        view.visible = (-10..=-7)
+            .zip([0, 0, 1, 2])
+            .map(|(x, style)| {
+                let mut wall = template.clone();
+                wall.wall = true;
+                wall.position.x = x;
+                wall.position.y = -3;
+                wall.position.z = 0;
+                wall.key = format!("perimeter-{x}");
+                wall.style = Some(style);
+                wall
+            })
+            .collect();
+    }
+    app.update();
+    let mut game = app.world_mut().resource_mut::<Game>();
+    let offset = bevy_cell(game.offset);
+    let mut cap = Vec::new();
+    for x in [-9, -8] {
+        let chunk = game
+            .cave
+            .build(crate::cave::chunk_of(offset + IVec3::new(x, 0, -3)));
+        for mesh in chunk
+            .rock
+            .into_iter()
+            .chain(chunk.styled_rock.into_iter().map(|(_, m)| m))
+        {
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("missing wall geometry");
+            };
+            for tri in positions.as_chunks::<3>().0 {
+                let p = tri.map(|v| Vec3::from_array(v) - offset.as_vec3());
+                if p.iter().all(|v| (v.y + 0.15).abs() < 1e-5) {
+                    cap.push(p.map(|v| Vec2::new(v.x, v.z)));
+                }
+            }
+        }
+    }
+    // The old cut left front and back skins with background visible between
+    // them. Check the whole width and depth of the strip, including joins.
+    for i in 0..151 {
+        for j in 0..27 {
+            let q = Vec2::new(-10.29 + i as f32 * 0.024, -3.32 + j as f32 * 0.0245);
+            assert!(cap.iter().any(|p| (0..3).all(|k| {
+                (p[(k + 1) % 3] - p[k]).perp_dot(q - p[k]) <= 1e-6
+            })), "background visible through perimeter at {q}");
+        }
+    }
+    // Two caps meeting inside the row must use the very same segments.
+    // Point sampling alone misses fine cracks and overlaps from opposite diagonals.
+    let mut edges = std::collections::BTreeMap::new();
+    for p in cap {
+        let points = p.map(|v| (v * 10000.0).round().as_ivec2().to_array());
+        for i in 0..3 {
+            let (a, b) = (points[i], points[(i + 1) % 3]);
+            if a != b {
+                *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+    }
+    for ((a, b), count) in edges {
+        let mid = (IVec2::from_array(a) + IVec2::from_array(b)).as_vec2() / 20000.0;
+        if (-9.8..-7.2).contains(&mid.x) && (mid.y + 3.0).abs() < 0.26 {
+            assert_eq!(count, 2, "unmatched or overlapping cut surface at {mid}");
+        }
+    }
+}
+
+#[test]
+fn cut_walls_have_a_closed_cross_section_and_stable_mask_owner() {
+    use bevy::render::mesh::VertexAttributeValues;
+    use tor_protocol::AtmosphereView;
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.actors.clear();
+        fixture.0.cell_styles = vec![AtmosphereView {
+            surface: Some("stone.ashlar".into()),
+            form: Some("shell.coursed".into()),
+            ..Default::default()
+        }];
+        let cell = &mut fixture.0.visible[0];
+        cell.wall = true;
+        cell.style = Some(0);
+    }
+    app.update();
+    let mut game = app.world_mut().resource_mut::<Game>();
+    let at = bevy_cell(IVec3::X + game.offset);
+    let chunk = game.cave.build(crate::cave::chunk_of(at));
+    let mesh = &chunk.styled_rock[0].1;
+    let Some(VertexAttributeValues::Float32x2(owners)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+    else {
+        panic!("walls have no per-triangle source column for camera cutaway")
+    };
+    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!("missing wall positions")
+    };
+    let mut area = 0.0;
+    for (uv, tri) in owners
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(points.as_chunks::<3>().0)
+    {
+        assert_eq!(uv[0], uv[1]);
+        assert_eq!(uv[1], uv[2]);
+        assert_eq!(uv[0][0].floor() as i32, at.x);
+        assert_eq!(uv[0][1].floor() as i32, at.z);
+        if (uv[0][0].fract().abs() - 0.25).abs() < 1e-4 {
+            let p = tri.map(Vec3::from_array);
+            assert!(p.iter().all(|v| (v.y - (at.y as f32 - 0.15)).abs() < 1e-4));
+            area += (p[1] - p[0]).cross(p[2] - p[0]).y * 0.5;
+        }
+    }
+    assert!(
+        (area - 1.0).abs() < 1e-4,
+        "missing or overlapping cut-wall cap (area {area})"
+    );
+}
+
+#[test]
+fn rotated_occurrences_of_one_rock_keep_their_own_mesh_style_and_memory() {
+    use bevy::render::mesh::VertexAttributeValues;
+    use tor_protocol::{AtmosphereView, FaceOverrideView, RememberedMapCell};
+
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    let walls = {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        let view = &mut fixture.0;
+        view.actors.clear();
+        view.cell_styles = [[0, 0, -1], [1, 0, 0]]
+            .map(|gravity| AtmosphereView {
+                surface: Some("stone.basalt".into()),
+                form: Some("shell.coursed".into()),
+                gravity: Some(gravity),
+                ..Default::default()
+            })
+            .into();
+        // Keep a unique anchor as the two sightings recede into chart memory.
+        let anchor = view.visible[0].clone();
+        let walls = [(2, 0), (5, 1)].map(|(x, style)| CellView {
+            key: "same-rock".into(),
+            position: Position { x, y: 0, z: 0 },
+            wall: true,
+            style: Some(style),
+            visible_faces: 1 << 1,
+            face_overrides: vec![FaceOverrideView {
+                face: 1,
+                marks: vec!["formation.lava_drip".into()],
+                ..Default::default()
+            }],
+            ..anchor.clone()
+        });
+        view.visible.extend(walls.clone());
+        walls
+    };
+    let check = |app: &App, seen| {
+        let game = app.world().resource::<Game>();
+        for (wall, expected) in walls.iter().zip([IVec3::Y, IVec3::NEG_X]) {
+            let at = bevy_cell(ivec(wall.position));
+            assert_eq!(game.cave.solids[&at].seen, seen);
+            let style = game.cave.cell_styles[&at];
+            assert_eq!(style.surface, crate::cave::CaveSurface::Basalt);
+            assert_eq!(style.support_dir, expected, "mesh style at {at}");
+        }
+    };
+    app.update();
+    check(&app, true);
+    // The same mark on +X projects farther from the overhead face at x=5
+    // than from the upright wall at x=2. Sample their emitted basalt vertices.
+    {
+        let mut game = app.world_mut().resource_mut::<Game>();
+        let chunk = game.cave.build(crate::cave::chunk_of(IVec3::X * 2));
+        let (_, basalt) = chunk
+            .styled_rock
+            .iter()
+            .find(|(surface, _)| *surface == crate::cave::CaveSurface::Basalt)
+            .unwrap();
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            basalt.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("basalt has no vertices");
+        };
+        let peak = |x: f32| {
+            points
+                .iter()
+                .map(|p| p[0] - (x + 0.5))
+                .filter(|&distance| (0.0..0.5).contains(&distance))
+                .fold(0.0, f32::max)
+        };
+        assert!(peak(2.0) > 0.0 && peak(5.0) > peak(2.0) + 0.03);
+    }
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.visible.truncate(1);
+        // The observer moved one step. Recorded positions follow the anchor.
+        fixture.0.visible[0].position.x -= 1;
+        fixture.0.memory = walls
+            .iter()
+            .map(|wall| RememberedMapCell {
+                key: wall.key.clone(),
+                position: Position {
+                    x: wall.position.x - 1,
+                    ..wall.position
+                },
+                wall: true,
+                material: wall.material.clone(),
+                asset: None,
+                object_presentation: None,
+                place_hint: false,
+                door: None,
+                trap: None,
+                stairs_up: false,
+                stairs_down: false,
+                ground_items: vec![],
+            })
+            .collect();
+    }
+    app.update();
+    check(&app, false);
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.memory.clear();
+        fixture.0.visible[0].position.x += 1;
+        fixture.0.visible.extend(walls.iter().rev().cloned());
+    }
+    app.update();
+    check(&app, true);
+}
+
+#[test]
+fn chart_memory_uses_only_the_style_observed_for_that_cell() {
+    use tor_protocol::{AtmosphereView, RememberedMapCell};
+
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    let masonry = AtmosphereView {
+        surface: Some("stone.ashlar".into()),
+        form: Some("shell.coursed".into()),
+        ..Default::default()
+    };
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.actors.clear();
+        let wall = &mut fixture.0.visible[0];
+        wall.wall = true;
+        wall.key = "plain-wall".into();
+    }
+    app.update();
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        let old_wall = &fixture.0.visible[0];
+        let remembered = RememberedMapCell {
+            key: old_wall.key.clone(),
+            position: old_wall.position,
+            wall: true,
+            material: "stone".into(),
+            asset: None,
+            door: None,
+            trap: None,
+            object_presentation: None,
+            place_hint: false,
+            stairs_up: false,
+            stairs_down: false,
+            ground_items: vec![],
+        };
+        fixture.0.memory = vec![
+            RememberedMapCell {
+                key: "unseen-this-session".into(),
+                position: Position { x: 4, y: 0, z: 0 },
+                ..remembered.clone()
+            },
+            remembered,
+        ];
+        let current = &mut fixture.0.visible[0];
+        current.key = "ashlar".into();
+        current.position.x += 1;
+        current.style = Some(0);
+        fixture.0.atmosphere = Some(masonry.clone());
+        fixture.0.cell_styles = vec![masonry];
+    }
+    app.update();
+    let game = app.world().resource::<Game>();
+    for x in [1, 4] {
+        let pos = bevy_cell(IVec3::new(x, 0, 0) + game.offset);
+        assert!(!game.cave.solids[&pos].seen);
+        let style = game.cave.cell_styles.get(&pos).copied().unwrap_or_default();
+        assert_eq!(
+            style.surface,
+            crate::cave::CaveSurface::Sculpted,
+            "guessed a remembered wall style at {pos}"
+        );
+    }
+}
+
+#[test]
 fn remembered_terrain_builds_dim_geometry_without_decorative_lighting() {
     use tor_protocol::RememberedMapCell;
     let mut app = app(CreatureModel::Placeholder);

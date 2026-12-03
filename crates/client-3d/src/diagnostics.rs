@@ -61,6 +61,7 @@ pub(super) struct RenderEvidence<'w, 's> {
             &'static ComputedNode,
             &'static GlobalTransform,
             &'static InheritedVisibility,
+            &'static Interaction,
         ),
     >,
     panel_buttons: Query<
@@ -277,9 +278,9 @@ pub(super) fn capture(
             "comparison_slot":game.view.as_ref().and_then(|view|crate::equipment::comparison_slot(view,panel)),
             "query":panel.browser.query(),"filter":format!("{:?}",panel.browser.filter()),"selected":panel.browser.selected(),"search_focused":panel.search_focused,
             "shown":game.view.as_ref().map(|view|panel.browser.carried(view).map(|item|item.id).collect::<Vec<_>>()),
-            "controls":inventory_controls.iter().filter(|(_,_,_,visible)|visible.get()).map(|(control,node,transform,_)|{
+            "controls":inventory_controls.iter().filter(|(_,_,_,visible,_)|visible.get()).map(|(control,node,transform,_,interaction)|{
                 let size=window.single().map_or(Vec2::ONE,|w|Vec2::new(w.physical_width() as f32,w.physical_height() as f32));
-                let center=transform.translation();serde_json::json!({"control":format!("{control:?}"),"target":match control{crate::inventory::Control::Select(id)=>Some(*id),_=>None},"screen":[center.x/size.x,center.y/size.y],"size":node.size().to_array()})
+                let center=transform.translation();serde_json::json!({"control":format!("{control:?}"),"target":match control{crate::inventory::Control::Select(id)=>Some(*id),_=>None},"screen":[center.x/size.x,center.y/size.y],"size":node.size().to_array(),"hovered":*interaction==Interaction::Hovered})
             }).collect::<Vec<_>>()
         }))),
         "hud": game.as_ref().map(|game| serde_json::json!({
@@ -348,6 +349,7 @@ pub(super) fn capture(
         "failed_models": failed_models.iter().count(),
         "fatal": game.as_ref().is_some_and(|game| game.fatal),
         "busy": game.as_ref().is_some_and(|game| game.busy),
+        "playback_drained": game.as_ref().is_some_and(|game| game.playback.drained()),
         // Timeline content that arrived after input was released for it.
         "late_timeline_views": game.as_ref().map_or(0, |game| game.late_timeline_views),
         // The player's own walk: legs played, stops between chained legs, and

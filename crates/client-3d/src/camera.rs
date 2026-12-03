@@ -1,6 +1,10 @@
 //! Camera-relative controls and frame interpolation.
 use super::*;
 
+mod cutaway;
+
+type ActorLabelFilter = (With<Label>, Without<ActorBody>);
+
 #[cfg(test)]
 mod tests;
 
@@ -224,11 +228,17 @@ pub(super) fn update_cave_params(
     rig: Res<CameraRig>,
     palette: Res<Palette>,
     mut materials: ResMut<Assets<CaveMaterial>>,
-    camera: Query<&Transform, crate::portrait::ExplorationCamera>,
+    camera: Query<(&Transform, Option<&Projection>), crate::portrait::ExplorationCamera>,
+    game: Option<Res<Game>>,
+    bodies: Query<(&ActorBody, &Transform)>,
+    mut cutaway: Local<cutaway::Cutaway>,
 ) {
-    let Ok(eye) = camera.single() else {
+    let Ok((eye, projection)) = camera.single() else {
         return;
     };
+    let cut = game
+        .as_deref()
+        .map(|game| cutaway.update(game, eye, projection, &bodies));
     let floor = rig.focus.y - 0.65;
     let player = (rig.focus + Vec3::Y * 0.1).extend(floor);
     let camera = eye.translation.extend(1.55);
@@ -238,13 +248,22 @@ pub(super) fn update_cave_params(
         };
         // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
         // causing the renderer to recreate this material's GPU bind group.
-        if material.extension.params.player == player && material.extension.params.camera == camera
+        let params = &material.extension.params;
+        if params.player == player
+            && params.camera == camera
+            && cut.is_none_or(|(origin, words)| {
+                params.cut_origin == origin && &params.cut_columns == words
+            })
         {
             continue;
         }
         if let Some(material) = materials.get_mut(handle) {
             material.extension.params.player = player;
             material.extension.params.camera = camera;
+            if let Some((origin, words)) = cut {
+                material.extension.params.cut_origin = origin;
+                material.extension.params.cut_columns = *words;
+            }
         }
     }
 }
@@ -263,7 +282,7 @@ pub(super) fn follow_actors(
     time: Res<Time>,
     game: Option<Res<crate::Game>>,
     mut bodies: Query<(&mut ActorBody, &mut Transform, Option<&Visibility>)>,
-    mut labels: Query<(&mut Node, &mut Visibility), (With<Label>, Without<ActorBody>)>,
+    mut labels: Query<(&mut Node, &mut Visibility), ActorLabelFilter>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
 ) {
     let smooth = 1.0 - (-time.delta_secs() * 12.0).exp();

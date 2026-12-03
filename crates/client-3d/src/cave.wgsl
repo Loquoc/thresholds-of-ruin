@@ -1,6 +1,6 @@
 // Cave rock: stratified slate walls with mineral flecks; umber floors with
-// gravel, damp patches and faintly glowing moss. Rock between the camera and
-// the player dissolves in a dithered cutaway.
+// gravel, damp patches and faintly glowing moss. Known rock that obscures the
+// character's view is drawn as a capped cross section.
 #ifdef PREPASS_PIPELINE
 #import bevy_pbr::prepass_io::VertexOutput
 #ifndef CAVE_SHADOW_PASS
@@ -31,6 +31,8 @@ struct CaveParams {
     moss: vec4<f32>,
     accent: vec4<f32>,
     light: vec4<f32>,
+    cut_origin: vec4<i32>,
+    cut_columns: array<vec4<u32>, 32>,
 }
 
 @group(2) @binding(100) var<uniform> cave: CaveParams;
@@ -85,44 +87,50 @@ fn fbm(p: vec3<f32>) -> f32 {
     return sum;
 }
 
-fn bayer(frag: vec2<f32>) -> f32 {
-    let x = u32(frag.x) % 4u;
-    let y = u32(frag.y) % 4u;
-    var m = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
-    return (m[y * 4u + x] + 0.5) / 16.0;
+// Row-major visibility mask. The CPU traces the actual camera to disclosed
+// floor, actor and feature targets. Every triangle of a cell uses that cell's
+// single mask bit, so colour, depth and shadows share a closed, stable cut.
+fn cut_column(cell: vec2<i32>) -> bool {
+    let tile = cell - cave.cut_origin.xy;
+    if (any(tile < vec2<i32>(0)) || any(tile >= vec2<i32>(64))) {
+        return false;
+    }
+    let word = u32(tile.y) * 2u + u32(tile.x) / 32u;
+    return (cave.cut_columns[word / 4u][word % 4u] & (1u << (u32(tile.x) % 32u))) != 0u;
 }
 
-// Keep camera colour and normal/depth coverage identical down to the Bayer
-// pixel. Shadow views reuse this world-space opening; only its dithered
-// transition is sampled on the light's framebuffer instead of the camera's.
-fn discard_cutaway(wp: vec3<f32>, frag_coord: vec2<f32>) {
-    // Dissolve rock above the floor that stands between camera and player.
-    if (wp.y > cave.player.w + 0.12) {
-        let chest = cave.player.xyz;
-        let to_cam = normalize(cave.camera.xyz - chest);
-        let v = wp - chest;
-        let t = dot(v, to_cam);
-        // Only rock on the camera's side of the player, never behind it.
+fn discard_cutaway(in: VertexOutput) {
+    let wp = in.world_position.xyz;
+    if (cave.cut_origin.w < 0) {
+        // Offline art scenes carry a camera and its focus without a disclosure
+        // map. Their unbroken foreground cut also runs in the light pass.
+        if (wp.y <= cave.player.w + 0.45) { return; }
+        let v = wp - cave.player.xyz;
+        let to_cam = normalize(cave.camera.xyz - cave.player.xyz);
         let ahead = dot(v.xz, normalize(to_cam.xz));
-        // Walls down: rock on the camera's side stands only knee high, so the
-        // near row of every room (stairs, items, creatures) stays in view.
-        // The cut eases in just ahead of the player and dithers at its top.
-        let stub = cave.player.w + 0.45;
-        if (ahead > 0.6 && wp.y > stub) {
-            let edge = smoothstep(stub, stub + 0.3, wp.y) * smoothstep(0.6, 1.4, ahead);
-            if (edge > bayer(frag_coord)) {
-                discard;
-            }
-        }
-        if (t > -0.3 && ahead > 0.35) {
-            let perp = length(v - to_cam * t);
-            let r = cave.camera.w + max(t, 0.0) * 0.12;
-            let cut = smoothstep(r, r * 0.6, perp);
-            if (cut > bayer(frag_coord)) {
-                discard;
-            }
-        }
+        let t = dot(v, to_cam);
+        let radius = cave.camera.w + max(t, 0.0) * 0.12;
+        if (ahead > 1.0 || (ahead > 0.35 && t > -0.3 && length(v - to_cam * t) < radius)) { discard; }
+        return;
     }
+#ifdef VERTEX_UVS_A
+    // x fraction: 0 exterior, .25 solid cap, .5 normally buried side. The
+    // z fraction on a buried side encodes +X, -X, +Z, -Z in that order.
+    let tile_f = floor(in.uv + vec2(0.015625));
+    let owner = vec2<i32>(tile_f);
+    let tag = in.uv - tile_f;
+    let clipped = cut_column(owner);
+    let height = f32(cave.cut_origin.z) - 0.15;
+    if (tag.x > 0.375) {
+        var sides = array<vec2<i32>, 4>(vec2<i32>(1,0), vec2<i32>(-1,0), vec2<i32>(0,1), vec2<i32>(0,-1));
+        let neighbour = owner + sides[clamp(i32(round(tag.y * 8.0)), 0, 3)];
+        if (clipped || wp.y <= height || !cut_column(neighbour)) { discard; }
+    } else if (tag.x > 0.125) {
+        if (!clipped) { discard; }
+    } else if (clipped && wp.y > height) {
+        discard;
+    }
+#endif
 }
 
 #ifdef PREPASS_PIPELINE
@@ -130,13 +138,13 @@ fn discard_cutaway(wp: vec3<f32>, frag_coord: vec2<f32>) {
 #ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
 @fragment
 fn fragment(in: VertexOutput) -> @builtin(frag_depth) f32 {
-    discard_cutaway(in.world_position.xyz, in.position.xy);
+    discard_cutaway(in);
     return in.unclipped_depth;
 }
 #else
 @fragment
 fn fragment(in: VertexOutput) {
-    discard_cutaway(in.world_position.xyz, in.position.xy);
+    discard_cutaway(in);
 }
 #endif
 #else
@@ -146,9 +154,8 @@ fn fragment(
     @builtin(front_facing) is_front: bool,
 ) -> FragmentOutput {
     var out: FragmentOutput;
+    discard_cutaway(in);
 #ifdef NORMAL_PREPASS
-    // Keep the main-camera prepass pixel-identical to the colour pass.
-    discard_cutaway(in.world_position.xyz, in.position.xy);
     out.normal = vec4(normalize(in.world_normal) * 0.5 + vec3(0.5), 1.0);
 #endif
 #ifdef MOTION_VECTOR_PREPASS
@@ -210,7 +217,7 @@ fn fragment(
     let wp = in.world_position.xyz;
     let n = normalize(in.world_normal);
 
-    discard_cutaway(wp, in.position.xy);
+    discard_cutaway(in);
 
     let floor_w = smoothstep(0.55, 0.85, n.y);
     let mode = i32(round(cave.light.w));
@@ -221,7 +228,36 @@ fn fragment(
     var moss = 0.0;
     var wet = 0.0;
 
-    if (mode == 1 || mode == 5) {
+    if (mode == 6) {
+        // Broad ashlar courses and worn paving share a stone palette. Position
+        // the bed joints in world space so they continue across mesh chunks.
+        let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+        let grain = vnoise(wp * 5.0);
+        if (floor_w < 1.0) {
+            let course = (wp.y + 0.5) / 0.82;
+            let row = floor(course);
+            let along = face_u / 1.9 + hash(vec3(row, 7.0, 0.0)) * 0.8;
+            let coords = vec2(fract(along), fract(course));
+            let edge = min(coords, vec2(1.0) - coords) * vec2(1.9, 0.82);
+            let distance = min(edge.x, edge.y) + (grain - 0.5) * 0.024;
+            let block_value = hash(vec3(floor(along), row, 3.0));
+            let stone = mix(cave.wall_a.rgb, cave.wall_b.rgb, 0.20 + 0.65 * block_value);
+            let bevel = 0.86 + 0.14 * smoothstep(0.012, 0.07, distance);
+            wall = mix(cave.wall_a.rgb * 0.48, stone * bevel,
+                       smoothstep(0.003, 0.023, distance)) * (0.92 + 0.15 * grain);
+        }
+        if (floor_w > 0.0) {
+            let paving = (wp.xz + vec2(0.5)) / vec2(1.45, 1.05);
+            let lane = floor(paving.y);
+            let along = paving.x + 0.5 * (lane - 2.0 * floor(lane / 2.0));
+            let coord = fract(vec2(along, paving.y));
+            let edges = min(coord, vec2(1.0) - coord) * vec2(1.45, 1.05);
+            let joint = smoothstep(0.0, 0.024, min(edges.x, edges.y) + (grain - 0.5) * 0.012);
+            let slab = mix(cave.floor_a.rgb, cave.floor_b.rgb,
+                           0.26 + 0.46 * hash(vec3(floor(along), lane, 13.0)) + 0.17 * grain);
+            ground = mix(cave.floor_a.rgb * 0.54, slab, joint);
+        }
+    } else if (mode == 1 || mode == 5) {
         // Coursed ashlar stone masonry (Haunted Chapel, Rogue dungeon, Grey Nave).
         if (floor_w < 1.0) {
             let u = select(wp.x, wp.z, abs(n.x) > 0.5);
@@ -318,7 +354,7 @@ fn fragment(
         if (floor_w < 1.0) {
             let broad = fbm(wp * 0.6);
             wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, broad);
-            let crack = smoothstep(0.42, 0.18, fbm(wp * 3.2 + vec3(4.0)));
+            let crack = 1.0 - smoothstep(0.18, 0.42, fbm(wp * 3.2 + vec3(4.0)));
             wall *= 1.0 - 0.40 * crack;
             let rust = smoothstep(0.68, 0.82, fbm(wp * 1.6 + vec3(9.0, 2.0, 5.0)));
             wall = mix(wall, cave.accent.rgb, rust * 0.45);
@@ -359,6 +395,17 @@ fn fragment(
     }
 
     var color = mix(wall, ground, floor_w);
+#ifdef VERTEX_UVS_A
+    let cap_tag = in.uv.x - floor(in.uv.x + 0.015625);
+    if (cave.cut_origin.w >= 0 && cap_tag > 0.125 && cap_tag < 0.375) {
+        // A sliced wall has a solid stone cross-section, distinct from the
+        // walkable floor beside it even on carved paving or wet rock.
+        color = mix(cave.wall_a.rgb, cave.wall_b.rgb, vnoise(wp * 3.0)) * 0.48;
+        wet = 0.0;
+        moss = 0.0;
+        fleck = 0.0;
+    }
+#endif
     if (mode == 5) {
         // Ethereal pale grey mist softens outlines without hiding geometry.
         let mist = 0.26 + 0.16 * smoothstep(cave.player.w, cave.player.w + 1.6, wp.y);
@@ -374,7 +421,11 @@ fn fragment(
     let lit = select(0.0, 1.0, coverage > 0.75);
     let shade = pbr_input.material.base_color.rgb;
     pbr_input.material.base_color = vec4(color * shade, 1.0);
-    pbr_input.material.perceptual_roughness = mix(0.88, 0.22, wet * floor_w);
+    // Let chalk, dressed stone and dry basalt respond differently to the
+    // same lamp. Wet patches still use the cave's existing specular response.
+    let dry_roughness = select(0.88, pbr_input.material.perceptual_roughness,
+                               mode == 3 || mode == 4 || mode == 6);
+    pbr_input.material.perceptual_roughness = mix(dry_roughness, 0.22, wet * floor_w);
     pbr_input.material.reflectance = vec3(mix(0.3, 0.6, wet * floor_w));
     let glow = cave.moss.rgb * cave.moss.w * moss * floor_w
         + cave.accent.rgb * fleck * 0.25 * (1.0 - floor_w);
@@ -405,7 +456,7 @@ fn fragment(
                     fbm((wp + vec3(0.0, 0.0, e)) * 4.0) - h0) / e;
     }
     let tangent_grad = grad - pbr_input.N * dot(grad, pbr_input.N);
-    let bump_scale = select(mix(0.05, 0.03, floor_w), 0.014, mode == 1 || mode == 2 || mode == 5);
+    let bump_scale = select(mix(0.05, 0.03, floor_w), 0.014, mode == 1 || mode == 2 || mode == 5 || mode == 6);
     pbr_input.N = normalize(pbr_input.N - tangent_grad * bump_scale);
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);

@@ -762,7 +762,7 @@ pub(crate) fn observation(
     targets: &crate::wire_adapter::TargetScope,
 ) -> p::Observation {
     let mut keys = CellKeys::fresh(salt, view.actor.0);
-    observation_keyed(view, scene, &mut keys, ready, terrain, targets)
+    observation_keyed(view, scene, &mut keys, ready, terrain, |_| None, targets)
 }
 
 /// The attached actor's disclosed item interaction choices.
@@ -946,6 +946,7 @@ pub(crate) fn observation_keyed(
     keys: &mut CellKeys,
     ready: bool,
     terrain: Terrain,
+    mut cell_style: impl FnMut(&s::CellView) -> Option<u8>,
     targets: &crate::wire_adapter::TargetScope,
 ) -> p::Observation {
     assert_eq!(keys.actor, view.actor.0, "cell keys belong to the observer");
@@ -979,7 +980,9 @@ pub(crate) fn observation_keyed(
         };
         let [floor, wall, door_asset] = terrain(cell.location.region);
         let visible_faces = if visible.wall {
-            visible.visible_faces
+            // A portal can show the same location and frame at two different
+            // offsets. Each appearance discloses only the faces seen there.
+            visible.visible_faces & cell.visible_faces
         } else {
             0
         };
@@ -1016,7 +1019,7 @@ pub(crate) fn observation_keyed(
             asset: if visible.wall { wall } else { floor },
             visible_faces,
             face_overrides,
-            style: None,
+            style: cell_style(visible),
             door: visible.door.map(|door| p::DoorView {
                 id: targets.door(door.id),
                 name: door_appearance(visible.door_secret).0.into(),

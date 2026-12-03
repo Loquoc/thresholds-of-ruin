@@ -9,9 +9,10 @@ Offline [scripted model review](review-scripts/README.md#windowless-capture) als
 supports `--offscreen` PNG capture without a window or display server, using a
 hardware or software graphics adapter. Normal windowed play is unchanged.
 
-Live play currently omits disclosed terrain two or more levels above the
-character's feet, keeping the overhead view open. Nearby walls retain their
-camera cutaway. There is no ceiling display toggle.
+In live play the camera lowers walls that stand between it and the character's
+visible floor, creatures, or items. Doorways and stairs keep their usual models.
+A narrow edge of a disclosed ceiling can show attached formations where it
+meets a wall. Rotate the camera with Q or E to inspect the room from another side.
 
 Windows defaults to Direct3D 12 for live play and both offline showcases.
 All three modes use single-sample rendering and Bevy's built-in FXAA.
@@ -731,18 +732,18 @@ richer resource presentation and pause/accessibility settings remain unfinished.
 - Observations are in an observer frame that moves with the character. The
   window matches cell keys that appear once in consecutive views to recover the
   shift, so the world stays still and the camera glides after the player.
-- The cave motif (`cave.rs`, `cave.wgsl`): every exposed face of a known solid
-  cell is subdivided and displaced by a world-space noise field, so shared
-  edges move together and the rock is seamless across cells and 8x8x8 chunks.
-  Only chunks whose cells changed are rebuilt (about 1 ms per view). Faces are
-  flat shaded for a faceted look, with per-vertex occlusion in corners.
-- The shader paints walls as stratified slate with mineral flecks and floors
-  as umber earth with cracks, gravel, damp patches and faintly glowing moss.
-  It dissolves rock between the camera and the player with a dither, and
-  darkens wall tops cut off above head height. Remembered cells are dimmed.
-- Floors grow crystal clusters (teal or violet, each casting light),
-  stalagmites and rubble, chosen from each cell's identity so a place looks
-  the same on every visit. Cells two or more above the feet are cut away.
+- Cave surfaces share their edges across cells and 8×8×8 mesh chunks. Flat
+  shading and darker corners bring out the facets. The default cave has
+  stratified slate, umber earth and patches of moss. Crystal clusters can
+  cast teal or violet light on illuminated ground.
+- Biome recipes give limestone its folded flowstone, ashlar its recessed
+  carvings and basalt its ropy ridges. A disclosed face keeps the same
+  decoration when the player returns. [Understone Passage](../../docs/reference/scenario-packages.md#understone-passage)
+- When known rock blocks the camera's view of a currently perceived floor,
+  item or creature, the shader lowers the obstructing column and caps it with
+  a dark stone cross section. Remembered terrain stays dim. Most ceilings
+  are omitted, but a visible ceiling edge can retain stalactites, coffers or
+  hardened lava drips where it meets a disclosed wall.
 - Creatures are reported by a body cell, so each is stood on the first solid
   cell beneath it. Hostile creatures get a red ring; a wound flashes the torch.
 
@@ -1006,10 +1007,9 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   Remembered terrain stays dim. Shared map hydration restores terrain after
   reconnecting, without inventing live actors, item targets or door controls.
   The player's warm fill is artistic lighting, not a simulated portable torch.
-- Walls down: rock on the camera's side of the character is cut to a
-  knee-high stub across the view, so the near row of every room (stairs,
-  items, creatures) stays visible; taller rock nearer the character dissolves
-  in a dithered circle as before.
+- An intervening wall shows a solid cross section near the floor. Turning the
+  camera restores the full wall when it clears the sightline. The character's
+  current view determines which cells can open the cutaway.
 - Overlay map: N shows or hides a see-through map of the character's level
   centred on the screen, turning with the camera so the camera's heading is
   always up (an N marker on the rim points north). It shows seen and (dimmer)

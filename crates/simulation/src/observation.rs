@@ -1935,6 +1935,9 @@ impl Game {
                 {
                     continue;
                 }
+                // Nonvisual sensing discloses the shape of an obstruction.
+                // Surface markings require an eye-visible occurrence.
+                cell.visible_faces = 0;
                 cell.offset.x += offset[0];
                 cell.offset.y += offset[1];
                 cell.offset.z += offset[2];
@@ -2035,7 +2038,17 @@ pub(crate) fn merge_perception(
 ) -> Vec<tor_world::SightCell> {
     local.extend(distant);
     local.sort_by_key(|cell| cell.offset);
-    local.dedup_by_key(|cell| cell.offset);
+    local.dedup_by(|later, kept| {
+        if later.offset != kept.offset {
+            return false;
+        }
+        // Preserve the authoritative body-chart occupant. Eye sight may add
+        // face detail only for the same occurrence in the same local frame.
+        if later.location == kept.location && later.rotation == kept.rotation {
+            kept.visible_faces |= later.visible_faces;
+        }
+        true
+    });
     local
 }
 

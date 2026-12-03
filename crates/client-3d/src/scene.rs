@@ -367,6 +367,7 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
         game.view = None;
         game.playback.reset();
         game.seen.clear();
+        game.remembered_styles.clear();
         game.journey = None;
     }
     let change = game
@@ -376,6 +377,7 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
     if !change.discontinuous {
         return;
     }
+    game.remembered_support.clear();
     if new_scope {
         for (_, entity) in game.actors.drain() {
             commands.entity(entity).try_despawn();
@@ -411,7 +413,6 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
         commands.entity(body.entity).try_despawn();
     }
     game.cave = CaveWorld::default();
-    game.remembered_styles.clear();
     game.door_leaves.clear();
     game.pending.clear();
     // Scheduled playback belongs to the old frame; it cannot be mapped into this one.
@@ -442,6 +443,60 @@ fn bevy_cell(at: IVec3) -> IVec3 {
     IVec3::new(at.x, at.z, at.y)
 }
 
+// Keep the room open above the observer. An explicitly visible ceiling mark
+// can remain along its actual wall, provided the supporting wall is disclosed
+// all the way down to the normal cut height. Map memory is never an anchor.
+fn roof_edges(
+    view: &View,
+    offset: IVec3,
+) -> (HashMap<IVec3, crate::cave::RoofLip>, HashSet<IVec3>) {
+    let visible: HashMap<_, _> = view
+        .visible
+        .iter()
+        .filter(|c| c.wall && c.door.is_none())
+        .map(|c| (ivec(c.position), c))
+        .collect();
+    let mut lips = HashMap::new();
+    let mut high_walls = HashSet::new();
+    for (&pos, &ceiling) in &visible {
+        if pos.z < view.feet.z + 2 || ceiling.visible_faces & (1 << 4) == 0 {
+            continue;
+        }
+        let atmo = view.cell_atmosphere(ceiling);
+        let face = tor_client_common::atmosphere::resolve_face(ceiling, 4, atmo);
+        let style = crate::cave::CaveStyle::from_atmosphere(atmo);
+        for (step, wall_face) in [
+            (IVec3::X, 0),
+            (IVec3::NEG_X, 1),
+            (IVec3::Y, 2),
+            (IVec3::NEG_Y, 3),
+        ] {
+            let adjoining = pos + step;
+            // A blind corner or door at any level breaks the attachment.
+            let column = (view.feet.z + 1..pos.z).map(|z| IVec3::new(adjoining.x, adjoining.y, z));
+            if !column.clone().all(|p| {
+                visible
+                    .get(&p)
+                    .is_some_and(|wall| wall.visible_faces & (1 << wall_face) != 0)
+            }) {
+                continue;
+            }
+            if let Some(lip) = crate::cave::RoofLip::new(
+                bevy_cell(step),
+                style.surface,
+                hash(&ceiling.key),
+                ceiling.lit,
+                &face.marks,
+            ) {
+                lips.insert(bevy_cell(pos + offset), lip);
+                high_walls.extend(column);
+                break;
+            }
+        }
+    }
+    (lips, high_walls)
+}
+
 fn build_cells(
     commands: &mut Commands,
     game: &mut Game,
@@ -458,6 +513,7 @@ fn build_cells(
         .map(|i| bevy_cell(ivec(i.position) + game.offset))
         .collect();
     let feet_z = view.feet.z;
+    let (roof_lips, high_walls) = roof_edges(view, game.offset);
     let mut wanted: HashMap<IVec3, (CellLook, tor_client_3d_model::Terrain<'_>)> = HashMap::new();
     let cells = view.terrain();
     let debug = std::env::var_os("TOR_3D_DEBUG").is_some();
@@ -471,7 +527,7 @@ fn build_cells(
             );
         }
         // Ceilings over the character's head would hide it from above.
-        if dz >= 2 {
+        if dz >= 2 && !(cell.seen && high_walls.contains(&ivec(cell.position))) {
             continue;
         }
         let at = ivec(cell.position) + game.offset;
@@ -497,70 +553,57 @@ fn build_cells(
         blocked.insert(bevy_cell(at));
         wanted.entry(at).or_insert((look(&cell), cell));
     }
-    // Remember each visible cell's own biome style by cell key (including
-    // explicit default/unstyled regions) so adjacent and remembered rooms
-    // retain their own surface/form across doorways without bleeding.
-    for cell in &view.visible {
-        game.remembered_styles.insert(
-            cell.key.clone(),
-            crate::cave::CaveStyle::from_atmosphere(view.cell_atmosphere(cell)),
-        );
-    }
-    let fallback_style = view
-        .atmosphere
-        .as_ref()
-        .map(|a| crate::cave::CaveStyle::from_atmosphere(Some(a)));
     let mut cell_styles = HashMap::new();
-    let mut unstyled_remembered: Vec<IVec3> = Vec::new();
-    for cell in view.terrain() {
-        if !cell.wall || cell.door.is_some() {
-            continue;
-        }
-        let dz = cell.position.z - feet_z;
-        if dz >= 2 {
-            continue;
-        }
+    for cell in &view.visible {
         let pos = bevy_cell(ivec(cell.position) + game.offset);
-        if let Some(&style) = game.remembered_styles.get(cell.key) {
-            cell_styles.entry(pos).or_insert(style);
+        if !cell.wall || cell.door.is_some() {
+            game.remembered_support.remove(&pos);
+            continue;
+        }
+        if let Some(atmo) = view.cell_atmosphere(cell) {
+            let style = crate::cave::CaveStyle::from_atmosphere(Some(atmo));
+            game.remembered_support
+                .insert(pos, (cell.key.clone(), style.support_dir));
+            if solids.get(&pos).is_some_and(|solid| solid.seen) {
+                cell_styles.insert(pos, style);
+            }
+            // Material survives chart realignment. Keep a direction by key
+            // alone only when all observations of that rock agree.
+            let prior = game
+                .remembered_styles
+                .entry(cell.key.clone())
+                .or_insert(style);
+            let support_dir = if prior.support_dir == style.support_dir {
+                style.support_dir
+            } else {
+                IVec3::ZERO
+            };
+            *prior = crate::cave::CaveStyle {
+                support_dir,
+                ..style
+            };
         } else {
-            unstyled_remembered.push(pos);
+            game.remembered_styles.remove(&cell.key);
+            game.remembered_support.remove(&pos);
         }
     }
-    // For remembered cells loaded via map_page (e.g., fresh spectator or save
-    // reload) whose own style hasn't been seen live yet, propagate from adjacent
-    // known cells before falling back to the observer's current room style.
-    if !unstyled_remembered.is_empty() {
-        const NEIGHBORS: [IVec3; 6] = [
-            IVec3::X,
-            IVec3::NEG_X,
-            IVec3::Y,
-            IVec3::NEG_Y,
-            IVec3::Z,
-            IVec3::NEG_Z,
-        ];
-        for _ in 0..4 {
-            let mut progressed = false;
-            unstyled_remembered.retain(|&pos| {
-                if let Some(style) = NEIGHBORS
-                    .iter()
-                    .find_map(|d| cell_styles.get(&(pos + *d)).copied())
-                {
-                    cell_styles.insert(pos, style);
-                    progressed = true;
-                    false
-                } else {
-                    true
-                }
-            });
-            if !progressed {
-                break;
-            }
+    for cell in &view.memory {
+        let pos = bevy_cell(ivec(cell.position) + game.offset);
+        if !cell.wall || cell.door.is_some() || solids.get(&pos).is_none_or(|solid| solid.seen) {
+            continue;
         }
-        if let Some(style) = fallback_style {
-            for pos in unstyled_remembered {
-                cell_styles.entry(pos).or_insert(style);
+        if let Some(mut style) = game.remembered_styles.get(&cell.key).copied() {
+            // The same physical rock can appear through two rotated passages.
+            // Its aligned sighting supplies the direction even when the key
+            // alone is ambiguous.
+            if let Some((_, direction)) = game
+                .remembered_support
+                .get(&pos)
+                .filter(|(key, _)| key == &cell.key)
+            {
+                style.support_dir = *direction;
             }
+            cell_styles.entry(pos).or_insert(style);
         }
     }
     let mut face_styles = HashMap::new();
@@ -569,7 +612,7 @@ fn build_cells(
             continue;
         }
         let dz = cell.position.z - feet_z;
-        if dz >= 2 {
+        if dz >= 2 && !high_walls.contains(&ivec(cell.position)) {
             continue;
         }
         let atmo = view.cell_atmosphere(cell);
@@ -582,19 +625,7 @@ fn build_cells(
                 continue;
             }
             let resolved = tor_client_common::atmosphere::resolve_face(cell, face, atmo);
-            if resolved.form == Some("shell.cut") {
-                fs.cut_faces |= 1u8 << face;
-            }
-            if resolved.marks.iter().any(|m| m.starts_with("relief.ribs")) {
-                fs.relief_faces |= 1u8 << face;
-            }
-            if resolved
-                .marks
-                .iter()
-                .any(|m| m.starts_with("relief.incised"))
-            {
-                fs.incised_faces |= 1u8 << face;
-            }
+            fs.set_resolved(face, &resolved);
         }
         if fs != crate::cave::FaceStyle::default() {
             let at = ivec(cell.position) + game.offset;
@@ -603,6 +634,7 @@ fn build_cells(
     }
     let started = std::time::Instant::now();
     let mut dirty = game.cave.update(solids, open, blocked);
+    dirty.extend(game.cave.update_cutaway(feet_z + game.offset.z, roof_lips));
     dirty.extend(game.cave.update_styles(cell_styles, face_styles));
     let count = dirty.len();
     rebuild_chunks(commands, game, palette, meshes, dirty);

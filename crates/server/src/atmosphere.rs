@@ -102,8 +102,27 @@ fn has_valid_root(token: &str, roots: &[&str]) -> bool {
     roots.contains(&root)
 }
 
+fn decoration(
+    id: &str,
+    pattern: &str,
+    on: FaceSelector,
+    coverage: DecorationCoverage,
+    tone: Option<&str>,
+) -> DecorationRuleDecl {
+    DecorationRuleDecl {
+        id: id.into(),
+        pattern: pattern.into(),
+        on,
+        coverage,
+        tone: tone.map(str::to_owned),
+    }
+}
+
 /// Built-in reusable biome presets.
 pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
+    use DecorationCoverage::{Moderate, Sparse};
+    use FaceSelector::{Lateral, Overhead, Support};
+
     match name {
         "cave.sculpted" => Some(BiomeDecl {
             form: Some("shell.sculpted".into()),
@@ -145,20 +164,22 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             air: Some("cool".into()),
             exposure: Some("exposure.enclosed".into()),
             decorations: vec![
-                DecorationRuleDecl {
-                    id: "wall_folds".into(),
-                    pattern: "relief.ribs".into(),
-                    on: FaceSelector::Lateral,
-                    coverage: DecorationCoverage::Sparse,
-                    tone: Some("pale".into()),
-                },
-                DecorationRuleDecl {
-                    id: "mineral_bands".into(),
-                    pattern: "mark.band".into(),
-                    on: FaceSelector::Lateral,
-                    coverage: DecorationCoverage::Sparse,
-                    tone: Some("pale".into()),
-                },
+                decoration(
+                    "wall_folds",
+                    "relief.flowstone",
+                    Lateral,
+                    Moderate,
+                    Some("pale"),
+                ),
+                decoration("mineral_bands", "mark.band", Lateral, Sparse, Some("pale")),
+                decoration("drip_cones", "formation.stalagmite", Support, Sparse, None),
+                decoration(
+                    "ceiling_teeth",
+                    "formation.stalactite",
+                    Overhead,
+                    Sparse,
+                    None,
+                ),
             ],
             ..Default::default()
         }),
@@ -171,20 +192,38 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             air: Some("still".into()),
             exposure: Some("exposure.enclosed".into()),
             decorations: vec![
-                DecorationRuleDecl {
-                    id: "floor_folds".into(),
-                    pattern: "relief.ribs".into(),
-                    on: FaceSelector::Support,
-                    coverage: DecorationCoverage::Sparse,
-                    tone: Some("charcoal".into()),
-                },
-                DecorationRuleDecl {
-                    id: "rust_stains".into(),
-                    pattern: "mark.stain".into(),
-                    on: FaceSelector::Lateral,
-                    coverage: DecorationCoverage::Sparse,
-                    tone: Some("rust".into()),
-                },
+                decoration("basalt_columns", "relief.columns", Lateral, Moderate, None),
+                decoration(
+                    "frozen_drips",
+                    "formation.lava_drip",
+                    Overhead,
+                    Sparse,
+                    None,
+                ),
+                decoration(
+                    "floor_folds",
+                    "relief.ropy",
+                    Support,
+                    Moderate,
+                    Some("charcoal"),
+                ),
+                decoration("rust_stains", "mark.stain", Lateral, Sparse, Some("rust")),
+                decoration("ash_dust", "cover.ash", Support, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "dungeon.ancient_blocks" => Some(BiomeDecl {
+            form: Some("shell.coursed".into()),
+            surface: Some("stone.ashlar".into()),
+            finish: Some("finish.worn".into()),
+            sound: Some("ambient.echo".into()),
+            air: Some("still".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("spiral_blocks", "relief.spiral", Lateral, Sparse, None),
+                decoration("blind_panels", "relief.panel", Lateral, Sparse, None),
+                decoration("slab_borders", "relief.incised", Support, Moderate, None),
+                decoration("coffers", "relief.coffer", Overhead, Sparse, None),
             ],
             ..Default::default()
         }),
@@ -452,25 +491,74 @@ pub fn resolve_atmosphere(
     Ok(Some(view))
 }
 
-/// Convert a world-space gravity vector (in region frame) rotated into observer
-/// frame to an observer-frame unit axis (`[-1|0|1; 3]`).
-pub fn observer_unit_gravity(
-    region_gravity: Option<[i32; 3]>,
-    observer_frame: u8,
-) -> Option<[i8; 3]> {
-    let g = region_gravity?;
-    if g == [0, 0, 0] {
-        return Some([0, 0, 0]);
-    }
-    let unit_local = g.map(|c| i64::from(c.signum()));
-    let unit_obs =
-        tor_world::rotate_vector(tor_world::inverse_rotation(observer_frame), unit_local);
-    Some(unit_obs.map(|c| c as i8))
-}
+pub use tor_world::observer_unit_gravity;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn illustrated_biomes_attach_their_details_to_the_disclosed_faces() {
+        use FaceSelector::{Lateral, Overhead, Support};
+
+        let cases: &[(&str, &[(&str, FaceSelector)])] = &[
+            (
+                "cave.limestone",
+                &[
+                    ("relief.flowstone", Lateral),
+                    ("mark.band", Lateral),
+                    ("formation.stalagmite", Support),
+                    ("formation.stalactite", Overhead),
+                ],
+            ),
+            (
+                "tube.volcanic",
+                &[
+                    ("relief.columns", Lateral),
+                    ("formation.lava_drip", Overhead),
+                    ("relief.ropy", Support),
+                    ("mark.stain", Lateral),
+                    ("cover.ash", Support),
+                ],
+            ),
+            (
+                "dungeon.ancient_blocks",
+                &[
+                    ("relief.spiral", Lateral),
+                    ("relief.panel", Lateral),
+                    ("relief.incised", Support),
+                    ("relief.coffer", Overhead),
+                ],
+            ),
+        ];
+        for &(name, expected) in cases {
+            let biome = builtin_biome(name).expect("built-in biome");
+            validate_biome_decl(name, &biome).unwrap();
+            let patterns: BTreeSet<_> = biome
+                .decorations
+                .iter()
+                .map(|rule| (rule.pattern.as_str(), rule.on))
+                .collect();
+            assert_eq!(patterns, expected.iter().copied().collect(), "{name}");
+        }
+    }
+
+    #[test]
+    fn understone_passage_assigns_the_three_styles_to_their_rooms() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/understone-passage");
+        let scenario = crate::scenario_package::load(&root, 42, None, false).unwrap();
+        let package = scenario.package.as_deref().unwrap();
+        for (region, form, surface) in [
+            (1, "shell.sculpted", "stone.limestone"),
+            (2, "shell.sculpted", "stone.basalt"),
+            (3, "shell.coursed", "stone.ashlar"),
+        ] {
+            let style = package.region_atmosphere(region, Some([0, 0, -1])).unwrap();
+            assert_eq!(style.form.as_deref(), Some(form));
+            assert_eq!(style.surface.as_deref(), Some(surface));
+        }
+    }
 
     #[test]
     fn builtin_three_rock_presets_are_valid_and_distinct() {
@@ -690,7 +778,10 @@ mod tests {
         let looks: Vec<String> = presets
             .iter()
             .map(|atmo| {
-                tor_client_common::atmosphere::describe_area_look(atmo, &[], &cells).unwrap()
+                tor_client_common::atmosphere::describe_area_look(Some(atmo), &cells, |_| {
+                    Some(atmo)
+                })
+                .unwrap()
             })
             .collect();
         assert_ne!(looks[0], looks[1]);

@@ -72,7 +72,7 @@ use bevy::{
     render::view::screenshot::{save_to_disk, Screenshot},
     window::WindowResolution,
 };
-use cave::{CaveExtension, CaveMaterial, CaveParams, CaveWorld, Solid};
+use cave::{CaveExtension, CaveMaterial, CaveWorld, Solid};
 use creatures::{Anim, Look, Move, J};
 use net::{Cmd, Event as NetEvent, Happening, Input, Network, View};
 use props::{PropLibrary, PropMaterials};
@@ -571,8 +571,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         Update,
         (
             demo,
-            capture.after(lighting::lamps),
-            portrait::update.after(lighting::lamps).before(capture),
+            portrait::update.after(lighting::lamps),
             autoplay::run,
             autoplay::hunt,
             minimap::toggle.after(inventory::typing),
@@ -594,7 +593,9 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         scene::prefer_disclosed_weapon
             .before(bevy::render::view::VisibilitySystems::VisibilityPropagate),
     )
-    .add_systems(Last, (props::maintain_cache, shutdown_on_exit));
+    // Capture the transforms and propagated UI visibility of the frame that
+    // the renderer is about to extract, including a menu folded this update.
+    .add_systems(Last, (capture, props::maintain_cache, shutdown_on_exit));
     // Timing frames also attributes the animation work in them.
     if app.world().resource::<Diagnostics>().frame_stats.is_some() {
         app.insert_resource(creatures::MotionProfile::default());
@@ -750,9 +751,10 @@ struct Game {
     feet_world: IVec3,
     cells: HashMap<IVec3, (Entity, CellLook, bool)>,
     cave: CaveWorld,
-    /// Per-cell biome style remembered by opaque cell key so adjacent and
-    /// remembered rooms keep their own surface/form across doorways.
+    /// An opaque key identifies the rock even after the chart realigns.
     remembered_styles: HashMap<String, cave::CaveStyle>,
+    /// Gravity belongs to an occurrence in the currently aligned chart.
+    remembered_support: HashMap<IVec3, (String, IVec3)>,
     chunks: HashMap<IVec3, Entity>,
     door_leaves: HashMap<IVec3, Entity>,
     /// The weapon shown in each figure's hand: hand joint to recipe and model.

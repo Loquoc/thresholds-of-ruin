@@ -500,7 +500,12 @@ impl ModelSurfaceTable {
         noise: Option<Handle<Image>>,
         detail_enabled: bool,
     ) -> Handle<ModelMaterial> {
-        let handle = model_materials.add(recipe.to_model_material(noise, detail_enabled));
+        let material = recipe.to_model_material(noise, detail_enabled);
+        if let Some(handle) = self.by_standard.get(&standard.id()) {
+            model_materials.insert(handle.id(), material);
+            return handle.clone();
+        }
+        let handle = model_materials.add(material);
         self.by_standard.insert(standard.id(), handle.clone());
         handle
     }
@@ -508,6 +513,13 @@ impl ModelSurfaceTable {
     pub fn get(&self, standard: AssetId<StandardMaterial>) -> Option<&Handle<ModelMaterial>> {
         self.by_standard.get(&standard)
     }
+}
+
+#[derive(PartialEq)]
+struct ModelSurfaceInputs {
+    standard: [AssetId<StandardMaterial>; 12],
+    noise: Option<AssetId<Image>>,
+    detail_enabled: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -518,7 +530,7 @@ fn sync_model_surface_table(
     mut images: ResMut<Assets<Image>>,
     mut table: ResMut<ModelSurfaceTable>,
     mut model_materials: ResMut<Assets<ModelMaterial>>,
-    mut last_state: Local<Option<(bool, bool)>>,
+    mut last_state: Local<Option<ModelSurfaceInputs>>,
 ) {
     let Some(library) = library else {
         return;
@@ -529,25 +541,36 @@ fn sync_model_surface_table(
     let use_baked = profile
         .as_ref()
         .is_some_and(|p| p.rock_noise == crate::render_profile::RockNoise::Baked);
-    if !table.by_standard.is_empty()
-        && !library.is_changed()
-        && *last_state == Some((detail_enabled, use_baked))
-    {
-        return;
-    }
-    *last_state = Some((detail_enabled, use_baked));
     let noise = if use_baked {
-        baked.as_deref_mut().map(|b| b.sums(&mut images))
+        baked.as_mut().map(|b| match b.cached_sums() {
+            Some(sums) => sums.clone(),
+            None => b.sums(&mut images),
+        })
     } else {
         None
     };
-    table.by_standard.clear();
-    library.materials.register_model_surfaces(
-        &mut table,
-        &mut model_materials,
-        noise,
+    let surfaces = library.materials.model_surfaces();
+    let inputs = ModelSurfaceInputs {
+        standard: surfaces.map(|(standard, _)| standard.id()),
+        noise: noise.as_ref().map(Handle::id),
         detail_enabled,
-    );
+    };
+    if last_state.as_ref() == Some(&inputs) {
+        return;
+    }
+    table
+        .by_standard
+        .retain(|id, _| inputs.standard.contains(id));
+    for (handle, recipe) in surfaces {
+        table.register(
+            handle,
+            &recipe,
+            &mut model_materials,
+            noise.clone(),
+            detail_enabled,
+        );
+    }
+    *last_state = Some(inputs);
 }
 
 #[allow(clippy::type_complexity)]
@@ -662,12 +685,71 @@ mod tests {
     }
 
     #[test]
+    fn cache_growth_and_profile_changes_preserve_live_model_material_handles() {
+        use crate::props::{Parts, PropLibrary, PropMaterials};
+        use crate::render_profile::{RenderProfile, RockLighting};
+
+        let mut standard = Assets::<StandardMaterial>::default();
+        let palette = PropMaterials::new(&mut standard);
+        let metal = palette.metal().id();
+        let mut app = App::new();
+        app.insert_resource(PropLibrary::new(palette))
+            .insert_resource(RenderProfile::full())
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<ModelMaterial>>()
+            .init_resource::<ModelSurfaceTable>()
+            .add_systems(Update, sync_model_surface_table);
+        app.update();
+        let live = app
+            .world()
+            .resource::<ModelSurfaceTable>()
+            .get(metal)
+            .unwrap()
+            .clone();
+        let count = app.world().resource::<Assets<ModelMaterial>>().len();
+        app.world_mut().resource_mut::<PropLibrary>().get(
+            "another creature".into(),
+            &mut Assets::default(),
+            Parts::default,
+        );
+        app.update();
+        assert_eq!(
+            app.world().resource::<ModelSurfaceTable>().get(metal),
+            Some(&live)
+        );
+        assert_eq!(app.world().resource::<Assets<ModelMaterial>>().len(), count);
+
+        app.world_mut()
+            .resource_mut::<RenderProfile>()
+            .rock_lighting = RockLighting::Diffuse;
+        app.update();
+        let materials = app.world().resource::<Assets<ModelMaterial>>();
+        assert_eq!(
+            app.world().resource::<ModelSurfaceTable>().get(metal),
+            Some(&live)
+        );
+        assert_eq!(
+            materials
+                .get(&live)
+                .unwrap()
+                .extension
+                .params
+                .kind_and_flags
+                .y,
+            0
+        );
+        assert_eq!(materials.len(), count);
+    }
+
+    #[test]
     fn prop_materials_register_core_model_surfaces() {
         let mut standard = Assets::<StandardMaterial>::default();
         let mut model = Assets::<ModelMaterial>::default();
         let props = crate::props::PropMaterials::new(&mut standard);
         let mut table = ModelSurfaceTable::default();
-        props.register_model_surfaces(&mut table, &mut model, None, true);
+        for (handle, recipe) in props.model_surfaces() {
+            table.register(handle, &recipe, &mut model, None, true);
+        }
         let metal = table
             .get(props.metal().id())
             .expect("metal model material registered");
