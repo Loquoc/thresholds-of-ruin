@@ -722,9 +722,8 @@ fn overhead_kit_uses_only_a_disclosed_wall_edge_and_keeps_the_room_open() {
         app.update();
         let mut game = app.world_mut().resource_mut::<Game>();
         let offset = bevy_cell(game.offset).as_vec3();
-        let built = game.cave.build(crate::cave::chunk_of(bevy_cell(
-            game.offset + IVec3::new(1, 2, 3),
-        )));
+        let chunk = crate::cave::chunk_of(bevy_cell(game.offset + IVec3::new(1, 2, 3)));
+        let built = game.cave.build(chunk);
         built
             .styled_rock
             .iter()
