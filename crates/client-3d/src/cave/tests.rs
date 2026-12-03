@@ -516,32 +516,21 @@ fn adjacent_cells_with_different_forms_share_exact_edge_vertices() {
         HashMap::new(),
     );
     let built = world.build(IVec3::ZERO);
-    let extract_seam = |mesh: &Mesh| -> Vec<[i32; 3]> {
+    let extract_seam = |mesh: &Mesh| -> Vec<f32> {
         let Some(VertexAttributeValues::Float32x3(pts)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
             panic!("expected positions");
         };
-        let mut seam: Vec<[i32; 3]> = pts
+        let mut seam: Vec<f32> = pts
             .iter()
-            .filter(|p| (p[0] - 0.5).abs() < 1e-4 && (p[1] - 0.5).abs() < 1e-4)
-            .map(|p| {
-                [
-                    (p[0] * 1000.0).round() as i32,
-                    (p[1] * 1000.0).round() as i32,
-                    (p[2] * 1000.0).round() as i32,
-                ]
-            })
+            .filter(|p| p[0] == 0.5 && p[1] == 0.5)
+            .map(|p| p[2])
             .collect();
-        seam.sort();
+        seam.sort_by(f32::total_cmp);
         seam.dedup();
         seam
     };
-    let sculpted_mesh = built
-        .styled_rock
-        .iter()
-        .find(|(s, _)| *s == CaveSurface::Sculpted)
-        .map(|(_, m)| m)
-        .expect("sculpted mesh");
+    let sculpted_mesh = built.rock.as_ref().expect("sculpted mesh");
     let coursed_mesh = built
         .styled_rock
         .iter()
@@ -550,7 +539,13 @@ fn adjacent_cells_with_different_forms_share_exact_edge_vertices() {
         .expect("coursed mesh");
     let sculpted_seam = extract_seam(sculpted_mesh);
     let coursed_seam = extract_seam(coursed_mesh);
-    assert!(!sculpted_seam.is_empty());
+    let expected: Vec<_> = (0..=N)
+        .map(|i| (2 * i - N) as f32 / (2 * N) as f32)
+        .collect();
+    assert_eq!(
+        coursed_seam, expected,
+        "the full floor edge must be present"
+    );
     assert_eq!(
         sculpted_seam, coursed_seam,
         "shared edge vertices between Sculpted and Coursed panels must match identically"
