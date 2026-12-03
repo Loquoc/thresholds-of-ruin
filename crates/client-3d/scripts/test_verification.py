@@ -485,6 +485,23 @@ class LocalGraphicalWaiverContracts(unittest.TestCase):
 
 
 class ScreenshotPixels(unittest.TestCase):
+    def test_awareness_luminance_samples_the_observers_floor_and_distant_background_separately(self):
+        from render_pixels import awareness_luminance
+
+        width, height = 180, 100
+        # Observer x=70, y=40. Paint the bright floor and distant background
+        # independently; everything else, including the actor, stays white.
+        rows = [bytearray([255, 255, 255, 0] * width) for _ in range(height)]
+        for y in range(50, 60):
+            for x in range(62, 79):
+                rows[y][4*x:4*x+4] = bytes((128, 128, 128, 0))
+        for y in range(36, 44):
+            for x in range(100, 109):
+                rows[y][4*x:4*x+4] = bytes((0, 0, 0, 255))
+        floor, distant = awareness_luminance((width, height, 4, rows), (70 / width, 0.4))
+        self.assertAlmostEqual(floor, 0.21586, places=4)
+        self.assertEqual(distant, 0.0)
+
     def test_native_png_filters_preserve_actual_pixels(self):
         import struct
         import zlib

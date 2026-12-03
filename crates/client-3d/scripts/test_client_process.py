@@ -1746,8 +1746,11 @@ class Native3DProcesses(ProcessTestCase):
         self.assertIn("live appearance is server-owned", log.read_text(encoding="utf-8"))
 
     def test_dark_awareness_has_no_decorative_lights_and_a_dimmer_presented_scene(self):
+        from render_pixels import awareness_luminance, decode_png
+
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         luminance = {}
+        floor, distant = {}, {}
         for lit in (True, False):
             mode = "lit" if lit else "dark"
             package = self.directory / f"lighting-{mode}"
@@ -1776,6 +1779,9 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(frame["active_point_lights"], 0, "darkness must suppress every decorative point light")
             self.assertIsNotNone(frame["scene_luminance"], "brightness evidence must come from actual GPU pixels")
             luminance[lit] = frame["scene_luminance"]
+            observer = next(actor for actor in frame["actors"] if actor["is_self"])
+            pixels = decode_png(Path(frame["png"]).read_bytes())
+            floor[lit], distant[lit] = awareness_luminance(pixels, observer["screen"])
             native = self.native_keys(window)
             try:
                 native("Escape", True)
@@ -1785,8 +1791,11 @@ class Native3DProcesses(ProcessTestCase):
                     native("Escape", False)
             server.stop(save=False)
         self.assertGreater(luminance[True], luminance[False], luminance)
-        self.assertGreater(luminance[False], luminance[True] * 0.50,
-                           f"the currently disclosed scene is too dark to read: {luminance}")
+        self.assertLess(floor[False], floor[True], floor)
+        self.assertGreater(floor[False], floor[True] * 0.50,
+                           f"the currently disclosed floor is too dark to read: {floor}")
+        self.assertLess(distant[False], min(distant[True], floor[False]) * 0.10,
+                        f"the undisclosed background should stay dark: {distant}")
 
     def _native_window(self, client, *, expected_title="Thresholds of Ruin \u2014 3D prototype"):
         if os.name == "nt":

@@ -66,6 +66,32 @@ def dark_fraction(data, bounds, threshold=80):
     return sum(value < threshold for value in values) / len(values)
 
 
+def awareness_luminance(pixels, observer):
+    """Measure the menagerie floor near the observer and a patch beyond body awareness."""
+    width, height, channels, rows = pixels
+    center_x, center_y = observer[0] * width, observer[1] * height
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+              for v in (byte / 255 for byte in range(256))]
+
+    def patch(left, top, right, bottom):
+        # This fixture uses a fixed camera. Both screen axes scale with view
+        # height, so the footprints stay on the same floor at different aspects.
+        x0, x1 = round(center_x + left * height), round(center_x + right * height)
+        y0, y1 = round(center_y + top * height), round(center_y + bottom * height)
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+            raise ValueError("observer's floor luminance patch is outside the screenshot")
+        total = 0.0
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                r, g, b = rows[y][x * channels:x * channels + 3]
+                total += 0.2126 * linear[r] + 0.7152 * linear[g] + 0.0722 * linear[b]
+        return total / ((x1 - x0) * (y1 - y0))
+
+    # The near patch lies below the body and its shadow. The second lies
+    # farther into the lit hall, outside the dark observer's disclosed cells.
+    return patch(-0.07, 0.11, 0.07, 0.18), patch(0.32, -0.03, 0.37, 0.03)
+
+
 def portrait_pixels(data, bounds):
     """Return bright/color sample count and the coherent figure's height fraction.
 
