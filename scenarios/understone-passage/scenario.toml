@@ -1,0 +1,25 @@
+format = 38
+id = "understone-passage"
+version = "1.0"
+ruleset = "rules.toml"
+default_character = 1
+themes = ["stone"]
+
+[[characters]]
+id = 1
+anchor = "1/start"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+
+[zones.gallery]
+biome = "cave.limestone"
+
+[zones.tube]
+biome = "tube.volcanic"
+
+[zones.cistern]
+biome = "dungeon.ancient_blocks"
+
+[stair_pairs.cistern_steps]
+upper = "2/descent"
+lower = "3/landing"

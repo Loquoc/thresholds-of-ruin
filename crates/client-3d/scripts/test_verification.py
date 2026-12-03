@@ -221,21 +221,24 @@ class NativeMouseContract(unittest.TestCase):
         spec.loader.exec_module(native)
         actor = native.Native3DProcesses('test_framed_hud_dock_opens_inventory_without_a_world_action')
         actions = ['Inventory', 'Equipment', 'Character', 'Map', 'Places', 'Journal', 'Screenshot', 'Wait']
-        buttons = [{'action': action, 'screen': [0.2 + i * 0.08, 0.9], 'size': [80, 54]}
+        buttons = [{'action': action, 'screen': [0.5, (400 + i * 44) / 900], 'size': [256, 40], 'visible': False}
                    for i, action in enumerate(actions)]
+        buttons.append({'action': 'Menu', 'screen': [0.5, 0.96], 'size': [80, 40], 'visible': True})
         initial = {'has_control': True, 'busy': False, 'revision': '7', 'world_feet': [2, 3, 0],
-                   'hud': {'readiness': 'READY', 'buttons': buttons}, 'screen': None,
-                   'panel_open': False, 'mouse': []}
-        closed = dict(initial)
-        frames = iter([initial, dict(initial, panel_open=True, panel_actions=['Drop']),
-                       dict(initial, mouse=['Left']), closed, dict(initial, screen='History')])
-        def captured(_window, predicate):
-            frame = next(frames)
-            self.assertTrue(predicate(frame), 'positive frame fixture must match the requested state')
-            return frame
-        def tap(_window, _native, _key, predicate):
-            self.assertTrue(predicate(closed))
-            return closed
+                   'hud': {'readiness': 'READY', 'menu_open': False, 'buttons': buttons},
+                   'screen': None, 'minimap_open': False, 'panel_open': False, 'mouse': []}
+        unfolded = dict(initial, hud=dict(initial['hud'], menu_open=True,
+                                          buttons=[dict(button, visible=True) for button in buttons]))
+        frames = iter([initial, unfolded, dict(initial, panel_open=True, panel_actions=['Drop']),
+                       initial, initial, unfolded, dict(unfolded, mouse=['Left']), unfolded,
+                       dict(initial, screen='History'), initial, dict(initial, minimap_open=True), initial])
+        shown = initial
+        def captured(_window, predicate=None):
+            nonlocal shown
+            if predicate is not None:
+                shown = next(frames)
+                self.assertTrue(predicate(shown), 'positive frame fixture must match the requested state')
+            return shown  # Pointer-arrival captures keep the current frame.
         actor.suffix = ""  # The isolated fixture bypasses process-class setup.
         actor.address = "127.0.0.1:1"
         actor.directory = Path("fixture")
@@ -245,17 +248,16 @@ class NativeMouseContract(unittest.TestCase):
         actor.launch.return_value.child.poll.return_value = None
         actor.launch.return_value.child.wait.return_value = 0
         actor.captured = captured
-        actor.tap = tap
+        actor.tap = lambda window, _native, _key, predicate: captured(window, predicate)
         actor.native_keys = mock.Mock(return_value=mock.Mock())
         desktop = FakeX11Desktop(origin=(0, 0), size=(1440, 900), root_size=(1280, 1024))
         with self.linux_mouse(desktop) as mouse:
             actor.native_mouse = lambda _window: mouse
             actor.test_framed_hud_dock_opens_inventory_without_a_world_action()
-        background = [point for action, point in desktop.buttons if action == 'mousedown' and point[1] > 870]
-        self.assertEqual(len(background), 1, 'retain the independent empty-background click witness')
-        self.assertLess(background[0][0], 1280)
-        self.assertGreater(background[0][1], max(button['screen'][1] * 900 + button['size'][1] / 2
-                                               for button in buttons))
+        # The first row ends at y=420 and the second begins at y=424. The
+        # real native mouse must press their empty gap on the clipped desktop.
+        background = [point for action, point in desktop.buttons if action == 'mousedown' and 420 < point[1] < 424]
+        self.assertEqual(background, [(720, 422)])
 
     def test_map_screen_wait_ignores_transitional_frames_before_the_requested_screen(self):
         spec = importlib.util.spec_from_file_location('client_3d_screen_fixture', HERE / 'test_client_process.py')
@@ -483,6 +485,23 @@ class LocalGraphicalWaiverContracts(unittest.TestCase):
 
 
 class ScreenshotPixels(unittest.TestCase):
+    def test_awareness_luminance_samples_the_observers_floor_and_distant_background_separately(self):
+        from render_pixels import awareness_luminance
+
+        width, height = 180, 100
+        # Observer x=70, y=40. Paint the bright floor and distant background
+        # independently; everything else, including the actor, stays white.
+        rows = [bytearray([255, 255, 255, 0] * width) for _ in range(height)]
+        for y in range(50, 60):
+            for x in range(62, 79):
+                rows[y][4*x:4*x+4] = bytes((128, 128, 128, 0))
+        for y in range(36, 44):
+            for x in range(100, 109):
+                rows[y][4*x:4*x+4] = bytes((0, 0, 0, 255))
+        floor, distant = awareness_luminance((width, height, 4, rows), (70 / width, 0.4))
+        self.assertAlmostEqual(floor, 0.21586, places=4)
+        self.assertEqual(distant, 0.0)
+
     def test_native_png_filters_preserve_actual_pixels(self):
         import struct
         import zlib

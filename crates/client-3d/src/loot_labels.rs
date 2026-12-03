@@ -388,6 +388,9 @@ mod tests {
                     stairs_up: false,
                     stairs_down: false,
                     place_hint: false,
+                    visible_faces: 0,
+                    face_overrides: Vec::new(),
+                    style: None,
                 });
             }
             for n in 0..5 {
@@ -727,6 +730,9 @@ mod tests {
             wall: false,
             place_hint: false,
             asset: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
+            style: None,
         });
         for n in 0..5 {
             view.items.push(GroundItem {

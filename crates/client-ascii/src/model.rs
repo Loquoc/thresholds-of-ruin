@@ -4081,12 +4081,36 @@ pub fn describe(
         crate::map::Kind::Player => "you".into(),
         crate::map::Kind::Creature => "a creature".into(),
     };
-    format!(
+    let mut out = format!(
         "{} - {}{}.",
         tile.glyph,
         what,
         if tile.remembered { " (remembered)" } else { "" }
-    )
+    );
+    if !tile.remembered
+        && matches!(
+            tile.kind,
+            crate::map::Kind::Wall | crate::map::Kind::LowWall | crate::map::Kind::Floor
+        )
+    {
+        let target_z = if tile.kind == crate::map::Kind::Floor {
+            o.position.z.checked_sub(1)
+        } else {
+            Some(tile.position.z)
+        };
+        if let Some(cell) = o
+            .visible_cells
+            .iter()
+            .find(|c| c.position.x == x && c.position.y == y && Some(c.position.z) == target_z)
+        {
+            let faces = tor_client_common::atmosphere::visible_faces(cell, o.cell_atmosphere(cell));
+            for description in tor_client_common::atmosphere::inspect_faces(faces) {
+                out.push(' ');
+                out.push_str(&description);
+            }
+        }
+    }
+    out
 }
 
 fn base_status_lines(app: &App, state: &ClientState) -> [String; 2] {
@@ -4865,6 +4889,9 @@ mod cosmetic_tests {
             wall: false,
             place_hint: false,
             asset: None,
+            visible_faces: 0,
+            face_overrides: vec![],
+            style: None,
         };
         let false_art = ObjectPresentation {
             name: "silver flask".into(),

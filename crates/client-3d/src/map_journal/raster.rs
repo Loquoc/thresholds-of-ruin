@@ -152,6 +152,9 @@ mod tests {
             material: String::new(),
             asset: None,
             place_hint: false,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
+            style: None,
         }
     }
     #[test]

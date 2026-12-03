@@ -210,9 +210,15 @@ impl Timeline {
             sequence: frame,
             tick,
         });
-        let UpdateBody::Outcome { facts, .. } = &update.body else {
+        let UpdateBody::Outcome { facts, event, .. } = &update.body else {
             return;
         };
+        // When no other actor is due before our recovery finishes, the server
+        // advances `update.cursor.tick` straight to our ready tick (with
+        // `recovery_remaining == 0`), while `event.tick` retains the tick when
+        // our action actually began. Opening the span at `own_start` preserves
+        // the step's true duration `[event.tick, cursor.tick + recovery]`.
+        let own_start = event.as_ref().map_or(tick, |entry| entry.tick).min(tick);
         let observer = facts.self_target;
         self.observer = Some(observer);
         for fact in &facts.facts {
@@ -248,7 +254,7 @@ impl Timeline {
                         }
                         _ => continue,
                     };
-                    self.open(observer, tick, kind, frame, true);
+                    self.open(observer, own_start, kind, frame, true);
                 }
                 OutcomeFact::Combat { event, .. } => self.combat(event, tick, frame),
                 _ => {}
@@ -380,5 +386,84 @@ fn outcome_kind(outcome: AbilityOutcome) -> ReactionKind {
         AbilityOutcome::Applied => ReactionKind::Hit,
         AbilityOutcome::Unaffected => ReactionKind::Unaffected,
         AbilityOutcome::Miss => ReactionKind::Miss,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tor_protocol::{
+        Action, ActorId, Audience, Author, BranchId, Direction, EntryId, HistoryContent,
+        HistoryEntry, OutcomeFacts, OutcomeStatusFacts, StreamContext, StreamCursor,
+    };
+
+    #[test]
+    fn solo_own_step_preserves_duration_when_cursor_advances_to_ready_tick() {
+        let mut timeline = Timeline::default();
+        let observer = ActorTarget::from_digest([7; 32]);
+        let branch = BranchId("branch".into());
+        let cursor = StreamCursor {
+            sequence: 4,
+            tick: 125,
+        };
+        let update = StreamUpdate {
+            context: StreamContext {
+                stream: tor_protocol::StreamId("stream".into()),
+                epoch: 1,
+            },
+            actor: ActorId(1),
+            branch: branch.clone(),
+            cursor,
+            body: UpdateBody::Outcome {
+                visual_changed: true,
+                facts: OutcomeFacts {
+                    self_target: observer,
+                    actor_names: Vec::new(),
+                    facts: vec![OutcomeFact::OwnAction {
+                        event: Event::Moved {
+                            direction: Direction::East,
+                        },
+                        name: None,
+                        basic_attack: false,
+                        underfoot: None,
+                    }],
+                    status: Some(OutcomeStatusFacts {
+                        hp: 20,
+                        max_hp: 20,
+                        dead: false,
+                        victory: false,
+                        terminal: false,
+                        preparation_remaining: None,
+                        preparation_active: false,
+                        recovery_remaining: 0,
+                        sequence: None,
+                    }),
+                },
+                event: Some(Box::new(HistoryEntry {
+                    id: EntryId("entry-1".into()),
+                    branch,
+                    tick: 0,
+                    actor: ActorId(1),
+                    audience: Audience::Actor,
+                    author: Author::Backend {
+                        component: "scheduler".into(),
+                    },
+                    content: HistoryContent::Action {
+                        action: Action::Move {
+                            direction: Direction::East,
+                        },
+                        event: Box::new(Event::Moved {
+                            direction: Direction::East,
+                        }),
+                    },
+                    narration: Vec::new(),
+                })),
+            },
+        };
+        timeline.push(&update);
+        assert_eq!(timeline.spans().len(), 1);
+        let span = &timeline.spans()[0];
+        assert_eq!(span.start, 0);
+        assert_eq!(span.end, SpanEnd::Exact(125));
     }
 }

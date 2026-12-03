@@ -30,10 +30,15 @@ and recovery.
 World and simulation perform no filesystem/network I/O, rendering or wall-clock
 reads. Randomness is explicit, seeded and persisted; unordered iteration cannot
 resolve game outcomes. This is an ownership rule, not a ban on all external
-libraries: simulation uses Serde for deterministic records. Clients cannot depend
-on world or simulation. The [architecture checker](../../scripts/check_architecture.py)
-checks all internal dependency kinds; server diagnostic development edges do not
-permit runtime/build dependencies on clients. External libraries still need review.
+libraries: simulation uses Serde for deterministic records. Client crates
+cannot depend directly on world or simulation. The 3D application's single-player
+menu links `tor-server` as a normal dependency to discover scenarios and manage
+a private host. Its session connects through the same authenticated loopback WebSocket
+as a separate client. Rendering and interaction consume disclosed observations.
+`tor-client-3d-model` and `tor-client-common` retain their client-only dependencies.
+The [architecture checker](../../scripts/check_architecture.py) checks all internal
+dependency kinds. Server diagnostic development edges do not permit runtime/build
+dependencies on clients. External libraries still need review.
 Thread-local work counters read no clock, enter no saves and never influence rules.
 
 Protocol, authoring, compiled content, simulation, journal and save types are

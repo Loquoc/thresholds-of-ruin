@@ -15,6 +15,8 @@ fn client(kind: ChartKind, mode: ChartMode, status: ChartStatus) -> ClientState 
     };
     let observation = Observation {
         plane: None,
+        atmosphere: None,
+        cell_styles: Vec::new(),
         charts: vec![summary],
         public_effects: vec![],
         level_name: None,

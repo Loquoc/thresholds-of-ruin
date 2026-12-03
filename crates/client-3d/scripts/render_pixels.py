@@ -66,6 +66,32 @@ def dark_fraction(data, bounds, threshold=80):
     return sum(value < threshold for value in values) / len(values)
 
 
+def awareness_luminance(pixels, observer):
+    """Measure the menagerie floor near the observer and a patch beyond body awareness."""
+    width, height, channels, rows = pixels
+    center_x, center_y = observer[0] * width, observer[1] * height
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+              for v in (byte / 255 for byte in range(256))]
+
+    def patch(left, top, right, bottom):
+        # This fixture uses a fixed camera. Both screen axes scale with view
+        # height, so the footprints stay on the same floor at different aspects.
+        x0, x1 = round(center_x + left * height), round(center_x + right * height)
+        y0, y1 = round(center_y + top * height), round(center_y + bottom * height)
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+            raise ValueError("observer's floor luminance patch is outside the screenshot")
+        total = 0.0
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                r, g, b = rows[y][x * channels:x * channels + 3]
+                total += 0.2126 * linear[r] + 0.7152 * linear[g] + 0.0722 * linear[b]
+        return total / ((x1 - x0) * (y1 - y0))
+
+    # The near patch lies below the body and its shadow. The second lies
+    # farther into the lit hall, outside the dark observer's disclosed cells.
+    return patch(-0.07, 0.11, 0.07, 0.18), patch(0.32, -0.03, 0.37, 0.03)
+
+
 def portrait_pixels(data, bounds):
     """Return bright/color sample count and the coherent figure's height fraction.
 
@@ -122,3 +148,34 @@ def portrait_pixels(data, bounds):
         if seeds > 1000 and not touches_edge and size > largest[0]:
             largest = (size, (ys[high] - ys[low]) / ((bottom - top) * height))
     return sum(colored), largest[1]
+
+def front_rim_gaps(width, height, channels, rows):
+    """Measure sky-colored slits bounded by rock on the near edge of the pillar fixture."""
+    from itertools import groupby
+
+    # At the registered north-facing camera and distance 14, this span crosses
+    # the clear foreground wall to the right of the player, outside the HUD.
+    covered = 0
+    gaps = 0
+    for sample in range(21):
+        x = int(width / 2 + height * (0.08 + 0.016 * sample))
+        if x >= width:
+            continue
+        offset = x * channels
+
+        def brightness(y):
+            return max(rows[y][offset:offset + 3])
+
+        sky = brightness(int(height * 0.91))
+        values = [brightness(y) for y in range(int(height * 0.64), int(height * 0.88))]
+        rock = [i for i, value in enumerate(values) if value > sky + 32]
+        if not rock or rock[-1] - rock[0] < height * 0.03:
+            continue
+        covered += 1
+        # A slit must have rock on both sides. The sky beyond the silhouette
+        # and a one-pixel antialiasing transition do not count.
+        interior = values[rock[0]:rock[-1] + 1]
+        if any(sum(1 for _ in run) >= max(3, round(height * 0.009))
+               for dark, run in groupby(interior, key=lambda value: value <= sky + 16) if dark):
+            gaps += 1
+    return covered, gaps

@@ -1,0 +1,35 @@
+{
+ "client_count": 75,
+ "client_parts": [
+  "wire-v80/client-000-454ea2ae09462c7c18313f8decb68091df26fae425bf55f266a5090378f8a11d.json"
+ ],
+ "fixture_format": "wire-parts-v1",
+ "protocol": 80,
+ "server_count": 94,
+ "server_parts": [
+  "wire-v80/server-000-d640622a7a52777ed053025f87b873af86a9565713266ee389758b8fde2a51c2.json",
+  "wire-v80/server-001-78fe41e878c5d840a02fec12597421239588c33cef54c4d0cb17cfe93012166b.json",
+  "wire-v80/server-002-a3316852d12f9cf639aa5e12ab62314ef49ff4550b1008a8df2251cdf5b1f0a5.json",
+  "wire-v80/server-003-4b251423b4b65f534819d3f065dfd5caee83dc39b28feb9acc9a1fae68583646.json",
+  "wire-v80/server-004-af5dd0ea07b2bc25665f98ff79c5a00a19ffb02bd90451aee96dc76da6c0f6cc.json",
+  "wire-v80/server-005-a96fcdc40b86a7322f3f4a1330493214b90a37d91c18282142c882206519fd8d.json",
+  "wire-v80/server-006-11df64e2da25711dfd68d937e8491c377180c7ebc968f3c00cbfd5fac65ce765.json",
+  "wire-v80/server-007-0efd5231bdd80c505d4dfb02db04b88a4320936c27d64ba23943c2bd7b7c698a.json",
+  "wire-v80/server-008-c22ec68cd51b0fb0be773b3c91cd098bf24157bf8d66533849cbcba4e6b90d6f.json",
+  "wire-v80/server-009-7899bb716b90fab70fa67ee19794da9055a3711bacd193af72e50c16ed37b5c5.json",
+  "wire-v80/server-010-63d0cfbe6beb25ae7dec212a269d7b454be2e5cc3ed9d1e487d249890969e299.json",
+  "wire-v80/server-011-25cf1cb1a2bbe3b169ea60b8e325b7c5a702781d9794bb54a3f0c385338e97ae.json",
+  "wire-v80/server-012-e0361d363d4bbe556b888cf0ceee4ee2d92e0a10ce95093be1907999d0c1423e.json",
+  "wire-v80/server-013-b2ff6326c15b10f0ab23be0499e6601de0fe18ea31ea0e5b77761177ea3bb523.json",
+  "wire-v80/server-014-ac2aa91510623a72f73428f77cd76d29ed949c4cb45828173651ab0d739cc298.json",
+  "wire-v80/server-015-514e64f9d2494fc911c839e0b238dda5e17acdf0bf52be610d66d02e212f56e7.json",
+  "wire-v80/server-016-fb2bb2beae9802c0841660cce3ca779da457efd22c021502ce9e7511a533390b.json",
+  "wire-v80/server-017-061d8c47d89cba914b912ee7bb9201311bf3956cf58e9478b28147c4f7357586.json",
+  "wire-v80/server-018-9352946f3bbb37688372d8f477b66e2dd4730cf1e881bc2a4dbda3146f9c11c3.json",
+  "wire-v80/server-019-604ce96cc6fa9e91e4be62d14b2c3056b4ad72e10cf26294cf6142bfd9aaa1a1.json",
+  "wire-v80/server-020-8db67e5a4666a254119927e8eb914a43ed6601ded05a9b9d2aa261807c755e7e.json",
+  "wire-v80/server-021-df80271f1750f7ed92108a9fc190b08ce0b11f5e05221ca7ccb49fcf6cbc6dbd.json",
+  "wire-v80/server-022-aba438e423ad4423b87d9623951d9f4c40554b311eb89a3cbb6f847574c85bb3.json",
+  "wire-v80/server-023-55e492a4c9954b3ec71b0bb0a2b8d7a1f66752e6ecaad701e1b0194432fa291c.json"
+ ]
+}

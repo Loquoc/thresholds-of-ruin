@@ -27,7 +27,13 @@ ALLOWED = {
     },
 }
 
-ALLOWED_DEV = {"tor-server": {"tor-client-common", "tor-client-ascii", "tor-test-support"}}
+# Cargo metadata reports a normal dependency with kind None.
+ALLOWED_BY_KIND = {
+    # The native menu starts and shuts down its private loopback server.
+    ("tor-client-3d", None): {"tor-server"},
+    # Server performance examples compose clients only in development targets.
+    ("tor-server", "dev"): {"tor-client-common", "tor-client-ascii", "tor-test-support"},
+}
 
 # The wire and simulation crates may not depend on each other, yet both validate
 # the same item identity and knowledge syntax. Each keeps its own types from one
@@ -50,9 +56,7 @@ def violations(metadata):
             continue
         for dependency in package["dependencies"]:
             target = dependency["name"]  # Cargo preserves the real name for aliases.
-            # Performance examples may compose the server with presentation
-            # clients, but those edges must never enter the runtime graph.
-            if dependency.get("kind") == "dev" and target in ALLOWED_DEV.get(name, set()):
+            if target in ALLOWED_BY_KIND.get((name, dependency.get("kind")), ()):
                 continue
             if target in names or dependency.get("path") is not None:
                 if target not in ALLOWED[name]:

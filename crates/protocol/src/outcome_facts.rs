@@ -1454,6 +1454,8 @@ impl OutcomeFacts {
             visible_actors,
             ready,
             plane,
+            atmosphere,
+            cell_styles,
         } = before;
         known_item_uses != &after.known_item_uses
             || charts != &after.charts
@@ -1467,6 +1469,8 @@ impl OutcomeFacts {
             || linked_holds != &after.linked_holds
             || public_effects != &after.public_effects
             || position != &after.position
+            || atmosphere != &after.atmosphere
+            || cell_styles != &after.cell_styles
             || visible_cells != &after.visible_cells
             || ground_items != &after.ground_items
             || inventory != &after.inventory
@@ -1483,6 +1487,8 @@ mod tests {
     fn observation() -> Observation {
         Observation {
             plane: None,
+            atmosphere: None,
+            cell_styles: Vec::new(),
             charts: vec![],
             level_name: None,
             known_item_uses: Vec::new(),

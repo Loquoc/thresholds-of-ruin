@@ -206,17 +206,12 @@ impl PropMaterials {
         self.glow[&accent].clone()
     }
 
-    /// Registers `ModelMaterial` equivalents for the core surface families so
-    /// runtime meshes automatically receive procedural micro-detail.
-    pub(crate) fn register_model_surfaces(
+    /// The shared handles and recipes used by procedural creature and prop meshes.
+    pub(crate) fn model_surfaces(
         &self,
-        table: &mut crate::surface::ModelSurfaceTable,
-        model_materials: &mut Assets<crate::surface::ModelMaterial>,
-        noise: Option<Handle<Image>>,
-        detail_enabled: bool,
-    ) {
+    ) -> [(&Handle<StandardMaterial>, crate::surface::SurfaceRecipe); 12] {
         use crate::surface::SurfaceRecipe;
-        for (handle, recipe) in [
+        [
             (&self.matte, SurfaceRecipe::WOOL),
             (&self.satin, SurfaceRecipe::LEATHER),
             (&self.metal, SurfaceRecipe::FORGED_IRON),
@@ -229,15 +224,7 @@ impl PropMaterials {
             (&self.glass, SurfaceRecipe::GLASS),
             (&self.ghost, SurfaceRecipe::SPECTRAL),
             (&self.sheer, SurfaceRecipe::SHEER),
-        ] {
-            table.register(
-                handle,
-                &recipe,
-                model_materials,
-                noise.clone(),
-                detail_enabled,
-            );
-        }
+        ]
     }
 
     /// The leather and sheened cloth material.

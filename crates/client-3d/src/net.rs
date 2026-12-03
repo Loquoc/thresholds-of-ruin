@@ -959,6 +959,96 @@ mod tests {
     }
 
     #[test]
+    fn movement_within_lead_chains_without_fast_forwarding_the_walk() {
+        use tor_client_common::compositor::{ActorSpan, SpanEnd, SpanKind};
+        let (net, mut commands) = test_channel();
+        let mut game = crate::Game {
+            view: Some(crate::test_support::view(7)),
+            ..Default::default()
+        };
+        game.playback.advance(1.0, true);
+        let activity = Activity {
+            generation: 1,
+            tick: Some(100),
+            spans: vec![(
+                0,
+                ActorSpan {
+                    actor: ActorTarget::from_digest([1; 32]),
+                    kind: SpanKind::OwnStep {
+                        direction: Direction::East,
+                    },
+                    start: 0,
+                    end: SpanEnd::Exact(100),
+                    frame: 1,
+                    strikes: Vec::new(),
+                },
+            )],
+        };
+        game.playback.time_view(&activity, Vec::new(), 0.0);
+        assert!(!game.playback.drained(), "walk leg is still playing");
+        assert!(game.playback.within_lead(), "within bounded lead");
+
+        // Held-key repeat chains smoothly without skipping the active walk.
+        assert!(game.send_move(&net, Cmd::Move(Direction::East), false));
+        assert_eq!(game.playback.skips, 0);
+        assert!(matches!(
+            commands.try_recv().unwrap().command,
+            Cmd::Move(Direction::East)
+        ));
+
+        // Simulate server ready for a second chained click-to-walk within lead.
+        let (net2, mut commands2) = test_channel();
+        game.busy = false;
+        assert!(game.send_move(&net2, Cmd::Travel("cell-key".into()), true));
+        assert_eq!(game.playback.skips, 0);
+        assert!(matches!(
+            commands2.try_recv().unwrap().command,
+            Cmd::Travel(_)
+        ));
+    }
+
+    #[test]
+    fn movement_beyond_lead_never_skips_on_held_repeat_but_catches_up_on_explicit_input() {
+        use tor_client_common::compositor::{ActorSpan, SpanEnd, SpanKind};
+        let (net, mut commands) = test_channel();
+        let mut game = crate::Game {
+            view: Some(crate::test_support::view(7)),
+            ..Default::default()
+        };
+        game.playback.advance(1.0, true);
+        // Queue 600 ticks (~1.95s > PLAN_LEAD_SECONDS) of walking.
+        let activity = Activity {
+            generation: 1,
+            tick: Some(600),
+            spans: vec![(
+                0,
+                ActorSpan {
+                    actor: ActorTarget::from_digest([1; 32]),
+                    kind: SpanKind::OwnStep {
+                        direction: Direction::East,
+                    },
+                    start: 0,
+                    end: SpanEnd::Exact(600),
+                    frame: 1,
+                    strikes: Vec::new(),
+                },
+            )],
+        };
+        game.playback.time_view(&activity, Vec::new(), 0.0);
+        assert!(!game.playback.within_lead());
+
+        // Held-key repeat waits instead of skipping.
+        assert!(!game.send_move(&net, Cmd::Move(Direction::East), false));
+        assert_eq!(game.playback.skips, 0);
+        assert!(commands.try_recv().is_err());
+
+        // Explicit click/tap beyond the lead fast-forwards to catch up.
+        assert!(!game.send_move(&net, Cmd::Travel("cell-key".into()), true));
+        assert_eq!(game.playback.skips, 1);
+        assert_eq!(game.status, "Caught up. Act again.");
+    }
+
+    #[test]
     fn a_closed_inventory_cannot_dispatch_its_old_pressed_button() {
         use bevy::prelude::{App, BackgroundColor, Button, Interaction, Update};
         for open in [true, false] {

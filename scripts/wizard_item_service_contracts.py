@@ -33,7 +33,7 @@ class WizardItemHarness(UtilityServiceHarness):
 
     def wizard_command(self, connection, operation):
         frames = self.raw(connection, {"type": "snapshot"})
-        frame, = [row["snapshot"] for row in frames if row["type"] == "snapshot"]
+        frame, = self.snapshots_from_rows(frames)
         command = self.command(frame, {"type": "wait"})
         command["command"] = {"type": "wizard", "expected_revision": frame["state"]["revision"],
                               "operation": operation}

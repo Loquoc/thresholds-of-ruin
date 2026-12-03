@@ -1068,8 +1068,8 @@ mod scalp_root_tests {
         };
         let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
         let mut fans = std::collections::HashMap::<[u32; 3], Vec<Vec3>>::new();
-        for tri in indices.chunks_exact(3) {
-            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| Vec3::from(points[i]));
+        for tri in indices.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|i| Vec3::from(points[i]));
             if a.y > 0.268 {
                 fans.entry(a.to_array().map(f32::to_bits))
                     .or_default()
@@ -1144,7 +1144,9 @@ mod scalp_root_tests {
                 .unwrap()
                 .iter()
                 .collect::<Vec<_>>()
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .filter(|face| Vec3::from(vertices[face[0]]) == strand.path[0])
                 .flat_map(|face| face[1..].iter().map(|&index| Vec3::from(vertices[index])))
                 .collect();
@@ -1191,8 +1193,8 @@ mod scalp_root_tests {
             // A closed start emits a flat fan facing back up the lock. Find
             // its repeated center from the actual triangles, not the recipe.
             let mut fans = std::collections::HashMap::<[u32; 3], Vec<Vec3>>::new();
-            for tri in indices.chunks_exact(3) {
-                let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| Vec3::from(points[i]));
+            for tri in indices.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|i| Vec3::from(points[i]));
                 let n = (b - a).cross(c - a).normalize_or_zero();
                 if a.y > 0.22 && n.y > 0.36 {
                     fans.entry(a.to_array().map(f32::to_bits))

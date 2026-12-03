@@ -1133,6 +1133,8 @@ mod outcome_stream_tests {
         let actor = ActorId(1);
         let observation = Observation {
             plane: None,
+            atmosphere: None,
+            cell_styles: Vec::new(),
             public_effects: vec![],
             charts: vec![],
             level_name: None,

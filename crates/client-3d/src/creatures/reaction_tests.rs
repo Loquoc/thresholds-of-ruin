@@ -680,10 +680,11 @@ fn a_disclosed_single_cell_bolt_fragment_waits_for_contact() {
     use tor_protocol::{ContentRef, EffectAppearance, EffectCue, EffectDelivery, EffectTiming};
 
     let ability = "spark_lance_fire";
+    let contact_fragment = 8..=8;
     for (fragments, travel, linked) in [
-        (vec![0..=4, 8..=8], 0.64_f32, false),
-        (vec![0..=4, 8..=8], 0.64_f32, true),
-        (vec![8..=8], 0.0_f32, false),
+        (vec![0..=4, contact_fragment.clone()], 0.64_f32, false),
+        (vec![0..=4, contact_fragment.clone()], 0.64_f32, true),
+        (vec![contact_fragment], 0.0_f32, false),
     ] {
         let (mut app, _, target_entity) = scene(ability, "Spark Lance", true, true);
         let caster = ActorTarget::from_digest([11; 32]);

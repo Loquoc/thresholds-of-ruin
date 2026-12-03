@@ -119,6 +119,7 @@ fn disclosed_ray_alignment_rejects_undisclosed_contacts_stairs_and_inexact_vecto
         offset: Position { x: 4, y: 0, z: -1 },
         rotation: 0,
         wall: false,
+        visible_faces: 0,
     };
     // Original decision cells are eye-relative. Add the known eye offset to aim
     // from the source's reference cell, without consulting hidden terrain.
@@ -260,6 +261,7 @@ fn arbitrary_flight_aim_uses_only_disclosed_physical_target_occurrences() {
         offset: Position { x: 4, y: 2, z: -1 },
         rotation: 0,
         wall: false,
+        visible_faces: 0,
     };
     assert_eq!(
         disclosed_flight_aim(target, &[cell], &view, [0, 0, 1], 6),
@@ -558,6 +560,7 @@ fn interception_uses_body_relative_raster_with_eye_height_and_rotated_frames() {
                         y: offset[1] - eye[1],
                         z: offset[2] - eye[2],
                     },
+                    visible_faces: 0,
                 });
             }
             assert!(
@@ -642,6 +645,7 @@ fn interception_raster_handles_off_axis_disclosed_cells() {
                 y: offset[1] - eye[1],
                 z: offset[2] - eye[2],
             },
+            visible_faces: 0,
         })
         .collect();
     let aim = crate::abilities::FlightAim::Cell { offset: [4, 2, 0] };
@@ -1510,6 +1514,7 @@ fn unbounded_disclosed_bearing_has_no_invented_range_and_rejects_bad_evidence() 
         offset: Position { x: 9, y: 2, z: -1 },
         rotation: 0,
         wall: false,
+        visible_faces: 0,
     };
     assert_eq!(
         disclosed_flight_aim_with_range(target, &[cell], &view, [0, 0, 1], Some(6)),

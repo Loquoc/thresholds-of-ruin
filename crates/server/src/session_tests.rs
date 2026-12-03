@@ -390,6 +390,8 @@ fn narrowing_a_view_chooses_the_smaller_complete_encoded_update() {
         level_name: None,
         known_item_uses: o.known_item_uses.clone(),
         plane: None,
+        atmosphere: None,
+        cell_styles: Vec::new(),
         self_appearance: o.self_appearance.clone(),
         interactions: None,
         base_revision: base.revision,

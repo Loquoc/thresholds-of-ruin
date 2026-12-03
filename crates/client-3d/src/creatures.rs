@@ -1290,6 +1290,59 @@ impl Rig {
         }
     }
 
+    /// Detach in-place mesh-deforming cloth/hair solvers so a generic stand-in
+    /// template can safely share read-only `Handle<Mesh>`es across multiple
+    /// pending instances without mutating a shared mesh asset.
+    pub(crate) fn detach_mutable_mesh_solvers(&mut self) {
+        self.robe = None;
+        self.hip_garments.clear();
+        self.aprons.clear();
+        self.cloaks.clear();
+        self.hair = None;
+        self.veil = None;
+        self.apron_contacts.clear();
+        self.visual_contacts.clear();
+        self.cloth_head_contacts.clear();
+    }
+
+    /// Clone a generic stand-in rig onto newly spawned joint entities.
+    /// Mutable cloth/hair solvers are intentionally omitted so multiple
+    /// pending instances can share the template's read-only mesh handles.
+    pub(crate) fn clone_standin(&self, entity: impl Fn(Entity) -> Entity) -> Self {
+        Self {
+            plan: self.plan,
+            humanoid: self.humanoid,
+            joints: self.joints.map(|j| j.map(&entity)),
+            rest: self.rest,
+            segments: self.segments.iter().copied().map(&entity).collect(),
+            robe: None,
+            aprons: Vec::new(),
+            hip_garments: Vec::new(),
+            apron_contacts: Vec::new(),
+            cloaks: Vec::new(),
+            hair: None,
+            veil: None,
+            visual_contacts: Vec::new(),
+            cloth_head_contacts: Vec::new(),
+            scalp_exposed: self.scalp_exposed,
+            stride: self.stride,
+            hunch: self.hunch,
+            style: self.style,
+            scale: self.scale,
+            ankle_floor: self.ankle_floor,
+            legs: self.legs,
+            limb_roles: self.limb_roles,
+            girth: self.girth,
+            drapes: self
+                .drapes
+                .iter()
+                .map(|(e, drape)| (entity(*e), *drape))
+                .collect(),
+            ghost_cloth: Vec::new(),
+            skirt_layers: self.skirt_layers.iter().copied().map(&entity).collect(),
+        }
+    }
+
     pub fn joint(&self, j: J) -> Option<Entity> {
         self.joints[j as usize]
     }
@@ -1625,6 +1678,12 @@ pub struct Anim {
 }
 
 impl Anim {
+    pub(crate) fn snap(&mut self, at: Vec3) {
+        self.last = at;
+        self.speed = 0.0;
+        self.contacts = WalkContacts::default();
+    }
+
     pub fn new(seed: u64, at: Vec3) -> Self {
         Self {
             yaw: rand(seed, 1) * TAU,

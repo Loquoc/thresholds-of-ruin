@@ -762,7 +762,7 @@ pub(crate) fn observation(
     targets: &crate::wire_adapter::TargetScope,
 ) -> p::Observation {
     let mut keys = CellKeys::fresh(salt, view.actor.0);
-    observation_keyed(view, scene, &mut keys, ready, terrain, targets)
+    observation_keyed(view, scene, &mut keys, ready, terrain, |_| None, targets)
 }
 
 /// The attached actor's disclosed item interaction choices.
@@ -946,6 +946,7 @@ pub(crate) fn observation_keyed(
     keys: &mut CellKeys,
     ready: bool,
     terrain: Terrain,
+    mut cell_style: impl FnMut(&s::CellView) -> Option<u8>,
     targets: &crate::wire_adapter::TargetScope,
 ) -> p::Observation {
     assert_eq!(keys.actor, view.actor.0, "cell keys belong to the observer");
@@ -978,6 +979,37 @@ pub(crate) fn observation_keyed(
             continue;
         };
         let [floor, wall, door_asset] = terrain(cell.location.region);
+        let visible_faces = if visible.wall {
+            // A portal can show the same location and frame at two different
+            // offsets. Each appearance discloses only the faces seen there.
+            visible.visible_faces & cell.visible_faces
+        } else {
+            0
+        };
+        let face_overrides = if visible_faces != 0 && !visible.face_overrides.is_empty() {
+            let mut out = Vec::new();
+            for (local_face, ov) in &visible.face_overrides {
+                let Some(obs_face) = w::local_face_to_observer(*local_face, cell.rotation) else {
+                    continue;
+                };
+                if visible_faces & (1u8 << obs_face) == 0 {
+                    continue;
+                }
+                out.push(p::FaceOverrideView {
+                    face: obs_face,
+                    form: ov.form.clone(),
+                    surface: ov.surface.clone(),
+                    finish: ov.finish.clone(),
+                    tone: ov.tone.clone(),
+                    marks: ov.marks.clone(),
+                    suppress_procedural: ov.suppress_procedural,
+                });
+            }
+            out.sort_by_key(|ov| ov.face);
+            out
+        } else {
+            Vec::new()
+        };
         visible_cells.push(p::CellView {
             object_presentation: visible
                 .object_presentation
@@ -985,6 +1017,9 @@ pub(crate) fn observation_keyed(
                 .map(object_presentation),
             lit: visible.lit,
             asset: if visible.wall { wall } else { floor },
+            visible_faces,
+            face_overrides,
+            style: cell_style(visible),
             door: visible.door.map(|door| p::DoorView {
                 id: targets.door(door.id),
                 name: door_appearance(visible.door_secret).0.into(),
@@ -1148,6 +1183,8 @@ pub(crate) fn observation_keyed(
         .collect();
     p::Observation {
         level_name: None,
+        atmosphere: None,
+        cell_styles: Vec::new(),
         known_item_uses: view
             .interactions
             .iter()

@@ -283,6 +283,9 @@ fn partially_seen_rooms_retain_unseen_cells_but_clear_visible_empty_cells() {
             position: distant,
             wall: false,
             place_hint: false,
+            style: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
         });
     Arc::make_mut(&mut first.state)
         .observation
@@ -335,6 +338,9 @@ fn partially_seen_rooms_retain_unseen_cells_but_clear_visible_empty_cells() {
             position: distant,
             wall: false,
             place_hint: false,
+            style: None,
+            visible_faces: 0,
+            face_overrides: Vec::new(),
         });
     client.apply(update(&client, revisit, 2)).unwrap();
     let memory = client

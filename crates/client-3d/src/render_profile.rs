@@ -285,6 +285,10 @@ struct Profiled;
 pub(crate) struct Baked(Option<(Handle<Image>, Handle<Image>)>);
 
 impl Baked {
+    pub(crate) fn cached_sums(&self) -> Option<&Handle<Image>> {
+        self.0.as_ref().map(|(_, sums)| sums)
+    }
+
     pub(crate) fn sums(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
         let (_, sums) = self.0.get_or_insert_with(|| {
             (

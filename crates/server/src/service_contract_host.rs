@@ -202,8 +202,11 @@ impl Host {
                     .ok_or("Unknown connection")?;
                 let mut frames = Vec::new();
                 while let Ok(frame) = connection.messages.try_recv_frame() {
-                    // Preserve the exact production serialization, including escaping.
-                    frames.push(validated_frame(&frame.text)?);
+                    // Preserve the exact production serialization, including escaping,
+                    // across every chunk of a multi-part outbound frame.
+                    for text in std::iter::once(&frame.text).chain(frame.following.iter()) {
+                        frames.push(validated_frame(text)?);
+                    }
                 }
                 let closing = match *connection.close.borrow() {
                     None => None,
@@ -477,5 +480,66 @@ mod tests {
                 .contains("Invalid production outbound frame"));
         }
         assert!(validated_frame("not json").is_err());
+    }
+
+    #[test]
+    fn drain_emits_all_snapshot_parts_for_chunked_frames() {
+        let service = Service::with_outbound_limits(
+            Engine::memory(crate::Scenario::two_room(42)).unwrap(),
+            crate::OutboundLimits {
+                frame_bytes: 1024,
+                client_bytes: 262_144,
+                total_bytes: 524_288,
+            },
+        )
+        .unwrap();
+        let mut host = Host {
+            next_case: 1,
+            active: Some(Case {
+                id: 1,
+                service,
+                connections: BTreeMap::new(),
+            }),
+        };
+        let connected = host
+            .handle(Operation::Connect {
+                case: 1,
+                role: AccessRole::Player,
+                user: "player".into(),
+                actors: vec![1],
+            })
+            .unwrap();
+        let connection = connected["connection"].as_u64().unwrap();
+        host.handle(Operation::Request {
+            case: 1,
+            connection,
+            message: json!({"type":"request","request_id":"attach",
+                "request":{"type":"attach","actor":"1"}})
+            .to_string(),
+        })
+        .unwrap();
+        let drained = host
+            .handle(Operation::Drain {
+                case: 1,
+                connection,
+            })
+            .unwrap();
+        let frames = drained["frames"].as_array().unwrap();
+        let mut assembler = tor_protocol::ResponseAssembler::default();
+        let mut part_count = 0usize;
+        let mut assembled_snapshots = 0usize;
+        for frame in frames {
+            let text = frame.as_str().unwrap();
+            assert!(text.len() <= 1024);
+            let message = tor_protocol::decode_response(text).unwrap();
+            if matches!(message, ServerMessage::SnapshotPart { .. }) {
+                part_count += 1;
+            }
+            if let Some(ServerMessage::Snapshot { .. }) = assembler.push(message).unwrap() {
+                assembled_snapshots += 1;
+            }
+        }
+        assert!(part_count > 1, "expected chunked snapshot parts");
+        assert_eq!(assembled_snapshots, 1);
     }
 }

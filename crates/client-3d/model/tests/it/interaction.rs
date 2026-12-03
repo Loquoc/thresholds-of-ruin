@@ -28,6 +28,9 @@ fn cell(position: Position, key: &str) -> CellView {
         stairs_up: false,
         stairs_down: false,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
     }
 }
 

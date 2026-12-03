@@ -29,6 +29,7 @@ impl World {
                             rotation,
                             offset: Position { x, y, z },
                             wall: self.is_wall(location),
+                            visible_faces: 0,
                         });
                     }
                 }
@@ -53,6 +54,7 @@ impl World {
                         z: sign * (radius + 1),
                     },
                     wall: self.is_wall(to),
+                    visible_faces: 0,
                 });
             }
         }

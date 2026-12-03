@@ -200,23 +200,23 @@ impl World {
                         continue;
                     };
                     let centre = o.map(|v| 2 * i64::from(v));
-                    let visible = if cell.opaque {
-                        let mut any = false;
-                        'faces: for axis in 0..3 {
-                            for sign in [-1, 1] {
+                    let wall = self.is_wall(cell.location);
+                    let (visible, visible_faces) = if cell.opaque {
+                        let mut mask = 0u8;
+                        for axis in 0..3 {
+                            for (side, sign) in [-1, 1].into_iter().enumerate() {
                                 if volume.exposed(o, axis, sign) {
                                     let mut point = centre;
                                     point[axis] += i64::from(sign);
                                     if volume.sees(point) {
-                                        any = true;
-                                        break 'faces;
+                                        mask |= 1u8 << (2 * axis + side);
                                     }
                                 }
                             }
                         }
-                        any
+                        (mask != 0, mask)
                     } else {
-                        volume.sees(centre)
+                        (volume.sees(centre), 0)
                     };
                     if visible {
                         cells.push(SightCell {
@@ -224,7 +224,8 @@ impl World {
                             location: cell.location,
                             offset: Position { x, y, z },
                             rotation: cell.rotation,
-                            wall: self.is_wall(cell.location),
+                            wall,
+                            visible_faces,
                         });
                     }
                 }

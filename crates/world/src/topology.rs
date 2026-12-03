@@ -383,6 +383,14 @@ pub struct World {
         with = "crate::checkpoint_map::location_map::shared"
     )]
     place_hints: Shared<BTreeMap<Location, String>>,
+    /// Sparse authored or runtime-mutated face overrides keyed by supporting
+    /// solid cell and local outward face (`0..6`). Omitted from saves while empty.
+    #[serde(
+        default,
+        skip_serializing_if = "no_face_overrides",
+        with = "crate::checkpoint_map::shared"
+    )]
+    face_overrides: Shared<BTreeMap<(Location, u8), crate::FaceOverride>>,
     /// Metadata of detached regions, whose content is held elsewhere as a
     /// [`RegionSlice`]. Omitted from saves while empty.
     #[serde(default, skip_serializing_if = "no_absent_regions")]
@@ -394,6 +402,32 @@ pub struct World {
     /// Derived: never saved, and ignored by equality.
     #[serde(skip)]
     pub(crate) sight: crate::sight_cache::SightCache,
+}
+
+/// The immutable gravity fields at an observation boundary. Retaining a
+/// snapshot shares both maps; only styled cells need to look up a vector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GravitySnapshot {
+    regions: Shared<BTreeMap<RegionId, [i32; 3]>>,
+    cells: Shared<BTreeMap<Location, [i32; 3]>>,
+}
+
+impl GravitySnapshot {
+    pub fn at(&self, at: Location) -> Option<[i32; 3]> {
+        effective_gravity(&self.regions, &self.cells, at)
+    }
+
+    pub fn shares_storage(&self, other: &Self) -> bool {
+        self.regions.shares_storage(&other.regions) && self.cells.shares_storage(&other.cells)
+    }
+}
+
+fn effective_gravity(
+    regions: &BTreeMap<RegionId, [i32; 3]>,
+    cells: &BTreeMap<Location, [i32; 3]>,
+    at: Location,
+) -> Option<[i32; 3]> {
+    cells.get(&at).or_else(|| regions.get(&at.region)).copied()
 }
 
 fn no_doors(doors: &Shared<BTreeMap<Location, Door>>) -> bool {
@@ -431,6 +465,9 @@ fn no_chambers(chambers: &Shared<BTreeMap<RegionId, Extent>>) -> bool {
 }
 fn no_place_hints(hints: &Shared<BTreeMap<Location, String>>) -> bool {
     hints.is_empty()
+}
+fn no_face_overrides(overrides: &Shared<BTreeMap<(Location, u8), crate::FaceOverride>>) -> bool {
+    overrides.is_empty()
 }
 
 /// A barrier entity, unrelated to portal identity. It is stored at its base
@@ -706,6 +743,10 @@ impl World {
                 .place_hints
                 .keys()
                 .all(|location| self.contains(*location))
+            && self
+                .face_overrides
+                .keys()
+                .all(|(location, face)| *face < 6 && self.contains(*location))
             && self.chambers.keys().all(|id| self.regions.contains_key(id))
             && self.passages.iter().all(|((from, direction), passage)| {
                 // A link may lead into a detached region.
@@ -882,6 +923,7 @@ impl World {
             lighting: Shared::default(),
             chambers: Shared::new(BTreeMap::new()),
             place_hints: Shared::new(BTreeMap::new()),
+            face_overrides: Shared::new(BTreeMap::new()),
             absent: Shared::default(),
             planes: Shared::default(),
             sight: Default::default(),
@@ -1317,9 +1359,27 @@ impl World {
     }
 
     pub fn set_wall(&mut self, location: Location, wall: bool) -> Result<(), WorldError> {
+        self.set_wall_with_exposure(location, wall, None)
+    }
+
+    /// Update solidity at `location` and synchronize sparse face overrides
+    /// across physical adjacencies (including rotated portals).
+    ///
+    /// - Removing a solid cell (`wall == false`) drops overrides on `location`
+    ///   itself and, when `exposure` is `Some`, applies it to newly exposed
+    ///   faces of adjacent solid cells.
+    /// - Adding a solid cell (`wall == true`) drops overrides on `location` and
+    ///   any neighbor faces that are now buried against solid terrain.
+    pub fn set_wall_with_exposure(
+        &mut self,
+        location: Location,
+        wall: bool,
+        exposure: Option<&crate::FaceOverride>,
+    ) -> Result<(), WorldError> {
         if !self.contains(location) || (wall && self.door(location).is_some()) {
             return Err(WorldError::InvalidEndpoint);
         }
+        let was_wall = self.is_wall(location);
         self.terrain.insert(
             location,
             if wall {
@@ -1328,8 +1388,84 @@ impl World {
                 Terrain::Empty
             },
         );
+        if was_wall != wall {
+            // Clear any stale overrides attached to the edited cell itself
+            // only when solidity actually transitions.
+            if !self.face_overrides.is_empty() {
+                for face in 0..6u8 {
+                    self.face_overrides.remove(&(location, face));
+                }
+            }
+            const CARDINAL: [(Direction, [i64; 3]); 6] = [
+                (Direction::West, [-1, 0, 0]),
+                (Direction::East, [1, 0, 0]),
+                (Direction::North, [0, -1, 0]),
+                (Direction::South, [0, 1, 0]),
+                (Direction::Down, [0, 0, -1]),
+                (Direction::Up, [0, 0, 1]),
+            ];
+            for (dir, delta) in CARDINAL {
+                let Some((neighbor, turns)) = self.geometry_step(location, dir) else {
+                    continue;
+                };
+                if !self.is_wall(neighbor) {
+                    continue;
+                }
+                // Outward normal on `neighbor` pointing back toward `location`
+                // in `neighbor`'s local frame is the rotated opposite of `delta`.
+                let rotated = crate::rotate_vector(turns, [-delta[0], -delta[1], -delta[2]]);
+                let Some(neighbor_face) = crate::normal_face(rotated) else {
+                    continue;
+                };
+                if wall {
+                    if !self.face_overrides.is_empty() {
+                        self.face_overrides.remove(&(neighbor, neighbor_face));
+                    }
+                } else if let Some(ov) = exposure {
+                    self.face_overrides
+                        .insert((neighbor, neighbor_face), ov.clone());
+                }
+            }
+        }
         self.sight.region_changed(location.region);
         Ok(())
+    }
+
+    pub fn face_override(
+        &self,
+        location: Location,
+        local_face: u8,
+    ) -> Option<&crate::FaceOverride> {
+        self.face_overrides.get(&(location, local_face))
+    }
+
+    pub fn face_overrides_at(
+        &self,
+        location: Location,
+    ) -> impl Iterator<Item = (u8, &crate::FaceOverride)> {
+        self.face_overrides
+            .range((location, 0)..=(location, 5))
+            .map(|((_, face), ov)| (*face, ov))
+    }
+
+    pub fn set_face_override(
+        &mut self,
+        location: Location,
+        local_face: u8,
+        override_: crate::FaceOverride,
+    ) -> Result<(), WorldError> {
+        if local_face >= 6 || !self.contains(location) || !self.is_wall(location) {
+            return Err(WorldError::InvalidEndpoint);
+        }
+        self.face_overrides
+            .insert((location, local_face), override_);
+        Ok(())
+    }
+
+    pub fn clear_face_override(&mut self, location: Location, local_face: u8) {
+        if !self.face_overrides.is_empty() {
+            self.face_overrides.remove(&(location, local_face));
+        }
     }
 
     /// Unnamed spatial anchors, independent of region boundaries and topology.
@@ -1420,7 +1556,11 @@ impl World {
     /// opening. Several incompatible transforms leave the geometry unresolved.
     fn rim_step(&self, from: Location, direction: Direction) -> Option<(Location, u8)> {
         let mut projected = None;
-        for passage in self.exits(from.region).filter(|p| p.direction == direction) {
+        // Transport stairs have a landing but no physical rim on this plane.
+        for passage in self
+            .exits(from.region)
+            .filter(|p| p.direction == direction && !self.is_stair(p.from, p.direction))
+        {
             let a = passage.from.position;
             let b = from.position;
             let same_plane = match direction {
@@ -1464,10 +1604,13 @@ impl World {
     }
 
     pub fn gravity(&self, at: Location) -> Option<[i32; 3]> {
-        self.cell_gravity
-            .get(&at)
-            .or_else(|| self.region_gravity.get(&at.region))
-            .copied()
+        effective_gravity(&self.region_gravity, &self.cell_gravity, at)
+    }
+    pub fn gravity_snapshot(&self) -> GravitySnapshot {
+        GravitySnapshot {
+            regions: self.region_gravity.clone(),
+            cells: self.cell_gravity.clone(),
+        }
     }
     pub fn has_gravity(&self) -> bool {
         !self.region_gravity.is_empty() || !self.cell_gravity.is_empty()
@@ -1751,11 +1894,16 @@ mod gravity_sharing_tests {
         original.set_gravity(region, [0, 0, -1]).unwrap();
         original.set_cell_gravity(at, [0; 3]).unwrap();
         let mut edited = original.clone();
+        let retained = original.gravity_snapshot();
+        assert!(retained.shares_storage(&edited.gravity_snapshot()));
         assert!(edited
             .region_gravity
             .shares_storage(&original.region_gravity));
         assert!(edited.cell_gravity.shares_storage(&original.cell_gravity));
         edited.set_cell_gravity(at, [0, 0, 1]).unwrap();
+        assert!(!retained.shares_storage(&edited.gravity_snapshot()));
+        assert_eq!(retained.at(at), Some([0; 3]));
+        assert_eq!(edited.gravity_snapshot().at(at), Some([0, 0, 1]));
         assert_eq!(original.gravity(at), Some([0; 3]));
         assert_eq!(edited.gravity(at), Some([0, 0, 1]));
         assert!(edited
@@ -1812,5 +1960,25 @@ mod historical_structure_tests {
         assert!(world.historical_checkpoint_valid());
         world.region_gravity.insert(RegionId(999), [0, 0, -1]);
         assert!(!world.historical_checkpoint_valid());
+    }
+
+    #[test]
+    fn redundant_set_wall_preserves_face_overrides() {
+        let mut world = fixture();
+        let wall_loc = at(1);
+        world.set_wall(wall_loc, true).unwrap();
+        let ov = crate::FaceOverride {
+            form: Some("shell.cut".into()),
+            marks: vec!["mark.tool".into()],
+            suppress_procedural: true,
+            ..Default::default()
+        };
+        world.set_face_override(wall_loc, 0, ov.clone()).unwrap();
+        // Repeating SetWall(true) on an already-solid wall must not erase its marks.
+        world.set_wall(wall_loc, true).unwrap();
+        assert_eq!(world.face_override(wall_loc, 0), Some(&ov));
+        // Actually clearing the wall removes the overrides.
+        world.set_wall(wall_loc, false).unwrap();
+        assert_eq!(world.face_override(wall_loc, 0), None);
     }
 }

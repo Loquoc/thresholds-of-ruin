@@ -33,6 +33,7 @@ pub struct FrameChange {
 /// #         wall: false, material: String::new(), asset: None, lit: true,
 /// #         door: None, trap: None, object_presentation: None,
 /// #         stairs_up: false, stairs_down: false, place_hint: false,
+/// #         style: None, visible_faces: 0, face_overrides: Vec::new(),
 /// #     }
 /// # }
 /// let mut frame = SceneFrame::default();

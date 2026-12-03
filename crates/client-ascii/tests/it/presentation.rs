@@ -1262,6 +1262,9 @@ fn only_disclosed_current_level_cells_are_drawn_and_actor_wins_over_item() {
         position: Position { x: 2, y: 1, z: 0 },
         wall: true,
         place_hint: false,
+        style: None,
+        visible_faces: 0,
+        face_overrides: Vec::new(),
     });
     assert_eq!(glyph_at(&other_level, &Default::default(), 2, 1), '#');
     other_level.ground_items[0].position = Position { x: 3, y: 1, z: 0 };
@@ -2806,6 +2809,68 @@ fn fitted_status_preserves_paused_state_with_large_counters() {
                 .iter()
                 .any(|row| row.contains("Sequence +") || row.ends_with("Sequence")),
             "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn dark_faces_do_not_disclose_marks_in_look_mode() {
+    let mut snapshot = state().reset_snapshot().unwrap();
+    let o = &mut Arc::make_mut(&mut snapshot.state).observation;
+    o.ground_items.clear();
+    o.visible_actors.clear();
+    let cell = o
+        .visible_cells
+        .iter_mut()
+        .find(|cell| {
+            cell.position.x == o.position.x + 1
+                && cell.position.y == o.position.y
+                && cell.position.z == o.position.z
+        })
+        .unwrap();
+    cell.wall = true;
+    cell.visible_faces = 5;
+    cell.style = Some(0);
+    cell.face_overrides = vec![
+        FaceOverrideView {
+            face: 0,
+            marks: vec!["mark.tool".into()],
+            suppress_procedural: true,
+            ..Default::default()
+        },
+        FaceOverrideView {
+            face: 2,
+            marks: vec!["relief.spiral".into()],
+            ..Default::default()
+        },
+    ];
+    let position = cell.position;
+    o.cell_styles = vec![AtmosphereView {
+        surface: Some("stone.basalt".into()),
+        ..Default::default()
+    }];
+    for lit in [true, false] {
+        let mut snapshot = snapshot.clone();
+        let cell = Arc::make_mut(&mut snapshot.state)
+            .observation
+            .visible_cells
+            .iter_mut()
+            .find(|cell| cell.position == position)
+            .unwrap();
+        cell.lit = lit;
+        let state = ClientState::from_snapshot(snapshot).unwrap();
+        let description =
+            tor_client_ascii::describe(&state, &Default::default(), position.x, position.y);
+        assert_eq!(
+            description.contains("shallow tool nicks"),
+            lit,
+            "{description}"
+        );
+        assert_eq!(description.contains("carved spirals"), lit, "{description}");
+        assert_eq!(
+            description.contains("charcoal basalt"),
+            lit,
+            "{description}"
         );
     }
 }

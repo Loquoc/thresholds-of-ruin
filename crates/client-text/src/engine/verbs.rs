@@ -1867,7 +1867,25 @@ fn surface(r: &Referent, scene: &Scene) -> String {
     };
     let materials: std::collections::BTreeSet<&str> = materials.into_iter().collect();
     let materials: Vec<String> = materials.into_iter().map(safe).collect();
-    format!("The {what} {verb} made of {}.", prose::and_list(&materials))
+    let mut report = vec![format!(
+        "The {what} {verb} made of {}.",
+        prose::and_list(&materials)
+    )];
+    let observation = &scene.state.observation;
+    let role = match r.key {
+        Key::Surface(Surface::Walls) => tor_protocol::FaceSelector::Lateral,
+        Key::Surface(Surface::Ceiling) => tor_protocol::FaceSelector::Overhead,
+        _ => tor_protocol::FaceSelector::Support,
+    };
+    let faces = observation.visible_cells.iter().flat_map(|cell| {
+        let style = observation.cell_atmosphere(cell);
+        tor_client_common::atmosphere::visible_faces(cell, style).filter(move |detail| {
+            tor_protocol::face_normal(detail.face)
+                .is_some_and(|normal| role.matches_face(normal, style.and_then(|s| s.gravity)))
+        })
+    });
+    report.extend(tor_client_common::atmosphere::inspect_faces(faces));
+    report.join(" ")
 }
 
 /// What the character carries, as a sentence.

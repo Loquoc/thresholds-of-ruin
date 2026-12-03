@@ -100,6 +100,9 @@ pub fn seen(client: &ClientState) -> Seen {
             wall: cell.wall,
             place_hint: cell.place_hint,
             asset: cell.asset.clone(),
+            visible_faces: 0,
+            face_overrides: Vec::new(),
+            style: None,
         });
     }
     Seen {

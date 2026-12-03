@@ -494,7 +494,7 @@ impl ClothSurface {
                 // height: shaped hems and seams can overlap adjacent rows.
                 let cells_at_height = row_heights
                     .iter()
-                    .zip(cells.chunks_exact(64))
+                    .zip(cells.as_chunks::<64>().0)
                     .filter(|&(&(low, high), _)| !(point.y < low - GAP || point.y > high + GAP))
                     .flat_map(|(_, row)| row);
                 for &(center, low_y, high_y, low_angle, high_angle, corners) in cells_at_height {

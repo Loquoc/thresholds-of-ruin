@@ -1377,6 +1377,15 @@ impl Game {
     }
 
     pub fn set_wall(&mut self, location: Location, wall: bool) -> Result<(), GameError> {
+        self.set_wall_with_exposure(location, wall, None)
+    }
+
+    pub fn set_wall_with_exposure(
+        &mut self,
+        location: Location,
+        wall: bool,
+        exposure: Option<&tor_world::FaceOverride>,
+    ) -> Result<(), GameError> {
         if wall
             && (self.occupied(location)
                 || self
@@ -1391,10 +1400,42 @@ impl Game {
         self.with_recovery_transition(false, |candidate| {
             candidate
                 .world
-                .set_wall(location, wall)
+                .set_wall_with_exposure(location, wall, exposure)
                 .map_err(|_| GameError::InvalidLocation)?;
             candidate.reconcile_holds_for_actors(affected)
         })
+    }
+
+    pub fn set_face_override(
+        &mut self,
+        location: Location,
+        local_face: u8,
+        override_: tor_world::FaceOverride,
+    ) -> Result<(), GameError> {
+        self.with_recovery_transition(false, |candidate| {
+            candidate
+                .world
+                .set_face_override(location, local_face, override_)
+                .map_err(|_| GameError::InvalidLocation)
+        })
+    }
+
+    /// Return the unit gravity axis at `location` rotated into `actor`'s
+    /// observation frame (`None` when the region has no gravity).
+    pub fn observer_unit_gravity(&self, actor: ActorId, location: Location) -> Option<[i8; 3]> {
+        let orientation = self.actors.get(&actor).map(|a| a.orientation).unwrap_or(0);
+        self.occurrence_unit_gravity(location, orientation)
+    }
+
+    /// Resolve the unit gravity direction at `location` transformed into an
+    /// observer frame via `rotation` (observer-to-local rotation, as stored on
+    /// `SightCell::rotation`).
+    pub fn occurrence_unit_gravity(&self, location: Location, rotation: u8) -> Option<[i8; 3]> {
+        tor_world::observer_unit_gravity(self.world.gravity(location), rotation)
+    }
+
+    pub fn gravity_snapshot(&self) -> tor_world::GravitySnapshot {
+        self.world.gravity_snapshot()
     }
 
     /// Stable ordering: earliest ready time, then actor identity. Frozen

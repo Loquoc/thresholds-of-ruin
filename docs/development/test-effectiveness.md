@@ -57,6 +57,34 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Biome boundaries and disguised doors
+
+A view across a biome boundary can contain a styled cell and an unstyled
+neighbor. The observation helper used to give that neighbor the observer's
+material. Keep both cells in the same test. Change only the style table in a
+second test to exercise the decision to redraw a stationary picture.
+
+A disguised closed door and an ordinary wall in the same opening must report
+the same exposed faces. Comparing the two barriers from the same eye position
+caught a zero face mask on the door. The world regression exercises both sight
+implementations. Text and ASCII inspect the marks on currently illuminated
+faces.
+
+## Foreground walls and linked biome rooms
+
+In the north-facing pillar fixture the player can see a creature past a pillar.
+Removing the creature from the original frame changed none of the 289 sampled
+torso pixels. With the intervening pillar lowered, all 289 changed. A slit
+split the foreground wall on all 21 sampled columns in the original frame.
+Closing the cut surface removed the slit from every sampled column. The same
+fixture checks the creature from the opposite heading.
+
+In Cinder Tube, six pieces of the Old Cistern's west wall appeared as paving
+beside the stair. The same six cell keys reappeared as upright masonry after
+descending. The native route checks the supporting stone in two rows of the
+volcanic floor and the open headroom in the cistern. The world test also
+checks that a physical vertical portal can still expose its opposite rim.
+
 ## Magic Mapping and an already-hydrated viewport
 
 A paid read already saved a historical chart, but the server did not add its
