@@ -53,7 +53,7 @@ fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
         .add(CaveMaterial {
             base: StandardMaterial::default(),
             extension: CaveExtension {
-                params: CaveParams::default(),
+                params: crate::cave::CaveParams::default(),
                 lattice: None,
                 sums: None,
             },

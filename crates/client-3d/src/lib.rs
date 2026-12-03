@@ -72,7 +72,7 @@ use bevy::{
     render::view::screenshot::{save_to_disk, Screenshot},
     window::WindowResolution,
 };
-use cave::{CaveExtension, CaveMaterial, CaveParams, CaveWorld, Solid};
+use cave::{CaveExtension, CaveMaterial, CaveWorld, Solid};
 use creatures::{Anim, Look, Move, J};
 use net::{Cmd, Event as NetEvent, Happening, Input, Network, View};
 use props::{PropLibrary, PropMaterials};

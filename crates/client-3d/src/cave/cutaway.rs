@@ -98,7 +98,7 @@ impl RoofLip {
         })
     }
 
-    fn mesh(self, cell: IVec3, out: &mut Builder) {
+    pub(super) fn mesh(self, cell: IVec3, out: &mut Builder) {
         let wall = self.wall_dir.as_vec3();
         let along = Vec3::Y.cross(wall);
         let bottom = cell.as_vec3() - Vec3::Y * 0.5;
