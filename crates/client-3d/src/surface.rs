@@ -662,6 +662,63 @@ mod tests {
     }
 
     #[test]
+    fn cache_growth_and_profile_changes_preserve_live_model_material_handles() {
+        use crate::props::{Parts, PropLibrary, PropMaterials};
+        use crate::render_profile::{RenderProfile, RockLighting};
+
+        let mut standard = Assets::<StandardMaterial>::default();
+        let palette = PropMaterials::new(&mut standard);
+        let metal = palette.metal().id();
+        let mut app = App::new();
+        app.insert_resource(PropLibrary::new(palette))
+            .insert_resource(RenderProfile::full())
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<ModelMaterial>>()
+            .init_resource::<ModelSurfaceTable>()
+            .add_systems(Update, sync_model_surface_table);
+        app.update();
+        let live = app
+            .world()
+            .resource::<ModelSurfaceTable>()
+            .get(metal)
+            .unwrap()
+            .clone();
+        let count = app.world().resource::<Assets<ModelMaterial>>().len();
+        app.world_mut().resource_mut::<PropLibrary>().get(
+            "another creature".into(),
+            &mut Assets::default(),
+            Parts::default,
+        );
+        app.update();
+        assert_eq!(
+            app.world().resource::<ModelSurfaceTable>().get(metal),
+            Some(&live)
+        );
+        assert_eq!(app.world().resource::<Assets<ModelMaterial>>().len(), count);
+
+        app.world_mut()
+            .resource_mut::<RenderProfile>()
+            .rock_lighting = RockLighting::Diffuse;
+        app.update();
+        let materials = app.world().resource::<Assets<ModelMaterial>>();
+        assert_eq!(
+            app.world().resource::<ModelSurfaceTable>().get(metal),
+            Some(&live)
+        );
+        assert_eq!(
+            materials
+                .get(&live)
+                .unwrap()
+                .extension
+                .params
+                .kind_and_flags
+                .y,
+            0
+        );
+        assert_eq!(materials.len(), count);
+    }
+
+    #[test]
     fn prop_materials_register_core_model_surfaces() {
         let mut standard = Assets::<StandardMaterial>::default();
         let mut model = Assets::<ModelMaterial>::default();
