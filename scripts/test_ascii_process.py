@@ -119,7 +119,7 @@ class AsciiProcesses(ProcessTestCase):
         self.assertIn("Public progress", str(history))
         self.assertNotIn("Secret", str(history))
         self.key(spectator, "escape")
-        self.key(spectator, "save_quit")
+        self.ascii_save_and_close(spectator)
         self.assertEqual(spectator.child.wait(timeout=10), 0)
         self.assertEqual(self.save.read_bytes(), before)
         player.stop()
@@ -156,7 +156,7 @@ class AsciiProcesses(ProcessTestCase):
         before = moved["state"]
         self.key(ascii_client, "release")
         self.assertIn("Control: yours", text.command("control"))
-        self.key(ascii_client, "save_quit", wait_for_simulation=False)
+        self.ascii_save_and_close(ascii_client, wait_for_simulation=False)
         self.assertEqual(ascii_client.child.wait(timeout=10), 0)
         text.stop()
         self.game.stop()
@@ -212,15 +212,90 @@ class AsciiProcesses(ProcessTestCase):
         cancelled = self.native_press(client, key_event, "Escape", "escape")
         self.assertTrue(cancelled["window_open"], "Escape on the map must not quit")
         self.assertIsNone(client.child.poll())
-        # These are window-targeted events; successful S destroys their target.
         key_event("Shift_L", True)
-        key_event("s", True)
+        try:
+            prompt = self.native_press(client, key_event, "s", "save_quit")
+        finally:
+            if client.child.poll() is None:
+                key_event("Shift_L", False)
+        self.assertEqual(prompt.get("close_dialog"), "confirm")
+        no = self.native_press(client, key_event, "Return", "enter")
+        self.assertIsNone(no.get("close_dialog"))
+        self.assertTrue(no["window_open"])
+
+        self.native_close_request(client)
+        prompt = self.ascii_frame(client, lambda f: f.get("close_dialog") == "confirm")
+        self.assertEqual(prompt["state"], picked["state"])
+        no = self.native_press(client, key_event, "Escape", "escape")
+        self.assertIsNone(no.get("close_dialog"))
+        self.assertTrue(no["window_open"])
+
+        self.native_close_request(client)
+        self.ascii_frame(client, lambda f: f.get("close_dialog") == "confirm")
+        self.native_text(client, "y")
         self.assertEqual(client.child.wait(timeout=15), 0)
+        self.game.stop(save=False)
+        self.game = self.server(spectator=False)
+        _, reopened = self.ascii()
+        self.assertDisclosedStateEqual(reopened["state"], picked["state"])
+        self.assertEqual(reopened["history"], picked["history"])
         data = capture.read_bytes()
         self.assertTrue(data.startswith(b"P6\n1200 800\n255\n"))
         pixels = data.split(b"\n", 3)[3]
         self.assertEqual(len(pixels), 1200 * 800 * 3)
         self.assertGreater(len(set(pixels)), 8)
+
+
+    def test_native_save_failure_keeps_window_open_for_retry(self):
+        self.game.stop()
+        self.game = self.server("--save-target-ms", 3600000, "--save-max-ms", 7200000,
+                                spectator=False)
+        client = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+        self.ascii_frame(client, lambda f: f["has_control"] and not f["busy"])
+        native = self.native_keys(client)
+        native("comma", True)
+        picked = self.ascii_frame(client, lambda f: not f["busy"]
+                                  and f["state"]["observation"]["tick"] == "50"
+                                  and f["observation_current"])
+        native("comma", False)
+        self.assertIn("token", str(picked["state"]["observation"]["inventory"]))
+        self.native_close_request(client)
+        self.ascii_frame(client, lambda f: f.get("close_dialog") == "confirm")
+        with sqlite3.connect(self.save) as db:
+            db.execute("BEGIN EXCLUSIVE")
+            self.native_text(client, "y")
+            failed = self.ascii_frame(client, lambda f: f.get("close_dialog") == "failed")
+            self.assertTrue(failed["window_open"])
+            self.assertTrue(failed["connected"])
+            self.assertRegex(failed["close_error"].lower(), "save failed|database is locked")
+            self.assertEqual(failed["state"], picked["state"])
+            db.rollback()
+        self.native_text(client, "y")
+        self.assertEqual(client.child.wait(timeout=15), 0)
+        self.game.stop(save=False)
+        self.game = self.server(spectator=False)
+        _, reopened = self.ascii()
+        self.assertDisclosedStateEqual(reopened["state"], picked["state"])
+        self.assertEqual(reopened["history"], picked["history"])
+
+
+    def test_native_close_after_disconnect_requires_separate_consent(self):
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+        self.ascii_frame(window, lambda f: f["connected"] and not f["busy"])
+        key = self.native_keys(window)
+        self.native_close_request(window)
+        self.ascii_frame(window, lambda f: f.get("close_dialog") == "confirm")
+        self.game.stop(save=False)
+        self.ascii_frame(window, lambda f: not f["connected"] and f.get("close_dialog") == "confirm")
+        self.native_text(window, "y")
+        refused = self.ascii_frame(window, lambda f: f.get("close_dialog") == "failed")
+        self.assertTrue(refused["window_open"])
+        self.assertIn("not connected", refused["close_error"])
+        self.assertIsNone(self.native_press(window, key, "Escape", "escape").get("close_dialog"))
+        self.native_close_request(window)
+        self.ascii_frame(window, lambda f: f.get("close_dialog") == "confirm_without_save")
+        self.native_text(window, "y")
+        self.assertEqual(window.child.wait(timeout=15), 0)
 
 
 class AsciiHudPickupProcesses(ProcessTestCase):

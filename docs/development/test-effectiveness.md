@@ -2189,3 +2189,25 @@ The three survey assertions now live beside the ordinary loot rules in the
 existing Rogue profile owner. Counting placement sources, censored droughts,
 and rejecting incomplete or duplicate evidence retains the same assertions;
 no CI inventory rules or hosted workload controls change.
+
+### ASCII close confirmation and native backend preflight
+
+The existing fractional resize-click assertion exposed one regression in the
+new backend: rounding the displayed cursor to an integer before inverse scaling
+lost one logical pixel. The conversion now retains fractional coordinates until
+after inverse scaling. The same fit is used for presentation and pointer input.
+
+The first native trial had no active X11 window under the dummy display, so
+three tests could not deliver their keyboard events. The driver now focuses the
+verified window before sending those events. This was a fixture problem, not
+three application defects. Native close tests separately exercise keyboard and
+window-manager requests, failed storage followed by retry, and an explicit
+choice to close without saving after disconnection.
+
+### ASCII native test window targeting
+
+Windows native fixtures counted two visible windows for the process and
+returned before sending input. Match the known game caption as well as process
+and visibility, preserving the uniqueness assertion. X11 native keyboard and
+text tests use device events only after confirming the intended window has
+focus; a lost focus is a fixture failure, not permission to send to another app.

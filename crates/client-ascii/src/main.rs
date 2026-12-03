@@ -3,38 +3,26 @@ mod capture;
 #[path = "../../protocol/tests/support/fixture.rs"]
 mod fixture;
 mod native_report;
+mod native_window;
 mod network;
 
-use minifb::{InputCallback, Key as NativeKey, KeyRepeat, ScaleMode, Window, WindowOptions};
+use native_window::NativeWindow;
 use network::{Command, Event, Network};
 use std::{
-    cell::RefCell,
     io::{self, BufRead, Write},
     net::SocketAddr,
     path::PathBuf,
-    rc::Rc,
     sync::mpsc,
     time::{Duration, Instant},
 };
 use tor_client_ascii::{
     render::{Canvas, HEIGHT, WIDTH},
-    App, Effect, Input, Key,
+    App, ClosePrompt, Effect, Input, Key,
 };
 use tor_protocol::ActorId;
+use winit::keyboard::KeyCode as NativeKey;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
-struct TextInput(Rc<RefCell<String>>);
-impl InputCallback for TextInput {
-    fn add_char(&mut self, value: u32) {
-        if let Some(ch) = char::from_u32(value).filter(|c| !c.is_control()) {
-            let mut buffer = self.0.borrow_mut();
-            if buffer.len() + ch.len_utf8() <= 4096 {
-                buffer.push(ch);
-            }
-        }
-    }
-}
-
 /// Supported non-numpad defaults from NetHack's official Commands section:
 /// https://nethack.org/v500/Guidebook.html (also present in the 3.6.7 guide).
 /// TOR-only commands live in `#`; unsupported NetHack letters never fall back
@@ -42,9 +30,9 @@ impl InputCallback for TextInput {
 fn native_key_with_modifiers(key: NativeKey, shift: bool, ctrl: bool) -> Option<Key> {
     if ctrl {
         return match key {
-            NativeKey::P => Some(Key::MessageLog),
-            NativeKey::X => Some(Key::Stats),
-            NativeKey::O => Some(Key::Places),
+            NativeKey::KeyP => Some(Key::MessageLog),
+            NativeKey::KeyX => Some(Key::Stats),
+            NativeKey::KeyO => Some(Key::Places),
             _ => None,
         };
     }
@@ -53,22 +41,22 @@ fn native_key_with_modifiers(key: NativeKey, shift: bool, ctrl: bool) -> Option<
             NativeKey::Comma => Some(Key::Ascend),
             NativeKey::Period => Some(Key::Descend),
             NativeKey::Slash => Some(Key::Help),
-            NativeKey::Key3 => Some(Key::Commands),
-            NativeKey::Up | NativeKey::K => Some(Key::RunUp),
-            NativeKey::Down | NativeKey::J => Some(Key::RunDown),
-            NativeKey::Left | NativeKey::H => Some(Key::RunLeft),
-            NativeKey::Right | NativeKey::L => Some(Key::RunRight),
-            NativeKey::Y => Some(Key::RunNorthWest),
-            NativeKey::U => Some(Key::RunNorthEast),
-            NativeKey::B => Some(Key::RunSouthWest),
-            NativeKey::N => Some(Key::RunSouthEast),
-            NativeKey::G => Some(Key::RunPrefix),
-            NativeKey::P => Some(Key::PutOn),
-            NativeKey::R => Some(Key::RemoveAccessory),
-            NativeKey::S => Some(Key::SaveQuit),
-            NativeKey::T => Some(Key::TakeOff),
-            NativeKey::W => Some(Key::Wear),
-            NativeKey::Z => Some(Key::Abilities),
+            NativeKey::Digit3 => Some(Key::Commands),
+            NativeKey::ArrowUp | NativeKey::KeyK => Some(Key::RunUp),
+            NativeKey::ArrowDown | NativeKey::KeyJ => Some(Key::RunDown),
+            NativeKey::ArrowLeft | NativeKey::KeyH => Some(Key::RunLeft),
+            NativeKey::ArrowRight | NativeKey::KeyL => Some(Key::RunRight),
+            NativeKey::KeyY => Some(Key::RunNorthWest),
+            NativeKey::KeyU => Some(Key::RunNorthEast),
+            NativeKey::KeyB => Some(Key::RunSouthWest),
+            NativeKey::KeyN => Some(Key::RunSouthEast),
+            NativeKey::KeyG => Some(Key::RunPrefix),
+            NativeKey::KeyP => Some(Key::PutOn),
+            NativeKey::KeyR => Some(Key::RemoveAccessory),
+            NativeKey::KeyS => Some(Key::SaveQuit),
+            NativeKey::KeyT => Some(Key::TakeOff),
+            NativeKey::KeyW => Some(Key::Wear),
+            NativeKey::KeyZ => Some(Key::Abilities),
             // Modifiers do not change these non-character controls.
             NativeKey::Space
             | NativeKey::Enter
@@ -109,8 +97,8 @@ fn native_input_key(
     }
     if strike_detail && !shift && !ctrl {
         match key {
-            NativeKey::LeftBracket => return Some(Key::Slower),
-            NativeKey::RightBracket => return Some(Key::Faster),
+            NativeKey::BracketLeft => return Some(Key::Slower),
+            NativeKey::BracketRight => return Some(Key::Faster),
             _ => {}
         }
     }
@@ -118,32 +106,32 @@ fn native_input_key(
 }
 
 const LETTER_KEYS: [NativeKey; 26] = [
-    NativeKey::A,
-    NativeKey::B,
-    NativeKey::C,
-    NativeKey::D,
-    NativeKey::E,
-    NativeKey::F,
-    NativeKey::G,
-    NativeKey::H,
-    NativeKey::I,
-    NativeKey::J,
-    NativeKey::K,
-    NativeKey::L,
-    NativeKey::M,
-    NativeKey::N,
-    NativeKey::O,
-    NativeKey::P,
-    NativeKey::Q,
-    NativeKey::R,
-    NativeKey::S,
-    NativeKey::T,
-    NativeKey::U,
-    NativeKey::V,
-    NativeKey::W,
-    NativeKey::X,
-    NativeKey::Y,
-    NativeKey::Z,
+    NativeKey::KeyA,
+    NativeKey::KeyB,
+    NativeKey::KeyC,
+    NativeKey::KeyD,
+    NativeKey::KeyE,
+    NativeKey::KeyF,
+    NativeKey::KeyG,
+    NativeKey::KeyH,
+    NativeKey::KeyI,
+    NativeKey::KeyJ,
+    NativeKey::KeyK,
+    NativeKey::KeyL,
+    NativeKey::KeyM,
+    NativeKey::KeyN,
+    NativeKey::KeyO,
+    NativeKey::KeyP,
+    NativeKey::KeyQ,
+    NativeKey::KeyR,
+    NativeKey::KeyS,
+    NativeKey::KeyT,
+    NativeKey::KeyU,
+    NativeKey::KeyV,
+    NativeKey::KeyW,
+    NativeKey::KeyX,
+    NativeKey::KeyY,
+    NativeKey::KeyZ,
 ];
 
 /// Windows can deliver text one event pump before the corresponding key edge.
@@ -157,13 +145,13 @@ fn deferred_menu_key(
     (!pressed.contains(&key) && is_down(key)).then_some(key)
 }
 
-/// Typed command characters arrive through TextInput. Their gameplay aliases
+/// Typed command characters arrive from the native window. Their gameplay aliases
 /// (especially j/k navigation and shifted #) must not also edit the menu.
 fn command_editor_key(key: NativeKey) -> bool {
     matches!(
         key,
-        NativeKey::Up
-            | NativeKey::Down
+        NativeKey::ArrowUp
+            | NativeKey::ArrowDown
             | NativeKey::Enter
             | NativeKey::Escape
             | NativeKey::Backspace
@@ -173,36 +161,36 @@ fn command_editor_key(key: NativeKey) -> bool {
 
 fn native_key(key: NativeKey) -> Option<Key> {
     Some(match key {
-        NativeKey::A => Key::Apply,
-        NativeKey::F => Key::Fire,
-        NativeKey::G => Key::RunPrefix,
-        NativeKey::M => Key::MoveOnlyPrefix,
-        NativeKey::R => Key::Read,
-        NativeKey::S => Key::Search,
-        NativeKey::T => Key::Throw,
-        NativeKey::W => Key::Wield,
-        NativeKey::X => Key::SwapWeapon,
-        NativeKey::Z => Key::Zap,
-        NativeKey::Up | NativeKey::K => Key::Up,
-        NativeKey::Down | NativeKey::J => Key::Down,
-        NativeKey::Left | NativeKey::H => Key::Left,
-        NativeKey::Right | NativeKey::L => Key::Right,
-        NativeKey::Y => Key::NorthWest,
-        NativeKey::U => Key::NorthEast,
-        NativeKey::B => Key::SouthWest,
-        NativeKey::N => Key::SouthEast,
+        NativeKey::KeyA => Key::Apply,
+        NativeKey::KeyF => Key::Fire,
+        NativeKey::KeyG => Key::RunPrefix,
+        NativeKey::KeyM => Key::MoveOnlyPrefix,
+        NativeKey::KeyR => Key::Read,
+        NativeKey::KeyS => Key::Search,
+        NativeKey::KeyT => Key::Throw,
+        NativeKey::KeyW => Key::Wield,
+        NativeKey::KeyX => Key::SwapWeapon,
+        NativeKey::KeyZ => Key::Zap,
+        NativeKey::ArrowUp | NativeKey::KeyK => Key::Up,
+        NativeKey::ArrowDown | NativeKey::KeyJ => Key::Down,
+        NativeKey::ArrowLeft | NativeKey::KeyH => Key::Left,
+        NativeKey::ArrowRight | NativeKey::KeyL => Key::Right,
+        NativeKey::KeyY => Key::NorthWest,
+        NativeKey::KeyU => Key::NorthEast,
+        NativeKey::KeyB => Key::SouthWest,
+        NativeKey::KeyN => Key::SouthEast,
         NativeKey::Space => Key::Wait,
         NativeKey::Period => Key::Period,
         NativeKey::Comma => Key::Pickup,
-        NativeKey::I => Key::Inventory,
+        NativeKey::KeyI => Key::Inventory,
         NativeKey::Semicolon | NativeKey::Slash => Key::Look,
-        NativeKey::D => Key::Drop,
-        NativeKey::Q => Key::Drink,
-        NativeKey::E => Key::Eat,
+        NativeKey::KeyD => Key::Drop,
+        NativeKey::KeyQ => Key::Drink,
+        NativeKey::KeyE => Key::Eat,
         NativeKey::F6 => Key::Read,
         NativeKey::F12 => Key::Zap,
-        NativeKey::O => Key::OpenDoor,
-        NativeKey::C => Key::CloseDoor,
+        NativeKey::KeyO => Key::OpenDoor,
+        NativeKey::KeyC => Key::CloseDoor,
         NativeKey::F3 => Key::Control,
         NativeKey::F8 => Key::ResumeIntention,
         NativeKey::F9 => Key::CancelIntention,
@@ -261,7 +249,7 @@ fn run() -> Result<(), Error> {
                 println!(
                     "Ctrl-X: personal creature stats (Up/Down scroll, PgUp/PgDn page, Esc closes)."
                 );
-                println!("tor-client-ascii [--connect 127.0.0.1:4000] [--actor 1] [--observe] [--pace 75]\nSet TOR_SERVER_TOKEN to the server token. A native graphical display is required.\nNetHack-style non-numpad keys are case-sensitive. # opens TOR's extended commands, including attack, charts, control/release, report, screenshot and journey pace.\nArrows/hjklyubn: move (Shift runs); g/G then direction: run with TOR stop rules; m then direction: move without bump attacking; </>: up/down; Space or .: wait; ,: pick up; d: drop; w/W/P: wield/wear/put on; T/R: take off/remove accessory; q: drink; e: eat; r: read; z: zap; a: apply portable light; s: search; t/f: throw/fire if granted.\ni: inventory; x: swap with the secondary weapon (#secondary); ; or /: look; ?: help; Ctrl-P: earlier messages; o/c then direction: open/close adjacent door; _: select travel destination (< > jump to stairs); left click: travel; F3: acquire control; #release: release control. F8/F9: resume/cancel queued work. Move after a completed strike to cancel the sequence and step; outstanding recovery is still owed.\nF1: save a screenshot of the current game screen; F7: wizard command editor (wizard accounts); F5/Ctrl-O: remembered places (Up/Down select, Enter rename); F4: note (Tab audience, Enter save, Esc cancel); F2: history (Up/Down scroll, PgUp older, PgDn live); F6/F12: read/zap; F10: advancement; F11: escape a hold.\n#slower/#faster: show journey steps more slowly/quickly (--pace <ms>, default 75); any key during a journey shows the rest at once. [/]: previous/next page only inside strike details.\nEsc: cancel or close, never quit. S: save and close through the normal flush-on-close path. Relaunch to reconnect after a disconnect.\nUnsupported NetHack commands (such as force-fight, two-weapon mode, autopickup and counts) are not implemented.\nProcess tests only: --automation reads JSON input events on stdin and reports presented frames.\n--report-frames reports frames while retaining native keyboard input.\n--report-ready reports only the first connected native presentation.\n--capture <file.ppm> with either diagnostic option saves the last presented framebuffer.");
+                println!("tor-client-ascii [--connect 127.0.0.1:4000] [--actor 1] [--observe] [--pace 75]\nSet TOR_SERVER_TOKEN to the server token. A native graphical display is required.\nNetHack-style non-numpad keys are case-sensitive. # opens TOR's extended commands, including attack, charts, control/release, report, screenshot and journey pace.\nArrows/hjklyubn: move (Shift runs); g/G then direction: run with TOR stop rules; m then direction: move without bump attacking; </>: up/down; Space or .: wait; ,: pick up; d: drop; w/W/P: wield/wear/put on; T/R: take off/remove accessory; q: drink; e: eat; r: read; z: zap; a: apply portable light; s: search; t/f: throw/fire if granted.\ni: inventory; x: swap with the secondary weapon (#secondary); ; or /: look; ?: help; Ctrl-P: earlier messages; o/c then direction: open/close adjacent door; _: select travel destination (< > jump to stairs); left click: travel; F3: acquire control; #release: release control. F8/F9: resume/cancel queued work. Move after a completed strike to cancel the sequence and step; outstanding recovery is still owed.\nF1: save a screenshot of the current game screen; F7: wizard command editor (wizard accounts); F5/Ctrl-O: remembered places (Up/Down select, Enter rename); F4: note (Tab audience, Enter save, Esc cancel); F2: history (Up/Down scroll, PgUp older, PgDn live); F6/F12: read/zap; F10: advancement; F11: escape a hold.\n#slower/#faster: show journey steps more slowly/quickly (--pace <ms>, default 75); any key during a journey shows the rest at once. [/]: previous/next page only inside strike details.\nEsc: cancel or dismiss, never quit. S or the window close button asks before saving and closing. Relaunch to reconnect after a disconnect.\nUnsupported NetHack commands (such as force-fight, two-weapon mode, autopickup and counts) are not implemented.\nProcess tests only: --automation reads JSON input events on stdin and reports presented frames.\n--report-frames reports frames while retaining native keyboard input.\n--report-ready reports only the first connected native presentation.\n--capture <file.ppm> with either diagnostic option saves the last presented framebuffer.");
                 return Ok(());
             }
             "--connect" => address = args.next().ok_or("Missing --connect address")?.parse()?,
@@ -296,27 +284,16 @@ fn run() -> Result<(), Error> {
     }
     let token = std::env::var("TOR_SERVER_TOKEN")
         .map_err(|_| "Set TOR_SERVER_TOKEN before starting the client")?;
-    let mut window = Window::new(
-        "Thresholds of Ruin | ASCII",
-        WIDTH,
-        HEIGHT,
-        WindowOptions {
-            resize: true,
-            scale_mode: ScaleMode::AspectRatioStretch,
-            ..WindowOptions::default()
-        },
-    )?;
-    window.set_target_fps(60);
-    let text = Rc::new(RefCell::new(String::new()));
-    window.set_input_callback(Box::new(TextInput(text.clone())));
     let input = automation.then(automation_input);
-    let network = Network::start(
-        address,
-        token,
-        actor,
-        observe,
-        Duration::from_millis(pace_ms),
-    );
+    let start_network = || {
+        Network::start(
+            address,
+            token,
+            actor,
+            observe,
+            Duration::from_millis(pace_ms),
+        )
+    };
     let mut app = App::new();
     app.bump_attacks = bump_attacks;
     app.pace_ms = pace_ms;
@@ -327,9 +304,7 @@ fn run() -> Result<(), Error> {
     } else {
         Reporting::None
     };
-    let result = window_loop(&mut window, &network, &text, input, reporting, capture, app);
-    network.shutdown()?;
-    result
+    window_loop(start_network, input, reporting, capture, app)
 }
 
 fn automation_input() -> mpsc::Receiver<Result<Input, String>> {
@@ -459,7 +434,12 @@ fn apply_network_event(app: &mut App, event: Event) -> Result<bool, Error> {
                 .saturating_sub(tor_client_ascii::HISTORY_ROWS);
             app.history_page = Some(page);
         }
+        Event::CloseConfirmed => unreachable!("The window loop owns exit"),
+        Event::CloseFailed(error) => app.close_prompt = ClosePrompt::Failed(error),
         Event::Fatal(error) => {
+            if app.close_prompt == ClosePrompt::Saving {
+                app.close_prompt = ClosePrompt::Failed(error.clone());
+            }
             app.disconnect(error);
             return Ok(true);
         }
@@ -547,10 +527,24 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
     else {
         unreachable!("the screen report is an object literal");
     };
-    report
+    let object = report
         .as_object_mut()
-        .expect("the frame report is an object literal")
-        .extend(screen_fields);
+        .expect("the frame report is an object literal");
+    object.extend(screen_fields);
+    object.insert(
+        "close_dialog".into(),
+        serde_json::json!(match &app.close_prompt {
+            ClosePrompt::Hidden => None,
+            ClosePrompt::Confirm => Some("confirm"),
+            ClosePrompt::ConfirmWithoutSave => Some("confirm_without_save"),
+            ClosePrompt::Closing => Some("closing"),
+            ClosePrompt::Saving => Some("saving"),
+            ClosePrompt::Failed(_) => Some("failed"),
+        }),
+    );
+    if let ClosePrompt::Failed(reason) = &app.close_prompt {
+        object.insert("close_error".into(), serde_json::json!(reason));
+    }
     report
 }
 
@@ -566,7 +560,13 @@ struct NativeInput {
 
 impl NativeInput {
     /// This turn's native inputs, routed by which screen is open.
-    fn inputs(&mut self, window: &Window, app: &App, typed: &str, report: bool) -> Vec<Input> {
+    fn inputs(
+        &mut self,
+        window: &mut NativeWindow,
+        app: &App,
+        typed: &str,
+        report: bool,
+    ) -> Vec<Input> {
         let mut inputs = Vec::new();
         if app.accepts_text() && !typed.is_empty() {
             inputs.push(Input::Text {
@@ -576,20 +576,17 @@ impl NativeInput {
         if app.accepts_typed_travel() && typed.contains('_') {
             inputs.push(Input::Key { key: Key::Travel });
         }
-        let pressed = window.get_mouse_down(minifb::MouseButton::Left);
+        let pressed = window.primary_down();
         if pressed && !self.mouse_down {
-            if let Some((x, y)) = window.get_unscaled_mouse_pos(minifb::MouseMode::Discard) {
-                let (w, h) = window.get_size();
-                if let Some((x, y)) = tor_client_ascii::render::logical_mouse(x, y, w, h) {
-                    inputs.push(Input::Click { x, y });
-                }
+            if let Some((x, y)) = window.logical_pointer() {
+                inputs.push(Input::Click { x, y });
             }
         }
         self.mouse_down = pressed;
         // In a menu, letters choose items (sent as text above) rather
         // than acting as commands.
         let menu = !app.pickup.is_empty() || app.identification_choice().is_some();
-        let pressed = window.get_keys_pressed(KeyRepeat::No);
+        let pressed = window.take_pressed();
         let previous_menu_key = self.pending_menu_key.take();
         if menu {
             self.pending_menu_key =
@@ -599,6 +596,10 @@ impl NativeInput {
             pressed
                 .into_iter()
                 .filter(|key| previous_menu_key != Some(*key))
+                .filter(|key| {
+                    !app.close_prompt.visible()
+                        || matches!(key, NativeKey::Enter | NativeKey::Escape)
+                })
                 .filter(|key| !(menu && LETTER_KEYS.contains(key)))
                 .filter(|key| {
                     *key == NativeKey::F1 || app.command_line.is_none() || command_editor_key(*key)
@@ -609,12 +610,12 @@ impl NativeInput {
                 .filter_map(|key| {
                     let mapped = native_input_key(
                         key,
-                        window.is_key_down(NativeKey::LeftShift)
-                            || window.is_key_down(NativeKey::RightShift),
-                        window.is_key_down(NativeKey::LeftCtrl)
-                            || window.is_key_down(NativeKey::RightCtrl),
-                        window.is_key_down(NativeKey::LeftAlt)
-                            || window.is_key_down(NativeKey::RightAlt),
+                        window.is_key_down(NativeKey::ShiftLeft)
+                            || window.is_key_down(NativeKey::ShiftRight),
+                        window.is_key_down(NativeKey::ControlLeft)
+                            || window.is_key_down(NativeKey::ControlRight),
+                        window.is_key_down(NativeKey::AltLeft)
+                            || window.is_key_down(NativeKey::AltRight),
                         app.strike_detail_open(),
                     );
                     if report && mapped.is_some() {
@@ -634,8 +635,8 @@ fn advancement_key(key: NativeKey, supplies_open: bool) -> bool {
     matches!(
         key,
         NativeKey::F1
-            | NativeKey::Up
-            | NativeKey::Down
+            | NativeKey::ArrowUp
+            | NativeKey::ArrowDown
             | NativeKey::PageUp
             | NativeKey::PageDown
             | NativeKey::Enter
@@ -651,7 +652,7 @@ fn advancement_key(key: NativeKey, supplies_open: bool) -> bool {
 #[derive(Default)]
 struct Dispatched {
     screenshot: bool,
-    quit: bool,
+    close_without_worker: bool,
     /// The worker's command queue was unavailable; the app shows a disconnect.
     failed: bool,
 }
@@ -674,8 +675,23 @@ fn dispatch_effects(
                 let _ = network.commands.try_send(Command::CancelCharts);
             }
             Effect::None => {}
-            Effect::Quit => {
-                dispatched.quit = true;
+            Effect::CloseWithoutSave => {
+                match network.commands.try_send(Command::CloseWithoutSave) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        dispatched.close_without_worker = true;
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                        app.close_prompt = ClosePrompt::ConfirmWithoutSave;
+                    }
+                }
+                break;
+            }
+            Effect::SaveAndClose => {
+                if network.commands.try_send(Command::SaveAndClose).is_err() {
+                    app.close_prompt =
+                        ClosePrompt::Failed("Could not queue a save; try again.".into());
+                }
                 break;
             }
             Effect::Skip => {
@@ -716,9 +732,7 @@ fn dispatch_effects(
 }
 
 fn window_loop(
-    window: &mut Window,
-    network: &Network,
-    text: &Rc<RefCell<String>>,
+    start_network: impl FnOnce() -> Network,
     input: Option<mpsc::Receiver<Result<Input, String>>>,
     mut reporting: Reporting,
     capture: Option<PathBuf>,
@@ -736,11 +750,17 @@ fn window_loop(
         pending_sequence: None,
     };
     let mut failed = false;
+    let mut retain_failed_window = false;
     let mut previous_report_ms = 0.;
     let mut previous_report_encode_ms = 0.;
     let mut previous_report_write_ms = 0.;
     let mut last_turn = Instant::now();
-    while window.is_open() {
+    let mut start = Some(start_network);
+    let mut worker = None;
+    let mut closed_without_worker = false;
+    let result = native_window::run(|window, can_present| {
+        // Do not attach to a game if native window creation fails.
+        let network = worker.get_or_insert_with(|| start.take().expect("one worker start")());
         let turn = Instant::now();
         let turn_interval_ms = turn.duration_since(last_turn).as_secs_f64() * 1000.;
         let animation_elapsed = turn.duration_since(last_turn);
@@ -754,6 +774,7 @@ fn window_loop(
                 break;
             }
             match network.events.try_recv() {
+                Ok(Event::CloseConfirmed) => return Ok(false),
                 Ok(event) => {
                     network_events += 1;
                     dirty = true;
@@ -772,10 +793,13 @@ fn window_loop(
         }
         let apply_ms = turn.elapsed().as_secs_f64() * 1000.;
         let mut inputs = Vec::new();
-        let typed = std::mem::take(&mut *text.borrow_mut());
+        let typed = window.take_text();
         if input.is_none() {
             inputs = native.inputs(window, &app, &typed, report);
-        } else if let Some(input) = input.as_ref().filter(|_| !app.busy) {
+        } else {
+            window.take_pressed();
+        }
+        if let Some(input) = input.as_ref().filter(|_| !app.busy) {
             match input.try_recv() {
                 Ok(event) => {
                     let event = event.map_err(|e| format!("Invalid automation input: {e}"))?;
@@ -789,13 +813,19 @@ fn window_loop(
                     return if failed {
                         Err("Server disconnected".into())
                     } else {
-                        Ok(())
+                        Ok(false)
                     }
                 }
             }
         }
-        let mut quit = false;
         let mut effects = Vec::new();
+        let close_was_visible = app.close_prompt.visible();
+        retain_failed_window |= failed && close_was_visible;
+        if window.take_close_request() {
+            // Don't let simultaneous native input answer an unseen prompt.
+            inputs.clear();
+            inputs.push(Input::CloseRequested);
+        }
         for event in inputs {
             dirty = true;
             if input.is_none() {
@@ -806,42 +836,47 @@ fn window_loop(
             effects.push(app.input(event));
         }
         // A run takes its next step once the last one is settled.
-        if app.running.is_some() {
+        if !close_was_visible && !app.close_prompt.visible() && app.running.is_some() {
             let effect = app.continue_run();
             dirty |= effect != Effect::None || app.running.is_none();
             effects.push(effect);
         }
-        let weapon_swap = app.continue_weapon_swap();
-        dirty |= weapon_swap != Effect::None;
-        effects.push(weapon_swap);
-        let fire = app.continue_fire();
-        dirty |= fire != Effect::None;
-        effects.push(fire);
+        if !close_was_visible && !app.close_prompt.visible() {
+            let weapon_swap = app.continue_weapon_swap();
+            dirty |= weapon_swap != Effect::None;
+            effects.push(weapon_swap);
+            let fire = app.continue_fire();
+            dirty |= fire != Effect::None;
+            effects.push(fire);
+        }
         let dispatched = dispatch_effects(&mut app, network, effects)?;
+        if dispatched.close_without_worker {
+            closed_without_worker = true;
+            return Ok(false);
+        }
         let screenshot = dispatched.screenshot;
-        quit |= dispatched.quit;
         failed |= dispatched.failed;
         let mut draw_ms = 0.;
-        let native_started;
         if dirty {
             let draw_started = Instant::now();
             canvas.draw(&app);
             draw_ms = draw_started.elapsed().as_secs_f64() * 1000.;
-            native_started = Instant::now();
-            window.update_with_buffer(&canvas.pixels, WIDTH, HEIGHT)?;
+        }
+        let native_started = Instant::now();
+        let presented = can_present && window.present(&canvas.pixels, dirty || redraw)?;
+        if dirty && !presented {
+            redraw = true;
+        }
+        if presented {
             frame += 1;
-        } else {
-            // Pump native events without repainting an unchanged 960,000-pixel
-            // framebuffer. State/input changes set `dirty` above.
-            native_started = Instant::now();
-            window.update();
         }
         let native_ms = native_started.elapsed().as_secs_f64() * 1000.;
         if matches!(reporting, Reporting::Ready)
             && dirty
             && app.connected
             && !app.busy
-            && window.is_open()
+            && presented
+            && !app.close_prompt.visible()
         {
             if let Some(state) = app
                 .state
@@ -871,11 +906,19 @@ fn window_loop(
         // Freeze bytes and authority from the frame just presented, before any
         // further network observation can replace the displayed snapshot.
         if screenshot {
-            redraw |= !queue_screenshot(&mut app, &canvas, network);
+            if presented {
+                redraw |= !queue_screenshot(&mut app, &canvas, network);
+            } else {
+                app.refused(
+                    "Screenshot was not captured because the window is not visible.".into(),
+                );
+                app.ready();
+                redraw = true;
+            }
         }
         // This is intentionally after real native presentation. There is no
         // headless fallback; CI must supply a functioning display environment.
-        if report && dirty {
+        if report && presented {
             let report_started = Instant::now();
             let presented_unix_ns = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -907,7 +950,7 @@ fn window_loop(
                     frame,
                     presented_unix_ns,
                     profile,
-                    window_open: window.is_open(),
+                    window_open: true,
                     input_done: done,
                     native_input_sequence,
                 },
@@ -931,18 +974,18 @@ fn window_loop(
                 io::stdout().flush()?;
             }
         }
-        if quit {
-            break;
+        if failed && report && !retain_failed_window && !app.close_prompt.visible() {
+            return Err(app.status.clone().into());
         }
-        if failed && report {
-            return Err(app.status.into());
+        Ok(true)
+    });
+    if let Some(network) = worker {
+        let shutdown = network.shutdown();
+        if !closed_without_worker {
+            shutdown?;
         }
     }
-    if failed {
-        Err(app.status.into())
-    } else {
-        Ok(())
-    }
+    result
 }
 
 #[cfg(test)]
@@ -952,11 +995,11 @@ mod tests {
     #[test]
     fn command_editor_suppresses_typed_character_aliases_but_keeps_physical_navigation() {
         for native in [
-            NativeKey::J,
-            NativeKey::K,
-            NativeKey::S,
-            NativeKey::Z,
-            NativeKey::Key3,
+            NativeKey::KeyJ,
+            NativeKey::KeyK,
+            NativeKey::KeyS,
+            NativeKey::KeyZ,
+            NativeKey::Digit3,
             NativeKey::Slash,
             NativeKey::Semicolon,
             NativeKey::Space,
@@ -968,7 +1011,7 @@ mod tests {
                 "typed {native:?} must be Text only"
             );
         }
-        let character_events: Vec<_> = [NativeKey::K, NativeKey::J, NativeKey::Key3]
+        let character_events: Vec<_> = [NativeKey::KeyK, NativeKey::KeyJ, NativeKey::Digit3]
             .into_iter()
             .filter(|key| command_editor_key(*key))
             .filter_map(|key| native_key_with_modifiers(key, false, false))
@@ -978,8 +1021,8 @@ mod tests {
             "typing #k must not select a menu row"
         );
         for native in [
-            NativeKey::Up,
-            NativeKey::Down,
+            NativeKey::ArrowUp,
+            NativeKey::ArrowDown,
             NativeKey::Enter,
             NativeKey::Escape,
             NativeKey::Backspace,
@@ -988,12 +1031,12 @@ mod tests {
             assert!(command_editor_key(native));
         }
 
-        // minifb reports a printable key both as text and as a pressed key.
+        // The native backend reports both typed text and a physical key edge.
         // Reproduce that combined route: `#k<Enter>` is ambiguous, not #attack.
         let mut app = App::new();
         app.command_line = Some(String::new());
         assert_eq!(app.input(Input::Text { text: "k".into() }), Effect::None);
-        for native in [NativeKey::K, NativeKey::Enter] {
+        for native in [NativeKey::KeyK, NativeKey::Enter] {
             if app.command_line.is_none() || command_editor_key(native) {
                 if let Some(key) = native_input_key(native, false, false, false, false) {
                     assert_eq!(app.input(Input::Key { key }), Effect::None);
@@ -1007,10 +1050,10 @@ mod tests {
     #[test]
     fn menu_text_claims_a_held_letter_whose_press_arrives_in_the_next_pump() {
         assert_eq!(
-            deferred_menu_key("B", &[], |key| key == NativeKey::B),
-            Some(NativeKey::B)
+            deferred_menu_key("B", &[], |key| key == NativeKey::KeyB),
+            Some(NativeKey::KeyB)
         );
-        assert_eq!(deferred_menu_key("b", &[NativeKey::B], |_| true), None);
+        assert_eq!(deferred_menu_key("b", &[NativeKey::KeyB], |_| true), None);
         assert_eq!(deferred_menu_key("b", &[], |_| false), None);
         assert_eq!(deferred_menu_key("20", &[], |_| true), None);
     }
@@ -1018,33 +1061,33 @@ mod tests {
     #[test]
     fn native_navigation_and_modal_keys_map_to_tested_inputs() {
         for (native, expected) in [
-            (NativeKey::A, Key::Apply),
-            (NativeKey::B, Key::SouthWest),
-            (NativeKey::C, Key::CloseDoor),
-            (NativeKey::D, Key::Drop),
-            (NativeKey::E, Key::Eat),
-            (NativeKey::F, Key::Fire),
-            (NativeKey::G, Key::RunPrefix),
-            (NativeKey::H, Key::Left),
-            (NativeKey::I, Key::Inventory),
-            (NativeKey::J, Key::Down),
-            (NativeKey::K, Key::Up),
-            (NativeKey::L, Key::Right),
-            (NativeKey::M, Key::MoveOnlyPrefix),
-            (NativeKey::N, Key::SouthEast),
-            (NativeKey::O, Key::OpenDoor),
-            (NativeKey::Q, Key::Drink),
-            (NativeKey::R, Key::Read),
-            (NativeKey::S, Key::Search),
-            (NativeKey::T, Key::Throw),
-            (NativeKey::U, Key::NorthEast),
-            (NativeKey::W, Key::Wield),
-            (NativeKey::Y, Key::NorthWest),
-            (NativeKey::Z, Key::Zap),
-            (NativeKey::Up, Key::Up),
-            (NativeKey::Down, Key::Down),
-            (NativeKey::Left, Key::Left),
-            (NativeKey::Right, Key::Right),
+            (NativeKey::KeyA, Key::Apply),
+            (NativeKey::KeyB, Key::SouthWest),
+            (NativeKey::KeyC, Key::CloseDoor),
+            (NativeKey::KeyD, Key::Drop),
+            (NativeKey::KeyE, Key::Eat),
+            (NativeKey::KeyF, Key::Fire),
+            (NativeKey::KeyG, Key::RunPrefix),
+            (NativeKey::KeyH, Key::Left),
+            (NativeKey::KeyI, Key::Inventory),
+            (NativeKey::KeyJ, Key::Down),
+            (NativeKey::KeyK, Key::Up),
+            (NativeKey::KeyL, Key::Right),
+            (NativeKey::KeyM, Key::MoveOnlyPrefix),
+            (NativeKey::KeyN, Key::SouthEast),
+            (NativeKey::KeyO, Key::OpenDoor),
+            (NativeKey::KeyQ, Key::Drink),
+            (NativeKey::KeyR, Key::Read),
+            (NativeKey::KeyS, Key::Search),
+            (NativeKey::KeyT, Key::Throw),
+            (NativeKey::KeyU, Key::NorthEast),
+            (NativeKey::KeyW, Key::Wield),
+            (NativeKey::KeyY, Key::NorthWest),
+            (NativeKey::KeyZ, Key::Zap),
+            (NativeKey::ArrowUp, Key::Up),
+            (NativeKey::ArrowDown, Key::Down),
+            (NativeKey::ArrowLeft, Key::Left),
+            (NativeKey::ArrowRight, Key::Right),
             (NativeKey::Period, Key::Period),
             (NativeKey::Space, Key::Wait),
             (NativeKey::Comma, Key::Pickup),
@@ -1085,35 +1128,35 @@ mod tests {
                 );
             }
         }
-        assert!(LETTER_KEYS.contains(&NativeKey::J) && !LETTER_KEYS.contains(&NativeKey::Enter));
+        assert!(LETTER_KEYS.contains(&NativeKey::KeyJ) && !LETTER_KEYS.contains(&NativeKey::Enter));
     }
 
     #[test]
     fn native_shifted_commands_are_distinct_and_never_alias_lowercase_actions() {
         for (native, expected) in [
-            (NativeKey::B, Key::RunSouthWest),
-            (NativeKey::G, Key::RunPrefix),
-            (NativeKey::H, Key::RunLeft),
-            (NativeKey::J, Key::RunDown),
-            (NativeKey::K, Key::RunUp),
-            (NativeKey::L, Key::RunRight),
-            (NativeKey::N, Key::RunSouthEast),
-            (NativeKey::P, Key::PutOn),
-            (NativeKey::R, Key::RemoveAccessory),
-            (NativeKey::S, Key::SaveQuit),
-            (NativeKey::T, Key::TakeOff),
-            (NativeKey::U, Key::RunNorthEast),
-            (NativeKey::W, Key::Wear),
-            (NativeKey::Y, Key::RunNorthWest),
-            (NativeKey::Z, Key::Abilities),
-            (NativeKey::Up, Key::RunUp),
-            (NativeKey::Down, Key::RunDown),
-            (NativeKey::Left, Key::RunLeft),
-            (NativeKey::Right, Key::RunRight),
+            (NativeKey::KeyB, Key::RunSouthWest),
+            (NativeKey::KeyG, Key::RunPrefix),
+            (NativeKey::KeyH, Key::RunLeft),
+            (NativeKey::KeyJ, Key::RunDown),
+            (NativeKey::KeyK, Key::RunUp),
+            (NativeKey::KeyL, Key::RunRight),
+            (NativeKey::KeyN, Key::RunSouthEast),
+            (NativeKey::KeyP, Key::PutOn),
+            (NativeKey::KeyR, Key::RemoveAccessory),
+            (NativeKey::KeyS, Key::SaveQuit),
+            (NativeKey::KeyT, Key::TakeOff),
+            (NativeKey::KeyU, Key::RunNorthEast),
+            (NativeKey::KeyW, Key::Wear),
+            (NativeKey::KeyY, Key::RunNorthWest),
+            (NativeKey::KeyZ, Key::Abilities),
+            (NativeKey::ArrowUp, Key::RunUp),
+            (NativeKey::ArrowDown, Key::RunDown),
+            (NativeKey::ArrowLeft, Key::RunLeft),
+            (NativeKey::ArrowRight, Key::RunRight),
             (NativeKey::Comma, Key::Ascend),
             (NativeKey::Period, Key::Descend),
             (NativeKey::Slash, Key::Help),
-            (NativeKey::Key3, Key::Commands),
+            (NativeKey::Digit3, Key::Commands),
         ] {
             assert_eq!(
                 native_key_with_modifiers(native, true, false),
@@ -1123,21 +1166,21 @@ mod tests {
         }
         // Unsupported NetHack commands must not perform their former TOR action.
         for native in [
-            NativeKey::A,
-            NativeKey::C,
-            NativeKey::D,
-            NativeKey::E,
-            NativeKey::F,
-            NativeKey::I,
-            NativeKey::M,
-            NativeKey::O,
-            NativeKey::Q,
-            NativeKey::V,
-            NativeKey::X,
-            NativeKey::Key2,
+            NativeKey::KeyA,
+            NativeKey::KeyC,
+            NativeKey::KeyD,
+            NativeKey::KeyE,
+            NativeKey::KeyF,
+            NativeKey::KeyI,
+            NativeKey::KeyM,
+            NativeKey::KeyO,
+            NativeKey::KeyQ,
+            NativeKey::KeyV,
+            NativeKey::KeyX,
+            NativeKey::Digit2,
             NativeKey::Semicolon,
-            NativeKey::LeftBracket,
-            NativeKey::RightBracket,
+            NativeKey::BracketLeft,
+            NativeKey::BracketRight,
         ] {
             assert_eq!(
                 native_key_with_modifiers(native, true, false),
@@ -1146,18 +1189,18 @@ mod tests {
             );
         }
         assert_eq!(
-            native_key_with_modifiers(NativeKey::X, false, false),
+            native_key_with_modifiers(NativeKey::KeyX, false, false),
             Some(Key::SwapWeapon)
         );
         for native in [
-            NativeKey::P,
-            NativeKey::V,
-            NativeKey::Key2,
-            NativeKey::Key3,
-            NativeKey::LeftBracket,
-            NativeKey::RightBracket,
-            NativeKey::LeftShift,
-            NativeKey::RightShift,
+            NativeKey::KeyP,
+            NativeKey::KeyV,
+            NativeKey::Digit2,
+            NativeKey::Digit3,
+            NativeKey::BracketLeft,
+            NativeKey::BracketRight,
+            NativeKey::ShiftLeft,
+            NativeKey::ShiftRight,
         ] {
             assert_eq!(
                 native_key_with_modifiers(native, false, false),
@@ -1170,9 +1213,9 @@ mod tests {
     #[test]
     fn native_control_commands_and_unsupported_alt_never_trigger_plain_actions() {
         for (native, expected) in [
-            (NativeKey::P, Key::MessageLog),
-            (NativeKey::X, Key::Stats),
-            (NativeKey::O, Key::Places),
+            (NativeKey::KeyP, Key::MessageLog),
+            (NativeKey::KeyX, Key::Stats),
+            (NativeKey::KeyO, Key::Places),
         ] {
             for shift in [false, true] {
                 assert_eq!(
@@ -1182,12 +1225,12 @@ mod tests {
             }
         }
         for native in [
-            NativeKey::A,
-            NativeKey::K,
-            NativeKey::Q,
-            NativeKey::S,
-            NativeKey::T,
-            NativeKey::Z,
+            NativeKey::KeyA,
+            NativeKey::KeyK,
+            NativeKey::KeyQ,
+            NativeKey::KeyS,
+            NativeKey::KeyT,
+            NativeKey::KeyZ,
             NativeKey::Comma,
             NativeKey::F6,
         ] {
@@ -1198,12 +1241,12 @@ mod tests {
             );
         }
         for native in [
-            NativeKey::Q,
-            NativeKey::A,
-            NativeKey::S,
-            NativeKey::X,
+            NativeKey::KeyQ,
+            NativeKey::KeyA,
+            NativeKey::KeyS,
+            NativeKey::KeyX,
             NativeKey::F6,
-            NativeKey::LeftBracket,
+            NativeKey::BracketLeft,
         ] {
             for shift in [false, true] {
                 for ctrl in [false, true] {
@@ -1220,8 +1263,8 @@ mod tests {
     #[test]
     fn native_brackets_page_only_an_open_strike_detail() {
         for (native, expected) in [
-            (NativeKey::LeftBracket, Key::Slower),
-            (NativeKey::RightBracket, Key::Faster),
+            (NativeKey::BracketLeft, Key::Slower),
+            (NativeKey::BracketRight, Key::Faster),
         ] {
             assert_eq!(
                 native_input_key(native, false, false, false, true),

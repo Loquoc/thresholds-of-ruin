@@ -25,6 +25,12 @@ allow = [
 ]
 confidence-threshold = 0.93
 
+# Winit's X11 keyboard loader requires this exact ISC-licensed release.
+[[licenses.exceptions]]
+name = "libloading"
+version = "=0.8.9"
+allow = ["ISC"]
+
 [bans]
 # Duplicate versions are reported but not fatal; they usually wait on upstream.
 multiple-versions = "warn"

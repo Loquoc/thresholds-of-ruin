@@ -27,6 +27,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -1313,6 +1314,7 @@ class ProcessTestCase(unittest.TestCase):
     def _native_window(self, client):
         """Find the native game window; fail unless it is unique."""
         self.assertIsNone(client.child.poll(), "native client exited before window lookup")
+        title = "Thresholds of Ruin | ASCII"
         if os.name == "nt":
             import ctypes
             from ctypes import wintypes
@@ -1321,23 +1323,79 @@ class ProcessTestCase(unittest.TestCase):
             user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
             user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
             user32.IsWindowVisible.argtypes = [wintypes.HWND]
-            handles = []
+            user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            candidates = []
+
             @callback_type
             def find(hwnd, _):
                 pid = wintypes.DWORD()
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                 if pid.value == client.child.pid and user32.IsWindowVisible(hwnd):
-                    handles.append(hwnd)
+                    caption = ctypes.create_unicode_buffer(256)
+                    user32.GetWindowTextW(hwnd, caption, len(caption))
+                    candidates.append((hwnd, caption.value))
                 return True
-            user32.EnumWindows(find, 0)
-            self.assertEqual(len(handles), 1)
+
+            self.assertTrue(user32.EnumWindows(find, 0))
+            handles = [hwnd for hwnd, caption in candidates if caption == title]
+            self.assertEqual(len(handles), 1,
+                             f"expected one ASCII game window; visible titles: {[t for _, t in candidates]!r}")
             return handles[0]
-        # minifb 0.28 does not publish _NET_WM_PID. Native process tests run
-        # serially; exact title plus uniqueness preserves the existing X11 gate.
+        # Native process tests run serially. Require the exact ASCII title
+        # and a unique X11 window before delivering any GUI input.
         windows = subprocess.check_output(["xdotool", "search", "--onlyvisible",
-            "--name", r"^Thresholds of Ruin \| ASCII$"], text=True, timeout=10).split()
+            "--name", "^" + re.escape(title) + "$"], text=True, timeout=10).split()
         self.assertEqual(len(windows), 1)
+        subprocess.run(["xdotool", "windowfocus", "--sync", windows[0]], check=True, timeout=10)
         return windows[0]
+
+    def native_close_request(self, client):
+        """Deliver the native window-manager close protocol without destroying the window."""
+        handle = self._native_window(client)
+        import ctypes
+        if os.name == "nt":
+            from ctypes import wintypes
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            self.assertTrue(user32.PostMessageW(handle, 0x10, 0, 0))  # WM_CLOSE
+            return
+
+        class ClientMessage(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                        ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                        ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                        ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+        class XEvent(ctypes.Union):
+            _fields_ = [("message", ClientMessage), ("pad", ctypes.c_long * 24)]
+
+        x11 = ctypes.CDLL("libX11.so.6")
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x11.XInternAtom.restype = ctypes.c_ulong
+        x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+                                  ctypes.c_long, ctypes.POINTER(XEvent)]
+        display = x11.XOpenDisplay(None)
+        self.assertTrue(display)
+        try:
+            window = int(handle)
+            message = XEvent()
+            message.message = ClientMessage(33, 0, 1, display, window,
+                                            x11.XInternAtom(display, b"WM_PROTOCOLS", 0),
+                                            32, (ctypes.c_long * 5)(
+                                                x11.XInternAtom(display, b"WM_DELETE_WINDOW", 0)))
+            self.assertTrue(x11.XSendEvent(display, window, 0, 0, ctypes.byref(message)))
+        finally:
+            x11.XCloseDisplay(display)
+
+    def ascii_save_and_close(self, client, **kwargs):
+        """Exercise the confirmed save path through the ASCII automation input channel."""
+        prompt = self.key(client, "save_quit", **kwargs)
+        self.assertEqual(prompt.get("close_dialog"), "confirm")
+        client.write(json.dumps({"type": "text", "text": "y"}))
+        return prompt
 
     def native_text(self, client, text):
         """Send text through native window events, bypassing the JSON input driver."""
@@ -1346,13 +1404,85 @@ class ProcessTestCase(unittest.TestCase):
             import ctypes
             from ctypes import wintypes
             user32 = ctypes.WinDLL("user32", use_last_error=True)
-            user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+            class KeyboardInput(ctypes.Structure):
+                _fields_ = [("vk", wintypes.WORD), ("scan", wintypes.WORD),
+                            ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
+                            ("extra", ctypes.c_size_t)]
+
+            class MouseInput(ctypes.Structure):
+                _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG),
+                            ("data", wintypes.DWORD), ("flags", wintypes.DWORD),
+                            ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+            class InputPayload(ctypes.Union):
+                _fields_ = [("keyboard", KeyboardInput), ("mouse", MouseInput)]
+
+            class Input(ctypes.Structure):
+                _fields_ = [("kind", wintypes.DWORD), ("payload", InputPayload)]
+
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+            user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int]
+            user32.SendInput.restype = wintypes.UINT
+            # A standalone WM_CHAR bypasses the key/IME sequence Winit expects.
+            # Send real Unicode keystrokes, only to this test's foreground window.
+            for _ in range(20):
+                if user32.GetForegroundWindow() == handle:
+                    break
+                user32.SetForegroundWindow(handle)
+                time.sleep(0.05)
+            self.assertEqual(user32.GetForegroundWindow(), handle,
+                             "native Unicode input requires the ASCII window in front")
             encoded = text.encode("utf-16-le")
-            for offset in range(0, len(encoded), 2):
-                unit = int.from_bytes(encoded[offset:offset + 2], "little")
-                self.assertTrue(user32.PostMessageW(handle, 0x102, unit, 1))
+            units = [int.from_bytes(encoded[i:i+2], "little") for i in range(0, len(encoded), 2)]
+            events = (Input * (len(units) * 2))(*(
+                Input(1, InputPayload(keyboard=KeyboardInput(0, unit, flags, 0, 0)))
+                for unit in units for flags in (0x0004, 0x0006)
+            ))
+            self.assertEqual(user32.SendInput(len(events), events, ctypes.sizeof(Input)), len(events))
         else:
-            subprocess.run(["xdotool", "type", "--window", handle, "--clearmodifiers", "--", text], check=True, timeout=10)
+            self._require_x11_input_focus(handle)
+            subprocess.run(["xdotool", "type", "--clearmodifiers", "--", text],
+                           check=True, timeout=10)
+
+    def _require_x11_input_focus(self, handle):
+        # Input is sent to the focused window, not addressed with XSendEvent.
+        focus = subprocess.check_output(["xdotool", "getwindowfocus", "-f"],
+                                        text=True, timeout=10).strip()
+        self.assertEqual(focus, handle, "native input requires the ASCII game window in focus")
+
+    def _send_x11_physical_key(self, keysym, down):
+        import ctypes
+
+        # xdotool keydown/keyup can add layout-inferred modifiers, e.g. Alt
+        # to bare F10 with xkeyboard-config 2.46. Inject only the resolved
+        # keycode; callers send their intentional modifiers separately.
+        x11 = ctypes.CDLL("libX11.so.6")
+        xtest = ctypes.CDLL("libXtst.so.6")
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+        x11.XStringToKeysym.restype = ctypes.c_ulong
+        x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        xtest.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                           ctypes.c_int, ctypes.c_ulong]
+        xtest.XTestFakeKeyEvent.restype = ctypes.c_int
+        display = x11.XOpenDisplay(None)
+        self.assertTrue(display, "native input requires an X11 display")
+        try:
+            symbol = x11.XStringToKeysym(keysym.encode("ascii"))
+            self.assertTrue(symbol, f"unknown X11 keysym: {keysym}")
+            code = x11.XKeysymToKeycode(display, symbol)
+            self.assertTrue(code, f"no physical keycode for X11 keysym: {keysym}")
+            self.assertTrue(xtest.XTestFakeKeyEvent(display, code, down, 0),
+                            f"could not send X11 key: {keysym}")
+            x11.XSync(display, False)
+        finally:
+            x11.XCloseDisplay(display)
 
     def native_keys(self, client):
         """Send genuine OS key events to the client's only visible window."""
@@ -1375,8 +1505,9 @@ class ProcessTestCase(unittest.TestCase):
                     | (0 if down else 0xC0000000)))
             return key
         def key(name, down):
+            self._require_x11_input_focus(handle)
             keysym = {"PageUp": "Prior", "PageDown": "Next"}.get(name, name)
-            subprocess.run(["xdotool", "keydown" if down else "keyup", "--window", handle, keysym], check=True, timeout=10)
+            self._send_x11_physical_key(keysym, down)
         return key
 
 

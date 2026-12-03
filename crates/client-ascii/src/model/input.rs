@@ -27,7 +27,6 @@ const INPUT_STAGES: &[InputStage] = &[
     App::attack_target_input,
     App::pickup_text_input,
     App::escape_input,
-    App::save_quit_input,
     // Everything after this point needs a live, idle connection.
     App::offline_input,
     App::places_input,
@@ -49,6 +48,9 @@ const KEY_STAGES: &[KeyStage] = &[
 impl App {
     /// Reduce one native or driver input to local state and a shell effect.
     pub fn input(&mut self, input: Input) -> Effect {
+        if let Some(effect) = self.close_input(&input) {
+            return effect;
+        }
         // Keep the presented map fresh for live input. Escape keeps its
         // normal cancellation precedence and may skip the flight explicitly.
         if !matches!(input, Input::Key { key: Key::Escape }) && self.playback.skip_projectiles() {
@@ -555,15 +557,6 @@ impl App {
         Some(Effect::None)
     }
 
-    /// Whether a prompt that Escape cancels, and that blocks quitting, is open.
-    fn has_cancellable_prompt(&self) -> bool {
-        self.note.is_some()
-            || self.wizard_command.is_some()
-            || self.history_page.is_some()
-            || !self.pickup.is_empty()
-            || self.door_direction.is_some()
-    }
-
     fn escape_input(&mut self, input: &Input) -> Option<Effect> {
         if !matches!(input, Input::Key { key: Key::Escape }) {
             return None;
@@ -603,12 +596,51 @@ impl App {
         Some(Effect::None)
     }
 
-    fn save_quit_input(&mut self, input: &Input) -> Option<Effect> {
-        let idle = !self.has_cancellable_prompt()
-            && self.place_name.is_none()
-            && self.look_cursor.is_none()
-            && self.travel_cursor.is_none();
-        (matches!(input, Input::Key { key: Key::SaveQuit }) && idle).then_some(Effect::Quit)
+    fn close_input(&mut self, input: &Input) -> Option<Effect> {
+        if matches!(
+            self.close_prompt,
+            ClosePrompt::Saving | ClosePrompt::Closing
+        ) {
+            return Some(Effect::None);
+        }
+        let window_close = matches!(input, Input::CloseRequested);
+        // S is a command, not a shortcut inside an editor or a text picker.
+        let save_key = matches!(input, Input::Key { key: Key::SaveQuit }) && !self.accepts_text();
+        if window_close || save_key {
+            if !self.close_prompt.visible() {
+                self.close_prompt = if self.connected {
+                    ClosePrompt::Confirm
+                } else {
+                    ClosePrompt::ConfirmWithoutSave
+                };
+            }
+            return Some(Effect::None);
+        }
+        if !self.close_prompt.visible() {
+            return None;
+        }
+        match input {
+            Input::Key {
+                key: Key::Enter | Key::Escape,
+            } => self.close_prompt = ClosePrompt::Hidden,
+            Input::Text { text } if text.eq_ignore_ascii_case("n") => {
+                self.close_prompt = ClosePrompt::Hidden;
+            }
+            Input::Text { text } if text.eq_ignore_ascii_case("y") => {
+                if self.close_prompt == ClosePrompt::ConfirmWithoutSave {
+                    self.close_prompt = ClosePrompt::Closing;
+                    return Some(Effect::CloseWithoutSave);
+                }
+                if !self.connected {
+                    self.close_prompt = ClosePrompt::Failed("The server is not connected.".into());
+                } else {
+                    self.close_prompt = ClosePrompt::Saving;
+                    return Some(Effect::SaveAndClose);
+                }
+            }
+            _ => {}
+        }
+        Some(Effect::None)
     }
 
     fn offline_input(&mut self, _input: &Input) -> Option<Effect> {
@@ -1410,5 +1442,34 @@ fn push_bounded(draft: &mut String, text: &str, limit: usize) {
         if draft.len() + ch.len_utf8() <= limit {
             draft.push(ch);
         }
+    }
+}
+
+#[cfg(test)]
+mod close_tests {
+    use super::*;
+
+    #[test]
+    fn close_requires_an_explicit_yes_and_cannot_be_submitted_twice() {
+        let mut app = App::new();
+        app.connected = true;
+        let key = |key| Input::Key { key };
+        let text = |text: &str| Input::Text { text: text.into() };
+
+        assert_eq!(app.input(key(Key::SaveQuit)), Effect::None);
+        assert_eq!(app.close_prompt, ClosePrompt::Confirm);
+        assert_eq!(app.input(key(Key::Enter)), Effect::None);
+        assert_eq!(app.close_prompt, ClosePrompt::Hidden);
+
+        assert_eq!(app.input(Input::CloseRequested), Effect::None);
+        assert_eq!(app.input(key(Key::Escape)), Effect::None);
+        assert_eq!(app.close_prompt, ClosePrompt::Hidden);
+
+        assert_eq!(app.input(Input::CloseRequested), Effect::None);
+        assert_eq!(app.input(text("y")), Effect::SaveAndClose);
+        assert_eq!(app.close_prompt, ClosePrompt::Saving);
+        assert_eq!(app.input(text("y")), Effect::None);
+        assert_eq!(app.input(key(Key::Escape)), Effect::None);
+        assert_eq!(app.close_prompt, ClosePrompt::Saving);
     }
 }

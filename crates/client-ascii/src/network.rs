@@ -55,6 +55,8 @@ pub enum Event {
         page: Box<CreatureStrikePage>,
     },
     CombatDiagnostics(Box<CombatDiagnosticsView>),
+    CloseConfirmed,
+    CloseFailed(String),
     Fatal(String),
 }
 
@@ -62,6 +64,8 @@ pub enum Event {
 pub enum Command {
     Capture(tor_client_common::captures::CapturedAttachment),
     CancelCharts,
+    SaveAndClose,
+    CloseWithoutSave,
     OpenOverview(Box<tor_client_common::advancement::OpenOverview>),
     Request {
         context: StreamContext,
@@ -161,7 +165,7 @@ async fn run(
     if connection.role() == AccessRole::Spectator {
         publish(
             tx,
-            Event::Status("Spectator access is read-only. F2: history; Esc: close.".into()),
+            Event::Status("Spectator access is read-only. F2: history; S: close.".into()),
         )?;
     } else if !observe {
         transact(
@@ -191,6 +195,40 @@ async fn run(
             FirstReady::Local(command) => match command {
                 None => {
                     connection.close().await?;
+                    return Ok(());
+                }
+                Some(Command::CloseWithoutSave) => {
+                    publish(tx, Event::CloseConfirmed)?;
+                    let _ = connection.disconnect().await;
+                    return Ok(());
+                }
+                Some(Command::SaveAndClose) => {
+                    if connection.role() != AccessRole::Spectator {
+                        match timeout(
+                            Duration::from_secs(30),
+                            save_for_close(&mut connection, &mut shown_palette, tx),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => {
+                                publish(tx, Event::CloseFailed(error.to_string()))?;
+                                continue;
+                            }
+                            Err(_) => {
+                                publish(
+                                    tx,
+                                    Event::CloseFailed(
+                                        "The server did not confirm the save in time.".into(),
+                                    ),
+                                )?;
+                                continue;
+                            }
+                        }
+                    }
+                    publish(tx, Event::CloseConfirmed)?;
+                    // This is only transport cleanup. The save is already durable.
+                    let _ = connection.disconnect().await;
                     return Ok(());
                 }
                 Some(Command::Capture(capture)) => {
@@ -311,6 +349,28 @@ async fn run(
                 Some(Command::Skip) => connection.skip(),
                 Some(Command::Pace(pace)) => connection.set_pace(pace),
             },
+        }
+    }
+}
+
+/// Wait only for this durable Save reply, presenting other changes in order.
+async fn save_for_close(
+    connection: &mut Connection,
+    shown_palette: &mut (Option<u64>, bool),
+    tx: &SyncSender<Event>,
+) -> Result<(), Error> {
+    let id = connection.request(Request::Save).await?;
+    loop {
+        match next(connection, shown_palette, tx).await? {
+            ServerMessage::Ack { request_id, .. } if request_id == id => return Ok(()),
+            ServerMessage::Error {
+                request_id: Some(request_id),
+                message,
+                ..
+            } if request_id == id => {
+                return Err(message.into());
+            }
+            message => present(message, tx)?,
         }
     }
 }

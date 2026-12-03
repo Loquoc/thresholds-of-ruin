@@ -575,8 +575,11 @@ requests are never automatically replayed. Exact transport policy belongs to
 
 ## Native presentation and diagnostics
 
-ASCII uses minifb for a native pixel-buffer window and font8x8 bitmap glyphs;
-rendering dependencies stay out of simulation/protocol. A connection worker
+ASCII uses Winit for the native event loop and softbuffer for software pixel
+presentation, with font8x8 bitmap glyphs. Rendering dependencies stay out of
+simulation/protocol. Native close requests and the save key go through one
+confirmation dialog, which waits for a durable server acknowledgement before
+exiting. Spectator close does not request a save. A connection worker
 feeds ordered disclosed updates through a 64-event channel, without copying full
 historical memory into each event. Pressure blocks the worker rather than dropping
 updates. The native loop targets 60 Hz, repaints on change, handles at most 16
@@ -614,8 +617,8 @@ does not disable the application's synchronous stdout work.
 With native input and `--report-frames`, an acknowledged input frame also carries
 `native_input_sequence`. Once that physical key is observed released across a
 subsequent native pump, one separate `native_release` record identifies the same
-sequence. This lets process tests distinguish a posted key-up from minifb's
-completed held-duration reset before pressing the same key again. Release
+sequence. This lets process tests distinguish a posted key-up from the
+window's observed release before pressing the same key again. Release
 records are not presented frames, do not trigger redraw/capture, and contain no
 game state. Tracking is bounded to one pending sequence per physical key and
 does no key sampling or output when reporting is disabled; automation does not

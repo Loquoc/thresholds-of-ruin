@@ -1148,9 +1148,8 @@ wall-time bounds; do not cover a readiness race by adding unbounded input retrie
 Use `native_press(window, native_keys(window), name, reported)` for sequential
 genuine key presses. It waits for the presented input acknowledgement, posts
 key-up and waits for that press's fresh native-release diagnostic within the
-same deadline. A key-up message alone is insufficient: minifb updates held-key
-duration before dispatching Windows/X11 events, so the released level must span
-another native pump before a repeated key can reliably produce a new edge.
+same deadline. Posting a key-up does not prove the native window consumed it.
+The client confirms a stable released level before the helper repeats a key.
 The helper returns the latest actual presented frame observed through release,
 preserving simulation/readiness progress that arrives during the wait. Its
 default still permits started work; use `wait_for_ready=True` for sequential

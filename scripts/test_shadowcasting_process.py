@@ -37,7 +37,7 @@ class ShadowcastingProcesses(ProcessTestCase):
         # Hidden objects remain only in explicitly stale client memory.
         self.assertNotIn("stone tablet",json.dumps(watched["state"]))
         self.assertIn("stone tablet",json.dumps(watched["memory"]))
-        self.key(window,"save_quit")
+        self.ascii_save_and_close(window)
         self.assertEqual(window.child.wait(timeout=10),0)
         self.assertTrue(capture.read_bytes().startswith(b"P6\n1200 800\n255\n"))
         text.stop(); observer.stop(); wizard.stop(); server.stop()
