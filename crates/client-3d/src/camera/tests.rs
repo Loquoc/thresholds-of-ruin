@@ -289,6 +289,17 @@ fn moving_focus_and_camera_publish_current_cutaway_then_settle() {
 
 #[test]
 fn the_material_opens_a_pillar_only_while_the_floor_behind_it_is_in_sight() {
+    assert_disclosed_floor_opens_pillar(Position { x: 4, y: -3, z: 0 }, true, 15, 1 << 4);
+}
+
+#[test]
+fn a_current_unlit_floor_opens_its_pillar_but_a_remembered_floor_does_not() {
+    // From the lighting hall's start at (2, 3), the adjacent floor at (3, 2)
+    // is sensed past the pillar at (3, 3) even with no light or other actors.
+    assert_disclosed_floor_opens_pillar(Position { x: 1, y: -1, z: 0 }, false, 16, 1 << 1);
+}
+
+fn assert_disclosed_floor_opens_pillar(position: Position, lit: bool, row: usize, mask: u32) {
     let (mut app, material, camera) = fixture();
     let eye = Transform::from_xyz(0.0, 11.5, 8.1).looking_at(Vec3::ZERO, Vec3::Y);
     *app.world_mut().get_mut::<Transform>(camera).unwrap() = eye;
@@ -300,10 +311,10 @@ fn the_material_opens_a_pillar_only_while_the_floor_behind_it_is_in_sight() {
         });
     let mut view = crate::test_support::view(1);
     view.visible.push(tor_protocol::CellView {
-        position: Position { x: 4, y: -3, z: 0 },
+        position,
         key: "visible-floor".into(),
         wall: false,
-        lit: true,
+        lit,
         material: String::new(),
         object_presentation: None,
         asset: None,
@@ -320,16 +331,17 @@ fn the_material_opens_a_pillar_only_while_the_floor_behind_it_is_in_sight() {
         view: Some(view),
         ..default()
     };
-    let floor = IVec3::new(4, 0, -3);
+    let floor = IVec3::new(position.x, position.z, position.y);
     game.cave
         .open
-        .insert(floor, crate::lighting::Appearance::Lit);
-    for at in [floor - IVec3::Y, IVec3::new(4, 0, -2), IVec3::new(4, 1, -2)] {
+        .insert(floor, crate::lighting::Appearance::terrain(true, lit));
+    let pillar = floor + IVec3::Z;
+    for at in [floor - IVec3::Y, pillar, pillar + IVec3::Y] {
         game.cave.solids.insert(
             at,
             crate::cave::Solid {
                 seen: true,
-                lit: true,
+                lit,
                 key: 1,
             },
         );
@@ -346,11 +358,29 @@ fn the_material_opens_a_pillar_only_while_the_floor_behind_it_is_in_sight() {
             .cut_columns
     };
     let mut cut = [UVec4::ZERO; 32];
-    cut[15][1] = 1 << 4;
+    cut[row][1] = mask;
     assert_eq!(words(&app), cut);
     {
         let mut game = app.world_mut().resource_mut::<Game>();
-        game.view.as_mut().unwrap().visible[0].lit = false;
+        let view = game.view.as_mut().unwrap();
+        let cell = view.visible.pop().unwrap();
+        view.memory.push(tor_protocol::RememberedMapCell {
+            key: cell.key,
+            position,
+            wall: false,
+            material: cell.material,
+            asset: None,
+            object_presentation: None,
+            place_hint: false,
+            stairs_up: false,
+            stairs_down: false,
+            door: None,
+            trap: None,
+            ground_items: Vec::new(),
+        });
+        game.cave
+            .open
+            .insert(floor, crate::lighting::Appearance::Remembered);
         game.view_serial += 1;
     }
     app.update();

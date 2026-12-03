@@ -105,7 +105,8 @@ impl Cutaway {
             };
             let side = eye.rotation * Vec3::X;
             for cell in &view.visible {
-                if !cell.lit || (cell.wall && cell.door.is_none()) {
+                // The current observation includes floor shapes sensed in darkness.
+                if cell.wall && cell.door.is_none() {
                     continue;
                 }
                 let at = ivec(cell.position) + game.offset;
