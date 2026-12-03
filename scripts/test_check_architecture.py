@@ -1,6 +1,8 @@
 """Behavior tests for the workspace dependency boundary check."""
 
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -45,12 +47,23 @@ class ArchitectureTests(unittest.TestCase):
             ])])
             self.assertEqual(violations(graph), [])
 
-    def test_independent_3d_workspace_rejects_every_backend_dependency_kind(self):
-        for client in ("tor-client-3d", "tor-client-3d-model"):
-            for target in ("tor-world", "tor-simulation", "tor-server"):
+    def test_native_workspace_accepts_its_private_server_host(self):
+        root = Path(__file__).resolve().parents[1]
+        result = subprocess.run(
+            [sys.executable, "scripts/check_architecture.py", "--manifest-path", "crates/client-3d/Cargo.toml"],
+            cwd=root, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_only_the_native_application_may_link_the_host_as_a_normal_dependency(self):
+        for client in ("tor-client-3d", "tor-client-3d-model", "tor-client-common", "tor-client-headless",
+                       "tor-client-text", "tor-client-ascii", "tor-client-bot"):
+            for target in ("tor-world", "tor-simulation", "tor-scripting", "tor-server"):
                 for kind in (None, "build", "dev"):
-                    graph = metadata([package(client, [dependency(target, kind=kind)])])
-                    self.assertEqual(violations(graph), [f"{client} -> {target} is forbidden"])
+                    with self.subTest(client=client, target=target, kind=kind):
+                        graph = metadata([package(client, [dependency(target, kind=kind)])])
+                        allowed = (client, target, kind) == ("tor-client-3d", "tor-server", None)
+                        self.assertEqual(violations(graph), [] if allowed else [f"{client} -> {target} is forbidden"])
 
     def test_server_dev_edges_are_explicit_and_never_runtime_edges(self):
         for target in ("tor-client-common", "tor-client-ascii", "tor-test-support"):
