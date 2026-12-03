@@ -21,8 +21,8 @@ pub(super) fn owner(cell: IVec3, neighbour: Option<IVec3>) -> [f32; 2] {
 /// Intersect the actual sculpted triangles (including attached relief) with
 /// the cut plane. This closes the irregular edge without overlapping the skin.
 pub(super) fn slice_edges(positions: &[[f32; 3]], height: f32, edges: &mut Vec<[Vec3; 2]>) {
-    for tri in positions.chunks_exact(3) {
-        let p = [0, 1, 2].map(|i| Vec3::from_array(tri[i]));
+    for tri in positions.as_chunks::<3>().0 {
+        let p = tri.map(Vec3::from_array);
         let mut points = [Vec3::ZERO; 2];
         let mut n = 0;
         for (a, b) in [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])] {

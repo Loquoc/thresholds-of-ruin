@@ -811,8 +811,8 @@ fn adjoining_cut_walls_fill_the_entire_perimeter_across_a_negative_chunk_seam() 
             else {
                 panic!("missing wall geometry");
             };
-            for tri in positions.chunks_exact(3) {
-                let p = [0, 1, 2].map(|i| Vec3::from_array(tri[i]) - offset.as_vec3());
+            for tri in positions.as_chunks::<3>().0 {
+                let p = tri.map(|v| Vec3::from_array(v) - offset.as_vec3());
                 if p.iter().all(|v| (v.y + 0.15).abs() < 1e-5) {
                     cap.push(p.map(|v| Vec2::new(v.x, v.z)));
                 }
@@ -881,13 +881,18 @@ fn cut_walls_have_a_closed_cross_section_and_stable_mask_owner() {
         panic!("missing wall positions")
     };
     let mut area = 0.0;
-    for (uv, tri) in owners.chunks_exact(3).zip(points.chunks_exact(3)) {
+    for (uv, tri) in owners
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(points.as_chunks::<3>().0)
+    {
         assert_eq!(uv[0], uv[1]);
         assert_eq!(uv[1], uv[2]);
         assert_eq!(uv[0][0].floor() as i32, at.x);
         assert_eq!(uv[0][1].floor() as i32, at.z);
         if (uv[0][0].fract().abs() - 0.25).abs() < 1e-4 {
-            let p = [0, 1, 2].map(|i| Vec3::from_array(tri[i]));
+            let p = tri.map(Vec3::from_array);
             assert!(p.iter().all(|v| (v.y - (at.y as f32 - 0.15)).abs() < 1e-4));
             area += (p[1] - p[0]).cross(p[2] - p[0]).y * 0.5;
         }

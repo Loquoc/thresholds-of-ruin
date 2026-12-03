@@ -3,6 +3,8 @@ use super::*;
 
 mod cutaway;
 
+type ActorLabelFilter = (With<Label>, Without<ActorBody>);
+
 #[cfg(test)]
 mod tests;
 
@@ -234,11 +236,9 @@ pub(super) fn update_cave_params(
     let Ok((eye, projection)) = camera.single() else {
         return;
     };
-    let cut = if let Some(game) = game.as_deref() {
-        Some(cutaway.update(game, eye, projection, &bodies))
-    } else {
-        None
-    };
+    let cut = game
+        .as_deref()
+        .map(|game| cutaway.update(game, eye, projection, &bodies));
     let floor = rig.focus.y - 0.65;
     let player = (rig.focus + Vec3::Y * 0.1).extend(floor);
     let camera = eye.translation.extend(1.55);
@@ -282,7 +282,7 @@ pub(super) fn follow_actors(
     time: Res<Time>,
     game: Option<Res<crate::Game>>,
     mut bodies: Query<(&mut ActorBody, &mut Transform, Option<&Visibility>)>,
-    mut labels: Query<(&mut Node, &mut Visibility), (With<Label>, Without<ActorBody>)>,
+    mut labels: Query<(&mut Node, &mut Visibility), ActorLabelFilter>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
 ) {
     let smooth = 1.0 - (-time.delta_secs() * 12.0).exp();
