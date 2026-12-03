@@ -2679,6 +2679,80 @@ class Native3DProcesses(ProcessTestCase):
                              "the rendered observer must be within its current step")
         self.assertEqual(window.stdout_path.read_text(encoding="utf-8").splitlines().count("log: You move east."), 7)
 
+    def test_dark_awareness_floor_remains_visible_behind_a_pillar(self):
+        from render_pixels import decode_png
+
+        package = self.directory / "dark-floor"
+        shutil.copytree(ROOT / "scenarios/tests/lighting", package, ignore=shutil.ignore_patterns(".compiled"))
+        with (package / "scenario.toml").open("a", encoding="utf-8", newline="\n") as manifest:
+            manifest.write('\n[zones.dark_floor]\nbiome = "cave.limestone"\n')
+        region = package / "regions/1.toml"
+        region.write_text('zone = "dark_floor"\n' + region.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        self.validate_package(package)
+        self.server(scenario=package, wizard=True, seed=7)
+        player, _ = self.client(actor=1)
+        wizard = self.wizard()
+        # Excavating above the support authors a face override. Body awareness
+        # must still disclose only the unlit geometry at and below the target.
+        for state in ("closed", "open"):
+            self.wizard_command(wizard, f"wall 1 3 2 0 {state}")
+
+        samples = {}
+        for closed in (False, True):
+            if closed:
+                for height in range(2):
+                    self.wizard_command(wizard, f"wall 1 3 3 {height} closed")
+            view = self.request(player, {"type": "observe"})["state"]["observation"]
+            feet = view["position"]
+            cells = {tuple(c["position"][a] - feet[a] for a in "xyz"): c for c in view["visible_cells"]}
+            floor, support, pillar = (cells[at] for at in ((1, -1, 0), (1, -1, -1), (1, 0, 0)))
+            self.assertFalse(floor["wall"])
+            self.assertTrue(support["wall"])
+            self.assertEqual(pillar["wall"], closed)
+            for cell in (floor, support, pillar):
+                self.assertFalse(cell["lit"] or cell.get("visible_faces") or cell.get("face_overrides"))
+            self.assertFalse(any(item["position"] == floor["position"] for item in view["ground_items"]))
+            visible = {c["key"] for c in cells.values()}
+
+            def matches(frame):
+                return not frame["has_control"] and set(frame["visible_keys"]) == visible and not frame["pending_models"]
+
+            # Each new observer starts after the world edit, at the same feet.
+            window = self.launch_observing("floor-closed" if closed else "floor-open", distance=14)
+            self.captured(window, matches)
+            for sign in (1, -1):
+                if sign == -1:
+                    native = self.native_keys(window)
+                    for _ in range(4):
+                        self.tap(window, native, "e", matches)
+                for _ in range(10):  # 0.15 s per readback for the half-turn to settle
+                    self.frame(window, lambda f: f.get("type") == "3d_frame" and matches(f), seconds=90)
+                shot = self.captured(window, matches)
+                width, height, channels, rows = decode_png(Path(shot["png"]).read_bytes())
+                # Project the empty floor one east and one north, using the normal
+                # gameplay FOV (45°), pitch (0.95 rad) and focus height (0.65).
+                focal = height / (2 * math.tan(math.pi / 8))
+                depth = 14 + 0.65 * math.sin(0.95) + sign * math.cos(0.95)
+                rise = -0.65 * math.cos(0.95) + sign * math.sin(0.95)
+                cx, cy = round(width / 2 + sign * focal / depth), round(height / 2 - rise * focal / depth)
+                radius = max(3, round(height * 0.009))
+                samples[sign, closed] = [rows[y][x * channels:x * channels + 3]
+                                         for y in range(cy - radius, cy + radius + 1)
+                                         for x in range(cx - radius, cx + radius + 1)]
+                if not closed:
+                    background = max(rows[round(height * 0.91)][cx * channels:cx * channels + 3])
+                    floor_pixels = sorted(max(rgb) for rgb in samples[sign, closed])
+                    self.assertGreater(floor_pixels[len(floor_pixels) // 2], background + 24)
+            window.stop(save=False)
+
+        def floor_change(sign):
+            delta = sorted(max(abs(a - b) for a, b in zip(floor, walled))
+                           for floor, walled in zip(samples[sign, False], samples[sign, True]))
+            return delta[3 * len(delta) // 4]
+
+        self.assertLessEqual(floor_change(1), max(16, 2 * floor_change(-1)),
+                             "the intervening wall hid the dark floor relative to the unobstructed side")
+
     def test_native_movement_doors_and_fetch_preserve_disclosed_cells(self):
         package = self.directory / "native-traversal"
         shutil.copytree(ROOT / "scenarios/two-room", package)
