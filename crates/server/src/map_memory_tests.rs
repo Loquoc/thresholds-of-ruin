@@ -534,13 +534,15 @@ impl Engine {
         let before_checkpoint = capture(&candidate);
         reset_map_work_counts();
         candidate
-            .record_explored_for_actors(
+            .record_explored_for_actors_using(
                 actors.iter().map(|actor| SimActor(actor.0)).collect(),
                 &terrain,
                 None,
+                false,
             )
             .unwrap();
         let work = map_work_counts();
+        assert_eq!(work.appearances_reused, 0, "the oracle omits no cell");
         assert!(
             work.observed_cells > 0,
             "forced conservative acquisition really traversed cells"
@@ -614,6 +616,7 @@ fn map_acquisition_projects_only_appearance_and_reuses_existing_rich_views() {
             .insert(*actor, Arc::new(narrow.revision_view(*actor).unwrap()));
     }
     let mut reused = CommandProfile::default();
+    reset_map_work_counts();
     narrow
         .record_explored_for_actors(
             actors.iter().map(|actor| SimActor(actor.0)).collect(),
@@ -623,5 +626,59 @@ fn map_acquisition_projects_only_appearance_and_reuses_existing_rich_views() {
         .unwrap();
     assert_eq!(reused.map_appearance_projections, 0);
     assert_eq!(reused.map_rich_views_reused, actors.len());
+    assert!(
+        map_work_counts().appearances_reused > 0,
+        "an unchanged projection omits its already recorded cells"
+    );
     assert_eq!(narrow.game, full.game);
+    // A new item on an already recorded cell changes that cell's appearance:
+    // the next acquisition must not stand on the stored one.
+    let seen = {
+        let reuse = narrow
+            .game
+            .map_appearance_reuse(SimActor(actors[0].0))
+            .expect("an unchanged projection grants reuse");
+        narrow
+            .revision_view(actors[0])
+            .unwrap()
+            .observation
+            .visible_cells
+            .iter()
+            .find(|cell| !cell.wall && reuse.covers(cell.location))
+            .expect("a covered open cell")
+            .location
+    };
+    for candidate in [&mut narrow, &mut full] {
+        candidate.observations.clear();
+        candidate
+            .game
+            .place_item(
+                seen,
+                "item.test.reuse-witness".parse().unwrap(),
+                "reuse witness".into(),
+            )
+            .unwrap();
+    }
+    for actor in &actors {
+        let view = full.revision_view(*actor).unwrap();
+        full.game
+            .record_explored_observation(
+                SimActor(actor.0),
+                &crate::map_memory::inputs(&view.observation, &terrain),
+                &view.scene,
+            )
+            .unwrap();
+    }
+    assert_ne!(
+        narrow.game, full.game,
+        "positive fixture: the item is new map knowledge"
+    );
+    narrow
+        .record_explored_for_actors(
+            actors.iter().map(|actor| SimActor(actor.0)).collect(),
+            &terrain,
+            None,
+        )
+        .unwrap();
+    assert_eq!(narrow.game, full.game, "the dropped item is recorded");
 }

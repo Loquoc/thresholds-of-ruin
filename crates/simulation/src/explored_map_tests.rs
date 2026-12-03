@@ -587,7 +587,13 @@ fn source_bucket_copy_growth_is_distinct_from_region_directory_growth() {
             let work = map_work_counts();
             assert_eq!(work.owner_copies, 1);
             assert_eq!(work.directory_entries_copied, regions as usize + 1);
-            assert_eq!(work.bucket_entries_copied, size as usize);
+            // Only the edited column chunk (x 0..16) and the region's chunk
+            // handles are copied, not the whole source region.
+            let chunk_handles = (size as usize >> 4) + 1;
+            assert_eq!(
+                work.bucket_entries_copied,
+                chunk_handles + (size as usize).min(15)
+            );
             assert_eq!(work.appearance_payload_copies, 1);
             assert_eq!(work.validation_cells, 0);
             assert_eq!(work.world_location_checks, 1);

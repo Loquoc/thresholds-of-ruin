@@ -307,7 +307,17 @@ claim about Rogue balance, successful earned-HD routes or release latency.
   current branch, and the union of 128 selectable rewind states and 128 raw audit
   states (at most 256 shared boundaries). World collections,
   items, and navigation use copy-on-write ownership. Waits construct no scenes;
-  other actions build one scene per observation and reuse it.
+  other actions build one scene per observation and reuse it. Region-keyed maps
+  split each region into 16-column chunks, so editing a shared map copies one
+  chunk and the region's chunk handles rather than the whole region.
+- **Explored-map recording.** A creature's map records only what its ordinary
+  projection changed. Cells its last projection recorded are neither converted
+  nor compared again while the map, World, ground items, the creature's item
+  and feature knowledge, the content catalog and the retrieval exit are the same
+  allocations as then. Hallucination and cells holding ground items always
+  project again. Debug builds check every omitted cell against a full
+  projection. In the peaceful-menagerie travel journey this cut server CPU by
+  about 13% (median 5.50 s to 4.76 s over nine interleaved runs).
 - **Client delivery.** Client updates are validated before mutation without
   copying remembered map memory. ASCII delivers ordered updates through a bounded
   channel, limits event work per frame, and indexes rendering lookups.
