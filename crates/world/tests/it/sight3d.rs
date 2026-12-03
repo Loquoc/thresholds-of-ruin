@@ -613,6 +613,57 @@ fn abstract_stair_links_are_not_seen_through() {
     }
 }
 
+#[test]
+fn only_physical_vertical_portals_project_their_solid_rim() {
+    let mut stairs = World::new(vec![], vec![]).unwrap();
+    stone_room(&mut stairs, 1, (8, 7, 3));
+    stone_room(&mut stairs, 2, (9, 7, 1));
+    let passage = Passage {
+        from: at(1, 5, 3, 0),
+        direction: Direction::Down,
+        to: at(2, 1, 3, 0),
+    };
+    let mut portal = stairs.clone();
+    portal.connect_portal_area(passage, 0, 1, 1).unwrap();
+    stairs.connect(passage, 0).unwrap();
+
+    // Two cells west of the opening, a physical join projects the lower
+    // chamber's west wall. An abstract stair leaves the upper floor intact.
+    for (world, support) in [(&portal, at(2, -1, 3, 0)), (&stairs, at(1, 3, 3, -1))] {
+        assert_eq!(world.step(passage.from, Direction::Down), Some(passage.to));
+        let feet = at(1, 3, 3, 0);
+        let directly_below = Position { x: 0, y: 0, z: -1 };
+        let neighborhood = world.neighborhood_scene(feet, 0);
+        let below = neighborhood
+            .iter()
+            .find(|c| c.offset == directly_below)
+            .unwrap();
+        assert_eq!(below.location, support, "physical support next to the exit");
+
+        let eye = at(1, 3, 3, 1);
+        for scene in [
+            world.eye_scene(eye, 0, 4),
+            world.eye_scene_reference(eye, 0, 4),
+        ] {
+            let floor = scene
+                .iter()
+                .find(|c| {
+                    c.offset
+                        == Position {
+                            z: -2,
+                            ..directly_below
+                        }
+                })
+                .unwrap();
+            assert_eq!(
+                floor.location, support,
+                "eye-visible support next to the exit"
+            );
+            assert!(floor.wall && floor.visible_faces & (1 << 5) != 0);
+        }
+    }
+}
+
 fn assert_matches_reference(
     world: &World,
     eye: Location,

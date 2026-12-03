@@ -2573,7 +2573,23 @@ class Native3DProcesses(ProcessTestCase):
         player, _ = self.client(actor=1)
         self.walk_understone(player, ("east",) * 4)
         window = self.launch_observing("understone")
-        for name, _, _, shot in self.understone_frames(player, window):
+        for name, surface, view, shot in self.understone_frames(player, window):
+            feet = view["position"]
+            cells = {tuple(c["position"][a] - feet[a] for a in "xyz"): c for c in view["visible_cells"]}
+            if name == "basalt":
+                # The stair two east must not project the cistern's west wall
+                # onto this row of Cinder Tube floor or the adjacent control row.
+                self.assertTrue(cells[2, 0, 0]["stairs_down"])
+                for x in (0, 1):
+                    for y in range(-2, 4):
+                        support = cells[x, y, -1]
+                        self.assertTrue(support["wall"] and support.get("visible_faces", 0) & 32)
+                        self.assertEqual(view["cell_styles"][support["style"]]["surface"], surface, (x, y, -1))
+            if name == "ancient-blocks":
+                for y in (-1, 1):
+                    headroom = cells[0, y, 1]
+                    self.assertFalse(headroom["wall"], (0, y, 1))
+                    self.assertEqual(view["cell_styles"][headroom["style"]]["surface"], surface)
             # Sample the playfield on both sides of the centered actor, excluding HUD margins.
             width, height, channels, rows = decode_png(Path(shot["png"]).read_bytes())
             colors = {bytes(rows[y][x * channels:x * channels + 3])

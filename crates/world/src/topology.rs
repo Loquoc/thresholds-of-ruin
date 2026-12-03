@@ -1556,7 +1556,11 @@ impl World {
     /// opening. Several incompatible transforms leave the geometry unresolved.
     fn rim_step(&self, from: Location, direction: Direction) -> Option<(Location, u8)> {
         let mut projected = None;
-        for passage in self.exits(from.region).filter(|p| p.direction == direction) {
+        // Transport stairs have a landing but no physical rim on this plane.
+        for passage in self
+            .exits(from.region)
+            .filter(|p| p.direction == direction && !self.is_stair(p.from, p.direction))
+        {
             let a = passage.from.position;
             let b = from.position;
             let same_plane = match direction {

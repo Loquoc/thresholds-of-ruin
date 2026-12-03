@@ -70,6 +70,21 @@ caught a zero face mask on the door. The world regression exercises both sight
 implementations. Text and ASCII inspect the marks on currently illuminated
 faces.
 
+## Foreground walls and linked biome rooms
+
+In the north-facing pillar fixture the player can see a creature past a pillar.
+Removing the creature from the original frame changed none of the 289 sampled
+torso pixels. With the intervening pillar lowered, all 289 changed. A slit
+split the foreground wall on all 21 sampled columns in the original frame.
+Closing the cut surface removed the slit from every sampled column. The same
+fixture checks the creature from the opposite heading.
+
+In Cinder Tube, six pieces of the Old Cistern's west wall appeared as paving
+beside the stair. The same six cell keys reappeared as upright masonry after
+descending. The native route checks the supporting stone in two rows of the
+volcanic floor and the open headroom in the cistern. The world test also
+checks that a physical vertical portal can still expose its opposite rim.
+
 ## Magic Mapping and an already-hydrated viewport
 
 A paid read already saved a historical chart, but the server did not add its
