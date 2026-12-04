@@ -134,8 +134,15 @@ class HeadlessProcesses(ProcessTestCase):
         errors = [row for row in frames if (row.get("message") or {}).get("type") == "error"]
         self.assertTrue(errors, "A real rejected request must remain visible")
         for row in frames:
-            if row["type"] == "ready" or (row.get("message") or {}).get("type") in {"error", "update", "snapshot"}:
-                self.assertIn("state", row)
+            message = row.get("message") or {}
+            if row["type"] == "ready" or message.get("type") in {"error", "update", "snapshot"}:
+                # Lean default: state is printed or explicitly marked unchanged,
+                # never omitted; ready frames and new pictures always print it.
+                self.assertNotEqual("state" in row, row.get("state_unchanged") is True, row)
+                body = (message.get("update") or {}).get("body") or {}
+                if (row["type"] == "ready" or message.get("type") == "snapshot"
+                        or body.get("type") in {"observation", "observation_delta"}):
+                    self.assertIn("state", row)
                 self.assertIn("history", row)
                 self.assertNotIn("state_omitted", row)
 

@@ -106,8 +106,9 @@ Every stdout line is a JSON frame containing:
 
 - `type`: `ready` at startup and after an input, `update` for idle server messages,
   or `response` for messages received while a request is pending.
-- `state`: the current validated disclosed state; `branch`, `cursor`, `role`,
-  and `has_control` describe this attachment.
+- `state`: the current validated disclosed state, or `state_unchanged: true`
+  (see [lean frames](#lean-frames)); `branch`, `cursor`, `role`, and
+  `has_control` describe this attachment.
 - `readiness`: authoritative admission and disclosed resume/cancel permissions.
 - `input_context`: the current stream/epoch and readiness generation. Explicit
   protocol commands must include it as `context`, captured when input is built.
@@ -117,8 +118,9 @@ Every stdout line is a JSON frame containing:
 - `state.observation.combat.sequence`: nullable own multi-strike progress, next
   strike time and cancellation debt. Perceived ability events carry only their
   actual nullable `strike` ordinal, never an opponent's future total.
-- `memory`: bounded last-seen appearances, described below; omitted only when
-  the client is explicitly started with `--omit-memory`.
+- `memory`: bounded last-seen appearances, described below, or
+  `memory_unchanged: true` (see [lean frames](#lean-frames)); omitted, with no
+  marker, only when the client is explicitly started with `--omit-memory`.
 - `palette`: the client's current [asset palette](protocol.md#asset-palettes):
   `revision` (null before the first palette arrives), `assets`, and `stale`,
   which is true after a missed revision until a full palette replaces it.
@@ -137,6 +139,22 @@ Every stdout line is a JSON frame containing:
   accepted action results are available here; no hidden state is added.
 - `error`: an input/request error on `ready`, otherwise null.
 
+### Lean frames
+
+`state` and `memory` are the bulk of every frame, and most frames repeat them.
+By default the client prints them on every `ready` frame and whenever they
+differ from what it last printed: `state` when the picture changes (a snapshot,
+observation, observation delta or palette that changes it), and `memory` when
+the picture changes or after a map page. Any other frame carries
+`state_unchanged: true` or `memory_unchanged: true` in its place, meaning the
+value is exactly the one most recently printed. A frame never carries both a
+field and its marker. A consumer that reads frames in order restores the
+field from the last frame that printed it; the Python process tools do this
+with `scripts/headless_frames.py`, and a transcript reader must start from the
+first line so the earlier values are known. `--full-state` prints both on
+every frame, as earlier versions did. The choice changes only stdout, never
+requests, the shared client state or gameplay.
+
 For long diagnostic runs, `--compact-background` is an explicit opt-in. Raw
 `map_page`, `palette`, `waiting` and `ack` messages still appear unchanged in `message`,
 with `type`, `error`, `map_hydration` and `state_omitted: true`. Only their repeated
@@ -146,8 +164,9 @@ derived attachment fields are not constructed: `state`, `branch`, `cursor`, `rol
 `capabilities`, `observation_base`, `narration` and `user_messages`. Absence means no derived
 snapshot was printed, never empty state. Consumers must read the raw message or
 wait for a complete frame rather than clear their state. Every `ready` frame, observation and lifecycle update,
-snapshot, protocol error and local error remains complete. Default output is
-unchanged; this option can be combined with `--omit-memory`. It changes neither
+snapshot, protocol error and local error remains complete, apart from the
+lean `state_unchanged`/`memory_unchanged` markers above. Other output is
+unchanged; this option can be combined with `--omit-memory` and `--full-state`. It changes neither
 map hydration nor server traffic and does not remove any raw message or error.
 Acknowledgements validate the receipt actor and complete a pending request but do
 not apply an observation or lifecycle update to the shared client state. Their

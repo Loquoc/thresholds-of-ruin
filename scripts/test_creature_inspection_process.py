@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from process_harness import ProcessTestCase, ROOT, WIZARD_TOKEN
 from process_harness import content_ids, creature_package, resource
+from headless_frames import transcript_frames
 
 def natural_attack_source(components, *, skill="heavy_weaponry", bonus=0, wind_up=60, recovery=40):
     """Author one checked natural strike using the current independent source schema."""
@@ -1339,7 +1340,7 @@ class CreatureInspectionProcesses(ProcessTestCase):
                     and frame.get("state") is not None
                     and int(frame["state"]["observation"]["tick"]) > 0)
 
-        frames = [json.loads(line) for line in wizard.transcript[start:] if line.startswith("{")]
+        frames = transcript_frames(wizard.transcript, start)
         if not any(completed(frame) for frame in frames):
             self.frame(wizard, completed)
         self.assertIsNone(self.request(wizard, {"type": "observe"})["error"])
@@ -1539,7 +1540,7 @@ class CombatDiagnosticsProcesses(ProcessTestCase):
                 return (message.get("type") == "waiting" and message.get("on") in ("paused", "stopped")
                         and frame.get("state") is not None
                         and int(frame["state"]["observation"]["tick"]) > 0)
-            frames = [json.loads(line) for line in wizard.transcript[start:] if line.startswith("{")]
+            frames = transcript_frames(wizard.transcript, start)
             if not any(completed(frame) for frame in frames):
                 self.frame(wizard, completed)
         step()

@@ -225,8 +225,10 @@ impl Client {
         let stdout = child.stdout.take().unwrap();
         let (out, lines) = mpsc::unbounded_channel();
         std::thread::spawn(move || {
+            let mut state = Value::Null;
             for line in BufReader::new(stdout).lines() {
-                let value = serde_json::from_str(&line.unwrap()).unwrap();
+                let mut value: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                carry_forward(&mut value, &mut state);
                 if out.send(value).is_err() {
                     break;
                 }
@@ -272,6 +274,23 @@ impl Client {
         )
         .unwrap();
         self.until(|v| v["type"] == "ready").await
+    }
+}
+/// Restores the state a lean headless frame omits because it did not change,
+/// so assertions read the picture the client held at that frame.
+fn carry_forward(value: &mut Value, state: &mut Value) {
+    if value["state_unchanged"] == true {
+        assert!(
+            !state.is_null(),
+            "unchanged state before any state: {value}"
+        );
+        assert!(
+            value.get("state").is_none(),
+            "unchanged frame repeats state"
+        );
+        value["state"] = state.clone();
+    } else if value.get("state").is_some() {
+        *state = value["state"].clone();
     }
 }
 fn observed(value: &Value) -> &Value {

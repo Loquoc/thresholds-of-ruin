@@ -5,6 +5,7 @@ import subprocess
 import unittest
 
 from process_harness import ProcessTestCase, ROOT, door
+from headless_frames import transcript_frames
 
 
 REGRESSION_MARKER = "PERSISTENT_MAP_MEMORY_LOST_AFTER_REOPEN"
@@ -63,8 +64,7 @@ class PersistentMapProcesses(ProcessTestCase):
         def consumed(start):
             # Include response and unsolicited update frames consumed by act(),
             # not only the ready result or the final hydration frame.
-            frames = [json.loads(line) for line in player.transcript[start:]
-                      if line.startswith("{")]
+            frames = list(transcript_frames(player.transcript, start))
             for frame in frames:
                 if frame.get("state"):
                     disclosed.update(cell["key"] for cell in

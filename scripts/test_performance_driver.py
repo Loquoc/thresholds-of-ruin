@@ -8,6 +8,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch, Mock
+from headless_frames import HeadlessFrames
 from performance_driver import DiagnosticLog, JsonProcess, wall_time_ns, stop_all, same_disclosed_state
 
 
@@ -305,6 +306,22 @@ class DriverDeadlines(unittest.TestCase):
 
 
 class DriverTiming(unittest.TestCase):
+    def test_reader_restores_lean_headless_state_for_every_waiter(self):
+        client = JsonProcess.__new__(JsonProcess)
+        client.lines = queue.Queue()
+        client.frames = HeadlessFrames()
+        client.stopped = False
+        client.log = SimpleNamespace(write=lambda _: None, flush=lambda: None)
+        client.child = SimpleNamespace(stdout=[
+            json.dumps({"type": "ready", "state": {"revision": "1"}, "memory": {"cells": 1}}) + "\n",
+            json.dumps({"type": "update", "state_unchanged": True, "memory": {"cells": 2}}) + "\n",
+        ])
+        client._read()
+        ready, lean = client.lines.get()[0], client.lines.get()[0]
+        self.assertEqual(ready["state"], {"revision": "1"})
+        self.assertEqual((lean["state"], lean["memory"]), ({"revision": "1"}, {"cells": 2}))
+        self.assertIsNone(client.lines.get()[0], "reader end is still signalled")
+
     def test_admitted_action_waits_for_matching_execution_without_changing_ack_timing(self):
         actions = [
             {"type": "act", "action": {"type": "wait"}},

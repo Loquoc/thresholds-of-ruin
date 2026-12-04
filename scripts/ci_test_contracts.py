@@ -160,7 +160,7 @@ REVIEWED_OWNERS = {
     'test_player_advancement_process': ('NativeSupplyNavigation', 'PlayerAdvancementNativeProcesses', 'PlayerAdvancementProcesses'),
     'test_population_growth_process': ('PopulationGrowthProcesses',),
     'test_procedural_worlds_process': ('ProceduralWorldProcesses',),
-    'test_process_harness': ('ActionCompletion', 'ArtifactRetention', 'BuildTiming', 'CaptureReads', 'CreaturePackages', 'DisclosedExploration', 'DiskOutput', 'DurableFloorReceipts', 'FailureRetention', 'HeadlessDiagnostics', 'NativeDisplayRequirement', 'NativeKeyNames', 'NativeKeyPresses', 'NativeStatsViewport', 'OwnerPolicyPeerCoordination', 'ProcessDeadlines', 'RogueActionSettlement', 'SaveBarrierPublication', 'SaveBarriers', 'CausalPictureCompletion', 'CompactDetectionMemory', 'InspectionGenerationComparison', 'NativeCommandLetterFixture', 'SpectatorStateComparison'),
+    'test_process_harness': ('ActionCompletion', 'ArtifactRetention', 'BuildTiming', 'CaptureReads', 'CreaturePackages', 'DisclosedExploration', 'DiskOutput', 'DurableFloorReceipts', 'FailureRetention', 'HeadlessDiagnostics', 'NativeDisplayRequirement', 'NativeKeyNames', 'NativeKeyPresses', 'NativeStatsViewport', 'OwnerPolicyPeerCoordination', 'ProcessDeadlines', 'RogueActionSettlement', 'SaveBarrierPublication', 'SaveBarriers', 'CausalPictureCompletion', 'CompactDetectionMemory', 'InspectionGenerationComparison', 'LeanHeadlessFrames', 'NativeCommandLetterFixture', 'SpectatorStateComparison'),
     'test_process_module_boundaries': ('ProcessModuleBoundaries',),
     'test_process_work_budget': ('ProcessWorkBudgetTests',),
     'test_projectile_process': ('ProjectileCaptureLaunch', 'ProjectileProcesses', 'ProjectileSettle'),
