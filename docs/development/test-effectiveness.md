@@ -525,6 +525,15 @@ without weakening its rejection. The first version of the back-offset test
 inspected wait records, which hold no entry references. That was a fixture
 premise error, not a production defect; the test now uses a rewind receipt.
 
+Hosted CI then found three omissions that the focused local checkpoint did not
+cover. `scripts/rogue_route_replay.py` accepted only UUIDv4 entry IDs: one
+**stale tooling assumption** that failed one process method,
+`RogueEarnedRouteProcesses.test_fixed_seed42_earned_hd_reexecutes_with_exact_source_free_restore_and_gross_flows`.
+Its unit fixtures now separate UUIDv8 entry IDs from UUIDv4 request and stream
+IDs, and a new test rejects a UUIDv4 entry ID. Workspace clippy (not run locally)
+rejected an eight-argument storage function. The 3D client's separate
+`--locked` lockfile lacked the new zstd crates. Neither is a behavioral defect.
+
 ### Tooling guards and native capture budgets
 
 CI-owner probes exposed nested no-build guard assumptions in fixture shims. Child

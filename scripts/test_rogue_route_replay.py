@@ -5,10 +5,16 @@ import unittest
 from rogue_route_replay import compare_execution
 
 
-LEFT_IDS = ('11111111-1111-4111-8111-111111111111',
-            '22222222-2222-4222-8222-222222222222')
-RIGHT_IDS = ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-             'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
+# Journal entry IDs are version 8 UUIDs derived by the server.
+LEFT_IDS = ('11111111-1111-8111-8111-111111111111',
+            '22222222-2222-8222-8222-222222222222')
+RIGHT_IDS = ('aaaaaaaa-aaaa-8aaa-8aaa-aaaaaaaaaaaa',
+             'bbbbbbbb-bbbb-8bbb-8bbb-bbbbbbbbbbbb')
+# Request and stream IDs remain random version 4 UUIDs.
+LEFT_UUIDS = ('11111111-1111-4111-8111-111111111111',
+              '22222222-2222-4222-8222-222222222222')
+RIGHT_UUIDS = ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+               'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
 OTHER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 BRANCH = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
@@ -111,18 +117,18 @@ class RouteReplayTests(unittest.TestCase):
 
     def test_audited_receipt_request_id_has_separate_published_mapping(self):
         left, right = execution(), execution(RIGHT_IDS)
-        left['authoritative_records'][0]['receipt']['request_id'] = LEFT_IDS[0]
-        right['authoritative_records'][0]['receipt']['request_id'] = RIGHT_IDS[0]
+        left['authoritative_records'][0]['receipt']['request_id'] = LEFT_UUIDS[0]
+        right['authoritative_records'][0]['receipt']['request_id'] = RIGHT_UUIDS[0]
         result = compare_execution(left, right)
         self.assertTrue(result['equal'], result['differences'])
         requests = [row for row in result['mapping'] if row['kind'] == 'request_id']
         self.assertEqual(len(requests), 1)
-        self.assertEqual(requests[0]['left'], LEFT_IDS[0])
-        self.assertEqual(requests[0]['right'], RIGHT_IDS[0])
+        self.assertEqual(requests[0]['left'], LEFT_UUIDS[0])
+        self.assertEqual(requests[0]['right'], RIGHT_UUIDS[0])
 
     def test_request_id_reuse_must_stay_consistent(self):
         left, right = execution(), execution(RIGHT_IDS)
-        for side, ids in ((left, LEFT_IDS), (right, RIGHT_IDS)):
+        for side, ids in ((left, LEFT_UUIDS), (right, RIGHT_UUIDS)):
             receipt = side['authoritative_records'][0]['receipt']
             receipt['request_id'] = ids[0]
             side['authoritative_records'][1]['receipt'] = copy.deepcopy(receipt)
@@ -133,22 +139,22 @@ class RouteReplayTests(unittest.TestCase):
 
     def test_changed_command_payload_cannot_be_hidden_by_request_mapping(self):
         left, right = execution(), execution(RIGHT_IDS)
-        left['authoritative_records'][0]['receipt']['request_id'] = LEFT_IDS[0]
-        right['authoritative_records'][0]['receipt']['request_id'] = RIGHT_IDS[0]
+        left['authoritative_records'][0]['receipt']['request_id'] = LEFT_UUIDS[0]
+        right['authoritative_records'][0]['receipt']['request_id'] = RIGHT_UUIDS[0]
         right['authoritative_records'][0]['receipt']['command']['action'] = {'type': 'move', 'direction': 'west'}
         self.assertFalse(compare_execution(left, right)['equal'])
 
     def test_unknown_request_id_paths_stay_strict(self):
         left, right = execution(), execution(RIGHT_IDS)
-        left['controller']['request_id'] = LEFT_IDS[0]
-        right['controller']['request_id'] = RIGHT_IDS[0]
+        left['controller']['request_id'] = LEFT_UUIDS[0]
+        right['controller']['request_id'] = RIGHT_UUIDS[0]
         self.assertFalse(compare_execution(left, right)['equal'])
 
     def test_preexisting_request_ids_are_never_normalized(self):
         left, right = execution(), execution((LEFT_IDS[0], RIGHT_IDS[1]))
         left['initial_history_sequence'] = right['initial_history_sequence'] = 1
-        left['authoritative_records'][0]['receipt']['request_id'] = LEFT_IDS[0]
-        right['authoritative_records'][0]['receipt']['request_id'] = RIGHT_IDS[0]
+        left['authoritative_records'][0]['receipt']['request_id'] = LEFT_UUIDS[0]
+        right['authoritative_records'][0]['receipt']['request_id'] = RIGHT_UUIDS[0]
         self.assertFalse(compare_execution(left, right)['equal'])
 
     def test_every_subtree_and_event_order_is_preserved(self):
@@ -181,6 +187,12 @@ class RouteReplayTests(unittest.TestCase):
         result = compare_execution(execution(), right)
         self.assertFalse(result['equal'])
         self.assertTrue(any(d['kind'] == 'duplicate_entry_id' for d in result['differences']))
+
+    def test_version_4_record_identity_is_not_a_journal_entry_id(self):
+        result = compare_execution(execution(), execution((RIGHT_UUIDS[0], RIGHT_IDS[1])))
+        self.assertFalse(result['equal'])
+        self.assertTrue(any(d['kind'] == 'invalid_entry_id' and d['value'] == RIGHT_UUIDS[0]
+                            for d in result['differences']))
 
     def test_non_uuid_record_identity_is_not_normalized(self):
         result = compare_execution(execution(), execution(('made-up', RIGHT_IDS[1])))
@@ -245,8 +257,8 @@ class RouteReplayTests(unittest.TestCase):
         self.assertFalse(compare_execution(left, right)['equal'])
 
     def test_approved_advancement_stream_has_audited_global_bijection(self):
-        left = purchase_execution(LEFT_IDS, LEFT_IDS[0])
-        right = purchase_execution(RIGHT_IDS, RIGHT_IDS[0])
+        left = purchase_execution(LEFT_IDS, LEFT_UUIDS[0])
+        right = purchase_execution(RIGHT_IDS, RIGHT_UUIDS[0])
         result = compare_execution(left, right)
         self.assertTrue(result['equal'], result['differences'])
         streams = [row for row in result['mapping'] if row['kind'] == 'advancement_stream']
@@ -254,40 +266,40 @@ class RouteReplayTests(unittest.TestCase):
         self.assertEqual(len(streams[0]['left_reference_paths']), 3)
 
     def test_inconsistent_advancement_stream_receipt_reference_fails(self):
-        left = purchase_execution(LEFT_IDS, LEFT_IDS[0])
-        right = purchase_execution(RIGHT_IDS, RIGHT_IDS[0])
+        left = purchase_execution(LEFT_IDS, LEFT_UUIDS[0])
+        right = purchase_execution(RIGHT_IDS, RIGHT_UUIDS[0])
         right['authoritative_records'][0]['receipt']['command']['action']['basis']['stream'] = OTHER_ID
         self.assertFalse(compare_execution(left, right)['equal'])
 
     def test_advancement_stream_mapping_preserves_actor_branch_reset_and_build_epoch(self):
         for key, changed in (('actor', 2), ('branch', OTHER_ID), ('reset', 2), ('build_epoch', 2)):
             with self.subTest(key=key):
-                left = purchase_execution(LEFT_IDS, LEFT_IDS[0])
-                right = purchase_execution(RIGHT_IDS, RIGHT_IDS[0])
+                left = purchase_execution(LEFT_IDS, LEFT_UUIDS[0])
+                right = purchase_execution(RIGHT_IDS, RIGHT_UUIDS[0])
                 right['authoritative_records'][0]['entry']['content']['action']['basis'][key] = changed
                 self.assertFalse(compare_execution(left, right)['equal'])
 
     def test_stream_reuse_topology_cannot_change_across_reconnections(self):
-        left = purchase_execution(LEFT_IDS, LEFT_IDS[0])
-        right = purchase_execution(RIGHT_IDS, RIGHT_IDS[0])
+        left = purchase_execution(LEFT_IDS, LEFT_UUIDS[0])
+        right = purchase_execution(RIGHT_IDS, RIGHT_UUIDS[0])
         right['authoritative_records'][1]['entry']['content']['action']['basis']['stream'] = OTHER_ID
         self.assertFalse(compare_execution(left, right)['equal'])
 
     def test_nonadvancement_action_basis_and_other_stream_paths_remain_strict(self):
-        left = purchase_execution(LEFT_IDS, LEFT_IDS[0])
-        right = purchase_execution(RIGHT_IDS, RIGHT_IDS[0])
+        left = purchase_execution(LEFT_IDS, LEFT_UUIDS[0])
+        right = purchase_execution(RIGHT_IDS, RIGHT_UUIDS[0])
         for value in (left, right):
             for record in value['authoritative_records']:
                 record['entry']['content']['action']['type'] = 'wait'
             value['authoritative_records'][0]['receipt']['command']['action']['type'] = 'wait'
         self.assertFalse(compare_execution(left, right)['equal'])
         left, right = execution(), execution(RIGHT_IDS)
-        left['controller']['stream'], right['controller']['stream'] = LEFT_IDS[0], RIGHT_IDS[0]
+        left['controller']['stream'], right['controller']['stream'] = LEFT_UUIDS[0], RIGHT_UUIDS[0]
         self.assertFalse(compare_execution(left, right)['equal'])
 
     def test_preexisting_advancement_stream_identity_remains_exact(self):
-        left = purchase_execution(LEFT_IDS, LEFT_IDS[0])
-        right = purchase_execution((LEFT_IDS[0], RIGHT_IDS[1]), RIGHT_IDS[0])
+        left = purchase_execution(LEFT_IDS, LEFT_UUIDS[0])
+        right = purchase_execution((LEFT_IDS[0], RIGHT_IDS[1]), RIGHT_UUIDS[0])
         left['initial_history_sequence'] = right['initial_history_sequence'] = 1
         self.assertFalse(compare_execution(left, right)['equal'])
 
