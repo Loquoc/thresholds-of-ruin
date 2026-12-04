@@ -14,10 +14,12 @@ from rogue_roster_package import PRODUCTION, encounter
 
 def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed_dagger=False,
                        offhand_mace=False, off_axis_target=False, occupied_landing=False,
-                       miss_kestrel=False, ground_arrows=0):
-    species_id = "kestrel" if miss_kestrel else "emu"
-    manifest, region = encounter(species_id, height=6 if short_ranges else 2)
-    if miss_kestrel:
+                       miss_kestrel=False, ground_arrows=0, elevated_kestrel=False):
+    species_id = "kestrel" if miss_kestrel or elevated_kestrel else "emu"
+    manifest, region = encounter(species_id, height=6 if short_ranges or elevated_kestrel else 2)
+    if elevated_kestrel:
+        region["actors"][0]["at"] = [3, 2, 0]
+    elif miss_kestrel:
         region["actors"][0]["at"] = [4, 2, 0]
     elif off_axis_target:
         region["actors"][0]["at"] = [4, 1, 0]
@@ -42,6 +44,13 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
         {"archetype": "rogue.shortbow", "quantity": 1},
         {"archetype": "rogue.arrow", "quantity": 6},
     ]
+    if elevated_kestrel:
+        # Equip the launcher at setup so both externally controlled actors
+        # begin the elevation witness at the same ordinary action boundary.
+        character["loadout"] = [
+            {"archetype": "rogue.shortbow", "quantity": 1, "equipped_slot": 0},
+            {"archetype": "rogue.arrow", "quantity": 6},
+        ]
     if offhand_mace:
         character["loadout"].append({"archetype": "rogue.mace", "quantity": 1, "equipped_slot": 10})
     package = test.directory / "projectile-client-acceptance"
@@ -52,7 +61,10 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
     shutil.copy2(PRODUCTION / "rules.toml", package / "rules.toml")
     species_path = package / "catalog/creatures.toml"
     species = tomllib.loads(species_path.read_text(encoding="utf-8"))
-    species["creatures"]["species"]["rogue." + species_id]["modifiers"] = [
+    specimen = species["creatures"]["species"]["rogue." + species_id]
+    # Keep the production flying capability for the elevated witness.
+    original_modifiers = specimen["modifiers"] if elevated_kestrel else []
+    specimen["modifiers"] = [*original_modifiers,
         {"scope": "always", "op": {"kind": "add", "stat": {"kind": "health"}, "value": 100}},
         {"scope": "always", "op": {"kind": "add", "stat": {"kind": "defense", "defense": "physical"}, "value": 100 if miss_kestrel else -100}},
     ]

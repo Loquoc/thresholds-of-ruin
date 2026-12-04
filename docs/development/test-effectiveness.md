@@ -85,6 +85,18 @@ descending. The native route checks the supporting stone in two rows of the
 volcanic floor and the open headroom in the cistern. The world test also
 checks that a physical vertical portal can still expose its opposite rim.
 
+## Combat capture and release-owned effects
+
+An ordinary ability opened a diagnostic record before its known target
+resolved. Physical projectiles and directly consumed effects also used the
+trace observer but never opened a record. A live fixture distinguishes a hit,
+a failed attack roll, and a flight that never encounters a creature. Comparing
+capture off and on uses the saved actor/item state and RNG, as well as rendered
+Text action messages, rather than the unrelated opaque handles of separate
+games. A separate paid self-Zap verifies there is no duplicate record for the
+Identify prompt or answer. Existing multi-strike and directional-effect
+witnesses still exercise their distinct resolution paths.
+
 ## Magic Mapping and an already-hydrated viewport
 
 A paid read already saved a historical chart, but the server did not add its
@@ -2288,3 +2300,20 @@ bot's light-device decision. The bot already read a missing field as `False`;
 the two tests and the bot guide were stale (one root cause, two methods, one
 documentation defect). They now assert that a missing field is unlit, and
 `Cell.lit` is a plain `bool`.
+
+### Native ASCII caret routing and held Backspace
+
+The real OS-input note witness first detected that typing after Left and Up
+still appended after the final character. It now asserts insertion on the
+previous visually wrapped row, then holds and releases Backspace at the
+native window boundary and verifies the saved text and unchanged game tick.
+Separate editor tests retain manual breaks, UTF-8 boundaries and the visible
+caret when the draft exceeds the panel height.
+
+### ASCII paused action labels
+
+The equipment-removal regression first failed because the client labeled every
+paused preparation as an attack. The HUD and Help now share wording based on
+the already disclosed preparation. Native witnesses check an ordinary scout
+interrupting a greatsword removal and an attack, then verify that F8 continues
+the original work instead of admitting a replacement.

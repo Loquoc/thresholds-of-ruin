@@ -190,9 +190,28 @@ latest-HD removal and template changes.
 
 ## Private combat capture and export
 
-Combat capture starts disabled, retains the latest 64 creature combat completions,
-and records actual dice, check operands, edge allocation, ordered damage protection,
-Fear, preparation timing, costs and before/after states. Misses have no damage rolls.
+Combat capture starts disabled and retains the latest 64 creature combat
+resolutions. Records describe the rolls actually made, check operands, effect
+and damage resolution, Fear, preparation timing, costs, and before/after
+combatant state. The resolution boundary for a projectile, ray or consumed
+item is after release payment and before the recipient's effect.
+
+- Creature abilities record each resolved primary strike. Checks and effects
+  of its rider strikes appear in that strike's trace, not as duplicate records.
+- Physical throws and launched ammunition record the creature they actually
+  collide with, whether the attack hits or fails its roll. A flight into empty
+  space or a wall has no attack check to record.
+- Directional effects record actual encounters, including failed checks and
+  checkless effects such as Cancellation. A ricochet can resolve more than one
+  distinct encounter. Launch-only trace data accompanies an encounter rather
+  than appearing as an extra target record.
+- Resolved item effects, including a paid self-Zap and ordinary consumed
+  payloads, can have a record without a check. An empty device, a paid Identify
+  prompt, refused work or work that never resolves does not create an effect record.
+- Environmental hazards, escape checks, and periodic effects use separate
+  resolution paths and are outside this report. A trap is not logged as an
+  attack by its victim.
+
 The report identifies dropped records and truncated traces. To page backwards, use
 `wizard combat inspect <first sequence minus one>` while that sequence is retained.
 The query and capture controls require an attached wizard and current context,

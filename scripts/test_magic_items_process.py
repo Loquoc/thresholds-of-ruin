@@ -449,6 +449,49 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.polymorph_samples = {"affordance": affordance_sample, "request": relay.saved_message}
 
     @non_graphical
+    def test_paid_self_device_captures_one_private_resolution_not_the_identify_picker(self):
+        package = polymorph.prepare(self)
+        self.server(scenario=package, wizard=True)
+        owner, initial = self.client()
+        wizard = self.wizard()
+
+        def report(command):
+            mark = len(wizard.transcript)
+            self.wizard_command(wizard, command)
+            messages = (json.loads(line).get("message") for line in wizard.transcript[mark:]
+                        if line.startswith("{"))
+            result, = [entry["report"] for entry in messages
+                       if entry and entry["type"] == "combat_diagnostics"]
+            return result
+
+        self.assertTrue(report("combat capture on")["enabled"])
+        carried = self.collect(owner, initial)
+        wand, = items(carried, "wand")
+        scroll, = items(carried, "scroll")
+        self.assertIsNone(self.act(owner, {"type": "read", "item": scroll["id"]})["error"])
+        pending = self.advance(owner, [])
+        choice = interactions(pending)["identification"]
+        self.assertEqual(report("combat inspect")["records"], [])
+        self.assertIsNone(self.act(owner, {"type": "identify", "choice": choice["choice"],
+                                           "item": wand["id"]})["error"])
+        known = self.advance(owner, [])
+        self.assertEqual(charges(known, wand["id"]), 3)
+        self.assertEqual(report("combat inspect")["records"], [])
+        self.assertIsNone(self.act(owner, {"type": "zap", "item": wand["id"],
+                                           "aim": {"kind": "self_target"}})["error"])
+        after = self.advance(owner, [])
+        self.assertEqual(charges(after, wand["id"]), 2)
+        self.assertGreater(int(observation(after)["tick"]), int(observation(known)["tick"]))
+        records = report("combat inspect")["records"]
+        self.assertEqual(len(records), 1, "The paid self-effect resolves once and needs its own capture")
+        record, = records
+        self.assertEqual((record["actor"], record["target"]), ("1", "1"))
+        effect, = [row for row in record["outcome"]["effects"] if row["type"] == "baleful_polymorph"]
+        self.assertEqual(effect, {"type": "baleful_polymorph", "target": "1", "changed": True})
+        self.assertNotIn("check", [step["id"] for step in record["trace"]["steps"]])
+        self.assertNotIn('"type":"combat_diagnostics"', "".join(owner.transcript).replace(" ", ""))
+
+    @non_graphical
     def test_polymorph_self_ability_privileged_capture_has_changed_only_effect(self):
         package = polymorph.prepare(self, diagnostic_ability=True)
         self.server("--checkpoint-interval", 1, scenario=package, wizard=True)

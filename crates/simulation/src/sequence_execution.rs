@@ -371,9 +371,6 @@ impl Game {
                         })),
                     source,
                 )?;
-                if let Some(outcome) = self_outcome {
-                    self.finish_combat_diagnostic(diagnostic, outcome.outcome);
-                }
             }
             Work::Read { .. }
                 if matches!(
@@ -465,7 +462,6 @@ impl Game {
                 if matches!(&resolved.plan, crate::abilities::Plan::Read { .. }) {
                     self.narrate_read_effects(id, &outcome.outcome)?;
                 }
-                self.finish_combat_diagnostic(diagnostic, outcome.outcome);
             }
             Work::Equip { .. }
             | Work::Unequip { .. }

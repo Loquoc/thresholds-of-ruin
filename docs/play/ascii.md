@@ -218,7 +218,7 @@ command. There is no numeric-keypad mode.
 | `;` or `/` | Look: move a cursor, then `.` or Enter examines the cell (`;` and Space also work) |
 | `_` | Travel: move the cursor, `<` / `>` jump it to the nearest known stairs, `.` or Enter travels (Space also works) |
 | Left mouse click | Travel to the clicked known floor cell |
-| `.` or Enter while aiming at a square | Fire at the highlighted square; Space does not fire |
+| `.` or Enter while aiming at a square | Fire at the highlighted square, using a visible creature’s height if present; Space does not fire |
 | Any key during a journey | Show the rest of the journey at once; journeys can't be cancelled |
 | `#` | Extended commands: type a listed command and Enter; Esc cancels |
 | `?` | Help: commands and map symbols |
@@ -336,8 +336,11 @@ way.", travel without a known route "You don't know a way there."
 
 Use `#report` to write a play-test report through the same note editor. It saves
 `PLAY TEST REPORT` followed by a blank line and your text as an ordinary
-user-source note. The report starts private; Tab changes the audience, Enter
-saves it, and Esc cancels. Its anchor is the state where composition began.
+user-source note. Use the arrow keys to move the caret within a note or report,
+including across wrapped lines. Shift+Enter inserts a line break and holding
+Backspace deletes repeatedly. Visual wrapping does not add line breaks to the
+saved text. The draft starts private; Tab changes the audience, Enter saves, and
+Esc cancels. Its anchor is the state where composition began.
 The heading reserves 18 bytes, leaving 4078 UTF-8 bytes for a nonblank body.
 Reports do not capture a screenshot; screenshot capture is a separate command.
 F4 and `#note` continue to save your text without adding a heading.
@@ -366,6 +369,13 @@ Only one request is in flight at a time. Movement does not auto-repeat from
 holding a key, and gameplay input while a request is pending is discarded rather
 than queued into accidental extra turns. Invalid actions and unresolved choices
 consume no time. Window resizing and redraws never advance simulation.
+
+While aiming a throw or launch with a known range, a direction uses the height of
+the first visible creature directly along it, and a selected or clicked square
+uses its visible occupant’s height. Empty directions and squares aim level. An
+elevated aim is a position, not a lock on the creature; moving bodies and terrain
+can still change what the projectile hits. With no disclosed range, use the
+ordinary direction controls.
 
 ### Needs server or protocol support
 
@@ -463,10 +473,11 @@ default is `hostile`. Travel stops rather than attacking. Exact own HP and actio
 state appear in the status lines; look gives qualitative enemy injury and
 hostility. Space continues recovery when unready, or waits normally when ready.
 Repeat a valid interrupted attack to resume retained preparation. F8/F9 use
-the server’s current readiness permissions for the selected intention. They
-can resume eligible suspended/paused work or cancel eligible queued work/combat
-preparation; item preparation cannot be cancelled this way. These controls do
-not introduce a general travel-cancellation command.
+the server’s current readiness permissions for the selected intention. The HUD
+and Help name the paused action and any item or target currently disclosed. F8
+can resume eligible suspended or paused work. F9 can cancel eligible queued
+work or combat preparation, but not item preparation. These controls do not
+introduce a general travel-cancellation command.
 
 Equipment, removal, drinking and eating use inventory letters, with arrow/Enter selection
 also available. Choosing is free; server execution controls timing and effects.

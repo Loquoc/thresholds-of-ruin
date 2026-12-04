@@ -602,16 +602,29 @@ impl Canvas {
             self.text(
                 84,
                 240,
-                "TAB audience   ENTER save   ESC cancel",
+                "Arrows edit   Shift+Enter new line   Tab audience   Enter save   Esc cancel",
                 MUTED,
                 1,
                 80,
             );
-            let lines = crate::wrap(&draft.text, 64);
-            let start = lines.len().saturating_sub(11);
-            for (i, line) in lines.iter().skip(start).enumerate() {
-                self.text(84, 274 + i * 26, line, TEXT, 2, 64);
+            for (i, line) in draft.editor.visible_lines().enumerate() {
+                self.text(
+                    84,
+                    274 + i * 26,
+                    line,
+                    TEXT,
+                    2,
+                    crate::note_editor::EDITOR_COLUMNS,
+                );
             }
+            let (row, column) = draft.editor.caret();
+            self.rect(
+                84 + column * 16,
+                274 + (row - draft.editor.first_row()) * 26 + 18,
+                14,
+                2,
+                ACCENT,
+            );
         }
     }
 
@@ -762,6 +775,9 @@ impl Canvas {
     fn draw_help(&mut self, app: &App) {
         if let Some(page) = app.help_page {
             self.screen(page.title(), "LEFT / RIGHT change page    ESC or ? closes");
+            if let Some(label) = app.paused_action_label() {
+                self.text(72, 138, &label, GOLD, 1, 128);
+            }
             for (i, line) in page.rows().iter().enumerate() {
                 self.text(72, 150 + i * 26, line, TEXT, 2, 66);
             }

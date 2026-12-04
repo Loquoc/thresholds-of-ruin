@@ -7,6 +7,7 @@ import copy
 import json
 import tomllib
 import unittest
+from unittest.mock import Mock
 
 from fruit_catalog_package import remove_sources
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, non_graphical, resource
@@ -17,6 +18,12 @@ from stream_relay import StreamRelay
 
 def inventory(frame, name):
     return next(row for row in observation(frame)["inventory"] if row["name"] == name)
+
+
+def focus_frame(tick, available):
+    return {"state": {"observation": {"tick": str(tick), "combat": {
+        "own_stats": {"resources": [{"resource": {"id": "focus"}, "available": available}]},
+    }}}}
 
 
 def saved_items(saved, identity):
@@ -41,6 +48,40 @@ class RogueThrowingFixtureTests(unittest.TestCase):
         self.assertNotIn("archetypes", manifest)
         self.assertEqual(MISSILES, ("rogue.dart", "rogue.shuriken"))
 
+
+    def test_recovery_budget_counts_ticks_instead_of_text_waits(self):
+        # Cover both Text schedules, including a run where eight waits
+        # advance only 352 ticks and cannot restore two Focus from zero.
+        for ticks_per_wait, expected_waits in ((44, 14), (100, 6)):
+            with self.subTest(ticks_per_wait=ticks_per_wait):
+                owner = RogueThrowingProcesses()
+                text = Mock()
+                text.command.return_value = ""
+                start = 400
+                frame = focus_frame(start, 0)
+                frames = [focus_frame(start + elapsed, elapsed // 300)
+                          for elapsed in range(ticks_per_wait,
+                                               (expected_waits + 1) * ticks_per_wait,
+                                               ticks_per_wait)]
+                owner.settle = Mock(side_effect=frames)
+                self.assertEqual(owner.recover_focus_with_text_waits(text, frame, 2), frames[-1])
+                self.assertEqual(text.command.call_count, expected_waits)
+                self.assertTrue(all(call.args == ("wait",) for call in text.command.call_args_list))
+
+    def test_recovery_budget_reports_stuck_and_timed_out_focus(self):
+        for ticks_per_wait, expected_waits in ((0, 32), (100, 3)):
+            with self.subTest(ticks_per_wait=ticks_per_wait):
+                owner = RogueThrowingProcesses()
+                text = Mock()
+                text.command.return_value = ""
+                frame = focus_frame(400, 1)
+                owner.settle = Mock(side_effect=[
+                    focus_frame(400 + waits * ticks_per_wait, 1)
+                    for waits in range(1, expected_waits + 1)
+                ])
+                with self.assertRaisesRegex(AssertionError, f"and {expected_waits} Text waits"):
+                    owner.recover_focus_with_text_waits(text, frame, 2)
+                self.assertEqual(text.command.call_count, expected_waits)
 
     def test_pause_boundary_waits_for_picture_without_advancing_or_resetting_play(self):
         def frame(sequence, kind, active, phase, **body):
@@ -109,6 +150,24 @@ class RogueThrowingProcesses(ProcessTestCase):
             self.assertTrue(observation(peer)["ready"], "external target must advance pending work")
             self.assertIsNone(self.act(self.peer, {"type": "wait"})["error"])
         self.fail("Throw did not settle within the bounded ordinary peer waits")
+
+    def recover_focus_with_text_waits(self, text, current, required):
+        start = int(observation(current)["tick"])
+        missing = max(0, required - resource(current, "focus")["available"])
+        # The ordinary Rogue fixture uses the shared 300 active ticks per
+        # Focus point. One Text command can finish a shorter action recovery
+        # instead of committing a full Wait, so it need not advance 100 ticks.
+        budget = missing * 300
+        for waits in range(33):
+            available = resource(current, "focus")["available"]
+            if available >= required:
+                return current
+            elapsed = int(observation(current)["tick"]) - start
+            if elapsed >= budget or waits == 32:
+                self.fail(f"Focus only reached {available}/{required} after "
+                          f"{elapsed}/{budget} ticks and {waits} Text waits")
+            self.assertNotIn("Server error", text.command("wait"))
+            current = self.settle()
 
     def await_throw_started(self, name, previous_quantity):
         # Native/Text command acknowledgements need not mean remote execution.
@@ -334,13 +393,8 @@ class RogueThrowingProcesses(ProcessTestCase):
         # Let actual actor-active recovery fund the third two-Focus throw.
         required = sum(shuriken_terms["cost"]["focus"][key] for key in ("start", "resolution"))
         self.assertEqual(required, 2)
-        for _ in range(8):
-            if resource(self.snapshot(), "focus")["available"] >= required:
-                break
-            self.assertNotIn("Server error", text.command("wait"))
-            self.settle()
-        self.assertGreaterEqual(resource(self.snapshot(), "focus")["available"], required)
-        self.assertEqual(inventory(self.snapshot(), "shuriken")["quantity"], "2")
+        recovered = self.recover_focus_with_text_waits(text, missed, required)
+        self.assertEqual(inventory(recovered, "shuriken")["quantity"], "2")
         target_before_shuriken = self.request(self.peer, {"type": "snapshot"})
         self.assertEqual(self.choose(text, "shuriken", "east")["cost"], shuriken_terms["cost"])
         confirmed = text.command("yes")

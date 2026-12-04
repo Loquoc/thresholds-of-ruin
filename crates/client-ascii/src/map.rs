@@ -158,6 +158,10 @@ impl<'a> CreatureColumns<'a> {
         self.actors.get(&(x, y)).copied()
     }
 
+    pub(crate) fn actors(&self) -> impl Iterator<Item = &'a ActorView> + '_ {
+        self.actors.values().copied()
+    }
+
     pub(crate) fn near_body(&self, position: Position) -> bool {
         for dx in -1..=1 {
             for dy in -1..=1 {

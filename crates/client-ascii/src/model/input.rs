@@ -732,20 +732,23 @@ impl App {
 
     fn note_editor_input(&mut self, input: &Input) -> Option<Effect> {
         let draft = self.note.as_mut()?;
+        let limit = if draft.report {
+            MAX_PLAY_TEST_REPORT_BYTES
+        } else {
+            MAX_NOTE_BYTES
+        };
         match input {
-            Input::Text { text } => {
-                let limit = if draft.report {
-                    MAX_PLAY_TEST_REPORT_BYTES
-                } else {
-                    MAX_NOTE_BYTES
-                };
-                push_bounded(&mut draft.text, text, limit);
-            }
+            Input::Text { text } => draft.editor.insert(text, limit),
+            Input::Key {
+                key: Key::LineBreak,
+            } => draft.editor.insert("\n", limit),
             Input::Key {
                 key: Key::Backspace,
-            } => {
-                draft.text.pop();
-            }
+            } => draft.editor.backspace(),
+            Input::Key { key: Key::Left } => draft.editor.move_horizontal(false),
+            Input::Key { key: Key::Right } => draft.editor.move_horizontal(true),
+            Input::Key { key: Key::Up } => draft.editor.move_vertical(false),
+            Input::Key { key: Key::Down } => draft.editor.move_vertical(true),
             Input::Key { key: Key::Tab } => {
                 draft.audience = if draft.audience == Audience::Private {
                     Audience::Actor
@@ -753,9 +756,9 @@ impl App {
                     Audience::Private
                 }
             }
-            Input::Key { key: Key::Enter } if !draft.text.trim().is_empty() => {
+            Input::Key { key: Key::Enter } if !draft.editor.text().trim().is_empty() => {
                 let text = if draft.report {
-                    match play_test_report(&draft.text) {
+                    match play_test_report(draft.editor.text()) {
                         Ok(text) => text,
                         Err(error) => {
                             self.status = error;
@@ -763,7 +766,7 @@ impl App {
                         }
                     }
                 } else {
-                    draft.text.clone()
+                    draft.editor.text().to_owned()
                 };
                 let command = Command::Annotate {
                     anchor: Anchor::State {
@@ -1204,7 +1207,7 @@ impl App {
                 if let Some(state) = &self.state {
                     self.note = Some(NoteDraft {
                         report: key == Key::PlayTestReport,
-                        text: String::new(),
+                        editor: Default::default(),
                         audience: Audience::Private,
                         snapshot: state.state().snapshot.clone(),
                     });
