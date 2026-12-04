@@ -79,8 +79,13 @@ Set `biome` on a zone to reuse one of the three recipes.
 
 | Recipe | Visible character |
 | --- | --- |
+| `cave.glacier` | Glacial blue ice curtains, rime frost, hanging icicles and cyan ice spires |
 | `cave.limestone` | Pale flowstone curtains, mineral bands and tapered calcite deposits on the floor and overhead |
+| `cave.sandstone` | Layered red sandstone ledges, ochre mineral bands and wind-rippled sand drifts |
+| `crypt.granite` | Speckled granite stonework with creeping roots, clinging moss mats, panels and coffers |
 | `dungeon.ancient_blocks` | Worn ashlar in broad courses, occasional carved spirals and panels, incised slabs and coffers |
+| `dungeon.threshold_ruin` | Weathered slate ashlar with carved star lozenges, recessed sentinel niches, fractured slabs, coffers and violet amethyst clusters |
+| `forge.ironworks` | Riveted dark iron wall plates, rust and verdigris streaks, recessed floor grating and beam coffers |
 | `tube.volcanic` | Fractured basalt columns, frozen drips, ropy floor ridges, ash and iron stains on cooled stone |
 
 Face decorations use a cell's disclosed identity, the face and its recipe.
