@@ -274,14 +274,15 @@ class BotApiTests(unittest.TestCase):
                 self.assertIsNone(turn.attack(turn.creatures[0], technique="tech"))
                 row[field] = original
 
-    def test_cell_illumination_survives_recording_and_unknown_stays_unknown(self):
+    def test_cell_illumination_survives_recording_and_a_missing_field_is_unlit(self):
         import json
-        cells = [{"key": str(x), "position": {"x": x, "y": 0, "z": 0}, "wall": False,
-                  "stairs_up": False, "stairs_down": False} for x in range(3)]
+        # Protocol 81 omits cell fields that hold their default, `lit: false` included.
+        cells = [{"key": str(x), "position": {"x": x, "y": 0, "z": 0}} for x in range(3)]
         cells[0]["lit"], cells[1]["lit"] = False, True
         turn = Turn({"state": {"observation": {"visible_cells": cells}}, "readiness": {}})
         for picture in (turn, Turn(json.loads(turn.recording()))):
-            self.assertEqual([cell.lit for cell in picture.visible_cells], [False, True, None])
+            self.assertEqual([cell.lit for cell in picture.visible_cells], [False, True, False])
+            self.assertEqual([cell.wall for cell in picture.visible_cells], [False] * 3)
 
     def test_clear_horizontal_device_aim_can_choose_another_visible_body_cell(self):
         def tile(x, y, wall=False):

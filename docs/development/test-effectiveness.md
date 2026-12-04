@@ -2273,3 +2273,13 @@ An unrepeated mismatch in `test_text_spear_expertise_pending_source_free_reopen_
 (a pending action's `active` flag after restart) occurred once under three
 parallel workers and passed in isolation; it remains unresolved, not explained
 by the fixes above.
+
+### A missing `lit` no longer means unknown
+
+The bot API documented that a cell without `lit` reads as `None` (unknown), and
+two tests (`test_bot_api`, `test_rogue_o_matic`) asserted it. Protocol 81 omits
+`lit` for every unlit cell, so `None` would have hidden all darkness from the
+bot's light-device decision. The bot already read a missing field as `False`;
+the two tests and the bot guide were stale (one root cause, two methods, one
+documentation defect). They now assert that a missing field is unlit, and
+`Cell.lit` is a plain `bool`.
