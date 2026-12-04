@@ -12,6 +12,7 @@ import tomllib
 from arena_matrix import toml_source
 
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN, non_graphical, read_capture
+from headless_frames import completed_state
 from status_condition_package import checkpoint, actor_creature
 from self_device_package import prepare as prepare_self_device
 from nothing_catalog_package import prepare as prepare_imported_nothing
@@ -206,7 +207,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(affordance["device_activation"], "direction_or_self")
         raw = [json.loads(line).get("message") for line in probe.transcript if line.startswith("{")]
         affordance_sample = next(row for row in reversed(raw) if row and row["type"] == "snapshot")
-        self.assertEqual(affordance_sample["snapshot"]["state"], known["state"])
+        self.assertEqual(completed_state(affordance_sample["snapshot"]["state"]), known["state"])
         before = checkpoint(self, probe)
         born = actor_creature(before)
         self.assertEqual(born["build"]["body_build"]["active"]["id"], polymorph.BASE)
@@ -399,7 +400,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(affordance["device_activation"], "direction_or_self")
         raw = [json.loads(line).get("message") for line in probe.transcript if line.startswith("{")]
         affordance_sample = next(row for row in reversed(raw) if row and row["type"] == "snapshot")
-        self.assertEqual(affordance_sample["snapshot"]["state"], known["state"])
+        self.assertEqual(completed_state(affordance_sample["snapshot"]["state"]), known["state"])
         before = checkpoint(self, probe)
         born = actor_creature(before)
         self.assertEqual(born["build"]["body_build"]["active"]["id"], polymorph.BASE)
@@ -2439,7 +2440,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
     def hallucination_snapshot_sample(self, probe, frame):
         messages = [json.loads(line).get("message") for line in probe.transcript if line.startswith("{")]
         sample = next(message for message in reversed(messages) if message and message["type"] == "snapshot")
-        self.assertEqual(sample["snapshot"]["state"], frame["state"])
+        self.assertEqual(completed_state(sample["snapshot"]["state"]), frame["state"])
         for private in ("remaining_to_shift", "presentation_catalog", "palette_index"):
             self.assertNotIn(private, json.dumps(sample))
         return sample

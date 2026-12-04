@@ -93,7 +93,7 @@ fn object_presentation_is_strict_named_bounded_and_required_nullable() {
 }
 
 #[test]
-fn current_and_remembered_cosmetics_require_explicit_null_and_keep_true_authority() {
+fn cell_cosmetics_default_to_none_item_cosmetics_stay_explicit_and_keep_true_authority() {
     let mut g = ground();
     let mut c = cell();
     let mut m = remembered();
@@ -116,13 +116,32 @@ fn current_and_remembered_cosmetics_require_explicit_null_and_keep_true_authorit
     assert!(!decoded.stairs_up && decoded.stairs_down);
     let decoded: RememberedMapCell = serde_json::from_value(m.clone()).unwrap();
     assert!(!decoded.stairs_up && decoded.stairs_down);
-    assert_eq!(serde_json::to_value(decoded).unwrap(), m);
+    // Re-encoding omits the explicit defaults the fixture spells out.
+    let encoded = serde_json::to_value(&decoded).unwrap();
+    for field in ["stairs_up", "wall", "place_hint", "door", "trap", "asset"] {
+        assert!(encoded.get(field).is_none(), "{field} is a default");
+    }
+    assert_eq!(
+        serde_json::from_value::<RememberedMapCell>(encoded).unwrap(),
+        decoded
+    );
     g.as_object_mut().unwrap().remove("presentation");
     c.as_object_mut().unwrap().remove("object_presentation");
     m.as_object_mut().unwrap().remove("object_presentation");
+    // Item presentations stay explicit; a cell's object art defaults to none.
     assert!(serde_json::from_value::<GroundItemView>(g).is_err());
-    assert!(serde_json::from_value::<CellView>(c).is_err());
-    assert!(serde_json::from_value::<RememberedMapCell>(m).is_err());
+    assert_eq!(
+        serde_json::from_value::<CellView>(c)
+            .unwrap()
+            .object_presentation,
+        None
+    );
+    assert_eq!(
+        serde_json::from_value::<RememberedMapCell>(m)
+            .unwrap()
+            .object_presentation,
+        None
+    );
     let mut m = remembered();
     m["ground_items"][0]
         .as_object_mut()

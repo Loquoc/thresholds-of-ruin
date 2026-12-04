@@ -81,7 +81,9 @@ fn required_chart_catalog_roundtrips_and_delta_replacement_never_manufactures_na
     );
     let mut missing = encoded.clone();
     missing.as_object_mut().unwrap().remove("charts");
-    assert!(serde_json::from_value::<StateDelta>(missing).is_err());
+    // A missing section keeps the base charts rather than clearing them.
+    let unchanged: StateDelta = serde_json::from_value(missing).unwrap();
+    assert!(unchanged.charts.is_unchanged());
     let delta: StateDelta = serde_json::from_value(encoded).unwrap();
     client
         .apply(StreamUpdate {

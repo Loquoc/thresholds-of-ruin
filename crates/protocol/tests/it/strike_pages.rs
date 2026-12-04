@@ -735,9 +735,14 @@ fn ordered_strikes_detail_oversized_duplicate_root_kinds_are_rejected_before_bod
     ] {
         let text = ordered_page_envelope(&value, kind, 0);
         let rejected = decode_response(&text);
+        // The probe reads only the first root kind. A leading page kind meets
+        // its ceiling; a leading other kind leaves the repeated `type` to the
+        // tagged decoder, which stops at that key, before the nested body.
         assert!(
             matches!(&rejected, Err(DecodeError::TooLarge { limit }) if *limit == MAX_STRIKE_PAGE_BYTES)
-                || matches!(&rejected, Err(DecodeError::Json(error)) if error.to_string() == "Invalid response discriminator envelope"),
+                || matches!(&rejected, Err(DecodeError::Json(error))
+                    if error.to_string().starts_with("duplicate field `type`")
+                        && error.column() < 64),
             "the root probe must reject before the typed-invalid nested body: {rejected:?}"
         );
     }

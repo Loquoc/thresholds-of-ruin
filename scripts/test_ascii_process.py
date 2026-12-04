@@ -543,8 +543,9 @@ class DetectionChartAsciiProcesses(ProcessTestCase):
         self.assertTrue(detection.summary(read, "mapping")["chart"])
         wire = full_map(traffic, cut)
         mapped, = [c for p in wire for c in p["cells"] if c["position"] == target]
-        self.assertEqual(mapped["ground_items"], [])
-        self.assertIsNone(mapped["trap"])
+        # The wire omits a cell's default (empty) items and trap.
+        self.assertEqual(mapped.get("ground_items", []), [])
+        self.assertIsNone(mapped.get("trap"))
         if native_tile(read, target) is None:
             read = self.ascii_frame(window, lambda f: f["state"] and native_tile(f, target) is not None)
         tile = native_tile(read, target)

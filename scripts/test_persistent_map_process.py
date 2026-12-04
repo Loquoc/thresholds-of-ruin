@@ -5,14 +5,18 @@ import subprocess
 import unittest
 
 from process_harness import ProcessTestCase, ROOT, door
-from headless_frames import transcript_frames
+from headless_frames import MEMORY_DEFAULTS, transcript_frames
 
 
 REGRESSION_MARKER = "PERSISTENT_MAP_MEMORY_LOST_AFTER_REOPEN"
 
 
 def remembered_appearance(cell):
-    """Compare disclosed appearance without retaining actionable item handles."""
+    """Compare disclosed appearance without retaining actionable item handles.
+
+    Wire map pages omit default fields; printed memory has them filled in.
+    """
+    cell = {**MEMORY_DEFAULTS, "ground_items": [], **cell}
     return {
         "key": cell["key"],
         "material": cell["material"],
@@ -141,14 +145,17 @@ class PersistentMapProcesses(ProcessTestCase):
             self.assertLessEqual(len(page["cells"]), 512)
             for cell in page["cells"]:
                 self.assertIn(cell["key"], disclosed, "hydration must not reveal unseen geometry")
-                self.assertEqual(set(cell), {"key", "position", "wall", "material", "asset",
-                                             "place_hint", "stairs_up", "stairs_down", "trap", "door",
-                                             "ground_items", "object_presentation"})
-                self.assertIsNone(cell["object_presentation"])
+                # Real pages omit every default field: no object art, trap,
+                # door or items crosses the wire for these plain cells.
+                self.assertTrue({"key", "position"} <= set(cell) <= {
+                    "key", "position", "wall", "material", "asset", "place_hint",
+                    "stairs_up", "stairs_down", "trap", "door", "ground_items",
+                    "object_presentation"}, cell)
+                for omitted in ("object_presentation", "trap", "door", "ground_items"):
+                    self.assertNotIn(omitted, cell)
+                self.assertNotIn(False, [cell.get(flag) for flag in
+                                         ("wall", "place_hint", "stairs_up", "stairs_down")])
                 self.assertEqual(cell["position"]["x"], edge)
-                self.assertIsNone(cell["trap"])
-                self.assertIsNone(cell["door"])
-                self.assertEqual(cell["ground_items"], [])
             windows.append(page["window"])
             if step == 16:
                 wall = [cell for cell in observation["visible_cells"]

@@ -2348,6 +2348,27 @@ class LeanHeadlessFrames(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "prints it"):
             frames.restore({"memory": {}, "memory_unchanged": True})
 
+    def test_printed_cells_read_back_with_the_defaults_the_wire_omits(self):
+        frames = HeadlessFrames()
+        wall = {"key": "a", "position": {"x": 1, "y": 0, "z": 0}, "wall": True, "lit": True}
+        floor = {"key": "b", "position": {"x": 0, "y": 0, "z": 0}, "material": "stone"}
+        remembered = {"key": "a", "position": {"x": 1, "y": 0, "z": 0}, "wall": True,
+                      "ground_items": [], "last_seen_tick": "4", "last_seen_revision": "2"}
+        ready = frames.restore({"type": "ready", "memory": [remembered],
+                                "state": {"observation": {"visible_cells": [wall, floor]}}})
+        wall_cell, floor_cell = ready["state"]["observation"]["visible_cells"]
+        self.assertEqual((wall_cell["wall"], wall_cell["lit"], wall_cell["door"]), (True, True, None))
+        self.assertEqual((floor_cell["wall"], floor_cell["lit"], floor_cell["material"],
+                          floor_cell["stairs_down"], floor_cell["trap"]), (False, False, "stone", False, None))
+        self.assertNotIn("asset", floor_cell, "fields omitted before protocol 81 stay omitted")
+        memory, = ready["memory"]
+        self.assertEqual((memory["wall"], memory["material"], memory["asset"], memory["door"]),
+                         (True, "", None, None))
+        self.assertNotIn("lit", memory, "memory never had illumination")
+        # Restored frames share the already completed values.
+        lean = frames.restore({"type": "update", "state_unchanged": True, "memory_unchanged": True})
+        self.assertIs(lean["state"]["observation"]["visible_cells"][1], floor_cell)
+
     def test_harness_frames_read_the_state_the_client_held(self):
         class Client:
             def __init__(self, lines):

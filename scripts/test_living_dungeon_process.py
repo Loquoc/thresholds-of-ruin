@@ -15,6 +15,7 @@ from unittest.mock import Mock
 
 from arena_matrix import toml_source
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN
+from headless_frames import completed_state
 from status_condition_package import checkpoint
 
 
@@ -517,7 +518,7 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
                      if line.startswith("{")]
         snapshots = [message for message in snapshots if message and message["type"] == "snapshot"]
         self.crumble_sample = copy.deepcopy(snapshots[-1])
-        self.assertEqual(self.crumble_sample["snapshot"]["state"], final["state"])
+        self.assertEqual(completed_state(self.crumble_sample["snapshot"]["state"]), final["state"])
         events = [entry["content"].get("event")
                   for entry in self.crumble_sample["snapshot"]["history"]["entries"]
                   if entry["content"]["type"] == "action"]

@@ -1,47 +1,53 @@
 //! Visible cells, doors and traps.
 use super::*;
 
+/// A visible cell. Fields holding their default (false, empty, absent) are
+/// omitted on the wire and read back as that default.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CellView {
     /// Sampled object art; stair flags remain authoritative.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub object_presentation: Option<crate::ObjectPresentation>,
     /// Current server illumination, independent of sight or body awareness.
+    #[serde(skip_serializing_if = "is_false")]
     pub lit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub door: Option<DoorView>,
     /// Discovered physical presence only; family stays absent until examined or witnessed.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub trap: Option<TrapView>,
     /// Cosmetic material of a solid cell, not a physical interaction rule.
     /// Floors and ceilings are ordinary seen solid cells; clients derive them.
-    #[serde(default)]
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub material: String,
     /// Stable opaque identity for remembering a disclosed cell.
     pub key: String,
+    #[serde(skip_serializing_if = "is_false")]
     pub stairs_up: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub stairs_down: bool,
     pub position: Position,
+    #[serde(skip_serializing_if = "is_false")]
     pub wall: bool,
     /// Unnamed anchor hint, disclosed only with this cell; no area membership.
+    #[serde(skip_serializing_if = "is_false")]
     pub place_hint: bool,
     /// The asset a client draws it with, from its palette. Absent when the
     /// scenario names none; clients then fall back to their own look.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
     /// Observer-frame 6-bit mask of visible exposed faces on a solid cell
     /// (`bit 2*axis + side`, `0=-X, 1=+X, 2=-Y, 3=+Y, 4=-Z, 5=+Z`). Always `0`
     /// for open cells and body-awareness-only cells.
-    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    #[serde(skip_serializing_if = "is_zero_u8")]
     pub visible_faces: u8,
     /// Sparse per-face overrides projected only for faces set in `visible_faces`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub face_overrides: Vec<crate::FaceOverrideView>,
     /// Optional index into `Observation::cell_styles` identifying this cell's
     /// area style (absent for unstyled cells).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<u8>,
-}
-
-pub(crate) fn is_zero_u8(v: &u8) -> bool {
-    *v == 0
 }
 
 impl CellView {
@@ -80,19 +86,25 @@ impl<'de> Deserialize<'de> for CellView {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Fields {
-            #[serde(deserialize_with = "required_option")]
+            #[serde(default)]
             object_presentation: Option<crate::ObjectPresentation>,
+            #[serde(default)]
             lit: bool,
+            #[serde(default)]
             door: Option<DoorView>,
-            #[serde(deserialize_with = "required_option")]
+            #[serde(default)]
             trap: Option<TrapView>,
             #[serde(default)]
             material: String,
             key: String,
+            #[serde(default)]
             stairs_up: bool,
+            #[serde(default)]
             stairs_down: bool,
             position: Position,
+            #[serde(default)]
             wall: bool,
+            #[serde(default)]
             place_hint: bool,
             #[serde(default)]
             asset: Option<String>,

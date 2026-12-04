@@ -2,7 +2,7 @@ use std::sync::Arc;
 use tor_protocol::*;
 
 #[test]
-fn illumination_is_required_and_changes_without_changing_visibility() {
+fn illumination_defaults_to_dark_and_changes_without_changing_visibility() {
     let base = room(5, 5, 1);
     let mut next = base.clone();
     next.revision += 1;
@@ -13,12 +13,31 @@ fn illumination_is_required_and_changes_without_changing_visibility() {
         vec![next.observation.visible_cells[0].clone()]
     );
     assert!(delta.cells.removed.is_empty());
+    // Dark is the default: it is omitted, and an omitted field reads as dark.
     let mut wire = serde_json::to_value(&next.observation.visible_cells[0]).unwrap();
-    assert_eq!(wire["lit"], false);
-    wire.as_object_mut().unwrap().remove("lit");
-    assert!(serde_json::from_value::<CellView>(wire.clone()).is_err());
+    assert!(wire.get("lit").is_none(), "{wire}");
+    assert_eq!(
+        serde_json::from_value::<CellView>(wire.clone()).unwrap(),
+        next.observation.visible_cells[0]
+    );
+    assert_eq!(
+        serde_json::to_value(&base.observation.visible_cells[0]).unwrap()["lit"],
+        true
+    );
+    wire["lit"] = serde_json::json!(false);
+    assert_eq!(
+        serde_json::from_value::<CellView>(wire.clone()).unwrap(),
+        next.observation.visible_cells[0],
+        "an explicit default is accepted"
+    );
     wire["lit"] = serde_json::json!("false");
-    assert!(serde_json::from_value::<CellView>(wire).is_err());
+    assert!(serde_json::from_value::<CellView>(wire.clone()).is_err());
+    wire["lit"] = serde_json::json!(false);
+    wire["shadow"] = serde_json::json!(true);
+    assert!(
+        serde_json::from_value::<CellView>(wire).is_err(),
+        "unknown fields stay rejected"
+    );
 }
 
 #[test]
@@ -301,11 +320,26 @@ fn level_name_is_replaced_and_cleared_by_an_ordinary_delta() {
     let mut second = room(6, 5, 2);
     second.observation.level_name = Some("Dungeon Level 2".into());
     assert_eq!(
-        round_trip(&first, &second).level_name.as_deref(),
-        Some("Dungeon Level 2")
+        round_trip(&first, &second).level_name,
+        Section::Replaced(Some("Dungeon Level 2".into()))
     );
     let unnamed = room(7, 5, 3);
-    assert_eq!(round_trip(&second, &unnamed).level_name, None);
+    let cleared = round_trip(&second, &unnamed);
+    assert_eq!(cleared.level_name, Section::Replaced(None));
+    assert_eq!(
+        serde_json::to_value(&cleared).unwrap()["level_name"],
+        serde_json::Value::Null,
+        "clearing is an explicit null, not an omission"
+    );
+    let mut renamed = second.clone();
+    renamed.revision += 1;
+    renamed.snapshot = SnapshotId("kept-name".into());
+    let kept = round_trip(&second, &renamed);
+    assert!(kept.level_name.is_unchanged());
+    assert!(serde_json::to_value(&kept)
+        .unwrap()
+        .get("level_name")
+        .is_none());
 
     let mut invalid = serde_json::to_value(&second.observation).unwrap();
     invalid["level_name"] = serde_json::json!("Dungeon\nLevel 2");
@@ -313,6 +347,69 @@ fn level_name_is_replaced_and_cleared_by_an_ordinary_delta() {
     let mut invalid = serde_json::to_value(round_trip(&first, &second)).unwrap();
     invalid["level_name"] = serde_json::json!("x".repeat(81));
     assert!(serde_json::from_value::<StateDelta>(invalid).is_err());
+}
+
+#[test]
+fn whole_value_sections_are_omitted_unchanged_replaced_or_cleared() {
+    let mut base = room(5, 5, 1);
+    base.observation.combat = Some(CombatView {
+        own_stats: None,
+        public_plan: None,
+        hp: 7,
+        max_hp: 9,
+        dead: false,
+        preparation_remaining: None,
+        sequence: None,
+        preparation_active: false,
+        recovery_remaining: 0,
+        actors: vec![],
+        events: vec![],
+        goal: None,
+        victory: false,
+        terminal: false,
+    });
+    base.validate().unwrap();
+    // An ordinary step keeps combat: the section is omitted and the base kept.
+    let mut kept = room(6, 5, 2);
+    kept.observation.combat = base.observation.combat.clone();
+    let delta = round_trip(&base, &kept);
+    assert!(delta.combat.is_unchanged());
+    let wire = serde_json::to_value(&delta).unwrap();
+    for section in [
+        "combat",
+        "interactions",
+        "charts",
+        "public_effects",
+        "linked_holds",
+    ] {
+        assert!(
+            wire.get(section).is_none(),
+            "{section} is unchanged: {wire}"
+        );
+    }
+    // A changed value is a complete replacement.
+    let mut hurt = kept.clone();
+    hurt.revision = 3;
+    hurt.snapshot = SnapshotId("hurt".into());
+    hurt.observation.combat.as_mut().unwrap().hp = 3;
+    let delta = round_trip(&kept, &hurt);
+    assert_eq!(
+        delta.combat,
+        Section::Replaced(hurt.observation.combat.clone())
+    );
+    // Clearing is an explicit null, distinct from omission.
+    let mut calm = hurt.clone();
+    calm.revision = 4;
+    calm.snapshot = SnapshotId("calm".into());
+    calm.observation.combat = None;
+    let delta = round_trip(&hurt, &calm);
+    assert_eq!(delta.combat, Section::Replaced(None));
+    assert_eq!(
+        serde_json::to_value(&delta).unwrap()["combat"],
+        serde_json::Value::Null
+    );
+    // A section never serializes on its own as if it were a value.
+    assert!(serde_json::to_value(Section::<Option<CombatView>>::Unchanged).is_err());
 }
 
 #[test]
@@ -1913,9 +2010,10 @@ fn trap_presence_family_and_reach_are_exact_delta_fields_without_hidden_operands
     let mut hidden = wire;
     hidden["dc"] = serde_json::json!(15);
     assert!(serde_json::from_value::<TrapView>(hidden).is_err());
-    let mut cell = serde_json::to_value(&base.observation.visible_cells[0]).unwrap();
-    cell.as_object_mut().unwrap().remove("trap");
-    assert!(serde_json::from_value::<CellView>(cell).is_err());
+    // No trap is the default: omitted on the wire and read back as none.
+    let cell = serde_json::to_value(&base.observation.visible_cells[0]).unwrap();
+    assert!(cell.get("trap").is_none());
+    assert_eq!(serde_json::from_value::<CellView>(cell).unwrap().trap, None);
 }
 
 #[test]

@@ -27,9 +27,18 @@ pub use cell::*;
 mod history;
 pub use history::*;
 
-pub const PROTOCOL_VERSION: u32 = 80;
+pub const PROTOCOL_VERSION: u32 = 81;
 /// The maximum disclosed primary strike ordinal plus one.
 pub const MAX_SEQUENCE_STRIKES: u16 = 16;
+
+// Hot views omit fields that hold their default (false, zero, empty, absent);
+// a missing field means that default, and unknown fields are still rejected.
+pub(crate) fn is_false(value: &bool) -> bool {
+    !*value
+}
+pub(crate) fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
 
 // `Option` fields normally accept omission. Current-only envelopes require an
 // explicit null instead, so old payloads cannot silently acquire new semantics.

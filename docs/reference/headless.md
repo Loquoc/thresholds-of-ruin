@@ -155,6 +155,12 @@ first line so the earlier values are known. `--full-state` prints both on
 every frame, as earlier versions did. The choice changes only stdout, never
 requests, the shared client state or gameplay.
 
+Printed cells use the wire form, which omits fields holding their default
+(see [the protocol](protocol.md)). `headless_frames.HeadlessFrames` also fills
+those defaults into printed `state` and `memory` cells, so process tools read
+them as before; `completed_state()` does the same for a copy of a raw message's
+state when comparing it with a printed one.
+
 For long diagnostic runs, `--compact-background` is an explicit opt-in. Raw
 `map_page`, `palette`, `waiting` and `ack` messages still appear unchanged in `message`,
 with `type`, `error`, `map_hydration` and `state_omitted: true`. Only their repeated

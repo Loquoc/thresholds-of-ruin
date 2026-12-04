@@ -213,8 +213,12 @@ visible-actor rows or the combat summaries of other actors.
 
 The protocol requires a backend-resolved observer-relative scene. Positions
 are x/y/z offsets, with the actor at the origin. Each `visible_cells` entry has an
-opaque `key`, `position`, `wall`, `stairs_up`, `stairs_down`, `place_hint`, and
-required boolean `lit`, plus nullable `door` and required nullable `trap` facts. `lit` is current server
+opaque `key` and `position`, booleans `wall`, `stairs_up`, `stairs_down`,
+`place_hint` and `lit`, and optional `door`, `trap` and `object_presentation`
+facts. Cells and remembered map cells omit every field that holds its default
+(false, an empty `material`, or no door, trap, art, asset, items or faces), and a
+missing field means that default; `key` and `position` are always present and
+unknown fields are still rejected. `lit` is current server
 illumination: a cell disclosed through local body awareness can be dark. It
 does not add cells to the scene or confer sight targeting. Remembered values
 remain last-disclosed information until a fresh observation replaces them.
@@ -323,7 +327,7 @@ of this wire representation.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":80,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":81,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -459,7 +463,8 @@ permission; the server remains authoritative for the requested movement.
 ### Linked holds and Escape
 
 Every current observation and delta requires `linked_holds`, an ordered list of
-at most 128 own incoming live offers. Deltas replace that list in full. An offer
+at most 128 own incoming live offers. A delta omits an unchanged list and
+otherwise replaces it in full. An offer
 contains exactly `target` (an opaque `h_` hold token) and `holder` (a required
 nullable actor target). `holder` is non-null only when the actor is already in
 the ordinary visible-actor list. This list is separate from timed personal
@@ -643,11 +648,16 @@ An exhausted reset counter closes the attachment rather than wrapping.
 
 The observation may include a scenario-authored `level_name`: a nonempty
 printable label of at most 80 UTF-8 bytes, without leading or trailing
-whitespace. Deltas use the same optional field, and absence clears a former
-label. This is presentation, not a stable level identifier.
+whitespace. Deltas carry it as a section: absence keeps the base label and
+`null` clears it. This is presentation, not a stable level identifier.
 
-Demanded visual updates may be `observation_delta`s. Scalars and optional combat
-and motion fields are carried in full. `visible_cells` is replaced with `cells`:
+Demanded visual updates may be `observation_delta`s. Scalars are carried in
+full. Whole-value sections (`level_name`, `known_item_uses`, `plane`,
+`atmosphere`, `cell_styles`, `charts`, `self_appearance`, `interactions`,
+`combat`, `motion`, `linked_holds` and `public_effects`) are omitted when they
+equal the base's value; otherwise the field carries the complete replacement,
+and `null` clears an optional one. A missing section therefore keeps the base
+value and never empties it. `visible_cells` is replaced with `cells`:
 
 - `shift` is added to the position of every cell in the previous state. Cell
   positions are observer-relative, so a step moves every retained cell.
@@ -919,8 +929,10 @@ picture; the page's base must still match the requested immutable snapshot.
 It cannot select a different actor. Initial requests have a
 null cursor; later pages echo the opaque transfer, next cell ordinal and page.
 The response uses the ordinary correlated reply context and appearance-only
-`map_page` cells. There are no actor occupants, live targets, reach flags or
-inferred action capabilities in remembered cells.
+`map_page` cells. Like visible cells, they omit fields holding their default
+(no door, trap, art, asset or items; false flags; empty material). There are no
+actor occupants, live targets, reach flags or inferred action capabilities in
+remembered cells.
 
 A page contains at most 512 cells and 128 KiB including its escaped correlated
 envelope, or the host's smaller frame limit. A transfer allows at most 128 pages,
@@ -955,8 +967,8 @@ by authorized players and spectators without a control lease. They are not
 ordinary sight, explored-map memory or actionable targets. Queries have no actor
 selector and cannot read another actor's chart through a guessed token.
 
-Full observations require `charts`; every observation delta carries its complete
-replacement list, not collection edits. At most four unique summaries appear in
+Full observations require `charts`; an observation delta omits an unchanged
+list and otherwise carries its complete replacement, not collection edits. At most four unique summaries appear in
 kind order: `monsters`, `food`, `magic`, `mapping`. Each summary requires `kind`,
 `supported`, `mode`, `status`, and the explicitly nullable `acquired_at`, `chart`
 and `latest_attempt`. Modes are `live` and `historical`. Statuses are:
@@ -1497,8 +1509,8 @@ revealed text the observer knows, and `known` says which. Echo `cells` hold
 `{ key, position, wall, material }` rows, positioned like visible cells relative
 to the observer's reference cell and keyed like visible cells. Echo `actors` hold
 `{ position, name }` rows with public names only. Echo rows never belong to the
-observer's own plane and never replace its visible cells. A delta replaces the
-whole `plane` object.
+observer's own plane and never replace its visible cells. A delta omits an
+unchanged `plane` and otherwise replaces the whole object.
 
 The `return_plane` action returns an actor to its home plane when its stay
 offers it; its history event is `plane_returned`.
@@ -1770,8 +1782,8 @@ Remembered `known_cursed` and `known_protected` are independent exact-instance
 facts: they require neither an equipment slot nor numeric or type knowledge.
 Actual `equipped_slot` and `known_equipment` still require a disclosed slot.
 Consumable effect
-primitives stay in the backend. Deltas replace this optional snapshot, including
-removing it when no interaction facts remain. `equip`, `unequip`, `drink`, `eat`,
+primitives stay in the backend. A delta omits this optional snapshot when it is
+unchanged and otherwise replaces it, with `null` when no interaction facts remain. `equip`, `unequip`, `drink`, `eat`,
 `read` and `zap` use
 the same intention admission, authority and retry rules as other ordinary actions.
 The interaction snapshot also carries `completed`, a list of the observer's own

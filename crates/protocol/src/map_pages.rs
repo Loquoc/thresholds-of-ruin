@@ -354,26 +354,31 @@ impl MapItemAppearance {
         }
     }
 }
+// Like `CellView`, fields holding their default are omitted and read back as it.
 record!(RememberedMapCell {
-    #[serde(deserialize_with = "required_option")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     object_presentation: Option<crate::ObjectPresentation>,
     #[serde(deserialize_with = "text::<_,128>")]
     key: String,
     #[serde(deserialize_with = "position")]
     position: Position,
+    #[serde(default, skip_serializing_if = "crate::wire::is_false")]
     wall: bool,
-    #[serde(deserialize_with = "text::<_,MAX_MAP_PAGE_BYTES>")]
+    #[serde(default, deserialize_with = "text::<_,MAX_MAP_PAGE_BYTES>", skip_serializing_if = "String::is_empty")]
     material: String,
-    #[serde(deserialize_with = "asset")]
+    #[serde(default, deserialize_with = "asset", skip_serializing_if = "Option::is_none")]
     asset: Option<String>,
+    #[serde(default, skip_serializing_if = "crate::wire::is_false")]
     place_hint: bool,
+    #[serde(default, skip_serializing_if = "crate::wire::is_false")]
     stairs_up: bool,
+    #[serde(default, skip_serializing_if = "crate::wire::is_false")]
     stairs_down: bool,
-    #[serde(deserialize_with = "required_option")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     door: Option<MapDoorAppearance>,
-    #[serde(deserialize_with = "required_option")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     trap: Option<MapTrapAppearance>,
-    #[serde(deserialize_with = "items")]
+    #[serde(default, deserialize_with = "items", skip_serializing_if = "Vec::is_empty")]
     ground_items: Vec<MapItemAppearance>,
 });
 impl RememberedMapCell {

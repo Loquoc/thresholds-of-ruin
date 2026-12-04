@@ -98,8 +98,14 @@ fn linked_hold_delta_replaces_exact_offers_and_validation_rejects_forged_disclos
     let delta = StateDelta::between(&base, &next).unwrap();
     let mut encoded = serde_json::to_value(&delta).unwrap();
     assert_eq!(delta.apply(&base).unwrap(), next);
+    // An omitted section keeps the base holds; it never clears them.
     encoded.as_object_mut().unwrap().remove("linked_holds");
-    assert!(serde_json::from_value::<StateDelta>(encoded).is_err());
+    let unchanged: StateDelta = serde_json::from_value(encoded).unwrap();
+    assert!(unchanged.linked_holds.is_unchanged());
+    assert_eq!(
+        unchanged.apply(&base).unwrap().observation.linked_holds,
+        base.observation.linked_holds
+    );
     let mut duplicate = next.clone();
     duplicate
         .observation

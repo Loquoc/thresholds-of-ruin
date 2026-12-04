@@ -21,6 +21,7 @@ from process_harness import (
     AdventureProcess, DIRECTIONS, ProcessTestCase, SPECTATOR_TOKEN, inspect_save, non_graphical,
     settle_rogue_action, underfoot,
 )
+from headless_frames import completed_state
 from process_work_budget import ProcessBudgetExceeded, ProcessWorkBudget
 from rogue_roster_package import PRODUCTION, encounter_sources, unrelated_fallback
 from outcome_scripts import ROGUE_EXPLORATION, copy_declared
@@ -398,7 +399,7 @@ class AmuletProcesses(ProcessTestCase):
         self.assertEqual(len(snapshots), 1)
         self.escape_sample = copy.deepcopy(snapshots[0])
         self.assertEqual(self.escape_sample["type"], "snapshot")
-        self.assertEqual(self.escape_sample["snapshot"]["state"], escaped["state"])
+        self.assertEqual(completed_state(self.escape_sample["snapshot"]["state"]), escaped["state"])
         player.stop()
         observer.stop()
         server.stop(save=False)
@@ -503,7 +504,7 @@ class AmuletProcesses(ProcessTestCase):
         self.assertEqual(len(snapshots), 1)
         self.escape_sample = copy.deepcopy(snapshots[0])
         self.assertEqual(self.escape_sample["type"], "snapshot")
-        self.assertEqual(self.escape_sample["snapshot"]["state"], escaped["state"])
+        self.assertEqual(completed_state(self.escape_sample["snapshot"]["state"]), escaped["state"])
         text.stop()
         observer.stop()
         server.stop(save=False)

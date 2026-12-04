@@ -2211,3 +2211,25 @@ returned before sending input. Match the known game caption as well as process
 and visibility, preserving the uniqueness assertion. X11 native keyboard and
 text tests use device events only after confirming the intended window has
 focus; a lost focus is a fixture failure, not permission to send to another app.
+
+### First-kind response ceilings and duplicate discriminators
+
+The response decoder now reads only the first root `type` to choose a
+per-kind byte ceiling, instead of scanning every root member. The ordered
+strike-page owner's duplicate-kind witness then failed for envelopes whose
+first kind is `error` and whose repeated kind is the page. The contract it
+guards still holds: such text is rejected before its typed body is decoded,
+because the tagged decoder stops at the repeated `type` key. Only the expected
+error spelling changed. This is one stale oracle (one root cause, one method,
+one execution), not a production defect. The widened assertion still requires
+either the page ceiling or an early duplicate-field rejection.
+
+### Lean headless frames dropped outcome receipts from transcript scans
+
+Printing `state` only when the picture changes left outcome frames that kept
+their picture without `state`. Rogue transcript scans kept only frames with
+`state`, so they would silently skip those outcome receipts. A synthetic
+regression with one lean outcome frame failed on the old scan (zero frames
+instead of one). Scans now restore marked fields from the frames before them.
+This is a harness defect introduced and caught during development; it is not
+evidence about gameplay.

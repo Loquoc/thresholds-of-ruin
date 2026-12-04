@@ -89,7 +89,7 @@ fn ordered_strikes_invalid_sequence_delta_keeps_the_entire_client_unchanged() {
     let mut delta = StateDelta::between(client.state(), client.state()).unwrap();
     delta.revision = 1;
     delta.tick = 1;
-    delta.combat = next.observation.combat;
+    delta.combat = Section::Replaced(next.observation.combat);
     let result = client.apply(StreamUpdate {
         context: initial.context,
         actor: initial.actor,

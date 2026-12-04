@@ -12,6 +12,7 @@ import unittest
 
 from arena_matrix import toml_source
 from process_harness import ProcessTestCase, ROOT, TOKEN
+from headless_frames import completed_state
 from utility_potions_package import observation
 from utility_wands_package import (
     assert_anonymous_recipient_feedback, assert_invisibility, assert_persistent, fixture, initial_items,
@@ -36,7 +37,7 @@ class RogueUtilityWandsProcesses(ProcessTestCase):
         self.assertEqual(len(snapshots), 1)
         sample = snapshots[0]
         self.assertEqual(sample["snapshot"]["actor"], "3")
-        self.assertEqual(sample["snapshot"]["state"], current["state"])
+        self.assertEqual(completed_state(sample["snapshot"]["state"]), current["state"])
         self.persistent_condition_sample = copy.deepcopy(sample)
 
     def capture_anonymous_feedback(self, target, start, recipient):
