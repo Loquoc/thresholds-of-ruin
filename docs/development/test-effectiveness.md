@@ -2245,6 +2245,11 @@ projectile and theft process tests failed, from one root cause; each is a stale
 oracle, not a production defect. They now restore the raw side
 (`HeadlessFrames.restore`, `completed_state`, `transcript_frames`) before
 comparing. A raw-line scan that reads only `message` needs no change.
+The same root cause reached six Python service-contract methods that read raw
+service cells (`wall`, `door`, stair flags, `object_presentation`) by subscript.
+Only hosted CI ran them first: the local checkpoint had run the workspace's
+Rust tests but not the service-contract suite, which `service_contract_ci.py`
+runs after them. They now read a missing field as its default.
 
 ### A pickup test fired from the recovering picture
 

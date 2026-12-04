@@ -133,7 +133,7 @@ class DiscoveryObserverServiceContracts(UtilityServiceHarness):
         concealed = next(cell for cell in observation(peer)["visible_cells"]
                          if cell["position"] == {"x": 2, "y": 1, "z": 0})
         self.assertTrue(concealed["wall"])
-        self.assertIsNone(concealed["door"])
+        self.assertIsNone(concealed.get("door"))  # omitted: no door
         self.assertEqual(self.deny_unseen(2, {"type": "set_door", "door": entrance["id"], "open": True}),
                          self.deny_unseen(2, {"type": "set_door", "door": "d_" + "00" * 32, "open": True}))
         self.deny_unseen(2, {"type": "examine_trap", "trap": hazard["id"]})

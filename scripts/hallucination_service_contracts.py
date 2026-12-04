@@ -53,7 +53,7 @@ class HallucinationServiceContracts(UtilityServiceHarness):
         self.assertIsNotNone(condition(first, CONDITION))
         self.assertTrue(inventory_item(first, ids["hallucination"])["identified"])
         self.assertTrue(all(row["presentation"] is None for row in observation(first)["ground_items"]))
-        self.assertTrue(all(row["object_presentation"] is None for row in observation(first)["visible_cells"]))
+        self.assertTrue(all(row.get("object_presentation") is None for row in observation(first)["visible_cells"]))
         second = self.drink(ids["hallucination"])
         extension = deadline(second, CONDITION) - deadline(first, CONDITION)
         self.assertGreaterEqual(extension, 80800)
