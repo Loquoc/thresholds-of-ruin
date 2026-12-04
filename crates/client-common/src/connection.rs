@@ -96,6 +96,9 @@ pub struct Connection {
     observation_interval: Duration,
     /// When the last automatic picture request was made.
     observation_requested: Option<Instant>,
+    /// A requested snapshot not yet answered. Its reply replaces the picture,
+    /// so no picture is asked for meanwhile.
+    snapshot_requested: Option<String>,
     /// A received update waiting for its turn on screen.
     held: Option<ServerMessage>,
     last_shown: Option<Instant>,
@@ -225,6 +228,7 @@ impl Connection {
             pace: Duration::ZERO,
             observation_interval: Duration::ZERO,
             observation_requested: None,
+            snapshot_requested: None,
             held: None,
             last_shown: None,
             skipping: false,
@@ -356,7 +360,8 @@ impl Connection {
     fn observation_due(&self) -> Option<Instant> {
         (self.observation_demand.dirty
             && self.observation_demand.pending.is_none()
-            && self.recovery.is_none())
+            && self.recovery.is_none()
+            && self.snapshot_requested.is_none())
         .then(|| {
             let paced = self
                 .last_shown
@@ -698,6 +703,9 @@ impl Connection {
         ) {
             self.inspection_pages.bind_request(&request_id);
         }
+        if matches!(request, Request::Snapshot) {
+            self.snapshot_requested = Some(request_id.clone());
+        }
         issued(&request_id);
         let started = self.timing.then(std::time::Instant::now);
         if self.timing {
@@ -953,6 +961,7 @@ impl Connection {
             };
             let message = self.pace_shown(message).await;
             self.check_authority(&message)?;
+            self.answer_snapshot_request(&message);
             match self.route_query_reply(&message, response_bytes)? {
                 QueryReply::Deliver => return Ok(message),
                 QueryReply::Skip => continue,
@@ -972,6 +981,22 @@ impl Connection {
                 continue;
             }
             return Ok(message);
+        }
+    }
+
+    /// A reply to the requested snapshot, or its refusal, lets pictures be
+    /// asked for again; a replacing snapshot also settles the picture demand.
+    fn answer_snapshot_request(&mut self, message: &ServerMessage) {
+        let (ServerMessage::Snapshot { request_id, .. }
+        | ServerMessage::Error {
+            request_id: Some(request_id),
+            ..
+        }) = message
+        else {
+            return;
+        };
+        if self.snapshot_requested.as_ref() == Some(request_id) {
+            self.snapshot_requested = None;
         }
     }
 

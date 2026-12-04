@@ -3290,6 +3290,148 @@ async fn continuously_ready_outcomes_do_not_starve_the_observe_request() {
 }
 
 #[tokio::test]
+async fn a_requested_snapshot_supersedes_pictures_demanded_while_it_is_in_flight() {
+    // A visual outcome that arrives while a requested snapshot is in flight is
+    // covered by that snapshot. Asking for a picture as well made the server
+    // publish one more revision after the snapshot, so a command built from
+    // the snapshot's revision was refused as stale.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let initial = outcome_transport_snapshot();
+    let mut ticked = initial.state.observation.clone();
+    ticked.tick = 1;
+    let facts = OutcomeFacts::capture(&initial.state.observation, &ticked, Some(&Event::Waited));
+    facts.validate_at(1).unwrap();
+    let outcome = ServerMessage::Update {
+        update: Box::new(StreamUpdate {
+            context: initial.context.clone(),
+            actor: initial.actor,
+            branch: initial.branch.clone(),
+            cursor: StreamCursor {
+                sequence: 1,
+                tick: 1,
+            },
+            body: UpdateBody::Outcome {
+                visual_changed: true,
+                facts,
+                event: None,
+            },
+        }),
+    };
+    let mut fresh = initial.clone();
+    fresh.context.epoch += 1;
+    fresh.cursor = StreamCursor {
+        sequence: 1,
+        tick: 1,
+    };
+    fresh.state = Arc::new(StateView {
+        snapshot: tor_protocol::SnapshotId("outcome-pump-fresh".into()),
+        revision: 2,
+        wizard_game: false,
+        observation: ticked,
+    });
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        assert!(matches!(
+            receive(&mut socket).await,
+            ClientMessage::Hello { .. }
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Welcome {
+                protocol: PROTOCOL_VERSION,
+                capabilities: ServerCapabilities::new(MAX_RESPONSE_BYTES as u32, 16),
+                user: "test".into(),
+                actors: vec![initial.actor],
+                role: AccessRole::Spectator,
+            },
+        )
+        .await;
+        assert!(
+            matches!(receive(&mut socket).await, ClientMessage::Request { request, .. }
+            if matches!(*request, Request::Attach { .. }))
+        );
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id: "attach".into(),
+                snapshot: Box::new(initial),
+            },
+        )
+        .await;
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = receive(&mut socket).await
+        else {
+            panic!("expected the snapshot request");
+        };
+        assert!(matches!(*request, Request::Snapshot));
+        send(&mut socket, outcome).await;
+        assert!(
+            timeout(Duration::from_millis(300), receive(&mut socket))
+                .await
+                .is_err(),
+            "no picture is asked for while the snapshot is in flight"
+        );
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id,
+                snapshot: Box::new(fresh),
+            },
+        )
+        .await;
+        assert!(
+            timeout(Duration::from_millis(300), receive(&mut socket))
+                .await
+                .is_err(),
+            "the snapshot satisfied the picture demand"
+        );
+        socket
+    });
+    let mut client = Connection::connect(address, "token".into(), ActorId(1), "test")
+        .await
+        .unwrap();
+    client.palette.apply(&PaletteUpdate {
+        revision: 0,
+        body: PaletteBody::Full {
+            assets: Default::default(),
+        },
+    });
+    // Isolate Observe from optional map hydration.
+    client.prepare_map_request().unwrap();
+    if let Some((pending, _)) = client.map_request.take() {
+        assert!(client.state.reject_map_query(&pending.request_id));
+    }
+    let requested = client.request(Request::Snapshot).await.unwrap();
+    let first = timeout(Duration::from_secs(2), client.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(first, ServerMessage::Update { update }
+        if matches!(update.body, UpdateBody::Outcome { visual_changed: true, .. })));
+    let reply = timeout(Duration::from_secs(2), client.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(reply, ServerMessage::Snapshot { request_id, .. } if request_id == requested));
+    assert_eq!(client.state.state().revision, 2);
+    // Keep reading so a wrongly re-armed picture request would be written.
+    assert!(timeout(Duration::from_millis(400), client.next())
+        .await
+        .is_err());
+    assert!(client.observation_demand.pending.is_none());
+    drop(
+        timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
 async fn automatic_pictures_coalesce_by_interval_and_a_hurry_asks_at_once() {
     // The 3D client times playback from ordered outcomes. Asking for a full
     // picture after every visual change made the server adapt one for nearly
@@ -3591,6 +3733,45 @@ async fn map_transfers_wait_for_travel_and_pictures_to_settle() {
     client.observation_demand.dirty = false;
     client.prepare_map_request().unwrap();
     assert!(client.map_request.is_some(), "a settled picture is mapped");
+}
+
+#[tokio::test]
+async fn only_the_requested_snapshot_or_its_refusal_rearms_pictures() {
+    let address = idle_server(snapshot(), AccessRole::Spectator).await;
+    let mut client = Connection::connect(address, "test".into(), ActorId(1), "headless")
+        .await
+        .unwrap();
+    client.observation_demand.dirty = true;
+    client.snapshot_requested = Some("asked".into());
+    assert!(
+        client.observation_due().is_none(),
+        "the snapshot will replace the picture"
+    );
+    let refusal = |request_id: &str| ServerMessage::Error {
+        scope: ErrorScope::Unattached {},
+        request_id: Some(request_id.into()),
+        code: ErrorCode::ResourceLimit,
+        message: "busy".into(),
+    };
+    client.answer_snapshot_request(&refusal("another"));
+    assert!(
+        client.observation_due().is_none(),
+        "another request's refusal"
+    );
+    client.answer_snapshot_request(&ServerMessage::Snapshot {
+        request_id: "another".into(),
+        snapshot: Box::new(snapshot()),
+    });
+    assert!(
+        client.observation_due().is_none(),
+        "another request's snapshot"
+    );
+    client.answer_snapshot_request(&refusal("asked"));
+    assert!(client.snapshot_requested.is_none());
+    assert!(
+        client.observation_due().is_some(),
+        "a refused snapshot replaces nothing"
+    );
 }
 
 #[tokio::test]
