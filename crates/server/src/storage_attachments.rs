@@ -91,31 +91,9 @@ pub(super) fn write(
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err(invalid_archive());
     }
-    let inserted = conn
-        .prepare_cached("INSERT OR IGNORE INTO attachments(entry,bytes) VALUES (?1,?2)")
-        .and_then(|mut statement| statement.execute(params![entry, bytes.as_ref()]))
-        .map_err(|_| storage_failure())?;
-    if inserted == 1 {
-        return Ok(());
-    }
-    // Row already exists (uncertain-commit retry): verify exact bytes without
-    // copying an oversized stored blob into Rust memory.
-    let matches = conn
-        .prepare_cached(
-            "SELECT CASE WHEN typeof(bytes)='blob' AND octet_length(bytes)<=?2 THEN bytes END \
-             FROM attachments WHERE entry=?1",
-        )
-        .and_then(|mut statement| {
-            statement.query_row(params![entry, MAX_BYTES as i64], |row| {
-                Ok(saved_blob(row, 0, MAX_BYTES)? == bytes.as_ref())
-            })
-        })
-        .map_err(saved_row_failure)?;
-    if matches {
-        Ok(())
-    } else {
-        Err(invalid_archive())
-    }
+    // An uncertain-commit retry verifies exact bytes without copying an
+    // oversized stored blob into Rust memory.
+    ImmutableRows::new(conn, "attachments", "entry", "bytes", MAX_BYTES)?.put(entry, bytes)
 }
 
 pub(super) fn hydrate(conn: &Connection, record: &mut Record) -> Result<(), Failure> {

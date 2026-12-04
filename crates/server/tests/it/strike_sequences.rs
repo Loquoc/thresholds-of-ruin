@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use std::{io::Read, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 use tor_protocol::{ActorId, CombatEventView};
 use tor_server::{
     journal::{Action, Command, Direction, IntentionEndKind, JournalContent},
@@ -303,18 +303,8 @@ fn saved_checkpoint(path: &Path) -> Value {
         0,
         "the checkpoint must cover the complete flushed tail"
     );
-    assert!((12..=64 * 1024 * 1024).contains(&payload.len()));
-    assert_eq!(&payload[..8], b"TORC\x01\x00\x00\x00");
-    let declared = u32::from_le_bytes(payload[payload.len() - 4..].try_into().unwrap());
-    assert!(declared <= 64 * 1024 * 1024);
-    let mut decoder = flate2::read::ZlibDecoder::new(&payload[8..payload.len() - 4]);
-    let mut decoded = Vec::new();
-    (&mut decoder)
-        .take(u64::from(declared) + 1)
-        .read_to_end(&mut decoded)
-        .unwrap();
-    assert_eq!(decoded.len(), declared as usize);
-    assert_eq!(decoder.total_in(), (payload.len() - 12) as u64);
+    let save_id = crate::support::save_id_of(&db);
+    let decoded = crate::support::checkpoint_frame_payload(&payload, sequence as u64, &save_id);
     serde_json::from_slice(&decoded).unwrap()
 }
 

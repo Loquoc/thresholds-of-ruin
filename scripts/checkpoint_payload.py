@@ -1,15 +1,17 @@
-"""Bounded decoding of save-owned TORC checkpoints and Frame Format 7 rows."""
+"""Bounded decoding and encoding of Frame Format 8 save rows, checkpoints included."""
 import copy
 import json
-import zlib
 
 LIMIT = 64 * 1024 * 1024
-HEADER = b"TORC\x01\x00\x00\x00"
 
-FRAME_VERSION = 7
+FRAME_VERSION = 8
 FRAME_HEADER_LEN = 24
 ENCODING_RAW = 0
-ENCODING_ZLIB = 1
+ENCODING_ZSTD = 1
+# Largest zstd window a save frame may ask the decoder for (32 MiB).
+ZSTD_WINDOW_LOG_MAX = 25
+FAST_LEVEL = 3
+DENSE_LEVEL = 9
 
 KIND_BASE = 0
 KIND_RECORD = 1
@@ -18,6 +20,7 @@ KIND_REGION = 3
 KIND_HISTORY = 4
 KIND_PACKAGE = 5
 KIND_SOURCE = 6
+KIND_CHECKPOINT = 7
 
 
 def crc32c(payload):
@@ -30,29 +33,65 @@ def crc32c(payload):
     return crc ^ 0xffffffff
 
 
-def decode_zlib_bounded(payload, declared, *, limit=LIMIT):
+def _zstd_backend():
+    """Return `(compress, decompress)` from the standard library (Python 3.14+)
+    or the hash-pinned `zstandard` package in .github/requirements-save-tools.txt."""
+    try:
+        from compression import zstd
+    except ImportError:
+        zstd = None
+    if zstd is not None:
+        def compress(raw, level):
+            return zstd.compress(raw, level=level)
+
+        def decompress(body, declared):
+            decoder = zstd.ZstdDecompressor(
+                options={zstd.DecompressionParameter.window_log_max: ZSTD_WINDOW_LOG_MAX})
+            try:
+                decoded = decoder.decompress(body, declared + 1)
+            except zstd.ZstdError as error:
+                raise ValueError("invalid compressed stream") from error
+            if not decoder.eof or decoder.unused_data:
+                raise ValueError("truncated, trailing or oversized compressed stream")
+            return decoded
+        return compress, decompress
+    try:
+        import zstandard
+    except ImportError as error:
+        raise ValueError("Decoding zstd save frames needs Python 3.14+ or "
+                         ".github/requirements-save-tools.txt") from error
+
+    def compress(raw, level):
+        return zstandard.ZstdCompressor(level=level).compress(raw)
+
+    def decompress(body, declared):
+        decoder = zstandard.ZstdDecompressor(max_window_size=1 << ZSTD_WINDOW_LOG_MAX)
+        try:
+            content_size = zstandard.frame_content_size(body)
+            if content_size > declared:
+                raise ValueError("oversized compressed payload")
+            return decoder.decompress(body, max_output_size=declared, allow_extra_data=False)
+        except zstandard.ZstdError as error:
+            raise ValueError("invalid, truncated or trailing compressed stream") from error
+    return compress, decompress
+
+
+def compress_zstd(raw, level=FAST_LEVEL):
+    return _zstd_backend()[0](raw, level)
+
+
+def decode_zstd_bounded(body, declared, *, limit=LIMIT):
+    """Decode exactly one zstd frame of exactly `declared` bytes."""
     if declared > limit:
         raise ValueError("oversized compressed payload")
-    decoder = zlib.decompressobj()
-    try:
-        decoded = decoder.decompress(payload, declared + 1)
-    except zlib.error as error:
-        raise ValueError("invalid compressed stream") from error
-    if (len(decoded) != declared or not decoder.eof
-            or decoder.unused_data or decoder.unconsumed_tail):
-        raise ValueError("truncated, trailing or oversized compressed stream")
+    decoded = _zstd_backend()[1](body, declared)
+    if len(decoded) != declared:
+        raise ValueError("compressed stream length mismatch")
     return decoded
 
 
-def decode_checkpoint_payload(payload):
-    if not isinstance(payload, bytes) or not 12 <= len(payload) <= LIMIT or payload[:8] != HEADER:
-        raise ValueError("invalid checkpoint envelope")
-    declared = int.from_bytes(payload[-4:], "little")
-    return decode_zlib_bounded(payload[8:-4], declared, limit=LIMIT)
-
-
-def encode_frame(magic, kind, sequence, raw, *, context=b"", compress=False):
-    """Encode one Frame Format 7 blob (`magic[4]|ver:u16|kind:u8|enc:u8|seq:u64|raw_len:u32|crc32c:u32|body`)."""
+def encode_frame(magic, kind, sequence, raw, *, context=b"", compress=False, level=FAST_LEVEL):
+    """Encode one Frame Format 8 blob (`magic[4]|ver:u16|kind:u8|enc:u8|seq:u64|raw_len:u32|crc32c:u32|body`)."""
     if not isinstance(magic, bytes) or len(magic) != 4:
         raise ValueError("frame magic must be 4 bytes")
     if isinstance(raw, str):
@@ -60,9 +99,9 @@ def encode_frame(magic, kind, sequence, raw, *, context=b"", compress=False):
     encoding = ENCODING_RAW
     body = raw
     if compress and len(raw) >= 512:
-        compressed = zlib.compress(raw, 4)
+        compressed = compress_zstd(raw, level)
         if len(compressed) < len(raw):
-            encoding = ENCODING_ZLIB
+            encoding = ENCODING_ZSTD
             body = compressed
     meta = (
         FRAME_VERSION.to_bytes(2, "little")
@@ -75,7 +114,7 @@ def encode_frame(magic, kind, sequence, raw, *, context=b"", compress=False):
 
 
 def decode_frame(frame, *, magic=None, kind=None, sequence=None, context=b"", limit=LIMIT):
-    """Validate and decode one Frame Format 7 blob into `(magic, kind, encoding, sequence, raw)`."""
+    """Validate and decode one Frame Format 8 blob into `(magic, kind, encoding, sequence, raw)`."""
     if not isinstance(frame, bytes) or len(frame) < FRAME_HEADER_LEN:
         raise ValueError("truncated save frame")
     frame_magic = frame[:4]
@@ -102,8 +141,8 @@ def decode_frame(frame, *, magic=None, kind=None, sequence=None, context=b"", li
         if len(body) != raw_len:
             raise ValueError("raw frame length mismatch")
         raw = body
-    elif encoding == ENCODING_ZLIB:
-        raw = decode_zlib_bounded(body, raw_len, limit=limit)
+    elif encoding == ENCODING_ZSTD:
+        raw = decode_zstd_bounded(body, raw_len, limit=limit)
     else:
         raise ValueError(f"unsupported frame encoding {encoding}")
     return frame_magic, frame_kind, encoding, frame_seq, raw
@@ -122,7 +161,8 @@ def encode_history_segment(entries, first_seq, last_seq, save_id, *, compress=Tr
         packed.extend(len(raw).to_bytes(4, "little"))
         packed.extend(raw)
     context = save_id.encode("utf-8") + last_seq.to_bytes(8, "little")
-    return encode_frame(b"TORH", KIND_HISTORY, first_seq, bytes(packed), context=context, compress=compress)
+    return encode_frame(b"TORH", KIND_HISTORY, first_seq, bytes(packed), context=context,
+                        compress=compress, level=DENSE_LEVEL)
 
 
 def decode_history_segment(payload, first_seq, last_seq, save_id):
@@ -148,6 +188,58 @@ def decode_history_segment(payload, first_seq, last_seq, save_id):
     if offset != len(packed):
         raise ValueError("trailing bytes in history segment")
     return entries
+
+
+def encode_checkpoint_payload(raw, sequence, save_id, *, compress=True):
+    """Encode checkpoint JSON as the `TORC` frame bound to `save_id` and `sequence`."""
+    return encode_frame(b"TORC", KIND_CHECKPOINT, sequence, raw, context=save_id.encode("utf-8"),
+                        compress=compress, level=DENSE_LEVEL)
+
+
+def decode_checkpoint_payload(payload, *, sequence=None, save_id=None):
+    """Decode a stored `TORC` checkpoint frame to its JSON bytes.
+
+    With `save_id`, the checksum (which binds the save identity) is verified,
+    as is `sequence` when given. Without it, only the frame structure and the
+    bounded payload are checked; use `read_checkpoint` for full verification.
+    """
+    if not isinstance(payload, bytes) or len(payload) < FRAME_HEADER_LEN:
+        raise ValueError("invalid checkpoint frame")
+    if save_id is not None:
+        return decode_frame(payload, magic=b"TORC", kind=KIND_CHECKPOINT, sequence=sequence,
+                            context=save_id.encode("utf-8"))[4]
+    if (payload[:4] != b"TORC" or int.from_bytes(payload[4:6], "little") != FRAME_VERSION
+            or payload[6] != KIND_CHECKPOINT):
+        raise ValueError("invalid checkpoint frame")
+    if sequence is not None and int.from_bytes(payload[8:16], "little") != sequence:
+        raise ValueError("unexpected checkpoint sequence")
+    raw_len = int.from_bytes(payload[16:20], "little")
+    body = payload[FRAME_HEADER_LEN:]
+    if payload[7] == ENCODING_RAW:
+        if len(body) != raw_len:
+            raise ValueError("raw frame length mismatch")
+        return body
+    if payload[7] != ENCODING_ZSTD:
+        raise ValueError(f"unsupported frame encoding {payload[7]}")
+    return decode_zstd_bounded(body, raw_len)
+
+
+def read_checkpoint(db):
+    """Return the verified `(sequence, checkpoint_json_bytes)`, or None without one."""
+    row = db.execute("SELECT sequence, payload FROM checkpoint WHERE slot=1").fetchone()
+    if row is None:
+        return None
+    save_id, _ = read_base(db)
+    return row[0], decode_checkpoint_payload(row[1], sequence=row[0], save_id=save_id)
+
+
+def write_checkpoint(db, raw):
+    """Replace the stored checkpoint JSON in place with valid framing, keeping
+    its sequence, so logical corruption reaches the server's own validation."""
+    sequence = db.execute("SELECT sequence FROM checkpoint WHERE slot=1").fetchone()[0]
+    save_id, _ = read_base(db)
+    db.execute("UPDATE checkpoint SET payload=? WHERE slot=1",
+               (encode_checkpoint_payload(raw, sequence, save_id),))
 
 
 def read_base(db):

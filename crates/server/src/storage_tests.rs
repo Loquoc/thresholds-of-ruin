@@ -16,7 +16,10 @@ fn navigation_heavy_checkpoints_have_compact_storage_payloads() {
         stored.len(),
         json.len()
     );
-    assert_eq!(checkpoint_codec::decode(&stored).unwrap(), json);
+    assert_eq!(
+        codec::decode_checkpoint(&stored, checkpoint.sequence, &checkpoint.save_id).unwrap(),
+        json
+    );
 }
 
 #[test]
@@ -126,7 +129,7 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
                 "CREATE TABLE journal(sequence INTEGER PRIMARY KEY, frame BLOB);
                  CREATE TABLE history(first_seq INTEGER PRIMARY KEY, last_seq INTEGER NOT NULL, payload BLOB NOT NULL);
                  CREATE TABLE regions(record INTEGER PRIMARY KEY, frame BLOB);
-                 CREATE TABLE checkpoint(slot INTEGER PRIMARY KEY, sequence INTEGER, payload BLOB, checksum INTEGER);",
+                 CREATE TABLE checkpoint(slot INTEGER PRIMARY KEY, sequence INTEGER, payload BLOB);",
             ).unwrap();
         let pending = Pending {
             attachment: None,
@@ -174,8 +177,8 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
             }
             _ => {
                 conn.execute(
-                    "INSERT INTO checkpoint VALUES (1, 1, zeroblob(?1), 0)",
-                    [(MAX_CHECKPOINT + 1) as i64],
+                    "INSERT INTO checkpoint VALUES (1, 1, zeroblob(?1))",
+                    [(MAX_CHECKPOINT + FRAME_HEADER_LEN + 1) as i64],
                 )
                 .unwrap();
                 commit_batch(
@@ -513,12 +516,12 @@ fn process_death_at_each_checkpoint_transition_recovers_a_complete_prefix() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("crash.db");
         let (bytes, expected) = checkpoint_fixture(&path);
-        // A valid level-zero envelope preserves the deliberate page spill
+        // A valid raw-encoding frame preserves the deliberate page spill
         // and torn-extension stress even when normal checkpoints compress
         // into the database's existing free pages.
-        let decoded = checkpoint_codec::decode(&bytes).unwrap();
-        let checkpoint: DiskCheckpoint = strict(&decoded).unwrap();
-        let bytes = checkpoint_codec::write_uncompressed_json(&checkpoint).unwrap();
+        let save_id = save_id_from(&Connection::open(&path).unwrap());
+        let decoded = codec::decode_checkpoint(&bytes, 4, &save_id).unwrap();
+        let bytes = codec::encode_checkpoint_raw(&decoded, 4, &save_id).unwrap();
         let original_size = std::fs::metadata(&path).unwrap().len();
         std::fs::write(path.with_extension("checkpoint"), bytes).unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1147,7 +1150,7 @@ fn admitted_source_inputs_are_readable_before_sqlite_commit() {
 
 #[test]
 fn crc_and_frame_corruption() {
-    assert_eq!(crc32c(b"123456789"), 0xe3069283);
+    assert_eq!(codec::crc32c(b"123456789"), 0xe3069283);
     let bytes = encode_journal(KIND_RECORD, 1, "save-id", &serde_json::json!({"test":1})).unwrap();
     for index in 0..bytes.len() {
         let mut bad = bytes.clone();

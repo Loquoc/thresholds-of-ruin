@@ -412,7 +412,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (78, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
+        (79, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
     );
 }
 
@@ -421,9 +421,9 @@ fn discovery_formats_preserve_physical_envelopes() {
     assert_eq!(tor_protocol::PROTOCOL_VERSION, 81);
     assert_eq!(super::RULES_INPUT_FORMAT, 27);
     assert_eq!(super::REGION_INPUT_FORMAT, 10);
-    // Physical framing uses unified Frame Format 7 across base, journal, and region rows.
+    // Physical framing uses unified Frame Format 8 across base, journal, and region rows.
     let base = crate::storage::codec::encode_base(&serde_json::json!({})).unwrap();
-    assert_eq!(&base[..6], b"TORB\x07\x00");
+    assert_eq!(&base[..6], b"TORB\x08\x00");
     let journal = crate::storage::codec::encode_journal(
         crate::storage::codec::KIND_RECORD,
         1,
@@ -431,18 +431,19 @@ fn discovery_formats_preserve_physical_envelopes() {
         &serde_json::json!({}),
     )
     .unwrap();
-    assert_eq!(&journal[..6], b"TORJ\x07\x00");
+    assert_eq!(&journal[..6], b"TORJ\x08\x00");
     let content = crate::Scenario::two_room(42).content().unwrap();
     let record = tor_simulation::Game::two_room_in_stone(42, content)
         .into_region_record(tor_world::RegionId(2))
         .unwrap();
     let region = crate::storage::encode_region(1, &record).unwrap();
-    assert_eq!(&region[..6], b"TORR\x07\x00");
-    // The bounded zlib envelope still wraps an independently validated JSON
-    // payload. Its physical representation has not changed.
-    let checkpoint =
-        crate::storage::checkpoint_codec::write_json(&serde_json::json!({}), Vec::new()).unwrap();
-    assert_eq!(&checkpoint[..8], b"TORC\x01\x00\x00\x00");
+    assert_eq!(&region[..6], b"TORR\x08\x00");
+    // Checkpoints share the frame header: kind 7, bound to their sequence.
+    let checkpoint = crate::storage::codec::encode_checkpoint_raw(b"{}", 3, "save-id").unwrap();
+    assert_eq!(
+        &checkpoint[..16],
+        b"TORC\x08\x00\x07\x00\x03\x00\x00\x00\x00\x00\x00\x00"
+    );
 }
 
 #[test]

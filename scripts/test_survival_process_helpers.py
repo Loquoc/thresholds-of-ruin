@@ -7,11 +7,10 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
-import zlib
 from contextlib import closing
 from unittest.mock import patch
 
-from checkpoint_payload import HEADER
+from checkpoint_payload import encode_checkpoint_payload
 from nutrition_package import observed_meal_complete
 from status_condition_package import WORK, WOUND, actor_clock, checkpoint, condition_remaining, prepare
 
@@ -53,7 +52,7 @@ class SavedCheckpointHandles(unittest.TestCase):
                  "shared": {"actors": [{"1": 0}], "actor_records": [self.expected["actors"]["1"]], "items": [{}],
                             "lifecycles": [{"stamps": self.expected["frozen_at"]}]}}
         raw = json.dumps(value).encode("utf-8")
-        payload = HEADER + zlib.compress(raw) + len(raw).to_bytes(4, "little")
+        payload = encode_checkpoint_payload(raw, 1, "00000000-0000-4000-8000-000000000001")
         with closing(sqlite3.connect(self.save)) as database:
             database.execute("CREATE TABLE checkpoint (sequence INTEGER, payload BLOB)")
             database.execute("CREATE TABLE journal (sequence INTEGER)")
