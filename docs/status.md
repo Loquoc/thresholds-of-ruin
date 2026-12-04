@@ -22,12 +22,16 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **81**, save format **78**, scenario format **38**,
+**Current formats:** protocol **81**, save format **79**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 78 records
-newly recognized scroll names in action history. Replay checks those messages, so
-a run saved by an older build must be finished with that build. This update leaves
-the client protocol, ruleset and physical framing unchanged. Version 77 keeps the
+Unsupported identities are rejected rather than migrated. Save format 79 adopts
+Frame Format 8 (zstd instead of zlib, with the checkpoint in its own `TORC`
+frame), derives journal entry IDs from per-open keys and record positions instead
+of storing them, and stores references to the 64 preceding records as offsets; see
+[persistence](architecture/persistence.md). Saves from format 78 must be finished
+with the build that wrote them. This update leaves the client protocol and ruleset
+unchanged. Version 78 records
+newly recognized scroll names in action history. Version 77 keeps the
 existing carried ID when pickup stacks and revealed facts match. Version 76 adopted
 Frame Format 7 (bounded zlib framing across `TORB`/`TORR`/`TORH`/`TORP`/`TORS`,
 `save_id`-bound CRC32C without per-row JSON wrappers, and compressed rotated

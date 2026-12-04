@@ -503,6 +503,28 @@ untouched. Rust tests had been migrated with the change, but its focused local
 checkpoint left out the Python process tests that build packages. That
 omission, not the contract, caused the failures.
 
+### Save format 79 storage changes, December 4
+
+Deriving entry IDs from per-open keys first wrote the new key while opening a
+save. **Production defect, caught during development:** a save that the engine
+then rejected had already been modified. One root cause failed 11 integration
+test methods. The key is now written by the storage
+worker, in its own transaction, before the first commit. Opening alone writes
+nothing; `storage::tests::reopening_derives_stored_entry_ids_and_starts_a_fresh_key`
+asserts the file is unchanged.
+
+Checkpoint size accounting still assumed the old frame: it omitted the new
+24-byte header and relied on the removed trailer. **Production defect, caught
+during development** by the exact-ceiling admission tests in
+`chart_paid_session_tests`, which admitted a checkpoint that should have been
+refused. Admission now counts the classified raw length and the frame header.
+Other failures in this change were **stale/unupdated tests**.
+Schema fixtures stored a record `id`, and a corruption test
+damaged a removed `checksum` column. Each was updated to the approved contract
+without weakening its rejection. The first version of the back-offset test
+inspected wait records, which hold no entry references. That was a fixture
+premise error, not a production defect; the test now uses a rewind receipt.
+
 ### Tooling guards and native capture budgets
 
 CI-owner probes exposed nested no-build guard assumptions in fixture shims. Child
