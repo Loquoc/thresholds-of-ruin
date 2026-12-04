@@ -423,6 +423,17 @@ The ordinary lockfile also replaces yanked `pin-project-lite 0.2.17` with
 `0.2.19` without changing other resolved versions. No workflow changes,
 expanded jobs, or new dependency sources were introduced by this review.
 
+### December 4 zstd license exception
+
+Save format 79 links Zstandard through `zstd-sys 2.2.0+zstd.1.6.0`. The maintainer
+approved this C dependency for the storage change. Its license expression is
+`BSD-3-Clause AND BSD-2-Clause`; the BSD-2-Clause part covers only zstd's
+legacy-format decoders, which `tor-server` does not build because it disables the
+`zstd` crate's default `legacy` feature. `deny.toml` therefore allows BSD-2-Clause
+for exactly that version, and `THIRD_PARTY_NOTICES.md` carries the BSD-3-Clause
+Zstandard notice. The exception does not allow BSD-2-Clause generally or qualify
+another version. No workflow, job, permission, destination or artifact changes.
+
 ## December 4 protocol module split and lean-frame test registration
 
 `scripts/ci_test_contracts.py` follows the split of `crates/protocol/src/wire.rs`
