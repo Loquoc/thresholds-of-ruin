@@ -318,6 +318,24 @@ claim about Rogue balance, successful earned-HD routes or release latency.
   project again. Debug builds check every omitted cell against a full
   projection. In the peaceful-menagerie travel journey this cut server CPU by
   about 13% (median 5.50 s to 4.76 s over nine interleaved runs).
+- **Per-observer action work.** Each observer's semantic observation facts
+  are shared with the memo rather than copied after every action. Finding the
+  actors in an observer's view seeks from one visible region to the next
+  instead of stepping through every visible cell. Together these cut server
+  CPU in the same journey by about 7% (median 4.04 s to 3.76 s over 21
+  interleaved runs); per-action fact capture for every observer remains
+  about 14% of server samples, mostly scene and actor classification that the
+  per-observer scene caches already skip when an observer's inputs are
+  unchanged.
+- **Background queries.** The client writes queued Observe, chart and map
+  requests before reading arrived messages; both are non-blocking polls. A
+  burst of ready outcomes previously kept a queued Observe unsent until its
+  deadline expired fatally. Clients now receive the pictures and map pages
+  they ask for during travel (about 100 pictures and 110 map pages per
+  journey rather than 80 and 45). Serving them raised server CPU in that
+  journey by about 14% (median 3.53 s to 4.04 s over 12 interleaved runs with
+  the same server binary), since the headless client asks after every visual
+  change; the 3D client's picture interval coalesces those requests.
 - **Client delivery.** Client updates are validated before mutation without
   copying remembered map memory. ASCII delivers ordered updates through a bounded
   channel, limits event work per frame, and indexes rendering lookups.

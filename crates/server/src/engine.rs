@@ -2327,7 +2327,8 @@ thread_local! {
 /// is transient Service ownership, not a persisted presentation cache.
 #[derive(Clone, Debug)]
 pub(crate) struct SemanticObservation {
-    pub(crate) facts: tor_protocol::OutcomeObservation,
+    /// Shared with the memo: observers re-read these after every action.
+    pub(crate) facts: Arc<tor_protocol::OutcomeObservation>,
     actor: ActorId,
     boundary: PresentationBoundary,
     view: Arc<CachedObservation>,
@@ -2336,16 +2337,12 @@ pub(crate) struct SemanticObservation {
 /// Each observer's outcome facts, keyed by the retained view they were derived
 /// from. A weak key cannot match a later view at a reused address.
 #[derive(Debug, Default)]
-struct SemanticFactsMemo(
-    Mutex<
-        BTreeMap<
-            ActorId,
-            (
-                std::sync::Weak<CachedObservation>,
-                tor_protocol::OutcomeObservation,
-            ),
-        >,
-    >,
+struct SemanticFactsMemo(Mutex<BTreeMap<ActorId, SemanticFactsEntry>>);
+
+/// A non-owning view key and the facts shared with every reader.
+type SemanticFactsEntry = (
+    std::sync::Weak<CachedObservation>,
+    Arc<tor_protocol::OutcomeObservation>,
 );
 
 impl SemanticFactsMemo {
@@ -2353,19 +2350,19 @@ impl SemanticFactsMemo {
         &self,
         actor: ActorId,
         view: &Arc<CachedObservation>,
-    ) -> Option<tor_protocol::OutcomeObservation> {
+    ) -> Option<Arc<tor_protocol::OutcomeObservation>> {
         let memo = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (key, facts) = memo.get(&actor)?;
-        (key.upgrade().is_some_and(|key| Arc::ptr_eq(&key, view))).then(|| facts.clone())
+        (key.upgrade().is_some_and(|key| Arc::ptr_eq(&key, view))).then(|| Arc::clone(facts))
     }
     fn insert(
         &self,
         actor: ActorId,
         view: &Arc<CachedObservation>,
-        facts: tor_protocol::OutcomeObservation,
+        facts: Arc<tor_protocol::OutcomeObservation>,
     ) {
         self.0
             .lock()
@@ -3639,7 +3636,7 @@ impl Engine {
                 {
                     REUSED_SEMANTIC_FACTS.with(|count| count.set(count.get() + 1));
                     assert_eq!(
-                        facts,
+                        *facts,
                         adapt::CellKeys::verifying(derive),
                         "memoized facts must equal derived facts"
                     );
@@ -3647,8 +3644,8 @@ impl Engine {
                 facts
             }
             None => {
-                let facts = derive();
-                self.semantic_facts.insert(actor, &view, facts.clone());
+                let facts = Arc::new(derive());
+                self.semantic_facts.insert(actor, &view, Arc::clone(&facts));
                 facts
             }
         };
@@ -6966,7 +6963,7 @@ mod semantic_capture_tests {
                 assert_eq!(FULL_PICTURE_ADAPTATIONS.with(|count| count.get()), 0);
                 let full = engine.state(actor).unwrap();
                 assert_eq!(
-                    capture.facts,
+                    *capture.facts,
                     tor_protocol::OutcomeObservation::from(&full.observation)
                 );
                 assert_eq!(*engine.semantic_picture(&capture).unwrap(), full);

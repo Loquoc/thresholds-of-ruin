@@ -612,18 +612,6 @@ impl Connection {
                     self.map_request = None;
                 }
             }
-            // Prefer already-arrived live data over a background write. A
-            // Pending read registers its wake interest before we poll the send.
-            {
-                let mut received = std::pin::pin!(receive_sized(
-                    &mut self.socket,
-                    self.capabilities.max_response_bytes as usize,
-                    &mut self.responses,
-                ));
-                if let Poll::Ready(result) = received.as_mut().poll(cx) {
-                    return Poll::Ready(result);
-                }
-            }
             // Observe is visual background work too. Its stored phase must
             // survive cancellation, but its flush must never gate live events.
             if let Some(pending) = &mut self.observation_demand.pending {
@@ -680,6 +668,18 @@ impl Connection {
                         return Poll::Ready(Err(error));
                     }
                 }
+            }
+            // Writes are polled first, never awaited: a blocked flush stays
+            // Pending and the read below still delivers arrived live data. Had
+            // reads gone first, a burst of ready outcomes would never let a
+            // queued request out, and its deadline would expire.
+            let mut received = std::pin::pin!(receive_sized(
+                &mut self.socket,
+                self.capabilities.max_response_bytes as usize,
+                &mut self.responses,
+            ));
+            if let Poll::Ready(result) = received.as_mut().poll(cx) {
+                return Poll::Ready(result);
             }
             // Both readiness interests remain registered, while the caller
             // retains the deadline independently of these short-lived polls.

@@ -269,9 +269,7 @@ fn hidden_clock_change_does_not_publish_an_outcome_or_change_display_identity() 
         .snapshot
         .clone();
     let mut before = service.semantic_states().unwrap();
-    Arc::make_mut(before.views.get_mut(&actor).unwrap())
-        .facts
-        .tick += 1;
+    Arc::make_mut(&mut Arc::make_mut(before.views.get_mut(&actor).unwrap()).facts).tick += 1;
     service.action_update(&before, None, None).unwrap();
     assert!(connection.messages.try_recv().is_err());
     assert_eq!(
@@ -2368,6 +2366,12 @@ fn an_actions_before_capture_reuses_the_previous_after_capture_exactly() {
                     view.facts, fresh.facts,
                     "reused facts equal a fresh capture"
                 );
+                // A capture of the same retained view shares the memoized
+                // facts rather than copying them.
+                assert!(Arc::ptr_eq(
+                    &fresh.facts,
+                    &service.engine.semantic_observation(*actor).unwrap().facts
+                ));
                 assert_eq!(
                     service.engine.semantic_picture(view).unwrap(),
                     service.engine.semantic_picture(&fresh).unwrap(),

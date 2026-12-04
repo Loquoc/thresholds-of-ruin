@@ -546,33 +546,27 @@ impl ActorStore {
         let mut bodies = self.bodies.lock().unwrap_or_else(|e| e.into_inner());
         bodies.refresh(&self.entries, world);
         let mut ids = BTreeSet::new();
-        let mut previous_region = None;
-        for at in visible {
-            let region = at.region;
-            if previous_region == Some(region) {
-                continue;
-            }
-            previous_region = Some(region);
+        let region_bound = |region, value| Location {
+            region,
+            position: Position {
+                x: value,
+                y: value,
+                z: value,
+            },
+        };
+        // Visit each visible region once, seeking past its cells rather than
+        // stepping through every visible location.
+        let mut next = visible.first().map(|at| at.region);
+        while let Some(region) = next {
+            let last = region_bound(region, i32::MAX);
+            next = visible
+                .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded))
+                .next()
+                .map(|at| at.region);
             let Some(occupied) = bodies.cells.region(region) else {
                 continue;
             };
-            let region_view = visible.range(
-                Location {
-                    region,
-                    position: Position {
-                        x: i32::MIN,
-                        y: i32::MIN,
-                        z: i32::MIN,
-                    },
-                }..=Location {
-                    region,
-                    position: Position {
-                        x: i32::MAX,
-                        y: i32::MAX,
-                        z: i32::MAX,
-                    },
-                },
-            );
+            let region_view = visible.range(region_bound(region, i32::MIN)..=last);
             if region_view.clone().take(occupied.len()).count() == occupied.len() {
                 for (_, occupants) in occupied.iter().filter(|(at, _)| visible.contains(at)) {
                     ids.extend(occupants.keys().copied());

@@ -24,7 +24,7 @@ fn act(engine: &mut Engine, actor: ActorId, action: Action) -> CommandResult {
 }
 
 fn view(engine: &Engine) -> OutcomeObservation {
-    engine.semantic_observation(OBSERVER).unwrap().facts
+    (*engine.semantic_observation(OBSERVER).unwrap().facts).clone()
 }
 
 fn handle(engine: &Engine) -> ActorTarget {

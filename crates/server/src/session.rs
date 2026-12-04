@@ -100,7 +100,7 @@ fn semantic_item_facts(
     capture: &crate::engine::SemanticObservation,
     role: AccessRole,
 ) -> std::borrow::Cow<'_, OutcomeObservation> {
-    let mut facts = std::borrow::Cow::Borrowed(&capture.facts);
+    let mut facts = std::borrow::Cow::Borrowed(&*capture.facts);
     if role == AccessRole::Spectator
         && facts
             .interactions

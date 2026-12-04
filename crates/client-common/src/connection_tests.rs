@@ -3176,6 +3176,121 @@ async fn blocked_observe_flush_keeps_ordered_outcomes_live_and_query_identity_st
 }
 
 #[tokio::test]
+async fn continuously_ready_outcomes_do_not_starve_the_observe_request() {
+    // A long mob turn arrives as a burst of ordered outcomes. Reads were
+    // polled first and returned at once, so the queued Observe was never
+    // written while the burst lasted and its deadline expired fatally.
+    const BURST: u64 = 64;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let initial = outcome_transport_snapshot();
+    let mut previous = initial.state.observation.clone();
+    let mut updates = Vec::new();
+    for sequence in 1..=BURST {
+        let mut current = previous.clone();
+        current.tick = sequence;
+        let facts = OutcomeFacts::capture(&previous, &current, Some(&Event::Waited));
+        facts.validate_at(sequence).unwrap();
+        updates.push(ServerMessage::Update {
+            update: Box::new(StreamUpdate {
+                context: initial.context.clone(),
+                actor: initial.actor,
+                branch: initial.branch.clone(),
+                cursor: StreamCursor {
+                    sequence,
+                    tick: sequence,
+                },
+                body: UpdateBody::Outcome {
+                    visual_changed: sequence == 1,
+                    facts,
+                    event: None,
+                },
+            }),
+        });
+        previous = current;
+    }
+    let (burst_sent, await_burst) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        assert!(matches!(
+            receive(&mut socket).await,
+            ClientMessage::Hello { .. }
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Welcome {
+                protocol: PROTOCOL_VERSION,
+                capabilities: ServerCapabilities::new(MAX_RESPONSE_BYTES as u32, 16),
+                user: "test".into(),
+                actors: vec![initial.actor],
+                role: AccessRole::Spectator,
+            },
+        )
+        .await;
+        assert!(
+            matches!(receive(&mut socket).await, ClientMessage::Request { request, .. }
+            if matches!(*request, Request::Attach { .. }))
+        );
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id: "attach".into(),
+                snapshot: Box::new(initial),
+            },
+        )
+        .await;
+        for update in updates {
+            send(&mut socket, update).await;
+        }
+        burst_sent.send(()).unwrap();
+        let ClientMessage::Request { request, .. } = receive(&mut socket).await else {
+            panic!("expected the queued Observe");
+        };
+        assert!(matches!(*request, Request::Observe));
+    });
+    let mut client = Connection::connect(address, "token".into(), ActorId(1), "test")
+        .await
+        .unwrap();
+    client.palette.apply(&PaletteUpdate {
+        revision: 0,
+        body: PaletteBody::Full {
+            assets: Default::default(),
+        },
+    });
+    // Isolate Observe from optional map hydration, as above.
+    client.prepare_map_request().unwrap();
+    if let Some((pending, _)) = client.map_request.take() {
+        assert!(client.state.reject_map_query(&pending.request_id));
+    }
+    await_burst.await.unwrap();
+    // Let the whole burst reach the client's socket so every read is ready.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let first = timeout(Duration::from_secs(2), client.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(first, ServerMessage::Update { update }
+        if matches!(update.body, UpdateBody::Outcome { visual_changed: true, .. })));
+    assert!(client.observation_demand.dirty);
+    for _ in 0..4 {
+        timeout(Duration::from_secs(2), client.next())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let pending = client.observation_demand.pending.as_ref().unwrap();
+    assert!(
+        pending.phase == QueryPhase::AwaitReply,
+        "Observe must be written while outcomes keep arriving"
+    );
+    timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
 async fn automatic_pictures_coalesce_by_interval_and_a_hurry_asks_at_once() {
     // The 3D client times playback from ordered outcomes. Asking for a full
     // picture after every visual change made the server adapt one for nearly
