@@ -55,20 +55,8 @@ string_enum!(ChartStatus { Inactive => "inactive", Empty => "empty", Available =
 string_enum!(ChartAttemptStatus { Empty => "empty", Positive => "positive", Unavailable => "unavailable" });
 
 macro_rules! record {
-    ($name:ident { $($(#[$attribute:meta])* $field:ident: $ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-        pub struct $name { $($(#[$attribute])* pub $field: $ty,)* }
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Fields { $($(#[$attribute])* $field: $ty,)* }
-                let f: Fields = crate::bounded::named_map(d)?;
-                let value = Self { $($field: f.$field,)* };
-                value.validate().map_err(serde::de::Error::custom)?;
-                Ok(value)
-            }
-        }
+    ($name:ident $fields:tt) => {
+        crate::bounded::named_record!($name, $name::validate, $fields);
     };
 }
 

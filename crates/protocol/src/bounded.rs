@@ -1,6 +1,41 @@
 //! Eager limits for protocol collections.
 use serde::Deserialize;
 
+/// Define a public wire record whose reader accepts only a named object with
+/// exactly its fields (see [`named_map`]) and then rejects values that fail
+/// `check`, a function from `&Name` to `Result<(), impl Display>`.
+///
+/// A derived `Deserialize` would also accept the record as a positional array,
+/// so the reader decodes a field-for-field copy instead. Field attributes apply
+/// to both the record and that copy, keeping the serializer and reader in one
+/// declaration.
+macro_rules! named_record {
+    ($name:ident, $check:expr, { $($(#[$attribute:meta])* $field:ident: $ty:ty),* $(,)? }) => {
+        #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+        pub struct $name { $($(#[$attribute])* pub $field: $ty,)* }
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Fields { $($(#[$attribute])* $field: $ty,)* }
+                let f: Fields = crate::bounded::named_map(d)?;
+                let value = Self { $($field: f.$field,)* };
+                crate::bounded::check(&value, $check).map_err(serde::de::Error::custom)?;
+                Ok(value)
+            }
+        }
+    };
+}
+pub(crate) use named_record;
+
+/// Run a [`named_record`] check; a function argument keeps closure types inferred.
+pub(crate) fn check<T, E: std::fmt::Display>(
+    value: &T,
+    check: impl FnOnce(&T) -> Result<(), E>,
+) -> Result<(), E> {
+    check(value)
+}
+
 /// Named wire records never accept serde's alternate positional sequence form.
 pub(crate) fn named_map<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where

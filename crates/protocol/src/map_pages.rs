@@ -12,20 +12,8 @@ pub const MAX_MAP_TRANSFER_BYTES: usize = 8 * 1024 * 1024;
 const MAX_MAP_CELL_ITEMS: usize = MAX_MAP_PAGE_BYTES / 64;
 
 macro_rules! record {
-    ($name:ident { $($(#[$attribute:meta])* $field:ident: $ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-        pub struct $name { $($(#[$attribute])* pub $field: $ty,)* }
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Fields { $($(#[$attribute])* $field: $ty,)* }
-                let f: Fields = crate::bounded::named_map(d)?;
-                let value = Self { $($field: f.$field,)* };
-                value.validate().map_err(serde::de::Error::custom)?;
-                Ok(value)
-            }
-        }
+    ($name:ident $fields:tt) => {
+        crate::bounded::named_record!($name, $name::validate, $fields);
     };
 }
 fn text<'de, D: serde::Deserializer<'de>, const N: usize>(d: D) -> Result<String, D::Error> {
