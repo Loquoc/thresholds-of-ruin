@@ -33,6 +33,7 @@ import subprocess
 import unittest
 
 from arena_matrix import toml_source
+from headless_frames import transcript_frames
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, settle_rogue_action, underfoot
 from outcome_scripts import apply
 from process_work_budget import ProcessWorkBudget
@@ -232,15 +233,14 @@ class RogueTheftProcesses(ProcessTestCase):
 
     def ability_seen(self, player, start, caster, ability):
         return any(event["caster"] == caster and event["ability"]["id"] == ability
-                   for raw in player.transcript[start:] if raw.startswith("{")
-                   for frame in [json.loads(raw)] if frame.get("state") is not None
+                   for frame in transcript_frames(player.transcript, start)
+                   if frame.get("state") is not None
                    for event in combat(frame)["events"] if event["type"] == "ability")
 
     def assert_vanished_at_transfer(self, player, start, initial, species, stolen_name):
         """The same observation publication removes inventory and moves the thief."""
         prior = initial
-        for raw in player.transcript[start:]:
-            frame = json.loads(raw)
+        for frame in transcript_frames(player.transcript, start):
             if frame.get("state") is None:
                 continue
             if inventory(prior, stolen_name) and not inventory(frame, stolen_name):
