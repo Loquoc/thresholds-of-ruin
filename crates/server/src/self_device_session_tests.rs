@@ -1321,15 +1321,8 @@ fn assert_real_stored_checkpoint(path: &Path, spatial: bool) {
     let database =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
-    let (sequence, payload): (i64, Vec<u8>) = database
-        .query_row(
-            "SELECT sequence,payload FROM checkpoint WHERE slot=1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
+    let (sequence, decoded) = crate::storage::read_checkpoint_json_for_test(&database);
     assert!(sequence > 0);
-    let decoded = crate::storage::checkpoint_codec::decode(&payload).unwrap();
     let _: crate::engine::DiskCheckpoint = crate::storage::codec::strict(&decoded).unwrap();
     let value: Value = serde_json::from_slice(&decoded).unwrap();
     assert_eq!(

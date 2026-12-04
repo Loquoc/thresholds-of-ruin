@@ -8,7 +8,7 @@ import unittest
 from contextlib import closing
 
 from arena_matrix import toml_source
-from checkpoint_payload import crc32c, decode_checkpoint_payload
+from checkpoint_payload import read_checkpoint
 from process_harness import ProcessTestCase, explore_to_stairs, underfoot
 from outcome_scripts import ROGUE_EXPLORATION, copy_declared
 from process_work_budget import ProcessWorkBudget
@@ -58,9 +58,8 @@ class PopulationGrowthProcesses(ProcessTestCase):
     def saved_creature(self, actor):
         self.flush_save()
         with closing(sqlite3.connect(self.save.resolve().as_uri() + "?mode=ro", uri=True)) as database:
-            payload, checksum = database.execute("SELECT payload, checksum FROM checkpoint").fetchone()
-        self.assertEqual(crc32c(payload), checksum)
-        checkpoint = json.loads(decode_checkpoint_payload(payload))
+            _, raw = read_checkpoint(database)
+        checkpoint = json.loads(raw)
         self.assertFalse(checkpoint["wizard_game"])
         actors = {actor: checkpoint["shared"]["actor_records"][index] for actor, index in checkpoint["shared"]["actors"][checkpoint["game"]["actors"]].items()}
         return actors[str(actor)]["combat"]["creature"]

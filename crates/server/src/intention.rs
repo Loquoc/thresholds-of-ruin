@@ -449,7 +449,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: candidate.branch().clone(),
             actor,
             tick: self.game.tick(),
@@ -510,7 +510,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: candidate.branch().clone(),
             actor,
             tick: self.game.tick(),
@@ -573,7 +573,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: candidate.branch().clone(),
             actor,
             tick: self.game.tick(),
@@ -670,7 +670,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: candidate.branch().clone(),
             actor,
             tick: self.game.tick(),
@@ -1260,7 +1260,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: candidate.branch().clone(),
             actor,
             tick: self.game.tick(),
@@ -1393,7 +1393,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: candidate.branch().clone(),
             actor,
             tick: self.game.tick(),

@@ -1,11 +1,11 @@
-//! Save framing (Frame Format 7) and strict canonical JSON validation.
+//! Save framing (Frame Format 8) and strict canonical JSON validation.
 //!
 //! All framed SQLite rows share one 24-byte little-endian header:
-//! `magic[4] | version:u16=7 | kind:u8 | encoding:u8 | sequence:u64 | raw_len:u32 | crc32c:u32`
-//! followed by raw bytes (`encoding=0`) or a bounded zlib stream (`encoding=1`).
-//! CRC32C binds journal rows and history segments to the save identity without
-//! repeating outer JSON wrappers per row.
-use super::checkpoint_codec::{compress_zlib, decompress_zlib_bounded};
+//! `magic[4] | version:u16=8 | kind:u8 | encoding:u8 | sequence:u64 | raw_len:u32 | crc32c:u32`
+//! followed by raw bytes (`encoding=0`) or one bounded zstd frame (`encoding=1`).
+//! CRC32C binds journal rows, history segments and the checkpoint to the save
+//! identity without repeating outer JSON wrappers per row.
+use super::checkpoint_codec::{compress, decompress_bounded, DENSE_LEVEL, FAST_LEVEL};
 use crate::{
     engine::{invalid_archive, storage_failure},
     Failure,
@@ -26,15 +26,34 @@ pub(super) const MAX_REGION: usize = 16 * MAX_PAYLOAD;
 /// Maximum uncompressed byte size of one rotated `TORH` history segment.
 pub(super) const MAX_HISTORY_SEGMENT: usize = super::checkpoint_codec::LIMIT;
 
-pub(super) const FRAME_HEADER_LEN: usize = 24;
-const FRAME_FORMAT_VERSION: u16 = 7;
+pub(crate) const FRAME_HEADER_LEN: usize = 24;
+const FRAME_FORMAT_VERSION: u16 = 8;
 const ENCODING_RAW: u8 = 0;
-const ENCODING_ZLIB: u8 = 1;
-const COMPRESS_THRESHOLD: usize = 512;
+const ENCODING_ZSTD: u8 = 1;
+/// When and how densely a frame body is compressed. A body is stored
+/// compressed only when that makes it smaller.
+#[derive(Clone, Copy)]
+struct Compression {
+    threshold: usize,
+    level: i32,
+}
+/// Region, package and source rows are encoded once, on the simulation thread.
+const BULK: Compression = Compression {
+    threshold: 512,
+    level: FAST_LEVEL,
+};
 /// Active `TORJ` tail rows are encoded synchronously on the command hot path
 /// and later batch-compressed into `TORH` segments on checkpoint rotation, so
-/// only unusually large tail records pay per-row zlib compression.
-const JOURNAL_COMPRESS_THRESHOLD: usize = 4096;
+/// only unusually large tail records pay per-row compression.
+const JOURNAL_TAIL: Compression = Compression {
+    threshold: 4096,
+    level: FAST_LEVEL,
+};
+/// History segments are packed once by the background writer.
+const HISTORY: Compression = Compression {
+    threshold: 512,
+    level: DENSE_LEVEL,
+};
 
 pub(super) const KIND_BASE: u8 = 0;
 pub(super) const KIND_RECORD: u8 = 1;
@@ -43,6 +62,7 @@ const KIND_REGION: u8 = 3;
 const KIND_HISTORY: u8 = 4;
 const KIND_PACKAGE: u8 = 5;
 const KIND_SOURCE: u8 = 6;
+const KIND_CHECKPOINT: u8 = 7;
 
 const CRC32C_POLY: u32 = 0x82f6_3b78;
 
@@ -96,6 +116,7 @@ fn crc32c_update(mut crc: u32, bytes: &[u8]) -> u32 {
     crc
 }
 
+#[cfg(test)]
 pub(super) fn crc32c_slices(slices: &[&[u8]]) -> u32 {
     let mut crc = !0u32;
     for slice in slices {
@@ -104,6 +125,7 @@ pub(super) fn crc32c_slices(slices: &[&[u8]]) -> u32 {
     !crc
 }
 
+#[cfg(test)]
 pub(super) fn crc32c(bytes: &[u8]) -> u32 {
     crc32c_slices(&[bytes])
 }
@@ -134,19 +156,33 @@ fn finalize_frame(
     kind: u8,
     sequence: u64,
     context: &[&[u8]],
-    compress_threshold: usize,
+    compression: Compression,
 ) -> Result<(), Failure> {
     let raw_len = bytes.len() - FRAME_HEADER_LEN;
     let mut encoding = ENCODING_RAW;
-    if raw_len >= compress_threshold {
-        let compressed =
-            compress_zlib(&bytes[FRAME_HEADER_LEN..]).map_err(|_| storage_failure())?;
+    if raw_len >= compression.threshold {
+        let compressed = compress(&bytes[FRAME_HEADER_LEN..], compression.level)
+            .map_err(|_| storage_failure())?;
         if compressed.len() < raw_len {
             bytes.truncate(FRAME_HEADER_LEN);
             bytes.extend_from_slice(&compressed);
-            encoding = ENCODING_ZLIB;
+            encoding = ENCODING_ZSTD;
         }
     }
+    seal_frame(bytes, magic, kind, encoding, sequence, raw_len, context);
+    Ok(())
+}
+
+/// Writes the header of a frame whose body follows it in `bytes`.
+fn seal_frame(
+    bytes: &mut [u8],
+    magic: &[u8; 4],
+    kind: u8,
+    encoding: u8,
+    sequence: u64,
+    raw_len: usize,
+    context: &[&[u8]],
+) {
     bytes[0..4].copy_from_slice(magic);
     bytes[4..6].copy_from_slice(&FRAME_FORMAT_VERSION.to_le_bytes());
     bytes[6] = kind;
@@ -160,7 +196,6 @@ fn finalize_frame(
     crc = crc32c_update(crc, &bytes[4..20]);
     crc = crc32c_update(crc, &bytes[FRAME_HEADER_LEN..]);
     bytes[20..24].copy_from_slice(&(!crc).to_le_bytes());
-    Ok(())
 }
 
 fn encode_json_frame<T: Serialize>(
@@ -169,7 +204,7 @@ fn encode_json_frame<T: Serialize>(
     sequence: u64,
     max_payload: usize,
     context: &[&[u8]],
-    compress_threshold: usize,
+    compression: Compression,
     value: &T,
 ) -> Result<Vec<u8>, Failure> {
     let mut bytes = Vec::with_capacity(FRAME_HEADER_LEN + 256);
@@ -179,14 +214,7 @@ fn encode_json_frame<T: Serialize>(
         max_len: FRAME_HEADER_LEN + max_payload,
     };
     serde_json::to_writer(&mut writer, value).map_err(|_| storage_failure())?;
-    finalize_frame(
-        &mut bytes,
-        magic,
-        kind,
-        sequence,
-        context,
-        compress_threshold,
-    )?;
+    finalize_frame(&mut bytes, magic, kind, sequence, context, compression)?;
     Ok(bytes)
 }
 
@@ -196,7 +224,7 @@ fn encode_raw_frame(
     sequence: u64,
     max_payload: usize,
     context: &[&[u8]],
-    compress_threshold: usize,
+    compression: Compression,
     raw: &[u8],
 ) -> Result<Vec<u8>, Failure> {
     if raw.len() > max_payload {
@@ -205,14 +233,7 @@ fn encode_raw_frame(
     let mut bytes = Vec::with_capacity(FRAME_HEADER_LEN + raw.len());
     bytes.resize(FRAME_HEADER_LEN, 0);
     bytes.extend_from_slice(raw);
-    finalize_frame(
-        &mut bytes,
-        magic,
-        kind,
-        sequence,
-        context,
-        compress_threshold,
-    )?;
+    finalize_frame(&mut bytes, magic, kind, sequence, context, compression)?;
     Ok(bytes)
 }
 
@@ -256,8 +277,8 @@ fn decode_frame<'a>(
             }
             Cow::Borrowed(body)
         }
-        ENCODING_ZLIB => {
-            let decoded = decompress_zlib_bounded(body, raw_len, max_payload)
+        ENCODING_ZSTD => {
+            let decoded = decompress_bounded(body, Some(raw_len), max_payload)
                 .map_err(|_| invalid_archive())?;
             Cow::Owned(decoded)
         }
@@ -267,15 +288,7 @@ fn decode_frame<'a>(
 }
 
 pub(crate) fn encode_base<T: Serialize>(value: &T) -> Result<Vec<u8>, Failure> {
-    encode_json_frame(
-        b"TORB",
-        KIND_BASE,
-        0,
-        MAX_PAYLOAD,
-        &[],
-        COMPRESS_THRESHOLD,
-        value,
-    )
+    encode_json_frame(b"TORB", KIND_BASE, 0, MAX_PAYLOAD, &[], BULK, value)
 }
 
 pub(crate) fn encode_journal<T: Serialize>(
@@ -293,7 +306,7 @@ pub(crate) fn encode_journal<T: Serialize>(
         sequence,
         MAX_PAYLOAD,
         &[save_id.as_bytes()],
-        JOURNAL_COMPRESS_THRESHOLD,
+        JOURNAL_TAIL,
         value,
     )
 }
@@ -311,7 +324,7 @@ pub(super) fn encode_journal_raw(
         sequence,
         MAX_PAYLOAD,
         &[save_id.as_bytes()],
-        JOURNAL_COMPRESS_THRESHOLD,
+        JOURNAL_TAIL,
         raw,
     )
 }
@@ -340,21 +353,67 @@ pub(super) fn decode_journal<'a>(
     Ok((kind, payload))
 }
 
-/// A region record row: unified Frame Format 7 with magic `TORR`, kind 3
+/// A region record row: unified Frame Format 8 with magic `TORR`, kind 3
 /// and the record identity in the sequence field.
+/// Seal a checkpoint body that [`super::checkpoint_codec`] streamed into
+/// `bytes` after a [`FRAME_HEADER_LEN`]-byte placeholder.
+pub(super) fn seal_checkpoint(bytes: &mut [u8], raw_len: usize, sequence: u64, save_id: &str) {
+    seal_frame(
+        bytes,
+        b"TORC",
+        KIND_CHECKPOINT,
+        ENCODING_ZSTD,
+        sequence,
+        raw_len,
+        &[save_id.as_bytes()],
+    );
+}
+
+/// An uncompressed checkpoint frame, for tests that need large stored pages.
+#[cfg(test)]
+pub(crate) fn encode_checkpoint_raw(
+    raw: &[u8],
+    sequence: u64,
+    save_id: &str,
+) -> Result<Vec<u8>, Failure> {
+    encode_raw_frame(
+        b"TORC",
+        KIND_CHECKPOINT,
+        sequence,
+        super::checkpoint_codec::LIMIT,
+        &[save_id.as_bytes()],
+        Compression {
+            threshold: usize::MAX,
+            level: 0,
+        },
+        raw,
+    )
+}
+
+/// The checkpoint JSON of a `TORC` frame bound to `save_id` and `sequence`.
+pub(crate) fn decode_checkpoint(
+    bytes: &[u8],
+    sequence: u64,
+    save_id: &str,
+) -> Result<Vec<u8>, Failure> {
+    let (kind, payload) = decode_frame(
+        bytes,
+        b"TORC",
+        sequence,
+        super::checkpoint_codec::LIMIT,
+        &[save_id.as_bytes()],
+    )?;
+    if kind != KIND_CHECKPOINT {
+        return Err(invalid_archive());
+    }
+    Ok(payload.into_owned())
+}
+
 pub(super) fn region_frame(
     id: u64,
     record: &tor_simulation::RegionRecord,
 ) -> Result<Vec<u8>, Failure> {
-    encode_json_frame(
-        b"TORR",
-        KIND_REGION,
-        id,
-        MAX_REGION,
-        &[],
-        COMPRESS_THRESHOLD,
-        record,
-    )
+    encode_json_frame(b"TORR", KIND_REGION, id, MAX_REGION, &[], BULK, record)
 }
 
 pub(super) fn decode_region(
@@ -414,7 +473,7 @@ pub(super) fn encode_history_segment(
         KIND_HISTORY,
         first_seq,
         &[save_id.as_bytes(), &last_bytes],
-        COMPRESS_THRESHOLD,
+        HISTORY,
     )?;
     Ok(bytes)
 }
@@ -484,7 +543,7 @@ pub(super) fn encode_package(raw: &[u8]) -> Result<Vec<u8>, Failure> {
         0,
         crate::scenario_package::MAX_INDEX_BYTES as usize,
         &[],
-        COMPRESS_THRESHOLD,
+        BULK,
         raw,
     )
 }
@@ -510,7 +569,7 @@ pub(super) fn encode_source(region: u64, text: &str) -> Result<Vec<u8>, Failure>
         region,
         crate::scenario_package::MAX_REGION_BYTES as usize,
         &[],
-        COMPRESS_THRESHOLD,
+        BULK,
         text.as_bytes(),
     )
 }
@@ -933,7 +992,7 @@ mod tests {
             7,
             16,
             &[b"save-1"],
-            JOURNAL_COMPRESS_THRESHOLD,
+            JOURNAL_TAIL,
             &exact,
         )
         .unwrap();
@@ -946,7 +1005,7 @@ mod tests {
             7,
             15,
             &[b"save-1"],
-            JOURNAL_COMPRESS_THRESHOLD,
+            JOURNAL_TAIL,
             &exact,
         )
         .is_err());
@@ -955,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    fn frame_format_7_compresses_large_frames_and_packs_history_segments() {
+    fn frame_format_8_compresses_large_frames_and_packs_history_segments() {
         // Ordinary ~1 KiB TORJ tail rows stay raw on the synchronous command hot path.
         let ordinary = "dungeon-turn-".repeat(80);
         let raw_frame = encode_journal(KIND_RECORD, 1, "save-a", &ordinary).unwrap();
@@ -968,7 +1027,7 @@ mod tests {
         // Multi-KiB TORJ rows (>= 4 KiB) still compress cleanly.
         let big = "dungeon-floor-".repeat(400);
         let frame = encode_journal(KIND_RECORD, 1, "save-a", &big).unwrap();
-        assert_eq!(frame[7], ENCODING_ZLIB);
+        assert_eq!(frame[7], ENCODING_ZSTD);
         assert!(frame.len() * 4 < big.len());
         let (kind, decoded) = decode_journal(&frame, 1, "save-a").unwrap();
         assert_eq!(kind, KIND_RECORD);
@@ -984,7 +1043,7 @@ mod tests {
             .collect();
         let segment = encode_history_segment(1, 32, "save-a", &refs).unwrap();
         assert_eq!(&segment[..4], b"TORH");
-        assert_eq!(segment[7], ENCODING_ZLIB);
+        assert_eq!(segment[7], ENCODING_ZSTD);
         let (buf, ranges) = decode_history_segment(&segment, 1, 32, "save-a").unwrap();
         assert_eq!(ranges.len(), 32);
         for ((k, r), expected) in ranges.into_iter().zip(&payloads) {
@@ -995,11 +1054,11 @@ mod tests {
         assert!(decode_history_segment(&segment, 1, 32, "save-b").is_err());
 
         let pkg = encode_package(&vec![b'x'; 4096]).unwrap();
-        assert_eq!(pkg[7], ENCODING_ZLIB);
+        assert_eq!(pkg[7], ENCODING_ZSTD);
         assert_eq!(decode_package(&pkg).unwrap().len(), 4096);
 
         let src = encode_source(7, &big).unwrap();
-        assert_eq!(src[7], ENCODING_ZLIB);
+        assert_eq!(src[7], ENCODING_ZSTD);
         assert_eq!(decode_source(&src, 7).unwrap(), big);
         assert!(decode_source(&src, 8).is_err());
     }

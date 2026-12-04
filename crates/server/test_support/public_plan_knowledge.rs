@@ -395,7 +395,7 @@ fn commit_streaming_wait(engine: &mut Engine, candidate: Candidate, actor: Actor
     let entry = JournalEntry {
         intention_suspensions: vec![],
         intention_ends: vec![],
-        id: new_id(),
+        id: engine.next_entry_id(),
         branch: candidate.branch().clone(),
         actor,
         tick: engine.game.tick(),

@@ -567,8 +567,17 @@ fn damaged_or_misidentified_checkpoint_fails_closed_without_falling_back() {
         engine.flush().unwrap();
         drop(engine);
         let conn = rusqlite::Connection::open(&path).unwrap();
+        if damage == "checksum" {
+            // Flip one bit of the frame's stored CRC32C.
+            let mut payload: Vec<u8> = conn
+                .query_row("SELECT payload FROM checkpoint", [], |row| row.get(0))
+                .unwrap();
+            payload[20] ^= 1;
+            conn.execute("UPDATE checkpoint SET payload=?1", [payload])
+                .unwrap();
+        }
         conn.execute_batch(match damage {
-            "checksum" => "UPDATE checkpoint SET checksum=checksum+1",
+            "checksum" => "",
             "sequence" => "UPDATE checkpoint SET sequence=sequence+1",
             "missing" => "DELETE FROM checkpoint",
             "oversized" => "UPDATE checkpoint SET payload=zeroblob(67108865)",

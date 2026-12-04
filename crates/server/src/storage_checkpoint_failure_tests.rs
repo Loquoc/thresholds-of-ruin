@@ -31,7 +31,7 @@ pub(super) fn encode(
     shared: &Shared,
     checkpoint: &DiskCheckpoint,
     output: Vec<u8>,
-) -> Result<Result<Vec<u8>, checkpoint_codec::EncodeError>, SaveFailure> {
+) -> Result<Result<(Vec<u8>, usize), checkpoint_codec::EncodeError>, SaveFailure> {
     let test = &shared.checkpoint_test;
     test.attempts.fetch_add(1, Ordering::SeqCst);
     let limit = test.limit.load(Ordering::SeqCst);
@@ -545,12 +545,10 @@ fn deferred_checkpoint_replays_streamed_sources_and_rewinds_detached_halls() {
     let old_references = Checkpoint::capture(&engine).referenced();
     assert!(!old_references.is_empty());
     let disk = connection(&path).unwrap();
-    let old_checkpoint: (i64, Vec<u8>, i64) = disk
-        .query_row(
-            "SELECT sequence,payload,checksum FROM checkpoint",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
+    let old_checkpoint: (i64, Vec<u8>) = disk
+        .query_row("SELECT sequence,payload FROM checkpoint", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .unwrap();
     let old_rows: Vec<_> = old_references
         .iter()
@@ -607,15 +605,10 @@ fn deferred_checkpoint_replays_streamed_sources_and_rewinds_detached_halls() {
     assert!(store.0.shared.inputs.lock().unwrap().pending.is_empty());
     let disk = connection(&path).unwrap();
     assert_eq!(
-        disk.query_row(
-            "SELECT sequence,payload,checksum FROM checkpoint",
-            [],
-            |row| Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Vec<u8>>(1)?,
-                row.get::<_, i64>(2)?
-            ))
-        )
+        disk.query_row("SELECT sequence,payload FROM checkpoint", [], |row| Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, Vec<u8>>(1)?
+        )))
         .unwrap(),
         old_checkpoint
     );

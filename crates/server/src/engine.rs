@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 78;
+pub(crate) const ARCHIVE_VERSION: u32 = 79;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -1658,6 +1658,9 @@ pub(crate) struct Archive {
     pub(crate) branch: BranchId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) records: Vec<Record>,
+    /// Secret keys that derive each record's entry ID; stored in their own table.
+    #[serde(skip)]
+    pub(crate) entry_keys: crate::entry_ids::EntryKeys,
     /// The admitted starting floor belongs to the base, not a fake action.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) initial_activations: Vec<FloorActivationRecord>,
@@ -1884,29 +1887,24 @@ impl PresentationBoundary {
 /// Retain the union of the latest selectable states and latest raw transactions.
 /// Queue lifecycle traffic cannot evict gameplay history; the raw window keeps
 /// recent adjacent states available for checkpoint integrity checks.
+///
+/// Called after each `push_back`, so the deque is always a selectable-only
+/// prefix followed by the raw window: at most the boundary leaving the window
+/// and the oldest selectable one expire, without rescanning older history.
 fn retain_boundaries<T>(boundaries: &mut VecDeque<T>, selectable: impl Fn(&T) -> bool) {
-    let first_raw = boundaries.len().saturating_sub(REWIND_BOUNDARIES);
-    let mut old_selectable = boundaries
-        .iter()
-        .filter(|b| selectable(b))
-        .count()
-        .saturating_sub(REWIND_BOUNDARIES);
-    let mut index = 0;
-    boundaries.retain(|boundary| {
-        let keep_selectable = if selectable(boundary) {
-            if old_selectable == 0 {
-                true
-            } else {
-                old_selectable -= 1;
-                false
-            }
-        } else {
-            false
-        };
-        let keep = index >= first_raw || keep_selectable;
-        index += 1;
-        keep
-    });
+    let Some(left) = boundaries.len().checked_sub(REWIND_BOUNDARIES + 1) else {
+        return;
+    };
+    if !selectable(&boundaries[left]) {
+        boundaries.remove(left);
+    }
+    let prefix = boundaries.len() - REWIND_BOUNDARIES;
+    if prefix > 0 {
+        let recent = boundaries.range(prefix..).filter(|b| selectable(b)).count();
+        if prefix + recent > REWIND_BOUNDARIES {
+            boundaries.pop_front();
+        }
+    }
 }
 
 /// Private mutable decision state. A transaction never owns retained history,
@@ -2698,6 +2696,7 @@ impl Engine {
                 scenario,
                 branch,
                 records: Vec::new(),
+                entry_keys: Default::default(),
                 initial_activations,
                 initial_retrievals,
                 initial_hooks,
@@ -4316,6 +4315,8 @@ impl Engine {
         }
         let mut counter = Counter(0);
         if compressed {
+            // The stored frame is its fixed header followed by the zstd body.
+            counter.0 = crate::storage::codec::FRAME_HEADER_LEN as u64;
             crate::storage::checkpoint_codec::write_json(&encoded, &mut counter)
                 .map_err(|_| storage_failure())?;
         } else {
@@ -4384,7 +4385,7 @@ impl Engine {
             let entry = JournalEntry {
                 intention_suspensions: Vec::new(),
                 intention_ends: Vec::new(),
-                id: new_id(),
+                id: self.next_entry_id(),
                 branch: self.branch().clone(),
                 actor,
                 tick,
@@ -4772,7 +4773,7 @@ impl Engine {
         let (receipt, _boundary, annotation) = checked.into_parts();
         let mut action_resolution = ActionResolution::Unchanged;
         let mut tick = self.game.tick();
-        let entry_id = recorded_id.unwrap_or_else(new_id);
+        let entry_id = recorded_id.unwrap_or_else(|| self.next_entry_id());
         let (author, audience, content) = match &receipt.command {
             Command::ResumeIntention { admission, .. }
             | Command::CancelIntention { admission, .. } => {
@@ -5228,7 +5229,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: self.branch().clone(),
             actor,
             tick: self.game.tick(),
@@ -5320,8 +5321,26 @@ impl Engine {
         }
     }
 
+    /// Every record's entry ID, in position order.
+    #[cfg(test)]
+    pub(crate) fn record_entry_ids(&self) -> Vec<EntryId> {
+        self.archive
+            .records
+            .iter()
+            .map(|record| record.entry.id.clone())
+            .collect()
+    }
+
+    /// The derived ID of the next record this engine appends.
+    pub(crate) fn next_entry_id(&self) -> EntryId {
+        self.archive
+            .entry_keys
+            .id(self.archive.records.len() as u64)
+    }
+
     fn append_record(&mut self, record: Record) {
         let position = self.archive.records.len();
+        debug_assert_eq!(record.entry.id, self.archive.entry_keys.id(position as u64));
         self.history_index.append_record(&record, position);
         if let Some(receipt) = &record.receipt {
             self.receipts
@@ -5405,20 +5424,28 @@ impl Engine {
             };
             copied = sources.iter().map(|(region, _)| *region).collect();
             let history_admission = candidate.game.chart_history_changed(&self.game);
-            store.enqueue_regions(record, sources, &candidate.made, history_admission, || {
-                let capture_started = Instant::now();
-                let mut checkpoint = Checkpoint::capture_candidate(
-                    candidate,
-                    self.archive.records.len() + 1,
-                    self.archive.wizard_game,
-                );
-                if let Some(regions) = &self.regions {
-                    checkpoint.add_records(regions, &candidate.made);
-                }
-                capture_time = capture_started.elapsed();
-                captures = 1;
-                checkpoint
-            })?;
+            let references = (&self.archive.entry_keys, self.archive.records.len() as u64);
+            store.enqueue_regions(
+                record,
+                references,
+                sources,
+                &candidate.made,
+                history_admission,
+                || {
+                    let capture_started = Instant::now();
+                    let mut checkpoint = Checkpoint::capture_candidate(
+                        candidate,
+                        self.archive.records.len() + 1,
+                        self.archive.wizard_game,
+                    );
+                    if let Some(regions) = &self.regions {
+                        checkpoint.add_records(regions, &candidate.made);
+                    }
+                    capture_time = capture_started.elapsed();
+                    captures = 1;
+                    checkpoint
+                },
+            )?;
             if let Some(profile) = profile {
                 profile.journal_serialization += started.elapsed() - capture_time;
                 profile.checkpoint_capture += capture_time;
@@ -5510,12 +5537,16 @@ fn start_streaming(
 pub(crate) fn valid_label(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
 }
-fn new_id() -> EntryId {
-    EntryId(Uuid::new_v4().to_string())
-}
+
 fn invalid_anchor() -> Failure {
     Failure::new(ErrorCode::InvalidAnchor, "Annotation target is unavailable")
 }
+/// An arbitrary well-formed ID no derived key produced, for mutation tests.
+#[cfg(test)]
+fn new_id() -> EntryId {
+    EntryId(Uuid::new_v4().to_string())
+}
+
 pub(crate) fn storage_failure() -> Failure {
     Failure::new(
         ErrorCode::StorageFailure,

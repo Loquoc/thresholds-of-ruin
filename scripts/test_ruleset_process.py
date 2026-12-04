@@ -332,8 +332,7 @@ melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, stri
     def test_forged_ground_item_reference_rejects_restart_without_rewriting_save(self):
         import os
         import sqlite3
-        import zlib
-        from checkpoint_payload import HEADER, crc32c, decode_checkpoint_payload
+        from checkpoint_payload import read_checkpoint, write_checkpoint
         from process_harness import TOKEN
         server = self.server("--checkpoint-interval", 1, scenario="interactions")
         player, initial = self.client()
@@ -344,18 +343,15 @@ melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, stri
         player.stop()
         server.stop()
         with sqlite3.connect(self.save) as db:
-            payload = db.execute("SELECT payload FROM checkpoint").fetchone()[0]
-            checkpoint = json.loads(decode_checkpoint_payload(payload))
+            checkpoint = json.loads(read_checkpoint(db)[1])
             items = checkpoint["shared"]["items"][checkpoint["game"]["items"]]
             ground = next(item for item in items.values() if item["spec"]["name"] == "mail")
             self.assertIn("Ground", ground["location"])
             ground["spec"]["equipment"]["modifiers"].append({
                 "scope": "always", "op": {"kind": "grant_ability", "ability": "missing_ground_ability"}})
             raw = json.dumps(checkpoint, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            payload = HEADER + zlib.compress(raw, 1) + len(raw).to_bytes(4, "little")
-            db.execute("UPDATE checkpoint SET payload = ?, checksum = ?", (payload, crc32c(payload)))
-            self.assertEqual(db.execute("SELECT checksum FROM checkpoint").fetchone()[0],
-                             crc32c(payload), "logical corruption must retain valid framing")
+            write_checkpoint(db, raw)
+            self.assertEqual(read_checkpoint(db)[1], raw, "logical corruption must retain valid framing")
         before = self.save.read_bytes()
         result = subprocess.run([self.bin / ("tor-server" + self.suffix), "--listen", "127.0.0.1:0",
                                  "--scenario", ROOT / "scenarios/tests/interactions", "--save", self.save],

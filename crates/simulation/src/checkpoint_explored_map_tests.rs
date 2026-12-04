@@ -374,29 +374,77 @@ fn restore_context_reuses_shared_buckets_across_distinct_roots_and_worlds() {
     }
     assert!(shared.explored_map_references_valid(snapshots.iter()));
     let bytes = serde_json::to_vec(&(snapshots, shared)).unwrap();
-    let (snapshots, decoded): (Vec<Snapshot>, SharedState) =
-        serde_json::from_slice(&bytes).unwrap();
-    reset_work_counts();
-    crate::reset_map_work_counts();
-    let mut context = RestoreContext::new(&decoded, game.content().clone());
-    context
-        .bind_spatial_roots(&snapshots.iter().collect::<Vec<_>>())
-        .unwrap();
-    for snapshot in snapshots {
-        let restored = context.restore(snapshot).unwrap();
-        assert!(restored
-            .map_validation
-            .loaded_matches(actor, &restored.explored_maps[&actor]));
-    }
-    let work = work_counts();
+    let restore_all = |shared: &SharedState| {
+        let (snapshots, _): (Vec<Snapshot>, SharedState) = serde_json::from_slice(&bytes).unwrap();
+        reset_work_counts();
+        crate::reset_map_work_counts();
+        let mut context = RestoreContext::new(shared, game.content().clone());
+        context
+            .bind_spatial_roots(&snapshots.iter().collect::<Vec<_>>())
+            .unwrap();
+        for snapshot in snapshots {
+            let restored = context.restore(snapshot).unwrap();
+            assert!(restored
+                .map_validation
+                .loaded_matches(actor, &restored.explored_maps[&actor]));
+        }
+        (work_counts(), crate::map_work_counts())
+    };
+    let (_, mut decoded): (Vec<Snapshot>, SharedState) = serde_json::from_slice(&bytes).unwrap();
+
+    // Decoding validated the knowledge; restore adds only catalog and world checks.
+    let (work, map_work) = restore_all(&decoded);
+    assert_eq!(work.appearance_cells, 4096 + 32);
+    assert_eq!(
+        (work.neighbor_rows, work.witness_rows, work.child_rows),
+        (0, 0, 0)
+    );
+    assert_eq!(work.world_cells, 4096 + 32);
+    assert_eq!(map_work.validation_cells, 4096 + 32);
+    assert_eq!(map_work.validation_relations, 0);
+    assert_eq!(map_work.world_location_checks, 4096 + 32);
+
+    // Changing the roots discards that validation; restore validates in full.
+    let _ = &mut *decoded.explored_maps;
+    let (work, map_work) = restore_all(&decoded);
     assert_eq!(work.appearance_cells, 4096 + 32);
     assert_eq!(work.neighbor_rows, 4);
     assert_eq!(work.witness_rows, 2);
     assert_eq!(work.child_rows, 2);
     assert_eq!(work.world_cells, 4096 + 32);
-    assert_eq!(crate::map_work_counts().validation_cells, 4096 + 32);
-    assert_eq!(crate::map_work_counts().validation_relations, 8);
-    assert_eq!(crate::map_work_counts().world_location_checks, 4096 + 32);
+    assert_eq!(map_work.validation_cells, 4096 + 32);
+    assert_eq!(map_work.validation_relations, 8);
+    assert_eq!(map_work.world_location_checks, 4096 + 32);
+}
+
+#[test]
+fn roots_changed_after_decoding_are_validated_again_on_restore() {
+    let mut game = Game::new(
+        validation_world(16, 0),
+        42,
+        crate::test_creatures::content(),
+    );
+    let actor = game
+        .spawn_actor(at(1, 1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    game.explored_maps.insert(actor, Shared::new(map()));
+    let mut shared = SharedState::default();
+    let snapshot = game.checkpoint(&mut shared);
+    let bytes = serde_json::to_vec(&(snapshot, shared)).unwrap();
+    let (snapshot, mut decoded): (Snapshot, SharedState) = serde_json::from_slice(&bytes).unwrap();
+    // A link from a cell the map never saw: knowledge decoding would reject.
+    let mut forged = map();
+    forged.neighbors.insert(
+        (at(1, 7), Direction::East),
+        Neighbor::Placed {
+            target: at(1, 1),
+            rotation: 0,
+        },
+    );
+    decoded.explored_maps[0] = Shared::new(forged);
+    let mut context = RestoreContext::new(&decoded, game.content().clone());
+    context.bind_spatial_roots(&[&snapshot]).unwrap();
+    assert_eq!(context.restore(snapshot), Err(PersistError::ExploredMap));
 }
 
 #[test]
@@ -431,7 +479,8 @@ fn complete_checkpoint_reference_validation_rejects_unused_and_dangling_roots() 
     assert!(!shared.explored_map_references_valid([&before, &after]));
     shared.explored_map_owners.pop();
     // Duplicate equal roots forged directly also fail before payload scans.
-    shared.explored_maps.push(shared.explored_maps[0].clone());
+    let first = shared.explored_maps[0].clone();
+    shared.explored_maps.push(first);
     assert!(!shared.explored_map_references_valid([&before, &after]));
     let mut forged = game.checkpoint(&mut shared);
     forged.explored_maps = shared.explored_map_owners.len();

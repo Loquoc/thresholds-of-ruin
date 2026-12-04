@@ -423,6 +423,17 @@ The ordinary lockfile also replaces yanked `pin-project-lite 0.2.17` with
 `0.2.19` without changing other resolved versions. No workflow changes,
 expanded jobs, or new dependency sources were introduced by this review.
 
+### December 4 zstd license exception
+
+Save format 79 links Zstandard through `zstd-sys 2.2.0+zstd.1.6.0`. The maintainer
+approved this C dependency for the storage change. Its license expression is
+`BSD-3-Clause AND BSD-2-Clause`; the BSD-2-Clause part covers only zstd's
+legacy-format decoders, which `tor-server` does not build because it disables the
+`zstd` crate's default `legacy` feature. `deny.toml` therefore allows BSD-2-Clause
+for exactly that version, and `THIRD_PARTY_NOTICES.md` carries the BSD-3-Clause
+Zstandard notice. The exception does not allow BSD-2-Clause generally or qualify
+another version. No workflow, job, permission, destination or artifact changes.
+
 ## December 4 protocol module split and lean-frame test registration
 
 `scripts/ci_test_contracts.py` follows the split of `crates/protocol/src/wire.rs`
@@ -436,3 +447,18 @@ process, server, renderer or benchmark, reaches no network destination and
 produces no artifact. No workflow commands, runners, triggers, permissions,
 dependencies, caches, retention or budgets change. Updated only the reviewed
 `ci_test_contracts.py` hash after this source review.
+
+## December 4 save-tools dependency for zstd save frames
+
+Save format 79 compresses save frames with zstd. Python process tests and
+save-inspection helpers decode those frames through `scripts/checkpoint_payload.py`,
+which uses the standard library's `compression.zstd` on Python 3.14 and the
+`zstandard` package otherwise. The new `.github/requirements-save-tools.txt` pins
+`zstandard==0.25.0` (BSD-3-Clause) for Python older than 3.14, wheel-only and
+hash-pinned to the CPython 3.11–3.13 PyPI wheels. Each existing arena/test
+environment install step in `ci.yml` adds this file to its same
+`pip install --require-hashes` command. The package comes from the same PyPI
+registry those steps already use; it runs only inside the verification tests of
+this repository's saves. No jobs, triggers, permissions, runner types, timeouts,
+caches, artifacts, retention or outbound destinations change. Updated the
+reviewed `ci.yml` hash and added the new requirements file to the review record.

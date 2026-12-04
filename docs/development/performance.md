@@ -1843,7 +1843,8 @@ completed save status outside measured action and barrier intervals. The default
 comparisons remain unprofiled; use the optional instrumented run to locate costs,
 not to replace those timing comparisons.
 The completed status reports `last_commit_ms`, the SQLite commit-call portion of
-`last_batch_ms`; checkpoint encoding remains separately reported. The physics
+`last_batch_ms`, and `last_write_ms`, the statement time before that commit in the
+same transaction; checkpoint encoding remains separately reported. The physics
 process acceptance test validates these metrics against the completed durable
 prefix, and the report validator rejects malformed or inconsistent durations.
 

@@ -166,6 +166,11 @@ def current_artifact_formats() -> set[str]:
         "scripts/rogue_activation_candidate.py")}
 
 
+def current_hash_domains() -> set[str]:
+    """Versioned hash domain strings the save format documents."""
+    return {code_constant("crates/server/src/entry_ids.rs", r'DOMAIN: &\[u8\] = b"([a-z0-9-]+)\\0"')}
+
+
 def current_versions() -> dict[str, str]:
     return {
         "protocol": code_constant("crates/protocol/src/wire/mod.rs", r"PROTOCOL_VERSION: u32 = (\d+);"),
@@ -398,7 +403,7 @@ class DocumentationTests(unittest.TestCase):
 
     def test_documents_do_not_mention_other_versions(self):
         versions = current_versions()
-        artifact_formats = current_artifact_formats()
+        artifact_formats = current_artifact_formats() | current_hash_domains()
         checks = [
             ("protocol", re.compile(r"\b[Pp]rotocol(?: version)?\s+\**(\d+)"), versions["protocol"]),
             ("protocol", re.compile(r'"protocol":\s*(\d+)'), versions["protocol"]),
@@ -454,14 +459,17 @@ class DocumentationTests(unittest.TestCase):
                 'FORMAT = "tor-arena-search-v1"', encoding="utf-8")
             (root / "scripts/rogue_activation_candidate.py").write_text(
                 'FORMAT = "tor-rogue-activation-inputs-v2"', encoding="utf-8")
+            (root / "crates/server/src").mkdir(parents=True)
+            (root / "crates/server/src/entry_ids.rs").write_text(
+                'const DOMAIN: &[u8] = b"tor-journal-entry-id-v2\\0";', encoding="utf-8")
             guide = root / "guide.md"
             with patch.dict(globals(), ROOT=root, current_versions=lambda: versions,
                             current_guides=lambda: [guide]):
-                guide.write_text("tor-arena-search-parameters-v2 tor-rogue-activation-inputs-v2 rogue-earned-baseline-v19",
-                                 encoding="utf-8")
+                guide.write_text("tor-arena-search-parameters-v2 tor-rogue-activation-inputs-v2 rogue-earned-baseline-v19"
+                                 " tor-journal-entry-id-v2", encoding="utf-8")
                 self.test_documents_do_not_mention_other_versions()
                 for stale in ("tor-arena-search-parameters-v1", "tor-rogue-activation-inputs-v1",
-                              "rogue-earned-baseline-v3", "interactions-v0"):
+                              "rogue-earned-baseline-v3", "interactions-v0", "tor-journal-entry-id-v1"):
                     guide.write_text(stale, encoding="utf-8")
                     with self.subTest(stale=stale), self.assertRaises(AssertionError):
                         self.test_documents_do_not_mention_other_versions()

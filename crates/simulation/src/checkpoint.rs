@@ -247,8 +247,8 @@ pub struct SharedState {
     worlds: Vec<World>,
     #[serde(with = "navigation_regions")]
     navigation: Vec<Navigation>,
-    #[serde(with = "explored_map_regions")]
-    explored_maps: Vec<Shared<ExploredMap>>,
+    #[serde(with = "explored_map_regions::pool")]
+    explored_maps: explored_map_regions::Pool,
     /// Equal actor-to-root directories across retained boundaries are encoded once.
     #[serde(with = "explored_map_owners")]
     explored_map_owners: Vec<BTreeMap<ActorId, usize>>,
@@ -1105,10 +1105,14 @@ impl<'a> RestoreContext<'a> {
 
     fn explored_map(&mut self, index: usize, world: usize) -> Option<Shared<ExploredMap>> {
         if self.explored_maps.is_none() {
-            self.explored_maps = Some(explored_map_regions::RestoreValidation::new_with_catalog(
-                &self.shared.explored_maps,
-                self.content.presentation_catalog(),
-            )?);
+            let catalog = self.content.presentation_catalog();
+            self.explored_maps = Some(match self.shared.explored_maps.decoded() {
+                Some(decoded) => decoded.clone().with_catalog(catalog)?,
+                None => explored_map_regions::RestoreValidation::new_with_catalog(
+                    &self.shared.explored_maps,
+                    catalog,
+                )?,
+            });
         }
         self.explored_maps
             .as_mut()?
@@ -2404,6 +2408,36 @@ mod explored_map_regions {
         }
     }
 
+    /// Explored-map roots. Decoding validates every root's knowledge and keeps
+    /// that validation for restore; any change to the roots discards it.
+    #[derive(Default)]
+    pub(super) struct Pool {
+        maps: Vec<Shared<ExploredMap>>,
+        decoded: Option<RestoreValidation>,
+    }
+
+    impl Pool {
+        /// Knowledge validation of these exact decoded roots, if unchanged.
+        pub(super) fn decoded(&self) -> Option<&RestoreValidation> {
+            self.decoded.as_ref()
+        }
+    }
+
+    impl std::ops::Deref for Pool {
+        type Target = Vec<Shared<ExploredMap>>;
+        fn deref(&self) -> &Self::Target {
+            &self.maps
+        }
+    }
+
+    impl std::ops::DerefMut for Pool {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            self.decoded = None;
+            &mut self.maps
+        }
+    }
+
+    #[derive(Clone)]
     struct Regions {
         cells: Vec<RegionMap<Location, Shared<MapAppearance>>>,
         neighbors: Vec<RegionMap<(Location, Direction), Neighbor>>,
@@ -2878,6 +2912,26 @@ mod explored_map_regions {
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Vec<Shared<ExploredMap>>, D::Error> {
+        decode(deserializer).map(|pool| pool.maps)
+    }
+
+    /// Serde for a [`Pool`] that keeps its decoding validation.
+    pub(super) mod pool {
+        use super::*;
+        pub(in super::super) fn serialize<S: Serializer>(
+            maps: &Pool,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            super::serialize(maps, serializer)
+        }
+        pub(in super::super) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Pool, D::Error> {
+            decode(deserializer)
+        }
+    }
+
+    fn decode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Pool, D::Error> {
         let encoded: SavedRegions = crate::bounded::named_map(deserializer)?;
         let saved = encoded.decode().ok_or_else(|| {
             <D::Error as serde::de::Error>::custom("invalid explored-map compact pool")
@@ -2907,7 +2961,10 @@ mod explored_map_regions {
                 <D::Error as serde::de::Error>::custom("invalid explored-map evidence")
             })?;
         }
-        Ok(maps)
+        Ok(Pool {
+            maps,
+            decoded: Some(validation),
+        })
     }
 
     #[cfg(test)]
@@ -2954,6 +3011,7 @@ mod explored_map_regions {
         };
     }
 
+    #[derive(Clone)]
     struct Directories {
         cells: BTreeMap<RegionId, usize>,
         neighbors: BTreeMap<RegionId, usize>,
@@ -3029,7 +3087,7 @@ mod explored_map_regions {
         .then_some(result)
     }
 
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct Dependencies {
         cells: BTreeSet<RegionId>,
         reverse: BTreeSet<RegionId>,
@@ -3043,6 +3101,23 @@ mod explored_map_regions {
             .map(|region| directory.get(region).copied())
             .collect()
     }
+    /// Checks each distinct appearance payload once.
+    fn appearances_valid(saved: &Regions, valid: impl Fn(&MapAppearance) -> bool) -> Option<()> {
+        let mut checked = BTreeSet::new();
+        for bucket in &saved.cells {
+            for (_, appearance) in bucket.iter() {
+                visit!(appearance_cells);
+                if checked.insert(std::ptr::from_ref::<MapAppearance>(appearance)) {
+                    visit!(@local appearance_payloads);
+                    if !valid(appearance) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
     fn has_cell(saved: &Regions, directory: &Directories, at: Location) -> bool {
         directory
             .cells
@@ -3052,6 +3127,7 @@ mod explored_map_regions {
 
     /// Owns only shared immutable buckets and small validation identities. A
     /// restored root never repeats validation of unchanged dependent buckets.
+    #[derive(Clone)]
     pub(super) struct RestoreValidation {
         saved: Regions,
         directories: Vec<Directories>,
@@ -3084,20 +3160,10 @@ mod explored_map_regions {
             catalog: Option<&crate::appearance_catalog::PresentationCatalog>,
         ) -> Option<Self> {
             let directories = directories(&saved)?;
-            let mut valid_appearances = BTreeSet::new();
-            for bucket in &saved.cells {
-                for (_, appearance) in bucket.iter() {
-                    visit!(appearance_cells);
-                    if valid_appearances.insert(std::ptr::from_ref::<MapAppearance>(appearance)) {
-                        visit!(@local appearance_payloads);
-                        if !appearance.valid()
-                            || catalog.is_some_and(|catalog| !appearance.valid_for_catalog(catalog))
-                        {
-                            return None;
-                        }
-                    }
-                }
-            }
+            appearances_valid(&saved, |appearance| {
+                appearance.valid()
+                    && catalog.is_none_or(|catalog| appearance.valid_for_catalog(catalog))
+            })?;
             let mut neighbor_dependencies = Vec::new();
             for bucket in &saved.neighbors {
                 let mut depends = Dependencies::default();
@@ -3171,6 +3237,17 @@ mod explored_map_regions {
                 valid_instances: BTreeSet::new(),
                 valid_world_cells: BTreeSet::new(),
             })
+        }
+
+        /// Decoded validation, extended to content-specific appearance checks.
+        pub(super) fn with_catalog(
+            self,
+            catalog: &crate::appearance_catalog::PresentationCatalog,
+        ) -> Option<Self> {
+            appearances_valid(&self.saved, |appearance| {
+                appearance.valid_for_catalog(catalog)
+            })?;
+            Some(self)
         }
 
         fn validate_knowledge(&mut self, index: usize) -> Option<()> {
