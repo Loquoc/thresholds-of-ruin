@@ -607,10 +607,13 @@ impl Store {
             .map(|(id, record)| Ok((id.0, region_frame(id.0, record)?)))
             .collect::<Result<Vec<_>, Failure>>()?;
         let attachment = attachments::from_record(record)?;
+        let (keys, position) = references;
         self.push_with_history_admission(
-            1,
-            record,
-            Some(references),
+            |sequence| {
+                crate::entry_ids::with_references(keys, position, || {
+                    encode_journal(KIND_RECORD, sequence, &self.0.save_id, record)
+                })
+            },
             sources,
             rows,
             Some(capture),
@@ -626,20 +629,32 @@ impl Store {
         capture: Option<impl FnOnce() -> Checkpoint>,
     ) -> Result<usize, Failure> {
         self.push_with_history_admission(
-            kind,
-            record,
-            None,
+            self.journal_frame(kind, record),
             sources,
             regions,
             capture,
             (false, None),
         )
     }
-    fn push_with_history_admission<T: Serialize>(
-        &self,
+    /// Encodes `record` (or the wizard marker) as the journal frame for the
+    /// sequence admission assigns.
+    fn journal_frame<'a, T: Serialize>(
+        &'a self,
         kind: u8,
-        record: &T,
-        references: Option<(&EntryKeys, u64)>,
+        record: &'a T,
+    ) -> impl FnOnce(u64) -> Result<Vec<u8>, Failure> + 'a {
+        move |sequence| {
+            if kind == KIND_WIZARD_MARKER {
+                encode_journal(KIND_WIZARD_MARKER, sequence, &self.0.save_id, &true)
+            } else {
+                encode_journal(kind, sequence, &self.0.save_id, record)
+            }
+        }
+    }
+    /// `encode` produces the journal frame for the assigned sequence.
+    fn push_with_history_admission(
+        &self,
+        encode: impl FnOnce(u64) -> Result<Vec<u8>, Failure>,
         sources: Vec<(u64, Arc<str>)>,
         regions: Vec<(u64, Vec<u8>)>,
         capture: Option<impl FnOnce() -> Checkpoint>,
@@ -664,18 +679,7 @@ impl Store {
         drop(s);
         // The producer gate preserves sequence and checkpoint ordering while
         // encoding and capture run outside the worker's shared status lock.
-        let bytes = if kind == KIND_WIZARD_MARKER {
-            encode_journal(KIND_WIZARD_MARKER, sequence, &self.0.save_id, &true)?
-        } else {
-            match references {
-                Some((keys, position)) => {
-                    crate::entry_ids::with_references(keys, position, || {
-                        encode_journal(kind, sequence, &self.0.save_id, record)
-                    })?
-                }
-                None => encode_journal(kind, sequence, &self.0.save_id, record)?,
-            }
-        };
+        let bytes = encode(sequence)?;
         let copied = sources.iter().map(|(_, text)| text.len()).sum::<usize>()
             + regions.iter().map(|(_, frame)| frame.len()).sum::<usize>();
         let attachment_bytes = attachment.as_ref().map_or(0, |(_, bytes)| bytes.len());
@@ -869,9 +873,7 @@ mod historical_admission_guard_tests {
         let store = engine.flush_handle().unwrap();
         HISTORY_ADMISSION_TEST_LIMIT.with(|limit| limit.set(Some(0)));
         let result = store.push_with_history_admission(
-            2,
-            &(),
-            None,
+            store.journal_frame(2, &()),
             vec![],
             vec![],
             Some(|| -> Checkpoint { panic!("unchanged history must not capture a checkpoint") }),
@@ -901,9 +903,7 @@ mod historical_admission_guard_tests {
         // encoder path; large-lawful-envelope controls are a separate cohort.
         HISTORY_ADMISSION_TEST_LIMIT.with(|limit| limit.set(Some(0)));
         let result = store.push_with_history_admission(
-            2,
-            &(),
-            None,
+            store.journal_frame(2, &()),
             vec![],
             vec![],
             Some(|| {
