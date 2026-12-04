@@ -175,10 +175,15 @@ pub enum CaveSurface {
     Basalt,
     GreyMist,
     Ancient,
+    Threshold,
+    Ice,
+    Sandstone,
+    Granite,
+    Metal,
 }
 
 impl CaveSurface {
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 12;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Sculpted,
         Self::Stone,
@@ -187,6 +192,11 @@ impl CaveSurface {
         Self::Basalt,
         Self::GreyMist,
         Self::Ancient,
+        Self::Threshold,
+        Self::Ice,
+        Self::Sandstone,
+        Self::Granite,
+        Self::Metal,
     ];
 
     pub const fn index(self) -> usize {
@@ -198,6 +208,11 @@ impl CaveSurface {
             Self::Basalt => 4,
             Self::GreyMist => 5,
             Self::Ancient => 6,
+            Self::Threshold => 7,
+            Self::Ice => 8,
+            Self::Sandstone => 9,
+            Self::Granite => 10,
+            Self::Metal => 11,
         }
     }
 
@@ -210,6 +225,11 @@ impl CaveSurface {
             Self::Basalt => 0.94,
             Self::GreyMist => 0.90,
             Self::Ancient => 0.89,
+            Self::Threshold => 0.86,
+            Self::Ice => 0.24,
+            Self::Sandstone => 0.92,
+            Self::Granite => 0.84,
+            Self::Metal => 0.42,
         }
     }
 
@@ -228,39 +248,39 @@ impl CaveSurface {
                 0.0,
             ),
             Self::Stone => (
-                Vec4::new(0.16, 0.17, 0.20, 1.0),
-                Vec4::new(0.30, 0.31, 0.35, 1.0),
-                Vec4::new(0.13, 0.14, 0.16, 1.0),
-                Vec4::new(0.23, 0.24, 0.27, 1.0),
-                Vec4::new(0.12, 0.13, 0.14, 0.0),
-                Vec4::new(0.42, 0.44, 0.48, 1.0),
+                Vec4::new(0.14, 0.15, 0.18, 1.0),
+                Vec4::new(0.32, 0.33, 0.37, 1.0),
+                Vec4::new(0.12, 0.13, 0.15, 1.0),
+                Vec4::new(0.25, 0.26, 0.29, 1.0),
+                Vec4::new(0.12, 0.15, 0.12, 0.0),
+                Vec4::new(0.44, 0.46, 0.50, 1.0),
                 1.0,
             ),
             Self::Wood => (
-                Vec4::new(0.16, 0.08, 0.03, 1.0),
-                Vec4::new(0.32, 0.18, 0.07, 1.0),
-                Vec4::new(0.15, 0.08, 0.03, 1.0),
-                Vec4::new(0.29, 0.16, 0.06, 1.0),
+                Vec4::new(0.14, 0.07, 0.028, 1.0),
+                Vec4::new(0.34, 0.19, 0.075, 1.0),
+                Vec4::new(0.13, 0.068, 0.026, 1.0),
+                Vec4::new(0.30, 0.165, 0.062, 1.0),
                 Vec4::new(0.12, 0.07, 0.03, 0.0),
                 Vec4::new(0.45, 0.28, 0.12, 1.0),
                 2.0,
             ),
             Self::Limestone => (
-                Vec4::new(0.30, 0.28, 0.23, 1.0),
-                Vec4::new(0.48, 0.45, 0.38, 1.0),
-                Vec4::new(0.24, 0.22, 0.18, 1.0),
-                Vec4::new(0.38, 0.35, 0.29, 1.0),
-                Vec4::new(0.20, 0.23, 0.18, 0.0),
-                Vec4::new(0.62, 0.60, 0.52, 1.0),
+                Vec4::new(0.26, 0.25, 0.22, 1.0),
+                Vec4::new(0.50, 0.46, 0.38, 1.0),
+                Vec4::new(0.20, 0.19, 0.16, 1.0),
+                Vec4::new(0.37, 0.34, 0.28, 1.0),
+                Vec4::new(0.18, 0.24, 0.20, 0.0),
+                Vec4::new(0.68, 0.63, 0.52, 1.0),
                 3.0,
             ),
             Self::Basalt => (
-                Vec4::new(0.06, 0.06, 0.08, 1.0),
-                Vec4::new(0.13, 0.13, 0.16, 1.0),
-                Vec4::new(0.05, 0.05, 0.07, 1.0),
-                Vec4::new(0.11, 0.11, 0.13, 1.0),
+                Vec4::new(0.045, 0.05, 0.068, 1.0),
+                Vec4::new(0.135, 0.138, 0.165, 1.0),
+                Vec4::new(0.04, 0.044, 0.058, 1.0),
+                Vec4::new(0.12, 0.122, 0.142, 1.0),
                 Vec4::new(0.06, 0.06, 0.08, 0.0),
-                Vec4::new(0.48, 0.18, 0.07, 1.0),
+                Vec4::new(0.52, 0.20, 0.075, 1.0),
                 4.0,
             ),
             Self::GreyMist => (
@@ -273,13 +293,58 @@ impl CaveSurface {
                 5.0,
             ),
             Self::Ancient => (
-                Vec4::new(0.17, 0.12, 0.075, 1.0),
-                Vec4::new(0.42, 0.34, 0.23, 1.0),
-                Vec4::new(0.16, 0.13, 0.10, 1.0),
-                Vec4::new(0.34, 0.28, 0.20, 1.0),
-                Vec4::new(0.12, 0.11, 0.08, 0.0),
-                Vec4::new(0.52, 0.40, 0.24, 1.0),
+                Vec4::new(0.16, 0.12, 0.078, 1.0),
+                Vec4::new(0.44, 0.35, 0.23, 1.0),
+                Vec4::new(0.15, 0.125, 0.095, 1.0),
+                Vec4::new(0.35, 0.29, 0.205, 1.0),
+                Vec4::new(0.12, 0.18, 0.13, 0.0),
+                Vec4::new(0.54, 0.42, 0.25, 1.0),
                 6.0,
+            ),
+            Self::Threshold => (
+                Vec4::new(0.085, 0.082, 0.115, 1.0),
+                Vec4::new(0.25, 0.22, 0.24, 1.0),
+                Vec4::new(0.075, 0.072, 0.098, 1.0),
+                Vec4::new(0.22, 0.195, 0.205, 1.0),
+                Vec4::new(0.18, 0.14, 0.26, 0.0),
+                Vec4::new(0.62, 0.42, 0.92, 1.0),
+                7.0,
+            ),
+            Self::Ice => (
+                Vec4::new(0.07, 0.20, 0.34, 1.0),
+                Vec4::new(0.48, 0.72, 0.86, 1.0),
+                Vec4::new(0.10, 0.22, 0.34, 1.0),
+                Vec4::new(0.52, 0.68, 0.78, 1.0),
+                Vec4::new(0.76, 0.86, 0.94, 0.0),
+                Vec4::new(0.78, 0.96, 1.0, 1.0),
+                8.0,
+            ),
+            Self::Sandstone => (
+                Vec4::new(0.28, 0.11, 0.06, 1.0),
+                Vec4::new(0.58, 0.34, 0.17, 1.0),
+                Vec4::new(0.24, 0.12, 0.07, 1.0),
+                Vec4::new(0.56, 0.39, 0.22, 1.0),
+                Vec4::new(0.68, 0.56, 0.38, 0.0),
+                Vec4::new(0.42, 0.14, 0.06, 1.0),
+                9.0,
+            ),
+            Self::Granite => (
+                Vec4::new(0.13, 0.15, 0.15, 1.0),
+                Vec4::new(0.32, 0.34, 0.33, 1.0),
+                Vec4::new(0.11, 0.13, 0.12, 1.0),
+                Vec4::new(0.28, 0.30, 0.28, 1.0),
+                Vec4::new(0.11, 0.28, 0.11, 0.0),
+                Vec4::new(0.66, 0.68, 0.64, 1.0),
+                10.0,
+            ),
+            Self::Metal => (
+                Vec4::new(0.08, 0.09, 0.11, 1.0),
+                Vec4::new(0.24, 0.25, 0.28, 1.0),
+                Vec4::new(0.05, 0.06, 0.07, 1.0),
+                Vec4::new(0.20, 0.21, 0.23, 1.0),
+                Vec4::new(0.16, 0.34, 0.28, 0.0),
+                Vec4::new(0.44, 0.18, 0.08, 1.0),
+                11.0,
             ),
         };
         params.wall_a = wall_a;
@@ -293,11 +358,56 @@ impl CaveSurface {
     }
 }
 
+/// Subtle color-grade modifier derived from `AtmosphereView::tone`, letting
+/// scenario authors tint any biome zone without needing a separate shader mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CaveTone {
+    #[default]
+    Neutral,
+    Warm,
+    Ochre,
+    Frost,
+    Moss,
+    Rust,
+    Violet,
+}
+
+impl CaveTone {
+    fn from_atmosphere(tone: Option<&str>, surface: CaveSurface) -> Self {
+        match tone {
+            Some("warm" | "amber" | "gold") => Self::Warm,
+            Some("ochre" | "sand" | "terracotta") if surface != CaveSurface::Sandstone => {
+                Self::Ochre
+            }
+            Some("frost" | "ice" | "blue") if surface != CaveSurface::Ice => Self::Frost,
+            Some("moss" | "emerald" | "jade") if surface != CaveSurface::Granite => Self::Moss,
+            Some("rust" | "crimson" | "sienna") if surface != CaveSurface::Basalt => Self::Rust,
+            Some("violet" | "amethyst" | "dusk") if surface != CaveSurface::Threshold => {
+                Self::Violet
+            }
+            _ => Self::Neutral,
+        }
+    }
+
+    fn tint(self) -> Vec3 {
+        match self {
+            Self::Neutral => Vec3::ONE,
+            Self::Warm => Vec3::new(1.08, 1.01, 0.90),
+            Self::Ochre => Vec3::new(1.10, 0.97, 0.84),
+            Self::Frost => Vec3::new(0.88, 0.98, 1.12),
+            Self::Moss => Vec3::new(0.90, 1.08, 0.92),
+            Self::Rust => Vec3::new(1.12, 0.92, 0.85),
+            Self::Violet => Vec3::new(0.96, 0.90, 1.12),
+        }
+    }
+}
+
 /// Area-level cave rendering style derived from `AtmosphereView`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaveStyle {
     pub form: CaveForm,
     pub surface: CaveSurface,
+    pub tone: CaveTone,
     /// Whether cell-seeded crystal/spire/rubble formations grow on support faces.
     pub formations: bool,
     /// Outward support face normal in Bevy coordinates (`+Y` for standard `[0,0,-1]` gravity).
@@ -309,6 +419,7 @@ impl Default for CaveStyle {
         Self {
             form: CaveForm::Sculpted,
             surface: CaveSurface::Sculpted,
+            tone: CaveTone::Neutral,
             formations: true,
             support_dir: IVec3::Y,
         }
@@ -337,8 +448,15 @@ impl CaveStyle {
         } else {
             match atmo.surface.as_deref() {
                 Some("stone.ashlar") => CaveSurface::Ancient,
+                Some(s) if s.starts_with("stone.ruin_slate") => CaveSurface::Threshold,
                 Some(s) if s.starts_with("stone.limestone") => CaveSurface::Limestone,
                 Some(s) if s.starts_with("stone.basalt") => CaveSurface::Basalt,
+                Some(s) if s.starts_with("stone.sandstone") || s.starts_with("earth.sand") => {
+                    CaveSurface::Sandstone
+                }
+                Some(s) if s.starts_with("stone.granite") => CaveSurface::Granite,
+                Some(s) if s.starts_with("ice") => CaveSurface::Ice,
+                Some(s) if s.starts_with("metal") => CaveSurface::Metal,
                 Some(s) if s.starts_with("wood") => CaveSurface::Wood,
                 Some(s) if s.starts_with("stone") && form != CaveForm::Sculpted => {
                     CaveSurface::Stone
@@ -346,6 +464,7 @@ impl CaveStyle {
                 _ => CaveSurface::Sculpted,
             }
         };
+        let tone = CaveTone::from_atmosphere(atmo.tone.as_deref(), surface);
         let formations = atmo.decorations.iter().any(|r| {
             matches!(
                 r.pattern.as_str(),
@@ -361,13 +480,14 @@ impl CaveStyle {
         Self {
             form,
             surface,
+            tone,
             formations,
             support_dir,
         }
     }
 
     pub fn tint(self) -> Vec3 {
-        Vec3::ONE
+        self.tone.tint()
     }
 }
 
@@ -395,10 +515,6 @@ impl FaceStyle {
         for &mark in &resolved.marks {
             if mark == "relief.ribs" || mark.starts_with("relief.ribs.") {
                 self.relief_faces |= bit;
-            } else if (mark == "relief.incised" || mark.starts_with("relief.incised."))
-                && resolved.surface != Some("stone.ashlar")
-            {
-                self.incised_faces |= bit;
             } else {
                 self.marks[usize::from(face)].add(mark);
             }
@@ -625,6 +741,33 @@ impl CaveWorld {
                     rock.coverage = open;
                     self.decorate(rock, &mut crystals, &mut lights, cell, solid, tint);
                 }
+            } else if cell_style.support_dir != IVec3::ZERO {
+                let above = cell + cell_style.support_dir;
+                let crystal_glow = bevy_dir_to_tor_face(cell_style.support_dir)
+                    .and_then(|f| {
+                        self.face_styles
+                            .get(&cell)
+                            .map(|fs| fs.marks[usize::from(f)])
+                    })
+                    .and_then(FaceMarks::crystal_glow);
+                if let Some(glow) = crystal_glow {
+                    if let Some(&open) = self
+                        .open
+                        .get(&above)
+                        .filter(|_| !self.solid(above) && !self.blocked.contains(&above))
+                    {
+                        rock.coverage = open;
+                        self.decorate_face_crystals(
+                            rock,
+                            &mut crystals,
+                            &mut lights,
+                            cell,
+                            solid,
+                            cell_style.form.displacement(),
+                            glow,
+                        );
+                    }
+                }
             }
         }
         for (&cell, lip) in self
@@ -727,7 +870,7 @@ impl CaveWorld {
             }
         }
         let marks = face_style.marks[usize::from(face)];
-        if !marks.is_empty() {
+        if marks.has_surface_marks() {
             let seed = self.solids[&cell].key ^ (u64::from(face) << 56);
             // Seat larger calcite deposits against a real wall. A one-cell
             // throat bounded on both sides gets the shallow floor treatment.
@@ -871,6 +1014,64 @@ impl CaveWorld {
                 );
             }
         }
+    }
+
+    /// Face-driven crystal clusters (`formation.amethyst` -> violet,
+    /// `formation.ice_spire` -> glacial cyan) nestled against wall feet.
+    #[allow(clippy::too_many_arguments)]
+    fn decorate_face_crystals(
+        &self,
+        rock: &mut Builder,
+        crystals: &mut [Builder; 2],
+        lights: &mut Vec<(Vec3, Glow)>,
+        cell: IVec3,
+        solid: Solid,
+        form_disp: f32,
+        glow: Glow,
+    ) {
+        let walls: Vec<IVec3> = SIDES
+            .into_iter()
+            .filter(|s| self.solid(cell + IVec3::Y + *s))
+            .collect();
+        let r = |i: u32| rand(solid.key, 600 + i);
+        let Some(&side) = walls.get((r(0) * walls.len() as f32) as usize) else {
+            return;
+        };
+        let top = cell.as_vec3() + Vec3::Y * 0.5;
+        let surface = |p: Vec3| p + displacement(p) * form_disp;
+        let toward = side.as_vec3();
+        let across = Vec3::new(toward.z, 0.0, -toward.x);
+        let lit = solid.seen && solid.lit && rock.coverage == Appearance::Lit;
+        let base = surface(top + toward * 0.34 + across * (r(1) - 0.5) * 0.44);
+        let count = 3 + (r(2) * 4.0) as u32;
+        let original = rock.coverage;
+        if !lit && original == Appearance::Lit {
+            rock.coverage = Appearance::Unlit;
+        }
+        for k in 0..count {
+            let spread = across * (rand(solid.key, 610 + k) - 0.5) * 0.34
+                + toward * rand(solid.key, 620 + k) * 0.08;
+            let lean = (Vec3::Y * 1.65 - toward * (0.35 + rand(solid.key, 630 + k) * 0.75)
+                + across * (rand(solid.key, 640 + k) - 0.5) * 0.85)
+                .normalize();
+            let length = 0.28 + rand(solid.key, 650 + k) * 0.52 * if k == 0 { 1.35 } else { 1.0 };
+            let radius = 0.042 + rand(solid.key, 660 + k) * 0.048;
+            crystal(
+                if lit {
+                    &mut crystals[glow as usize]
+                } else {
+                    rock
+                },
+                base + spread - Vec3::Y * 0.03,
+                lean,
+                length,
+                radius,
+            );
+        }
+        if lit {
+            lights.push((base + Vec3::Y * 0.35 - toward * 0.14, glow));
+        }
+        rock.coverage = original;
     }
 }
 

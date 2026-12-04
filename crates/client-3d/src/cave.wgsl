@@ -221,30 +221,334 @@ fn fragment(
 
     let floor_w = smoothstep(0.55, 0.85, n.y);
     let mode = i32(round(cave.light.w));
+    // Low-frequency macro room variation so large chambers shift naturally
+    // between damper/more eroded zones and drier/cleaner areas.
+    let macro_var = fbm(wp * 0.18 + vec3(3.7, 0.4, 9.1));
     // Most rock is pure wall or pure floor; each is shaded only where it shows.
     var wall = vec3(0.0);
     var ground = vec3(0.0);
     var fleck = 0.0;
     var moss = 0.0;
     var wet = 0.0;
+    // Per-biome procedural normal perturbation and roughness/reflectance overrides.
+    var detail_grad = vec3(0.0);
+    var roughness_override = -1.0;
+    var reflectance_override = -1.0;
 
-    if (mode == 6) {
-        // Broad ashlar courses and worn paving share a stone palette. Position
-        // the bed joints in world space so they continue across mesh chunks.
-        let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
-        let grain = vnoise(wp * 5.0);
+    if (mode == 8) {
+        // Glacial ice cavern: translucent-feeling arctic blue-cyan ice strata,
+        // hairline thermal fractures, glossy frozen pools, and matte snow rime.
+        let strata = fbm(vec3(wp.x * 0.6, wp.y * 1.4, wp.z * 0.6) + vec3(2.3, 1.1, 7.4));
+        let crystal_sparkle = smoothstep(0.91, 0.985, vnoise(wp * 24.0));
         if (floor_w < 1.0) {
-            let course = (wp.y + 0.5) / 0.82;
+            let depth_wave = sin(wp.y * 6.5 + strata * 5.0) * 0.5 + 0.5;
+            let rime = smoothstep(0.56, 0.78, fbm(wp * 1.1 + vec3(8.0, 3.0, 2.0)) + (macro_var - 0.5) * 0.25);
+            let crack_d = abs(fbm(wp * 2.5 + vec3(4.0, 2.0, 9.0)) - 0.5);
+            let crack = smoothstep(0.025, 0.003, crack_d) * smoothstep(0.42, 0.72, strata);
+            wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, smoothstep(0.18, 0.82, depth_wave * 0.7 + strata * 0.3));
+            // Bright icy fractures and matte white rime frosting.
+            wall = mix(wall, cave.accent.rgb * 1.05, crack * 0.55);
+            wall = mix(wall, cave.moss.rgb, rime * 0.62);
+            fleck = crystal_sparkle * (1.0 - rime * 0.5);
+            wall = mix(wall, cave.accent.rgb * 1.15, fleck * 0.45);
+            let wave_slope = cos(wp.y * 6.5 + strata * 5.0);
+            detail_grad += vec3(0.0, wave_slope * 0.9, 0.0) * (1.0 - floor_w);
+            roughness_override = mix(0.18, 0.78, rime);
+            reflectance_override = mix(0.70, 0.32, rime);
+        }
+        if (floor_w > 0.0) {
+            let ice_field = fbm(wp * 0.75 + vec3(11.0, 0.0, 5.0));
+            let snow = smoothstep(0.48, 0.74, fbm(wp * 0.95 + vec3(3.0, 0.0, 14.0)) + (macro_var - 0.5) * 0.28);
+            // Segmented glacial stress fractures (no closed contour loops).
+            let crack_d = abs(fbm(wp * vec3(2.2, 0.0, 2.2) + vec3(6.0, 0.0, 1.0)) - 0.5);
+            let crack_seg = smoothstep(0.52, 0.78, fbm(wp * vec3(1.2, 0.0, 1.2) + vec3(19.0, 0.0, 7.0)));
+            let crack = smoothstep(0.018, 0.002, crack_d) * crack_seg * (1.0 - snow * 0.85);
+            ground = mix(cave.floor_a.rgb, cave.floor_b.rgb, smoothstep(0.2, 0.8, ice_field));
+            ground = mix(ground, cave.accent.rgb, crack * 0.50);
+            ground = mix(ground, cave.moss.rgb, snow * 0.72);
+            ground = mix(ground, cave.accent.rgb * 1.15, crystal_sparkle * 0.32);
+            wet = (1.0 - snow) * 0.85;
+            let floor_rough = mix(0.14, 0.82, snow);
+            let floor_refl = mix(0.74, 0.30, snow);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+            reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
+        }
+    } else if (mode == 9) {
+        // Red canyon sandstone: dramatic warped Navajo sedimentary strata
+        // (terracotta, ochre, cream, ironstone) and wind-rippled desert sand.
+        let warp = fbm(wp * 0.55 + vec3(4.1, 0.8, 6.2));
+        let grain = vnoise(wp * 16.0);
+        if (floor_w < 1.0) {
+            let y_strata = wp.y * 7.2 + warp * 3.8 + (macro_var - 0.5) * 1.4;
+            let band_a = sin(y_strata) * 0.5 + 0.5;
+            let band_b = sin(y_strata * 2.3 + 1.4) * 0.5 + 0.5;
+            let cream_vein = smoothstep(0.84, 0.96, sin(y_strata * 1.5 + 0.6) * 0.5 + 0.5);
+            let iron_band = smoothstep(0.82, 0.95, sin(y_strata * 0.85 + 2.8) * 0.5 + 0.5);
+            wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, smoothstep(0.15, 0.85, band_a * 0.65 + band_b * 0.35));
+            wall = mix(wall, cave.moss.rgb, cream_vein * 0.45);
+            wall = mix(wall, cave.accent.rgb, iron_band * 0.48);
+            wall *= 0.88 + 0.22 * grain;
+            let strata_slope = cos(y_strata) * 0.9 + cos(y_strata * 2.3 + 1.4) * 0.45;
+            detail_grad += vec3(0.0, strata_slope, 0.0) * 1.15 * (1.0 - floor_w);
+            roughness_override = 0.92;
+        }
+        if (floor_w > 0.0) {
+            let drift_mask = smoothstep(0.32, 0.64, fbm(wp * 0.65 + vec3(9.0, 0.0, 3.0)) + (macro_var - 0.5) * 0.25);
+            let ripple_phase = (wp.x * 11.0 + wp.z * 6.5) + fbm(wp * 1.4) * 3.2;
+            let ripple = sin(ripple_phase) * 0.5 + 0.5;
+            let bedrock = mix(cave.floor_a.rgb, cave.wall_b.rgb * 0.82, fbm(wp * 1.2));
+            let sand = mix(cave.floor_b.rgb * 0.80, cave.moss.rgb * 0.96, ripple * 0.78 + 0.12);
+            ground = mix(bedrock, sand, drift_mask) * (0.90 + 0.18 * grain);
+            let crack_d = abs(fbm(wp * vec3(1.5, 0.0, 1.5) + vec3(2.0, 0.0, 8.0)) - 0.5);
+            let crack_seg = smoothstep(0.50, 0.76, fbm(wp * vec3(1.1, 0.0, 1.1) + vec3(13.0, 0.0, 5.0)));
+            let crack = smoothstep(0.016, 0.003, crack_d) * crack_seg * (1.0 - drift_mask * 0.9);
+            ground *= 1.0 - 0.38 * crack;
+            let ripple_slope = cos(ripple_phase) * drift_mask;
+            detail_grad += vec3(ripple_slope * 0.85, 0.0, ripple_slope * 0.50) * 1.45 * floor_w;
+            roughness_override = mix(0.90, 0.95, drift_mask);
+        }
+    } else if (mode == 10) {
+        // Overgrown mossy granite barrow/crypt: coarse speckled granite blocks
+        // (quartz/feldspar/biotite grain) with lush emerald moss in joints.
+        let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+        let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > abs(n.z));
+        let speckle_hi = smoothstep(0.76, 0.92, vnoise(wp * 26.0));
+        let speckle_lo = smoothstep(0.76, 0.92, vnoise(wp * 24.0 + vec3(7.3, 2.1, 4.9)));
+        let moss_zone = fbm(wp * 0.65 + vec3(5.2, 1.4, 8.3)) + (macro_var - 0.5) * 0.30;
+        if (floor_w < 1.0) {
+            let course_h = 0.54;
+            let block_w = 1.15;
+            let row = floor((wp.y + 0.5) / course_h);
+            let along = face_u / block_w + hash(vec3(row, 9.0, 0.0)) * 0.7;
+            let coords = vec2(fract(along), fract((wp.y + 0.5) / course_h));
+            let edge = min(coords, vec2(1.0) - coords) * vec2(block_w, course_h);
+            let wobble = (vnoise(wp * 9.0) - 0.5) * 0.030;
+            let dist = min(edge.x, edge.y) + wobble;
+            let joint = smoothstep(0.004, 0.030, dist);
+            let block_val = hash(vec3(floor(along), row, 2.0));
+            var stone = mix(cave.wall_a.rgb, cave.wall_b.rgb, 0.20 + 0.65 * block_val);
+            // Salt-and-pepper granite mineral speckle.
+            stone = mix(stone, cave.accent.rgb, speckle_hi * 0.26);
+            stone *= 1.0 - 0.32 * speckle_lo;
+            let bevel = 0.86 + 0.14 * smoothstep(0.015, 0.075, dist);
+            let mortar = cave.wall_a.rgb * 0.32;
+            wall = mix(mortar, stone * bevel, joint);
+            let base_damp = smoothstep(cave.player.w + 0.85, cave.player.w - 0.05, wp.y);
+            let wall_moss = smoothstep(0.46, 0.72, moss_zone + (1.0 - joint) * 0.35 + base_damp * 0.25);
+            wall = mix(wall, cave.moss.rgb * (0.75 + 0.5 * vnoise(wp * 11.0)), wall_moss * 0.72);
+            let bu = select(0.0, select(-1.0, 1.0, coords.x < 0.5), min(coords.x, 1.0 - coords.x) < 0.055);
+            let bv = select(0.0, select(-1.0, 1.0, coords.y < 0.5), min(coords.y, 1.0 - coords.y) < 0.08);
+            detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.40 * (1.0 - floor_w);
+            roughness_override = mix(0.82, 0.94, wall_moss);
+        }
+        if (floor_w > 0.0) {
+            let paving = (wp.xz + vec2(0.5)) / vec2(0.95, 0.85);
+            let lane = floor(paving.y);
+            let along = paving.x + 0.5 * (lane - 2.0 * floor(lane / 2.0));
+            let coord = fract(vec2(along, paving.y));
+            let edges = min(coord, vec2(1.0) - coord) * vec2(0.95, 0.85);
+            let dist = min(edges.x, edges.y) + (vnoise(wp * 8.0) - 0.5) * 0.025;
+            let joint = smoothstep(0.003, 0.032, dist);
+            var slab = mix(cave.floor_a.rgb, cave.floor_b.rgb, 0.22 + 0.58 * hash(vec3(floor(along), lane, 4.0)));
+            slab = mix(slab, cave.accent.rgb, speckle_hi * 0.22);
+            slab *= 1.0 - 0.28 * speckle_lo;
+            ground = mix(cave.floor_a.rgb * 0.36, slab, joint);
+            let floor_moss = smoothstep(0.45, 0.72, moss_zone + (1.0 - joint) * 0.42);
+            ground = mix(ground, cave.moss.rgb * (0.75 + 0.5 * vnoise(wp * 10.0)), floor_moss * 0.78);
+            wet = smoothstep(0.55, 0.76, fbm(wp * 0.5 + vec3(14.0, 0.0, 2.0))) * (1.0 - floor_moss) * 0.55;
+            ground *= 1.0 - 0.20 * wet;
+            let bx = select(0.0, select(-1.0, 1.0, coord.x < 0.5), min(coord.x, 1.0 - coord.x) < 0.06);
+            let bz = select(0.0, select(-1.0, 1.0, coord.y < 0.5), min(coord.y, 1.0 - coord.y) < 0.06);
+            detail_grad += vec3(bx, 0.0, bz) * 1.25 * floor_w;
+            let floor_rough = mix(0.80, 0.94, floor_moss);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+        }
+    } else if (mode == 11) {
+        // Forged ironworks vault: riveted dark-iron wall plates with brushed
+        // steel sheen, oxidized rust/verdigris patina, and tread-plate decking.
+        let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+        let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > abs(n.z));
+        let patina_n = fbm(wp * 1.3 + vec3(6.2, 2.1, 4.8)) + (macro_var - 0.5) * 0.25;
+        if (floor_w < 1.0) {
+            let plate_w = 0.95;
+            let plate_h = 0.65;
+            let col = floor(face_u / plate_w);
+            let row = floor((wp.y + 0.5) / plate_h);
+            let fu = fract(face_u / plate_w);
+            let fv = fract((wp.y + 0.5) / plate_h);
+            let seam = smoothstep(0.0, 0.028, fu) * smoothstep(0.0, 0.028, 1.0 - fu)
+                * smoothstep(0.0, 0.038, fv) * smoothstep(0.0, 0.038, 1.0 - fv);
+            let brushed = vnoise(vec3(face_u * 26.0, wp.y * 4.5, 0.0));
+            let plate_tone = hash(vec3(col, row, 7.0));
+            var iron = mix(cave.wall_a.rgb, cave.wall_b.rgb, 0.25 + 0.55 * plate_tone) * (0.86 + 0.24 * brushed);
+            // Corner rivet studs inside each iron plate.
+            let rx = min(abs(fu - 0.09), abs(fu - 0.91));
+            let ry = min(abs(fv - 0.12), abs(fv - 0.88));
+            let rivet = smoothstep(0.034, 0.014, length(vec2(rx, ry * 0.72)));
+            iron = mix(iron, iron * 1.42 + vec3(0.03), rivet);
+            let edge_near = 1.0 - smoothstep(0.02, 0.16, min(min(fu, 1.0 - fu), min(fv, 1.0 - fv)));
+            let rust = smoothstep(0.56, 0.78, patina_n + edge_near * 0.25);
+            let verdigris = smoothstep(0.66, 0.84, fbm(wp * 1.8 + vec3(15.0, 4.0, 2.0))) * (1.0 - rust);
+            iron = mix(iron, cave.accent.rgb, rust * 0.62);
+            iron = mix(iron, cave.moss.rgb, verdigris * 0.45);
+            wall = mix(cave.wall_a.rgb * 0.22, iron, seam);
+            let bu = select(0.0, select(-1.0, 1.0, fu < 0.5), min(fu, 1.0 - fu) < 0.05);
+            let bv = select(0.0, select(-1.0, 1.0, fv < 0.5), min(fv, 1.0 - fv) < 0.065);
+            detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.50 * (1.0 - floor_w);
+            roughness_override = mix(0.92, mix(0.38, 0.86, max(rust, verdigris)), seam);
+            reflectance_override = mix(0.30, mix(0.74, 0.34, max(rust, verdigris)), seam);
+        }
+        if (floor_w > 0.0) {
+            let deck = (wp.xz + vec2(0.5)) / 0.90;
+            let fx = fract(deck.x);
+            let fz = fract(deck.y);
+            let seam = smoothstep(0.0, 0.032, fx) * smoothstep(0.0, 0.032, 1.0 - fx)
+                * smoothstep(0.0, 0.032, fz) * smoothstep(0.0, 0.032, 1.0 - fz);
+            // Raised diamond-tread pattern on forged deck plates.
+            let tx = abs(fract(wp.x * 7.5 + wp.z * 7.5) - 0.5);
+            let tz = abs(fract(wp.x * 7.5 - wp.z * 7.5) - 0.5);
+            let tread = smoothstep(0.18, 0.08, min(tx, tz)) * seam;
+            let plate_tone = hash(vec3(floor(deck.x), 2.0, floor(deck.y)));
+            var deck_col = mix(cave.floor_a.rgb, cave.floor_b.rgb, 0.30 + 0.50 * plate_tone);
+            deck_col *= 0.92 + 0.24 * tread;
+            let rust = smoothstep(0.58, 0.80, patina_n);
+            deck_col = mix(deck_col, cave.accent.rgb, rust * 0.52);
+            ground = mix(cave.floor_a.rgb * 0.22, deck_col, seam);
+            let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.055);
+            let bz = select(0.0, select(-1.0, 1.0, fz < 0.5), min(fz, 1.0 - fz) < 0.055);
+            detail_grad += vec3(bx + (tread - 0.5) * 0.4, 0.0, bz + (tread - 0.5) * 0.4) * 1.25 * floor_w;
+            let floor_rough = mix(0.92, mix(0.40, 0.84, rust), seam);
+            let floor_refl = mix(0.30, mix(0.72, 0.34, rust), seam);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+            reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
+        }
+    } else if (mode == 7) {
+        // Monumental threshold ruin slate (inspired by the loading-screen worked
+        // stone): heavy weathered charcoal-slate ashlar with chipped edges,
+        // stepped base plinth, fractured flagstones, dusty violet crevices, and
+        // subtle crystalline amethyst mineral glints.
+        let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+        let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > abs(n.z));
+        let grain = vnoise(wp * 7.5);
+        let fine = vnoise(wp * 20.0);
+        let weather = fbm(wp * 0.85 + vec3(6.1, 2.3, 4.7));
+        let base_mist = smoothstep(cave.player.w + 0.50, cave.player.w - 0.05, wp.y);
+        if (floor_w < 1.0) {
+            let course_h = 0.62;
+            let block_w = 1.45;
+            let course = (wp.y + 0.5) / course_h;
             let row = floor(course);
-            let along = face_u / 1.9 + hash(vec3(row, 7.0, 0.0)) * 0.8;
+            let along = face_u / block_w + hash(vec3(row, 11.0, 0.0)) * 0.75;
             let coords = vec2(fract(along), fract(course));
-            let edge = min(coords, vec2(1.0) - coords) * vec2(1.9, 0.82);
-            let distance = min(edge.x, edge.y) + (grain - 0.5) * 0.024;
-            let block_value = hash(vec3(floor(along), row, 3.0));
-            let stone = mix(cave.wall_a.rgb, cave.wall_b.rgb, 0.20 + 0.65 * block_value);
-            let bevel = 0.86 + 0.14 * smoothstep(0.012, 0.07, distance);
-            wall = mix(cave.wall_a.rgb * 0.48, stone * bevel,
-                       smoothstep(0.003, 0.023, distance)) * (0.92 + 0.15 * grain);
+            let edge = min(coords, vec2(1.0) - coords) * vec2(block_w, course_h);
+            // Rugged chipped edges on ancient monumental ashlar blocks.
+            let chip = (grain - 0.5) * 0.036 + (fine - 0.5) * 0.018;
+            let distance = min(edge.x, edge.y) + chip;
+            let block_id = vec3(floor(along), row, 5.0);
+            let block_value = hash(block_id);
+            let warmth = hash(block_id + vec3(13.0, 7.0, 2.0));
+            var stone = mix(cave.wall_a.rgb, cave.wall_b.rgb, 0.16 + 0.72 * block_value);
+            // Cool indigo-slate vs warm weathered taupe-slate blocks.
+            stone *= mix(vec3(0.92, 0.94, 1.08), vec3(1.08, 1.00, 0.92), warmth);
+            let pit = smoothstep(0.72, 0.90, vnoise(wp * 16.0 + vec3(2.4)));
+            let fissure_n = abs(fbm(wp * 2.2 + vec3(3.0, 1.0, 9.0)) - 0.5);
+            let fissure = smoothstep(0.028, 0.004, fissure_n) * smoothstep(0.45, 0.74, weather);
+            stone *= (0.86 + 0.22 * grain) * (1.0 - 0.28 * pit) * (1.0 - 0.42 * fissure);
+            // Stepped base plinth ledge and crisp course bevels.
+            let plinth_band = smoothstep(0.28, 0.20, abs(wp.y - (cave.player.w + 0.26)));
+            let bevel_lit = 0.92 + 0.14 * smoothstep(0.82, 0.96, coords.y)
+                - 0.12 * smoothstep(0.18, 0.04, coords.y)
+                + 0.08 * plinth_band;
+            let edge_bevel = 0.78 + 0.22 * smoothstep(0.010, 0.072, distance);
+            let joint_mask = smoothstep(0.004, 0.028, distance);
+            let mortar = cave.wall_a.rgb * 0.26;
+            wall = mix(mortar, stone * bevel_lit * edge_bevel, joint_mask);
+            // Subtle cool violet-slate ruin mist settling in joints near floor base.
+            wall = mix(wall, cave.moss.rgb * 0.85, base_mist * (1.0 - joint_mask * 0.65) * 0.36);
+            // Sparse crystalline amethyst micro-flecks catching light in dark slate.
+            fleck = smoothstep(0.93, 0.985, vnoise(wp * 19.0)) * joint_mask;
+            wall = mix(wall, cave.accent.rgb, fleck * 0.42);
+            let bu = select(0.0, select(-1.0, 1.0, coords.x < 0.5), min(coords.x, 1.0 - coords.x) < 0.055);
+            let bv = select(0.0, select(-1.0, 1.0, coords.y < 0.5), min(coords.y, 1.0 - coords.y) < 0.08);
+            detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.55 * (1.0 - floor_w);
+            roughness_override = mix(0.96, 0.78 + 0.12 * pit, joint_mask);
+        }
+        if (floor_w > 0.0) {
+            let paving = (wp.xz + vec2(0.5)) / vec2(1.15, 0.85);
+            let lane = floor(paving.y);
+            let along = paving.x + 0.5 * (lane - 2.0 * floor(lane / 2.0));
+            let coord = fract(vec2(along, paving.y));
+            let edges = min(coord, vec2(1.0) - coord) * vec2(1.15, 0.85);
+            let edge_dist = min(edges.x, edges.y) + (grain - 0.5) * 0.026 + (fine - 0.5) * 0.012;
+            let joint = smoothstep(0.003, 0.032, edge_dist);
+            let slab_id = vec3(floor(along), lane, 17.0);
+            let slab_val = hash(slab_id);
+            let slab_warm = hash(slab_id + vec3(11.0, 3.0, 19.0));
+            var slab = mix(cave.floor_a.rgb, cave.floor_b.rgb, 0.20 + 0.60 * slab_val + 0.16 * grain);
+            slab *= mix(vec3(0.91, 0.93, 1.08), vec3(1.08, 1.00, 0.92), slab_warm);
+            // Segmented angular slab fractures + worn torch-catching slab centers.
+            let crack_d = abs(fbm(wp * vec3(1.9, 0.0, 1.9) + vec3(7.0, 0.0, 3.0)) - 0.5);
+            let crack_seg = smoothstep(0.46, 0.76, fbm(wp * vec3(1.2, 0.0, 1.2) + vec3(15.0, 0.0, 6.0)));
+            let hairline = smoothstep(0.018, 0.003, crack_d) * crack_seg;
+            slab *= (0.90 + 0.18 * fine) * (1.0 - 0.44 * hairline);
+            let bevel = 0.84 + 0.16 * smoothstep(0.014, 0.070, edge_dist);
+            let mortar = cave.floor_a.rgb * 0.30;
+            ground = mix(mortar, slab * bevel, joint);
+            // Dusty violet mist settling in recessed flagstone joints.
+            ground = mix(ground, cave.moss.rgb * 0.80, (1.0 - joint) * 0.32);
+            let bx = select(0.0, select(-1.0, 1.0, coord.x < 0.5), min(coord.x, 1.0 - coord.x) < 0.05);
+            let bz = select(0.0, select(-1.0, 1.0, coord.y < 0.5), min(coord.y, 1.0 - coord.y) < 0.06);
+            detail_grad += vec3(bx, 0.0, bz) * 1.40 * floor_w;
+            let floor_rough = mix(0.96, mix(0.80, 0.58, smoothstep(0.32, 0.72, weather)), joint);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+        }
+    } else if (mode == 6) {
+        // Ancient dressed ashlar blocks and worn cistern paving.
+        // World-space bed joints continue cleanly across mesh chunks.
+        let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+        let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > abs(n.z));
+        let grain = vnoise(wp * 6.0);
+        let fine = vnoise(wp * 18.0);
+        let weather = fbm(wp * 0.75 + vec3(4.2, 1.7, 8.9));
+        let base_damp = smoothstep(cave.player.w + 0.55, cave.player.w - 0.05, wp.y);
+        if (floor_w < 1.0) {
+            let course_h = 0.82;
+            let block_w = 1.9;
+            let course = (wp.y + 0.5) / course_h;
+            let row = floor(course);
+            let along = face_u / block_w + hash(vec3(row, 7.0, 0.0)) * 0.8;
+            let coords = vec2(fract(along), fract(course));
+            let edge = min(coords, vec2(1.0) - coords) * vec2(block_w, course_h);
+            let chip = (grain - 0.5) * 0.026 + (fine - 0.5) * 0.012;
+            let distance = min(edge.x, edge.y) + chip;
+            let block_id = vec3(floor(along), row, 3.0);
+            let block_value = hash(block_id);
+            let warmth = hash(block_id + vec3(19.0, 5.0, 11.0));
+            // Subtle warm sandstone vs cool weathered limestone block variation.
+            var stone = mix(cave.wall_a.rgb, cave.wall_b.rgb, 0.18 + 0.68 * block_value);
+            stone *= mix(vec3(0.95, 0.97, 1.03), vec3(1.05, 1.00, 0.93), warmth);
+            // Dressed chisel-band grain + weathered pitting.
+            let chisel = 0.95 + 0.08 * sin(face_u * 26.0 + wp.y * 6.0 + grain * 4.0);
+            let pit = smoothstep(0.76, 0.90, vnoise(wp * 14.0 + vec3(3.1)));
+            stone *= chisel * (0.90 + 0.16 * grain) * (1.0 - 0.22 * pit);
+            // Soft upper bevel highlight and lower bevel shadow on each course.
+            let bevel_lit = 0.94 + 0.11 * smoothstep(0.84, 0.96, coords.y)
+                - 0.10 * smoothstep(0.16, 0.04, coords.y);
+            let edge_bevel = 0.84 + 0.16 * smoothstep(0.012, 0.075, distance);
+            let joint_mask = smoothstep(0.004, 0.026, distance);
+            // Cistern waterline dampness and mineral silt near wall feet.
+            let silt = base_damp * (0.55 + 0.45 * weather);
+            let mortar = cave.wall_a.rgb * 0.36;
+            wall = mix(mortar, stone * bevel_lit * edge_bevel, joint_mask);
+            wall *= 1.0 - 0.26 * silt;
+            wall = mix(wall, cave.moss.rgb * 0.75, silt * smoothstep(0.55, 0.82, weather) * 0.32);
+            // Bevel normal along ashlar mortar joints.
+            let du = (smoothstep(0.0, 0.055, coords.x) - smoothstep(0.945, 1.0, coords.x)) - 0.0;
+            let dv = (smoothstep(0.0, 0.08, coords.y) - smoothstep(0.92, 1.0, coords.y)) - 0.0;
+            let bevel_u = select(0.0, select(-1.0, 1.0, coords.x < 0.5), min(coords.x, 1.0 - coords.x) < 0.045);
+            let bevel_v = select(0.0, select(-1.0, 1.0, coords.y < 0.5), min(coords.y, 1.0 - coords.y) < 0.065);
+            detail_grad += (u_axis * bevel_u * (1.0 - abs(du) * 0.15) + vec3(0.0, 1.0, 0.0) * bevel_v * (1.0 - abs(dv) * 0.15)) * 1.35 * (1.0 - floor_w);
+            roughness_override = mix(0.96, mix(0.84, 0.56, silt * 0.65), joint_mask);
         }
         if (floor_w > 0.0) {
             let paving = (wp.xz + vec2(0.5)) / vec2(1.45, 1.05);
@@ -252,32 +556,67 @@ fn fragment(
             let along = paving.x + 0.5 * (lane - 2.0 * floor(lane / 2.0));
             let coord = fract(vec2(along, paving.y));
             let edges = min(coord, vec2(1.0) - coord) * vec2(1.45, 1.05);
-            let joint = smoothstep(0.0, 0.024, min(edges.x, edges.y) + (grain - 0.5) * 0.012);
-            let slab = mix(cave.floor_a.rgb, cave.floor_b.rgb,
-                           0.26 + 0.46 * hash(vec3(floor(along), lane, 13.0)) + 0.17 * grain);
-            ground = mix(cave.floor_a.rgb * 0.54, slab, joint);
+            let edge_dist = min(edges.x, edges.y) + (grain - 0.5) * 0.015;
+            let joint = smoothstep(0.002, 0.026, edge_dist);
+            let slab_id = vec3(floor(along), lane, 13.0);
+            let slab_val = hash(slab_id);
+            let slab_warm = hash(slab_id + vec3(7.0, 23.0, 2.0));
+            var slab = mix(cave.floor_a.rgb, cave.floor_b.rgb, 0.22 + 0.54 * slab_val + 0.16 * grain);
+            slab *= mix(vec3(0.94, 0.97, 1.02), vec3(1.05, 1.00, 0.93), slab_warm);
+            // Subtle worn foot-traffic sheen and occasional hairline slab fractures.
+            let wear = smoothstep(0.32, 0.72, weather);
+            let crack_field = abs(fbm(wp * vec3(1.6, 0.0, 1.6) + vec3(2.3, 0.0, 7.1)) - 0.5);
+            let hairline = smoothstep(0.012, 0.002, crack_field) * smoothstep(0.55, 0.78, hash(slab_id + vec3(1.0, 0.0, 9.0)));
+            slab *= (0.94 + 0.12 * fine) * (1.0 - 0.34 * hairline);
+            let bevel = 0.90 + 0.10 * smoothstep(0.015, 0.065, edge_dist);
+            let mortar = cave.floor_a.rgb * 0.44;
+            ground = mix(mortar, slab * bevel, joint);
+            wet = smoothstep(0.58, 0.78, fbm(wp * 0.55 + vec3(14.0, 0.0, 5.0))) * joint * 0.55;
+            ground *= 1.0 - 0.16 * wet;
+            let bx = select(0.0, select(-1.0, 1.0, coord.x < 0.5), min(coord.x, 1.0 - coord.x) < 0.035);
+            let bz = select(0.0, select(-1.0, 1.0, coord.y < 0.5), min(coord.y, 1.0 - coord.y) < 0.045);
+            detail_grad += vec3(bx, 0.0, bz) * 1.15 * floor_w;
+            let floor_rough = mix(0.96, mix(0.84, 0.66, wear * 0.6), joint);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
     } else if (mode == 1 || mode == 5) {
-        // Coursed ashlar stone masonry (Haunted Chapel, Rogue dungeon, Grey Nave).
+        // Coursed stone masonry (Haunted Chapel, Rogue dungeon, Grey Nave).
+        let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
+        let broad = fbm(wp * 0.65 + vec3(5.3, 2.1, 8.7));
         if (floor_w < 1.0) {
             let u = select(wp.x, wp.z, abs(n.x) > 0.5);
             let course_h = 0.25;
             let block_w = 0.50;
             let row = floor(wp.y / course_h);
-            let stagger = (row - floor(row * 0.5) * 2.0) * (block_w * 0.5);
+            let stagger = (row - floor(row * 0.5) * 2.0) * (block_w * 0.5)
+                + (hash(vec3(row, 4.1, 0.0)) - 0.5) * 0.08;
             let col = floor((u + stagger) / block_w);
             let fu = fract((u + stagger) / block_w);
             let fv = fract(wp.y / course_h);
-            let mortar_u = smoothstep(0.0, 0.045, fu) * smoothstep(0.0, 0.045, 1.0 - fu);
-            let mortar_v = smoothstep(0.0, 0.075, fv) * smoothstep(0.0, 0.075, 1.0 - fv);
+            let edge_wobble = (vnoise(wp * 14.0) - 0.5) * 0.025;
+            let mortar_u = smoothstep(0.0, 0.048, fu + edge_wobble) * smoothstep(0.0, 0.048, 1.0 - fu - edge_wobble);
+            let mortar_v = smoothstep(0.0, 0.075, fv + edge_wobble) * smoothstep(0.0, 0.075, 1.0 - fv - edge_wobble);
             let block_mask = mortar_u * mortar_v;
-            let block_tone = hash(vec3(col, row, floor(wp.x + wp.z) * 0.25));
-            let grain = 0.92 + 0.14 * vnoise(wp * 16.0);
-            let bevel = 0.94 + 0.10 * smoothstep(0.75, 0.92, fv) - 0.08 * smoothstep(0.22, 0.08, fv);
-            let stone = mix(cave.wall_a.rgb, cave.wall_b.rgb, block_tone) * grain * bevel;
-            let foot_grime = 1.0 - 0.18 * smoothstep(cave.player.w + 0.35, cave.player.w, wp.y);
-            let mortar = cave.wall_a.rgb * 0.30;
+            let block_id = vec3(col, row, floor(wp.x + wp.z) * 0.25);
+            let block_tone = hash(block_id);
+            let block_tint = hash(block_id + vec3(11.0, 3.0, 7.0));
+            let grain = 0.88 + 0.22 * vnoise(wp * 16.0);
+            let pit = smoothstep(0.78, 0.92, vnoise(wp * 24.0 + vec3(9.0)));
+            let bevel = 0.92 + 0.12 * smoothstep(0.74, 0.92, fv) - 0.10 * smoothstep(0.24, 0.08, fv);
+            var stone = mix(cave.wall_a.rgb, cave.wall_b.rgb, block_tone) * grain * bevel * (1.0 - 0.22 * pit);
+            // Subtle cool-slate vs warm-weathered block tint variety.
+            stone *= mix(vec3(0.94, 0.96, 1.04), vec3(1.05, 1.01, 0.94), block_tint);
+            let foot_damp = smoothstep(cave.player.w + 0.42, cave.player.w - 0.02, wp.y);
+            let foot_grime = 1.0 - 0.24 * foot_damp * (0.6 + 0.4 * broad);
+            let mortar = cave.wall_a.rgb * 0.28;
             wall = mix(mortar, stone * foot_grime, block_mask);
+            // Faint damp lichen/moss creeping into lower wall mortar joints.
+            let joint_moss = (1.0 - block_mask) * foot_damp * smoothstep(0.45, 0.78, broad);
+            wall = mix(wall, vec3(0.14, 0.18, 0.13), joint_moss * 0.35);
+            let bu = select(0.0, select(-1.0, 1.0, fu < 0.5), min(fu, 1.0 - fu) < 0.09);
+            let bv = select(0.0, select(-1.0, 1.0, fv < 0.5), min(fv, 1.0 - fv) < 0.13);
+            detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.45 * (1.0 - floor_w);
+            roughness_override = mix(0.96, 0.80, block_mask);
         }
         if (floor_w > 0.0) {
             let tile = 0.50;
@@ -286,17 +625,29 @@ fn fragment(
             let tx = floor((wp.x + stagger) / tile);
             let fx = fract((wp.x + stagger) / tile);
             let fz = fract(wp.z / tile);
-            let joint = smoothstep(0.0, 0.045, fx) * smoothstep(0.0, 0.045, 1.0 - fx)
-                * smoothstep(0.0, 0.045, fz) * smoothstep(0.0, 0.045, 1.0 - fz);
-            let slab_tone = hash(vec3(tx, 3.0, tz));
-            let grain = 0.92 + 0.14 * vnoise(wp * 12.0);
-            let wear = 0.94 + 0.12 * fbm(wp * 0.8);
-            let slab = mix(cave.floor_a.rgb, cave.floor_b.rgb, slab_tone) * grain * wear;
-            let mortar = cave.floor_a.rgb * 0.38;
+            let wobble = (vnoise(wp * 13.0) - 0.5) * 0.02;
+            let joint = smoothstep(0.0, 0.048, fx + wobble) * smoothstep(0.0, 0.048, 1.0 - fx - wobble)
+                * smoothstep(0.0, 0.048, fz + wobble) * smoothstep(0.0, 0.048, 1.0 - fz - wobble);
+            let slab_id = vec3(tx, 3.0, tz);
+            let slab_tone = hash(slab_id);
+            let slab_tint = hash(slab_id + vec3(5.0, 1.0, 17.0));
+            let grain = 0.89 + 0.20 * vnoise(wp * 14.0);
+            let wear = 0.90 + 0.18 * broad;
+            let crack_v = abs(fbm(wp * vec3(2.2, 0.0, 2.2) + vec3(4.0, 0.0, 1.0)) - 0.5);
+            let cracked = smoothstep(0.015, 0.002, crack_v) * smoothstep(0.68, 0.85, hash(slab_id + vec3(9.0, 0.0, 2.0)));
+            var slab = mix(cave.floor_a.rgb, cave.floor_b.rgb, slab_tone) * grain * wear * (1.0 - 0.36 * cracked);
+            slab *= mix(vec3(0.95, 0.97, 1.03), vec3(1.04, 1.01, 0.95), slab_tint);
+            let mortar = cave.floor_a.rgb * 0.34;
             ground = mix(mortar, slab, joint);
+            let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.08);
+            let bz = select(0.0, select(-1.0, 1.0, fz < 0.5), min(fz, 1.0 - fz) < 0.08);
+            detail_grad += vec3(bx, 0.0, bz) * 1.15 * floor_w;
+            let floor_rough = mix(0.96, mix(0.84, 0.68, smoothstep(0.35, 0.72, broad)), joint);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
     } else if (mode == 2) {
-        // Planked timber walls and wide floorboards (Haunted Chapel Vestry).
+        // Planked timber walls and wide waxed floorboards (Haunted Chapel Vestry).
+        let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
         if (floor_w < 1.0) {
             let u = select(wp.x, wp.z, abs(n.x) > 0.5);
             let plank_h = 0.25;
@@ -309,11 +660,33 @@ fn fragment(
             let seam_v = smoothstep(0.0, 0.065, fv) * smoothstep(0.0, 0.065, 1.0 - fv);
             let seam_u = smoothstep(0.0, 0.018, fu) * smoothstep(0.0, 0.018, 1.0 - fu);
             let plank_mask = seam_v * seam_u;
-            let plank_tone = hash(vec3(col, row, 7.3));
-            let grain = sin(wp.y * 44.0 + fbm(vec3(u * 1.4, wp.y * 9.0, 0.0)) * 5.0) * 0.5 + 0.5;
-            let wood = mix(cave.wall_a.rgb, cave.wall_b.rgb, plank_tone) * (0.86 + 0.22 * grain);
-            let seam = cave.wall_a.rgb * 0.30;
-            wall = mix(seam, wood, plank_mask);
+            let plank_id = vec3(col, row, 7.3);
+            let plank_tone = hash(plank_id);
+            let plank_warm = hash(plank_id + vec3(3.0, 11.0, 1.0));
+            // Cathedral wood grain + occasional dark knot.
+            let warp = fbm(vec3(u * 1.4, wp.y * 8.5, plank_tone * 7.0));
+            let grain = sin(wp.y * 48.0 + warp * 6.5) * 0.5 + 0.5;
+            let fine_fiber = vnoise(vec3(u * 6.0, wp.y * 38.0, 0.0));
+            let knot_u = hash(plank_id + vec3(5.0, 2.0, 0.0)) * 0.6 + 0.2;
+            let knot_v = hash(plank_id + vec3(2.0, 9.0, 0.0)) * 0.5 + 0.25;
+            let knot_d = length(vec2((fu - knot_u) * 3.8, (fv - knot_v) * 1.3));
+            let knot = smoothstep(0.20, 0.05, knot_d) * step(0.62, hash(plank_id + vec3(13.0, 0.0, 0.0)));
+            // Subtle forged nail pegs near butt joints.
+            let nail_x = min(abs(fu - 0.055), abs(fu - 0.945));
+            let nail_y = min(abs(fv - 0.28), abs(fv - 0.72));
+            let nail = smoothstep(0.018, 0.008, length(vec2(nail_x * 2.5, nail_y * 0.55)));
+            var wood = mix(cave.wall_a.rgb, cave.wall_b.rgb, plank_tone)
+                * (0.82 + 0.22 * grain + 0.08 * fine_fiber);
+            wood *= mix(vec3(0.92, 0.95, 1.00), vec3(1.08, 1.00, 0.90), plank_warm);
+            wood *= 1.0 - 0.42 * knot;
+            wood = mix(wood, vec3(0.05, 0.045, 0.04), nail * 0.80);
+            let baseboard = 1.0 - 0.20 * smoothstep(cave.player.w + 0.28, cave.player.w, wp.y);
+            let seam = cave.wall_a.rgb * 0.24;
+            wall = mix(seam, wood * baseboard, plank_mask);
+            let bv = select(0.0, select(-1.0, 1.0, fv < 0.5), min(fv, 1.0 - fv) < 0.10);
+            let bu = select(0.0, select(-1.0, 1.0, fu < 0.5), min(fu, 1.0 - fu) < 0.03);
+            detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * (bv + (grain - 0.5) * 0.35)) * 1.25 * (1.0 - floor_w);
+            roughness_override = mix(0.92, 0.64 + 0.14 * (1.0 - grain), plank_mask);
         }
         if (floor_w > 0.0) {
             let plank_w = 0.25;
@@ -326,69 +699,169 @@ fn fragment(
             let seam_z = smoothstep(0.0, 0.06, fz) * smoothstep(0.0, 0.06, 1.0 - fz);
             let seam_x = smoothstep(0.0, 0.018, fx) * smoothstep(0.0, 0.018, 1.0 - fx);
             let board_mask = seam_z * seam_x;
-            let board_tone = hash(vec3(col, 2.0, board));
-            let grain = sin(wp.z * 42.0 + fbm(vec3(wp.x * 1.2, 0.0, wp.z * 10.0)) * 5.0) * 0.5 + 0.5;
-            let wood = mix(cave.floor_a.rgb, cave.floor_b.rgb, board_tone) * (0.86 + 0.22 * grain);
-            let seam = cave.floor_a.rgb * 0.32;
+            let board_id = vec3(col, 2.0, board);
+            let board_tone = hash(board_id);
+            let board_warm = hash(board_id + vec3(7.0, 4.0, 13.0));
+            let warp = fbm(vec3(wp.x * 1.2, board_tone * 5.0, wp.z * 9.5));
+            let grain = sin(wp.z * 44.0 + warp * 6.0) * 0.5 + 0.5;
+            let fine_fiber = vnoise(vec3(wp.x * 5.0, 0.0, wp.z * 36.0));
+            let wear = fbm(wp * 0.7 + vec3(2.0, 0.0, 9.0));
+            let nail_x = min(abs(fx - 0.05), abs(fx - 0.95));
+            let nail_z = min(abs(fz - 0.28), abs(fz - 0.72));
+            let nail = smoothstep(0.018, 0.008, length(vec2(nail_x * 2.8, nail_z * 0.55)));
+            var wood = mix(cave.floor_a.rgb, cave.floor_b.rgb, board_tone)
+                * (0.82 + 0.22 * grain + 0.08 * fine_fiber);
+            wood *= mix(vec3(0.93, 0.96, 1.01), vec3(1.07, 1.00, 0.91), board_warm);
+            wood *= 0.92 + 0.16 * wear;
+            wood = mix(wood, vec3(0.05, 0.045, 0.04), nail * 0.75);
+            let seam = cave.floor_a.rgb * 0.26;
             ground = mix(seam, wood, board_mask);
-            wet = 0.20 * board_mask;
+            wet = (0.16 + 0.18 * smoothstep(0.35, 0.75, wear)) * board_mask;
+            let bz = select(0.0, select(-1.0, 1.0, fz < 0.5), min(fz, 1.0 - fz) < 0.09);
+            let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.03);
+            detail_grad += vec3(bx, 0.0, bz + (grain - 0.5) * 0.30) * 1.15 * floor_w;
+            let floor_rough = mix(0.92, 0.50 + 0.18 * (1.0 - grain), board_mask);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
     } else if (mode == 3) {
-        // Natural limestone cave: pale fluted flowstone ribs, thin mineral bands, damp sheen.
+        // Natural karst limestone cave: fluted flowstone ribs, warm calcite mineral
+        // veins, travertine rimstone floor terraces, dissolution crevices, damp sheen.
+        let strata_warp = fbm(wp * 0.55 + vec3(3.1, 0.7, 5.4));
         if (floor_w < 1.0) {
             let broad = fbm(wp * 0.5);
-            let flutes = sin((wp.x + wp.z) * 10.0 + fbm(wp * 1.2) * 3.5) * 0.5 + 0.5;
-            let bands = sin(wp.y * 7.5 + fbm(wp * 0.6) * 2.0) * 0.5 + 0.5;
-            wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, smoothstep(0.25, 0.75, broad));
-            wall *= 0.84 + 0.22 * flutes;
-            wall = mix(wall, cave.accent.rgb, smoothstep(0.84, 0.96, bands) * 0.32);
+            let flute_phase = (wp.x + wp.z) * 8.5 + fbm(wp * 1.1) * 3.8;
+            let flutes = sin(flute_phase) * 0.5 + 0.5;
+            let bands = sin(wp.y * 8.2 + strata_warp * 3.4) * 0.5 + 0.5;
+            let fine_vein = smoothstep(0.86, 0.97, sin(wp.y * 19.0 + strata_warp * 6.0) * 0.5 + 0.5);
+            let crevice = smoothstep(0.38, 0.16, fbm(wp * 2.8 + vec3(7.0, 2.0, 4.0)));
+            wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, smoothstep(0.22, 0.78, broad));
+            // Cool limestone shadow crevices vs warm fluted calcite ridges.
+            wall *= 0.80 + 0.26 * flutes;
+            wall = mix(wall, wall * vec3(0.76, 0.80, 0.86), crevice * 0.55);
+            wall = mix(wall, cave.accent.rgb, (smoothstep(0.80, 0.96, bands) * 0.30 + fine_vein * 0.24));
+            // Damp mineral seepage sheen near wall base and along flutes.
+            let wall_damp = smoothstep(0.45, 0.75, flutes) * (0.45 + 0.55 * smoothstep(cave.player.w + 1.2, cave.player.w, wp.y));
+            let flute_slope = cos(flute_phase);
+            detail_grad += vec3(flute_slope * 0.7, cos(wp.y * 8.2 + strata_warp * 3.4) * 0.45, flute_slope * 0.7) * 1.1 * (1.0 - floor_w);
+            roughness_override = mix(0.68, 0.36, wall_damp);
+            reflectance_override = mix(0.36, 0.56, wall_damp);
         }
         if (floor_w > 0.0) {
-            let broad = fbm(wp * 1.4);
-            ground = mix(cave.floor_a.rgb, cave.floor_b.rgb, broad);
-            wet = smoothstep(0.42, 0.62, fbm(wp * 0.65 + vec3(19.0, 1.0, 7.0)));
-            ground *= 1.0 - 0.22 * wet;
+            // Travertine rimstone terraces + calcite grit + dissolution cracks + wet pools.
+            let broad = fbm(wp * 0.9 + vec3(2.0, 0.0, 6.0));
+            let terrace_field = fbm(wp * 0.55 + vec3(19.0, 1.0, 7.0));
+            let pool = smoothstep(0.44, 0.62, terrace_field);
+            // Stepped travertine rim rings around damp pools.
+            let rim_wave = fract(terrace_field * 7.5);
+            let rim_crest = smoothstep(0.0, 0.16, rim_wave) * smoothstep(0.42, 0.18, rim_wave)
+                * smoothstep(0.28, 0.55, terrace_field);
+            let grit = smoothstep(0.72, 0.88, vnoise(wp * 11.0)) * (1.0 - pool * 0.7);
+            // Short, organically segmented karst dissolution crevices (no looping isolines).
+            let crack_d = abs(fbm(wp * vec3(1.6, 0.0, 1.6) + vec3(5.0, 0.0, 2.0)) - 0.5);
+            let crack_seg = smoothstep(0.54, 0.78, fbm(wp * vec3(1.1, 0.0, 1.1) + vec3(17.0, 0.0, 9.0)));
+            let fissure = smoothstep(0.015, 0.002, crack_d) * crack_seg * (1.0 - pool * 0.85);
+            ground = mix(cave.floor_a.rgb, cave.floor_b.rgb, smoothstep(0.22, 0.78, broad));
+            ground = mix(ground, cave.accent.rgb, rim_crest * 0.24);
+            ground = mix(ground, ground * 1.24 + vec3(0.02), grit * 0.42);
+            ground *= 1.0 - 0.34 * fissure;
+            // Subtle mineral-teal seepage tint in deepest wet pools.
+            wet = pool;
+            ground = mix(ground, ground * vec3(0.72, 0.78, 0.82), wet * 0.65);
+            // Tiny calcite mineral sparkle on dry travertine rims.
+            let calcite_glint = smoothstep(0.92, 0.98, vnoise(wp * 22.0)) * (1.0 - wet * 0.5);
+            ground = mix(ground, cave.accent.rgb * 1.15, calcite_glint * 0.25);
+            let rim_slope = cos(terrace_field * 7.5 * 6.28318);
+            detail_grad += vec3(rim_slope * 0.6, 0.0, -rim_slope * 0.6) * 0.85 * floor_w;
+            let floor_rough = mix(0.64, 0.18, wet);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+            let floor_refl = mix(0.36, 0.64, wet);
+            reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
         }
     } else if (mode == 4) {
-        // Cooled volcanic tube: matte charcoal basalt, ropy floor folds, sparse rust stains.
+        // Cooled volcanic tube: vesicular charcoal basalt, cooling fractures,
+        // layered pahoehoe ropy floor folds with glassy crests, streaky iron-oxide rust,
+        // and powdery pale volcanic ash in crevices.
+        let pits = vnoise(wp * 22.0);
         if (floor_w < 1.0) {
-            let broad = fbm(wp * 0.6);
-            wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, broad);
-            let crack = 1.0 - smoothstep(0.18, 0.42, fbm(wp * 3.2 + vec3(4.0)));
-            wall *= 1.0 - 0.40 * crack;
-            let rust = smoothstep(0.68, 0.82, fbm(wp * 1.6 + vec3(9.0, 2.0, 5.0)));
-            wall = mix(wall, cave.accent.rgb, rust * 0.45);
+            let broad = fbm(wp * 0.65);
+            wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, smoothstep(0.2, 0.8, broad));
+            // Polygonal cooling cracks & subtle vertical columnar joint hints.
+            let crack_n = abs(fbm(wp * 2.4 + vec3(4.0, 1.0, 7.0)) - 0.5);
+            let crack = smoothstep(0.045, 0.008, crack_n);
+            let col_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+            let col_joint = smoothstep(0.06, 0.01, abs(fract(col_u * 2.1 + fbm(wp * 0.6) * 0.25) - 0.5));
+            let pore = smoothstep(0.74, 0.90, pits);
+            wall *= (1.0 - 0.52 * crack) * (1.0 - 0.24 * col_joint) * (1.0 - 0.20 * pore);
+            // Streaky iron-oxide rust crust hugging cracks and vertical drips (not soft blobs).
+            let streak_n = fbm(vec3(wp.x * 2.4, wp.y * 0.85, wp.z * 2.4) + vec3(9.0, 2.0, 5.0));
+            let rust = smoothstep(0.58, 0.76, streak_n) * (0.35 + 0.65 * smoothstep(0.09, 0.015, crack_n));
+            wall = mix(wall, cave.accent.rgb * (0.85 + 0.30 * pits), rust * 0.58);
+            // Faint glassy obsidian sheen on unweathered dark basalt facets.
+            let glassy = (1.0 - rust) * (1.0 - crack) * smoothstep(0.52, 0.82, broad);
+            detail_grad += vec3((pits - 0.5) * 1.4, (broad - 0.5) * 0.8, (pits - 0.5) * 1.4) * (1.0 - floor_w);
+            roughness_override = mix(0.92, 0.56, glassy * 0.65);
+            reflectance_override = mix(0.32, 0.52, glassy * 0.65);
         }
         if (floor_w > 0.0) {
-            let folds = sin((wp.x * 7.0 + wp.z * 5.0) + fbm(wp * 1.8) * 4.5) * 0.5 + 0.5;
-            ground = mix(cave.floor_a.rgb, cave.floor_b.rgb, folds);
-            let rust = smoothstep(0.72, 0.86, fbm(wp * 1.5 + vec3(3.0, 0.0, 11.0)));
-            ground = mix(ground, cave.accent.rgb, rust * 0.40);
+            // Layered pahoehoe ropy lava folds: crisp crests + dark folded troughs.
+            let flow_warp = fbm(wp * 1.5 + vec3(1.7, 0.0, 4.3));
+            let rope_phase = (wp.x * 7.5 + wp.z * 5.2) + flow_warp * 5.2;
+            let rope_raw = sin(rope_phase) * 0.5 + 0.5;
+            // Sharpen crests and deepen troughs so ropes read as solid ridges, not soft stripes.
+            let rope = pow(rope_raw, 0.65);
+            let trough = smoothstep(0.34, 0.06, rope_raw);
+            // Segmented basalt cooling fractures (broken up so they don't form loops).
+            let crack_n = abs(fbm(wp * vec3(2.4, 0.0, 2.4) + vec3(8.0, 0.0, 3.0)) - 0.5);
+            let crack_seg = smoothstep(0.46, 0.72, fbm(wp * vec3(1.3, 0.0, 1.3) + vec3(21.0, 0.0, 13.0)));
+            let crack = smoothstep(0.026, 0.004, crack_n) * crack_seg;
+            ground = mix(cave.floor_a.rgb, cave.floor_b.rgb, rope);
+            ground *= (1.0 - 0.42 * trough) * (1.0 - 0.45 * crack) * (0.90 + 0.18 * pits);
+            // Powdery pale-grey volcanic ash settling in troughs and cracks.
+            let ash_patch = smoothstep(0.54, 0.76, fbm(wp * 0.9 + vec3(12.0, 0.0, 5.0)));
+            let ash = ash_patch * (0.30 + 0.70 * max(trough, crack));
+            ground = mix(ground, vec3(0.24, 0.24, 0.25), ash * 0.55);
+            // Sparse oxidized iron-sienna crust along fractured ridges.
+            let rust = smoothstep(0.66, 0.82, fbm(wp * 1.7 + vec3(3.0, 0.0, 11.0))) * (1.0 - ash);
+            ground = mix(ground, cave.accent.rgb, rust * 0.45);
+            // Normal perturbation perpendicular to the ropy fold direction!
+            let rope_slope = cos(rope_phase);
+            detail_grad += vec3(rope_slope * 0.82, 0.0, rope_slope * 0.57) * 1.85 * floor_w;
+            // Glassy cooled-lava sheen on rope crests, ultra-matte ash in crevices.
+            let crest_glint = smoothstep(0.55, 0.92, rope_raw) * (1.0 - ash) * (1.0 - rust);
+            let floor_rough = mix(0.95, 0.44, crest_glint);
+            let floor_refl = mix(0.28, 0.58, crest_glint);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+            reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
         }
     } else {
         // Default sculpted crystal cave (mode == 0).
         if (floor_w < 1.0) {
             let broad = fbm(wp * 0.45);
-            let strata = sin(wp.y * 8.5 + fbm(wp * 0.7) * 6.0) * 0.5 + 0.5;
-            wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, smoothstep(0.3, 0.7, broad));
-            wall *= 0.8 + 0.28 * strata;
-            let crevice = smoothstep(0.45, 0.2, fbm(wp * 3.1 + vec3(5.0)));
-            wall *= 1.0 - 0.45 * crevice;
-            fleck = smoothstep(0.9, 0.96, vnoise(wp * 17.0));
-            wall = mix(wall, cave.accent.rgb, fleck * 0.5 * (1.0 - floor_w));
+            let strata_phase = wp.y * 8.5 + fbm(wp * 0.7) * 6.0;
+            let strata = sin(strata_phase) * 0.5 + 0.5;
+            wall = mix(cave.wall_a.rgb, cave.wall_b.rgb, smoothstep(0.28, 0.72, broad));
+            wall *= 0.78 + 0.30 * strata;
+            let crevice = smoothstep(0.44, 0.18, fbm(wp * 3.1 + vec3(5.0)));
+            wall *= 1.0 - 0.48 * crevice;
+            fleck = smoothstep(0.89, 0.96, vnoise(wp * 17.0));
+            wall = mix(wall, cave.accent.rgb, fleck * 0.55 * (1.0 - floor_w));
+            detail_grad += vec3(0.0, cos(strata_phase) * 0.8, 0.0) * (1.0 - floor_w);
         }
         if (floor_w > 0.0) {
             ground = mix(cave.floor_a.rgb, cave.floor_b.rgb, fbm(wp * 1.7));
             let loose = smoothstep(0.45, 0.65, fbm(wp * 0.9 + vec3(3.0, 0.0, 8.0)));
-            let gravel = smoothstep(0.8, 0.86, vnoise(wp * 9.0)) * loose;
+            let gravel = smoothstep(0.78, 0.86, vnoise(wp * 9.5)) * loose;
             ground = mix(ground, ground * 1.35 + vec3(0.03), gravel * 0.45);
-            let plates = abs(fbm(wp * vec3(1.1, 0.0, 1.1) + vec3(0.0, 2.0, 0.0)) - 0.5);
-            let crack = smoothstep(0.016, 0.0, plates) * (1.0 - loose)
-                * smoothstep(0.35, 0.6, vnoise(wp * 0.7 + vec3(4.0)));
-            ground *= 1.0 - 0.45 * crack;
-            ground *= 0.85 + 0.3 * fbm(wp * 0.3 + vec3(11.0));
-            moss = smoothstep(0.56, 0.68, fbm(wp * 0.8 + vec3(7.3, 1.1, 4.2)));
-            ground = mix(ground, cave.moss.rgb * (0.8 + 0.4 * vnoise(wp * 9.0)), moss);
+            // Natural segmented rock fractures with tapered ends rather than closed loops.
+            let crack_warp = fbm(wp * 1.9 + vec3(1.5, 0.0, 4.2)) * 0.04;
+            let plates = abs(fbm(wp * vec3(1.15, 0.0, 1.15) + vec3(0.0, 2.0, 0.0)) - 0.5) + crack_warp * 0.35;
+            let crack_seg = smoothstep(0.48, 0.74, vnoise(wp * 0.85 + vec3(4.0, 0.0, 13.0)));
+            let crack = smoothstep(0.020, 0.003, plates) * (1.0 - loose) * crack_seg;
+            ground *= 1.0 - 0.48 * crack;
+            ground *= 0.84 + 0.32 * fbm(wp * 0.3 + vec3(11.0));
+            moss = smoothstep(0.55, 0.68, fbm(wp * 0.8 + vec3(7.3, 1.1, 4.2)));
+            let moss_hue = mix(cave.moss.rgb * 0.72, cave.moss.rgb * 1.25, vnoise(wp * 7.5));
+            ground = mix(ground, moss_hue, moss);
             wet = smoothstep(0.6, 0.68, fbm(wp * 0.55 + vec3(31.0, 2.0, 9.0))) * (1.0 - moss);
             ground *= 1.0 - 0.38 * wet;
         }
@@ -404,12 +877,16 @@ fn fragment(
         wet = 0.0;
         moss = 0.0;
         fleck = 0.0;
+        detail_grad = vec3(0.0);
+        roughness_override = 0.92;
+        reflectance_override = 0.3;
     }
 #endif
     if (mode == 5) {
-        // Ethereal pale grey mist softens outlines without hiding geometry.
-        let mist = 0.26 + 0.16 * smoothstep(cave.player.w, cave.player.w + 1.6, wp.y);
-        color = mix(color, vec3(0.60, 0.63, 0.68), mist);
+        // Ethereal pale grey mist with subtle swirling wisps softens outlines without hiding geometry.
+        let wisp = fbm(wp * 0.9 + vec3(3.0, 1.5, 6.0));
+        let mist = 0.24 + 0.16 * smoothstep(cave.player.w, cave.player.w + 1.6, wp.y) + 0.08 * wisp;
+        color = mix(color, vec3(0.58, 0.62, 0.69), clamp(mist, 0.0, 0.58));
     }
     // Tops of walls cut off above the body read as dark cross-sections.
     let cut_top = floor_w * smoothstep(cave.player.w + 1.5, cave.player.w + 1.7, wp.y);
@@ -421,12 +898,14 @@ fn fragment(
     let lit = select(0.0, 1.0, coverage > 0.75);
     let shade = pbr_input.material.base_color.rgb;
     pbr_input.material.base_color = vec4(color * shade, 1.0);
-    // Let chalk, dressed stone and dry basalt respond differently to the
-    // same lamp. Wet patches still use the cave's existing specular response.
-    let dry_roughness = select(0.88, pbr_input.material.perceptual_roughness,
-                               mode == 3 || mode == 4 || mode == 6);
-    pbr_input.material.perceptual_roughness = mix(dry_roughness, 0.22, wet * floor_w);
-    pbr_input.material.reflectance = vec3(mix(0.3, 0.6, wet * floor_w));
+    // Let chalk, dressed stone, waxed timber and cooled basalt respond differently
+    // to the same lamp. Wet patches still use the cave's existing specular response.
+    let base_dry = select(0.88, pbr_input.material.perceptual_roughness,
+                          mode == 3 || mode == 4 || mode >= 6);
+    let dry_roughness = select(base_dry, roughness_override, roughness_override >= 0.0);
+    pbr_input.material.perceptual_roughness = mix(dry_roughness, 0.20, wet * floor_w);
+    let base_refl = select(0.3, reflectance_override, reflectance_override >= 0.0);
+    pbr_input.material.reflectance = vec3(mix(base_refl, 0.62, wet * floor_w));
     let glow = cave.moss.rgb * cave.moss.w * moss * floor_w
         + cave.accent.rgb * fleck * 0.25 * (1.0 - floor_w);
     let room = color * shade * mix(vec3(0.64, 0.76, 0.95), vec3(1.0, 0.9, 0.78), lit) * cave.light.x;
@@ -442,7 +921,9 @@ fn fragment(
         return remembered;
     }
 
-    // Bump the facets with fine grain so torchlight rakes across the rock.
+    // Bump the facets with fine grain plus biome-specific structural detail
+    // (mortar bevels, plank seams, ropy lava ridges, flowstone flutes) so
+    // torchlight rakes convincingly across every surface.
     var grad = vec3(0.0);
     if (baked_noise()) {
         // The baked slope is per unit of noise; the grain is four times finer.
@@ -455,9 +936,11 @@ fn fragment(
                     fbm((wp + vec3(0.0, e, 0.0)) * 4.0) - h0,
                     fbm((wp + vec3(0.0, 0.0, e)) * 4.0) - h0) / e;
     }
-    let tangent_grad = grad - pbr_input.N * dot(grad, pbr_input.N);
-    let bump_scale = select(mix(0.05, 0.03, floor_w), 0.014, mode == 1 || mode == 2 || mode == 5 || mode == 6);
-    pbr_input.N = normalize(pbr_input.N - tangent_grad * bump_scale);
+    let bump_scale = select(mix(0.05, 0.03, floor_w), 0.016,
+                            mode == 1 || mode == 2 || mode == 5 || mode == 6 || mode == 7 || mode == 10 || mode == 11);
+    let combined_grad = grad * bump_scale + detail_grad * 0.14;
+    let tangent_grad = combined_grad - pbr_input.N * dot(combined_grad, pbr_input.N);
+    pbr_input.N = normalize(pbr_input.N - tangent_grad);
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;

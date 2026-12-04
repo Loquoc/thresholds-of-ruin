@@ -22,14 +22,18 @@ const SURFACES: &[(&str, &str)] = &[
     ("stone.limestone", "pale limestone"),
     ("stone.basalt", "charcoal basalt"),
     ("stone.granite", "speckled granite"),
+    ("stone.sandstone", "red sandstone"),
     ("stone.ashlar", "dressed stone blocks"),
+    ("stone.ruin_slate", "weathered slate ashlar"),
     ("stone", "stone"),
     ("earth.clay", "clay"),
     ("earth.sand", "packed sand"),
     ("earth", "earth"),
     ("wood", "wood"),
+    ("metal.iron", "riveted dark iron"),
     ("metal", "dull metal"),
     ("plaster", "plaster"),
+    ("ice.glacial", "glacial ice"),
     ("ice", "ice"),
 ];
 
@@ -60,6 +64,12 @@ const MARKS: &[(&str, &str)] = &[
     ("relief.panel", "carved wall panels"),
     ("relief.coffer", "recessed coffers"),
     ("relief.incised", "incised lines"),
+    ("relief.star_lozenge", "carved star lozenges"),
+    ("relief.niche", "recessed sentinel niches"),
+    ("relief.strata_ledge", "wind-carved sandstone ledges"),
+    ("relief.roots", "creeping gnarled roots"),
+    ("relief.rivets", "riveted iron plates"),
+    ("relief.grate", "recessed iron grating"),
     ("relief", "carved relief"),
     ("mark.band", "thin mineral banding"),
     ("mark.stain", "mineral staining"),
@@ -69,8 +79,13 @@ const MARKS: &[(&str, &str)] = &[
     ("cover.scatter", "scattered grit"),
     ("cover.growth", "clinging moss"),
     ("cover.ash", "patches of ash"),
+    ("cover.frost", "sparkling rime frost"),
+    ("cover.sand_drift", "wind-rippled sand drifts"),
     ("cover", "surface cover"),
     ("formation.crystal", "crystal clusters"),
+    ("formation.amethyst", "violet crystal clusters"),
+    ("formation.ice_spire", "glacial ice spires"),
+    ("formation.icicle", "hanging icicles"),
     ("formation.spire", "stone spires"),
     ("formation.rubble", "loose rubble"),
     ("formation.stalagmite", "stalagmites"),
@@ -433,6 +448,13 @@ mod tests {
     #[test]
     fn understone_recipes_name_distinct_forms_and_surfaces() {
         assert_eq!(describe_surface("stone.ashlar"), "dressed stone blocks");
+        assert_eq!(
+            describe_surface("stone.ruin_slate"),
+            "weathered slate ashlar"
+        );
+        assert_eq!(describe_surface("ice.glacial"), "glacial ice");
+        assert_eq!(describe_surface("stone.sandstone"), "red sandstone");
+        assert_eq!(describe_surface("metal.iron"), "riveted dark iron");
         for (token, phrase) in [
             ("relief.flowstone", "folds of flowstone"),
             ("formation.stalagmite", "stalagmites"),
@@ -444,6 +466,17 @@ mod tests {
             ("relief.spiral", "carved spirals"),
             ("relief.panel", "carved wall panels"),
             ("relief.coffer", "recessed coffers"),
+            ("relief.star_lozenge", "carved star lozenges"),
+            ("relief.niche", "recessed sentinel niches"),
+            ("formation.amethyst", "violet crystal clusters"),
+            ("relief.strata_ledge", "wind-carved sandstone ledges"),
+            ("relief.roots", "creeping gnarled roots"),
+            ("relief.rivets", "riveted iron plates"),
+            ("relief.grate", "recessed iron grating"),
+            ("cover.frost", "sparkling rime frost"),
+            ("cover.sand_drift", "wind-rippled sand drifts"),
+            ("formation.icicle", "hanging icicles"),
+            ("formation.ice_spire", "glacial ice spires"),
         ] {
             assert_eq!(describe_mark(token), phrase, "{token}");
         }
