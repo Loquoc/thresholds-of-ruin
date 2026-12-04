@@ -2337,16 +2337,12 @@ pub(crate) struct SemanticObservation {
 /// Each observer's outcome facts, keyed by the retained view they were derived
 /// from. A weak key cannot match a later view at a reused address.
 #[derive(Debug, Default)]
-struct SemanticFactsMemo(
-    Mutex<
-        BTreeMap<
-            ActorId,
-            (
-                std::sync::Weak<CachedObservation>,
-                Arc<tor_protocol::OutcomeObservation>,
-            ),
-        >,
-    >,
+struct SemanticFactsMemo(Mutex<BTreeMap<ActorId, SemanticFactsEntry>>);
+
+/// A non-owning view key and the facts shared with every reader.
+type SemanticFactsEntry = (
+    std::sync::Weak<CachedObservation>,
+    Arc<tor_protocol::OutcomeObservation>,
 );
 
 impl SemanticFactsMemo {
