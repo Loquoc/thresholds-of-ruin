@@ -37,6 +37,7 @@ mod creature_view;
 mod developer;
 mod diagnostics;
 mod engine;
+mod entry_ids;
 pub mod generation_recipe;
 pub mod generator;
 mod history_index;

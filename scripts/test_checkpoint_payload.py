@@ -5,7 +5,8 @@ from unittest import mock
 from checkpoint_payload import (
     ENCODING_RAW, ENCODING_ZSTD, FRAME_HEADER_LEN, KIND_BASE, KIND_RECORD, KIND_WIZARD_MARKER,
     LIMIT, compress_zstd, crc32c, decode_checkpoint_payload, decode_frame, decode_history_segment,
-    encode_checkpoint_payload, encode_frame, encode_history_segment,
+    encode_checkpoint_payload, encode_frame, encode_history_segment, entry_id,
+    expand_entry_references,
 )
 
 SAVE_ID = "00000000-0000-4000-8000-000000000001"
@@ -104,6 +105,32 @@ class CheckpointPayload(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             decode_history_segment(segment, 1, 2, "00000000-0000-4000-8000-000000000002")
+
+
+    def test_entry_ids_match_the_server_derivation(self):
+        # Same vector as the server's entry_ids unit test (key [1; 16], position 0).
+        keys = [(0, bytes([1] * 16))]
+        self.assertEqual(entry_id(keys, 0), "419f3760-136f-8505-b950-a46561e7444b")
+        self.assertNotEqual(entry_id(keys, 1), entry_id(keys, 0))
+        rekeyed = keys + [(5, bytes([2] * 16))]
+        self.assertEqual(entry_id(rekeyed, 4), entry_id(keys, 4))
+        self.assertEqual(entry_id(rekeyed, 5), entry_id([(0, bytes([2] * 16))], 5))
+
+
+    def test_stored_entry_references_expand_relative_to_the_record(self):
+        keys = [(0, bytes([1] * 16))]
+        record = {"entry": {"content": {"type": "intention_started", "admission": "^1",
+                                        "intention": 4}},
+                  "receipt": {"command": {"type": "rewind", "target": "^3"}},
+                  "text": "^2", "other": {"admission": "kept-full-id"}}
+        expand_entry_references(record, keys, 5)
+        self.assertEqual(record["entry"]["content"]["admission"], entry_id(keys, 4))
+        self.assertEqual(record["receipt"]["command"]["target"], entry_id(keys, 2))
+        self.assertEqual(record["text"], "^2", "only reference fields expand")
+        self.assertEqual(record["other"]["admission"], "kept-full-id")
+        for bad in ("^6", "^65"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                expand_entry_references({"admission": bad}, keys, 5)
 
 
 if __name__ == '__main__':

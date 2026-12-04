@@ -26,7 +26,7 @@ pub(super) const MAX_REGION: usize = 16 * MAX_PAYLOAD;
 /// Maximum uncompressed byte size of one rotated `TORH` history segment.
 pub(super) const MAX_HISTORY_SEGMENT: usize = super::checkpoint_codec::LIMIT;
 
-pub(super) const FRAME_HEADER_LEN: usize = 24;
+pub(crate) const FRAME_HEADER_LEN: usize = 24;
 const FRAME_FORMAT_VERSION: u16 = 8;
 const ENCODING_RAW: u8 = 0;
 const ENCODING_ZSTD: u8 = 1;

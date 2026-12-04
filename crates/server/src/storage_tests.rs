@@ -1375,3 +1375,148 @@ fn checkpoint_rotation_and_region_gc_reclaim_freelist_pages_automatically() {
     let reopened = Engine::open(&path, Scenario::two_room(0)).unwrap();
     assert_eq!(reopened.state(ActorId(1)).unwrap(), expected);
 }
+
+fn wait(engine: &mut Engine, request: &str) -> tor_protocol::EntryId {
+    engine
+        .command(
+            "player",
+            "test",
+            ActorId(1),
+            request,
+            &engine.branch().clone(),
+            crate::journal::Command::Act {
+                expected_boundary: engine.causal_boundary(ActorId(1)).unwrap(),
+                action: Action::Wait,
+            },
+        )
+        .unwrap()
+        .entry
+        .id
+}
+
+fn record_ids(engine: &Engine) -> Vec<tor_protocol::EntryId> {
+    engine.record_entry_ids()
+}
+
+fn entry_key_rows(path: &Path) -> Vec<(i64, Vec<u8>)> {
+    let conn = Connection::open(path).unwrap();
+    let mut statement = conn
+        .prepare("SELECT first_record,key FROM entry_keys ORDER BY first_record")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn reopening_derives_stored_entry_ids_and_starts_a_fresh_key() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ids.db");
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    let issued: Vec<_> = (0..3)
+        .map(|n| wait(&mut engine, &format!("w{n}")))
+        .collect();
+    assert_eq!(record_ids(&engine), issued);
+    for id in &issued {
+        let parsed = uuid::Uuid::parse_str(&id.0).unwrap();
+        assert_eq!(parsed.get_version_num(), 8);
+    }
+    let first_run_next = engine.next_entry_id();
+    engine.flush().unwrap();
+    drop(engine);
+    let rows = entry_key_rows(&path);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].0, rows[0].1.len()), (0, KEY_LEN));
+
+    let before = std::fs::read(&path).unwrap();
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    assert_eq!(record_ids(&engine), issued, "stored records keep their IDs");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "opening alone writes nothing"
+    );
+    assert_ne!(
+        engine.next_entry_id(),
+        first_run_next,
+        "a fresh key covers new records"
+    );
+    let fourth = wait(&mut engine, "w3");
+    engine.flush().unwrap();
+    let rows = entry_key_rows(&path);
+    assert_eq!(rows.iter().map(|row| row.0).collect::<Vec<_>>(), [0, 3]);
+    drop(engine);
+
+    let engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    assert_eq!(&record_ids(&engine)[..3], issued.as_slice());
+    assert_eq!(record_ids(&engine)[3], fourth);
+}
+
+#[test]
+fn ids_acknowledged_before_a_lost_write_are_not_reissued() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ids.db");
+    let durable = directory.path().join("durable.db");
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    let kept = wait(&mut engine, "w0");
+    engine.flush().unwrap();
+    // The durable file as a crash would leave it, before the next write lands.
+    std::fs::copy(&path, &durable).unwrap();
+    let lost = wait(&mut engine, "w1");
+    engine.flush().unwrap();
+    drop(engine);
+
+    let mut engine = Engine::open(&durable, Scenario::two_room(42)).unwrap();
+    assert_eq!(record_ids(&engine), [kept]);
+    let reissued = wait(&mut engine, "w1");
+    assert_ne!(
+        reissued, lost,
+        "a different record never takes an acknowledged ID"
+    );
+}
+
+#[test]
+fn stored_records_omit_entry_ids_and_invalid_entry_keys_are_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ids.db");
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    wait(&mut engine, "w0");
+    engine.flush().unwrap();
+    drop(engine);
+    {
+        let conn = Connection::open(&path).unwrap();
+        let save_id = save_id_from(&conn);
+        let frame: Vec<u8> = conn
+            .query_row("SELECT frame FROM journal WHERE sequence=1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let (_, raw) = decode_journal(&frame, 1, &save_id).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert!(record["entry"].get("id").is_none(), "{record}");
+    }
+    let original = std::fs::read(&path).unwrap();
+    for corruption in [
+        "DELETE FROM entry_keys",
+        "UPDATE entry_keys SET first_record=1",
+        "UPDATE entry_keys SET key=zeroblob(15)",
+        "UPDATE entry_keys SET key=zeroblob(17)",
+        "INSERT INTO entry_keys VALUES (-1, zeroblob(16))",
+    ] {
+        std::fs::write(&path, &original).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(corruption)
+            .unwrap();
+        let error = Engine::open(&path, Scenario::two_room(42))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            tor_protocol::ErrorCode::InvalidArchive,
+            "{corruption}"
+        );
+    }
+}

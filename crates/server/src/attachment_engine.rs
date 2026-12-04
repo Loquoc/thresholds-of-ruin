@@ -92,7 +92,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: receipt.branch.clone(),
             actor: receipt.actor,
             tick: self.game.tick(),

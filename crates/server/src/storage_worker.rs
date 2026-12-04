@@ -134,6 +134,12 @@ pub(super) fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
             if conn.is_none() {
                 conn = Some(connection(&path).map_err(|_| SaveFailure::Retryable)?);
             }
+            let entry_key = *shared.entry_key.lock().unwrap();
+            if let Some(row) = entry_key {
+                write_pending_entry_key(conn.as_mut().unwrap(), row)
+                    .map_err(|_| SaveFailure::Retryable)?;
+                *shared.entry_key.lock().unwrap() = None;
+            }
             commit_batch(
                 conn.as_mut().unwrap(),
                 &shared.save_id,

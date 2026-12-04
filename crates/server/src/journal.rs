@@ -749,7 +749,9 @@ pub struct JournalEntry {
     /// Terminal work facts admitted atomically with this record's state effects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intention_ends: Vec<IntentionEnd>,
-    #[serde(with = "crate::storage::schema::EntryId")]
+    /// Derived from the save's entry keys and the record's position; never
+    /// stored (see `entry_ids`). Loading assigns it before replay.
+    #[serde(skip, default = "crate::entry_ids::unassigned")]
     pub id: EntryId,
     #[serde(with = "crate::storage::schema::BranchId")]
     pub branch: BranchId,

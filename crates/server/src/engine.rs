@@ -1658,6 +1658,9 @@ pub(crate) struct Archive {
     pub(crate) branch: BranchId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) records: Vec<Record>,
+    /// Secret keys that derive each record's entry ID; stored in their own table.
+    #[serde(skip)]
+    pub(crate) entry_keys: crate::entry_ids::EntryKeys,
     /// The admitted starting floor belongs to the base, not a fake action.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) initial_activations: Vec<FloorActivationRecord>,
@@ -2698,6 +2701,7 @@ impl Engine {
                 scenario,
                 branch,
                 records: Vec::new(),
+                entry_keys: Default::default(),
                 initial_activations,
                 initial_retrievals,
                 initial_hooks,
@@ -4316,6 +4320,8 @@ impl Engine {
         }
         let mut counter = Counter(0);
         if compressed {
+            // The stored frame is its fixed header followed by the zstd body.
+            counter.0 = crate::storage::codec::FRAME_HEADER_LEN as u64;
             crate::storage::checkpoint_codec::write_json(&encoded, &mut counter)
                 .map_err(|_| storage_failure())?;
         } else {
@@ -4384,7 +4390,7 @@ impl Engine {
             let entry = JournalEntry {
                 intention_suspensions: Vec::new(),
                 intention_ends: Vec::new(),
-                id: new_id(),
+                id: self.next_entry_id(),
                 branch: self.branch().clone(),
                 actor,
                 tick,
@@ -4772,7 +4778,7 @@ impl Engine {
         let (receipt, _boundary, annotation) = checked.into_parts();
         let mut action_resolution = ActionResolution::Unchanged;
         let mut tick = self.game.tick();
-        let entry_id = recorded_id.unwrap_or_else(new_id);
+        let entry_id = recorded_id.unwrap_or_else(|| self.next_entry_id());
         let (author, audience, content) = match &receipt.command {
             Command::ResumeIntention { admission, .. }
             | Command::CancelIntention { admission, .. } => {
@@ -5228,7 +5234,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(new_id),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
             branch: self.branch().clone(),
             actor,
             tick: self.game.tick(),
@@ -5320,8 +5326,26 @@ impl Engine {
         }
     }
 
+    /// Every record's entry ID, in position order.
+    #[cfg(test)]
+    pub(crate) fn record_entry_ids(&self) -> Vec<EntryId> {
+        self.archive
+            .records
+            .iter()
+            .map(|record| record.entry.id.clone())
+            .collect()
+    }
+
+    /// The derived ID of the next record this engine appends.
+    pub(crate) fn next_entry_id(&self) -> EntryId {
+        self.archive
+            .entry_keys
+            .id(self.archive.records.len() as u64)
+    }
+
     fn append_record(&mut self, record: Record) {
         let position = self.archive.records.len();
+        debug_assert_eq!(record.entry.id, self.archive.entry_keys.id(position as u64));
         self.history_index.append_record(&record, position);
         if let Some(receipt) = &record.receipt {
             self.receipts
@@ -5510,12 +5534,16 @@ fn start_streaming(
 pub(crate) fn valid_label(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
 }
-fn new_id() -> EntryId {
-    EntryId(Uuid::new_v4().to_string())
-}
+
 fn invalid_anchor() -> Failure {
     Failure::new(ErrorCode::InvalidAnchor, "Annotation target is unavailable")
 }
+/// An arbitrary well-formed ID no derived key produced, for mutation tests.
+#[cfg(test)]
+fn new_id() -> EntryId {
+    EntryId(Uuid::new_v4().to_string())
+}
+
 pub(crate) fn storage_failure() -> Failure {
     Failure::new(
         ErrorCode::StorageFailure,

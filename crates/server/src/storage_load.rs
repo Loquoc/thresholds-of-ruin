@@ -105,6 +105,7 @@ pub(super) fn verify_database_integrity(
         "package",
         "region_sources",
         "attachments",
+        "entry_keys",
     ] {
         let result: String = conn
             .query_row(&format!("PRAGMA quick_check({table})"), [], |r| r.get(0))
@@ -131,6 +132,7 @@ pub(super) fn apply_journal_entry(
     match kind {
         KIND_RECORD => {
             let mut record: Record = strict(payload)?;
+            record.entry.id = archive.entry_keys.id(archive.records.len() as u64);
             attachments::account_declared(&record, attachment_bytes)?;
             attachments::hydrate(conn, &mut record)?;
             if matches!(
@@ -152,6 +154,30 @@ pub(super) fn apply_journal_entry(
         }
         _ => Err(invalid_archive()),
     }
+}
+
+/// The keys that derive each record's entry ID, in position order.
+pub(super) fn read_entry_keys(conn: &Connection) -> Result<EntryKeys, Failure> {
+    let mut statement = conn
+        .prepare(concat!(
+            "SELECT first_record,",
+            bounded_blob!("key", "?1"),
+            " FROM entry_keys ORDER BY first_record"
+        ))
+        .or_invalid()?;
+    let rows = statement
+        .query_map([KEY_LEN as i64], |row| {
+            let first: i64 = row.get(0)?;
+            let key = saved_blob(row, 1, KEY_LEN)?;
+            Ok((first, <[u8; KEY_LEN]>::try_from(key).ok()))
+        })
+        .map_err(saved_row_failure)?
+        .map(|row| match row.map_err(saved_row_failure)? {
+            (first, Some(key)) => Ok((u64::try_from(first).or_invalid()?, key)),
+            (_, None) => Err(invalid_archive()),
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    EntryKeys::from_rows(rows).ok_or_else(invalid_archive)
 }
 
 /// Sequence 0 (`TORB`) holds the save identity and initial archive base.
@@ -182,6 +208,7 @@ pub(super) fn load_journal_records(
     let max_frame = (MAX_PAYLOAD + FRAME_HEADER_LEN) as i64;
     let save_id = base.save_id;
     let mut archive = base.archive;
+    archive.entry_keys = read_entry_keys(conn)?;
     let mut next = 1u64;
     let mut checkpoint_records = 0usize;
     let mut attachment_bytes = 0usize;

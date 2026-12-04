@@ -18,6 +18,39 @@ pub(super) fn write_sources(tx: &Connection, sources: &[(u64, Arc<str>)]) -> Res
     }
     Ok(())
 }
+/// Persists the key this run derives new entry IDs from, replacing any key
+/// at or after its position that no stored record used. Idempotent, so a
+/// retry after an uncertain commit writes the same row again.
+pub(super) fn write_pending_entry_key(
+    conn: &mut Connection,
+    (first, key): (u64, [u8; KEY_LEN]),
+) -> Result<(), Failure> {
+    let tx = conn.transaction().or_storage()?;
+    tx.execute(
+        "DELETE FROM entry_keys WHERE first_record>=?1",
+        [first as i64],
+    )
+    .or_storage()?;
+    write_entry_keys(&tx, &[(first, key)])?;
+    tx.commit().or_storage()
+}
+
+/// Entry keys are only ever added; an existing row is never rewritten.
+pub(super) fn write_entry_keys(
+    tx: &Connection,
+    rows: &[(u64, [u8; KEY_LEN])],
+) -> Result<(), Failure> {
+    let mut insert = tx
+        .prepare_cached("INSERT INTO entry_keys(first_record,key) VALUES (?1,?2)")
+        .or_storage()?;
+    for (first, key) in rows {
+        insert
+            .execute(params![*first as i64, key.as_slice()])
+            .or_storage()?;
+    }
+    Ok(())
+}
+
 pub(super) fn history_entry_matches(
     tx: &Connection,
     sequence: u64,

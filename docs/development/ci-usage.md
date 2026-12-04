@@ -436,3 +436,18 @@ process, server, renderer or benchmark, reaches no network destination and
 produces no artifact. No workflow commands, runners, triggers, permissions,
 dependencies, caches, retention or budgets change. Updated only the reviewed
 `ci_test_contracts.py` hash after this source review.
+
+## December 4 save-tools dependency for zstd save frames
+
+Save format 79 compresses save frames with zstd. Python process tests and
+save-inspection helpers decode those frames through `scripts/checkpoint_payload.py`,
+which uses the standard library's `compression.zstd` on Python 3.14 and the
+`zstandard` package otherwise. The new `.github/requirements-save-tools.txt` pins
+`zstandard==0.25.0` (BSD-3-Clause) for Python older than 3.14, wheel-only and
+hash-pinned to the CPython 3.11–3.13 PyPI wheels. Each existing arena/test
+environment install step in `ci.yml` adds this file to its same
+`pip install --require-hashes` command. The package comes from the same PyPI
+registry those steps already use; it runs only inside the verification tests of
+this repository's saves. No jobs, triggers, permissions, runner types, timeouts,
+caches, artifacts, retention or outbound destinations change. Updated the
+reviewed `ci.yml` hash and added the new requirements file to the review record.

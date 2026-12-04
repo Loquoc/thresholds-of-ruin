@@ -1,6 +1,10 @@
 """Bounded decoding and encoding of Frame Format 8 save rows, checkpoints included."""
+import bisect
 import copy
+import hashlib
+import hmac
 import json
+import uuid
 
 LIMIT = 64 * 1024 * 1024
 
@@ -250,8 +254,57 @@ def read_base(db):
     return base["save_id"], base["archive"]
 
 
+ENTRY_ID_DOMAIN = b"tor-journal-entry-id-v1\0"
+ENTRY_KEY_LEN = 16
+
+
+def read_entry_keys(db):
+    """Return the save's `[(first_record_position, key), ...]` entry keys."""
+    rows = db.execute("SELECT first_record, key FROM entry_keys ORDER BY first_record").fetchall()
+    if (not rows or rows[0][0] != 0
+            or any(not isinstance(key, bytes) or len(key) != ENTRY_KEY_LEN for _, key in rows)):
+        raise ValueError("invalid entry keys")
+    return rows
+
+
+def entry_id(keys, position):
+    """The ID of the record at `position`: a version 8 UUID from the first
+    122 bits of HMAC-SHA256(key, domain || position) for the covering key."""
+    index = bisect.bisect_right([first for first, _ in keys], position) - 1
+    digest = bytearray(hmac.new(keys[index][1], ENTRY_ID_DOMAIN + position.to_bytes(8, "little"),
+                                hashlib.sha256).digest()[:16])
+    digest[6] = (digest[6] & 0x0f) | 0x80
+    digest[8] = (digest[8] & 0x3f) | 0x80
+    return str(uuid.UUID(bytes=bytes(digest)))
+
+
+# Stored references to an entry up to this many records back are written as
+# "^N" (N records before the referring record) rather than the full ID.
+ENTRY_REFERENCE_WINDOW = 64
+ENTRY_REFERENCE_FIELDS = frozenset({"admission", "journey", "boundary", "id", "target"})
+
+
+def expand_entry_references(value, keys, position):
+    """Replace stored `"^N"` entry references in one record with full IDs."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if (key in ENTRY_REFERENCE_FIELDS and isinstance(child, str) and child.startswith("^")
+                    and child[1:].isdigit() and not child[1:].startswith("0")):
+                offset = int(child[1:])
+                if offset > min(position, ENTRY_REFERENCE_WINDOW):
+                    raise ValueError("entry reference outside its window")
+                value[key] = entry_id(keys, position - offset)
+            else:
+                expand_entry_references(child, keys, position)
+    elif isinstance(value, list):
+        for child in value:
+            expand_entry_references(child, keys, position)
+
+
 def read_journal_entries(db):
-    """Return chronological `[(sequence, kind, decoded_json), ...]` across `history` and `journal`."""
+    """Return chronological `[(sequence, kind, decoded_json), ...]` across `history` and `journal`.
+
+    Records carry their derived `entry.id`, which the save does not store."""
     save_id, _ = read_base(db)
     save_context = save_id.encode("utf-8")
     entries = []
@@ -270,6 +323,15 @@ def read_journal_entries(db):
             raise ValueError(f"unexpected journal kind {kind}")
         entries.append((sequence, kind, json.loads(raw)))
     entries.sort(key=lambda item: item[0])
+    keys = read_entry_keys(db)
+    position = 0
+    for _, kind, payload in entries:
+        if kind == KIND_RECORD:
+            if "id" in payload["entry"]:
+                raise ValueError("stored records must not carry an entry id")
+            expand_entry_references(payload, keys, position)
+            payload["entry"]["id"] = entry_id(keys, position)
+            position += 1
     return entries
 
 

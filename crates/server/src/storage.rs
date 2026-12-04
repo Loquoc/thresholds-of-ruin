@@ -7,6 +7,7 @@
 //! shared status lock during encoding or I/O.
 use crate::{
     engine::{invalid_archive, storage_failure, Archive, Checkpoint, DiskCheckpoint, Record},
+    entry_ids::{EntryKeys, KEY_LEN},
     Failure,
 };
 use rusqlite::{params, Connection};
@@ -392,6 +393,8 @@ struct State {
 #[derive(Debug)]
 struct Shared {
     state: Mutex<State>,
+    /// This run's entry key, persisted before the first commit that needs it.
+    entry_key: Mutex<Option<(u64, [u8; KEY_LEN])>>,
     #[cfg(test)]
     checkpoint_test: checkpoint_failure_tests::CheckpointTest,
     inputs: Arc<Mutex<InputOwnership>>,
@@ -426,8 +429,12 @@ impl Store {
         lock: Arc<JournalLock>,
     ) -> Result<(Self, Archive, Option<DiskCheckpoint>, BTreeSet<u64>), Failure> {
         policy.validate()?;
+        let mut entry_key = None;
         let (conn, archive, save_id, sequence, checkpoint, saved) = if path.exists() {
-            load(path)?
+            let (conn, mut archive, save_id, sequence, checkpoint, saved) = load(path)?;
+            // Written before the first commit, so a rejected save is untouched.
+            entry_key = Some(archive.entry_keys.rekey(archive.records.len() as u64));
+            (conn, archive, save_id, sequence, checkpoint, saved)
         } else {
             let (initial, sources, records) = initial()?;
             attachments::preflight_initial(&initial.records)?;
@@ -471,7 +478,8 @@ impl Store {
                      payload BLOB NOT NULL
                  ) STRICT;
                  CREATE TABLE region_sources(region INTEGER PRIMARY KEY,source BLOB NOT NULL) STRICT;
-                 CREATE TABLE attachments(entry TEXT PRIMARY KEY,bytes BLOB NOT NULL) STRICT;"
+                 CREATE TABLE attachments(entry TEXT PRIMARY KEY,bytes BLOB NOT NULL) STRICT;
+                 CREATE TABLE entry_keys(first_record INTEGER PRIMARY KEY,key BLOB NOT NULL) STRICT;"
             ))
             .or_storage()?;
             {
@@ -485,6 +493,7 @@ impl Store {
                         .and_then(|mut statement| statement.execute([encoded]))
                         .or_storage()?;
                 }
+                write_entry_keys(&tx, initial.entry_keys.rows())?;
                 write_sources(&tx, &sources)?;
                 write_region_rows(&tx, &records)?;
                 for (index, record) in initial.records.iter().enumerate() {
@@ -529,6 +538,7 @@ impl Store {
                 pending: BTreeMap::new(),
             })),
             save_id: save_id.clone(),
+            entry_key: Mutex::new(entry_key),
             policy,
             wake: Condvar::new(),
             state: Mutex::new(State {
