@@ -12,6 +12,8 @@ use tor_protocol::EntryId;
 
 pub(crate) const KEY_LEN: usize = 16;
 const DOMAIN: &[u8] = b"tor-journal-entry-id-v1\0";
+/// A stored record refers to any of this many records before it by offset.
+pub(crate) const REFERENCE_WINDOW: u64 = 64;
 
 /// The save's entry keys, ordered by the first record position each covers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +64,47 @@ impl EntryKeys {
                 .to_string(),
         )
     }
+}
+
+thread_local! {
+    static REFERENCE_SCOPE: std::cell::RefCell<Option<(EntryKeys, u64)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` (encoding or decoding the stored record at `position`) so that its
+/// references to the [`REFERENCE_WINDOW`] records before it use offsets.
+pub(crate) fn with_references<R>(keys: &EntryKeys, position: u64, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<(EntryKeys, u64)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            REFERENCE_SCOPE.with(|scope| *scope.borrow_mut() = previous);
+        }
+    }
+    let _restore =
+        Restore(REFERENCE_SCOPE.with(|scope| scope.borrow_mut().replace((keys.clone(), position))));
+    f()
+}
+
+/// How many records before the record being stored `id` names, if within the
+/// window of a reference scope.
+pub(crate) fn reference_offset(id: &EntryId) -> Option<u64> {
+    REFERENCE_SCOPE.with(|scope| {
+        let scope = scope.borrow();
+        let (keys, position) = scope.as_ref()?;
+        (1..=REFERENCE_WINDOW.min(*position)).find(|offset| keys.id(position - offset) == *id)
+    })
+}
+
+/// The ID `offset` records before the record being decoded, if in scope.
+pub(crate) fn referenced_id(offset: u64) -> Option<EntryId> {
+    REFERENCE_SCOPE.with(|scope| {
+        let scope = scope.borrow();
+        let (keys, position) = scope.as_ref()?;
+        (1..=REFERENCE_WINDOW.min(*position))
+            .contains(&offset)
+            .then(|| keys.id(position - offset))
+    })
 }
 
 /// Placeholder for an entry decoded from storage before loading assigns its
@@ -120,6 +163,33 @@ mod tests {
         assert_eq!(keys.rows().len(), 2);
         assert_eq!(keys.id(4), kept);
         assert_ne!(keys.id(5), lost);
+    }
+
+    #[test]
+    fn references_resolve_only_inside_a_scope_and_its_window() {
+        let keys = keys(&[(0, 1)]);
+        assert_eq!(reference_offset(&keys.id(3)), None);
+        assert_eq!(referenced_id(1), None);
+        with_references(&keys, 70, || {
+            assert_eq!(reference_offset(&keys.id(69)), Some(1));
+            assert_eq!(reference_offset(&keys.id(6)), Some(64));
+            assert_eq!(reference_offset(&keys.id(5)), None, "outside the window");
+            assert_eq!(
+                reference_offset(&keys.id(70)),
+                None,
+                "not before the record"
+            );
+            assert_eq!(referenced_id(64), Some(keys.id(6)));
+            assert_eq!(referenced_id(0), None);
+            assert_eq!(referenced_id(65), None);
+            with_references(&keys, 2, || assert_eq!(referenced_id(3), None));
+            assert_eq!(
+                referenced_id(1),
+                Some(keys.id(69)),
+                "the outer scope returns"
+            );
+        });
+        assert_eq!(referenced_id(1), None);
     }
 
     #[test]

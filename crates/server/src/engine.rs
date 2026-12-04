@@ -5429,20 +5429,28 @@ impl Engine {
             };
             copied = sources.iter().map(|(region, _)| *region).collect();
             let history_admission = candidate.game.chart_history_changed(&self.game);
-            store.enqueue_regions(record, sources, &candidate.made, history_admission, || {
-                let capture_started = Instant::now();
-                let mut checkpoint = Checkpoint::capture_candidate(
-                    candidate,
-                    self.archive.records.len() + 1,
-                    self.archive.wizard_game,
-                );
-                if let Some(regions) = &self.regions {
-                    checkpoint.add_records(regions, &candidate.made);
-                }
-                capture_time = capture_started.elapsed();
-                captures = 1;
-                checkpoint
-            })?;
+            let references = (&self.archive.entry_keys, self.archive.records.len() as u64);
+            store.enqueue_regions(
+                record,
+                references,
+                sources,
+                &candidate.made,
+                history_admission,
+                || {
+                    let capture_started = Instant::now();
+                    let mut checkpoint = Checkpoint::capture_candidate(
+                        candidate,
+                        self.archive.records.len() + 1,
+                        self.archive.wizard_game,
+                    );
+                    if let Some(regions) = &self.regions {
+                        checkpoint.add_records(regions, &candidate.made);
+                    }
+                    capture_time = capture_started.elapsed();
+                    captures = 1;
+                    checkpoint
+                },
+            )?;
             if let Some(profile) = profile {
                 profile.journal_serialization += started.elapsed() - capture_time;
                 profile.checkpoint_capture += capture_time;

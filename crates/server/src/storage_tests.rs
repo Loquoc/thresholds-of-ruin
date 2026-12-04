@@ -1520,3 +1520,108 @@ fn stored_records_omit_entry_ids_and_invalid_entry_keys_are_rejected() {
         );
     }
 }
+
+fn stored_record(path: &Path, sequence: u64) -> serde_json::Value {
+    let conn = Connection::open(path).unwrap();
+    let save_id = save_id_from(&conn);
+    let frame: Vec<u8> = conn
+        .query_row(
+            "SELECT frame FROM journal WHERE sequence=?1",
+            [sequence as i64],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let (_, raw) = decode_journal(&frame, sequence, &save_id).unwrap();
+    serde_json::from_slice(&raw).unwrap()
+}
+
+fn replace_stored_record(path: &Path, sequence: u64, record: &serde_json::Value) {
+    let conn = Connection::open(path).unwrap();
+    let save_id = save_id_from(&conn);
+    let raw = serde_json::to_vec(record).unwrap();
+    let frame = codec::encode_journal_raw(1, sequence, &save_id, &raw).unwrap();
+    conn.execute(
+        "UPDATE journal SET frame=?1 WHERE sequence=?2",
+        rusqlite::params![frame, sequence as i64],
+    )
+    .unwrap();
+}
+
+/// Every string in `value`, with the JSON path that holds it.
+fn strings(value: &serde_json::Value, path: &str, out: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::String(text) => out.push((path.to_owned(), text.clone())),
+        serde_json::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                strings(item, &format!("{path}/{index}"), out);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for (name, item) in fields {
+                strings(item, &format!("{path}/{name}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn pointer_mut<'v>(value: &'v mut serde_json::Value, path: &str) -> &'v mut serde_json::Value {
+    value.pointer_mut(path).unwrap()
+}
+
+#[test]
+fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("refs.db");
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    for n in 0..3 {
+        wait(&mut engine, &format!("w{n}"));
+    }
+    let ids = record_ids(&engine);
+    let before = engine.state(ActorId(1)).unwrap();
+    engine.flush().unwrap();
+    drop(engine);
+
+    let record = stored_record(&path, 3);
+    let mut found = Vec::new();
+    strings(&record, "", &mut found);
+    for id in &ids {
+        assert!(
+            found.iter().all(|(_, text)| *text != id.0),
+            "a recent entry's full ID is not stored: {record}"
+        );
+    }
+    let (reference, offset) = found
+        .iter()
+        .find_map(|(path, text)| {
+            let offset = text.strip_prefix('^')?.parse::<usize>().ok()?;
+            Some((path.clone(), offset))
+        })
+        .unwrap_or_else(|| panic!("the third record refers to an earlier one: {record}"));
+    assert!((1..=2).contains(&offset), "{reference}: ^{offset}");
+
+    let reopened = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    assert_eq!(record_ids(&reopened), ids, "references resolve on load");
+    assert_eq!(reopened.state(ActorId(1)).unwrap(), before);
+    drop(reopened);
+
+    let original = std::fs::read(&path).unwrap();
+    let full = ids[ids.len() - 1 - offset].0.clone();
+    for (replacement, why) in [
+        (serde_json::Value::String(full), "a full ID where an offset applies"),
+        ("^0".into(), "offset zero"),
+        ("^03".into(), "a leading zero"),
+        ("^+1".into(), "a sign"),
+        ("^3".into(), "before the first record"),
+        ("^65".into(), "outside the window"),
+    ] {
+        std::fs::write(&path, &original).unwrap();
+        let mut damaged = record.clone();
+        *pointer_mut(&mut damaged, &reference) = replacement;
+        replace_stored_record(&path, 3, &damaged);
+        let error = Engine::open(&path, Scenario::two_room(42))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(error.code, tor_protocol::ErrorCode::InvalidArchive, "{why}");
+    }
+}

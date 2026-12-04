@@ -131,8 +131,12 @@ pub(super) fn apply_journal_entry(
 ) -> Result<(), Failure> {
     match kind {
         KIND_RECORD => {
-            let mut record: Record = strict(payload)?;
-            record.entry.id = archive.entry_keys.id(archive.records.len() as u64);
+            let position = archive.records.len() as u64;
+            let mut record: Record =
+                crate::entry_ids::with_references(&archive.entry_keys, position, || {
+                    strict(payload)
+                })?;
+            record.entry.id = archive.entry_keys.id(position);
             attachments::account_declared(&record, attachment_bytes)?;
             attachments::hydrate(conn, &mut record)?;
             if matches!(

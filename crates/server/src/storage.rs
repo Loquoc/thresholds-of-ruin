@@ -500,7 +500,11 @@ impl Store {
                     let attachment = attachments::from_record(record)?;
                     attachments::write(&tx, attachment.as_ref())?;
                     let seq = index as u64 + 1;
-                    let bytes = encode_journal(KIND_RECORD, seq, &save_id, record)?;
+                    let bytes = crate::entry_ids::with_references(
+                        &initial.entry_keys,
+                        index as u64,
+                        || encode_journal(KIND_RECORD, seq, &save_id, record),
+                    )?;
                     insert_journal
                         .execute(params![seq as i64, bytes])
                         .or_storage()?;
@@ -584,9 +588,12 @@ impl Store {
             saved,
         ))
     }
+    /// `references` are the save's entry keys and this record's position, so
+    /// its references to recent entries are stored as offsets.
     pub(crate) fn enqueue_regions(
         &self,
         record: &Record,
+        references: (&EntryKeys, u64),
         sources: Vec<(u64, Arc<str>)>,
         made: &[(
             tor_simulation::RecordId,
@@ -603,6 +610,7 @@ impl Store {
         self.push_with_history_admission(
             1,
             record,
+            Some(references),
             sources,
             rows,
             Some(capture),
@@ -617,12 +625,21 @@ impl Store {
         regions: Vec<(u64, Vec<u8>)>,
         capture: Option<impl FnOnce() -> Checkpoint>,
     ) -> Result<usize, Failure> {
-        self.push_with_history_admission(kind, record, sources, regions, capture, (false, None))
+        self.push_with_history_admission(
+            kind,
+            record,
+            None,
+            sources,
+            regions,
+            capture,
+            (false, None),
+        )
     }
     fn push_with_history_admission<T: Serialize>(
         &self,
         kind: u8,
         record: &T,
+        references: Option<(&EntryKeys, u64)>,
         sources: Vec<(u64, Arc<str>)>,
         regions: Vec<(u64, Vec<u8>)>,
         capture: Option<impl FnOnce() -> Checkpoint>,
@@ -650,7 +667,14 @@ impl Store {
         let bytes = if kind == KIND_WIZARD_MARKER {
             encode_journal(KIND_WIZARD_MARKER, sequence, &self.0.save_id, &true)?
         } else {
-            encode_journal(kind, sequence, &self.0.save_id, record)?
+            match references {
+                Some((keys, position)) => {
+                    crate::entry_ids::with_references(keys, position, || {
+                        encode_journal(kind, sequence, &self.0.save_id, record)
+                    })?
+                }
+                None => encode_journal(kind, sequence, &self.0.save_id, record)?,
+            }
         };
         let copied = sources.iter().map(|(_, text)| text.len()).sum::<usize>()
             + regions.iter().map(|(_, frame)| frame.len()).sum::<usize>();
@@ -847,6 +871,7 @@ mod historical_admission_guard_tests {
         let result = store.push_with_history_admission(
             2,
             &(),
+            None,
             vec![],
             vec![],
             Some(|| -> Checkpoint { panic!("unchanged history must not capture a checkpoint") }),
@@ -878,6 +903,7 @@ mod historical_admission_guard_tests {
         let result = store.push_with_history_admission(
             2,
             &(),
+            None,
             vec![],
             vec![],
             Some(|| {

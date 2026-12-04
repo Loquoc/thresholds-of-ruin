@@ -631,6 +631,58 @@ pub(crate) enum ClientSource {
     Frontend,
 }
 
+/// A journal record's reference to another entry. Inside a reference scope
+/// (see `entry_ids::with_references`), an entry up to 64 records back is
+/// stored as `"^N"`; any other is stored as its full ID.
+pub(crate) mod entry_ref {
+    use super::*;
+    pub(crate) fn serialize<S: serde::Serializer>(
+        value: &wire::EntryId,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match crate::entry_ids::reference_offset(value) {
+            Some(offset) => serializer.serialize_str(&format!("^{offset}")),
+            None => serializer.serialize_str(&value.0),
+        }
+    }
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<wire::EntryId, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let Some(offset) = text.strip_prefix('^') else {
+            return Ok(wire::EntryId(text));
+        };
+        offset
+            .parse::<u64>()
+            .ok()
+            .filter(|_| !offset.starts_with('0') && !offset.starts_with('+'))
+            .and_then(crate::entry_ids::referenced_id)
+            .ok_or_else(|| serde::de::Error::custom("invalid entry reference"))
+    }
+}
+
+/// An optional journal record reference, stored like [`entry_ref`] or null.
+pub(crate) mod optional_entry_ref {
+    use super::*;
+    #[derive(Serialize)]
+    #[serde(transparent)]
+    struct Borrowed<'a>(#[serde(with = "entry_ref")] &'a wire::EntryId);
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct Owned(#[serde(with = "entry_ref")] wire::EntryId);
+    pub(crate) fn serialize<S: serde::Serializer>(
+        value: &Option<wire::EntryId>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.as_ref().map(Borrowed).serialize(serializer)
+    }
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<wire::EntryId>, D::Error> {
+        Option::<Owned>::deserialize(deserializer).map(|value| value.map(|value| value.0))
+    }
+}
+
 /// Optional retained-boundary identities retain their stored string/null shape.
 pub(crate) mod optional_entry {
     use super::*;

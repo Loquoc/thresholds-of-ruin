@@ -22,11 +22,11 @@ pub enum RecordedAnchor {
     State {
         #[serde(with = "crate::storage::schema::snapshot_id")]
         snapshot: tor_protocol::SnapshotId,
-        #[serde(with = "crate::storage::schema::optional_entry")]
+        #[serde(with = "crate::storage::schema::optional_entry_ref")]
         boundary: Option<EntryId>,
     },
     Entry {
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         id: EntryId,
     },
 }
@@ -64,12 +64,12 @@ pub struct RegionView {
 pub enum Command {
     ResumeIntention {
         expected_boundary: u64,
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         admission: EntryId,
     },
     CancelIntention {
         expected_boundary: u64,
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         admission: EntryId,
         #[serde(with = "crate::storage::schema::optional_direction")]
         step: Option<Direction>,
@@ -411,7 +411,7 @@ pub enum WizardOperation {
     },
     /// Restore the state after this retained action/setup entry; None is the initial state.
     Rewind {
-        #[serde(with = "crate::storage::schema::optional_entry")]
+        #[serde(with = "crate::storage::schema::optional_entry_ref")]
         target: Option<EntryId>,
     },
 }
@@ -519,7 +519,7 @@ pub enum FailureCause {
 pub enum JournalContent {
     /// Resumed execution of existing attack progress, under its original admission.
     IntentionContinued {
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         admission: EntryId,
         intention: tor_simulation::IntentionId,
         #[serde(with = "crate::storage::schema::Action")]
@@ -527,13 +527,13 @@ pub enum JournalContent {
         event: Event,
     },
     IntentionContinuationFailed {
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         admission: EntryId,
         intention: tor_simulation::IntentionId,
         cause: FailureCause,
     },
     IntentionChanged {
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         admission: EntryId,
         intention: tor_simulation::IntentionId,
         #[serde(with = "crate::storage::schema::IntentionChange")]
@@ -541,7 +541,7 @@ pub enum JournalContent {
     },
     /// The scheduler started this action. Attack impacts may resolve later.
     IntentionStarted {
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         admission: EntryId,
         intention: tor_simulation::IntentionId,
         #[serde(with = "crate::storage::schema::Action")]
@@ -550,7 +550,7 @@ pub enum JournalContent {
     },
     /// Execution revalidation failed; no substitute action was selected.
     IntentionFailed {
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         admission: EntryId,
         intention: tor_simulation::IntentionId,
         cause: FailureCause,
@@ -562,7 +562,7 @@ pub enum JournalContent {
     /// Native movement linked to an accepted journey, without a fabricated RPC.
     TravelIntentionAdmitted {
         intention: tor_simulation::IntentionId,
-        #[serde(with = "crate::storage::schema::EntryId")]
+        #[serde(with = "crate::storage::schema::entry_ref")]
         journey: EntryId,
         step: u64,
         #[serde(with = "crate::storage::schema::Action")]
