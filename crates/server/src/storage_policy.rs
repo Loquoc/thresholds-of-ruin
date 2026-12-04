@@ -115,4 +115,8 @@ pub struct SaveStatus {
     pub last_batch_ms: u64,
     /// SQLite commit time for the last successful batch, within last_batch_ms.
     pub last_commit_ms: u64,
+    /// Statement time inside the last successful batch's transaction before
+    /// its commit (rows, checkpoint, history rotation and region cleanup),
+    /// within last_batch_ms and disjoint from last_commit_ms.
+    pub last_write_ms: u64,
 }

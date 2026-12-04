@@ -624,6 +624,7 @@ fn flushed_region_sources_release_the_pending_byte_budget() {
     let status = engine.save_status();
     assert_eq!(status.accepted_sequence, status.durable_sequence);
     assert!(status.last_commit_ms <= status.last_batch_ms);
+    assert!(status.last_write_ms + status.last_commit_ms <= status.last_batch_ms);
     let source_count: i64 = connection(&path)
         .unwrap()
         .query_row("SELECT COUNT(*) FROM region_sources", [], |row| row.get(0))

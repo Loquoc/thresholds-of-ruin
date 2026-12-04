@@ -125,6 +125,7 @@ pub(super) fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
             .unwrap_or(0);
         let mut commit_started = None;
         let mut commit_ms = 0;
+        let mut write_ms = 0;
         let outcome = encoded.and_then(|encoded| {
             crate::process_diagnostics::save_barrier(
                 test_barrier.as_deref(),
@@ -134,6 +135,7 @@ pub(super) fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
             if conn.is_none() {
                 conn = Some(connection(&path).map_err(|_| SaveFailure::Retryable)?);
             }
+            let write_started = Instant::now();
             let entry_key = *shared.entry_key.lock().unwrap();
             if let Some(row) = entry_key {
                 write_pending_entry_key(conn.as_mut().unwrap(), row)
@@ -151,6 +153,10 @@ pub(super) fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
                 encoded.as_ref().map(|(_, regions)| regions),
                 |_, stage| {
                     if stage == "before_commit" {
+                        write_ms = write_started
+                            .elapsed()
+                            .as_millis()
+                            .min(u128::from(u64::MAX)) as u64;
                         commit_started = Some(Instant::now());
                     } else if stage == "after_commit" {
                         commit_ms = commit_started
@@ -220,6 +226,7 @@ pub(super) fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
                 s.status.last_batch_ms =
                     start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
                 s.status.last_commit_ms = commit_ms;
+                s.status.last_write_ms = write_ms;
                 s.oldest = s.pending.front().map(|p| p.queued);
             }
             Err(_) => {
