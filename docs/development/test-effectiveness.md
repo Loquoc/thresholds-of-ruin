@@ -534,6 +534,19 @@ IDs, and a new test rejects a UUIDv4 entry ID. Workspace clippy (not run locally
 rejected an eight-argument storage function. The 3D client's separate
 `--locked` lockfile lacked the new zstd crates. Neither is a behavioral defect.
 
+A later debug Python shard found one **stale fixture**:
+`RouteResumeHardeningTests.test_authority_audit_closes_database_on_success_and_query_failure`
+built a save without the new `entry_keys` table. The fixture now writes one key
+row. The same shard failed
+`RogueThrowingProcesses.test_text_carried_dart_and_shuriken_preserve_exact_pending_payload_after_source_deletion`
+once: Focus was 1 of 2 after its eight text waits. This stays **unresolved**, not
+a production defect. Three local debug runs and the next hosted run passed. Local
+instrumentation showed each text wait advances either a full 100-tick wait or
+only the 44-tick action recovery, depending on timing, and Focus reached 2 after
+six or seven of the eight passes. The branch did not change rules, recovery, the
+text client or simulation timing. A tick-based recovery budget would remove the
+dependence on that interleaving.
+
 ### Tooling guards and native capture budgets
 
 CI-owner probes exposed nested no-build guard assumptions in fixture shims. Child
