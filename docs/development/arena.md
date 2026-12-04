@@ -205,9 +205,10 @@ item is after release payment and before the recipient's effect.
   checkless effects such as Cancellation. A ricochet can resolve more than one
   distinct encounter. Launch-only trace data accompanies an encounter rather
   than appearing as an extra target record.
-- Resolved item effects, including a paid self-Zap and ordinary consumed
-  payloads, can have a record without a check. An empty device, a paid Identify
-  prompt, refused work or work that never resolves does not create an effect record.
+- Resolved item effects on a combatant, including a paid self-Zap that
+  changes form, can have a record without a check. Room lighting or perception
+  alone, an empty device, a paid Identify prompt, refused work or work that
+  never resolves do not create an effect record.
 - Environmental hazards, escape checks, and periodic effects use separate
   resolution paths and are outside this report. A trap is not logged as an
   attack by its victim.

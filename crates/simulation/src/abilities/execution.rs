@@ -1005,9 +1005,21 @@ impl Game {
             }
         }
         let snapshot = Snapshot::capture(&target).with_context(context);
-        // Items do not enter the ordinary ability preparation capture. At
-        // this point a finite source was paid and its effect is resolving.
-        let diagnostic = self.begin_combat_diagnostic(plan.actor(), plan.target(), preparation);
+        // Paid item work has no creature-ability capture of its own. Trace
+        // effects on a combatant, not room lighting or perception alone.
+        let diagnostic = if plan.on_success().iter().any(|effect| {
+            effect.recipient() == crate::rules::EffectRecipient::Target
+                || matches!(
+                    effect,
+                    PlannedEffect::DrainLife
+                        | PlannedEffect::AlterEquipment { .. }
+                        | PlannedEffect::ApplyQualifiedConditionToSource { .. }
+                )
+        }) {
+            self.begin_combat_diagnostic(plan.actor(), plan.target(), preparation)
+        } else {
+            None
+        };
         let mut rng = self.rules_rng;
         let mut ignored = ();
         let next: &mut dyn crate::resolution_diagnostics::ResolutionObserver = self

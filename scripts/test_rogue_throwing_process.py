@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock
 
 from fruit_catalog_package import remove_sources
+from headless_frames import completed_state
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, non_graphical, resource
 from rogue_throwing_package import MISSILES, PRODUCTION, fixture, prepare
 from status_condition_package import checkpoint, observation
@@ -396,6 +397,13 @@ class RogueThrowingProcesses(ProcessTestCase):
         recovered = self.recover_focus_with_text_waits(text, missed, required)
         self.assertEqual(inventory(recovered, "shuriken")["quantity"], "2")
         target_before_shuriken = self.request(self.peer, {"type": "snapshot"})
+        # The probe can observe recovery before the Text client has applied
+        # its own picture. A read-only snapshot binds the next picker to the
+        # recovered revision; do not retry a throw or spend another turn.
+        start = len(self.replies)
+        self.assertNotIn("Server error", text.command("sync"))
+        synced = self.reply("snapshot", start)["snapshot"]
+        self.assertDisclosedStateEqual(completed_state(synced["state"]), recovered["state"])
         self.assertEqual(self.choose(text, "shuriken", "east")["cost"], shuriken_terms["cost"])
         confirmed = text.command("yes")
         self.assertNotIn("Server error", confirmed)
