@@ -198,27 +198,68 @@ pub fn decode_response(text: &str) -> Result<crate::ServerMessage, DecodeError> 
             limit: MAX_RESPONSE_BYTES,
         });
     }
-    if text.len() > crate::chart_pages::MAX_CHART_PAGE_BYTES && response_kind::chart_page(text)? {
-        return Err(DecodeError::TooLarge {
-            limit: crate::chart_pages::MAX_CHART_PAGE_BYTES,
-        });
-    }
-    if text.len() > crate::MAX_MAP_PAGE_BYTES && response_kind::map_page(text)? {
-        return Err(DecodeError::TooLarge {
-            limit: crate::MAX_MAP_PAGE_BYTES,
-        });
-    }
-    if text.len() > crate::MAX_ADVANCEMENT_PAGE_BYTES && response_kind::advancement_page(text)? {
-        return Err(DecodeError::TooLarge {
-            limit: crate::MAX_ADVANCEMENT_PAGE_BYTES,
-        });
-    }
-    if text.len() > crate::MAX_STRIKE_PAGE_BYTES && response_kind::private_strike_page(text)? {
-        return Err(DecodeError::TooLarge {
-            limit: crate::MAX_STRIKE_PAGE_BYTES,
-        });
+    if text.len() > SMALLEST_PAGE_BYTES {
+        let kind = response_kind::root_kind(text)?;
+        let limit = kind
+            .as_ref()
+            .and_then(|kind| kind.name())
+            .map_or(MAX_RESPONSE_BYTES, kind_limit);
+        if text.len() > limit {
+            return Err(DecodeError::TooLarge { limit });
+        }
     }
     decode(text, MAX_RESPONSE_BYTES)
+}
+
+/// Server message kinds with a byte ceiling below [`MAX_RESPONSE_BYTES`], by
+/// their wire `type`. Encoding and decoding both select ceilings from here.
+const PAGE_LIMITS: [(&[u8], usize); 5] = [
+    (b"map_page", crate::MAX_MAP_PAGE_BYTES),
+    (b"chart_page", crate::chart_pages::MAX_CHART_PAGE_BYTES),
+    (
+        b"projectile_choices",
+        crate::MAX_PROJECTILE_CHOICE_PAGE_BYTES,
+    ),
+    (b"advancement_page", crate::MAX_ADVANCEMENT_PAGE_BYTES),
+    (b"creature_strike_page", crate::MAX_STRIKE_PAGE_BYTES),
+];
+
+const SMALLEST_PAGE_BYTES: usize = {
+    let mut smallest = MAX_RESPONSE_BYTES;
+    let mut index = 0;
+    while index < PAGE_LIMITS.len() {
+        if PAGE_LIMITS[index].1 < smallest {
+            smallest = PAGE_LIMITS[index].1;
+        }
+        index += 1;
+    }
+    smallest
+};
+
+/// The byte ceiling of a server message with this wire `type`.
+fn kind_limit(kind: &[u8]) -> usize {
+    PAGE_LIMITS
+        .iter()
+        .find(|(name, _)| *name == kind)
+        .map_or(MAX_RESPONSE_BYTES, |(_, limit)| *limit)
+}
+
+/// The wire `type` of the server messages listed in [`PAGE_LIMITS`].
+fn page_kind(message: &crate::ServerMessage) -> Option<&'static [u8]> {
+    use crate::ServerMessage::*;
+    Some(match message {
+        MapPage { .. } => b"map_page",
+        ChartPage { .. } => b"chart_page",
+        ProjectileChoices { .. } => b"projectile_choices",
+        AdvancementPage { .. } => b"advancement_page",
+        CreatureStrikePage { .. } => b"creature_strike_page",
+        _ => return None,
+    })
+}
+
+/// The protocol byte ceiling for one server message.
+pub fn response_limit(message: &crate::ServerMessage) -> usize {
+    page_kind(message).map_or(MAX_RESPONSE_BYTES, kind_limit)
 }
 
 /// Serialize JSON while bounding allocation and encoded UTF-8 bytes.
@@ -306,19 +347,7 @@ pub fn encode_response(
     limit: usize,
 ) -> Result<EncodedResponse, EncodeError> {
     use crate::{ServerMessage, StateDelta, StreamUpdate, UpdateBody};
-    let limit = limit.min(if matches!(message, ServerMessage::MapPage { .. }) {
-        crate::MAX_MAP_PAGE_BYTES
-    } else if matches!(message, ServerMessage::ChartPage { .. }) {
-        crate::chart_pages::MAX_CHART_PAGE_BYTES
-    } else if matches!(message, ServerMessage::ProjectileChoices { .. }) {
-        crate::MAX_PROJECTILE_CHOICE_PAGE_BYTES
-    } else if matches!(message, ServerMessage::AdvancementPage { .. }) {
-        crate::MAX_ADVANCEMENT_PAGE_BYTES
-    } else if matches!(message, ServerMessage::CreatureStrikePage { .. }) {
-        crate::MAX_STRIKE_PAGE_BYTES
-    } else {
-        MAX_RESPONSE_BYTES
-    });
+    let limit = limit.min(response_limit(message));
     let observation = match message {
         ServerMessage::Update { update } => match &update.body {
             UpdateBody::Observation { state, event } => Some((update, state, event)),
@@ -577,6 +606,32 @@ mod tests {
                 limit: MAX_JSON_DEPTH
             })
         ));
+    }
+
+    #[test]
+    fn every_page_ceiling_names_its_wire_kind_and_bounds_both_directions() {
+        // The ceiling table is keyed by wire `type`; each typed variant must
+        // name the tag its encoding actually carries.
+        let samples = crate::fixture::current(crate::PROTOCOL_VERSION)
+            .expect("regenerate current wire samples");
+        let mut seen = 0;
+        for sample in samples["server"].as_array().unwrap() {
+            let message: crate::ServerMessage = serde_json::from_value(sample.clone()).unwrap();
+            let Some(kind) = page_kind(&message) else {
+                continue;
+            };
+            assert_eq!(sample["type"].as_str().unwrap().as_bytes(), kind);
+            seen += 1;
+        }
+        assert!(seen > 0, "recorded samples include ceiling-bound pages");
+        for (kind, limit) in PAGE_LIMITS {
+            let kind = std::str::from_utf8(kind).unwrap();
+            let text = format!(r#"{{"type":"{kind}","x":"{}"}}"#, "a".repeat(limit));
+            assert!(
+                matches!(decode_response(&text), Err(DecodeError::TooLarge { limit: l }) if l == limit),
+                "{kind} above its ceiling is rejected before typed decoding"
+            );
+        }
     }
 
     #[test]

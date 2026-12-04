@@ -21,7 +21,7 @@ from scalar_wire import u64 as _decimal
 FORMAT = "tor-combat-window-v1"
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = int(re.search(r"PROTOCOL_VERSION: u32 = (\d+);",
-                        (ROOT / "crates/protocol/src/wire.rs").read_text(encoding="utf-8")).group(1))
+                        (ROOT / "crates/protocol/src/wire/mod.rs").read_text(encoding="utf-8")).group(1))
 FIELDS = {"enabled", "tick", "captured", "dropped", "retained", "through", "records"}
 METADATA = ("enabled", "tick", "captured", "dropped", "retained")
 MAX_LINE = 64 * 1024 * 1024

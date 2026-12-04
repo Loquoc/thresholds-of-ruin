@@ -31,7 +31,7 @@ from public_plan_package import paid_preparation, public_plan_package
 from nutrition_package import ZERO_WORD_SEED, prepare as nutrition_package, prepare_trigger
 from status_condition_package import combat, observation
 
-PROTOCOL = int(re.search(r"PROTOCOL_VERSION: u32 = (\d+);", (ROOT / "crates/protocol/src/wire.rs").read_text()).group(1))
+PROTOCOL = int(re.search(r"PROTOCOL_VERSION: u32 = (\d+);", (ROOT / "crates/protocol/src/wire/mod.rs").read_text()).group(1))
 
 
 def _recorded_launch(launch, name, args, *positional, **kwargs):

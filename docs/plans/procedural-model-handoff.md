@@ -223,7 +223,7 @@ repeat its full historical test suite solely to update a recipe or this guide.
 
 | Concern | Authoritative implementation | Current limitation |
 | --- | --- | --- |
-| Disclosed identity | [CreatureAppearance](../../crates/protocol/src/wire.rs), [server adaptation](../../crates/server/src/adapt.rs) | Seed plus optional asset identifier; no general wearable composition payload |
+| Disclosed identity | [CreatureAppearance](../../crates/protocol/src/wire/observation.rs), [server adaptation](../../crates/server/src/adapt.rs) | Seed plus optional asset identifier; no general wearable composition payload |
 | Client model interpretation | [3D appearance adapter](../../crates/client-3d/model/src/appearance.rs), [scene construction](../../crates/client-3d/src/scene.rs) | Scene creates `Look::of(model, individual(seed))`; review-script overrides are not a server-driven wardrobe |
 | Body and resolved look | [Look and Variant](../../crates/client-3d/src/creatures.rs) | Renderer-specific proportions, materials, rig and cache identity remain coupled |
 | Clothing vocabulary/composition API | [Wardrobe and Outfit](../../crates/client-3d/src/creatures/outfit.rs) | Shared types and public resolution entry points; reusable pieces still need explicit coverage/ownership contracts |
@@ -341,7 +341,7 @@ validation and asset-dependent presentation validation have separate responsibil
 It remains a proposal; no wire-format decision has been made.
 
 Backend equipment already exists: `EquipmentSlot` and `ItemInteractionView` in
-[the wire types](../../crates/protocol/src/wire.rs) describe slots, equipped
+[the wire types](../../crates/protocol/src/wire/observation.rs) describe slots, equipped
 positions and known mechanics. They are not an observer-facing model composition.
 The existing `equipment_only_action_broadcast_redacts_spectator_wire_and_retained_state`
 regression in [server session tests](../../crates/server/src/magic_item_session_tests.rs)

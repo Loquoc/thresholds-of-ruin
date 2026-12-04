@@ -330,7 +330,7 @@ PERSISTENCE_SOURCES = frozenset({
     'crates/server/src/intention.rs', 'crates/server/src/intention_lifecycle.rs',
 })
 # Wire representations used by route observations/replay, unlike unrelated API additions.
-ROUTE_WIRE_PREFIXES = ('crates/protocol/src/wire.rs', 'crates/protocol/src/lib.rs',
+ROUTE_WIRE_PREFIXES = ('crates/protocol/src/wire/', 'crates/protocol/src/lib.rs',
                        'crates/protocol/src/creature', 'crates/protocol/src/delta.rs',
                        'crates/protocol/src/codec.rs', 'crates/protocol/src/integers.rs',
                        'crates/protocol/src/bounded.rs', 'crates/protocol/src/recovery.rs',
@@ -363,7 +363,17 @@ PROTOCOL_SOURCE_OWNERS = frozenset({
     'crates/protocol/src/targets.rs',
     'crates/protocol/src/validation.rs',
     'crates/protocol/src/weapon_preview.rs',
-    'crates/protocol/src/wire.rs',
+    'crates/protocol/src/wire/action.rs',
+    'crates/protocol/src/wire/cell.rs',
+    'crates/protocol/src/wire/combat.rs',
+    'crates/protocol/src/wire/effect.rs',
+    'crates/protocol/src/wire/envelope.rs',
+    'crates/protocol/src/wire/history.rs',
+    'crates/protocol/src/wire/ids.rs',
+    'crates/protocol/src/wire/intention.rs',
+    'crates/protocol/src/wire/item.rs',
+    'crates/protocol/src/wire/mod.rs',
+    'crates/protocol/src/wire/observation.rs',
 })
 CONTROLS = frozenset({'AGENTS.md', 'CONTRIBUTING.md', 'Cargo.toml', 'Cargo.lock',
                       'rust-toolchain.toml', 'rust-toolchain', 'scripts/ci_test_contracts.py',

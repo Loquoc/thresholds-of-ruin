@@ -54,7 +54,7 @@ complete assembly and validation. Exact limits and multipart rules belong to
 [connection and control](protocol.md#connection-and-control), and
 [output ownership](protocol.md#output-ownership-and-backpressure).
 
-Implementation: [`ClientMessage`, `ServerCapabilities` and `AccessRole`](../../crates/protocol/src/wire.rs),
+Implementation: [`ClientMessage`, `ServerCapabilities` and `AccessRole`](../../crates/protocol/src/wire/envelope.rs),
 [transport connection handling](../../crates/server/src/transport.rs), and
 [`Service::connect` / `Service::process`](../../crates/server/src/session.rs).
 
@@ -115,7 +115,7 @@ update. Consume ordered control/lifecycle/readiness changes before constructing
 the next command. UI-queued input retains its originating context; do not silently
 restamp it after a reset, control handoff or changed operand authority.
 
-Source owners are [`Readiness` and `InputContext`](../../crates/protocol/src/wire.rs),
+Source owners are [`Readiness` and `InputContext`](../../crates/protocol/src/wire/envelope.rs),
 [`StreamContext`](../../crates/protocol/src/lib.rs),
 [`Service::current_readiness` and request processing](../../crates/server/src/session.rs),
 and the shared [`Connection`](../../crates/client-common/src/connection.rs).
@@ -129,7 +129,7 @@ lists every family and its authority, leaving full field schemas in their owners
 
 ### Top-level requests
 
-The complete definitions are [`ClientMessage` and `Request`](../../crates/protocol/src/wire.rs).
+The complete definitions are [`ClientMessage` and `Request`](../../crates/protocol/src/wire/envelope.rs).
 
 | Request | Successful result and purpose | Authority / canonical detail |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ receipt, or supplying a player frontend label. See
 
 ### Commands inside `request.command`
 
-The complete definition is [`Command`](../../crates/protocol/src/wire.rs), with
+The complete definition is [`Command`](../../crates/protocol/src/wire/action.rs), with
 explicit normalization in [`decode_command`](../../crates/server/src/wire_adapter.rs).
 All fresh commands use input context and branch; these are additional gates.
 
@@ -182,7 +182,7 @@ operations as read-only queries. See [creature inspection](protocol.md#privilege
 
 ### Server envelopes and ordered bodies
 
-The complete definitions are [`ServerMessage` and `UpdateBody`](../../crates/protocol/src/wire.rs).
+The complete definitions are [`ServerMessage` and `UpdateBody`](../../crates/protocol/src/wire/envelope.rs).
 
 - `welcome` establishes authenticated identity and advertised ceilings.
 - `snapshot` / `snapshot_part` establish a complete validated reset, correlated
@@ -516,7 +516,7 @@ are therefore not fresh action-target authority.
 
 ## Implementation and verification map
 
-- [Protocol DTOs](../../crates/protocol/src/wire.rs),
+- [Protocol DTOs](../../crates/protocol/src/wire/mod.rs),
   [bounded codec](../../crates/protocol/src/codec.rs),
   [delta validation](../../crates/protocol/src/delta.rs), and
   [multipart recovery](../../crates/protocol/src/recovery.rs): exact shapes and
