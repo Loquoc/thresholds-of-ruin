@@ -27,6 +27,9 @@ use tokio_tungstenite::{
 use tor_protocol::*;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Written frames collect in Tungstenite's buffer up to this size, so a batch
+/// reaches the socket in few writes; every batch ends with a flush.
+const WRITE_BUFFER_BYTES: usize = 64 * 1024;
 
 // The connection owns its TCP close policy, including task cancellation.
 struct TransportSocket {
@@ -45,8 +48,14 @@ impl TransportSocket {
         })
     }
 
+    /// Closing gracefully delivers buffered output before EOF.
     fn preserve_output_on_drop(&mut self) {
         self.graceful = true;
+    }
+
+    /// Closing resets the peer and discards unsent output (the default).
+    fn reset_on_drop(&mut self) {
+        self.graceful = false;
     }
 }
 
@@ -97,20 +106,32 @@ impl AsyncWrite for TransportSocket {
     }
 }
 
-// Field order matters on cancellation: destroy the socket's write buffer before
-// releasing the in-flight frame's byte leases.
+/// Most queued frames written together before one flush. Bursts of ordered
+/// updates then share system calls; a lone frame is still flushed at once.
+const MAX_BATCH: usize = 32;
+
+/// Frames written to the socket and not yet flushed. Field order matters on
+/// cancellation: the socket's write buffer is destroyed before the in-flight
+/// frames release their byte leases.
 struct Output<S> {
     socket: WebSocketStream<S>,
-    pending: Option<crate::outbound::Frame>,
+    in_flight: Vec<crate::outbound::Frame>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Output<S> {
+    fn new(socket: WebSocketStream<S>) -> Self {
+        Self {
+            socket,
+            in_flight: Vec::new(),
+        }
+    }
+
     async fn drain(&mut self, messages: &mut crate::outbound::Receiver) -> Result<(), ()> {
         // Final output shares one deadline, rather than renewing it for every
-        // queued message. Failure leaves the in-flight lease owned by Output.
+        // queued message. Failure leaves the in-flight leases owned by Output.
         timeout(IO_TIMEOUT, async {
             while let Ok(frame) = messages.try_recv_frame() {
-                self.send_frame(frame).await?;
+                self.send_batch(frame, messages).await?;
             }
             Ok(())
         })
@@ -118,29 +139,66 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Output<S> {
         .map_err(|_| ())?
     }
 
-    async fn send_frame(&mut self, frame: crate::outbound::Frame) -> Result<Option<String>, ()> {
-        debug_assert!(self.pending.is_none());
-        self.pending = Some(frame);
-        // A logical transfer owns one lease and one write deadline. Following
-        // parts must not renew the time a slow reader can retain that lease.
+    /// Write `first` and any frames already queued behind it, then flush once.
+    /// Returns the acknowledged request IDs, in order, once all are flushed.
+    async fn send_batch(
+        &mut self,
+        first: crate::outbound::Frame,
+        messages: &mut crate::outbound::Receiver,
+    ) -> Result<Vec<String>, ()> {
+        // One write deadline covers the batch: a slow reader cannot renew the
+        // time it retains admitted leases by draining slowly.
         let deadline = Instant::now() + IO_TIMEOUT;
+        let mut next = Some(first);
+        while let Some(frame) = next.take() {
+            self.write(frame, deadline).await?;
+            if self.in_flight.len() < MAX_BATCH {
+                next = messages.try_recv_frame().ok();
+            }
+        }
+        self.flush(deadline).await
+    }
+
+    /// Write and flush one logical frame, under one write deadline.
+    #[cfg(test)]
+    async fn send_frame(&mut self, frame: crate::outbound::Frame) -> Result<Vec<String>, ()> {
+        let deadline = Instant::now() + IO_TIMEOUT;
+        self.write(frame, deadline).await?;
+        self.flush(deadline).await
+    }
+
+    /// Write every part of one logical frame. The frame is retained before any
+    /// byte is written, so a failed or canceled write keeps its whole lease.
+    async fn write(&mut self, frame: crate::outbound::Frame, deadline: Instant) -> Result<(), ()> {
+        self.in_flight.push(frame);
         loop {
-            let text = std::mem::take(&mut self.pending.as_mut().unwrap().text);
+            let frame = self.in_flight.last_mut().expect("retained frame");
+            let text = std::mem::take(&mut frame.text);
             if !matches!(
-                timeout_at(deadline, self.socket.send(Message::Text(text.into()))).await,
+                timeout_at(deadline, self.socket.feed(Message::Text(text.into()))).await,
                 Ok(Ok(()))
             ) {
                 return Err(());
             }
-            let pending = self.pending.as_mut().unwrap();
-            match pending.following.pop_front() {
-                Some(text) => pending.text = text,
-                None => break,
+            let frame = self.in_flight.last_mut().expect("retained frame");
+            match frame.following.pop_front() {
+                Some(text) => frame.text = text,
+                None => return Ok(()),
             }
         }
-        // SinkExt::send completes flush; the write buffer no longer owns this
-        // frame. On failure/cancellation, Output retains it until socket drop.
-        Ok(self.pending.take().unwrap().ack_id.take())
+    }
+
+    /// Flush written frames. Only then does the write buffer stop owning their
+    /// bytes, and their leases are released.
+    async fn flush(&mut self, deadline: Instant) -> Result<Vec<String>, ()> {
+        if !matches!(timeout_at(deadline, self.socket.flush()).await, Ok(Ok(()))) {
+            return Err(());
+        }
+        Ok(self
+            .in_flight
+            .drain(..)
+            .filter_map(|mut frame| frame.ack_id.take())
+            .collect())
     }
 }
 
@@ -181,7 +239,9 @@ pub async fn serve(
         }
     }
     let accounts = Arc::new(accounts);
-    let capacity = Arc::new(Semaphore::new(128));
+    // Sockets, including unauthenticated handshakes. Clients beyond the output
+    // pool's attachment limit still get an explicit refusal from the session.
+    let capacity = Arc::new(Semaphore::new(crate::outbound::MAX_CONNECTIONS));
     let mut tasks = JoinSet::new();
     let Simulation {
         mail,
@@ -231,130 +291,29 @@ pub async fn serve(
     result.map(|()| service)
 }
 
+type Socket = WebSocketStream<TransportSocket>;
+
 async fn connection(
     socket: TcpStream,
     mail: mpsc::Sender<Mail>,
     accounts: Arc<Vec<Account>>,
     timing: Option<crate::diagnostics::Diagnostics>,
 ) {
-    let config = WebSocketConfig::default()
-        .write_buffer_size(0)
-        .max_write_buffer_size(MAX_RESPONSE_BYTES + 64 * 1024)
-        .max_message_size(Some(MAX_REQUEST_BYTES))
-        .max_frame_size(Some(MAX_REQUEST_BYTES));
-    // HTTP upgrade rejection may carry a response. Only an upgraded protocol
-    // connection owns the abort-on-failure policy below.
-    let Ok(mut socket) = TransportSocket::new(socket) else {
-        // Socket configuration failed before upgrade; close this peer only.
+    let Some(mut socket) = upgrade(socket).await else {
         return;
     };
-    socket.preserve_output_on_drop();
-    let upgrade = accept_hdr_async_with_config(socket, native_origin, Some(config));
-    let Ok(Ok(mut socket)) = timeout(IO_TIMEOUT, upgrade).await else {
-        return;
-    };
-    socket.get_mut().graceful = false;
-    let Ok(Some(Ok(Message::Text(text)))) = timeout(IO_TIMEOUT, socket.next()).await else {
-        return;
-    };
-    let hello = decode_request(&text);
-    let authenticated = match hello {
-        Ok(ClientMessage::Hello {
-            protocol,
-            token,
-            frontend,
-        }) if protocol == PROTOCOL_VERSION => accounts
-            .iter()
-            .find(|account| account.token == token)
-            .map(|account| (account, frontend))
-            .ok_or((ErrorCode::Unauthorized, "Authentication failed")),
-        Ok(ClientMessage::Hello { .. }) => {
-            Err((ErrorCode::VersionMismatch, "Unsupported protocol version"))
-        }
-        _ => Err((ErrorCode::InvalidRequest, "Expected a hello message")),
-    };
-    let mut client = match authenticated {
-        Ok((account, frontend)) => {
-            let (reply, answer) = oneshot::channel();
-            let connect = Mail::Connect {
-                account: account.clone(),
-                frontend,
-                reply,
-            };
-            if mail.send(connect).await.is_err() {
-                return;
-            }
-            let Ok(connected) = answer.await else {
-                return;
-            };
-            match connected {
-                Ok(client) => client,
-                Err(error) => {
-                    if send_error(&mut socket, error.code, &error.message).await {
-                        socket.get_mut().preserve_output_on_drop();
-                    }
-                    return;
-                }
-            }
-        }
-        Err((code, message)) => {
-            if send_error(&mut socket, code, message).await {
+    let mut client = match authenticate(&mut socket, &mail, &accounts).await {
+        Ok(client) => client,
+        Err(Some((code, message))) => {
+            if send_error(&mut socket, code, &message).await {
                 socket.get_mut().preserve_output_on_drop();
             }
             return;
         }
+        Err(None) => return,
     };
-    let mut output = Output {
-        socket,
-        pending: None,
-    };
-    let mut graceful = false;
-    loop {
-        tokio::select! {
-            biased;
-            _ = client.close.changed() => {
-                if *client.close.borrow() == Some(crate::session::DisconnectMode::Drain) {
-                    // A semantic detach carries a final explanation. Resource
-                    // failures instead discard obsolete output immediately.
-                    graceful = output.drain(&mut client.messages).await.is_ok();
-                }
-                break;
-            },
-            outgoing = client.messages.recv_frame() => {
-                let Some(frame) = outgoing else { break; };
-                let started = timing.as_ref().map(|_| std::time::Instant::now());
-                let Ok(ack_id) = output.send_frame(frame).await else { break; };
-                if let (Some(started), Some(timing), Some(request_id)) = (started, &timing, &ack_id) {
-                    timing.timing("server_ack_sent", client.id, request_id, 0., started.elapsed().as_secs_f64()*1000.);
-                }
-            }
-            incoming = output.socket.next() => {
-                match incoming {
-                    Some(Ok(Message::Text(text))) => match decode_request(&text) {
-                        Ok(ClientMessage::Request { request_id, request }) => {
-                            let timing = timing.as_ref().map(|diagnostics| crate::diagnostics::RequestTiming {
-                                started: std::time::Instant::now(), diagnostics: diagnostics.clone(),
-                            });
-                            let request = Mail::Request { client: client.id, request_id, request, timing };
-                            if mail.send(request).await.is_err() {
-                                break;
-                            }
-                        },
-                        _ => {
-                            graceful = send_error(&mut output.socket, ErrorCode::InvalidRequest, "Invalid request message").await;
-                            break;
-                        }
-                    },
-                    Some(Ok(Message::Ping(_))) => {
-                        if !matches!(timeout(IO_TIMEOUT, output.socket.flush()).await, Ok(Ok(()))) { break; }
-                    },
-                    Some(Ok(Message::Pong(_))) => {},
-                    Some(Ok(Message::Close(_))) => { graceful = true; break; },
-                    _ => break,
-                }
-            }
-        }
-    }
+    let mut output = Output::new(socket);
+    let graceful = exchange(&mut output, &mut client, &mail, timing.as_ref()).await;
     drop(client.messages);
     let _ = mail.send(Mail::Disconnect(client.id)).await;
     if graceful
@@ -366,8 +325,134 @@ async fn connection(
         output.socket.get_mut().preserve_output_on_drop();
     }
     // A failed send can leave its bytes in Tungstenite's write buffer. Keep the
-    // lease until that buffer is gone, including close errors and timeouts.
+    // leases until that buffer is gone, including close errors and timeouts.
     drop(output);
+}
+
+/// Configure the socket and complete the WebSocket upgrade.
+async fn upgrade(socket: TcpStream) -> Option<Socket> {
+    let config = WebSocketConfig::default()
+        .write_buffer_size(WRITE_BUFFER_BYTES)
+        .max_write_buffer_size(MAX_RESPONSE_BYTES + 64 * 1024)
+        .max_message_size(Some(MAX_REQUEST_BYTES))
+        .max_frame_size(Some(MAX_REQUEST_BYTES));
+    // Socket configuration failure closes this peer only.
+    let mut socket = TransportSocket::new(socket).ok()?;
+    // HTTP upgrade rejection may carry a response. Only an upgraded protocol
+    // connection owns the abort-on-failure policy.
+    socket.preserve_output_on_drop();
+    let upgrade = accept_hdr_async_with_config(socket, native_origin, Some(config));
+    let Ok(Ok(mut socket)) = timeout(IO_TIMEOUT, upgrade).await else {
+        return None;
+    };
+    socket.get_mut().reset_on_drop();
+    Some(socket)
+}
+
+/// Read the hello, authenticate it and attach a session client. An error
+/// carries the explanation to send, if the peer should get one.
+async fn authenticate(
+    socket: &mut Socket,
+    mail: &mpsc::Sender<Mail>,
+    accounts: &[Account],
+) -> Result<crate::session::Connection, Option<(ErrorCode, String)>> {
+    let Ok(Some(Ok(Message::Text(text)))) = timeout(IO_TIMEOUT, socket.next()).await else {
+        return Err(None);
+    };
+    let (account, frontend) = match decode_request(&text) {
+        Ok(ClientMessage::Hello {
+            protocol,
+            token,
+            frontend,
+        }) if protocol == PROTOCOL_VERSION => accounts
+            .iter()
+            .find(|account| account.token == token)
+            .map(|account| (account, frontend))
+            .ok_or((ErrorCode::Unauthorized, "Authentication failed".into()))?,
+        Ok(ClientMessage::Hello { .. }) => {
+            return Err(Some((
+                ErrorCode::VersionMismatch,
+                "Unsupported protocol version".into(),
+            )))
+        }
+        _ => {
+            return Err(Some((
+                ErrorCode::InvalidRequest,
+                "Expected a hello message".into(),
+            )))
+        }
+    };
+    let (reply, answer) = oneshot::channel();
+    let connect = Mail::Connect {
+        account: account.clone(),
+        frontend,
+        reply,
+    };
+    mail.send(connect).await.map_err(|_| None)?;
+    answer
+        .await
+        .map_err(|_| None)?
+        .map_err(|error| Some((error.code, error.message)))
+}
+
+/// Exchange messages until either side ends the connection. True when the
+/// connection should close gracefully, delivering what was written.
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    output: &mut Output<S>,
+    client: &mut crate::session::Connection,
+    mail: &mpsc::Sender<Mail>,
+    timing: Option<&crate::diagnostics::Diagnostics>,
+) -> bool {
+    loop {
+        tokio::select! {
+            biased;
+            _ = client.close.changed() => {
+                // A semantic detach carries a final explanation. Resource
+                // failures instead discard obsolete output immediately.
+                return *client.close.borrow() == Some(crate::session::DisconnectMode::Drain)
+                    && output.drain(&mut client.messages).await.is_ok();
+            },
+            outgoing = client.messages.recv_frame() => {
+                let Some(frame) = outgoing else { return false; };
+                let started = timing.map(|_| std::time::Instant::now());
+                let Ok(acknowledged) = output.send_batch(frame, &mut client.messages).await else {
+                    return false;
+                };
+                if let (Some(started), Some(timing)) = (started, timing) {
+                    let elapsed = started.elapsed().as_secs_f64() * 1000.;
+                    for request_id in &acknowledged {
+                        timing.timing("server_ack_sent", client.id, request_id, 0., elapsed);
+                    }
+                }
+            }
+            incoming = output.socket.next() => match incoming {
+                Some(Ok(Message::Text(text))) => match decode_request(&text) {
+                    Ok(ClientMessage::Request { request_id, request }) => {
+                        let timing = timing.map(|diagnostics| crate::diagnostics::RequestTiming {
+                            started: std::time::Instant::now(),
+                            diagnostics: diagnostics.clone(),
+                        });
+                        let request = Mail::Request { client: client.id, request_id, request, timing };
+                        if mail.send(request).await.is_err() {
+                            return false;
+                        }
+                    }
+                    _ => {
+                        return send_error(&mut output.socket, ErrorCode::InvalidRequest, "Invalid request message").await;
+                    }
+                },
+                // Tungstenite queues the pong; flushing sends it.
+                Some(Ok(Message::Ping(_))) => {
+                    if !matches!(timeout(IO_TIMEOUT, output.socket.flush()).await, Ok(Ok(()))) {
+                        return false;
+                    }
+                }
+                Some(Ok(Message::Pong(_))) => {}
+                Some(Ok(Message::Close(_))) => return true,
+                _ => return false,
+            },
+        }
+    }
 }
 
 // Tungstenite's handshake callback requires this concrete (unboxed) error type.
@@ -386,8 +471,8 @@ fn native_origin(
     }
 }
 
-async fn send_error(
-    socket: &mut WebSocketStream<TransportSocket>,
+async fn send_error<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
     code: ErrorCode,
     message: &str,
 ) -> bool {
@@ -397,7 +482,7 @@ async fn send_error(
         code,
         message: message.into(),
     };
-    let Ok(text) = serde_json::to_string(&response) else {
+    let Ok(text) = encode_bounded_json(&response, MAX_RESPONSE_BYTES) else {
         return false;
     };
     matches!(
@@ -594,16 +679,7 @@ mod tests {
             Some(WebSocketConfig::default().write_buffer_size(0)),
         )
         .await;
-        (
-            Output {
-                socket,
-                pending: None,
-            },
-            frame,
-            pool,
-            destroyed,
-            entered,
-        )
+        (Output::new(socket), frame, pool, destroyed, entered)
     }
 
     #[tokio::test]
@@ -669,20 +745,17 @@ mod tests {
                 Some(WebSocketConfig::default().write_buffer_size(0)),
             )
             .await;
-            let mut output = Output {
-                socket,
-                pending: None,
-            };
+            let mut output = Output::new(socket);
             let result = timeout(Duration::from_millis(10), output.send_frame(frame)).await;
             if fail {
                 assert!(result.unwrap().is_err());
             } else {
                 assert!(result.is_err());
             }
-            assert_eq!(
-                output.pending.as_ref().unwrap().following.len(),
-                count - 2,
-                "the first part flushed before failure/cancellation on the second"
+            let unwritten = output.in_flight[0].following.len();
+            assert!(
+                (1..count - 1).contains(&unwritten),
+                "writing began and then blocked partway: {unwritten} of {count} parts unwritten"
             );
             assert_eq!(
                 pool.available_bytes(),
@@ -775,15 +848,12 @@ mod tests {
             Some(WebSocketConfig::default().write_buffer_size(0)),
         )
         .await;
-        let mut output = Output {
-            socket,
-            pending: None,
-        };
+        let mut output = Output::new(socket);
         let started = Instant::now();
         assert!(output.drain(&mut receiver).await.is_err());
         assert_eq!(started.elapsed(), IO_TIMEOUT);
         assert!(
-            output.pending.is_some(),
+            !output.in_flight.is_empty(),
             "partial final output stays leased"
         );
         assert!(pool.available_bytes() < 4096);
@@ -811,10 +881,7 @@ mod tests {
             Some(WebSocketConfig::default().write_buffer_size(0)),
         )
         .await;
-        let mut output = Output {
-            socket,
-            pending: None,
-        };
+        let mut output = Output::new(socket);
         let started = tokio::time::Instant::now();
         assert!(
             output.send_frame(frame).await.is_err(),
@@ -828,5 +895,92 @@ mod tests {
         );
         drop(output);
         assert_eq!(pool.available_bytes(), 65536);
+    }
+
+    /// Counts the flushes that reach the TCP stream.
+    struct CountedFlushes {
+        stream: tokio::io::DuplexStream,
+        flushes: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl AsyncRead for CountedFlushes {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.stream).poll_read(context, buf)
+        }
+    }
+
+    impl AsyncWrite for CountedFlushes {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Pin::new(&mut self.stream).poll_write(context, bytes)
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+            self.flushes.fetch_add(1, Ordering::SeqCst);
+            Pin::new(&mut self.stream).poll_flush(context)
+        }
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.stream).poll_shutdown(context)
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_frames_share_one_flush_and_report_acknowledgements_in_order() {
+        let pool = crate::outbound::Pool::new(crate::OutboundLimits::default());
+        let (sender, mut receiver) = pool.channel(8).unwrap();
+        let ServerMessage::Snapshot { snapshot, .. } = snapshot_message() else {
+            unreachable!()
+        };
+        let ack = |id: &str| ServerMessage::Ack {
+            context: snapshot.reply_context(),
+            request_id: id.into(),
+            receipt: RequestReceipt::Immediate {
+                actor: snapshot.actor,
+                branch: snapshot.branch.clone(),
+                entry_id: None,
+            },
+        };
+        for id in ["first", "second", "third"] {
+            sender.try_send(ack(id)).unwrap();
+        }
+        let (stream, mut peer) = tokio::io::duplex(1 << 20);
+        let flushes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let socket = WebSocketStream::from_raw_socket(
+            CountedFlushes {
+                stream,
+                flushes: flushes.clone(),
+            },
+            Role::Server,
+            Some(WebSocketConfig::default().write_buffer_size(WRITE_BUFFER_BYTES)),
+        )
+        .await;
+        let mut output = Output::new(socket);
+        let first = receiver.try_recv_frame().unwrap();
+        let acknowledged = output.send_batch(first, &mut receiver).await.unwrap();
+        assert_eq!(acknowledged, ["first", "second", "third"]);
+        assert_eq!(flushes.load(Ordering::SeqCst), 1, "one flush for the burst");
+        assert!(output.in_flight.is_empty(), "flushed frames release leases");
+        assert_eq!(
+            pool.available_bytes(),
+            crate::OutboundLimits::default().total_bytes
+        );
+        let mut client = WebSocketStream::from_raw_socket(&mut peer, Role::Client, None).await;
+        for id in ["first", "second", "third"] {
+            let Some(Ok(Message::Text(text))) = client.next().await else {
+                panic!("ordered acknowledgement")
+            };
+            assert!(
+                matches!(decode_response(&text).unwrap(), ServerMessage::Ack { request_id, .. } if request_id == id)
+            );
+        }
     }
 }
