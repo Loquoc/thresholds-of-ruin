@@ -2233,3 +2233,43 @@ regression with one lean outcome frame failed on the old scan (zero frames
 instead of one). Scans now restore marked fields from the frames before them.
 This is a harness defect introduced and caught during development; it is not
 evidence about gameplay.
+
+### Raw headless lines compared against completed frames
+
+Protocol 81 omits default cell fields and the headless client prints `state`
+only when it changes. The process harness restores both, so a test that
+compared a raw line, a relayed snapshot or a raw transcript scan with a harness
+frame saw spurious differences: missing `wall`/`lit` keys, a `KeyError`, or a
+scan that skipped lean frames. Four methods across the headless, intention,
+projectile and theft process tests failed, from one root cause; each is a stale
+oracle, not a production defect. They now restore the raw side
+(`HeadlessFrames.restore`, `completed_state`, `transcript_frames`) before
+comparing. A raw-line scan that reads only `message` needs no change.
+
+### A pickup test fired from the recovering picture
+
+`test_ascii_pickup_merges_into_the_quivered_stack` waited for any ASCII frame
+showing nine arrows, then fired. The pickup picture itself, taken while the
+actor is still recovering, already shows nine arrows. The paced picture that
+ends recovery then replaced the picture the projectile menu was opened from,
+and the client correctly closed the menu. The race existed on main; a faster
+lean harness lost it consistently (3/3). This is a stale test synchronization
+(one method), not a client defect: the test now waits for the settled tick.
+
+### A requested snapshot raced the client's own picture request
+
+A visual outcome that arrived while the client's Snapshot request was in flight
+made the client also send Observe. The snapshot already covers the outcome, and
+the server's answer to the Observe published another revision, so the
+headless projectile test's command, built from the snapshot's revision, was
+refused as stale (2 of 4 runs; 0 of 6 on main with its slower harness). This is
+a latent production defect caught during development: the client asked for a
+redundant picture. A socket-level regression failed at the intended assertion
+(an Observe was sent while the snapshot was in flight) before the fix; the
+client now defers pictures until the snapshot reply or its refusal. 0 of 8
+repeated process runs failed afterwards.
+
+An unrepeated mismatch in `test_text_spear_expertise_pending_source_free_reopen_and_exact_recoverable_hit`
+(a pending action's `active` flag after restart) occurred once under three
+parallel workers and passed in isolation; it remains unresolved, not explained
+by the fixes above.

@@ -280,7 +280,10 @@ Outcome facts include event-time disclosed information and complete nullable
 owner status. Update that status even if no new picture has been requested.
 `visual_changed` signals useful visual demand, not a hidden-world event counter.
 Hidden-only work need not publish anything. Repeated observations must not repeat
-narration, and coalescing pictures must not discard ordered outcomes.
+narration, and coalescing pictures must not discard ordered outcomes. The shared
+client asks for no picture while its own requested snapshot is outstanding: the
+snapshot replaces the picture, so a separate `observe` would only publish one
+more revision after it.
 
 A publication's cursor/base advances only after ordered output admission. That
 is not socket delivery or disk persistence. A slow reader can cause the host to
