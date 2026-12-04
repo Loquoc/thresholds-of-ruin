@@ -1887,29 +1887,24 @@ impl PresentationBoundary {
 /// Retain the union of the latest selectable states and latest raw transactions.
 /// Queue lifecycle traffic cannot evict gameplay history; the raw window keeps
 /// recent adjacent states available for checkpoint integrity checks.
+///
+/// Called after each `push_back`, so the deque is always a selectable-only
+/// prefix followed by the raw window: at most the boundary leaving the window
+/// and the oldest selectable one expire, without rescanning older history.
 fn retain_boundaries<T>(boundaries: &mut VecDeque<T>, selectable: impl Fn(&T) -> bool) {
-    let first_raw = boundaries.len().saturating_sub(REWIND_BOUNDARIES);
-    let mut old_selectable = boundaries
-        .iter()
-        .filter(|b| selectable(b))
-        .count()
-        .saturating_sub(REWIND_BOUNDARIES);
-    let mut index = 0;
-    boundaries.retain(|boundary| {
-        let keep_selectable = if selectable(boundary) {
-            if old_selectable == 0 {
-                true
-            } else {
-                old_selectable -= 1;
-                false
-            }
-        } else {
-            false
-        };
-        let keep = index >= first_raw || keep_selectable;
-        index += 1;
-        keep
-    });
+    let Some(left) = boundaries.len().checked_sub(REWIND_BOUNDARIES + 1) else {
+        return;
+    };
+    if !selectable(&boundaries[left]) {
+        boundaries.remove(left);
+    }
+    let prefix = boundaries.len() - REWIND_BOUNDARIES;
+    if prefix > 0 {
+        let recent = boundaries.range(prefix..).filter(|b| selectable(b)).count();
+        if prefix + recent > REWIND_BOUNDARIES {
+            boundaries.pop_front();
+        }
+    }
 }
 
 /// Private mutable decision state. A transaction never owns retained history,
