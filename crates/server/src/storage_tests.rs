@@ -1574,21 +1574,43 @@ fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("refs.db");
     let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
-    for n in 0..3 {
-        wait(&mut engine, &format!("w{n}"));
-    }
+    let target = wait(&mut engine, "w0");
+    wait(&mut engine, "w1");
+    engine.enable_wizard().unwrap();
+    engine
+        .command(
+            "player",
+            "test",
+            ActorId(1),
+            "rewind",
+            &engine.branch().clone(),
+            crate::journal::Command::Wizard {
+                display_basis: None,
+                expected_boundary: engine.causal_boundary(ActorId(1)).unwrap(),
+                operation: crate::journal::WizardOperation::Rewind {
+                    target: Some(target),
+                },
+            },
+        )
+        .unwrap();
     let ids = record_ids(&engine);
-    let before = engine.state(ActorId(1)).unwrap();
     engine.flush().unwrap();
+    let before = engine.state(ActorId(1)).unwrap();
     drop(engine);
 
-    let record = stored_record(&path, 3);
+    let sequence: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT max(sequence) FROM journal", [], |row| row.get(0))
+        .unwrap();
+    let sequence = sequence as u64;
+    let record = stored_record(&path, sequence);
     let mut found = Vec::new();
     strings(&record, "", &mut found);
-    for id in &ids {
+    // The record's own ID may name its new branch; earlier IDs are references.
+    for id in &ids[..ids.len() - 1] {
         assert!(
             found.iter().all(|(_, text)| *text != id.0),
-            "a recent entry's full ID is not stored: {record}"
+            "an earlier entry's full ID is not stored: {record}"
         );
     }
     let (reference, offset) = found
@@ -1597,8 +1619,8 @@ fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
             let offset = text.strip_prefix('^')?.parse::<usize>().ok()?;
             Some((path.clone(), offset))
         })
-        .unwrap_or_else(|| panic!("the third record refers to an earlier one: {record}"));
-    assert!((1..=2).contains(&offset), "{reference}: ^{offset}");
+        .unwrap_or_else(|| panic!("the rewind refers to its target by offset: {record}"));
+    assert_eq!(offset, 2, "{reference}");
 
     let reopened = Engine::open(&path, Scenario::two_room(42)).unwrap();
     assert_eq!(record_ids(&reopened), ids, "references resolve on load");
@@ -1608,7 +1630,10 @@ fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
     let original = std::fs::read(&path).unwrap();
     let full = ids[ids.len() - 1 - offset].0.clone();
     for (replacement, why) in [
-        (serde_json::Value::String(full), "a full ID where an offset applies"),
+        (
+            serde_json::Value::String(full),
+            "a full ID where an offset applies",
+        ),
         ("^0".into(), "offset zero"),
         ("^03".into(), "a leading zero"),
         ("^+1".into(), "a sign"),
@@ -1618,7 +1643,7 @@ fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
         std::fs::write(&path, &original).unwrap();
         let mut damaged = record.clone();
         *pointer_mut(&mut damaged, &reference) = replacement;
-        replace_stored_record(&path, 3, &damaged);
+        replace_stored_record(&path, sequence, &damaged);
         let error = Engine::open(&path, Scenario::two_room(42))
             .map(|_| ())
             .unwrap_err();
