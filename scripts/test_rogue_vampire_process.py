@@ -13,6 +13,7 @@ import unittest
 
 from checkpoint_payload import decode_checkpoint_payload
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, settle_rogue_action, hit_die_counts
+from headless_frames import transcript_frames
 from process_work_budget import ProcessWorkBudget
 from rogue_earned_route import first_purchase
 from rogue_roster_package import unrelated_fallback
@@ -186,10 +187,7 @@ class RogueVampireProcesses(ProcessTestCase):
         before = next(row for row in combat(frame)["own_stats"]["resources"]
                       if row["resource"]["id"] == resource)
         balances = []
-        for line in player.transcript[start:]:
-            if not line.startswith("{"):
-                continue
-            sample = json.loads(line)
+        for sample in transcript_frames(player.transcript, start):
             if sample.get("state") is not None:
                 pool = next(row for row in combat(sample)["own_stats"]["resources"]
                             if row["resource"]["id"] == resource)

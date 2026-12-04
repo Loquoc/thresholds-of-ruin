@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import subprocess
 
+from headless_frames import completed_state
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN
 
 
@@ -174,7 +175,7 @@ class IntentionProcesses(ProcessTestCase):
             reset = snapshot(player)
             self.assertEqual(reset["context"]["stream"], first["context"]["stream"])
             self.assertEqual(int(reset["context"]["epoch"]), int(first["context"]["epoch"]) + 1)
-            self.assertDisclosedStateEqual(reset["state"], result["state"])
+            self.assertDisclosedStateEqual(completed_state(reset["state"]), result["state"])
             first = reset
             watched = snapshot(observer)
         from checkpoint_payload import read_base, read_journal_entries

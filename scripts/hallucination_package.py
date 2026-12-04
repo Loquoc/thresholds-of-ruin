@@ -88,4 +88,6 @@ def assert_sample(test, observation, phase):
         "enchantments": {"hit": None, "damage": None, "armor": None, "potency": None},
         "condition": {"corrosion": None, "armor_deterioration": None, "protected": None}})
     test.assertEqual((item["class"], item["quantity"], item["known_currency"]), ("coin", "7", "gold"))
-    test.assertTrue(all(not row["stairs_up"] and not row["stairs_down"] for row in observation["visible_cells"]))
+    # Protocol 81 omits false stair flags.
+    test.assertTrue(all(not row.get("stairs_up", False) and not row.get("stairs_down", False)
+                        for row in observation["visible_cells"]))

@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 from client_performance_report import validate_presentation_profile
+from headless_frames import HeadlessFrames
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "crates/server/fixtures/performance-v2.json"
@@ -158,6 +159,7 @@ class JsonProcess:
         self.last_queue_delay_ms = 0
         self.last_frame_profiles = []
         self.lines = queue.Queue()
+        self.frames = HeadlessFrames()
         deferred = env.get("TOR_DRIVER_DEFER_LOGS") == "1"
         self.reader_error = None
         self.stderr = DiagnosticLog(directory / (name + ".stderr.log"), deferred, 16 * 1024 * 1024)
@@ -193,7 +195,7 @@ class JsonProcess:
                     # Killing the child can cut its final line short; the
                     # retained log keeps the fragment, but it isn't a frame.
                     break
-                value = json.loads(line)
+                value = self.frames.restore(json.loads(line))
                 self.lines.put((value, received, (time.perf_counter()-received)*1000, wall_received))
         except Exception as error:
             self.reader_error = error

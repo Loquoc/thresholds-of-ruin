@@ -40,6 +40,7 @@ from collections import deque
 from collections.abc import Sequence
 from itertools import islice
 
+from headless_frames import HeadlessFrames
 from scalar_wire import u64
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1055,11 +1056,14 @@ class ProcessTestCase(unittest.TestCase):
     def frame(self, client, predicate, seconds=15):
         """The next headless JSON frame that satisfies `predicate`."""
         found = []
+        # Lean frames mark unchanged state/memory; read a client's frames here,
+        # in order, so one restorer fills them from the frames before.
+        frames = vars(client).setdefault("headless_frames", HeadlessFrames())
 
         def match(line):
             if not line.startswith("{"):
                 return False
-            value = json.loads(line)
+            value = frames.restore(json.loads(line))
             # The real client has already validated/applied this ordered message.
             # Track only pending visual demand, never infer it from readiness,
             # tick or picture identity. Causal-only outcomes need no picture.

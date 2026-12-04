@@ -17,7 +17,7 @@ MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 
 
 def current_protocol():
-    source = Path(__file__).resolve().parent.parent / "crates/protocol/src/wire.rs"
+    source = Path(__file__).resolve().parent.parent / "crates/protocol/src/wire/mod.rs"
     return int(re.search(r"pub const PROTOCOL_VERSION: u32 = (\d+);", source.read_text(encoding="utf-8"))[1])
 
 

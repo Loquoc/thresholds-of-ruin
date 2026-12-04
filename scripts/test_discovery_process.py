@@ -9,6 +9,7 @@ from discovery_package import doors, fixture, generated_package, observation, pa
 from process_harness import (
     ProcessTestCase, ROOT, SPECTATOR_TOKEN, non_graphical, settle_rogue_action, underfoot,
 )
+from headless_frames import completed_state
 from rogue_test_support import DisclosedFloorGraph, disclosed_frames, ordered_combat_events
 
 
@@ -43,7 +44,7 @@ class DiscoveryProcesses(ProcessTestCase):
                     if line.startswith("{")]
         snapshots = [message for message in messages if message and message["type"] == "snapshot"]
         self.assertEqual(len(snapshots), 1)
-        self.assertEqual(snapshots[0]["snapshot"]["state"], current["state"])
+        self.assertEqual(completed_state(snapshots[0]["snapshot"]["state"]), current["state"])
         self.discovery_samples[name] = copy.deepcopy(snapshots[0])
         return current
 

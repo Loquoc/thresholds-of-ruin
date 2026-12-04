@@ -252,8 +252,8 @@ device's reach, and effects beyond the target still depend on the server.
 ### Two spatial decisions
 
 `cell.lit` reports the server's current illumination of that cell, including
-when the observer can sense their own position in darkness. Older recordings
-that lack the field return `None`. A bot can use this when deciding whether
+when the observer can sense their own position in darkness. Protocol 81 omits
+the field for an unlit cell, so a missing field reads as `False`. A bot can use this when deciding whether
 to activate a known light device, then check the same cell after the action
 resolves.
 

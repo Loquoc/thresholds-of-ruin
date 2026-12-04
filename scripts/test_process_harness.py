@@ -19,6 +19,7 @@ from process_harness import (
     ascii_stats_viewport_text, headless_fight_completion, settle_rogue_action, hit_die_counts, non_graphical,
     read_capture,
 )
+from headless_frames import HeadlessFrames
 
 
 class NativeDisplayRequirement(unittest.TestCase):
@@ -2318,6 +2319,75 @@ class CausalPictureCompletion(unittest.TestCase):
         for payload in ({"tick": "21", "health": 5}, {"tick": "20", "health": 4}):
             with self.assertRaises(AssertionError):
                 harness.assertDisclosedStateEqual(original, {**new, "observation": payload})
+
+
+class LeanHeadlessFrames(unittest.TestCase):
+    """Lean headless frames name unchanged fields; consumers restore them."""
+
+    def test_unchanged_state_and_memory_restore_from_their_own_last_print(self):
+        frames = HeadlessFrames()
+        ready = frames.restore({"type": "ready", "state": {"tick": "1"}, "memory": {"cells": 1}})
+        self.assertEqual(ready["state"], {"tick": "1"})
+        lean = frames.restore({"type": "update", "state_unchanged": True, "memory_unchanged": True})
+        self.assertEqual((lean["state"], lean["memory"]), ({"tick": "1"}, {"cells": 1}))
+        # A map page changes memory but not the picture: each field is held separately.
+        page = frames.restore({"type": "update", "state_unchanged": True, "memory": {"cells": 2}})
+        self.assertEqual((page["state"], page["memory"]), ({"tick": "1"}, {"cells": 2}))
+        picture = frames.restore({"type": "update", "state": {"tick": "2"}, "memory_unchanged": True})
+        self.assertEqual((picture["state"], picture["memory"]), ({"tick": "2"}, {"cells": 2}))
+        # Omitted (not unchanged) fields stay absent and keep what is held.
+        omitted = frames.restore({"type": "update", "state_omitted": True})
+        self.assertNotIn("state", omitted)
+        self.assertEqual(frames.restore({"state_unchanged": True})["state"], {"tick": "2"})
+
+    def test_a_marker_without_a_held_value_or_beside_a_printed_one_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "before printing"):
+            HeadlessFrames().restore({"type": "update", "state_unchanged": True})
+        frames = HeadlessFrames()
+        frames.restore({"type": "ready", "state": {}, "memory": {}})
+        with self.assertRaisesRegex(ValueError, "prints it"):
+            frames.restore({"memory": {}, "memory_unchanged": True})
+
+    def test_printed_cells_read_back_with_the_defaults_the_wire_omits(self):
+        frames = HeadlessFrames()
+        wall = {"key": "a", "position": {"x": 1, "y": 0, "z": 0}, "wall": True, "lit": True}
+        floor = {"key": "b", "position": {"x": 0, "y": 0, "z": 0}, "material": "stone"}
+        remembered = {"key": "a", "position": {"x": 1, "y": 0, "z": 0}, "wall": True,
+                      "ground_items": [], "last_seen_tick": "4", "last_seen_revision": "2"}
+        ready = frames.restore({"type": "ready", "memory": [remembered],
+                                "state": {"observation": {"visible_cells": [wall, floor]}}})
+        wall_cell, floor_cell = ready["state"]["observation"]["visible_cells"]
+        self.assertEqual((wall_cell["wall"], wall_cell["lit"], wall_cell["door"]), (True, True, None))
+        self.assertEqual((floor_cell["wall"], floor_cell["lit"], floor_cell["material"],
+                          floor_cell["stairs_down"], floor_cell["trap"]), (False, False, "stone", False, None))
+        self.assertNotIn("asset", floor_cell, "fields omitted before protocol 81 stay omitted")
+        memory, = ready["memory"]
+        self.assertEqual((memory["wall"], memory["material"], memory["asset"], memory["door"]),
+                         (True, "", None, None))
+        self.assertNotIn("lit", memory, "memory never had illumination")
+        # Restored frames share the already completed values.
+        lean = frames.restore({"type": "update", "state_unchanged": True, "memory_unchanged": True})
+        self.assertIs(lean["state"]["observation"]["visible_cells"][1], floor_cell)
+
+    def test_harness_frames_read_the_state_the_client_held(self):
+        class Client:
+            def __init__(self, lines):
+                self.lines = [json.dumps(line) for line in lines]
+            def until(self, predicate, seconds, include_transcript=False):
+                while self.lines:
+                    if predicate(self.lines.pop(0)):
+                        return
+                raise AssertionError("no frame matched")
+        client = Client([
+            {"type": "ready", "state": {"revision": "1"}},
+            {"type": "update", "state": {"revision": "2"}, "message": {"type": "update"}},
+            {"type": "update", "state_unchanged": True, "message": {"type": "chart_page"}},
+        ])
+        harness = ProcessTestCase()
+        self.assertEqual(harness.frame(client, lambda f: f["type"] == "ready")["state"], {"revision": "1"})
+        lean = harness.frame(client, lambda f: f["message"]["type"] == "chart_page")
+        self.assertEqual(lean["state"], {"revision": "2"}, "skipped frames still update the held state")
+        self.assertNotIn("state_unchanged", lean.get("state", {}))
 
 
 class SpectatorStateComparison(unittest.TestCase):

@@ -261,12 +261,13 @@ class Turn:
                 Cell(
                     row["key"],
                     (pos["x"], pos["y"], pos["z"]),
-                    row["wall"],
-                    row["stairs_up"],
-                    row["stairs_down"],
+                    # The wire omits fields that hold their default.
+                    row.get("wall", False),
+                    row.get("stairs_up", False),
+                    row.get("stairs_down", False),
                     door,
                     Trap(trap["id"], trap["family"], trap["reachable"]) if trap else None,
-                    lit=row.get("lit"),
+                    lit=row.get("lit", False),
                 )
             )
         return tuple(cells)

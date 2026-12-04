@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import Mock, patch
 
+from headless_frames import completed_state
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, non_graphical, resource, hit_die_counts
 from projectile_package import projectile_package
 from rogue_roster_package import unrelated_fallback
@@ -370,7 +371,7 @@ class ProjectileProcesses(ProcessTestCase):
         start = len(self.replies)
         self.assertNotIn("Server error", text.command("sync"))
         synchronized = self.reply("snapshot", start)["snapshot"]
-        self.assertDisclosedStateEqual(synchronized["state"], equipped["state"])
+        self.assertDisclosedStateEqual(completed_state(synchronized["state"]), equipped["state"])
         bow = item(equipped, "shortbow")["id"]
         arrow = item(equipped, "arrow")["id"]
         start = len(self.replies)
@@ -667,7 +668,13 @@ class ProjectileProcesses(ProcessTestCase):
         self.assertEqual(int(carried["quantity"]), 9)
         self.assertEqual(carried["id"], original["id"])
         self.assertEqual(self.arrow_positions(done), [])
-        self.ascii_frame(window, lambda f: f["can_admit_intention"] and int(item(f, "arrow")["quantity"]) == 9)
+        # Fire only from the settled picture. The pickup picture (still in
+        # recovery) also shows nine arrows, and the paced picture that ends the
+        # recovery would then replace the menu's picture and close the menu.
+        settled = done["state"]["observation"]["tick"]
+        self.ascii_frame(window, lambda f: f["can_admit_intention"] and f["observation_current"]
+                         and f["state"]["observation"]["tick"] == settled
+                         and int(item(f, "arrow")["quantity"]) == 9)
 
         aim = self.key(window, "fire")
         if not aim["projectile_prompt"]:

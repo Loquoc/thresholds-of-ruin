@@ -4,6 +4,7 @@ import json
 import sqlite3
 import unittest
 
+from headless_frames import HeadlessFrames
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, load_fixture
 from scalar_wire import u64
 
@@ -62,8 +63,10 @@ class HeadlessProcesses(ProcessTestCase):
         full_line = full.transcript[-1].encode("utf-8")
         projected_frame = self.command(projected, {"type": "inspect"})
         projected_line = projected.transcript[-1].encode("utf-8")
-        self.assertEqual(json.loads(full_line), full_frame)
-        self.assertEqual(json.loads(projected_line), projected_frame)
+        # Inspect frames are ready frames, so they print the whole state; the
+        # harness frames only add the cell fields the wire omits.
+        self.assertEqual(HeadlessFrames().restore(json.loads(full_line)), full_frame)
+        self.assertEqual(HeadlessFrames().restore(json.loads(projected_line)), projected_frame)
         self.assertLess(len(projected_line), len(full_line))
         self.assertGreater(len(full_frame["memory"]), len(first["memory"]))
         self.assertGreater(len(full_frame["memory"]),
@@ -134,8 +137,15 @@ class HeadlessProcesses(ProcessTestCase):
         errors = [row for row in frames if (row.get("message") or {}).get("type") == "error"]
         self.assertTrue(errors, "A real rejected request must remain visible")
         for row in frames:
-            if row["type"] == "ready" or (row.get("message") or {}).get("type") in {"error", "update", "snapshot"}:
-                self.assertIn("state", row)
+            message = row.get("message") or {}
+            if row["type"] == "ready" or message.get("type") in {"error", "update", "snapshot"}:
+                # Lean default: state is printed or explicitly marked unchanged,
+                # never omitted; ready frames and new pictures always print it.
+                self.assertNotEqual("state" in row, row.get("state_unchanged") is True, row)
+                body = (message.get("update") or {}).get("body") or {}
+                if (row["type"] == "ready" or message.get("type") == "snapshot"
+                        or body.get("type") in {"observation", "observation_delta"}):
+                    self.assertIn("state", row)
                 self.assertIn("history", row)
                 self.assertNotIn("state_omitted", row)
 

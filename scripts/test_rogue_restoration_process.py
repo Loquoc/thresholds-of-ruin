@@ -26,6 +26,7 @@ import unittest
 from arena_matrix import toml_source
 from checkpoint_payload import decode_checkpoint_payload
 from process_harness import ProcessTestCase, ROOT, settle_rogue_action, hit_die_counts
+from headless_frames import transcript_frames
 from process_work_budget import ProcessBudgetExceeded, ProcessWorkBudget
 from restorable_loss_harness import losses
 from rogue_roster_package import PRODUCTION, encounter
@@ -223,8 +224,8 @@ class RogueRestorationProcesses(ProcessTestCase):
             current = self.execute(player, {"type": "use_ability", "id": "basic_melee",
                 "invocation": {"aim": {"kind": "actor_target", "target": target["id"]}, "weapon": {"kind": "default"}}}, survive=False)
             attacks += 1
-        events = [event for line in player.transcript[start:] if line.startswith("{")
-                  for frame in [json.loads(line)] if frame.get("state") is not None
+        events = [event for frame in transcript_frames(player.transcript, start)
+                  if frame.get("state") is not None
                   and int(frame["state"]["revision"]) > int(initial["state"]["revision"])
                   for event in combat(frame)["events"]]
         venom = any(event["type"] == "ability" and event["ability"]["id"] == BITE

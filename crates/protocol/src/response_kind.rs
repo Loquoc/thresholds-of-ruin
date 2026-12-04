@@ -29,19 +29,17 @@ fn hex(bytes: &[u8], at: &mut usize) -> Result<u16, DecodeError> {
     }
     Ok(value)
 }
-/// Compare a decoded JSON string with one small ASCII constant without owning it.
-fn string(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Result<bool, DecodeError> {
+/// Scan one JSON string, passing each decoded scalar to `each` without owning it.
+fn scan_string(bytes: &[u8], at: &mut usize, mut each: impl FnMut(u32)) -> Result<(), DecodeError> {
     if bytes.get(*at) != Some(&b'"') {
         return Err(malformed());
     }
     *at += 1;
-    let mut matched = true;
-    let mut length = 0;
     loop {
         let byte = *bytes.get(*at).ok_or_else(malformed)?;
         *at += 1;
         let scalar = match byte {
-            b'"' => return Ok(matched && length == expected.len()),
+            b'"' => return Ok(()),
             0..=31 => return Err(malformed()),
             b'\\' => {
                 let escaped = *bytes.get(*at).ok_or_else(malformed)?;
@@ -77,10 +75,50 @@ fn string(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Result<bool, DecodeE
             }
             _ => u32::from(byte),
         };
+        each(scalar);
+    }
+}
+
+/// Compare a decoded JSON string with one small ASCII constant without owning it.
+fn string(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Result<bool, DecodeError> {
+    let (mut matched, mut length) = (true, 0);
+    scan_string(bytes, at, |scalar| {
         matched &= expected
             .get(length)
             .is_some_and(|value| u32::from(*value) == scalar);
         length += 1;
+    })?;
+    Ok(matched && length == expected.len())
+}
+
+/// The longest root discriminator [`Kind`] retains; longer names never match.
+const KIND_BYTES: usize = 32;
+
+/// A root `type` discriminator, held in fixed storage.
+pub(super) struct Kind {
+    name: [u8; KIND_BYTES],
+    length: Option<usize>,
+}
+
+impl Kind {
+    fn read(bytes: &[u8], at: &mut usize) -> Result<Self, DecodeError> {
+        let mut kind = Self {
+            name: [0; KIND_BYTES],
+            length: Some(0),
+        };
+        scan_string(bytes, at, |scalar| {
+            kind.length = kind.length.and_then(|length| {
+                let byte = u8::try_from(scalar).ok().filter(u8::is_ascii)?;
+                *kind.name.get_mut(length)? = byte;
+                Some(length + 1)
+            });
+        })?;
+        Ok(kind)
+    }
+
+    /// The discriminator, unless it was too long or not ASCII.
+    pub(super) fn name(&self) -> Option<&[u8]> {
+        self.length.map(|length| &self.name[..length])
     }
 }
 /// Skip one root member value using a fixed depth-bounded stack, never recursion.
@@ -140,29 +178,9 @@ fn value(bytes: &[u8], at: &mut usize) -> Result<(), DecodeError> {
     }
 }
 
-/// A cap probe may stop as soon as it knows the narrower byte policy applies.
-pub(super) fn private_strike_page(text: &str) -> Result<bool, DecodeError> {
-    root_kind(text, b"creature_strike_page", false)
-}
-
 /// Recovery admission must inspect every root member: a later duplicate cannot
 /// turn a Snapshot prefix into authorization for allocating a typed body.
 pub(super) fn snapshot(text: &str) -> Result<bool, DecodeError> {
-    root_kind(text, b"snapshot", true)
-}
-
-fn finish(bytes: &[u8], mut at: usize, matched: bool, complete: bool) -> Result<bool, DecodeError> {
-    if complete {
-        at += 1; // root closing brace
-        whitespace(bytes, &mut at);
-        if at != bytes.len() {
-            return Err(malformed());
-        }
-    }
-    Ok(matched)
-}
-
-fn root_kind(text: &str, expected: &[u8], complete: bool) -> Result<bool, DecodeError> {
     let bytes = text.as_bytes();
     let mut at = 0;
     whitespace(bytes, &mut at);
@@ -175,52 +193,74 @@ fn root_kind(text: &str, expected: &[u8], complete: bool) -> Result<bool, Decode
     loop {
         whitespace(bytes, &mut at);
         if bytes.get(at) == Some(&b'}') {
-            return finish(bytes, at, matched, complete);
+            return finish(bytes, at, matched);
         }
-        let discriminator = string(bytes, &mut at, b"type")?;
-        whitespace(bytes, &mut at);
-        if bytes.get(at) != Some(&b':') {
-            return Err(malformed());
-        }
-        at += 1;
-        whitespace(bytes, &mut at);
+        let discriminator = member_name(bytes, &mut at)?;
         if discriminator {
             if kind_seen {
                 // Ambiguous root kinds never enter expected-Snapshot decoding.
-                return if complete {
-                    Ok(false)
-                } else {
-                    Err(malformed())
-                };
+                return Ok(false);
             }
             kind_seen = true;
-            matched = string(bytes, &mut at, expected)?;
-            if matched && !complete {
-                return Ok(true);
-            }
+            matched = string(bytes, &mut at, b"snapshot")?;
         } else {
             value(bytes, &mut at)?;
         }
         whitespace(bytes, &mut at);
         match bytes.get(at) {
             Some(b',') => at += 1,
-            Some(b'}') => return finish(bytes, at, matched, complete),
+            Some(b'}') => return finish(bytes, at, matched),
             _ => return Err(malformed()),
         }
     }
 }
 
-/// Select the stricter owner-page byte cap before allocating any DTO body.
-pub(super) fn advancement_page(text: &str) -> Result<bool, DecodeError> {
-    root_kind(text, b"advancement_page", false)
+/// Read one member name and its colon; true when it is the `type` discriminator.
+fn member_name(bytes: &[u8], at: &mut usize) -> Result<bool, DecodeError> {
+    let discriminator = string(bytes, at, b"type")?;
+    whitespace(bytes, at);
+    if bytes.get(*at) != Some(&b':') {
+        return Err(malformed());
+    }
+    *at += 1;
+    whitespace(bytes, at);
+    Ok(discriminator)
 }
 
-/// Select the map cap before allocating its appearance DTOs.
-pub(super) fn map_page(text: &str) -> Result<bool, DecodeError> {
-    root_kind(text, b"map_page", false)
+fn finish(bytes: &[u8], mut at: usize, matched: bool) -> Result<bool, DecodeError> {
+    at += 1; // root closing brace
+    whitespace(bytes, &mut at);
+    if at != bytes.len() {
+        return Err(malformed());
+    }
+    Ok(matched)
 }
 
-/// Select the chart cap before allocating any component/occurrence DTOs.
-pub(super) fn chart_page(text: &str) -> Result<bool, DecodeError> {
-    root_kind(text, b"chart_page", false)
+/// The first root `type` discriminator, read once so a byte ceiling can be
+/// selected before Serde allocates any body. Members before it are skipped
+/// without allocation; nothing after it is inspected.
+pub(super) fn root_kind(text: &str) -> Result<Option<Kind>, DecodeError> {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    whitespace(bytes, &mut at);
+    if bytes.get(at) != Some(&b'{') {
+        return Ok(None);
+    }
+    at += 1;
+    loop {
+        whitespace(bytes, &mut at);
+        if bytes.get(at) == Some(&b'}') {
+            return Ok(None);
+        }
+        if member_name(bytes, &mut at)? {
+            return Kind::read(bytes, &mut at).map(Some);
+        }
+        value(bytes, &mut at)?;
+        whitespace(bytes, &mut at);
+        match bytes.get(at) {
+            Some(b',') => at += 1,
+            Some(b'}') => return Ok(None),
+            _ => return Err(malformed()),
+        }
+    }
 }

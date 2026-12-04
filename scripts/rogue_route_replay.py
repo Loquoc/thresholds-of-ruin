@@ -119,7 +119,8 @@ NORMALIZATION_SCHEMA = {
     },
     'reference_sources': [
         'crates/server/src/journal.rs: JournalContent and Command',
-        'crates/protocol/src/wire.rs: HistoryEntry, Anchor and Request',
+        'crates/protocol/src/wire/history.rs: HistoryEntry and Anchor',
+        'crates/protocol/src/wire/envelope.rs: Request',
         'scripts/rogue_earned_route_process.py: read_authoritative_evidence',
         'scripts/survival_diagnostics.py: ANCHOR_KEYS and validate_records result',
     ],

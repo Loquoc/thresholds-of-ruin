@@ -445,23 +445,8 @@ fn map_records_reject_positional_missing_duplicate_and_unknown_fields_recursivel
         ("/page/base/cursor", vec!["sequence", "tick"]),
         ("/page/window", vec!["min", "max"]),
         ("/page/window/min", vec!["x", "y", "z"]),
-        (
-            "/page/cells/0",
-            vec![
-                "key",
-                "position",
-                "wall",
-                "material",
-                "asset",
-                "place_hint",
-                "stairs_up",
-                "stairs_down",
-                "object_presentation",
-                "trap",
-                "door",
-                "ground_items",
-            ],
-        ),
+        // Every other cell field defaults when omitted (see below).
+        ("/page/cells/0", vec!["key", "position"]),
         ("/page/cells/0/position", vec!["x", "y", "z"]),
         ("/page/cells/0/trap", vec!["family"]),
         (
@@ -553,7 +538,11 @@ fn map_byte_cap_counts_entire_correlated_escaped_envelope_and_smaller_host_limit
     if let ServerMessage::MapPage { request_id, .. } = &mut message {
         *request_id = "\\".repeat(128);
     }
-    let overhead = serde_json::to_string(&message).unwrap().len();
+    // An empty material is omitted; measure with one byte of it present.
+    if let ServerMessage::MapPage { page, .. } = &mut message {
+        page.cells[0].material = "x".into();
+    }
+    let overhead = serde_json::to_string(&message).unwrap().len() - 1;
     if let ServerMessage::MapPage { page, .. } = &mut message {
         page.cells[0].material = "x".repeat(MAX_MAP_PAGE_BYTES - overhead);
     }
@@ -686,10 +675,14 @@ fn remembered_trap_requires_named_nullable_family_and_never_carries_live_operand
     ] {
         assert!(serde_json::from_value::<MapTrapAppearance>(invalid).is_err());
     }
+    // A cell without a remembered trap omits it, and decodes as none.
     let mut value = appearance_response();
     value["page"]["cells"][0]
         .as_object_mut()
         .unwrap()
         .remove("trap");
-    assert!(decode_response(&value.to_string()).is_err());
+    let ServerMessage::MapPage { page, .. } = decode_response(&value.to_string()).unwrap() else {
+        panic!("map page");
+    };
+    assert_eq!(page.cells[0].trap, None);
 }

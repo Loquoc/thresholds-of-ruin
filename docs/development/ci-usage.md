@@ -422,3 +422,17 @@ and remaining license checks keep their existing policies and job scope.
 The ordinary lockfile also replaces yanked `pin-project-lite 0.2.17` with
 `0.2.19` without changing other resolved versions. No workflow changes,
 expanded jobs, or new dependency sources were introduced by this review.
+
+## December 4 protocol module split and lean-frame test registration
+
+`scripts/ci_test_contracts.py` follows the split of `crates/protocol/src/wire.rs`
+into `crates/protocol/src/wire/`: the route-wire prefix and the protocol source
+owners name the new module files instead of the removed file, so changes to the
+same wire code select the same contracts as before. It also registers one
+planner owner class, `LeanHeadlessFrames`, in the existing
+`test_process_harness` module. Reviewed its source: it restores synthetic lean
+headless frames in memory through `scripts/headless_frames.py`. It starts no
+process, server, renderer or benchmark, reaches no network destination and
+produces no artifact. No workflow commands, runners, triggers, permissions,
+dependencies, caches, retention or budgets change. Updated only the reviewed
+`ci_test_contracts.py` hash after this source review.

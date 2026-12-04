@@ -26,7 +26,7 @@ second appearance revision counter for the initial implementation.
 
 | Evidence | Consequence for the refactor |
 | --- | --- |
-| [Wire appearance and actor views](../../crates/protocol/src/wire.rs): `CreatureAppearance` is seed plus optional asset; `ActorView` also has name, description and a position | There is no server-driven wardrobe today. Repeated actor cells must share one projected composition rather than multiply it |
+| [Wire appearance and actor views](../../crates/protocol/src/wire/observation.rs): `CreatureAppearance` is seed plus optional asset; `ActorView` also has name, description and a position | There is no server-driven wardrobe today. Repeated actor cells must share one projected composition rather than multiply it |
 | [Target scope](../../crates/server/src/wire_targets.rs): `appearance_seed` is shared across observers and reloads, while interaction targets include the observer | Keep cosmetic identity separate from permissions and command targets; never use simulation RNG for presentation |
 | [Adaptation](../../crates/server/src/adapt.rs): only creature disclosure receives an actor appearance seed; self and corpse appearances have separate paths | Do not attach true-form equipment to anonymous contacts, apparent objects or other less-disclosed presentations |
 | [Observation deltas](../../crates/protocol/src/delta.rs): changes reproduce a full observation at a stream revision | Appearance replacement belongs to the same atomic state update and reconnect/full-snapshot contract |

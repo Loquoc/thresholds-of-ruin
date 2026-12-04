@@ -30,56 +30,135 @@ pub struct CollectionEdit<T> {
     pub insert: Vec<T>,
 }
 
-/// A state view expressed as cell changes and exact ordered collection edits.
+/// A whole-value section of a delta. It is omitted when the value equals the
+/// base's, and otherwise carries the complete replacement; `null` clears an
+/// optional value. A missing field therefore means "unchanged".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Section<T> {
+    #[default]
+    Unchanged,
+    Replaced(T),
+}
+
+impl<T: Clone + PartialEq> Section<T> {
+    /// The section turning `base` into `next`.
+    pub fn between(base: &T, next: &T) -> Self {
+        if base == next {
+            Self::Unchanged
+        } else {
+            Self::Replaced(next.clone())
+        }
+    }
+
+    pub fn is_unchanged(&self) -> bool {
+        matches!(self, Self::Unchanged)
+    }
+
+    /// The value after this section is applied to `base`.
+    pub fn resolve(self, base: &T) -> T {
+        match self {
+            Self::Unchanged => base.clone(),
+            Self::Replaced(value) => value,
+        }
+    }
+}
+
+impl<T: Serialize> Serialize for Section<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Replaced(value) => value.serialize(serializer),
+            // Containers skip unchanged sections; there is no value to write.
+            Self::Unchanged => Err(serde::ser::Error::custom("an unchanged section is omitted")),
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Section<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        T::deserialize(d).map(Self::Replaced)
+    }
+}
+
+// Sections whose values have bounded or validating readers.
+fn level_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Section<Option<String>>, D::Error> {
+    crate::wire::read_level_name(d).map(Section::Replaced)
+}
+fn charts<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Section<Vec<crate::chart_pages::ChartSummary>>, D::Error> {
+    crate::chart_pages::read_summaries(d).map(Section::Replaced)
+}
+fn linked_holds<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Section<Vec<LinkedHold>>, D::Error> {
+    crate::wire::read_linked_holds(d).map(Section::Replaced)
+}
+fn public_effects<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Section<Vec<PublicEffectView>>, D::Error> {
+    crate::bounded::bounded::<_, PublicEffectView, MAX_PUBLIC_EFFECTS>(d).map(Section::Replaced)
+}
+
+/// A state view expressed as cell changes, exact ordered collection edits and
+/// whole-value sections that are omitted when unchanged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateDelta {
-    /// Full replacement, including clearing a formerly named level.
     #[serde(
         default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::wire::read_level_name"
+        skip_serializing_if = "Section::is_unchanged",
+        deserialize_with = "level_name"
     )]
-    pub level_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub known_item_uses: Vec<KnownItemUse>,
-    /// Full replacement of the observer's plane view.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plane: Option<crate::PlaneView>,
-    /// Full replacement of the observer's area atmosphere view.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere: Option<crate::AtmosphereView>,
-    /// Full replacement of the visible cell style table.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cell_styles: Vec<crate::AtmosphereView>,
+    pub level_name: Section<Option<String>>,
+    #[serde(default, skip_serializing_if = "Section::is_unchanged")]
+    pub known_item_uses: Section<Vec<KnownItemUse>>,
+    /// The observer's plane view.
+    #[serde(default, skip_serializing_if = "Section::is_unchanged")]
+    pub plane: Section<Option<crate::PlaneView>>,
+    /// The observer's area atmosphere view.
+    #[serde(default, skip_serializing_if = "Section::is_unchanged")]
+    pub atmosphere: Section<Option<crate::AtmosphereView>>,
+    /// The visible cell style table.
+    #[serde(default, skip_serializing_if = "Section::is_unchanged")]
+    pub cell_styles: Section<Vec<crate::AtmosphereView>>,
     /// Exact visual allocation this delta was derived from, independent of revisions.
     pub base_snapshot: SnapshotId,
     /// Destination visual identity, retained exactly after reconstruction.
     pub snapshot: SnapshotId,
-    #[serde(deserialize_with = "crate::chart_pages::read_summaries")]
-    pub charts: Vec<crate::chart_pages::ChartSummary>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub self_appearance: Option<CreatureAppearance>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub interactions: Option<InteractionView>,
+    #[serde(
+        default,
+        skip_serializing_if = "Section::is_unchanged",
+        deserialize_with = "charts"
+    )]
+    pub charts: Section<Vec<crate::chart_pages::ChartSummary>>,
+    #[serde(default, skip_serializing_if = "Section::is_unchanged")]
+    pub self_appearance: Section<Option<CreatureAppearance>>,
+    #[serde(default, skip_serializing_if = "Section::is_unchanged")]
+    pub interactions: Section<Option<InteractionView>>,
     /// Revision of the state this delta applies to.
     #[serde(with = "crate::integers::unsigned")]
     pub base_revision: u64,
     pub wizard_game: bool,
     #[serde(with = "crate::integers::unsigned")]
     pub revision: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub combat: Option<CombatView>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub motion: Option<MotionView>,
+    #[serde(default, skip_serializing_if = "Section::is_unchanged")]
+    pub combat: Section<Option<CombatView>>,
+    #[serde(default, skip_serializing_if = "Section::is_unchanged")]
+    pub motion: Section<Option<MotionView>>,
     pub places: Vec<CollectionEdit<PlaceView>>,
     pub actor: ActorId,
     pub self_target: ActorTarget,
-    #[serde(deserialize_with = "crate::wire::read_linked_holds")]
-    pub linked_holds: Vec<LinkedHold>,
     #[serde(
-        deserialize_with = "crate::bounded::bounded::<_, PublicEffectView, MAX_PUBLIC_EFFECTS>"
+        default,
+        skip_serializing_if = "Section::is_unchanged",
+        deserialize_with = "linked_holds"
     )]
-    pub public_effects: Vec<PublicEffectView>,
+    pub linked_holds: Section<Vec<LinkedHold>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Section::is_unchanged",
+        deserialize_with = "public_effects"
+    )]
+    pub public_effects: Section<Vec<PublicEffectView>>,
     #[serde(with = "crate::integers::unsigned")]
     pub tick: u64,
     pub position: Position,
@@ -244,18 +323,27 @@ impl StateDelta {
         Some(Self {
             base_snapshot: base.snapshot.clone(),
             snapshot: next.snapshot.clone(),
-            level_name: observation.level_name.clone(),
-            known_item_uses: observation.known_item_uses.clone(),
-            plane: observation.plane.clone(),
-            atmosphere: observation.atmosphere.clone(),
-            cell_styles: observation.cell_styles.clone(),
-            self_appearance: observation.self_appearance.clone(),
-            interactions: observation.interactions.clone(),
+            level_name: Section::between(&base.observation.level_name, &observation.level_name),
+            known_item_uses: Section::between(
+                &base.observation.known_item_uses,
+                &observation.known_item_uses,
+            ),
+            plane: Section::between(&base.observation.plane, &observation.plane),
+            atmosphere: Section::between(&base.observation.atmosphere, &observation.atmosphere),
+            cell_styles: Section::between(&base.observation.cell_styles, &observation.cell_styles),
+            self_appearance: Section::between(
+                &base.observation.self_appearance,
+                &observation.self_appearance,
+            ),
+            interactions: Section::between(
+                &base.observation.interactions,
+                &observation.interactions,
+            ),
             base_revision: base.revision,
             wizard_game: next.wizard_game,
             revision: next.revision,
-            combat: observation.combat.clone(),
-            motion: observation.motion.clone(),
+            combat: Section::between(&base.observation.combat, &observation.combat),
+            motion: Section::between(&base.observation.motion, &observation.motion),
             places: collection_changes(&base.observation.places, &observation.places, |place| {
                 place.key.as_str()
             })?,
@@ -284,9 +372,15 @@ impl StateDelta {
                 |actor| (actor.position, actor.id),
             )?,
             ready: observation.ready,
-            linked_holds: observation.linked_holds.clone(),
-            public_effects: observation.public_effects.clone(),
-            charts: observation.charts.clone(),
+            linked_holds: Section::between(
+                &base.observation.linked_holds,
+                &observation.linked_holds,
+            ),
+            public_effects: Section::between(
+                &base.observation.public_effects,
+                &observation.public_effects,
+            ),
+            charts: Section::between(&base.observation.charts, &observation.charts),
         })
     }
 
@@ -295,17 +389,23 @@ impl StateDelta {
         if base.revision != self.base_revision || base.snapshot != self.base_snapshot {
             return Err(DeltaError::WrongBase);
         }
+        // Unchanged sections carry the base value; each resolved value is
+        // checked as a replacement would be (a combat plan against the new tick).
+        let was = &base.observation;
+        let charts = self.charts.resolve(&was.charts);
+        let atmosphere = self.atmosphere.resolve(&was.atmosphere);
+        let cell_styles = self.cell_styles.resolve(&was.cell_styles);
+        let combat = self.combat.resolve(&was.combat);
         if !self.snapshot.is_valid()
             || !self.base_snapshot.is_valid()
-            || crate::chart_pages::validate_summaries(&self.charts).is_err()
-            || self.self_target != base.observation.self_target
-            || self
-                .atmosphere
+            || crate::chart_pages::validate_summaries(&charts).is_err()
+            || self.self_target != was.self_target
+            || atmosphere
                 .as_ref()
                 .is_some_and(|atmosphere| atmosphere.validate().is_err())
-            || self.cell_styles.len() > crate::MAX_CELL_STYLES
-            || self.cell_styles.iter().any(|s| s.validate().is_err())
-            || self.combat.as_ref().is_some_and(|combat| {
+            || cell_styles.len() > crate::MAX_CELL_STYLES
+            || cell_styles.iter().any(|s| s.validate().is_err())
+            || combat.as_ref().is_some_and(|combat| {
                 !combat.valid_sequence()
                     || combat
                         .public_plan
@@ -326,7 +426,7 @@ impl StateDelta {
         {
             return Err(DeltaError::InvalidChange);
         }
-        let old = &base.observation.visible_cells;
+        let old = &was.visible_cells;
         let mut cells = Vec::with_capacity(old.len() + changed.len());
         let mut removed = removed.into_iter().peekable();
         let mut changed = changed.into_iter().peekable();
@@ -352,10 +452,9 @@ impl StateDelta {
         cells.extend(changed);
         if removed.next().is_some()
             || !sorted(&cells)
-            || cells.iter().any(|c| {
-                c.style
-                    .is_some_and(|i| usize::from(i) >= self.cell_styles.len())
-            })
+            || cells
+                .iter()
+                .any(|c| c.style.is_some_and(|i| usize::from(i) >= cell_styles.len()))
         {
             return Err(DeltaError::InvalidChange);
         }
@@ -364,15 +463,15 @@ impl StateDelta {
             wizard_game: self.wizard_game,
             revision: self.revision,
             observation: Observation {
-                level_name: self.level_name,
-                known_item_uses: self.known_item_uses,
-                plane: self.plane,
-                atmosphere: self.atmosphere,
-                cell_styles: self.cell_styles,
-                self_appearance: self.self_appearance,
-                interactions: self.interactions,
-                combat: self.combat,
-                motion: self.motion,
+                level_name: self.level_name.resolve(&was.level_name),
+                known_item_uses: self.known_item_uses.resolve(&was.known_item_uses),
+                plane: self.plane.resolve(&was.plane),
+                atmosphere,
+                cell_styles,
+                self_appearance: self.self_appearance.resolve(&was.self_appearance),
+                interactions: self.interactions.resolve(&was.interactions),
+                combat,
+                motion: self.motion.resolve(&was.motion),
                 places: apply_collection_changes(&base.observation.places, self.places)?,
                 actor: self.actor,
                 self_target: self.self_target,
@@ -389,9 +488,9 @@ impl StateDelta {
                     self.visible_actors,
                 )?,
                 ready: self.ready,
-                linked_holds: self.linked_holds,
-                public_effects: self.public_effects,
-                charts: self.charts,
+                linked_holds: self.linked_holds.resolve(&was.linked_holds),
+                public_effects: self.public_effects.resolve(&was.public_effects),
+                charts,
             },
         })
     }

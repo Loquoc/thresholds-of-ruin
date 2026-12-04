@@ -55,7 +55,12 @@ fn shared_trace_fixture_has_required_current_presentation_and_chart_fields() {
             .as_object_mut()
             .unwrap()
             .remove("object_presentation");
-        assert!(serde_json::from_value::<StateView>(missing_presentation).is_err());
+        // Absent object art is the cell default, not a malformed fixture.
+        let decoded = serde_json::from_value::<StateView>(missing_presentation).unwrap();
+        assert_eq!(
+            decoded.observation.visible_cells[index].object_presentation,
+            None
+        );
     }
 }
 fn step(action: TraceAction, expected: &str) -> Step {

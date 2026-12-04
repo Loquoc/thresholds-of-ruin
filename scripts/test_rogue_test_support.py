@@ -46,6 +46,18 @@ class DisclosedAbilityReceipts(unittest.TestCase):
         self.assertEqual(len(frames), 3)
         self.assertEqual(list(resolved_events(frames, before, "rust", "target")), [event])
 
+    def test_lean_outcome_frames_keep_their_receipts_with_the_held_picture(self):
+        event = {"type": "died", "actor": "foe"}
+        printed = self.frame(5, [])
+        lean = self.frame(6, [event])
+        held = lean.pop("state")
+        lean["state_unchanged"] = True
+        player = SimpleNamespace(transcript=[json.dumps(printed), json.dumps(lean)])
+        frames = list(disclosed_frames(player, 1))
+        self.assertEqual(len(frames), 1, "the outcome after the start is kept")
+        self.assertEqual(frames[0]["state"], held)
+        self.assertEqual(list(ordered_combat_events(frames)), [event])
+
     def test_event_provenance_deduplicates_frames_not_equal_hits_or_same_tick(self):
         event = {"type": "died", "actor": "foe"}
         first = self.frame(1, [event, event])

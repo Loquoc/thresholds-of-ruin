@@ -20,23 +20,17 @@ pub const MAX_ADVANCEMENT_CONDITION_ROWS: usize = 128;
 trait Checked {
     fn checked(&self) -> bool;
 }
-// Keep the named reader and public serializer's fields in one declaration. All
-// nullable keys remain required through explicit required_option annotations.
+// All nullable keys remain required through explicit required_option annotations.
 macro_rules! record {
-    ($name:ident { $($(#[$attribute:meta])* $field:ident: $ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-        pub struct $name { $($(#[$attribute])* pub $field: $ty,)* }
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Fields { $($(#[$attribute])* $field: $ty,)* }
-                let f: Fields = crate::bounded::named_map(d)?;
-                let value = Self { $($field: f.$field,)* };
-                if value.checked() { Ok(value) }
-                else { Err(serde::de::Error::custom(concat!("invalid ", stringify!($name)))) }
-            }
-        }
+    ($name:ident $fields:tt) => {
+        crate::bounded::named_record!(
+            $name,
+            |value: &$name| value
+                .checked()
+                .then_some(())
+                .ok_or(concat!("invalid ", stringify!($name))),
+            $fields
+        );
     };
 }
 macro_rules! tagged {

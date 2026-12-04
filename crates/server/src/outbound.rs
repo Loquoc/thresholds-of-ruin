@@ -68,7 +68,7 @@ impl Default for OutboundLimits {
     }
 }
 
-const MAX_CONNECTIONS: usize = 128;
+pub(crate) const MAX_CONNECTIONS: usize = 128;
 
 impl OutboundLimits {
     /// Connections retain one maximum-frame guarantee for their entire output lifetime.

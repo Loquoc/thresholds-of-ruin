@@ -187,10 +187,11 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             if lit is not None:
                 terrain["lit"] = lit
             return player_turn([terrain, cell("east", 1)], inventory=[wand], interactions={"inventory": [offer]})
-        for illumination in (None, True):
-            turn = picture(illumination)
-            self.assertIs(turn.cell.lit, illumination)
-            self.assertNotIsInstance(choose(player, turn)[0], Zap)
+        lit = picture(True)
+        self.assertIs(lit.cell.lit, True)
+        self.assertNotIsInstance(choose(player, lit)[0], Zap)
+        # Protocol 81 omits `lit` when it is false: a missing field is darkness.
+        self.assertIs(picture(None).cell.lit, False)
         dark = picture(False)
         action, reason = choose(player, dark)
         self.assertEqual((action, reason), (Zap(dark.devices[0], None), "light_room"))

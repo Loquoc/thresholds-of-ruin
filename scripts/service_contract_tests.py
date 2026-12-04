@@ -222,7 +222,7 @@ class CatalogServiceContracts(unittest.TestCase):
             cells = [cell for cell in view["visible_cells"]
                 if cell["position"] == {"x": 0, "y": 0, "z": 0}]
             self.assertEqual(len(cells), 1, "positive control: observer sees its actor's own floor")
-            self.assertFalse(cells[0]["wall"])
+            self.assertFalse(cells[0].get("wall", False))
             return cells[0]["key"]
 
         player_position = position(initial_player, "Idle roamer")

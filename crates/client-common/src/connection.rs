@@ -18,6 +18,9 @@ use tokio_tungstenite::{
 };
 use tor_protocol::*;
 
+mod queries;
+use queries::*;
+
 // This payload is opt-in stderr diagnostics, not the request wire format.
 fn timing_record(
     event: &str,
@@ -55,7 +58,6 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// Transport, protocol or local request-validation failure.
 /// An error after sending does not by itself prove the server rejected the request.
 pub type ConnectionError = Box<dyn Error + Send + Sync>;
-const DEADLINE: Duration = Duration::from_secs(10);
 
 // Keep the socket policy in the production connection path so it can be
 // checked directly without timing-sensitive request/response assertions.
@@ -70,95 +72,6 @@ async fn connect_socket(address: SocketAddr) -> Result<Socket, ConnectionError> 
     )
     .await??;
     Ok(socket)
-}
-
-#[derive(Debug)]
-struct QueryExpired(&'static str);
-impl std::fmt::Display for QueryExpired {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.0)
-    }
-}
-impl Error for QueryExpired {}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum QueryPhase {
-    Queue,
-    Flush,
-    AwaitReply,
-}
-
-/// Stored across canceled `next` calls. A queued request is flushed again,
-/// never queued again; uncertainty never causes gameplay input to be replayed.
-struct PendingQuery {
-    request_id: String,
-    deadline: tokio::time::Instant,
-    phase: QueryPhase,
-}
-
-impl PendingQuery {
-    fn new() -> Self {
-        Self {
-            request_id: uuid::Uuid::new_v4().to_string(),
-            deadline: tokio::time::Instant::now() + DEADLINE,
-            phase: QueryPhase::Queue,
-        }
-    }
-
-    /// Stored phases ensure cancellation never loses or duplicates a query.
-    async fn send(
-        &mut self,
-        socket: &mut Socket,
-        request: Request,
-        expired: &'static str,
-        limit: usize,
-    ) -> Result<(), ConnectionError> {
-        if tokio::time::Instant::now() >= self.deadline {
-            return Err(QueryExpired(expired).into());
-        }
-        if self.phase == QueryPhase::Queue {
-            let message = ClientMessage::Request {
-                request_id: self.request_id.clone(),
-                request: Box::new(request),
-            };
-            tokio::time::timeout_at(
-                self.deadline,
-                socket.feed(Message::Text(encode_bounded_json(&message, limit)?.into())),
-            )
-            .await
-            .map_err(|_| QueryExpired(expired))??;
-            self.phase = QueryPhase::Flush;
-        }
-        if self.phase == QueryPhase::Flush {
-            tokio::time::timeout_at(self.deadline, socket.flush())
-                .await
-                .map_err(|_| QueryExpired(expired))??;
-            self.phase = QueryPhase::AwaitReply;
-        }
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct ObservationDemand {
-    pending: Option<PendingQuery>,
-    dirty: bool,
-    completed: Option<String>,
-}
-impl ObservationDemand {
-    fn ensure_pending(&mut self) -> &mut PendingQuery {
-        self.pending.get_or_insert_with(PendingQuery::new)
-    }
-    fn outcome(&mut self, visual_changed: bool) {
-        self.dirty |= visual_changed;
-    }
-    fn published(&mut self) {
-        self.completed = self.pending.take().map(|pending| pending.request_id);
-        self.dirty = false;
-    }
-    fn reset(&mut self) {
-        *self = Self::default();
-    }
 }
 
 /// Loopback transport for one attached actor. Disconnects are surfaced; uncertain
@@ -183,6 +96,9 @@ pub struct Connection {
     observation_interval: Duration,
     /// When the last automatic picture request was made.
     observation_requested: Option<Instant>,
+    /// A requested snapshot not yet answered. Its reply replaces the picture,
+    /// so no picture is asked for meanwhile.
+    snapshot_requested: Option<String>,
     /// A received update waiting for its turn on screen.
     held: Option<ServerMessage>,
     last_shown: Option<Instant>,
@@ -192,9 +108,9 @@ pub struct Connection {
     /// Applied exactly once, retained until its automatic query is flushed.
     pending_presentation: Option<ServerMessage>,
     palette_request: Option<PendingQuery>,
-    // One visual demand at a time. Ordered outcomes continue while a picture
-    // is pending; a later visual change dirties the next client-paced picture.
     observation_demand: ObservationDemand,
+    /// Waiting on the server, charged to outstanding query budgets.
+    waits: WaitMeter,
     map_request: Option<(PendingQuery, MapQuery)>,
     chart_request: Option<(PendingQuery, tor_protocol::chart_pages::ChartQuery)>,
 }
@@ -312,6 +228,7 @@ impl Connection {
             pace: Duration::ZERO,
             observation_interval: Duration::ZERO,
             observation_requested: None,
+            snapshot_requested: None,
             held: None,
             last_shown: None,
             skipping: false,
@@ -320,6 +237,7 @@ impl Connection {
             pending_presentation: None,
             palette_request: None,
             observation_demand: ObservationDemand::default(),
+            waits: WaitMeter::default(),
             map_request: None,
             chart_request: None,
         })
@@ -415,42 +333,51 @@ impl Connection {
         shown(message) && self.observation_demand.completed.as_deref() == Some(id)
     }
 
-    async fn progress_recovery(&mut self) -> Result<(), ConnectionError> {
+    /// Write the queries the stream depends on before reading: resynchronization
+    /// and palette requests are awaited; visual and page queries are prepared
+    /// here and written alongside reads in `receive_with_background_queries`.
+    async fn progress_background_queries(&mut self) -> Result<(), ConnectionError> {
+        self.settle_waits();
+        let limit = self.capabilities.max_request_bytes as usize;
         if let Some(query) = &mut self.recovery {
+            let _waiting = self.waits.start();
             query
-                .send(
+                .send_within(
                     &mut self.socket,
-                    Request::Snapshot,
+                    || Request::Snapshot,
+                    limit,
                     "Stream resynchronization timed out",
-                    self.capabilities.max_request_bytes as usize,
                 )
                 .await?;
         }
+        self.progress_palette_request().await?;
+        self.prepare_observation_request()?;
+        self.prepare_chart_request()?;
+        self.prepare_map_request()?;
         Ok(())
     }
 
-    fn observation_due(&self) -> Option<tokio::time::Instant> {
+    fn observation_due(&self) -> Option<Instant> {
         (self.observation_demand.dirty
             && self.observation_demand.pending.is_none()
-            && self.recovery.is_none())
+            && self.recovery.is_none()
+            && self.snapshot_requested.is_none())
         .then(|| {
             let paced = self
                 .last_shown
                 .filter(|_| !self.skipping)
                 .map(|last| last + self.pace)
                 .unwrap_or_else(Instant::now);
-            self.observation_requested
-                .map_or(paced, |requested| {
-                    paced.max(requested + self.observation_interval)
-                })
-                .into()
+            self.observation_requested.map_or(paced, |requested| {
+                paced.max(requested + self.observation_interval)
+            })
         })
     }
 
     fn prepare_observation_request(&mut self) -> Result<(), ConnectionError> {
         if self
             .observation_due()
-            .is_some_and(|due| due <= tokio::time::Instant::now())
+            .is_some_and(|due| due <= Instant::now())
         {
             self.observation_demand.ensure_pending();
             self.observation_requested = Some(Instant::now());
@@ -459,7 +386,7 @@ impl Connection {
             .observation_demand
             .pending
             .as_ref()
-            .is_some_and(|query| tokio::time::Instant::now() >= query.deadline)
+            .is_some_and(PendingQuery::expired)
         {
             return Err(QueryExpired("Visual observation request timed out").into());
         }
@@ -467,13 +394,14 @@ impl Connection {
     }
 
     async fn progress_palette_request(&mut self) -> Result<(), ConnectionError> {
+        let _waiting = self.waits.start();
         if let Some(query) = &mut self.palette_request {
             query
-                .send(
+                .send_within(
                     &mut self.socket,
-                    Request::Palette,
-                    "Asset palette request timed out",
+                    || Request::Palette,
                     self.capabilities.max_request_bytes as usize,
+                    "Asset palette request timed out",
                 )
                 .await?;
             self.palette_request = None;
@@ -489,23 +417,39 @@ impl Connection {
         self.chart_request = None;
     }
 
-    fn expire_chart_request(&mut self) {
-        if self
-            .chart_request
-            .as_ref()
-            .is_some_and(|(pending, _)| tokio::time::Instant::now() >= pending.deadline)
-        {
-            if let Some((pending, _)) = self.chart_request.take() {
-                self.charts.reject(&pending.request_id);
-            }
+    /// Optional page transfers fail quietly once their reply budget is spent.
+    fn expire_page_queries(&mut self) {
+        if let Some((pending, _)) = self.chart_request.take_if(|(pending, _)| pending.expired()) {
+            self.charts.reject(&pending.request_id);
+        }
+        if let Some((pending, _)) = self.map_request.take_if(|(pending, _)| pending.expired()) {
+            self.state.reject_map_query(&pending.request_id);
         }
     }
+
+    /// Every outstanding query, for charging time spent waiting on the server.
+    fn outstanding_queries(&mut self) -> impl Iterator<Item = &mut PendingQuery> {
+        self.recovery
+            .iter_mut()
+            .chain(self.palette_request.iter_mut())
+            .chain(self.observation_demand.pending.iter_mut())
+            .chain(self.chart_request.iter_mut().map(|(pending, _)| pending))
+            .chain(self.map_request.iter_mut().map(|(pending, _)| pending))
+    }
+
+    /// Charge recorded waiting to every outstanding query.
+    fn settle_waits(&mut self) {
+        let waited = self.waits.take();
+        for query in self.outstanding_queries() {
+            query.charge(waited);
+        }
+    }
+
     fn start_chart_request(
         &mut self,
         query: tor_protocol::chart_pages::ChartQuery,
     ) -> Result<(), ConnectionError> {
-        let mut pending = PendingQuery::new();
-        pending.request_id.insert_str(0, "chart-");
+        let pending = PendingQuery::with_prefix("chart-");
         self.charts.bind(&query, &pending.request_id, &self.state)?;
         let message = ClientMessage::Request {
             request_id: pending.request_id.clone(),
@@ -534,7 +478,7 @@ impl Connection {
         {
             self.chart_request = None;
         }
-        self.expire_chart_request();
+        self.expire_page_queries();
         if self.chart_request.is_none() {
             if let Some(query) = self.charts.next_query() {
                 self.start_chart_request(query)?;
@@ -543,19 +487,31 @@ impl Connection {
         Ok(())
     }
     async fn progress_chart_request(&mut self) -> Result<(), ConnectionError> {
+        let _waiting = self.waits.start();
         if let Some((pending, query)) = &mut self.chart_request {
             pending
-                .send(
+                .send_within(
                     &mut self.socket,
-                    Request::Chart {
+                    || Request::Chart {
                         query: query.clone(),
                     },
-                    "Chart request timed out",
                     self.capabilities.max_request_bytes as usize,
+                    "Chart request timed out",
                 )
                 .await?;
         }
         Ok(())
+    }
+
+    /// A map transfer is bound to one picture, so it starts only while no
+    /// travel or picture request is about to replace that picture. Starting one
+    /// mid-journey would be canceled by the next step and sent again.
+    fn map_transfer_may_start(&self) -> bool {
+        self.observation_current()
+            && !self
+                .state
+                .travel()
+                .is_some_and(|travel| travel.phase == TravelPhase::Active)
     }
 
     fn prepare_map_request(&mut self) -> Result<(), ConnectionError> {
@@ -567,16 +523,10 @@ impl Connection {
         }) {
             self.map_request = None;
         }
-        if let Some((pending, _)) = &self.map_request {
-            if tokio::time::Instant::now() >= pending.deadline {
-                self.state.reject_map_query(&pending.request_id);
-                self.map_request = None;
-            }
-        }
-        if self.map_request.is_none() {
+        self.expire_page_queries();
+        if self.map_request.is_none() && self.map_transfer_may_start() {
             if let Some(query) = self.state.next_map_query() {
-                let mut pending = PendingQuery::new();
-                pending.request_id.insert_str(0, "map-");
+                let pending = PendingQuery::with_prefix("map-");
                 self.state.bind_map_query(&query, &pending.request_id)?;
                 // Negotiated request limits can admit attachment/live traffic
                 // without admitting this larger optional background query.
@@ -604,86 +554,60 @@ impl Connection {
     async fn receive_with_background_queries(
         &mut self,
     ) -> Result<(ServerMessage, usize), ConnectionError> {
+        let request_limit = self.capabilities.max_request_bytes as usize;
+        let response_limit = self.capabilities.max_response_bytes as usize;
         poll_fn(|cx| {
-            self.expire_chart_request();
-            if let Some((pending, _)) = &self.map_request {
-                if tokio::time::Instant::now() >= pending.deadline {
-                    self.state.reject_map_query(&pending.request_id);
-                    self.map_request = None;
-                }
-            }
-            // Observe is visual background work too. Its stored phase must
-            // survive cancellation, but its flush must never gate live events.
-            if let Some(pending) = &mut self.observation_demand.pending {
-                let sent = {
-                    let mut send = std::pin::pin!(pending.send(
-                        &mut self.socket,
-                        Request::Observe,
-                        "Visual observation request timed out",
-                        self.capabilities.max_request_bytes as usize,
-                    ));
-                    send.as_mut().poll(cx)
-                };
-                if let Poll::Ready(Err(error)) = sent {
-                    return Poll::Ready(Err(error));
-                }
-            }
-            if let Some((pending, query)) = &mut self.chart_request {
-                let sent = {
-                    let mut send = std::pin::pin!(pending.send(
-                        &mut self.socket,
-                        Request::Chart {
-                            query: query.clone()
-                        },
-                        "Chart request timed out",
-                        self.capabilities.max_request_bytes as usize
-                    ));
-                    send.as_mut().poll(cx)
-                };
-                if let Poll::Ready(Err(error)) = sent {
-                    if error.is::<QueryExpired>() {
-                        self.charts.reject(&pending.request_id);
-                        self.chart_request = None;
-                    } else {
-                        return Poll::Ready(Err(error));
-                    }
-                }
-            } else if let Some((pending, query)) = &mut self.map_request {
-                let sent = {
-                    let mut send = std::pin::pin!(pending.send(
-                        &mut self.socket,
-                        Request::Map {
-                            query: query.clone()
-                        },
-                        "Map request timed out",
-                        self.capabilities.max_request_bytes as usize,
-                    ));
-                    send.as_mut().poll(cx)
-                };
-                if let Poll::Ready(Err(error)) = sent {
-                    if error.is::<QueryExpired>() {
-                        self.state.reject_map_query(&pending.request_id);
-                        self.map_request = None;
-                    } else {
-                        return Poll::Ready(Err(error));
-                    }
-                }
-            }
             // Writes are polled first, never awaited: a blocked flush stays
             // Pending and the read below still delivers arrived live data. Had
             // reads gone first, a burst of ready outcomes would never let a
-            // queued request out, and its deadline would expire.
+            // queued request out, and its budget would run down.
+            if let Some(pending) = &mut self.observation_demand.pending {
+                if let Poll::Ready(Err(error)) = poll_write(
+                    pending,
+                    &mut self.socket,
+                    || Request::Observe,
+                    request_limit,
+                    cx,
+                ) {
+                    return Poll::Ready(Err(error));
+                }
+            }
+            // One optional page transfer at a time; a chart the player asked
+            // for goes before automatic map hydration.
+            let page = if let Some((pending, query)) = &mut self.chart_request {
+                poll_write(
+                    pending,
+                    &mut self.socket,
+                    || Request::Chart {
+                        query: query.clone(),
+                    },
+                    request_limit,
+                    cx,
+                )
+            } else if let Some((pending, query)) = &mut self.map_request {
+                poll_write(
+                    pending,
+                    &mut self.socket,
+                    || Request::Map {
+                        query: query.clone(),
+                    },
+                    request_limit,
+                    cx,
+                )
+            } else {
+                Poll::Pending
+            };
+            if let Poll::Ready(Err(error)) = page {
+                return Poll::Ready(Err(error));
+            }
             let mut received = std::pin::pin!(receive_sized(
                 &mut self.socket,
-                self.capabilities.max_response_bytes as usize,
+                response_limit,
                 &mut self.responses,
             ));
-            if let Poll::Ready(result) = received.as_mut().poll(cx) {
-                return Poll::Ready(result);
-            }
             // Both readiness interests remain registered, while the caller
-            // retains the deadline independently of these short-lived polls.
-            Poll::Pending
+            // bounds the wait by the earliest query budget.
+            received.as_mut().poll(cx)
         })
         .await
     }
@@ -779,6 +703,9 @@ impl Connection {
         ) {
             self.inspection_pages.bind_request(&request_id);
         }
+        if matches!(request, Request::Snapshot) {
+            self.snapshot_requested = Some(request_id.clone());
+        }
         issued(&request_id);
         let started = self.timing.then(std::time::Instant::now);
         if self.timing {
@@ -805,63 +732,58 @@ impl Connection {
     }
 
     /// The next message: a held update first, otherwise one from the server.
-    /// `None` means a background query deadline passed and was handled.
+    /// `None` means a background query's budget ran out and was handled.
+    /// Time spent here is charged to every outstanding query.
     async fn receive_next(&mut self) -> Result<Option<(ServerMessage, usize)>, ConnectionError> {
-        let received = match self.held.take() {
-            Some(message) => (message, 0),
-            None => match &self.recovery {
-                Some(recovery) => tokio::time::timeout_at(
-                    recovery.deadline,
-                    receive_sized(
-                        &mut self.socket,
-                        self.capabilities.max_response_bytes as usize,
-                        &mut self.responses,
-                    ),
-                )
+        if let Some(message) = self.held.take() {
+            return Ok(Some((message, 0)));
+        }
+        self.settle_waits();
+        let waiting = self.waits.start();
+        if let Some(recovery) = &self.recovery {
+            // Recovery owns the stream: nothing else is written until it ends.
+            let received = timeout(
+                recovery.remaining,
+                receive_sized(
+                    &mut self.socket,
+                    self.capabilities.max_response_bytes as usize,
+                    &mut self.responses,
+                ),
+            )
+            .await;
+            drop(waiting);
+            self.settle_waits();
+            let received =
+                received.map_err(|_| QueryExpired("Stream resynchronization timed out"))?;
+            return received.map(Some);
+        }
+        self.expire_page_queries();
+        let now = Instant::now();
+        let wake = self
+            .outstanding_queries()
+            .map(|query| query.remaining)
+            .min()
+            .into_iter()
+            .chain(
+                self.observation_due()
+                    .map(|due| due.saturating_duration_since(now)),
+            )
+            .min();
+        let received = match wake {
+            Some(wake) => timeout(wake, self.receive_with_background_queries())
                 .await
-                .map_err(|_| "Stream resynchronization timed out")??,
-                None => {
-                    let deadline = self
-                        .map_request
-                        .as_ref()
-                        .map(|(pending, _)| pending.deadline)
-                        .into_iter()
-                        .chain(
-                            self.chart_request
-                                .as_ref()
-                                .map(|(pending, _)| pending.deadline),
-                        )
-                        .chain(
-                            self.observation_demand
-                                .pending
-                                .as_ref()
-                                .map(|pending| pending.deadline),
-                        )
-                        .chain(self.observation_due())
-                        .min();
-                    let received = self.receive_with_background_queries();
-                    if let Some(deadline) = deadline {
-                        match tokio::time::timeout_at(deadline, received).await {
-                            Ok(result) => result?,
-                            Err(_) => {
-                                self.expire_chart_request();
-                                if self.map_request.as_ref().is_some_and(|(pending, _)| {
-                                    tokio::time::Instant::now() >= pending.deadline
-                                }) {
-                                    if let Some((pending, _)) = self.map_request.take() {
-                                        self.state.reject_map_query(&pending.request_id);
-                                    }
-                                }
-                                return Ok(None);
-                            }
-                        }
-                    } else {
-                        received.await?
-                    }
-                }
-            },
+                .ok(),
+            None => Some(self.receive_with_background_queries().await),
         };
-        Ok(Some(received))
+        drop(waiting);
+        self.settle_waits();
+        match received {
+            Some(result) => result.map(Some),
+            None => {
+                self.expire_page_queries();
+                Ok(None)
+            }
+        }
     }
 
     /// Hold a shown update until the pace since the previous one has passed.
@@ -1030,11 +952,7 @@ impl Connection {
     /// becomes available: a held update is kept for the next call.
     pub async fn next(&mut self) -> Result<ServerMessage, ConnectionError> {
         loop {
-            self.progress_recovery().await?;
-            self.progress_palette_request().await?;
-            self.prepare_observation_request()?;
-            self.prepare_chart_request()?;
-            self.prepare_map_request()?;
+            self.progress_background_queries().await?;
             if let Some(message) = self.pending_presentation.take() {
                 return Ok(message);
             }
@@ -1042,65 +960,8 @@ impl Connection {
                 continue;
             };
             let message = self.pace_shown(message).await;
-            if self.timing {
-                if let ServerMessage::Ack { request_id, .. } = &message {
-                    self.timing_event("client_ack", request_id, None, None);
-                }
-            }
-            if let ServerMessage::Ack { receipt, .. } = &message {
-                if receipt.actor() != self.state.state().observation.actor {
-                    return Err("Receipt belongs to another actor".into());
-                }
-            }
-            if let ServerMessage::CommandReceipt { receipt, .. } = &message {
-                if self.role == AccessRole::Spectator {
-                    return Err("Private command receipt sent to a spectator".into());
-                }
-                if receipt
-                    .as_ref()
-                    .is_some_and(|receipt| receipt.actor() != self.state.state().observation.actor)
-                {
-                    return Err("Command receipt belongs to another actor".into());
-                }
-            }
-            match &message {
-                ServerMessage::Error {
-                    scope: ErrorScope::Transport {},
-                    code,
-                    message,
-                    ..
-                } => {
-                    return Err(format!("Transport error: {code:?}: {message}").into());
-                }
-                ServerMessage::Error {
-                    scope: ErrorScope::Unattached {},
-                    ..
-                } => {
-                    return Err("Host error has no current attachment".into());
-                }
-                ServerMessage::Error {
-                    scope: ErrorScope::Attached { context },
-                    request_id: None,
-                    code,
-                    message,
-                } => self.state.record_server_notice(context, *code, message),
-                _ => {}
-            }
-            self.check_wizard_reply(&message)?;
-            // Revocation wins even when the delayed private reply carries the
-            // previously valid cursor. Do not turn it into a snapshot-repair
-            // request before checking the current controller boundary.
-            if matches!(message, ServerMessage::AdvancementPage { .. })
-                && (!self.state.has_control() || self.role == AccessRole::Spectator)
-            {
-                self.advancement_pages.clear();
-                return Err("Private advancement page sent without current control".into());
-            }
-            if matches!(message, ServerMessage::ProjectileChoices { .. })
-                && (!self.state.has_control() || self.role == AccessRole::Spectator)
-            {
-                return Err("Private projectile choices sent without current control".into());
-            }
+            self.check_authority(&message)?;
+            self.answer_snapshot_request(&message);
             match self.route_query_reply(&message, response_bytes)? {
                 QueryReply::Deliver => return Ok(message),
                 QueryReply::Skip => continue,
@@ -1110,195 +971,293 @@ impl Connection {
                 }
                 QueryReply::Other => {}
             }
-            let reply_context = message.reply_context();
-            if let Some(context) = reply_context {
-                // Even during repair, another attachment/actor cannot confirm
-                // this request. Missing ordered state within this attachment
-                // requires repair; a reply never installs that state itself.
-                if context.input.stream.stream != self.state.context().stream {
-                    return Err("Reply belongs to another attachment".into());
-                }
-                if context.actor != self.state.state().observation.actor {
-                    return Err("Reply belongs to another actor".into());
-                }
-                if self.is_synchronized() && self.state.validate_reply_context(context).is_err() {
-                    self.require_snapshot();
-                }
-                if !self.is_synchronized()
-                    && matches!(
-                        message,
-                        ServerMessage::History { .. }
-                            | ServerMessage::CommandReceipt { .. }
-                            | ServerMessage::Discoveries { .. }
-                            | ServerMessage::AttachmentData { .. }
-                            | ServerMessage::Palette { .. }
-                            | ServerMessage::CreatureCatalog { .. }
-                            | ServerMessage::WizardReport { .. }
-                            | ServerMessage::CreatureInspection { .. }
-                            | ServerMessage::CreatureStrikePage { .. }
-                            | ServerMessage::AdvancementPage { .. }
-                            | ServerMessage::AbilityWeaponPreview { .. }
-                            | ServerMessage::ProjectileChoices { .. }
-                            | ServerMessage::CombatDiagnostics { .. }
-                    )
-                {
-                    // A receipt survives independently of the stream. Query
-                    // contents cannot be presented or applied while uncertain.
-                    continue;
-                }
+            if !self.admit_reply_context(&message)? || !self.apply_stream(&message)? {
+                continue;
             }
-            match &message {
-                ServerMessage::Update { update } => {
-                    if !self.is_synchronized() {
-                        continue;
-                    }
-                    if self.state.apply(*update.clone()).is_err() {
-                        self.require_snapshot();
-                        continue;
-                    }
-                    match &update.body {
-                        UpdateBody::Outcome { visual_changed, .. } => {
-                            self.observation_demand.outcome(*visual_changed);
-                        }
-                        UpdateBody::Observation { .. } | UpdateBody::ObservationDelta { .. } => {
-                            // Stream order certifies that this picture follows
-                            // all outcomes consumed before it, even at one tick.
-                            self.observation_demand.published();
-                        }
-                        _ => {}
-                    }
-                }
-                ServerMessage::Snapshot {
-                    request_id,
-                    snapshot,
-                } => {
-                    let recovering = self.recovery.is_some();
-                    if let Some(recovery) = &self.recovery {
-                        if request_id != &recovery.request_id {
-                            continue;
-                        }
-                    }
-                    match self.state.replace_snapshot(*snapshot.clone()) {
-                        Ok(()) => {
-                            if recovering {
-                                self.last_recovery_snapshot = Some(request_id.clone());
-                            }
-                            self.recovery = None;
-                            self.observation_demand.reset();
-                            self.observation_requested = None;
-                            self.last_shown = None;
-                        }
-                        Err(error) if recovering => {
-                            return Err(
-                                format!("Invalid resynchronization snapshot: {error:?}").into()
-                            );
-                        }
-                        Err(_) => {
-                            self.require_snapshot();
-                            continue;
-                        }
-                    }
-                }
-                ServerMessage::Error {
-                    request_id: Some(request_id),
-                    message,
-                    ..
-                } if self
-                    .recovery
-                    .as_ref()
-                    .is_some_and(|recovery| &recovery.request_id == request_id) =>
-                {
-                    return Err(format!("Stream resynchronization rejected: {message}").into());
-                }
-                _ => {}
-            }
-            self.charts.observe(&self.state);
-            match &message {
-                ServerMessage::AdvancementPage {
-                    context,
-                    request_id,
-                    page,
-                } => {
-                    if self.external_advancement_presentation {
-                        self.advancement_pages.validate_reply(
-                            context,
-                            request_id,
-                            page,
-                            self.capabilities.max_response_bytes as usize,
-                        )?;
-                        self.advancement_pages.clear();
-                    } else {
-                        self.advancement_pages.accept(
-                            context,
-                            request_id,
-                            page,
-                            self.capabilities.max_response_bytes as usize,
-                        )?;
-                    }
-                }
-                ServerMessage::Snapshot { .. } => self.advancement_pages.clear(),
-                ServerMessage::Update { .. } => self
-                    .advancement_pages
-                    .observe(&self.state.reply_context(), self.state.has_control()),
-                ServerMessage::Error {
-                    request_id: Some(id),
-                    ..
-                } => self.advancement_pages.reject(id),
-                _ => {}
-            }
-            match &message {
-                ServerMessage::CreatureInspection {
-                    report, context, ..
-                } => {
-                    self.inspection_pages
-                        .set_report(report, context)
-                        .map_err(|error| format!("Invalid private inspection: {error}"))?;
-                }
-                ServerMessage::CreatureStrikePage {
-                    page,
-                    context,
-                    request_id,
-                } => {
-                    // Transport exposes typed replies; only the navigator may install one.
-                    // Headless raw queries do not open a retained presentation navigator.
-                    let _ = self.inspection_pages.accept(context, request_id, page);
-                }
-                ServerMessage::Update { .. }
-                | ServerMessage::Snapshot { .. }
-                | ServerMessage::Error { .. } => self.inspection_pages.clear(),
-                _ => {}
-            }
-            let ask = match &message {
-                ServerMessage::Update { update }
-                    if matches!(&update.body, UpdateBody::Outcome { .. }) =>
-                {
-                    let UpdateBody::Outcome { facts, .. } = &update.body else {
-                        unreachable!()
-                    };
-                    self.palette.notice(
-                        observation_assets(&self.state.state().observation)
-                            .chain(crate::palette::outcome_effect_assets(&facts.facts)),
-                    )
-                }
-                ServerMessage::Update { .. } | ServerMessage::Snapshot { .. } => self
-                    .palette
-                    .notice(observation_assets(&self.state.state().observation)),
-                // A full palette may still lack what's already in view.
-                ServerMessage::Palette { palette, .. } => {
-                    let gap = self.palette.apply(palette);
-                    let missing = self
-                        .palette
-                        .notice(observation_assets(&self.state.state().observation));
-                    gap || missing
-                }
-                _ => false,
-            };
-            if ask {
+            self.refresh_pages(&message)?;
+            if self.notice_missing_assets(&message) {
                 self.pending_presentation = Some(message);
                 self.palette_request = Some(PendingQuery::new());
                 continue;
             }
             return Ok(message);
+        }
+    }
+
+    /// A reply to the requested snapshot, or its refusal, lets pictures be
+    /// asked for again; a replacing snapshot also settles the picture demand.
+    fn answer_snapshot_request(&mut self, message: &ServerMessage) {
+        let (ServerMessage::Snapshot { request_id, .. }
+        | ServerMessage::Error {
+            request_id: Some(request_id),
+            ..
+        }) = message
+        else {
+            return;
+        };
+        if self.snapshot_requested.as_ref() == Some(request_id) {
+            self.snapshot_requested = None;
+        }
+    }
+
+    /// Reject messages this client may not receive, and surface host errors.
+    fn check_authority(&mut self, message: &ServerMessage) -> Result<(), ConnectionError> {
+        let actor = self.state.state().observation.actor;
+        match message {
+            ServerMessage::Ack {
+                receipt,
+                request_id,
+                ..
+            } => {
+                if self.timing {
+                    self.timing_event("client_ack", request_id, None, None);
+                }
+                if receipt.actor() != actor {
+                    return Err("Receipt belongs to another actor".into());
+                }
+            }
+            ServerMessage::CommandReceipt { receipt, .. } => {
+                if self.role == AccessRole::Spectator {
+                    return Err("Private command receipt sent to a spectator".into());
+                }
+                if receipt
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.actor() != actor)
+                {
+                    return Err("Command receipt belongs to another actor".into());
+                }
+            }
+            ServerMessage::Error {
+                scope: ErrorScope::Transport {},
+                code,
+                message,
+                ..
+            } => {
+                return Err(format!("Transport error: {code:?}: {message}").into());
+            }
+            ServerMessage::Error {
+                scope: ErrorScope::Unattached {},
+                ..
+            } => {
+                return Err("Host error has no current attachment".into());
+            }
+            ServerMessage::Error {
+                scope: ErrorScope::Attached { context },
+                request_id: None,
+                code,
+                message,
+            } => self.state.record_server_notice(context, *code, message),
+            _ => {}
+        }
+        self.check_wizard_reply(message)?;
+        // Revocation wins even when the delayed private reply carries the
+        // previously valid cursor. Do not turn it into a snapshot-repair
+        // request before checking the current controller boundary.
+        let controls = self.state.has_control() && self.role != AccessRole::Spectator;
+        if matches!(message, ServerMessage::AdvancementPage { .. }) && !controls {
+            self.advancement_pages.clear();
+            return Err("Private advancement page sent without current control".into());
+        }
+        if matches!(message, ServerMessage::ProjectileChoices { .. }) && !controls {
+            return Err("Private projectile choices sent without current control".into());
+        }
+        Ok(())
+    }
+
+    /// Check a reply's attachment. False skips a query reply that cannot be
+    /// trusted while the stream is resynchronizing.
+    fn admit_reply_context(&mut self, message: &ServerMessage) -> Result<bool, ConnectionError> {
+        let Some(context) = message.reply_context() else {
+            return Ok(true);
+        };
+        // Even during repair, another attachment/actor cannot confirm
+        // this request. Missing ordered state within this attachment
+        // requires repair; a reply never installs that state itself.
+        if context.input.stream.stream != self.state.context().stream {
+            return Err("Reply belongs to another attachment".into());
+        }
+        if context.actor != self.state.state().observation.actor {
+            return Err("Reply belongs to another actor".into());
+        }
+        if self.is_synchronized() && self.state.validate_reply_context(context).is_err() {
+            self.require_snapshot();
+        }
+        // A receipt survives independently of the stream. Query contents
+        // cannot be presented or applied while uncertain.
+        let query_contents = matches!(
+            message,
+            ServerMessage::History { .. }
+                | ServerMessage::CommandReceipt { .. }
+                | ServerMessage::Discoveries { .. }
+                | ServerMessage::AttachmentData { .. }
+                | ServerMessage::Palette { .. }
+                | ServerMessage::CreatureCatalog { .. }
+                | ServerMessage::WizardReport { .. }
+                | ServerMessage::CreatureInspection { .. }
+                | ServerMessage::CreatureStrikePage { .. }
+                | ServerMessage::AdvancementPage { .. }
+                | ServerMessage::AbilityWeaponPreview { .. }
+                | ServerMessage::ProjectileChoices { .. }
+                | ServerMessage::CombatDiagnostics { .. }
+        );
+        Ok(self.is_synchronized() || !query_contents)
+    }
+
+    /// Apply ordered stream state: updates, snapshots and recovery outcomes.
+    /// False skips a message that could not be applied.
+    fn apply_stream(&mut self, message: &ServerMessage) -> Result<bool, ConnectionError> {
+        match message {
+            ServerMessage::Update { update } => {
+                if !self.is_synchronized() {
+                    return Ok(false);
+                }
+                if self.state.apply(*update.clone()).is_err() {
+                    self.require_snapshot();
+                    return Ok(false);
+                }
+                match &update.body {
+                    UpdateBody::Outcome { visual_changed, .. } => {
+                        self.observation_demand.outcome(*visual_changed);
+                    }
+                    UpdateBody::Observation { .. } | UpdateBody::ObservationDelta { .. } => {
+                        // Stream order certifies that this picture follows
+                        // all outcomes consumed before it, even at one tick.
+                        self.observation_demand.published();
+                    }
+                    _ => {}
+                }
+            }
+            ServerMessage::Snapshot {
+                request_id,
+                snapshot,
+            } => {
+                let recovering = self.recovery.is_some();
+                if self
+                    .recovery
+                    .as_ref()
+                    .is_some_and(|recovery| request_id != &recovery.request_id)
+                {
+                    return Ok(false);
+                }
+                match self.state.replace_snapshot(*snapshot.clone()) {
+                    Ok(()) => {
+                        if recovering {
+                            self.last_recovery_snapshot = Some(request_id.clone());
+                        }
+                        self.recovery = None;
+                        self.observation_demand.reset();
+                        self.observation_requested = None;
+                        self.last_shown = None;
+                    }
+                    Err(error) if recovering => {
+                        return Err(format!("Invalid resynchronization snapshot: {error:?}").into());
+                    }
+                    Err(_) => {
+                        self.require_snapshot();
+                        return Ok(false);
+                    }
+                }
+            }
+            ServerMessage::Error {
+                request_id: Some(request_id),
+                message,
+                ..
+            } if self
+                .recovery
+                .as_ref()
+                .is_some_and(|recovery| &recovery.request_id == request_id) =>
+            {
+                return Err(format!("Stream resynchronization rejected: {message}").into());
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    /// Keep chart, advancement and inspection pages consistent with the stream.
+    fn refresh_pages(&mut self, message: &ServerMessage) -> Result<(), ConnectionError> {
+        self.charts.observe(&self.state);
+        match message {
+            ServerMessage::AdvancementPage {
+                context,
+                request_id,
+                page,
+            } => {
+                if self.external_advancement_presentation {
+                    self.advancement_pages.validate_reply(
+                        context,
+                        request_id,
+                        page,
+                        self.capabilities.max_response_bytes as usize,
+                    )?;
+                    self.advancement_pages.clear();
+                } else {
+                    self.advancement_pages.accept(
+                        context,
+                        request_id,
+                        page,
+                        self.capabilities.max_response_bytes as usize,
+                    )?;
+                }
+            }
+            ServerMessage::Snapshot { .. } => self.advancement_pages.clear(),
+            ServerMessage::Update { .. } => self
+                .advancement_pages
+                .observe(&self.state.reply_context(), self.state.has_control()),
+            ServerMessage::Error {
+                request_id: Some(id),
+                ..
+            } => self.advancement_pages.reject(id),
+            _ => {}
+        }
+        match message {
+            ServerMessage::CreatureInspection {
+                report, context, ..
+            } => {
+                self.inspection_pages
+                    .set_report(report, context)
+                    .map_err(|error| format!("Invalid private inspection: {error}"))?;
+            }
+            ServerMessage::CreatureStrikePage {
+                page,
+                context,
+                request_id,
+            } => {
+                // Transport exposes typed replies; only the navigator may install one.
+                // Headless raw queries do not open a retained presentation navigator.
+                let _ = self.inspection_pages.accept(context, request_id, page);
+            }
+            ServerMessage::Update { .. }
+            | ServerMessage::Snapshot { .. }
+            | ServerMessage::Error { .. } => self.inspection_pages.clear(),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Note assets the palette lacks. True when a palette request must be
+    /// answered before this message is presented. Only messages that change the
+    /// picture, the palette or an outcome's effects can reveal a missing asset.
+    fn notice_missing_assets(&mut self, message: &ServerMessage) -> bool {
+        let picture = &self.state.state().observation;
+        match message {
+            ServerMessage::Update { update } => match &update.body {
+                UpdateBody::Outcome { facts, .. } => self
+                    .palette
+                    .notice(crate::palette::outcome_effect_assets(&facts.facts)),
+                UpdateBody::Observation { .. } | UpdateBody::ObservationDelta { .. } => {
+                    self.palette.notice(observation_assets(picture))
+                }
+                _ => false,
+            },
+            ServerMessage::Snapshot { .. } => self.palette.notice(observation_assets(picture)),
+            // A full palette may still lack what's already in view.
+            ServerMessage::Palette { palette, .. } => {
+                let gap = self.palette.apply(palette);
+                let missing = self.palette.notice(observation_assets(picture));
+                gap || missing
+            }
+            _ => false,
         }
     }
 
@@ -1391,39 +1350,8 @@ async fn receive_sized(
                 if text.len() > limit {
                     return Err(DecodeError::TooLarge { limit }.into());
                 }
+                // The decoder applies each page family's smaller ceiling.
                 let decoded = decode_response(&text)?;
-                if matches!(decoded, ServerMessage::MapPage { .. })
-                    && text.len() > MAX_MAP_PAGE_BYTES
-                {
-                    return Err(DecodeError::TooLarge {
-                        limit: MAX_MAP_PAGE_BYTES,
-                    }
-                    .into());
-                }
-                if matches!(decoded, ServerMessage::ChartPage { .. })
-                    && text.len() > tor_protocol::chart_pages::MAX_CHART_PAGE_BYTES
-                {
-                    return Err(DecodeError::TooLarge {
-                        limit: tor_protocol::chart_pages::MAX_CHART_PAGE_BYTES,
-                    }
-                    .into());
-                }
-                if matches!(decoded, ServerMessage::AdvancementPage { .. })
-                    && text.len() > MAX_ADVANCEMENT_PAGE_BYTES
-                {
-                    return Err(DecodeError::TooLarge {
-                        limit: MAX_ADVANCEMENT_PAGE_BYTES,
-                    }
-                    .into());
-                }
-                if matches!(decoded, ServerMessage::ProjectileChoices { .. })
-                    && text.len() > MAX_PROJECTILE_CHOICE_PAGE_BYTES
-                {
-                    return Err(DecodeError::TooLarge {
-                        limit: MAX_PROJECTILE_CHOICE_PAGE_BYTES,
-                    }
-                    .into());
-                }
                 if let Some(message) = responses.push(decoded)? {
                     return Ok((message, text.len()));
                 }

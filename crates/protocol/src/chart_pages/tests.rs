@@ -890,9 +890,16 @@ fn observation_and_delta_require_bounded_canonical_catalog_and_preserve_replacem
     assert_eq!(delta.clone().apply(&base).unwrap(), next);
     let mut encoded_delta = serde_json::to_value(&delta).unwrap();
     encoded_delta.as_object_mut().unwrap().remove("charts");
-    assert!(serde_json::from_value::<crate::StateDelta>(encoded_delta).is_err());
+    // A missing section keeps the base value; it is never an empty table.
+    let unchanged: crate::StateDelta = serde_json::from_value(encoded_delta).unwrap();
+    assert!(unchanged.charts.is_unchanged());
+    let kept = unchanged.apply(&base).unwrap();
+    assert_eq!(kept.observation.charts, base.observation.charts);
     let mut invalid = delta;
-    invalid.charts.push(inactive(ChartKind::Monsters));
+    let crate::Section::Replaced(charts) = &mut invalid.charts else {
+        panic!("the delta replaces the changed charts");
+    };
+    charts.push(inactive(ChartKind::Monsters));
     assert_eq!(invalid.apply(&base), Err(crate::DeltaError::InvalidChange));
     let mut cured = next.clone();
     cured.revision += 1;

@@ -12,19 +12,40 @@ use tor_protocol::*;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// Presentation-only projection; the shared client always retains full memory.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct DiagnosticOutput {
     omit_memory: bool,
     compact_background: bool,
+    /// Print `state` and `memory` on every frame, not only when they changed.
+    full_state: bool,
+    printed: std::cell::RefCell<Printed>,
+}
+
+/// What earlier frames already printed, so unchanged `state` and `memory`
+/// can be marked instead of printed again.
+#[derive(Default)]
+struct Printed {
+    /// The picture last printed as `state`. The client replaces its picture
+    /// rather than editing it, so pointer identity means unchanged.
+    state: Option<std::sync::Arc<StateView>>,
+    /// The picture current when `memory` was last printed.
+    memory: Option<std::sync::Arc<StateView>>,
+    /// A map page may have changed memory since it was last printed.
+    map_since_memory: bool,
 }
 
 impl DiagnosticOutput {
     fn project(
-        self,
+        &self,
         mut fields: serde_json::Value,
         state: &tor_client_common::ClientState,
         derive: impl FnOnce(&mut serde_json::Value),
     ) -> serde_json::Value {
+        let mut printed = self.printed.borrow_mut();
+        // Memory changes only with the picture or an accepted map page.
+        if fields["message"]["type"] == "map_page" {
+            printed.map_since_memory = true;
+        }
         // Background transport is still emitted verbatim. Only the repeated
         // derived snapshot is omitted, and the absence is explicit. Every
         // observation/lifecycle update, ready result and error stays complete.
@@ -48,12 +69,33 @@ impl DiagnosticOutput {
         // Keep full-state construction behind the same eligibility decision
         // as the compact envelope, including advancement display formatting.
         derive(&mut fields);
+        // Ready frames are complete; other frames print `state` and `memory`
+        // only when they differ from what was last printed.
+        let complete = self.full_state || fields["type"] == "ready";
+        let picture = state.picture();
+        let same = |printed: &Option<std::sync::Arc<StateView>>| {
+            printed
+                .as_ref()
+                .is_some_and(|printed| std::sync::Arc::ptr_eq(printed, &picture))
+        };
+        if complete || !same(&printed.state) {
+            fields["state"] = serde_json::json!(*picture);
+            printed.state = Some(picture.clone());
+        } else {
+            fields["state_unchanged"] = serde_json::json!(true);
+        }
         // This is the last admitted observation boundary, not the possibly
         // later readiness/control cursor printed alongside it. Chart queries
         // must echo this exact common-client authority.
         fields["observation_base"] = serde_json::json!(state.observation_base());
         if !self.omit_memory {
-            fields["memory"] = diagnostic_memory(state);
+            if complete || printed.map_since_memory || !same(&printed.memory) {
+                fields["memory"] = diagnostic_memory(state);
+                printed.memory = Some(picture.clone());
+                printed.map_since_memory = false;
+            } else {
+                fields["memory_unchanged"] = serde_json::json!(true);
+            }
         }
         fields["map_hydration"] = serde_json::json!(state.map_hydration());
         fields
@@ -121,22 +163,24 @@ async fn run() -> Result<(), Error> {
     let mut address: SocketAddr = "127.0.0.1:4000".parse()?;
     let mut actor = ActorId(1);
     let mut observe = false;
-    let mut output = DiagnosticOutput::default();
+    let mut options = DiagnosticOutput::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
-                println!("tor-client-headless [--connect 127.0.0.1:4000] [--actor 1] [--observe] [--omit-memory] [--compact-background]\nSet TOR_SERVER_TOKEN. Send JSON lines: advancement, act, resume_intention, cancel_intention, wizard, request, inspect, quit. cancel_intention accepts an optional step direction after a completed strike.\n--omit-memory omits only accumulated memory from diagnostic JSON; current observations and client state are unchanged.\n--compact-background retains raw map/palette/waiting messages but omits their repeated derived state; ready, updates and errors stay complete.\nSee docs/reference/headless.md for the input and output contract.");
+                println!("tor-client-headless [--connect 127.0.0.1:4000] [--actor 1] [--observe] [--omit-memory] [--compact-background] [--full-state]\nSet TOR_SERVER_TOKEN. Send JSON lines: advancement, act, resume_intention, cancel_intention, wizard, request, inspect, quit. cancel_intention accepts an optional step direction after a completed strike.\n--omit-memory omits only accumulated memory from diagnostic JSON; current observations and client state are unchanged.\n--compact-background retains raw map/palette/waiting messages but omits their repeated derived state; ready, updates and errors stay complete.\nBy default state and memory are printed on ready frames and when they change; other frames mark them state_unchanged/memory_unchanged. --full-state prints them on every frame.\nSee docs/reference/headless.md for the input and output contract.");
                 return Ok(());
             }
             "--connect" => address = args.next().ok_or("Missing --connect address")?.parse()?,
             "--actor" => actor = ActorId(args.next().ok_or("Missing --actor ID")?.parse()?),
             "--observe" => observe = true,
-            "--omit-memory" => output.omit_memory = true,
-            "--compact-background" => output.compact_background = true,
+            "--omit-memory" => options.omit_memory = true,
+            "--compact-background" => options.compact_background = true,
+            "--full-state" => options.full_state = true,
             _ => return Err("Unknown command-line option".into()),
         }
     }
+    let output = &options;
     let token = std::env::var("TOR_SERVER_TOKEN")
         .map_err(|_| "Set TOR_SERVER_TOKEN before starting the client")?;
     let mut connection = Connection::connect(address, token, actor, "headless").await?;
@@ -243,7 +287,7 @@ async fn change_intention(
     connection: &mut Connection,
     resume: bool,
     step: Option<Direction>,
-    output: DiagnosticOutput,
+    output: &DiagnosticOutput,
 ) -> Result<Option<String>, Error> {
     if connection.role() == AccessRole::Spectator {
         return Ok(Some("Spectator access is read-only".into()));
@@ -282,7 +326,7 @@ fn wizard_still_unapplied(error: Option<&str>) -> bool {
 
 async fn open_overview(
     connection: &mut Connection,
-    output: DiagnosticOutput,
+    output: &DiagnosticOutput,
 ) -> Result<Option<String>, Error> {
     use tor_client_common::advancement::{AdvancementInput, OpenOverview};
     let plan = match OpenOverview::new(&connection.state) {
@@ -308,7 +352,7 @@ async fn open_overview(
 async fn transact(
     connection: &mut Connection,
     request: Request,
-    output: DiagnosticOutput,
+    output: &DiagnosticOutput,
 ) -> Result<Option<String>, Error> {
     if !connection.role().permits(&request) {
         return Ok(Some("Spectator access is read-only".into()));
@@ -342,7 +386,7 @@ fn emit(
     kind: &str,
     message: Option<&ServerMessage>,
     error: Option<&str>,
-    output: DiagnosticOutput,
+    output: &DiagnosticOutput,
 ) -> Result<(), Error> {
     static TIMING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let timing = *TIMING.get_or_init(|| std::env::var_os("TOR_TIMING_DIAGNOSTICS").is_some());
@@ -356,7 +400,6 @@ fn emit(
         fields["synchronized"] = serde_json::json!(connection.is_synchronized());
         fields["role"] = serde_json::json!(connection.role());
         fields["capabilities"] = serde_json::json!(connection.capabilities());
-        fields["state"] = serde_json::json!(connection.state.state());
         fields["branch"] = serde_json::json!(connection.state.branch());
         fields["cursor"] = serde_json::json!(connection.state.cursor());
         fields["has_control"] = serde_json::json!(connection.state.has_control());
@@ -481,6 +524,7 @@ mod tests {
             let actual = DiagnosticOutput {
                 omit_memory: false,
                 compact_background,
+                ..Default::default()
             }
             .project(fields, &state, |_| {});
             assert_eq!(
@@ -593,6 +637,7 @@ mod tests {
                             let actual = DiagnosticOutput {
                                 omit_memory,
                                 compact_background,
+                                ..Default::default()
                             }
                             .project(fields, &state, |fields| {
                                 calls += 1;
@@ -628,6 +673,65 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn default_output_prints_state_and_memory_only_when_they_change() {
+        // Printing the whole state and memory with every outcome made headless
+        // output hundreds of megabytes for a short journey.
+        let state = diagnostic_state(8);
+        let moved = diagnostic_state(8); // A distinct, newly applied picture.
+        let frame = |kind: &str, message: serde_json::Value| serde_json::json!({"type": kind, "message": message, "error": null});
+        let outcome =
+            serde_json::json!({"type": "update", "update": {"body": {"type": "outcome"}}});
+        let map_page = serde_json::json!({"type": "map_page"});
+        let printed = |actual: &serde_json::Value, key: &str| {
+            let unchanged = actual.get(format!("{key}_unchanged")).is_some();
+            assert_ne!(
+                actual.get(key).is_some(),
+                unchanged,
+                "{key} is printed or marked"
+            );
+            !unchanged
+        };
+        let output = DiagnosticOutput::default();
+        let project = |kind, message: &serde_json::Value, state| {
+            output.project(frame(kind, message.clone()), state, |_| {})
+        };
+        let first = project("update", &outcome, &state);
+        assert!(printed(&first, "state") && printed(&first, "memory"));
+        assert_eq!(first["state"], serde_json::json!(state.state()));
+        let repeated = project("update", &outcome, &state);
+        assert!(!printed(&repeated, "state") && !printed(&repeated, "memory"));
+        assert_eq!(repeated["observation_base"], first["observation_base"]);
+        let ready = project("ready", &serde_json::Value::Null, &state);
+        assert!(
+            printed(&ready, "state") && printed(&ready, "memory"),
+            "ready is complete"
+        );
+        let page = project("update", &map_page, &state);
+        assert!(!printed(&page, "state") && printed(&page, "memory"));
+        let picture = project("update", &outcome, &moved);
+        assert!(printed(&picture, "state") && printed(&picture, "memory"));
+
+        // A compact map page prints no memory; the next full frame must.
+        let compact = DiagnosticOutput {
+            compact_background: true,
+            ..Default::default()
+        };
+        compact.project(frame("update", outcome.clone()), &state, |_| {});
+        compact.project(frame("update", map_page.clone()), &state, |_| {});
+        let after = compact.project(frame("update", outcome.clone()), &state, |_| {});
+        assert!(!printed(&after, "state") && printed(&after, "memory"));
+
+        let full = DiagnosticOutput {
+            full_state: true,
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            let actual = full.project(frame("update", outcome.clone()), &state, |_| {});
+            assert!(printed(&actual, "state") && printed(&actual, "memory"));
         }
     }
 

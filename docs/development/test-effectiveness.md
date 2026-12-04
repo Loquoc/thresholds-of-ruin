@@ -2211,3 +2211,80 @@ returned before sending input. Match the known game caption as well as process
 and visibility, preserving the uniqueness assertion. X11 native keyboard and
 text tests use device events only after confirming the intended window has
 focus; a lost focus is a fixture failure, not permission to send to another app.
+
+### First-kind response ceilings and duplicate discriminators
+
+The response decoder now reads only the first root `type` to choose a
+per-kind byte ceiling, instead of scanning every root member. The ordered
+strike-page owner's duplicate-kind witness then failed for envelopes whose
+first kind is `error` and whose repeated kind is the page. The contract it
+guards still holds: such text is rejected before its typed body is decoded,
+because the tagged decoder stops at the repeated `type` key. Only the expected
+error spelling changed. This is one stale oracle (one root cause, one method,
+one execution), not a production defect. The widened assertion still requires
+either the page ceiling or an early duplicate-field rejection.
+
+### Lean headless frames dropped outcome receipts from transcript scans
+
+Printing `state` only when the picture changes left outcome frames that kept
+their picture without `state`. Rogue transcript scans kept only frames with
+`state`, so they would silently skip those outcome receipts. A synthetic
+regression with one lean outcome frame failed on the old scan (zero frames
+instead of one). Scans now restore marked fields from the frames before them.
+This is a harness defect introduced and caught during development; it is not
+evidence about gameplay.
+
+### Raw headless lines compared against completed frames
+
+Protocol 81 omits default cell fields and the headless client prints `state`
+only when it changes. The process harness restores both, so a test that
+compared a raw line, a relayed snapshot or a raw transcript scan with a harness
+frame saw spurious differences: missing `wall`/`lit` keys, a `KeyError`, or a
+scan that skipped lean frames. Four methods across the headless, intention,
+projectile and theft process tests failed, from one root cause; each is a stale
+oracle, not a production defect. They now restore the raw side
+(`HeadlessFrames.restore`, `completed_state`, `transcript_frames`) before
+comparing. A raw-line scan that reads only `message` needs no change.
+The same root cause reached six Python service-contract methods that read raw
+service cells (`wall`, `door`, stair flags, `object_presentation`) by subscript.
+Only hosted CI ran them first: the local checkpoint had run the workspace's
+Rust tests but not the service-contract suite, which `service_contract_ci.py`
+runs after them. They now read a missing field as its default.
+
+### A pickup test fired from the recovering picture
+
+`test_ascii_pickup_merges_into_the_quivered_stack` waited for any ASCII frame
+showing nine arrows, then fired. The pickup picture itself, taken while the
+actor is still recovering, already shows nine arrows. The paced picture that
+ends recovery then replaced the picture the projectile menu was opened from,
+and the client correctly closed the menu. The race existed on main; a faster
+lean harness lost it consistently (3/3). This is a stale test synchronization
+(one method), not a client defect: the test now waits for the settled tick.
+
+### A requested snapshot raced the client's own picture request
+
+A visual outcome that arrived while the client's Snapshot request was in flight
+made the client also send Observe. The snapshot already covers the outcome, and
+the server's answer to the Observe published another revision, so the
+headless projectile test's command, built from the snapshot's revision, was
+refused as stale (2 of 4 runs; 0 of 6 on main with its slower harness). This is
+a latent production defect caught during development: the client asked for a
+redundant picture. A socket-level regression failed at the intended assertion
+(an Observe was sent while the snapshot was in flight) before the fix; the
+client now defers pictures until the snapshot reply or its refusal. 0 of 8
+repeated process runs failed afterwards.
+
+An unrepeated mismatch in `test_text_spear_expertise_pending_source_free_reopen_and_exact_recoverable_hit`
+(a pending action's `active` flag after restart) occurred once under three
+parallel workers and passed in isolation; it remains unresolved, not explained
+by the fixes above.
+
+### A missing `lit` no longer means unknown
+
+The bot API documented that a cell without `lit` reads as `None` (unknown), and
+two tests (`test_bot_api`, `test_rogue_o_matic`) asserted it. Protocol 81 omits
+`lit` for every unlit cell, so `None` would have hidden all darkness from the
+bot's light-device decision. The bot already read a missing field as `False`;
+the two tests and the bot guide were stale (one root cause, two methods, one
+documentation defect). They now assert that a missing field is unlit, and
+`Cell.lit` is a plain `bool`.

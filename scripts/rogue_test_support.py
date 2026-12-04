@@ -3,7 +3,7 @@
 These flat-floor drivers do not reproduce the engine's general contact solver.
 The server still validates every submitted target and reports any refusal.
 """
-import json
+from headless_frames import transcript_frames
 from scalar_wire import u64
 
 
@@ -45,11 +45,9 @@ def fixed_walkthrough_package(test):
 
 def disclosed_frames(player, start):
     """Keep transient resolved events even when the later ready frame replaces them."""
-    for line in player.transcript[start:]:
-        if line.startswith("{"):
-            frame = json.loads(line)
-            if frame.get("state") is not None:
-                yield frame
+    for frame in transcript_frames(player.transcript, start):
+        if frame.get("state") is not None:
+            yield frame
 
 
 def ordered_combat_events(frames, *, after=None):
