@@ -4,6 +4,7 @@ import json
 import sqlite3
 import unittest
 
+from headless_frames import HeadlessFrames
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, load_fixture
 from scalar_wire import u64
 
@@ -62,8 +63,10 @@ class HeadlessProcesses(ProcessTestCase):
         full_line = full.transcript[-1].encode("utf-8")
         projected_frame = self.command(projected, {"type": "inspect"})
         projected_line = projected.transcript[-1].encode("utf-8")
-        self.assertEqual(json.loads(full_line), full_frame)
-        self.assertEqual(json.loads(projected_line), projected_frame)
+        # Inspect frames are ready frames, so they print the whole state; the
+        # harness frames only add the cell fields the wire omits.
+        self.assertEqual(HeadlessFrames().restore(json.loads(full_line)), full_frame)
+        self.assertEqual(HeadlessFrames().restore(json.loads(projected_line)), projected_frame)
         self.assertLess(len(projected_line), len(full_line))
         self.assertGreater(len(full_frame["memory"]), len(first["memory"]))
         self.assertGreater(len(full_frame["memory"]),
