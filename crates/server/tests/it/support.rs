@@ -188,7 +188,7 @@ fn crc32c_slices(slices: &[&[u8]]) -> u32 {
     !crc
 }
 
-/// Fixture encoder intentionally independent of production decoding (Frame Format 7, raw).
+/// Fixture encoder intentionally independent of production decoding (Frame Format 8, raw).
 pub fn frame(sequence: u64, save_id: Option<&str>, value: &Value) -> Vec<u8> {
     frame_with_kind(
         sequence,
@@ -207,7 +207,7 @@ pub fn frame_with_kind(sequence: u64, kind: u8, save_id: Option<&str>, payload: 
     };
     let mut bytes = Vec::with_capacity(24 + payload.len());
     bytes.extend_from_slice(magic);
-    bytes.extend_from_slice(&7u16.to_le_bytes());
+    bytes.extend_from_slice(&8u16.to_le_bytes());
     bytes.push(kind);
     bytes.push(0u8); // raw encoding
     bytes.extend_from_slice(&sequence.to_le_bytes());
@@ -227,20 +227,38 @@ pub fn source_frame(region: u64, text: &str) -> Vec<u8> {
 
 pub fn decode_frame_payload(bytes: &[u8]) -> Vec<u8> {
     assert!(bytes.len() >= 24);
-    let encoding = bytes[7];
+    assert_eq!(
+        u16::from_le_bytes([bytes[4], bytes[5]]),
+        8,
+        "Frame Format 8"
+    );
+    let raw_len = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
     let body = &bytes[24..];
-    match encoding {
+    let payload = match bytes[7] {
         0 => body.to_vec(),
-        1 => {
-            use std::io::Read;
-            let mut out = Vec::new();
-            flate2::read::ZlibDecoder::new(body)
-                .read_to_end(&mut out)
-                .unwrap();
-            out
-        }
+        1 => zstd::bulk::decompress(body, raw_len).unwrap(),
         other => panic!("unexpected frame encoding {other}"),
-    }
+    };
+    assert_eq!(payload.len(), raw_len);
+    payload
+}
+
+/// Independently decodes the stored `TORC` checkpoint frame: its header must
+/// name `sequence`, and its checksum must bind the save identity.
+pub fn checkpoint_frame_payload(bytes: &[u8], sequence: u64, save_id: &str) -> Vec<u8> {
+    assert_eq!(&bytes[..4], b"TORC");
+    assert_eq!(bytes[6], 7, "checkpoint frame kind");
+    assert_eq!(
+        u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
+        sequence
+    );
+    let crc = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
+    assert_eq!(
+        crc,
+        crc32c_slices(&[save_id.as_bytes(), &bytes[4..20], &bytes[24..]]),
+        "checkpoint checksum binds the save identity"
+    );
+    decode_frame_payload(bytes)
 }
 
 pub fn save_id_of(conn: &rusqlite::Connection) -> String {

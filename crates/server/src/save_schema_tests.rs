@@ -728,7 +728,7 @@ fn nested_journal_receipts_and_annotations_keep_save_owned_numbers() {
             "before_tick": 18446744073709551615,
             "after_tick": 18446744073709551615,
             "entry": {
-                "id": "entry", "branch": "branch", "actor": 18446744073709551615,
+                "branch": "branch", "actor": 18446744073709551615,
                 "tick": 18446744073709551615,
                 "author": {"type":"user", "user":"owner"}, "audience":"actor",
                 "content": {"type":"intention_admitted", "intention":1,
@@ -797,7 +797,7 @@ fn metadata_identities_and_all_direction_variants_keep_stored_names() {
         r#"{"type":"backend","component":"scheduler"}"#,
     ] {
         check_stored::<crate::journal::JournalEntry>(&format!(
-            r#"{{"id":"entry","branch":"branch","actor":1,"tick":0,"author":{author},"audience":"actor","content":{{"type":"annotation","anchor":{{"type":"state","snapshot":"issued-snapshot","boundary":null}},"category":"note","text":"note"}}}}"#
+            r#"{{"branch":"branch","actor":1,"tick":0,"author":{author},"audience":"actor","content":{{"type":"annotation","anchor":{{"type":"state","snapshot":"issued-snapshot","boundary":null}},"category":"note","text":"note"}}}}"#
         ));
     }
 }

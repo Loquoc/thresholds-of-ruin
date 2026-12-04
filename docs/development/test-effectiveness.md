@@ -515,6 +515,52 @@ untouched. Rust tests had been migrated with the change, but its focused local
 checkpoint left out the Python process tests that build packages. That
 omission, not the contract, caused the failures.
 
+### Save format 79 storage changes, December 4
+
+Deriving entry IDs from per-open keys first wrote the new key while opening a
+save. **Production defect, caught during development:** a save that the engine
+then rejected had already been modified. One root cause failed 11 integration
+test methods. The key is now written by the storage
+worker, in its own transaction, before the first commit. Opening alone writes
+nothing; `storage::tests::reopening_derives_stored_entry_ids_and_starts_a_fresh_key`
+asserts the file is unchanged.
+
+Checkpoint size accounting still assumed the old frame: it omitted the new
+24-byte header and relied on the removed trailer. **Production defect, caught
+during development** by the exact-ceiling admission tests in
+`chart_paid_session_tests`, which admitted a checkpoint that should have been
+refused. Admission now counts the classified raw length and the frame header.
+Other failures in this change were **stale/unupdated tests**.
+Schema fixtures stored a record `id`, and a corruption test
+damaged a removed `checksum` column. Each was updated to the approved contract
+without weakening its rejection. The first version of the back-offset test
+inspected wait records, which hold no entry references. That was a fixture
+premise error, not a production defect; the test now uses a rewind receipt.
+
+Hosted CI then found three omissions that the focused local checkpoint did not
+cover. `scripts/rogue_route_replay.py` accepted only UUIDv4 entry IDs: one
+**stale tooling assumption** that failed one process method,
+`RogueEarnedRouteProcesses.test_fixed_seed42_earned_hd_reexecutes_with_exact_source_free_restore_and_gross_flows`.
+Its unit fixtures now separate UUIDv8 entry IDs from UUIDv4 request and stream
+IDs, and a new test rejects a UUIDv4 entry ID. Workspace clippy (not run locally)
+rejected an eight-argument storage function. The 3D client's separate
+`--locked` lockfile lacked the new zstd crates. Neither is a behavioral defect.
+
+A later debug Python shard found one **stale fixture**:
+`RouteResumeHardeningTests.test_authority_audit_closes_database_on_success_and_query_failure`
+built a save without the new `entry_keys` table. The fixture now writes one key
+row. The same shard failed
+`RogueThrowingProcesses.test_text_carried_dart_and_shuriken_preserve_exact_pending_payload_after_source_deletion`
+once: Focus was 1 of 2 after its eight Text waits. A Text wait could advance a
+full 100 ticks or finish a shorter action recovery, depending on timing. The
+storage change did not modify gameplay recovery. The fixture now uses elapsed
+simulation ticks, budgeting 300 active ticks per missing Focus point and a
+command cap for a stalled client. A scripted short-wait case failed at one point
+under the old eight-command cap and passes with the tick budget. Zero-progress
+and elapsed-time failures remain bounded. The real Text restore test still
+requires the ordinary third two-Focus throw, exact stack changes, and preserved
+source-free replay, with no fixture Focus grant.
+
 ### Tooling guards and native capture budgets
 
 CI-owner probes exposed nested no-build guard assumptions in fixture shims. Child

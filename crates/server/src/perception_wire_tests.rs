@@ -456,8 +456,10 @@ fn contact_action_and_preparation_never_upgrade_when_current_disclosure_changes(
             projected["interactions"]["preparation"]["action"],
             encoded(&wire)
         );
-        let restored: JournalEntry =
+        let mut restored: JournalEntry =
             crate::storage::codec::strict(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        // Loading assigns the derived ID; storage itself never holds it.
+        restored.id = journal.id.clone();
         let reopened_scope = TargetScope::new(uuid::Uuid::from_u128(7), view.actor);
         assert_eq!(
             encoded(&disclose_entry(&restored, &reopened_scope).unwrap()),

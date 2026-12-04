@@ -38,7 +38,10 @@ when maintaining it; it shares the core backend's current protocol.
 Use a Python interpreter supported by the hash-pinned wheels in
 [requirements-arena-search.txt](../../.github/requirements-arena-search.txt), with
 `venv` and `pip` available. Python 3.12 is a suitable starting choice; dependency
-installation must succeed before claiming the test environment is ready. The
+installation must succeed before claiming the test environment is ready.
+[requirements-save-tools.txt](../../.github/requirements-save-tools.txt) adds
+`zstandard`, which save-inspection tools use to decode zstd save frames on
+Python older than 3.14 (3.14 provides `compression.zstd`). The
 source uses modern Python features including `tomllib` (Python 3.11+). An unsupported
 platform/interpreter must not bypass the dependency lock or silently skip sampler
 tests. Search dependencies belong only to development tools, not the game runtime.
@@ -47,7 +50,7 @@ Linux:
 
 ```sh
 python3 -m venv target/arena-search-python
-target/arena-search-python/bin/python -m pip install --require-hashes -r .github/requirements-arena-search.txt
+target/arena-search-python/bin/python -m pip install --require-hashes -r .github/requirements-arena-search.txt -r .github/requirements-save-tools.txt
 . target/arena-search-python/bin/activate
 python scripts/verify.py quick
 ```
@@ -56,7 +59,7 @@ Windows PowerShell:
 
 ```powershell
 python -m venv target/arena-search-python
-target/arena-search-python/Scripts/python.exe -m pip install --require-hashes -r .github/requirements-arena-search.txt
+target/arena-search-python/Scripts/python.exe -m pip install --require-hashes -r .github/requirements-arena-search.txt -r .github/requirements-save-tools.txt
 $env:PATH = "$PWD/target/arena-search-python/Scripts;$env:PATH"
 $env:PYTHONUTF8 = '1'
 $env:CARGO_BUILD_JOBS = '2'

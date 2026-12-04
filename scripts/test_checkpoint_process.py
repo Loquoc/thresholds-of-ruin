@@ -5,13 +5,12 @@ import sqlite3
 import subprocess
 import json
 import unittest
-import zlib
 import re
 import tomllib
 
 from checkpoint_payload import (
-    FRAME_VERSION, HEADER, KIND_BASE, crc32c, decode_checkpoint_payload,
-    decode_frame, encode_frame, read_history_count,
+    FRAME_VERSION, KIND_BASE, crc32c, decode_frame, encode_frame, read_history_count,
+    read_checkpoint as read_saved_checkpoint, write_checkpoint as write_saved_checkpoint,
 )
 from process_harness import ROOT, ProcessTestCase, SPECTATOR_TOKEN, TOKEN, creature_package, headless_fight_completion
 
@@ -46,24 +45,19 @@ class CheckpointProcesses(CheckpointFixture, ProcessTestCase):
     def read_checkpoint(self):
         with sqlite3.connect(self.save) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SAVE_VERSION)
-            payload, checksum = db.execute("SELECT payload, checksum FROM checkpoint").fetchone()
+            _, raw = read_saved_checkpoint(db)
         self.assertEqual(crc32c(b"123456789"), 0xe3069283)
-        self.assertEqual(crc32c(payload), checksum)
-        checkpoint = json.loads(decode_checkpoint_payload(payload))
+        checkpoint = json.loads(raw)
         self.assertEqual(checkpoint["version"], SAVE_VERSION)
         return checkpoint
 
     def write_checkpoint(self, checkpoint):
         raw = json.dumps(checkpoint, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        payload = HEADER + zlib.compress(raw, 1) + len(raw).to_bytes(4, "little")
-        self.assertEqual(decode_checkpoint_payload(payload), raw)
-        checksum = crc32c(payload)
         with sqlite3.connect(self.save) as db:
-            updated = db.execute("UPDATE checkpoint SET payload = ?, checksum = ?",
-                                 (payload, checksum))
-            self.assertEqual(updated.rowcount, 1)
-            self.assertEqual(db.execute("SELECT payload, checksum FROM checkpoint").fetchone(),
-                             (payload, checksum))
+            write_saved_checkpoint(db, raw)
+            self.assertEqual(db.execute("SELECT count(*) FROM checkpoint").fetchone()[0], 1)
+            self.assertEqual(read_saved_checkpoint(db)[1], raw,
+                             "logical corruption must retain valid framing")
 
     def assert_invalid_save(self, *, scenario=None, save_version=None):
         before = self.save.read_bytes()
@@ -220,7 +214,7 @@ class CheckpointProcesses(CheckpointFixture, ProcessTestCase):
         with sqlite3.connect(self.save) as db:
             self.assertEqual(db.execute("SELECT sequence FROM checkpoint").fetchone()[0], 16)
             payload = db.execute("SELECT payload FROM checkpoint").fetchone()[0]
-            raw = decode_checkpoint_payload(payload)
+            _, raw = read_saved_checkpoint(db)
             checkpoint = json.loads(raw)
             self.assertEqual(checkpoint["version"], SAVE_VERSION)
             self.assertEqual(checkpoint["sequence"], 16)
@@ -286,7 +280,7 @@ class CheckpointProcesses(CheckpointFixture, ProcessTestCase):
                     self.assertIsNone(self.request(player, {"type": "save"})["error"])
                     player.stop(); server.stop()
                     with sqlite3.connect(self.save) as db:
-                        previous = db.execute("SELECT sequence,payload,checksum FROM checkpoint").fetchone()
+                        previous = db.execute("SELECT sequence,payload FROM checkpoint").fetchone()
                     self.assertIsNotNone(previous)
                 server = self.capacity_server(reduced=True)
                 player, _ = self.client()
@@ -307,7 +301,7 @@ class CheckpointProcesses(CheckpointFixture, ProcessTestCase):
                     and "journal saving continues" in message.get("message", "")
                     for message in warnings))
                 with sqlite3.connect(self.save) as db:
-                    self.assertEqual(db.execute("SELECT sequence,payload,checksum FROM checkpoint").fetchone(), previous)
+                    self.assertEqual(db.execute("SELECT sequence,payload FROM checkpoint").fetchone(), previous)
                     tail = db.execute("SELECT sequence,frame FROM journal WHERE sequence>0 ORDER BY sequence").fetchall()
                     self.assertTrue(tail)
                     self.assertGreater(tail[0][0], previous[0] if previous else 0)

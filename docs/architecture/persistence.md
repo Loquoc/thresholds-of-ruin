@@ -180,23 +180,25 @@ fallback capture. Source provenance hashes are distinct from semantic identity.
 
 SQLite transactions commit complete batches. The database uses
 `journal_mode=DELETE`, `synchronous=EXTRA`, `auto_vacuum=FULL`, application ID
-`0x544f524a`, and a `user_version` equal to the current save format (78).
+`0x544f524a`, and a `user_version` equal to the current save format (79).
 SQLite's temporary rollback journal is part of transaction recovery and must not
 be manually deleted after a crash.
 
-Every framed SQLite row (`journal`, `history`, `regions`, `package`,
-`region_sources`) shares one 24-byte little-endian header (Frame Format 7); only
-the `checkpoint` table uses the separate `TORC` zlib container:
+Every framed SQLite row (`journal`, `history`, `checkpoint`, `regions`, `package`,
+`region_sources`) shares one 24-byte little-endian header (Frame Format 8):
 
-`magic[4] | frame_format:u16=7 | kind:u8 | encoding:u8 | sequence:u64 | raw_len:u32 | crc32c:u32`
+`magic[4] | frame_format:u16=8 | kind:u8 | encoding:u8 | sequence:u64 | raw_len:u32 | crc32c:u32`
 
-The frame layout has its own version (7), independent of the save format.
-`encoding=0` stores raw bytes; `encoding=1` stores a bounded level-4 zlib stream
-(automatically used when compressed output is smaller, starting at 512 bytes for
-bulk frames `TORB`/`TORR`/`TORH`/`TORP`/`TORS` and at 4 KiB for active `TORJ`
-tail rows so ordinary commands avoid synchronous per-row compression before
-batch `TORH` rotation). An unchanged outer frame never grants permission to
-decode an obsolete logical payload.
+The frame layout has its own version (8), independent of the save format.
+`encoding=0` stores raw bytes; `encoding=1` stores exactly one zstd frame whose
+decoded length must equal `raw_len`. A frame is compressed only when that is
+smaller, starting at 512 bytes for bulk frames and at 4 KiB for active `TORJ`
+tail rows. Checkpoints and history segments, written once by the background
+worker and read on every open, use zstd level 9; frames encoded on the
+simulation thread (`TORJ`, `TORR`, `TORP`, `TORS`) use level 3. Decoding caps
+the zstd window at 32 MiB and rejects trailing bytes and second frames. An
+unchanged outer frame never grants permission to decode an obsolete logical
+payload.
 
 - `TORB` (kind 0, sequence 0): immutable base archive + save UUID.
 - `TORJ` (kind 1 = `Record`, kind 2 = permanent wizard marker `true`, sequence > 0): active journal tail.
@@ -204,15 +206,36 @@ decode an obsolete logical payload.
 - `TORH` (kind 4, sequence = `first_seq`): compressed rotated history segment packing `[kind:u8 | len:u32_le | json...]` for contiguous `first_seq..=last_seq`.
 - `TORP` (kind 5, sequence 0): single-row compiled package index.
 - `TORS` (kind 6, sequence = region id): compiled region source input.
+- `TORC` (kind 7, sequence = covered journal sequence): the selected checkpoint.
 
-Castagnoli CRC32C covers an optional binding context (`save_id` for `TORJ`,
-`save_id || last_seq_le` for `TORH`, empty for `TORB`/`TORR`/`TORP`/`TORS`),
+Castagnoli CRC32C covers an optional binding context (`save_id` for `TORJ` and
+`TORC`, `save_id || last_seq_le` for `TORH`, empty for `TORB`/`TORR`/`TORP`/`TORS`),
 followed by header bytes 4–19 and the encoded body. Binding `save_id` in the
 checksum eliminates per-row JSON wrapper envelopes and obsolete `generation`
 fields while rejecting cross-save splicing. Uncompressed payloads are bounded to
 1 MiB for journal records, 16 MiB for region records, and 64 MiB for checkpoints,
 history segments, and package indices. Loading bounds the row length before
 allocating its frame.
+
+### Entry identities
+
+Records do not store their entry ID. The ID of the record at position *p* in the
+archive (0 for the first record) is a version 8 UUID holding the first 122 bits
+of HMAC-SHA256(key, `"tor-journal-entry-id-v1\0"` || *p* as `u64` little-endian).
+The `entry_keys(first_record, key)` table holds random 16-byte keys; each covers
+records from its `first_record` up to the next key's. Every open of an existing
+save starts a fresh key at the next position and writes it, replacing any later
+unused key, in its own transaction before the first commit that needs it. So a
+save that fails to open is never modified, IDs that a crashed run acknowledged
+before they became durable are never reissued for different records, and IDs
+reveal neither record counts nor hidden activity. The keys stay secret to the
+save file, like the view salt.
+
+A stored reference to one of the 64 records before the referring record (an
+intention's admission, a journey, a rewind target or an anchor) is written as
+`"^N"`, *N* records back, and expanded on load; references further back keep the
+full ID. Strict canonical decoding rejects a full ID where `"^N"` applies.
+Checkpoint boundary IDs are stored in full.
 
 Compact canonical JSON payloads omit empty default collections and `None`
 optional fields on archive, record, world, plane, and detached region types,
@@ -473,14 +496,12 @@ Loading checks the format, SQLite integrity of the journal, history and
 checkpoint tables, contiguous frame sequence, row
 placement on the correct side of the checkpoint boundary, checksums, save identity,
 checkpoint record count, current ruleset and snapshot structure. The checkpoint
-storage payload has an eight-byte `TORC | version:u16=1 | reserved:u16=0`
-header, one zlib stream of JSON, and a four-byte little-endian decoded length.
-JSON is compressed into the bounded writer through a fixed 64 KiB input buffer;
-no second JSON payload is allocated. Batching avoids a compression call for each
-small JSON token, and draining the buffer propagates write errors. Both stored bytes and decoded JSON retain the 64 MiB cap. Loading
-validates the header and length before decoding, limits expansion to the declared
-size, and rejects truncation, trailing bytes and extra streams. CRC32C covers the
-complete storage envelope, including save identity and sequence in its JSON.
+is a `TORC` frame whose header names the journal sequence it covers and whose
+checksum binds the save identity. Its JSON is streamed into the zstd encoder
+through a fixed 64 KiB input buffer; no second JSON payload is allocated.
+Draining the buffer propagates write errors. Both stored bytes and decoded JSON
+retain the 64 MiB cap. A retry of the same sequence compares the stored frame
+exactly; installing a newer checkpoint never reads the previous one back.
 The checkpoint's logical snapshot schema remains independent of this envelope.
 Unknown/missing
 fields and duplicate keys are rejected. A corrupt selected checkpoint fails

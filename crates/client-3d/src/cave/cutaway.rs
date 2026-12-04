@@ -84,7 +84,10 @@ impl RoofLip {
         for &token in tokens {
             if matches!(
                 token,
-                "formation.stalactite" | "formation.lava_drip" | "relief.coffer"
+                "formation.stalactite"
+                    | "formation.lava_drip"
+                    | "formation.icicle"
+                    | "relief.coffer"
             ) {
                 marks.add(token);
             }

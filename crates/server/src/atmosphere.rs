@@ -227,6 +227,119 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             ],
             ..Default::default()
         }),
+        "dungeon.threshold_ruin" => Some(BiomeDecl {
+            form: Some("shell.coursed".into()),
+            surface: Some("stone.ruin_slate".into()),
+            finish: Some("finish.worn".into()),
+            tone: Some("slate".into()),
+            sound: Some("ambient.echo".into()),
+            air: Some("cool".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration(
+                    "star_medallions",
+                    "relief.star_lozenge",
+                    Lateral,
+                    Moderate,
+                    None,
+                ),
+                decoration("sentinel_niches", "relief.niche", Lateral, Sparse, None),
+                decoration("threshold_slabs", "relief.incised", Support, Moderate, None),
+                decoration("vault_coffers", "relief.coffer", Overhead, Sparse, None),
+                decoration(
+                    "amethyst_clusters",
+                    "formation.amethyst",
+                    Support,
+                    Sparse,
+                    Some("violet"),
+                ),
+            ],
+            ..Default::default()
+        }),
+        "cave.glacier" => Some(BiomeDecl {
+            form: Some("shell.sculpted".into()),
+            surface: Some("ice.glacial".into()),
+            finish: Some("finish.frosted".into()),
+            tone: Some("frost".into()),
+            sound: Some("ambient.wind".into()),
+            air: Some("cool".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("ice_curtains", "relief.flowstone", Lateral, Moderate, None),
+                decoration("rime_crust", "cover.frost", Support, Moderate, None),
+                decoration(
+                    "ceiling_icicles",
+                    "formation.icicle",
+                    Overhead,
+                    Sparse,
+                    None,
+                ),
+                decoration(
+                    "ice_spires",
+                    "formation.ice_spire",
+                    Support,
+                    Sparse,
+                    Some("frost"),
+                ),
+            ],
+            ..Default::default()
+        }),
+        "cave.sandstone" => Some(BiomeDecl {
+            form: Some("shell.sculpted".into()),
+            surface: Some("stone.sandstone".into()),
+            finish: Some("finish.matte".into()),
+            tone: Some("ochre".into()),
+            sound: Some("ambient.wind".into()),
+            air: Some("still".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration(
+                    "eroded_ledges",
+                    "relief.strata_ledge",
+                    Lateral,
+                    Moderate,
+                    None,
+                ),
+                decoration("ochre_bands", "mark.band", Lateral, Moderate, Some("ochre")),
+                decoration("sand_drifts", "cover.sand_drift", Support, Moderate, None),
+                decoration("wind_flutes", "relief.ribs", Lateral, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "crypt.granite" => Some(BiomeDecl {
+            form: Some("shell.coursed".into()),
+            surface: Some("stone.granite".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("moss".into()),
+            sound: Some("ambient.drip.occasional".into()),
+            scent: Some("scent.earth".into()),
+            air: Some("cool".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("creeping_roots", "relief.roots", Lateral, Moderate, None),
+                decoration("moss_mats", "cover.growth", Support, Moderate, Some("moss")),
+                decoration("wall_moss", "cover.growth", Lateral, Sparse, Some("moss")),
+                decoration("crypt_panels", "relief.panel", Lateral, Sparse, None),
+                decoration("vault_coffers", "relief.coffer", Overhead, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "forge.ironworks" => Some(BiomeDecl {
+            form: Some("shell.coursed".into()),
+            surface: Some("metal.iron".into()),
+            finish: Some("finish.worn".into()),
+            tone: Some("iron".into()),
+            sound: Some("ambient.echo".into()),
+            air: Some("close".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("rivet_plates", "relief.rivets", Lateral, Moderate, None),
+                decoration("rust_streaks", "mark.stain", Lateral, Sparse, Some("rust")),
+                decoration("floor_grates", "relief.grate", Support, Moderate, None),
+                decoration("beam_coffers", "relief.coffer", Overhead, Sparse, None),
+            ],
+            ..Default::default()
+        }),
         "dungeon.stone" => Some(BiomeDecl {
             form: Some("shell.coursed".into()),
             surface: Some("stone".into()),
@@ -527,6 +640,53 @@ mod tests {
                     ("relief.spiral", Lateral),
                     ("relief.panel", Lateral),
                     ("relief.incised", Support),
+                    ("relief.coffer", Overhead),
+                ],
+            ),
+            (
+                "dungeon.threshold_ruin",
+                &[
+                    ("relief.star_lozenge", Lateral),
+                    ("relief.niche", Lateral),
+                    ("relief.incised", Support),
+                    ("relief.coffer", Overhead),
+                    ("formation.amethyst", Support),
+                ],
+            ),
+            (
+                "cave.glacier",
+                &[
+                    ("relief.flowstone", Lateral),
+                    ("cover.frost", Support),
+                    ("formation.icicle", Overhead),
+                    ("formation.ice_spire", Support),
+                ],
+            ),
+            (
+                "cave.sandstone",
+                &[
+                    ("relief.strata_ledge", Lateral),
+                    ("mark.band", Lateral),
+                    ("cover.sand_drift", Support),
+                    ("relief.ribs", Lateral),
+                ],
+            ),
+            (
+                "crypt.granite",
+                &[
+                    ("relief.roots", Lateral),
+                    ("cover.growth", Support),
+                    ("cover.growth", Lateral),
+                    ("relief.panel", Lateral),
+                    ("relief.coffer", Overhead),
+                ],
+            ),
+            (
+                "forge.ironworks",
+                &[
+                    ("relief.rivets", Lateral),
+                    ("mark.stain", Lateral),
+                    ("relief.grate", Support),
                     ("relief.coffer", Overhead),
                 ],
             ),

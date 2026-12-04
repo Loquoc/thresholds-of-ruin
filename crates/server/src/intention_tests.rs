@@ -1026,6 +1026,46 @@ mod intention_admission_tests {
         );
     }
 
+    /// The full-history rule `retain_boundaries` maintains incrementally.
+    fn retained_by_rescan(history: &[(usize, bool)]) -> Vec<(usize, bool)> {
+        let first_raw = history.len().saturating_sub(REWIND_BOUNDARIES);
+        let selectable: Vec<_> = history.iter().filter(|b| b.1).map(|b| b.0).collect();
+        let latest = &selectable[selectable.len().saturating_sub(REWIND_BOUNDARIES)..];
+        history
+            .iter()
+            .enumerate()
+            .filter(|(index, b)| *index >= first_raw || latest.contains(&b.0))
+            .map(|(_, b)| *b)
+            .collect()
+    }
+
+    #[test]
+    fn incremental_boundary_retention_matches_a_full_history_rescan() {
+        // Long runs of each kind, alternation, and bursts around the window size.
+        let patterns: [&dyn Fn(usize) -> bool; 5] = [
+            &|i| i % 3 == 0,
+            &|i| (i / 200) % 2 == 0,
+            &|i| (i / 127) % 3 != 1,
+            &|i| (i * 7919) % 11 < 4,
+            &|i| i < 129 || i % 257 == 0,
+        ];
+        for (pattern, selectable) in patterns.iter().enumerate() {
+            let mut history = Vec::new();
+            let mut retained = VecDeque::new();
+            for index in 0_usize..1_200 {
+                let boundary = (index, selectable(index));
+                history.push(boundary);
+                retained.push_back(boundary);
+                retain_boundaries(&mut retained, |b| b.1);
+                assert_eq!(
+                    retained.iter().copied().collect::<Vec<_>>(),
+                    retained_by_rescan(&history),
+                    "pattern {pattern} after boundary {index}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn private_intention_traffic_preserves_bounded_selectable_rewind_history() {
         let actor = ActorId(1);

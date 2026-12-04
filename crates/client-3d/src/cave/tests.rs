@@ -551,3 +551,344 @@ fn adjacent_cells_with_different_forms_share_exact_edge_vertices() {
         "shared edge vertices between Sculpted and Coursed panels must match identically"
     );
 }
+
+#[test]
+fn relief_profiles_vary_deterministically_by_cell_seed() {
+    use tor_client_common::atmosphere::ResolvedFace;
+
+    let build_face = |mark: &str, dir: IVec3, key: u64| {
+        let mut cave = CaveWorld::default();
+        let solid = Solid {
+            key,
+            seen: true,
+            lit: true,
+        };
+        let mut solids = HashMap::from([(IVec3::ZERO, solid)]);
+        if dir == IVec3::Y {
+            solids.insert(dir + IVec3::X, solid);
+        }
+        cave.update(
+            solids,
+            HashMap::from([(dir, Appearance::Lit)]),
+            HashSet::new(),
+        );
+        let style = CaveStyle {
+            form: CaveForm::Coursed,
+            surface: CaveSurface::Limestone,
+            tone: CaveTone::Neutral,
+            formations: false,
+            support_dir: IVec3::Y,
+        };
+        let face = bevy_dir_to_tor_face(dir).unwrap();
+        let mut faces = FaceStyle::default();
+        faces.set_resolved(
+            face,
+            &ResolvedFace {
+                marks: vec![mark],
+                ..Default::default()
+            },
+        );
+        cave.update_styles(
+            HashMap::from([(IVec3::ZERO, style)]),
+            HashMap::from([(IVec3::ZERO, faces)]),
+        );
+        let mut shell = Builder::default();
+        cave.face(&mut shell, IVec3::ZERO, dir, Vec3::ONE, style);
+        (shell.positions, shell.colors)
+    };
+
+    for (mark, dir) in [
+        ("relief.flowstone", IVec3::Z),
+        ("relief.columns", IVec3::Z),
+        ("relief.spiral", IVec3::Z),
+        ("relief.panel", IVec3::Z),
+        ("formation.stalagmite", IVec3::Y),
+    ] {
+        let first = build_face(mark, dir, 17);
+        let repeat = build_face(mark, dir, 17);
+        assert_eq!(first, repeat, "{mark} must be deterministic for one key");
+        let varied = (18..40).any(|k| build_face(mark, dir, k).0 != first.0);
+        assert!(varied, "{mark} must vary geometry across cell keys");
+    }
+}
+
+#[test]
+fn incised_floor_borders_use_carved_relief_on_stone_and_ashlar() {
+    use tor_client_common::atmosphere::ResolvedFace;
+
+    for surface in [Some("stone"), Some("stone.ashlar")] {
+        let mut faces = FaceStyle::default();
+        faces.set_resolved(
+            5,
+            &ResolvedFace {
+                surface,
+                marks: vec!["relief.incised"],
+                ..Default::default()
+            },
+        );
+        assert!(
+            !faces.marks[5].is_empty(),
+            "relief.incised on {surface:?} should populate subdivided FaceMarks"
+        );
+    }
+
+    for surface in CaveSurface::ALL {
+        let r = surface.roughness();
+        assert!((0.0..=1.0).contains(&r), "{surface:?} roughness {r}");
+    }
+}
+
+#[test]
+fn threshold_ruin_biome_builds_carved_reliefs_and_authority_bound_amethyst_clusters() {
+    use tor_client_common::atmosphere::ResolvedFace;
+    use tor_protocol::{AtmosphereView, DecorationCoverage, DecorationRuleView, FaceSelector};
+
+    let atmo = AtmosphereView {
+        form: Some("shell.coursed".into()),
+        surface: Some("stone.ruin_slate".into()),
+        finish: Some("finish.worn".into()),
+        tone: Some("slate".into()),
+        gravity: Some([0, 0, -1]),
+        decorations: vec![
+            DecorationRuleView {
+                id: "star_medallions".into(),
+                pattern: "relief.star_lozenge".into(),
+                on: FaceSelector::Lateral,
+                coverage: DecorationCoverage::Moderate,
+                tone: None,
+            },
+            DecorationRuleView {
+                id: "sentinel_niches".into(),
+                pattern: "relief.niche".into(),
+                on: FaceSelector::Lateral,
+                coverage: DecorationCoverage::Sparse,
+                tone: None,
+            },
+            DecorationRuleView {
+                id: "amethyst_clusters".into(),
+                pattern: "formation.amethyst".into(),
+                on: FaceSelector::Support,
+                coverage: DecorationCoverage::Sparse,
+                tone: Some("violet".into()),
+            },
+        ],
+        ..Default::default()
+    };
+    let style = CaveStyle::from_atmosphere(Some(&atmo));
+    assert_eq!(style.surface, CaveSurface::Threshold);
+    assert_eq!(style.form, CaveForm::Coursed);
+    assert!(
+        !style.formations,
+        "amethyst clusters are face-driven, not legacy cave crystal dressing"
+    );
+
+    // Verify carved wall relief depth for both signature motifs.
+    for mark in ["relief.star_lozenge", "relief.niche"] {
+        let mut cave = CaveWorld::default();
+        let solid = Solid {
+            key: 31,
+            seen: true,
+            lit: true,
+        };
+        cave.update(
+            HashMap::from([(IVec3::ZERO, solid)]),
+            HashMap::from([(IVec3::Z, Appearance::Lit)]),
+            HashSet::new(),
+        );
+        let mut faces = FaceStyle::default();
+        faces.set_resolved(
+            bevy_dir_to_tor_face(IVec3::Z).unwrap(),
+            &ResolvedFace {
+                marks: vec![mark],
+                ..Default::default()
+            },
+        );
+        cave.update_styles(
+            HashMap::from([(IVec3::ZERO, style)]),
+            HashMap::from([(IVec3::ZERO, faces)]),
+        );
+        let mut shell = Builder::default();
+        cave.face(&mut shell, IVec3::ZERO, IVec3::Z, Vec3::ONE, style);
+        let (lo, hi) = shell
+            .positions
+            .iter()
+            .map(|p| p[2] - 0.5)
+            .fold((0.0_f32, 0.0_f32), |(a, b), d| (a.min(d), b.max(d)));
+        assert!(
+            hi - lo > 0.07,
+            "{mark} relief is too shallow to read: {lo}..{hi}"
+        );
+    }
+
+    // Verify amethyst clusters grow violet crystals & lights only when lit and unblocked.
+    let build_amethyst = |seen: bool, lit: bool, above: Appearance, blocked: bool| {
+        let mut cave = CaveWorld::default();
+        let solid = Solid { key: 99, seen, lit };
+        cave.update(
+            HashMap::from([(IVec3::ZERO, solid), (IVec3::new(1, 1, 0), solid)]),
+            HashMap::from([(IVec3::Y, above)]),
+            if blocked {
+                HashSet::from([IVec3::Y])
+            } else {
+                HashSet::new()
+            },
+        );
+        let mut faces = FaceStyle::default();
+        faces.set_resolved(
+            bevy_dir_to_tor_face(IVec3::Y).unwrap(),
+            &ResolvedFace {
+                marks: vec!["formation.amethyst"],
+                ..Default::default()
+            },
+        );
+        cave.update_styles(
+            HashMap::from([(IVec3::ZERO, style), (IVec3::new(1, 1, 0), style)]),
+            HashMap::from([(IVec3::ZERO, faces)]),
+        );
+        cave.build(IVec3::ZERO)
+    };
+
+    let lit_chunk = build_amethyst(true, true, Appearance::Lit, false);
+    assert!(lit_chunk.crystals[Glow::Teal as usize].is_none());
+    assert!(
+        lit_chunk.crystals[Glow::Violet as usize].is_some(),
+        "lit amethyst support face beside a wall must grow violet crystals"
+    );
+    assert_eq!(lit_chunk.lights.len(), 1);
+
+    let unlit_chunk = build_amethyst(true, false, Appearance::Unlit, false);
+    assert!(unlit_chunk.lights.is_empty());
+    assert!(unlit_chunk.crystals[Glow::Violet as usize].is_none());
+
+    let blocked_chunk = build_amethyst(true, true, Appearance::Lit, true);
+    assert!(blocked_chunk.lights.is_empty());
+    assert!(blocked_chunk.crystals[Glow::Violet as usize].is_none());
+}
+
+#[test]
+fn expanded_biomes_map_distinct_surfaces_tone_tints_and_reliefs() {
+    use tor_client_common::atmosphere::ResolvedFace;
+    use tor_protocol::AtmosphereView;
+
+    for (surface_token, expected) in [
+        ("ice.glacial", CaveSurface::Ice),
+        ("stone.sandstone", CaveSurface::Sandstone),
+        ("stone.granite", CaveSurface::Granite),
+        ("metal.iron", CaveSurface::Metal),
+    ] {
+        let style = CaveStyle::from_atmosphere(Some(&AtmosphereView {
+            surface: Some(surface_token.into()),
+            form: Some("shell.coursed".into()),
+            ..Default::default()
+        }));
+        assert_eq!(style.surface, expected, "{surface_token}");
+        assert_eq!(style.tint(), Vec3::ONE, "neutral default tone");
+    }
+
+    // Overriding `atmosphere.tone` tints a zone without changing its surface shader.
+    let frosted_stone = CaveStyle::from_atmosphere(Some(&AtmosphereView {
+        surface: Some("stone".into()),
+        form: Some("shell.coursed".into()),
+        tone: Some("frost".into()),
+        ..Default::default()
+    }));
+    assert_eq!(frosted_stone.surface, CaveSurface::Stone);
+    assert_ne!(frosted_stone.tint(), Vec3::ONE);
+
+    // Native tone on its own biome stays unshifted so hand-tuned palettes aren't double-tinted.
+    let native_ice = CaveStyle::from_atmosphere(Some(&AtmosphereView {
+        surface: Some("ice.glacial".into()),
+        tone: Some("frost".into()),
+        ..Default::default()
+    }));
+    assert_eq!(native_ice.surface, CaveSurface::Ice);
+    assert_eq!(native_ice.tint(), Vec3::ONE);
+
+    // Verify new relief patterns produce readable displacement.
+    for (mark, dir) in [
+        ("relief.strata_ledge", IVec3::Z),
+        ("relief.roots", IVec3::Z),
+        ("relief.rivets", IVec3::Z),
+        ("relief.grate", IVec3::Y),
+        ("cover.growth", IVec3::Y),
+    ] {
+        let mut cave = CaveWorld::default();
+        let solid = Solid {
+            key: 41,
+            seen: true,
+            lit: true,
+        };
+        cave.update(
+            HashMap::from([(IVec3::ZERO, solid)]),
+            HashMap::from([(dir, Appearance::Lit)]),
+            HashSet::new(),
+        );
+        let style = CaveStyle {
+            form: CaveForm::Coursed,
+            surface: CaveSurface::Granite,
+            tone: CaveTone::Neutral,
+            formations: false,
+            support_dir: IVec3::Y,
+        };
+        let mut faces = FaceStyle::default();
+        faces.set_resolved(
+            bevy_dir_to_tor_face(dir).unwrap(),
+            &ResolvedFace {
+                marks: vec![mark],
+                ..Default::default()
+            },
+        );
+        cave.update_styles(
+            HashMap::from([(IVec3::ZERO, style)]),
+            HashMap::from([(IVec3::ZERO, faces)]),
+        );
+        let mut shell = Builder::default();
+        cave.face(&mut shell, IVec3::ZERO, dir, Vec3::ONE, style);
+        let axis = if dir == IVec3::Y { 1 } else { 2 };
+        let (lo, hi) = shell
+            .positions
+            .iter()
+            .map(|p| p[axis] - 0.5)
+            .fold((0.0_f32, 0.0_f32), |(a, b), d| (a.min(d), b.max(d)));
+        assert!(
+            hi - lo > 0.01,
+            "{mark} produced no readable relief: {lo}..{hi}"
+        );
+    }
+
+    // Verify `formation.ice_spire` grows glacial teal crystal clusters only when lit.
+    let mut ice_cave = CaveWorld::default();
+    let solid = Solid {
+        key: 77,
+        seen: true,
+        lit: true,
+    };
+    ice_cave.update(
+        HashMap::from([(IVec3::ZERO, solid), (IVec3::new(1, 1, 0), solid)]),
+        HashMap::from([(IVec3::Y, Appearance::Lit)]),
+        HashSet::new(),
+    );
+    let mut faces = FaceStyle::default();
+    faces.set_resolved(
+        bevy_dir_to_tor_face(IVec3::Y).unwrap(),
+        &ResolvedFace {
+            marks: vec!["formation.ice_spire"],
+            ..Default::default()
+        },
+    );
+    let ice_style = CaveStyle {
+        form: CaveForm::Sculpted,
+        surface: CaveSurface::Ice,
+        tone: CaveTone::Neutral,
+        formations: false,
+        support_dir: IVec3::Y,
+    };
+    ice_cave.update_styles(
+        HashMap::from([(IVec3::ZERO, ice_style), (IVec3::new(1, 1, 0), ice_style)]),
+        HashMap::from([(IVec3::ZERO, faces)]),
+    );
+    let built = ice_cave.build(IVec3::ZERO);
+    assert!(built.crystals[Glow::Teal as usize].is_some());
+    assert!(built.crystals[Glow::Violet as usize].is_none());
+    assert_eq!(built.lights.len(), 1);
+}

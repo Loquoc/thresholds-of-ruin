@@ -382,8 +382,9 @@ so revision 3 explicitly replaces those impossible assumptions. It does not
 change game rules, randomness, species behavior, kits, costs or candidate weights.
 `Engine` initializes privacy identity in `crates/server/src/engine.rs`;
 `crates/server/src/wire_targets.rs` derives scoped target handles. New history
-entry identities and client request identities are UUIDv4 envelopes, with retry
-validation retaining independent actor/branch/command checks.
+entry identities are UUIDv8 values derived from each open's secret entry key
+(`crates/server/src/entry_ids.rs`), and client request identities are UUIDv4
+envelopes, with retry validation retaining independent actor/branch/command checks.
 
 A milestone detected in ordinary owner data is saved before another gameplay
 action. The private checkpoint audit then verifies the selected actor's ordered

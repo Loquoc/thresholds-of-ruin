@@ -57,6 +57,7 @@ BUILD_TEST_ENVIRONMENT = (
 # Bounded explicit inputs, not recursive discovery or a claim of completeness.
 CONFIG_FILES = (
     ".github/workflows/ci.yml", ".github/requirements-arena-search.txt", ".github/requirements-lint.txt",
+    ".github/requirements-save-tools.txt",
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml",
     "deny.toml", "ruff.toml", "AGENTS.md", "CONTRIBUTING.md", "docs/development/testing.md",
     "scripts/verify.py", "scripts/test_runner.py", "scripts/parallel_tests.py",

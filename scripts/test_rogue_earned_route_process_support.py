@@ -388,6 +388,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                         db.execute('create table journal(sequence, frame)')
                         db.execute('create table history(first_seq, last_seq, payload)')
                         db.execute('create table checkpoint(sequence, payload)')
+                        db.execute('create table entry_keys(first_record, key)')
+                        db.execute('insert into entry_keys values (0, ?)', (bytes(16),))
                         from checkpoint_payload import KIND_BASE, encode_frame
                         archive = {'branch': 'exact', 'initial_activations': [],
                                    'scenario': {'package': {'selected': 1}}}

@@ -16,7 +16,10 @@ fn navigation_heavy_checkpoints_have_compact_storage_payloads() {
         stored.len(),
         json.len()
     );
-    assert_eq!(checkpoint_codec::decode(&stored).unwrap(), json);
+    assert_eq!(
+        codec::decode_checkpoint(&stored, checkpoint.sequence, &checkpoint.save_id).unwrap(),
+        json
+    );
 }
 
 #[test]
@@ -126,7 +129,7 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
                 "CREATE TABLE journal(sequence INTEGER PRIMARY KEY, frame BLOB);
                  CREATE TABLE history(first_seq INTEGER PRIMARY KEY, last_seq INTEGER NOT NULL, payload BLOB NOT NULL);
                  CREATE TABLE regions(record INTEGER PRIMARY KEY, frame BLOB);
-                 CREATE TABLE checkpoint(slot INTEGER PRIMARY KEY, sequence INTEGER, payload BLOB, checksum INTEGER);",
+                 CREATE TABLE checkpoint(slot INTEGER PRIMARY KEY, sequence INTEGER, payload BLOB);",
             ).unwrap();
         let pending = Pending {
             attachment: None,
@@ -174,8 +177,8 @@ fn acquisition_retries_reject_oversized_stored_values_before_copying() {
             }
             _ => {
                 conn.execute(
-                    "INSERT INTO checkpoint VALUES (1, 1, zeroblob(?1), 0)",
-                    [(MAX_CHECKPOINT + 1) as i64],
+                    "INSERT INTO checkpoint VALUES (1, 1, zeroblob(?1))",
+                    [(MAX_CHECKPOINT + FRAME_HEADER_LEN + 1) as i64],
                 )
                 .unwrap();
                 commit_batch(
@@ -513,12 +516,12 @@ fn process_death_at_each_checkpoint_transition_recovers_a_complete_prefix() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("crash.db");
         let (bytes, expected) = checkpoint_fixture(&path);
-        // A valid level-zero envelope preserves the deliberate page spill
+        // A valid raw-encoding frame preserves the deliberate page spill
         // and torn-extension stress even when normal checkpoints compress
         // into the database's existing free pages.
-        let decoded = checkpoint_codec::decode(&bytes).unwrap();
-        let checkpoint: DiskCheckpoint = strict(&decoded).unwrap();
-        let bytes = checkpoint_codec::write_uncompressed_json(&checkpoint).unwrap();
+        let save_id = save_id_from(&Connection::open(&path).unwrap());
+        let decoded = codec::decode_checkpoint(&bytes, 4, &save_id).unwrap();
+        let bytes = codec::encode_checkpoint_raw(&decoded, 4, &save_id).unwrap();
         let original_size = std::fs::metadata(&path).unwrap().len();
         std::fs::write(path.with_extension("checkpoint"), bytes).unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -621,6 +624,7 @@ fn flushed_region_sources_release_the_pending_byte_budget() {
     let status = engine.save_status();
     assert_eq!(status.accepted_sequence, status.durable_sequence);
     assert!(status.last_commit_ms <= status.last_batch_ms);
+    assert!(status.last_write_ms + status.last_commit_ms <= status.last_batch_ms);
     let source_count: i64 = connection(&path)
         .unwrap()
         .query_row("SELECT COUNT(*) FROM region_sources", [], |row| row.get(0))
@@ -1147,7 +1151,7 @@ fn admitted_source_inputs_are_readable_before_sqlite_commit() {
 
 #[test]
 fn crc_and_frame_corruption() {
-    assert_eq!(crc32c(b"123456789"), 0xe3069283);
+    assert_eq!(codec::crc32c(b"123456789"), 0xe3069283);
     let bytes = encode_journal(KIND_RECORD, 1, "save-id", &serde_json::json!({"test":1})).unwrap();
     for index in 0..bytes.len() {
         let mut bad = bytes.clone();
@@ -1371,4 +1375,279 @@ fn checkpoint_rotation_and_region_gc_reclaim_freelist_pages_automatically() {
     );
     let reopened = Engine::open(&path, Scenario::two_room(0)).unwrap();
     assert_eq!(reopened.state(ActorId(1)).unwrap(), expected);
+}
+
+fn wait(engine: &mut Engine, request: &str) -> tor_protocol::EntryId {
+    engine
+        .command(
+            "player",
+            "test",
+            ActorId(1),
+            request,
+            &engine.branch().clone(),
+            crate::journal::Command::Act {
+                expected_boundary: engine.causal_boundary(ActorId(1)).unwrap(),
+                action: Action::Wait,
+            },
+        )
+        .unwrap()
+        .entry
+        .id
+}
+
+fn record_ids(engine: &Engine) -> Vec<tor_protocol::EntryId> {
+    engine.record_entry_ids()
+}
+
+fn entry_key_rows(path: &Path) -> Vec<(i64, Vec<u8>)> {
+    let conn = Connection::open(path).unwrap();
+    let mut statement = conn
+        .prepare("SELECT first_record,key FROM entry_keys ORDER BY first_record")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn reopening_derives_stored_entry_ids_and_starts_a_fresh_key() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ids.db");
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    let issued: Vec<_> = (0..3)
+        .map(|n| wait(&mut engine, &format!("w{n}")))
+        .collect();
+    assert_eq!(record_ids(&engine), issued);
+    for id in &issued {
+        let parsed = uuid::Uuid::parse_str(&id.0).unwrap();
+        assert_eq!(parsed.get_version_num(), 8);
+    }
+    let first_run_next = engine.next_entry_id();
+    engine.flush().unwrap();
+    drop(engine);
+    let rows = entry_key_rows(&path);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].0, rows[0].1.len()), (0, KEY_LEN));
+
+    let before = std::fs::read(&path).unwrap();
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    assert_eq!(record_ids(&engine), issued, "stored records keep their IDs");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "opening alone writes nothing"
+    );
+    assert_ne!(
+        engine.next_entry_id(),
+        first_run_next,
+        "a fresh key covers new records"
+    );
+    let fourth = wait(&mut engine, "w3");
+    engine.flush().unwrap();
+    let rows = entry_key_rows(&path);
+    assert_eq!(rows.iter().map(|row| row.0).collect::<Vec<_>>(), [0, 3]);
+    drop(engine);
+
+    let engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    assert_eq!(&record_ids(&engine)[..3], issued.as_slice());
+    assert_eq!(record_ids(&engine)[3], fourth);
+}
+
+#[test]
+fn ids_acknowledged_before_a_lost_write_are_not_reissued() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ids.db");
+    let durable = directory.path().join("durable.db");
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    let kept = wait(&mut engine, "w0");
+    engine.flush().unwrap();
+    // The durable file as a crash would leave it, before the next write lands.
+    std::fs::copy(&path, &durable).unwrap();
+    let lost = wait(&mut engine, "w1");
+    engine.flush().unwrap();
+    drop(engine);
+
+    let mut engine = Engine::open(&durable, Scenario::two_room(42)).unwrap();
+    assert_eq!(record_ids(&engine), [kept]);
+    let reissued = wait(&mut engine, "w1");
+    assert_ne!(
+        reissued, lost,
+        "a different record never takes an acknowledged ID"
+    );
+}
+
+#[test]
+fn stored_records_omit_entry_ids_and_invalid_entry_keys_are_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ids.db");
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    wait(&mut engine, "w0");
+    engine.flush().unwrap();
+    drop(engine);
+    {
+        let conn = Connection::open(&path).unwrap();
+        let save_id = save_id_from(&conn);
+        let frame: Vec<u8> = conn
+            .query_row("SELECT frame FROM journal WHERE sequence=1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let (_, raw) = decode_journal(&frame, 1, &save_id).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert!(record["entry"].get("id").is_none(), "{record}");
+    }
+    let original = std::fs::read(&path).unwrap();
+    for corruption in [
+        "DELETE FROM entry_keys",
+        "UPDATE entry_keys SET first_record=1",
+        "UPDATE entry_keys SET key=zeroblob(15)",
+        "UPDATE entry_keys SET key=zeroblob(17)",
+        "INSERT INTO entry_keys VALUES (-1, zeroblob(16))",
+    ] {
+        std::fs::write(&path, &original).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(corruption)
+            .unwrap();
+        let error = Engine::open(&path, Scenario::two_room(42))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            tor_protocol::ErrorCode::InvalidArchive,
+            "{corruption}"
+        );
+    }
+}
+
+fn stored_record(path: &Path, sequence: u64) -> serde_json::Value {
+    let conn = Connection::open(path).unwrap();
+    let save_id = save_id_from(&conn);
+    let frame: Vec<u8> = conn
+        .query_row(
+            "SELECT frame FROM journal WHERE sequence=?1",
+            [sequence as i64],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let (_, raw) = decode_journal(&frame, sequence, &save_id).unwrap();
+    serde_json::from_slice(&raw).unwrap()
+}
+
+fn replace_stored_record(path: &Path, sequence: u64, record: &serde_json::Value) {
+    let conn = Connection::open(path).unwrap();
+    let save_id = save_id_from(&conn);
+    let raw = serde_json::to_vec(record).unwrap();
+    let frame = codec::encode_journal_raw(1, sequence, &save_id, &raw).unwrap();
+    conn.execute(
+        "UPDATE journal SET frame=?1 WHERE sequence=?2",
+        rusqlite::params![frame, sequence as i64],
+    )
+    .unwrap();
+}
+
+/// Every string in `value`, with the JSON path that holds it.
+fn strings(value: &serde_json::Value, path: &str, out: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::String(text) => out.push((path.to_owned(), text.clone())),
+        serde_json::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                strings(item, &format!("{path}/{index}"), out);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for (name, item) in fields {
+                strings(item, &format!("{path}/{name}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn pointer_mut<'v>(value: &'v mut serde_json::Value, path: &str) -> &'v mut serde_json::Value {
+    value.pointer_mut(path).unwrap()
+}
+
+#[test]
+fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("refs.db");
+    let mut engine = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    let target = wait(&mut engine, "w0");
+    wait(&mut engine, "w1");
+    engine.enable_wizard().unwrap();
+    engine
+        .command(
+            "player",
+            "test",
+            ActorId(1),
+            "rewind",
+            &engine.branch().clone(),
+            crate::journal::Command::Wizard {
+                display_basis: None,
+                expected_boundary: engine.causal_boundary(ActorId(1)).unwrap(),
+                operation: crate::journal::WizardOperation::Rewind {
+                    target: Some(target),
+                },
+            },
+        )
+        .unwrap();
+    let ids = record_ids(&engine);
+    engine.flush().unwrap();
+    let before = engine.state(ActorId(1)).unwrap();
+    drop(engine);
+
+    let sequence: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT max(sequence) FROM journal", [], |row| row.get(0))
+        .unwrap();
+    let sequence = sequence as u64;
+    let record = stored_record(&path, sequence);
+    let mut found = Vec::new();
+    strings(&record, "", &mut found);
+    // The record's own ID may name its new branch; earlier IDs are references.
+    for id in &ids[..ids.len() - 1] {
+        assert!(
+            found.iter().all(|(_, text)| *text != id.0),
+            "an earlier entry's full ID is not stored: {record}"
+        );
+    }
+    let (reference, offset) = found
+        .iter()
+        .find_map(|(path, text)| {
+            let offset = text.strip_prefix('^')?.parse::<usize>().ok()?;
+            Some((path.clone(), offset))
+        })
+        .unwrap_or_else(|| panic!("the rewind refers to its target by offset: {record}"));
+    assert_eq!(offset, 2, "{reference}");
+
+    let reopened = Engine::open(&path, Scenario::two_room(42)).unwrap();
+    assert_eq!(record_ids(&reopened), ids, "references resolve on load");
+    assert_eq!(reopened.state(ActorId(1)).unwrap(), before);
+    drop(reopened);
+
+    let original = std::fs::read(&path).unwrap();
+    let full = ids[ids.len() - 1 - offset].0.clone();
+    for (replacement, why) in [
+        (
+            serde_json::Value::String(full),
+            "a full ID where an offset applies",
+        ),
+        ("^0".into(), "offset zero"),
+        ("^03".into(), "a leading zero"),
+        ("^+1".into(), "a sign"),
+        ("^3".into(), "before the first record"),
+        ("^65".into(), "outside the window"),
+    ] {
+        std::fs::write(&path, &original).unwrap();
+        let mut damaged = record.clone();
+        *pointer_mut(&mut damaged, &reference) = replacement;
+        replace_stored_record(&path, sequence, &damaged);
+        let error = Engine::open(&path, Scenario::two_room(42))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(error.code, tor_protocol::ErrorCode::InvalidArchive, "{why}");
+    }
 }

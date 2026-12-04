@@ -357,6 +357,8 @@ class DurableFloorReceipts(unittest.TestCase):
             db.execute(
                 "CREATE TABLE history (first_seq INTEGER PRIMARY KEY, last_seq INTEGER NOT NULL, payload BLOB NOT NULL)"
             )
+            db.execute("CREATE TABLE entry_keys (first_record INTEGER PRIMARY KEY, key BLOB NOT NULL)")
+            db.execute("INSERT INTO entry_keys VALUES (0, ?)", (bytes(16),))
             db.commit()
 
     def append(self, sequence, payload):
@@ -365,7 +367,7 @@ class DurableFloorReceipts(unittest.TestCase):
             body = json.dumps({"save_id": self.SAVE_ID, "archive": payload["archive"]}).encode("utf-8")
             frame = encode_frame(b"TORB", KIND_BASE, 0, body)
         elif "record" in payload:
-            body = json.dumps(payload["record"]).encode("utf-8")
+            body = json.dumps({"entry": {}, **payload["record"]}).encode("utf-8")
             frame = encode_frame(b"TORJ", KIND_RECORD, sequence, body, context=self.SAVE_ID.encode("utf-8"))
         else:
             frame = encode_frame(b"TORJ", KIND_WIZARD_MARKER, sequence, b"true", context=self.SAVE_ID.encode("utf-8"))

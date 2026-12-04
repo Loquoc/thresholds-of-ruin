@@ -31,6 +31,13 @@ name = "libloading"
 version = "=0.8.9"
 allow = ["ISC"]
 
+# zstd-sys declares BSD-2-Clause for zstd's legacy-format decoders. tor-server
+# disables the `legacy` feature, so only BSD-3-Clause zstd code is built.
+[[licenses.exceptions]]
+name = "zstd-sys"
+version = "=2.2.0+zstd.1.6.0"
+allow = ["BSD-2-Clause"]
+
 [bans]
 # Duplicate versions are reported but not fatal; they usually wait on upstream.
 multiple-versions = "warn"
