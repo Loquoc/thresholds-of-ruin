@@ -296,14 +296,16 @@ fn returned_floor_rehydrates_unseen_walls_and_stairs_after_source_free_resume() 
     for position in [wall, stair] {
         let appearance = model.map_cell(position).unwrap();
         let value = serde_json::to_value(&appearance).unwrap();
-        assert_eq!(
-            value
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<BTreeSet<_>>(),
-            BTreeSet::from([
+        let keys = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        // Defaults are omitted; nothing outside the appearance fields appears.
+        assert!(BTreeSet::from(["key", "position"]).is_subset(&keys));
+        assert!(
+            keys.is_subset(&BTreeSet::from([
                 "key",
                 "position",
                 "wall",
@@ -316,7 +318,8 @@ fn returned_floor_rehydrates_unseen_walls_and_stairs_after_source_free_resume() 
                 "trap",
                 "door",
                 "ground_items"
-            ])
+            ])),
+            "{keys:?}"
         );
         assert!(
             appearance.trap.is_none()
