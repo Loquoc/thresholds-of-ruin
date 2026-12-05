@@ -22,9 +22,10 @@ end
 local function primary_pool(depth: number): { { biome: string, weight: number } }
 	if depth <= 2 then
 		return {
-			{ biome = "dungeon.stone", weight = 45 },
 			{ biome = "cave.limestone", weight = 35 },
+			{ biome = "dungeon.stone", weight = 25 },
 			{ biome = "catacomb.stone", weight = 20 },
+			{ biome = "mine.timber", weight = 20 },
 		}
 	elseif depth <= 5 then
 		return {
@@ -104,7 +105,7 @@ end
 
 -- Geologically compatible secondary wing biome for multi-biome levels.
 local function compatible_secondary(ctx: any, depth: number, primary: string): string?
-	if ctx:floor_roll(depth, 2, 1, 100) > 65 then
+	if ctx:floor_roll(depth, 2, 1, 100) > 80 then
 		return nil
 	end
 	local candidates: { string } = {}

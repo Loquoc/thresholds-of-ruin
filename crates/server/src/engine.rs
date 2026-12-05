@@ -3511,6 +3511,10 @@ impl Engine {
                     .zones
                     .values()
                     .any(|z| z.biome.is_some() || z.atmosphere.is_some())
+                || p.manifest
+                    .scripting
+                    .as_ref()
+                    .is_some_and(|s| s.dress_region.is_some())
         })
     }
 

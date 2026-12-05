@@ -1313,6 +1313,28 @@ mod tests {
     }
 
     #[test]
+    fn rogue_scenario_dresses_depth_one_and_streamed_group_regions() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue");
+        let scenario = crate::scenario_package::load(&root, 42, None, true).unwrap();
+        let engine = crate::engine::Engine::memory(scenario).unwrap();
+        let obs = engine
+            .observation(tor_protocol::ActorId(1))
+            .expect("protagonist observation");
+        assert!(
+            obs.atmosphere
+                .as_ref()
+                .and_then(|a| a.surface.as_deref())
+                .is_some(),
+            "expected rogue depth 1 observation.atmosphere to be dressed by biomes.luau: {:?}",
+            obs.atmosphere
+        );
+        assert!(
+            !obs.cell_styles.is_empty(),
+            "expected rogue depth 1 observation.cell_styles to be non-empty"
+        );
+    }
+
+    #[test]
     fn rejects_unknown_biome_unknown_rule_override_and_duplicate_rule_ids() {
         let empty = BTreeMap::new();
         assert!(resolve_atmosphere(

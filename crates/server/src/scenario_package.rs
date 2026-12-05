@@ -2038,6 +2038,9 @@ impl Package {
             self.add_stairs(&mut game, r.id, index, &anchors)?;
         }
         self.add_entities(&mut game, seed, index, &members)?;
+        for r in &members {
+            self.apply_region_dressing(&mut game, r, seed)?;
+        }
         let records = group
             .members
             .iter()
