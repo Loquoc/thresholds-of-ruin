@@ -13,5 +13,6 @@ pub mod effects;
 pub mod map;
 pub mod messages;
 mod model;
+mod note_editor;
 pub mod render;
 pub use model::*;

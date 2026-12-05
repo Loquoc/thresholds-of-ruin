@@ -17,6 +17,7 @@ from headless_frames import completed_state
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, non_graphical, resource, hit_die_counts
 from projectile_package import projectile_package
 from rogue_roster_package import unrelated_fallback
+from status_condition_package import checkpoint
 from stream_relay import StreamRelay
 
 
@@ -223,6 +224,92 @@ class ProjectileProcesses(ProcessTestCase):
         launch = {"kind": "launch", "launcher": {"item": bow, "socket": 0}, "ammunition": arrows["id"]}
         current = check("rogue.launch", bow, launch, "launch_range", 3)
         self.assertEqual(int(item(current, "arrow")["quantity"]), int(arrows["quantity"]) - 1)
+
+    @non_graphical
+    def test_projectile_diagnostics_capture_only_actual_collision_checks(self):
+        def query(wizard, operation):
+            mark = len(wizard.transcript)
+            self.wizard_command(wizard, operation)
+            messages = (json.loads(line).get("message") for line in wizard.transcript[mark:]
+                        if line.startswith("{"))
+            report, = [msg["report"] for msg in messages if msg and msg["type"] == "combat_diagnostics"]
+            return report
+
+        def play_shot(shot, package, enabled):
+            self.save = self.directory / f"{shot}-{enabled}.db"
+            server = self.server("--checkpoint-interval", 1, scenario=package, wizard=True, seed=42)
+            wizard = self.wizard()
+            self.probe, initial = self.client()
+            self.target, initial_target = self.client(actor=3)
+            baseline = query(wizard, "combat capture on" if enabled else "combat inspect")
+            self.assertEqual(baseline["enabled"], enabled)
+            self.assertEqual(baseline["records"], [])
+            dagger = item(initial, "dagger")["id"]
+            self.assertIsNone(self.act(self.probe, {"type": "unequip", "item": dagger})["error"])
+            ready = self.settle()
+            bow = item(ready, "shortbow")["id"]
+            self.assertIsNone(self.act(self.probe, {"type": "equip", "item": bow, "slot": 0})["error"])
+            armed = self.settle()
+            arrow = item(armed, "arrow")
+            self.assertIsNone(self.request(self.probe, {"type": "release_control"})["error"])
+            text, _ = self.text_client()
+            self.assertIn("shortbow", text.command("launch"))
+            self.assertIn("compatible ammunition", text.command("1"))
+            self.assertIn("Which direction?", text.command("1"))
+            self.assertIn("recovery:", text.command("north" if shot == "empty" else "east"))
+            launched = text.command("yes")
+            self.assertNotIn("Server error", launched)
+            final = self.settle()
+            messages = launched + "\n" + text.command("sync")
+            # Snapshot actor and item handles are intentionally unique per
+            # saved branch. Compare the rendered action cues, not handles.
+            narration = [line for line in messages.splitlines()
+                         if line.startswith(("You ", "An arrow ", "A missile "))
+                         and not line.startswith("You see ")]
+            self.assertTrue(narration, messages)
+            resolved = [line for line in narration if line.startswith("You used Launch")]
+            expected = {
+                "hit": ["You used Launch on the emu."],
+                "failed_check": ["You used Launch on the kestrel, but missed."],
+                "empty": [],
+            }
+            self.assertEqual(resolved, expected[shot])
+            peer = self.request(self.target, {"type": "snapshot"})
+            self.assertEqual(int(item(final, "arrow")["quantity"]), int(arrow["quantity"]) - 1)
+            self.assertGreater(int(view(final)["tick"]), int(view(armed)["tick"]))
+            damage = int(view(initial_target)["combat"]["hp"]) - int(view(peer)["combat"]["hp"])
+            self.assertEqual(damage > 0, shot == "hit")
+            report = query(wizard, "combat inspect")
+            self.assertNotIn('"type":"combat_diagnostics"', "".join(self.probe.transcript).replace(" ", ""))
+            saved = checkpoint(self, self.probe)
+            text.stop(); self.probe.stop(); self.target.stop(); wizard.stop(); server.stop()
+            return saved, narration, damage, report
+
+        for shot in ("hit", "failed_check", "empty"):
+            with self.subTest(shot=shot):
+                package = projectile_package(self, miss_kestrel=shot == "failed_check")
+                stable = package.with_name("diagnostic-" + shot)
+                package.rename(stable)
+                baseline, baseline_text, damage_base, disabled = play_shot(shot, stable, False)
+                final, narration, damage, enabled = play_shot(shot, stable, True)
+                self.assertEqual(damage_base, damage)
+                # Fresh games correctly issue unrelated branch/token IDs. Compare
+                # the authoritative actor/item/RNG ledger and rendered player text.
+                self.assertEqual(final, baseline)
+                self.assertEqual(narration, baseline_text)
+                self.assertEqual(disabled["records"], [])
+                if shot == "empty":
+                    self.assertEqual(enabled["records"], [], "No body means no attack check")
+                    continue
+                self.assertEqual(len(enabled["records"]), 1, "Capture one check for the body that intercepted the arrow")
+                record, = enabled["records"]
+                self.assertEqual((record["actor"], record["target"], record["ability"]["id"]),
+                                 ("1", "3", "rogue.launch"))
+                self.assertEqual(record["outcome"]["result"], "applied" if shot == "hit" else "miss")
+                check, = [step for step in record["trace"]["steps"] if step["id"] == "check"]
+                success, = [field["value"] for field in check["fields"] if field["id"] == "success"]
+                self.assertEqual(success["value"], shot == "hit")
+                self.assertEqual(int(record["target_before"]["health"]) - int(record["target_after"]["health"]), damage)
 
     @non_graphical
     def test_headless_projectile_payment_recovery_and_source_free_restart(self):
@@ -517,6 +604,71 @@ class ProjectileProcesses(ProcessTestCase):
         aim = admitted["action"]["invocation"]["aim"]
         self.assertEqual(aim["kind"], "cell_projectile")
         self.assertEqual(aim["offset"], off_axis)
+
+    def prepare_elevated_kestrel(self):
+        self.setup_encounter(elevated_kestrel=True)
+        owner, _ = self.client()
+        self.assertIsNone(self.command(self.target, {"type": "act", "action": {
+            "type": "move", "direction": "up"}})["error"])
+        self.assertIsNone(self.act(owner, {"type": "wait"})["error"])
+        ready = self.settle()
+        point = {"x": 2, "y": 0, "z": 1}
+        self.assertTrue(any(row["name"] == "kestrel" and row["position"] == point
+                            for row in view(ready)["visible_actors"]))
+        return owner, ready
+
+    @non_graphical
+    def test_fixed_elevated_aim_uses_actual_collision_and_does_not_follow_the_target(self):
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                label = "moving" if moved else "stationary"
+                self.save = self.directory / f"{label}.db"
+                owner, before = self.prepare_elevated_kestrel()
+                bow = item(before, "shortbow")["id"]
+                arrow = item(before, "arrow")["id"]
+                focus = [2, 0, 1]
+                if moved:
+                    self.assertIsNone(self.command(self.target, {"type": "act", "action": {
+                        "type": "move", "direction": "north"}})["error"])
+                invocation = {"aim": {"kind": "cell_projectile", "offset": focus,
+                                      "delivery": {"kind": "launch", "launcher": {"item": bow, "socket": 0},
+                                                   "ammunition": arrow}},
+                              "weapon": {"kind": "default"}}
+                self.assertIsNone(self.act(owner, {"type": "use_ability", "id": "rogue.launch",
+                                                   "invocation": invocation})["error"])
+                final = self.settle()
+                admitted, = self.admissions("rogue.launch")
+                self.assertEqual(admitted["action"]["invocation"]["aim"]["offset"], focus)
+                target = self.request(self.target, {"type": "snapshot"})
+                hp = int(view(target)["combat"]["hp"])
+                if moved:
+                    kestrel = next(row for row in view(final)["visible_actors"] if row["name"] == "kestrel")
+                    self.assertEqual(kestrel["position"], {"x": 2, "y": -1, "z": 1})
+                    self.assertEqual(hp, self.target_health, "the shot must not follow the moving kestrel")
+                else:
+                    self.assertLess(hp, self.target_health, "the raised trajectory must hit the hovering kestrel")
+                self.assertEqual(int(item(final, "arrow")["quantity"]),
+                                 int(item(before, "arrow")["quantity"]) - 1)
+                owner.stop(); self.probe.stop(); self.target.stop(); self.game.stop()
+                shutil.rmtree(self.package)
+
+    def test_native_direction_aims_at_the_visible_elevated_kestrel(self):
+        owner, before = self.prepare_elevated_kestrel()
+        owner.stop()
+        window, _ = self.capture_client(native=True)
+        native = self.native_keys(window)
+        aimed = self.native_press(window, native, "f", "fire")
+        if not aimed["projectile_prompt"]:
+            self.ascii_frame(window, lambda row: not row["busy"] and row["projectile_prompt"])
+        self.native_press(window, native, "Right", "right", wait_for_simulation=False,
+                          wait_for_admission=True)
+        final = self.settle()
+        admitted, = self.admissions("rogue.launch")
+        aim = admitted["action"]["invocation"]["aim"]
+        self.assertEqual((aim["kind"], aim["offset"]), ("cell_projectile", [2, 0, 1]))
+        self.assertEqual(int(item(final, "arrow")["quantity"]), int(item(before, "arrow")["quantity"]) - 1)
+        self.assertLess(int(view(self.request(self.target, {"type": "snapshot"}))["combat"]["hp"]),
+                        self.target_health)
 
     def start_ascii_landing_shot(self, *, occupied_landing=False, miss_kestrel=False):
         self.setup_encounter(short_ranges=True, primary_dagger=True, off_axis_target=True,

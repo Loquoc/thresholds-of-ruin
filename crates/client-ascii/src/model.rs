@@ -43,13 +43,18 @@ struct ProjectileCursor {
     position: Position,
     range: ProjectileRangeView,
     visible: std::collections::BTreeSet<Position>,
+    elevations: std::collections::BTreeMap<Position, i32>,
 }
 impl ProjectileCursor {
     fn offset(&self) -> [i32; 3] {
         [
             self.position.x - self.origin.x,
             self.position.y - self.origin.y,
-            self.position.z - self.origin.z,
+            self.elevations
+                .get(&self.position)
+                .copied()
+                .unwrap_or(self.origin.z)
+                - self.origin.z,
         ]
     }
 
@@ -122,7 +127,8 @@ impl LastAim {
             square: Position {
                 x: origin.x.checked_add(offset[0])?,
                 y: origin.y.checked_add(offset[1])?,
-                z: origin.z.checked_add(offset[2])?,
+                // Remember the column, not the height of its last occupant.
+                z: origin.z,
             },
         })
     }
@@ -248,6 +254,7 @@ pub enum Key {
     /// Open the authenticated wizard command editor.
     Wizard,
     Enter,
+    LineBreak,
     Escape,
     /// Try to escape one exact disclosed incoming hold.
     EscapeHold,
@@ -337,7 +344,7 @@ pub const DEFAULT_PACE_MS: u64 = 75;
 
 pub struct NoteDraft {
     pub report: bool,
-    pub text: String,
+    pub editor: crate::note_editor::NoteEditor,
     pub audience: Audience,
     snapshot: SnapshotId,
 }
@@ -1284,20 +1291,19 @@ impl App {
         }
         let state = self.state.as_ref()?;
         let pending = state.intention_for_input()?;
-        let label = match pending.phase {
-            IntentionPhase::Paused => "Attack paused.",
-            IntentionPhase::Started => "Attack in progress.",
-            IntentionPhase::Suspended => "Action suspended.",
+        let mut hint = match pending.phase {
+            IntentionPhase::Paused => self.paused_action_label()?,
+            IntentionPhase::Started => "Action in progress.".into(),
+            IntentionPhase::Suspended => "Action suspended.".into(),
             _ if self
                 .submitted
                 .as_ref()
                 .is_some_and(|(work, yielded)| *yielded && work.remains_queued(state)) =>
             {
-                tor_client_common::compositor::ACTION_PENDING
+                tor_client_common::compositor::ACTION_PENDING.into()
             }
-            _ => "",
+            _ => String::new(),
         };
-        let mut hint = String::from(label);
         if state.can_resume_intention() {
             hint.push_str(" F8 resume;");
         }
@@ -1313,6 +1319,29 @@ impl App {
             " F3 acquire control; F2 history; S save/close"
         });
         Some(hint)
+    }
+
+    /// Current shared wording for the HUD and help. Read only the observer's
+    /// published preparation, never a cached command or a name looked up
+    /// outside the current view.
+    pub fn paused_action_label(&self) -> Option<String> {
+        if self.role == AccessRole::Spectator {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        if state.intention_for_input()?.phase != IntentionPhase::Paused {
+            return None;
+        }
+        let view = &state.state().observation;
+        let preparation = view
+            .interactions
+            .as_ref()
+            .and_then(|interactions| interactions.preparation.as_ref())
+            .filter(|work| state.observation_current() && !work.active);
+        Some(match preparation {
+            Some(work) => format!("{} paused.", preparation_label(view, &work.action)),
+            None => phase_status(IntentionPhase::Paused).into(),
+        })
     }
 
     pub fn disconnect(&mut self, message: String) {
@@ -3136,10 +3165,15 @@ impl App {
     }
 
     fn submit_aimed_projectile(&mut self, action: Result<Action, String>, quick: bool) -> Effect {
-        self.close_projectile_picker();
         match action {
-            Ok(action) if quick => self.act_confirmed(action),
-            Ok(action) => self.act(action),
+            Ok(action) => {
+                self.close_projectile_picker();
+                if quick {
+                    self.act_confirmed(action)
+                } else {
+                    self.act(action)
+                }
+            }
             Err(reason) => {
                 self.status = reason;
                 Effect::None
@@ -3167,15 +3201,31 @@ impl App {
         };
         let view = &state.state().observation;
         let origin = view.position;
+        let elevations: std::collections::BTreeMap<_, _> = crate::map::CreatureColumns::new(view)
+            .actors()
+            .filter(|actor| (actor.position.x, actor.position.y) != (origin.x, origin.y))
+            .map(|actor| {
+                (
+                    Position {
+                        z: origin.z,
+                        ..actor.position
+                    },
+                    actor.position.z,
+                )
+            })
+            .collect();
+        let visible = view
+            .visible_cells
+            .iter()
+            .filter_map(|cell| (cell.position.z == origin.z).then_some(cell.position))
+            .chain(elevations.keys().copied())
+            .collect();
         let mut cursor = ProjectileCursor {
             origin,
             position: origin,
             range,
-            visible: view
-                .visible_cells
-                .iter()
-                .filter_map(|cell| (cell.position.z == origin.z).then_some(cell.position))
-                .collect(),
+            visible,
+            elevations,
         };
         if let Some(last) = self.last_aim.as_ref().filter(|aim| aim.same_origin(view)) {
             cursor.restore(last.square);
@@ -3249,8 +3299,15 @@ impl App {
         }
         if menu.step() == Step::Direction {
             if let Input::Click { x, y } = input {
-                if let Some(position) = crate::render::known_cell_at(state, x, y) {
-                    let action = menu.cell_action(state, [position.x, position.y, position.z]);
+                let view = &state.state().observation;
+                let target = if menu.range(state).is_some() {
+                    clicked_projectile_actor(view, x, y)
+                } else {
+                    None
+                };
+                if let Some(position) = target.or_else(|| crate::render::known_cell_at(state, x, y))
+                {
+                    let action = projectile_cell_action(menu, state, position);
                     return self.submit_aimed_projectile(action, false);
                 }
                 return Effect::None;
@@ -3261,7 +3318,17 @@ impl App {
         };
         if menu.step() == Step::Direction {
             if let Some(direction) = key.step_direction() {
-                let action = menu.action(state, direction);
+                let view = &state.state().observation;
+                let target = if menu.range(state).is_some() {
+                    directional_projectile_actor(view, direction)
+                        .filter(|position| position.z != view.position.z)
+                } else {
+                    None
+                };
+                let action = match target {
+                    Some(position) => projectile_cell_action(menu, state, position),
+                    None => menu.action(state, direction),
+                };
                 let quick = self.projectile_shortcut == ProjectileShortcut::Fire;
                 return self.submit_aimed_projectile(action, quick);
             }
@@ -3602,12 +3669,73 @@ pub const ADVANCEMENT_ROWS: usize = 16;
 /// Rows the message log screen shows at once.
 pub const MESSAGE_LOG_ROWS: usize = 24;
 
+fn preparation_label(view: &Observation, action: &Action) -> String {
+    if let Some((kind, item)) = ItemWorkKind::from_action(action) {
+        let (verb, fallback) = match kind {
+            ItemWorkKind::Equip => ("Equipping", "equipment"),
+            ItemWorkKind::Unequip => ("Removing", "equipment"),
+            ItemWorkKind::Drink => ("Drinking", "a potion"),
+            ItemWorkKind::Eat => ("Eating", "food"),
+            ItemWorkKind::Read => ("Reading", "a scroll"),
+            ItemWorkKind::Ignite => ("Lighting", "a light source"),
+            ItemWorkKind::Extinguish => ("Extinguishing", "a light source"),
+            ItemWorkKind::Zap => ("Zapping with", "a device"),
+        };
+        let name = view
+            .inventory
+            .iter()
+            .find(|row| row.id == item && !row.name.trim().is_empty())
+            .map_or(fallback, |row| row.name.trim());
+        return format!("{verb} {name}");
+    }
+    let visible_name = |target| {
+        view.visible_actors
+            .iter()
+            .find(|actor| actor.id == target && !actor.name.trim().is_empty())
+            .map(|actor| actor.name.trim())
+    };
+    match action {
+        Action::Escape { hold } => view
+            .linked_holds
+            .iter()
+            .find(|link| link.target == *hold)
+            .and_then(|link| link.holder)
+            .and_then(visible_name)
+            .map_or_else(
+                || "Escaping a hold".into(),
+                |name| format!("Escaping {name}'s hold"),
+            ),
+        Action::UseAbility { id, invocation, .. } => {
+            let ability = tor_client_common::abilities::available(view)
+                .iter()
+                .find(|ability| ability.id == *id);
+            let label = match ability {
+                Some(ability) if ability.basic_attack => "Attack".into(),
+                Some(ability) => format!("Using {}", ability.name),
+                None => "Using an ability".into(),
+            };
+            let AbilityAim::ActorTarget { target } = invocation.aim else {
+                return label;
+            };
+            if target == view.self_target {
+                return label;
+            }
+            if let Some(name) = visible_name(target) {
+                format!("{label} on {name}")
+            } else {
+                label
+            }
+        }
+        _ => "Action".into(),
+    }
+}
+
 /// A request's progress in plain words; a finished action needs none.
 pub fn phase_status(phase: IntentionPhase) -> &'static str {
     match phase {
         IntentionPhase::Queued => "",
         IntentionPhase::Suspended => "Action suspended. F8 resumes, F9 cancels.",
-        IntentionPhase::Paused => "Attack paused.",
+        IntentionPhase::Paused => "Action paused.",
         IntentionPhase::Started => "Action under way.",
         IntentionPhase::Resolved => "",
         IntentionPhase::Failed => "That didn't work.",
@@ -3716,6 +3844,69 @@ fn step_offset(direction: Direction) -> [i32; 3] {
 fn horizontal_step(direction: Direction) -> Option<(i32, i32)> {
     let [dx, dy, dz] = step_offset(direction);
     (dz == 0).then_some((dx, dy))
+}
+
+/// Use the same disclosed occupant as the map for each column, then select
+/// the first column on the directional ray. Only the resulting position is
+/// submitted; later movement, interception and resolution remain authoritative.
+fn directional_projectile_actor(view: &Observation, direction: Direction) -> Option<Position> {
+    let (dx, dy) = horizontal_step(direction)?;
+    crate::map::CreatureColumns::new(view)
+        .actors()
+        .filter_map(|actor| {
+            let x = actor.position.x.checked_sub(view.position.x)?;
+            let y = actor.position.y.checked_sub(view.position.y)?;
+            let distance = if dx != 0 {
+                x.checked_mul(dx)?
+            } else {
+                y.checked_mul(dy)?
+            };
+            // A positive distance is bounded by i32::MAX; unit products are safe.
+            if distance > 0 && (x, y) == (dx * distance, dy * distance) {
+                Some((distance, actor.position))
+            } else {
+                None
+            }
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, position)| position)
+}
+
+fn clicked_projectile_actor(view: &Observation, x: usize, y: usize) -> Option<Position> {
+    let (dx, dy) = crate::map::column_at(x, y)?;
+    let x = view.position.x.checked_add(dx)?;
+    let y = view.position.y.checked_add(dy)?;
+    // The observer occupies the centre glyph, not another body in its column.
+    if (dx, dy) == (0, 0) {
+        return None;
+    }
+    crate::map::CreatureColumns::new(view)
+        .actor(x, y)
+        .map(|actor| actor.position)
+}
+
+fn projectile_cell_action(
+    menu: &tor_client_common::projectiles::ProjectileMenu,
+    state: &ClientState,
+    position: Position,
+) -> Result<Action, String> {
+    let origin = state.state().observation.position;
+    let offset = (|| {
+        Some([
+            position.x.checked_sub(origin.x)?,
+            position.y.checked_sub(origin.y)?,
+            position.z.checked_sub(origin.z)?,
+        ])
+    })()
+    .ok_or("That square is out of range.")?;
+    if menu.range(state).is_some_and(|range| {
+        offset
+            .iter()
+            .any(|value| value.unsigned_abs() > range.long_cells)
+    }) {
+        return Err("That square is out of range.".into());
+    }
+    menu.cell_action(state, offset)
 }
 
 /// Move a map cursor one horizontal step for a movement key.
@@ -4546,6 +4737,7 @@ mod aim_memory_tests {
                     long_cells: 3,
                 },
                 visible: [short, long, outside, upstairs].into_iter().collect(),
+                elevations: Default::default(),
             };
             cursor.restore(candidate);
             assert_eq!(cursor.band(), expected, "{candidate:?}");
@@ -4852,7 +5044,7 @@ mod cosmetic_tests {
         assert!(app.accepts_typed_travel());
         app.note = Some(NoteDraft {
             report: false,
-            text: String::new(),
+            editor: Default::default(),
             audience: Audience::Private,
             snapshot: SnapshotId("fixture".into()),
         });

@@ -90,14 +90,18 @@ impl Game {
             effect_origin,
         )?;
         let successful_hit = if let Some(target) = impact.target {
-            self.resolve_projectile_encounter(
+            // The aim is not a target. Capture only once flight settles on
+            // a live recipient, immediately before its attack resolution.
+            let diagnostic = self.begin_combat_diagnostic(actor, target, &preparation);
+            let outcome = self.resolve_projectile_encounter(
                 &plan,
                 target,
                 impact.distance_feet,
                 preparation.intention,
-            )?
-            .check
-            .is_some_and(|check| check.success)
+            )?;
+            let hit = outcome.check.is_some_and(|check| check.success);
+            self.finish_combat_diagnostic(diagnostic, outcome);
+            hit
         } else {
             false
         };

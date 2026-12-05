@@ -503,7 +503,7 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
                 "narration":state.map(|s|s.narration())});
     let serde_json::Value::Object(screen_fields) = serde_json::json!({
                 "messages":{"shown":app.messages.shown(app.role!=tor_protocol::AccessRole::Spectator),"more":app.messages.more(),"turn":app.messages.text(),"log":app.messages.log().collect::<Vec<_>>()},
-                "screen":{"pickup":!app.pickup.is_empty(),"inventory":app.inventory_open,"charts":app.charts_open,"help":app.help_page.is_some(),"help_page":app.help_page.map(|page| page.title()),"stats":app.stats_open,"stats_scroll":app.stats_scroll,"message_log":app.message_log,"look_cursor":app.look_cursor,"running":app.running},
+                "screen":{"pickup":!app.pickup.is_empty(),"inventory":app.inventory_open,"charts":app.charts_open,"help":app.help_page.is_some(),"help_page":app.help_page.map(|page| page.title()),"help_paused_action":app.help_page.and_then(|_| app.paused_action_label()),"stats":app.stats_open,"stats_scroll":app.stats_scroll,"message_log":app.message_log,"look_cursor":app.look_cursor,"running":app.running},
                 "inventory_rows":if app.inventory_open { state.map(|s|tor_client_ascii::inventory_entries(app,&s.state().observation).iter().take(26).map(|entry|entry.long()).collect::<Vec<_>>()) } else { None },
                 "history_rows":app.history_page.as_ref().map(|page|tor_client_ascii::history_lines(&page.entries)
                     .into_iter().skip(app.history_scroll).take(tor_client_ascii::HISTORY_ROWS).collect::<Vec<_>>()),
@@ -523,7 +523,8 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
                 "rendered_status_lines":state.map(|s|tor_client_ascii::status_lines_at_width(app,s,(tor_client_ascii::render::WIDTH-48)/16)),
                 "status":app.status,"input_done":facts.input_done,"native_input_sequence":facts.native_input_sequence,
                 "wizard_command":app.wizard_command,"command_line":app.command_line,
-                "command_rows":app.command_rows(),"note":app.note.as_ref().map(|d|&d.text)})
+                "command_rows":app.command_rows(),"note":app.note.as_ref().map(|d|d.editor.text()),
+                "note_caret":app.note.as_ref().map(|d|d.editor.caret())})
     else {
         unreachable!("the screen report is an object literal");
     };
@@ -551,6 +552,7 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
 /// Native keyboard and mouse state carried between presentation turns.
 struct NativeInput {
     mouse_down: bool,
+    note_backspace: NoteBackspaceRepeat,
     /// A letter that typed text already delivered, ignored as a key press.
     pending_menu_key: Option<NativeKey>,
     reports: native_report::NativeReport,
@@ -587,6 +589,19 @@ impl NativeInput {
         // than acting as commands.
         let menu = !app.pickup.is_empty() || app.identification_choice().is_some();
         let pressed = window.take_pressed();
+        let editing_note =
+            app.note.is_some() && app.help_page.is_none() && !app.close_prompt.visible();
+        let continuing_edit = editing_note
+            && !pressed
+                .iter()
+                .any(|key| matches!(key, NativeKey::Enter | NativeKey::Escape | NativeKey::F1));
+        let repeat_backspace = self.note_backspace.poll(
+            Instant::now(),
+            continuing_edit && window.is_key_down(NativeKey::Backspace),
+            pressed.contains(&NativeKey::Backspace),
+        );
+        let shift =
+            window.is_key_down(NativeKey::ShiftLeft) || window.is_key_down(NativeKey::ShiftRight);
         let previous_menu_key = self.pending_menu_key.take();
         if menu {
             self.pending_menu_key =
@@ -608,16 +623,19 @@ impl NativeInput {
                     !app.advancement_open || advancement_key(*key, app.supply_selection.is_some())
                 })
                 .filter_map(|key| {
-                    let mapped = native_input_key(
-                        key,
-                        window.is_key_down(NativeKey::ShiftLeft)
-                            || window.is_key_down(NativeKey::ShiftRight),
-                        window.is_key_down(NativeKey::ControlLeft)
-                            || window.is_key_down(NativeKey::ControlRight),
-                        window.is_key_down(NativeKey::AltLeft)
-                            || window.is_key_down(NativeKey::AltRight),
-                        app.strike_detail_open(),
-                    );
+                    let mapped = if editing_note {
+                        note_editor_key(key, shift)
+                    } else {
+                        native_input_key(
+                            key,
+                            shift,
+                            window.is_key_down(NativeKey::ControlLeft)
+                                || window.is_key_down(NativeKey::ControlRight),
+                            window.is_key_down(NativeKey::AltLeft)
+                                || window.is_key_down(NativeKey::AltRight),
+                            app.strike_detail_open(),
+                        )
+                    };
                     if report && mapped.is_some() {
                         self.pending_sequence = self.reports.pressed(key);
                     }
@@ -625,7 +643,54 @@ impl NativeInput {
                 })
                 .map(|key| Input::Key { key }),
         );
+        // Repeats are local editor inputs, not new physical press/release pairs.
+        if repeat_backspace {
+            inputs.push(Input::Key {
+                key: Key::Backspace,
+            });
+        }
         inputs
+    }
+}
+
+/// Repeat is restricted to a held editor key. OS auto-repeat and physical
+/// press/release reports are deliberately separate from these local edits.
+#[derive(Default)]
+struct NoteBackspaceRepeat(Option<Instant>);
+
+impl NoteBackspaceRepeat {
+    const DELAY: Duration = Duration::from_millis(400);
+    const INTERVAL: Duration = Duration::from_millis(55);
+
+    fn poll(&mut self, now: Instant, held_in_editor: bool, first_press: bool) -> bool {
+        if !held_in_editor {
+            self.0 = None;
+        } else if first_press {
+            self.0 = now.checked_add(Self::DELAY);
+        } else if self.0.is_some_and(|deadline| now >= deadline) {
+            // A stalled frame never catches up by deleting a burst of text.
+            self.0 = now.checked_add(Self::INTERVAL);
+            return true;
+        }
+        false
+    }
+}
+
+/// Only actual arrows move the editor caret; the h/j/k/l gameplay aliases
+/// have already arrived as typed text.
+fn note_editor_key(key: NativeKey, shift: bool) -> Option<Key> {
+    match key {
+        NativeKey::Enter if shift => Some(Key::LineBreak),
+        NativeKey::ArrowUp
+        | NativeKey::ArrowDown
+        | NativeKey::ArrowLeft
+        | NativeKey::ArrowRight
+        | NativeKey::Enter
+        | NativeKey::Escape
+        | NativeKey::Backspace
+        | NativeKey::Tab
+        | NativeKey::F1 => native_key(key),
+        _ => None,
     }
 }
 
@@ -745,6 +810,7 @@ fn window_loop(
     let report = matches!(reporting, Reporting::Frames);
     let mut native = NativeInput {
         mouse_down: false,
+        note_backspace: NoteBackspaceRepeat::default(),
         pending_menu_key: None,
         reports: native_report::NativeReport::new(report && input.is_none()),
         pending_sequence: None,
@@ -991,6 +1057,24 @@ fn window_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_backspace_repeats_only_for_a_fresh_press_held_in_the_editor() {
+        let mut repeat = NoteBackspaceRepeat::default();
+        let start = Instant::now();
+        let delay = NoteBackspaceRepeat::DELAY;
+        let interval = NoteBackspaceRepeat::INTERVAL;
+        assert!(!repeat.poll(start, false, true));
+        assert!(!repeat.poll(start + delay, true, false));
+        assert!(!repeat.poll(start, true, true));
+        assert!(!repeat.poll(start + delay - Duration::from_millis(1), true, false));
+        assert!(repeat.poll(start + delay, true, false));
+        let stalled = start + delay + 5 * interval;
+        assert!(repeat.poll(stalled, true, false));
+        assert!(!repeat.poll(stalled, true, false));
+        assert!(!repeat.poll(stalled + interval, false, false));
+        assert!(!repeat.poll(stalled + interval, true, false));
+    }
 
     #[test]
     fn command_editor_suppresses_typed_character_aliases_but_keeps_physical_navigation() {

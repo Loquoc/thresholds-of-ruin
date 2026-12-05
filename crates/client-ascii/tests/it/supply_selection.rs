@@ -1390,3 +1390,157 @@ fn ray_cell_click_preserves_exact_offset_and_cancellation() {
         })
     ));
 }
+
+fn elevated_launch(
+    actors: &[(i32, i32, i32)],
+    range: Option<u32>,
+) -> (App, ProjectileDeliverySelection) {
+    let mut app = launch_app();
+    let launcher = EquippedProjectileWeapon {
+        item: super::item_target(81),
+        socket: 10,
+    };
+    let ammo = super::item_target(80);
+    let mut snapshot = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+    let view = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
+    view.known_item_uses = range
+        .map(|long_cells| KnownItemUse {
+            item: launcher.item,
+            identifies: vec![],
+            throw_range: None,
+            launch_range: Some(ProjectileRangeView {
+                short_cells: 2,
+                long_cells,
+            }),
+        })
+        .into_iter()
+        .collect();
+    view.visible_actors.clear();
+    for (index, &(x, y, z)) in actors.iter().enumerate() {
+        view.visible_actors.push(ActorView {
+            id: super::actor_target(index as u64 + 50),
+            position: Position { x, y, z },
+            name: "kestrel".into(),
+            description: String::new(),
+            appearance_seed: None,
+            asset: None,
+            worn: vec![],
+        });
+    }
+    for (index, (x, y, z)) in [(1, 0, 0), (2, 0, 1), (3, 0, 0), (4, 0, 0)]
+        .into_iter()
+        .enumerate()
+    {
+        view.visible_cells.push(CellView {
+            position: Position { x, y, z },
+            object_presentation: None,
+            lit: true,
+            door: None,
+            trap: None,
+            material: String::new(),
+            key: format!("elevated-aim-{index}"),
+            stairs_up: false,
+            stairs_down: false,
+            wall: false,
+            place_hint: false,
+            style: None,
+            visible_faces: 0,
+            face_overrides: vec![],
+            asset: None,
+        });
+    }
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    app.ready();
+    let query = projectile_query(app.input(Input::Key { key: Key::Fire }));
+    projectile_reply(
+        &mut app,
+        query,
+        vec![ProjectileChoice::Launcher { launcher }],
+        None,
+        "source",
+    );
+    let query = projectile_query(app.continue_fire());
+    projectile_reply(
+        &mut app,
+        query,
+        vec![ProjectileChoice::Ammunition { item: ammo }],
+        None,
+        "ammo",
+    );
+    assert_eq!(app.continue_fire(), Effect::None);
+    (
+        app,
+        ProjectileDeliverySelection::Launch {
+            launcher,
+            ammunition: ammo,
+        },
+    )
+}
+
+fn sent_invocation(effect: Effect) -> AbilityInvocation {
+    let Some(Request::Command {
+        command: Command::Act {
+            action: Action::UseAbility { invocation, .. },
+        },
+        ..
+    }) = super::request(effect)
+    else {
+        panic!("A single fixed projectile action must be submitted");
+    };
+    invocation
+}
+
+#[test]
+fn elevated_direction_aims_at_nearest_disclosed_body_without_locking_on() {
+    let (mut app, delivery) = elevated_launch(&[(4, 0, 2), (2, 0, 1), (1, -1, 2)], Some(5));
+    assert_eq!(
+        sent_invocation(app.input(Input::Key { key: Key::Right })),
+        AbilityInvocation::cell_projectile([2, 0, 1], delivery)
+    );
+    let (mut app, delivery) = elevated_launch(&[(1, -1, 2), (1, 0, 0), (2, 0, 1)], Some(5));
+    assert_eq!(
+        sent_invocation(app.input(Input::Key { key: Key::Right })),
+        AbilityInvocation::directional_projectile(Direction::East, delivery)
+    );
+    for (actors, range) in [(&[(1, -1, 2)][..], Some(5)), (&[(2, 0, 1)][..], None)] {
+        let (mut app, delivery) = elevated_launch(actors, range);
+        assert_eq!(
+            sent_invocation(app.input(Input::Key { key: Key::Right })),
+            AbilityInvocation::directional_projectile(Direction::East, delivery)
+        );
+    }
+    let (mut app, _) = elevated_launch(&[(4, 0, 2)], Some(3));
+    assert_eq!(app.input(Input::Key { key: Key::Right }), Effect::None);
+    assert!(app.projectile_prompt().is_some());
+}
+
+#[test]
+fn elevated_cursor_and_click_select_the_drawn_body_but_empty_columns_aim_level() {
+    for (steps, expected) in [(2, [2, 0, 1]), (3, [3, 0, 0])] {
+        let (mut app, delivery) = elevated_launch(&[(2, 0, 1)], Some(5));
+        assert_eq!(app.input(Input::Key { key: Key::Tab }), Effect::None);
+        for _ in 0..steps {
+            assert_eq!(app.input(Input::Key { key: Key::Right }), Effect::None);
+        }
+        assert_eq!(
+            sent_invocation(app.input(Input::Key { key: Key::Enter })),
+            AbilityInvocation::cell_projectile(expected, delivery)
+        );
+
+        let (mut app, delivery) = elevated_launch(&[(2, 0, 1)], Some(5));
+        let observation = &app.state.as_ref().unwrap().state().observation;
+        let (x, y) = tor_client_ascii::render::cell_center(
+            observation,
+            Position {
+                x: steps,
+                y: 0,
+                z: expected[2],
+            },
+        )
+        .expect("drawn column");
+        assert_eq!(
+            preview_reply(app.input(Input::Click { x, y })).invocation,
+            AbilityInvocation::cell_projectile(expected, delivery)
+        );
+    }
+}

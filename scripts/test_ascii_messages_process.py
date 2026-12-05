@@ -254,6 +254,83 @@ class AsciiMessageProcesses(ProcessTestCase):
             if message["type"] == "update" and message["update"]["body"]["type"] == "outcome"
             and facts[-1] in message["update"]["body"]["facts"]["facts"])
 
+    def test_paused_removal_names_equipment_and_f8_finishes_it(self):
+        self.server(scenario=self.combat_package(), seed=1)
+        window, start = self.window()
+        sword, = [item["id"] for item in start["state"]["observation"]["inventory"]
+                  if item["name"] == "iron greatsword"]
+
+        def equipped(frame):
+            rows = frame["state"]["observation"]["interactions"]["inventory"]
+            return next(item["equipped_slot"] for item in rows if item["item"] == sword) is not None
+
+        self.assertTrue(equipped(start))
+        self.key(window, "right")
+        self.key(window, "unequip", wait_for_simulation=False)
+        window.write(json.dumps({"type": "key", "key": "enter"}))
+        paused = self.ascii_frame(window, lambda f: f["observation_current"]
+                                  and "F8 resume" in (f["action_hint"] or ""))
+        self.assertTrue(equipped(paused))
+        label = "Removing iron greatsword paused."
+        self.assertTrue(paused["action_hint"].startswith(label), paused["action_hint"])
+        self.assertEqual(self.key(window, "help")["screen"]["help_paused_action"], label)
+        self.key(window, "escape")
+        window.write(json.dumps({"type": "key", "key": "resume_intention"}))
+        finished = self.ascii_frame(window, lambda f: f["observation_current"] and not equipped(f))
+        self.assertIn("You finish removing the iron greatsword.", finished["messages"]["turn"])
+        self.assertNotIn(label, finished["action_hint"] or "")
+
+    def test_paused_action_hud_and_help_agree_and_resume_same_attack(self):
+        self.server(scenario=self.combat_package())
+        wire = []
+        relay = StreamRelay(self.address, on_server_message=wire.append)
+        self.addCleanup(relay.close)
+        self.address = relay.address
+        window, frame = self.window()
+        for _ in range(16):
+            scout = next((actor for actor in frame["state"]["observation"]["visible_actors"]
+                          if actor["name"] == "ruin scout"), None)
+            self.assertIsNotNone(scout)
+            key = "right" if scout["position"]["x"] > 0 else "left"
+            window.write(json.dumps({"type": "key", "key": key}))
+            frame = self.ascii_frame(window, ascii_input_completion(key, wait_for_ready=True))
+            if any(row["phase"] == "paused" for row in frame["intentions"]):
+                break
+        else:
+            self.fail("The ordinary scout did not interrupt the player's attack")
+
+        def resumable(frame):
+            return (frame["observation_current"] and not frame["busy"]
+                    and "F8 resume" in (frame["action_hint"] or ""))
+
+        if not resumable(frame):
+            frame = self.ascii_frame(window, resumable)
+        paused, = [row for row in frame["intentions"] if row["phase"] == "paused"]
+        label = "Attack on ruin scout paused."
+        self.assertTrue(frame["action_hint"].startswith(label), frame["action_hint"])
+        tick = frame["state"]["observation"]["tick"]
+        opened = self.key(window, "help")
+        self.assertEqual(opened["screen"]["help_paused_action"], label)
+        self.assertEqual(opened["state"]["observation"]["tick"], tick)
+        self.key(window, "escape")
+        resume_start = len(wire)
+        window.write(json.dumps({"type": "key", "key": "resume_intention"}))
+        # Completion or another interruption must still name the original
+        # journal admission, never a newly submitted attack.
+        def continued(frame):
+            return (frame["state"] is not None and not frame["busy"]
+                    and int(frame["state"]["observation"]["tick"]) > int(tick))
+
+        settled = self.ascii_frame(window, continued)
+        self.assertTrue(all(row["intention"] == paused["intention"]
+                            for row in settled["intentions"]), settled["intentions"])
+        phases = [body["status"]["phase"]
+                  for message in wire[resume_start:] if message["type"] == "update"
+                  for body in [message["update"]["body"]] if body["type"] == "intention"
+                  and body["status"]["intention"] == paused["intention"]]
+        self.assertIn("queued", phases, "F8 must resume the original paid attack")
+        self.assertTrue({"resolved", "paused"}.intersection(phases), phases)
+
     def test_drinking_replaces_a_suspended_attack_in_one_message(self):
         self.server(scenario=self.combat_package(healing_potion=True))
         wire = []

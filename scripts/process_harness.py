@@ -1501,7 +1501,7 @@ class ProcessTestCase(unittest.TestCase):
                       "n": 0x4E, "F1": 0x70, "F4": 0x73, "F6": 0x75, "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B, "Shift_L": 0x10, "comma": 0xBC, "period": 0xBE, "g": 0x47,
                       "w": 0x57, "t": 0x54, "q": 0x51, "e": 0x45, "z": 0x5A, "x": 0x58, "v": 0x56, "2": 0x32,
                       "Control_L": 0x11, "k": 0x4B, "r": 0x52, "s": 0x53, "a": 0x41, "f": 0x46, "3": 0x33, "Return": 0x0D, "Down": 0x28,
-                      "PageUp": 0x21, "PageDown": 0x22, "Tab": 0x09, "space": 0x20,
+                      "PageUp": 0x21, "PageDown": 0x22, "Tab": 0x09, "space": 0x20, "BackSpace": 0x08,
                       "bracketleft": 0xDB, "bracketright": 0xDD}[name]
                 scan = user32.MapVirtualKeyW(vk, 0)
                 self.assertTrue(user32.PostMessageW(handle, 0x100 if down else 0x101, vk,

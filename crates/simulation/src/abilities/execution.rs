@@ -1005,6 +1005,21 @@ impl Game {
             }
         }
         let snapshot = Snapshot::capture(&target).with_context(context);
+        // Paid item work has no creature-ability capture of its own. Trace
+        // effects on a combatant, not room lighting or perception alone.
+        let diagnostic = if plan.on_success().iter().any(|effect| {
+            effect.recipient() == crate::rules::EffectRecipient::Target
+                || matches!(
+                    effect,
+                    PlannedEffect::DrainLife
+                        | PlannedEffect::AlterEquipment { .. }
+                        | PlannedEffect::ApplyQualifiedConditionToSource { .. }
+                )
+        }) {
+            self.begin_combat_diagnostic(plan.actor(), plan.target(), preparation)
+        } else {
+            None
+        };
         let mut rng = self.rules_rng;
         let mut ignored = ();
         let next: &mut dyn crate::resolution_diagnostics::ResolutionObserver = self
@@ -1051,7 +1066,12 @@ impl Game {
         if let Some(shift) = &resolved.deferred_plane_shift {
             self.apply_planned_plane_shift(plan.target(), shift)?;
         }
-        crate::detection_lifecycle::ItemCompletion::new(outcome, receipt.chart_completion())
+        let completion =
+            crate::detection_lifecycle::ItemCompletion::new(outcome, receipt.chart_completion())?;
+        if diagnostic.is_some() {
+            self.finish_combat_diagnostic(diagnostic, completion.outcome.clone());
+        }
+        Ok(completion)
     }
 }
 

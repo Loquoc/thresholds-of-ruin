@@ -8,6 +8,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import time
 import tomllib
 import unittest
 
@@ -198,6 +199,62 @@ class AsciiProcesses(ProcessTestCase):
         self.assertIn("Connection rejected: Unauthorized", result.stderr)
         self.assertNotIn("Entry chamber", result.stdout)
         self.assertNotIn("wrong-test-token", result.stdout + result.stderr)
+
+    def test_native_note_edits_wrapped_text_and_repeats_only_while_held(self):
+        client = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+        initial = self.ascii_frame(client, lambda f: f["has_control"] and not f["busy"])
+        tick = initial["state"]["observation"]["tick"]
+        key_event = self.native_keys(client)
+        self.native_press(client, key_event, "F4", "note")
+        first = "abc" + "d" * 65
+        self.native_text(client, first)
+        self.ascii_frame(client, lambda f: f.get("note") == first)
+        self.native_press(client, key_event, "Left", "left")
+        self.native_press(client, key_event, "Right", "right")
+        self.native_press(client, key_event, "Left", "left")
+        self.native_press(client, key_event, "Up", "up")
+        # Typing a gameplay alias should insert, never move the editor caret.
+        self.native_text(client, "h")
+        inserted = self.ascii_frame(client, lambda f: len(f.get("note") or "") == len(first) + 1)
+        expected = "abch" + "d" * 65
+        self.assertEqual(inserted["note"], expected, "the insertion belongs on the previous wrapped row")
+        self.assertEqual(inserted["note_caret"], [0, 4])
+        down = self.native_press(client, key_event, "Down", "down")
+        self.assertEqual(down["note_caret"], [1, 4])
+        self.native_press(client, key_event, "Right", "right")
+        key_event("Shift_L", True)
+        try:
+            self.native_press(client, key_event, "Return", "line_break")
+        finally:
+            key_event("Shift_L", False)
+        tail = "tail" + "z" * 24
+        self.native_text(client, tail)
+        full = expected + "\n" + tail
+        self.ascii_frame(client, lambda f: f.get("note") == full)
+        try:
+            key_event("BackSpace", True)
+            released = self.ascii_frame(client, lambda f: len(f.get("note") or "") <= len(full) - 3)
+        finally:
+            key_event("BackSpace", False)
+
+        def has_released(event):
+            nonlocal released
+            if event.get("type") == "frame":
+                released = event
+            return event.get("type") == "native_release"
+
+        self.frame(client, has_released)
+        # Idle frames are intentionally suppressed; request a harmless edit key
+        # after several repeat intervals to inspect the retained text.
+        time.sleep(0.45)
+        still = self.native_press(client, key_event, "Right", "right")
+        self.assertEqual(still["note"], released["note"])
+        self.assertTrue(still["note"].startswith(expected + "\ntail"))
+        self.assertTrue(full.startswith(still["note"]))
+        saved = self.native_press(client, key_event, "Return", "enter")
+        self.assertIsNone(saved["note"])
+        self.assertEqual(saved["state"]["observation"]["tick"], tick)
+        self.assertTrue(any(row["content"].get("text") == still["note"] for row in saved["history"]))
 
     def test_native_keyboard_pickup_and_close(self):
         # This path uses real OS key messages, not the JSON automation driver.

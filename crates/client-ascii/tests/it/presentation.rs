@@ -1399,11 +1399,17 @@ fn note_audience_unicode_limits_and_cancel_do_not_change_state() {
     app.input(Input::Text {
         text: "é".repeat(3000),
     });
-    assert_eq!(app.note.as_ref().unwrap().text.len(), MAX_NOTE_BYTES);
+    assert_eq!(
+        app.note.as_ref().unwrap().editor.text().len(),
+        MAX_NOTE_BYTES
+    );
     app.input(Input::Key {
         key: Key::Backspace,
     });
-    assert_eq!(app.note.as_ref().unwrap().text.len(), MAX_NOTE_BYTES - 2);
+    assert_eq!(
+        app.note.as_ref().unwrap().editor.text().len(),
+        MAX_NOTE_BYTES - 2
+    );
     app.input(Input::Key { key: Key::Tab });
     assert!(matches!(
         super::request(app.input(Input::Key { key: Key::Enter })),
@@ -3008,7 +3014,7 @@ fn report_command_preserves_annotation_anchor_audience_and_body_budget() {
         text: "é".repeat(3000),
     });
     // 18 bytes of heading and separator leave 4078 UTF-8 bytes of body.
-    assert_eq!(app.note.as_ref().unwrap().text.len(), 4078);
+    assert_eq!(app.note.as_ref().unwrap().editor.text().len(), 4078);
     app.input(Input::Key {
         key: Key::Backspace,
     });
@@ -3073,7 +3079,7 @@ fn screenshot_is_explicit_bounded_and_not_an_annotation_submission() {
         }),
         Effect::Screenshot
     );
-    assert_eq!(app.note.as_ref().unwrap().text, "Unsubmitted note");
+    assert_eq!(app.note.as_ref().unwrap().editor.text(), "Unsubmitted note");
     app.ready();
     app.input(Input::Key { key: Key::Escape });
     app.disconnect("offline".into());
@@ -3141,5 +3147,126 @@ fn restored_hunger_warnings_fit_and_have_distinct_color_until_recovery() {
         for urgent in [0xedc579, 0xef958c] {
             assert_eq!(status.contains(&urgent), color == Some(urgent));
         }
+    }
+}
+
+#[test]
+fn paused_equipment_work_uses_the_disclosed_item_name() {
+    let mut snapshot = state().reset_snapshot().unwrap();
+    let observation = &mut Arc::make_mut(&mut snapshot.state).observation;
+    let item = observation.ground_items.pop().unwrap().item;
+    observation.interactions = Some(InteractionView {
+        identification: None,
+        completed: vec![],
+        refused: vec![],
+        curse_blocked: vec![],
+        slots: vec![],
+        preparation: Some(PreparationView {
+            action: Action::Unequip { item: item.id },
+            remaining: 25,
+            active: false,
+        }),
+        inventory: vec![],
+    });
+    observation.inventory.push(item);
+    let intention = IntentionId("paused-equipment-work".into());
+    snapshot.readiness.resume = vec![intention.clone()];
+    snapshot.readiness.cancel = vec![intention.clone()];
+    snapshot.intentions = vec![IntentionStatus {
+        actor: snapshot.actor,
+        branch: snapshot.branch.clone(),
+        intention,
+        entry_id: EntryId("equipment-root".into()),
+        phase: IntentionPhase::Paused,
+    }];
+    let mut app = App::new();
+    app.role = AccessRole::Player;
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    let hint = app.intention_hint().unwrap();
+    assert!(
+        hint.starts_with("Removing token paused. F8 resume; F9 cancel;"),
+        "{hint}"
+    );
+}
+
+#[test]
+fn paused_action_uses_known_categories_and_generic_fallbacks() {
+    let item = super::item_target(3);
+    let mut snapshot = creature_snapshot();
+    let view = &mut Arc::make_mut(&mut snapshot.state).observation;
+    view.inventory.push(view.ground_items.pop().unwrap().item);
+    let target = view.self_target;
+    let abilities = |id: &str| Action::UseAbility {
+        id: id.into(),
+        invocation: AbilityInvocation::actor_target(target),
+        supplies: SupplySelection::Carried,
+    };
+    view.interactions = Some(InteractionView {
+        identification: None,
+        completed: vec![],
+        refused: vec![],
+        curse_blocked: vec![],
+        slots: vec![equipment_slot("weapon", "wielded", true)],
+        preparation: None,
+        inventory: vec![],
+    });
+    let intention = IntentionId("paused-work".into());
+    snapshot.readiness.resume = vec![intention.clone()];
+    snapshot.readiness.cancel = vec![intention.clone()];
+    snapshot.intentions = vec![IntentionStatus {
+        actor: snapshot.actor,
+        branch: snapshot.branch.clone(),
+        intention,
+        entry_id: EntryId("action-root".into()),
+        phase: IntentionPhase::Paused,
+    }];
+
+    for (action, expected) in [
+        (
+            Some(Action::Equip { item, slot: 0 }),
+            "Equipping token paused.",
+        ),
+        (Some(Action::Unequip { item }), "Removing token paused."),
+        (Some(Action::Drink { item }), "Drinking token paused."),
+        (Some(Action::Eat { item }), "Eating token paused."),
+        (Some(Action::Read { item }), "Reading token paused."),
+        (Some(Action::Ignite { item }), "Lighting token paused."),
+        (
+            Some(Action::Extinguish { item }),
+            "Extinguishing token paused.",
+        ),
+        (
+            Some(Action::Zap {
+                item,
+                aim: DeviceAim::SelfTarget {},
+            }),
+            "Zapping with token paused.",
+        ),
+        (
+            Some(Action::Escape {
+                hold: HoldTarget::from_digest([3; 32]),
+            }),
+            "Escaping a hold paused.",
+        ),
+        (Some(abilities("basic_melee")), "Attack paused."),
+        (Some(abilities("magic_bolt")), "Using Magic Bolt paused."),
+        (Some(abilities("undisclosed")), "Using an ability paused."),
+        (None, "Action paused."),
+    ] {
+        let mut snapshot = snapshot.clone();
+        let view = &mut Arc::make_mut(&mut snapshot.state).observation;
+        view.interactions.as_mut().unwrap().preparation = action.map(|action| PreparationView {
+            action,
+            remaining: 25,
+            active: false,
+        });
+        let mut app = App::new();
+        app.role = AccessRole::Player;
+        app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+        assert_eq!(app.paused_action_label().as_deref(), Some(expected));
+        assert!(app.intention_hint().unwrap().starts_with(expected));
+        app.role = AccessRole::Spectator;
+        assert_eq!(app.paused_action_label(), None);
+        assert_eq!(app.intention_hint(), None);
     }
 }
