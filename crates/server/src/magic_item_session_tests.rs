@@ -189,6 +189,50 @@ impl Wire {
         item
     }
 
+    /// Acquire a particular authored ground stack through the ordinary wire.
+    /// Use its physical id to select the fixture, not to bypass item authority.
+    fn take_authored_stack(&mut self, physical: u64) -> ItemTarget {
+        let snapshot = self.snapshot(OWNER);
+        let action = snapshot
+            .state
+            .observation
+            .ground_items
+            .iter()
+            .find_map(|row| {
+                let action = Action::Take {
+                    item: row.item.id,
+                    quantity: None,
+                };
+                matches!(
+                    self.service.engine.decode_action(OWNER, &action),
+                    Ok(crate::actions::Action::Take { item, .. }) if item == physical
+                )
+                .then_some(action)
+            })
+            .expect("authored floor stack visible and reachable");
+        let Action::Take { item, .. } = action else {
+            unreachable!()
+        };
+        self.act(&format!("take-authored-{physical}"), action);
+        assert!(self
+            .snapshot(OWNER)
+            .state
+            .observation
+            .inventory
+            .iter()
+            .any(|row| row.id == item));
+        for turn in 0..32 {
+            self.service.run_until_blocked();
+            let next = self.service.engine.next_actor().unwrap();
+            if next == OWNER && self.snapshot(OWNER).readiness.admission {
+                return item;
+            }
+            let wait = self.request(next, Action::Wait);
+            ack(self.send(next, &format!("take-authored-{physical}-peer-{turn}"), wait));
+        }
+        panic!("ordinary actor did not regain control after acquiring authored stack");
+    }
+
     fn checkpoint(&self) -> Value {
         checkpoint(&self.service.engine)
     }
@@ -522,6 +566,10 @@ fn late_store_rejection_rolls_back_magic_charge_and_paid_selection_then_retries(
 }
 
 fn equipment_scenario() -> crate::Scenario {
+    equipment_scenario_with_stock(true)
+}
+
+fn equipment_scenario_with_stock(starts_carried: bool) -> crate::Scenario {
     let mut scenario = scenario(false);
     let source = scenario.package.as_ref().unwrap();
     let mut manifest = serde_json::to_value(&source.manifest).unwrap();
@@ -532,15 +580,26 @@ fn equipment_scenario() -> crate::Scenario {
     manifest["appearance_pools"]["armor_pages"] = json!({"appearances":[{"name":"indigo page"}]});
     manifest["appearance_pools"]["enchant_pages"] = json!({"appearances":[{"name":"silver page"}]});
     manifest["characters"][0]["known_identities"] = json!(["item.armor.mail"]);
-    manifest["characters"][0]["loadout"] = json!([
-        {"archetype":"mail","quantity":1,"equipped_slot":1},
-        {"archetype":"mail","quantity":1},
-        {"archetype":"armor_identify","quantity":1},
-        {"archetype":"armor_enchant","quantity":2}
-    ]);
     let mut regions = source.region_defs().unwrap();
     let mut region = serde_json::to_value(&regions[0]).unwrap();
-    region["items"] = json!([]);
+    let mut stock = json!([
+        {"archetype":"mail","quantity":1,"id":40},
+        {"archetype":"mail","quantity":1,"id":41},
+        {"archetype":"armor_identify","quantity":1,"id":42},
+        {"archetype":"armor_enchant","quantity":2,"id":43}
+    ]);
+    manifest["characters"][0]["loadout"] = json!([]);
+    let at = region["anchors"]["start"].clone();
+    for item in stock.as_array_mut().unwrap() {
+        item["at"] = at.clone();
+        if starts_carried {
+            item["carried_by"] = json!(1);
+            if item["id"] == 40 {
+                item["equipped_slot"] = json!(1);
+            }
+        }
+    }
+    region["items"] = stock;
     regions[0] = serde_json::from_value(region).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/tests/magic-items");
     let rules = std::fs::read_to_string(root.join("rules.toml")).unwrap();
@@ -677,8 +736,19 @@ fn equipment_only_action_broadcast_redacts_spectator_wire_and_retained_state() {
 fn encoded_equipment_curse_identify_enchant_retry_and_reopen_preserve_exact_facts() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("equipment.db");
-    let fixture = equipment_scenario();
+    let fixture = equipment_scenario_with_stock(false);
     let mut wire = Wire::new(Engine::open(&path, fixture).unwrap());
+    let worn_stock = wire.take_authored_stack(40);
+    wire.act(
+        "wear-unexamined-armor",
+        Action::Equip {
+            item: worn_stock,
+            slot: 1,
+        },
+    );
+    wire.take_authored_stack(41);
+    wire.take_authored_stack(42);
+    wire.take_authored_stack(43);
     let initial = wire.snapshot(OWNER);
     let interactions = initial.state.observation.interactions.as_ref().unwrap();
     let worn = interactions

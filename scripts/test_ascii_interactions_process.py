@@ -7,6 +7,7 @@ import tomllib
 import unittest
 
 from process_harness import ROOT, ProcessTestCase, read_capture
+from interactions_process_support import acquire_unexamined_potions
 
 
 class AsciiInteractionProcesses(ProcessTestCase):
@@ -360,6 +361,10 @@ class AsciiInteractionProcesses(ProcessTestCase):
 
     def test_native_equipment_removal_and_unknown_potion_choices(self):
         self.server(scenario="interactions")
+        setup, ground = self.client()
+        acquire_unexamined_potions(self, setup, ground)
+        self.request(setup, {"type": "release_control"})
+        setup.stop()
         capture = self.save.parent / "interactions.ppm"
         window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames", "--capture", capture])
         initial = self.ascii_frame(window, lambda f: f["state"] and not f["busy"] and f["can_admit_intention"])
@@ -377,13 +382,14 @@ class AsciiInteractionProcesses(ProcessTestCase):
         def view(frame):
             return frame["state"]["observation"]
 
+        start_tick = int(view(initial)["tick"])
         mail = next(item["id"] for item in view(initial)["inventory"] if item["name"] == "mail")
         # W always asks, even with one eligible armor item.
         asking = press("W", "wear")
         self.assertEqual(view(asking), view(initial), "opening a selection costs no turn")
         equipped = press("Return", "enter", wait_for_ready=True, wait_for_admission=True)
         self.assertEqual(next(item for item in view(equipped)["interactions"]["inventory"] if item["item"] == mail)["equipped_slot"], 1)
-        self.assertEqual(int(view(equipped)["tick"]), 300)
+        self.assertEqual(int(view(equipped)["tick"]), start_tick + 300)
         self.assertEqual(equipped["messages"]["turn"].count("You finish equipping the mail."), 1)
         self.assertEqual(equipped["messages"]["turn"], "You finish equipping the mail.")
         selected = press("T", "take_off")
@@ -401,14 +407,14 @@ class AsciiInteractionProcesses(ProcessTestCase):
         native("b", True)
         try:
             removed = self.ascii_frame(
-                window, lambda f: f["can_admit_intention"] and not f["busy"] and int(view(f)["tick"]) >= 600
+                window, lambda f: f["can_admit_intention"] and not f["busy"] and int(view(f)["tick"]) >= start_tick + 600
             )
         finally:
             native("b", False)
         self.assertIsNone(next(item for item in view(removed)["interactions"]["inventory"] if item["item"] == mail)["equipped_slot"])
         self.assertNotEqual(removed["input_done"], "south_west")
         self.assertEqual(view(removed)["position"], view(equipped)["position"])
-        self.assertEqual(int(view(removed)["tick"]), 600)
+        self.assertEqual(int(view(removed)["tick"]), start_tick + 600)
         choosing = press("q", "drink")
         self.assertEqual(view(choosing), view(removed))
         self.assertNotIn("potion of healing", json.dumps(choosing["state"]))
@@ -419,7 +425,7 @@ class AsciiInteractionProcesses(ProcessTestCase):
         consumed = press("Return", "enter", wait_for_ready=True, wait_for_admission=True)
         potions = [item for item in view(consumed)["inventory"] if item["class"] == "potion"]
         self.assertEqual(sorted(int(item["quantity"]) for item in potions), [1, 2])
-        self.assertEqual(int(view(consumed)["tick"]), 700)
+        self.assertEqual(int(view(consumed)["tick"]), start_tick + 700)
         self.assertEqual(consumed["messages"]["turn"].count("You finish drinking the red potion."), 1)
         first_potion = potions[0]["id"]
         press("q", "drink")

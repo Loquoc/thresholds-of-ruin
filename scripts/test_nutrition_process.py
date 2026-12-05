@@ -315,12 +315,22 @@ class NutritionProcesses(ProcessTestCase):
         self.assertEqual(self.checkpoint(player), baseline_game)
 
     def test_websocket_edible_affordance_never_discloses_rolled_operands_to_any_role(self):
-        package = prepare_rolled(self, peer=True, concealed=True)
+        package = prepare_rolled(self, peer=True, peer_turn_ticks=100,
+                                 concealed=True, ground_meal=True)
         self.server(scenario=package, seed=FIRST_MEAL_SEED)
         player, initial = self.client()
+        peer, _ = self.client(actor=2)
+        floor_meal, = [row["item"] for row in observation(initial)["ground_items"]
+                       if row["item"]["name"] == "wrapped fixture meal"]
+        self.assertIsNone(self.act(player, {"type": "take", "item": floor_meal["id"],
+                                           "quantity": None})["error"])
+        # A 50-tick pickup leaves the owner ready before the peer's 100-tick
+        # boundary; the next Eat can still be suspended before resolution.
+        self.assertIsNone(self.act(peer, {"type": "wait"})["error"])
+        initial = self.frame(player, lambda f: f.get("state") and f["readiness"]["admission"]
+                             and int(observation(f)["tick"]) >= 50)
         observer, observed = self.client(observe=True)
         spectator, watched = self.client(SPECTATOR_TOKEN)
-        peer, _ = self.client(actor=2)
         outsider, other_view = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
         meal = next(item for item in observation(initial)["inventory"] if item["name"] == "wrapped fixture meal")
         self.assertFalse(meal["identified"])

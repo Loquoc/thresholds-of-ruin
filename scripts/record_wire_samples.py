@@ -657,8 +657,8 @@ class Recorder(ProcessTestCase):
             if stage == "cured":
                 self.assertIsNone(ground["presentation"])
                 self.assertEqual(ground["item"]["name"], "gold coin")
-        self.assertEqual(observations["visual"]["tick"], "100")
-        self.assertEqual(observations["extended"]["tick"], str(100 + FIRST_DISGUISE_TICKS))
+        self.assertEqual(int(observations["extended"]["tick"]) - int(observations["visual"]["tick"]),
+                         FIRST_DISGUISE_TICKS)
         self.assertIn(deadlines["extended"] - deadlines["visual"], range(80800, 89201, 100))
         for stage, name, asset, object_name, object_asset, cosmetic_class in (
                 ("visual", "emu", "creature.bird.emu", "gold wand", "item.wand.gold", "wand"),
@@ -1019,6 +1019,66 @@ class Recorder(ProcessTestCase):
         owner_relay.close()
         owner_server.stop()
 
+    def record_item_samples(self, server_samples):
+        import shutil
+        import subprocess
+        import tomllib
+        from arena_matrix import toml_source
+
+        # An ordinary pickup, not starting gear, is the unknown-weapon witness.
+        package = self.directory / "item-samples"
+        shutil.copytree(ROOT / "scenarios/tests/interactions", package)
+        region_path = package / "regions/1.toml"
+        region = tomllib.loads(region_path.read_text(encoding="utf-8"))
+        sword, = [item for item in region["items"] if item["archetype"] == "sword"]
+        sword.pop("carried_by")
+        sword.pop("equipped_slot")
+        region_path.write_text(toml_source(region), encoding="utf-8")
+        checked = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+        self.save = self.save.parent / "item-samples.db"
+        server = self.server(scenario=package, wizard=True)
+        owner, initial = self.client()
+        potion = next(row["item"] for row in observation(initial)["ground_items"]
+                      if row["item"]["class"] == "potion")
+        self.assertFalse(potion["identified"])
+        taken = self.act(owner, {"type": "take", "item": potion["id"], "quantity": None})
+        self.assertIsNone(taken["error"])
+        potion, = [item for item in observation(taken)["inventory"] if item["class"] == "potion"]
+        result = self.act(owner, {"type": "drink", "item": potion["id"]})
+        self.assertIsNone(result["error"])
+        self.assertEqual(observation(result)["interactions"]["completed"],
+                         [{"type": "drink", "item": potion["id"]}])
+        self.request(owner, {"type": "snapshot"})
+        messages = [json.loads(line).get("message") for line in owner.transcript if line.startswith("{")]
+        server_samples["zz.item_completion"] = next(message for message in reversed(messages)
+            if message and message["type"] == "snapshot")
+
+        floor_sword = next(row["item"] for row in observation(result)["ground_items"]
+                           if row["item"]["class"] == "weapon")
+        taken = self.act(owner, {"type": "take", "item": floor_sword["id"], "quantity": None})
+        self.assertIsNone(taken["error"])
+        sword, = [item for item in observation(taken)["inventory"] if item["class"] == "weapon"]
+        self.assertTrue(sword["identified"], "type familiarity is not exact knowledge")
+
+        def equipment(frame):
+            return next(row["known_equipment"] for row in observation(frame)["interactions"]["inventory"]
+                        if row["item"] == sword["id"])
+
+        self.assertIsNone(equipment(taken))
+        wizard, _ = self.client(WIZARD_TOKEN, observe=True)
+        self.wizard_command(wizard, "identify 1 10")
+        known = self.request(owner, {"type": "snapshot"})
+        self.assertIsNotNone(equipment(known)["attack"])
+        messages = [json.loads(line).get("message") for line in owner.transcript if line.startswith("{")]
+        server_samples["zz.known_weapon"] = next(message for message in reversed(messages)
+            if message and message["type"] == "snapshot")
+        wizard.stop()
+        owner.stop()
+        server.stop()
+
     def runTest(self):
         server = self.server(scenario="generated-filler", seed=5)
         player, initial = self.client()
@@ -1127,32 +1187,7 @@ class Recorder(ProcessTestCase):
         self.assertLessEqual(len(json.dumps(captured[0], separators=(",", ":")).encode()), fragment_limit)
         server_samples["snapshot_part"] = captured[0]
         bounded.stop()
-        self.save = self.save.parent / "item-samples.db"
-        item_server = self.server(scenario="interactions", wizard=True)
-        item_client, state = self.client()
-        potion = next(item for item in state["state"]["observation"]["inventory"] if item["class"] == "potion")
-        result = self.act(item_client, {"type": "drink", "item": potion["id"]})
-        self.assertEqual(result["state"]["observation"]["interactions"]["completed"], [{"type": "drink", "item": potion["id"]}])
-        self.request(item_client, {"type": "snapshot"})
-        messages = [json.loads(line).get("message") for line in item_client.transcript if line.startswith("{")]
-        server_samples["zz.item_completion"] = next(message for message in reversed(messages)
-            if message and message["type"] == "snapshot")
-        # Preserve a real exact-instance weapon disclosure sample. Ordinary
-        # archetype familiarity alone deliberately leaves numerical views absent.
-        self.assertTrue(all(item["known_equipment"] is None for item in
-                            state["state"]["observation"]["interactions"]["inventory"]))
-        item_wizard, _ = self.client(WIZARD_TOKEN, observe=True)
-        self.wizard_command(item_wizard, "identify 1 10")
-        known = self.request(item_client, {"type": "snapshot"})
-        self.assertTrue(any(item["known_equipment"] is not None and
-                            item["known_equipment"]["attack"] is not None for item in
-                            known["state"]["observation"]["interactions"]["inventory"]))
-        messages = [json.loads(line).get("message") for line in item_client.transcript if line.startswith("{")]
-        server_samples["zz.known_weapon"] = next(message for message in reversed(messages)
-            if message and message["type"] == "snapshot")
-        item_wizard.stop()
-        item_client.stop()
-        item_server.stop()
+        self.record_item_samples(server_samples)
         self.save = self.save.parent / "inspection-samples.db"
         inspection_server = self.server(scenario="mob-arena", wizard=True)
         inspector, _ = self.client(WIZARD_TOKEN, observe=True)

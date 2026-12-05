@@ -395,7 +395,11 @@ playable view. A starting stack can use an inclusive uniform quantity such as
 and selected character determine the roll. Equipped rows always have one item.
 Quantities and equipped slots must satisfy ordinary stacking,
 anatomy and equipment validation; numeric slots are specific to that anatomy.
-Use `known_identities` on the character to establish starting item knowledge.
+The selected character starts with full knowledge of their initial inventory,
+including items assigned to them by a starting region's `carried_by` field.
+Ground items and other actors' inventory do not receive those facts.
+Use `known_identities` to teach other item types without granting knowledge of
+an individual item's charges or equipment condition.
 Unselected omitted characters receive no inventory. The saved base preserves
 ordinary item identities and ownership; recovery never reapplies the kit on top
 of saved inventory. These rows are independent of floor stock.

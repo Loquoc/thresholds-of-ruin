@@ -298,7 +298,7 @@ fn replacement_with_health_work_survives_checkpoint_tail_journal_retry_and_rewin
             .unwrap(),
         );
     // Explicitly opt into a +2 Health and -25% recovery-period fixture. The
-    // test package's carried poison supplies injury through normal consumption.
+    // test package's floor poison supplies injury through normal consumption.
     let rules = format!(
         "{}\n[[overrides]]\nop = 'add'\npath = ['talents', 'fixture_recovery_health']\nvalue = {{ id = 'fixture_recovery_health', name = 'Fixture Recovery Health', prerequisites = [], requirement = {{ kind = 'total_hd', minimum = 1 }}, modifiers = [{{ scope = 'always', op = {{ kind = 'add', stat = {{ kind = 'health' }}, value = 2 }} }}, {{ scope = 'always', op = {{ kind = 'add', stat = {{ kind = 'health_recovery_period_percent' }}, value = -25 }} }}] }}\n",
         package.rules_source
@@ -326,6 +326,22 @@ fn replacement_with_health_work_survives_checkpoint_tail_journal_retry_and_rewin
     let actor = ActorId(1);
     engine.enable_wizard().unwrap();
     let branch = engine.branch().clone();
+    engine
+        .command(
+            "player",
+            "test",
+            actor,
+            "take-poison",
+            &branch,
+            Command::Act {
+                expected_boundary: engine.causal_boundary(actor).unwrap(),
+                action: Action::Take {
+                    item: 21,
+                    quantity: None,
+                },
+            },
+        )
+        .unwrap();
     engine
         .command(
             "player",

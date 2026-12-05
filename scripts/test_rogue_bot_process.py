@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from process_harness import ProcessTestCase, ROOT, TOKEN
+from unexamined_item_process_support import place_unexamined_start_items, take_unexamined_start_items
 
 
 def add_injury_potion(manifest, *, damage=5, stackable=False):
@@ -77,7 +78,7 @@ def check_wand_encounter(address, *, wand, contact, resists, blocked_ray, second
             opponents.append(sessions.enter_context(Session.connect(address, token, 4)))
         turn = game.wait_for_decision()
         if resists:
-            turn = identify_staff(game, turn, opponents)
+            turn = identify_staff(game, turn, ())
         if second_attacker:
             foe = next(foe for foe in turn.hostiles if foe.name.casefold() == "griffin")
         else:
@@ -111,7 +112,7 @@ def check_wand_encounter(address, *, wand, contact, resists, blocked_ray, second
         receipt = turn.submit(action)
         assert receipt.status is Outcome.CONFIRMED, receipt
         player.admitted(turn, action, receipt, reason=reason)
-        if not resists:
+        if not resists and not unknown:
             assert enemy.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
         after = game.wait_for_decision()
         assert after.outcome_of(receipt).value == "resolved"
@@ -161,12 +162,26 @@ class RogueBotProcess(ProcessTestCase):
         extension = "_native.pyd" if os.name == "nt" else "_native.so"
         shutil.copyfile(Path(build) / library, package / extension)
 
-    def check_policy_scenario(self, contents, name, code):
+    def acquire_fixture_items(self, pickups, *, peer_ids=()):
+        owner, initial = self.client()
+        peers = [self.client(actor=actor)[0] for actor in peer_ids]
+        try:
+            for category, count, unidentified in pickups:
+                initial = take_unexamined_start_items(self, owner, peers, initial, category, count,
+                                                      unidentified=unidentified)
+        finally:
+            for peer in peers:
+                peer.stop(save=False)
+            owner.stop(save=False)
+
+    def check_policy_scenario(self, contents, name, code, *, pickups=()):
         from discovery_package import write_package
 
         self.install_bot_extension()
         server = self.server(scenario=write_package(self, contents, name))
         try:
+            if pickups:
+                self.acquire_fixture_items(pickups)
             result = subprocess.run(
                 [sys.executable, "-c", code], cwd=self.directory,
                 env={**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "TOR_SERVER_TOKEN": TOKEN,
@@ -1886,7 +1901,10 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
             {"archetype": "rogue.extra_healing", "quantity": 3},
         ]
         contents["regions"][0]["actors"] = []
-        return self.server(scenario=write_package(self, contents, "rogue-bot-rename-identify"))
+        place_unexamined_start_items(manifest, contents["regions"], {"rogue.blindness", "rogue.extra_healing"})
+        server = self.server(scenario=write_package(self, contents, "rogue-bot-rename-identify"))
+        self.acquire_fixture_items((("potion", 2, True),))
+        return server
 
     def test_stale_identification_answers_leave_the_current_prompt_open(self):
         self.start_identification_server()
@@ -2038,9 +2056,7 @@ with campaign(server, scenario, 47, database) as (game, _, _):
                          loadout=[{"archetype": key, "quantity": 1} for key in
                                   ("injury", "rogue.identify_potion", potion)])
         contents["regions"][0]["actors"] = []
-        if faster_healing:
-            character["loadout"].pop()
-            contents["regions"][0]["items"] = [{"id": 15, "archetype": potion, "at": [1, 2, 0]}]
+        place_unexamined_start_items(manifest, contents["regions"], {potion})
         scenario = write_package(self, contents, f"rest-or-identify-{potion}")
         self.install_bot_extension()
         code = """
@@ -2049,13 +2065,18 @@ from pathlib import Path
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY
 from rogue_player import Adventurer
 from rogue_position_study import SavedPosition, campaign, identify_instead_of_rest, save_world
-from tor_client_bot import ItemUse, Outcome, UseItem, Wait
+from tor_client_bot import ItemUse, Outcome, Pickup, UseItem, Wait
 
 server, scenario = map(Path, sys.argv[1:3])
 seed = int(sys.argv[4])
 db = scenario / "campaign.db"
 with campaign(server, scenario, seed, db) as (game, address, token):
     start = game.wait_for_decision()
+    if sys.argv[3] != "True":
+        pile, = start.ground_items
+        assert pile.item.identity is None
+        assert start.submit(Pickup(pile.item)).status is Outcome.CONFIRMED
+        start = game.wait_for_decision()
     injury = next(item for item in start.inventory if item.identity == "item.potion.fixture.injury")
     assert start.submit(UseItem(injury, ItemUse.DRINK)).status is Outcome.CONFIRMED
     turn = game.wait_for_decision()
@@ -2201,13 +2222,6 @@ from rogue_player import Adventurer
 from tor_client_bot import ItemUse, Outcome, Session, UseItem
 
 with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
-    turn = game.wait_for_decision()
-    scroll = next(item for item in turn.inventory if item.identity == "item.scroll.identify-weapon")
-    assert turn.submit(UseItem(scroll, ItemUse.READ)).status is Outcome.CONFIRMED
-    turn = game.wait_for_decision()
-    prompt = turn.identification
-    mace = next(item for item in prompt.items if item.identity == "item.weapon.mace")
-    assert turn.submit(prompt.select(mace)).status is Outcome.CONFIRMED
     turn = game.wait_for_decision()
     assert next(slot for slot in turn.equipment if slot.kind == "weapon").removal_blocked
     assert any(ground.item.identity == "item.weapon.arrow" for ground in turn.ground_items)
@@ -2590,14 +2604,6 @@ from tor_client_bot import ItemUse, Outcome, Session, UseItem
 
 with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
     turn = game.wait_for_decision()
-    fingers = [slot.occupant.target for slot in turn.equipment if slot.kind == "ring"]
-    for target in fingers:
-        scroll = next(item for item in turn.inventory if item.identity == "item.scroll.identify-wand")
-        assert turn.submit(UseItem(scroll, ItemUse.READ)).status is Outcome.CONFIRMED
-        turn = game.wait_for_decision()
-        prompt = turn.identification
-        assert turn.submit(prompt.select(next(item for item in prompt.items if item.target == target))).status is Outcome.CONFIRMED
-        turn = game.wait_for_decision()
     assert all(slot.removal_blocked for slot in turn.equipment if slot.kind == "ring")
     player = Adventurer(26, "item.amulet.amulet-of-yendor")
     for expected in ("remove_ring_curse", "change_ring", "conserve_food"):
@@ -2673,7 +2679,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
             self.assertEqual(report["last_inventory_tick"], report["tick"])
             self.assertEqual(report["last_carried_devices"], [])
 
-    def start_paired_stair_fixture(self, *, loadout):
+    def start_paired_stair_fixture(self, *, loadout, unknown_levitation=False):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -2686,7 +2692,11 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         contents["regions"][0]["actors"] = []
         contents["regions"].append({"id": 2, "name": "Landing", "size": [5, 5, 2],
                                     "chamber": True, "anchors": {"up": [2, 2, 0]}})
+        if unknown_levitation:
+            place_unexamined_start_items(manifest, contents["regions"], {"rogue.levitation"})
         self.server(scenario=write_package(self, contents, "paired-stairs"))
+        if unknown_levitation:
+            self.acquire_fixture_items((("potion", 1, True),))
         self.install_bot_extension()
 
     def test_cohort_records_landing_on_last_budgeted_descent(self):
@@ -2733,7 +2743,7 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_bot_descends_after_its_sampled_potion_stops_levitation(self):
-        self.start_paired_stair_fixture(loadout=[{"archetype": "rogue.levitation", "quantity": 1},
+        self.start_paired_stair_fixture(unknown_levitation=True, loadout=[{"archetype": "rogue.levitation", "quantity": 1},
                                                 {"archetype": "rogue.mace", "quantity": 1}])
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts/rogue_o_matic.py"), "--connect", self.address,
@@ -2806,19 +2816,14 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
                                          {"archetype": "rogue.remove_curse", "quantity": 1}])
         region, = contents["regions"]
         region.update(actors=[], items=[{"id": 10, "archetype": "rogue.plate_mail", "at": [5, 2, 0]}])
+        if last_cure:
+            place_unexamined_start_items(manifest, contents["regions"], {"rogue.chain_mail"})
         self.check_policy_scenario(contents, "locked-armor", """
 import os
 from rogue_player import Adventurer
 from tor_client_bot import ItemUse, Outcome, Session, UseItem
 
 with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
-    turn = game.wait_for_decision()
-    scroll = next(item for item in turn.inventory if item.identity == "item.scroll.identify-armor")
-    assert turn.submit(UseItem(scroll, ItemUse.READ)).status is Outcome.CONFIRMED
-    turn = game.wait_for_decision()
-    prompt = turn.identification
-    mail = next(item for item in prompt.items if item.identity == "item.armor.ring-mail")
-    assert turn.submit(prompt.select(mail)).status is Outcome.CONFIRMED
     turn = game.wait_for_decision()
     assert next(slot for slot in turn.equipment if slot.kind == "body_armor").removal_blocked
     if LAST_CURE:
@@ -2840,7 +2845,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     player = Adventurer(26, "item.amulet.amulet-of-yendor")
     player.observe(turn)
     assert plate.cell.key not in player.loot_goals(turn, turn.ground_items, returning=False).supplies
-""".replace("LAST_CURE", repr(last_cure)))
+""".replace("LAST_CURE", repr(last_cure)), pickups=(("armor", 1, False),) if last_cure else ())
 
     def test_outbound_player_detours_for_armor(self):
         self.check_armor_route(carrying=False)
@@ -2894,6 +2899,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
                                   {"archetype": "rogue.arrow", "quantity": 3},
                                   {"archetype": "rogue.identify_weapon", "quantity": 1}])
         contents["regions"][0].update(actors=[], items=[])
+        place_unexamined_start_items(manifest, contents["regions"], {"rogue.shortbow"})
         self.check_policy_scenario(contents, "identify-spare-bow", """
 import os
 from rogue_gear import ready_weapon_for_range
@@ -2915,7 +2921,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert bow.known_cursed is True
     assert ready_weapon_for_range(turn, 5) is None
     assert any(slot.occupant and slot.occupant.identity == "item.weapon.mace" for slot in turn.equipment)
-""")
+""", pickups=(("weapon", 1, False),))
 
     def test_player_enchants_a_disclosed_custom_melee_weapon(self):
         from utility_potions_package import fixture
@@ -2940,16 +2946,6 @@ from tor_client_bot import Outcome, Session
 with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
     player = Adventurer(26, "item.amulet.amulet-of-yendor")
     turn = game.wait_for_decision()
-    for expected in ("identify_gear", "identify"):
-        player.observe(turn)
-        action, reason = player.choose(turn)
-        assert reason == expected, (action, reason)
-        if expected == "identify":
-            offered = [item.identity for item in turn.identification.items]
-            assert offered == ["item.weapon.dagger", "item.weapon.fixture-blade"], offered
-            assert action.item.identity == "item.weapon.fixture-blade", action
-        assert turn.submit(action).status is Outcome.CONFIRMED
-        turn = game.wait_for_decision()
     def attack(turn):
         return next(slot.occupant.weapon_attack for slot in turn.equipment if slot.kind == "weapon")
     before = attack(turn)
@@ -3242,7 +3238,9 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         manifest["stair_pairs"] = {"exit": {"upper": "1/start", "lower": "2/up"}}
         contents["regions"].append({"id": 2, "name": "Lower", "size": [5, 5, 2], "chamber": True,
                                     "anchors": {"up": [2, 2, 0]}})
+        place_unexamined_start_items(manifest, contents["regions"], {"rogue.identify_wand", "rogue.wand_polymorph"})
         self.server(scenario=write_package(self, contents, "study-scroll"))
+        self.acquire_fixture_items((("scroll", 1, True), ("wand", 1, True)))
         self.install_bot_extension()
         code = """
 import os, sys
@@ -3276,7 +3274,9 @@ with Session.connect(sys.argv[1], token, 1) as witness:
         region["traps"] = []
         region["walls"].extend([x, y, z] for x, y in ((1, 1), (2, 1), (2, 3))
                                for z in range(2))
+        place_unexamined_start_items(contents["manifest"], contents["regions"], {"rogue.teleportation"})
         server = self.server(scenario=write_package(self, contents, "rogue-bot-corridor-search"))
+        self.acquire_fixture_items((("scroll", 1, True),))
         self.install_bot_extension()
         code = """
 import os
@@ -3447,7 +3447,12 @@ with ExitStack() as stack:
             opponent.setdefault("modifiers", []).append({"scope": "always", "op": {
                 "kind": "add", "stat": {"kind": "attribute", "attribute": "speed"}, "value": 300}})
             region["walls"] = [[5, 2, z] for z in range(2)]
+        if unknown or resists:
+            place_unexamined_start_items(contents["manifest"], contents["regions"], {f"rogue.wand_{wand}"})
         self.server(scenario=write_package(self, contents, "escape-device"))
+        if unknown or resists:
+            peers = (3, 4) if second_attacker else (3,)
+            self.acquire_fixture_items((("wand", 1, unknown),), peer_ids=peers)
         self.install_bot_extension()
         options = {"wand": wand, "unknown": unknown, "contact": enemy_x == 2, "resists": resists,
                    "blocked_ray": blocked_ray, "second_attacker": second_attacker}
@@ -4228,7 +4233,11 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         region.update(walls=[[x, y, z] for x, y in ((0, 2), (1, 1), (1, 3)) for z in range(2)],
                       actors=[{"archetype": "rogue.hobgoblin", "id": 3, "controller": "external",
                                "at": [2, 2, 0], "turn_ticks": 1000000}])
+        if unknown_scrolls:
+            place_unexamined_start_items(manifest, contents["regions"], set(gear))
         server = self.server(scenario=write_package(self, contents, "rogue-bot-corner-healing"))
+        if unknown_scrolls:
+            self.acquire_fixture_items((("scroll", 2, True),), peer_ids=(3,))
         self.install_bot_extension()
         code = """
 import os
@@ -4240,7 +4249,8 @@ with Session.connect(address, token, 1) as player, Session.connect(address, toke
     turn = player.wait_for_decision()
     dose = next(item for item in turn.inventory if item.identity == "item.potion.fixture.injury")
     assert turn.submit(UseItem(dose, ItemUse.DRINK)).status is Outcome.CONFIRMED
-    assert enemy.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
+    if os.environ["BOT_TEST_UNKNOWN_SCROLLS"] != "1":
+        assert enemy.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
     turn = player.wait_for_decision()
     low_damage = os.environ["BOT_TEST_LOW_DAMAGE"] == "1"
     while low_damage and turn.health.current * 2 >= turn.health.maximum:

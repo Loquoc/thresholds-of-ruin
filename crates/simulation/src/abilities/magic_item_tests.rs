@@ -3240,3 +3240,50 @@ fn fresh_known_device_ai_declines_a_fully_disclosed_low_wall() {
         "preview spends neither RNG nor known device charge"
     );
 }
+
+#[test]
+fn starting_identification_is_owner_bound_and_choices_omit_only_complete_facts() {
+    let mut game = fixture();
+    let owner = ActorId(1);
+    let starter = device(&mut game, 10, 3);
+    let spec = (*game.items[&starter].spec).clone();
+    let identity = spec.identity.clone();
+    let peer = ActorId(2);
+    game.place_item_stack(13, at(1), Some(peer), 1, spec)
+        .unwrap();
+    game.identify_starting_inventory(owner).unwrap();
+    assert!(!game.knows_item_identity(peer, &identity));
+    let found_later = device(&mut game, 11, 5);
+    assert!(game.knows_item_identity(owner, &identity));
+    let observed_charges = |game: &Game, id| {
+        game.observe(owner)
+            .unwrap()
+            .interactions
+            .unwrap()
+            .inventory
+            .into_iter()
+            .find(|offer| offer.item == id)
+            .unwrap()
+            .charges
+    };
+    assert_eq!(observed_charges(&game, starter), Some(3));
+    assert_eq!(observed_charges(&game, found_later), None);
+    let scroll = identify_scroll(&mut game, 12, ItemClass::Tool, 1);
+    let choice = execute(&mut game, Action::Read { item: scroll });
+    assert_eq!(
+        game.identification_view(owner).unwrap().items,
+        [found_later]
+    );
+    assert!(game
+        .validate_identification(owner, choice, Some(starter))
+        .is_err());
+    execute(
+        &mut game,
+        Action::Identify {
+            choice,
+            item: Some(found_later),
+        },
+    );
+    assert_eq!(observed_charges(&game, found_later), Some(5));
+    assert_eq!(game, roundtrip(&game));
+}

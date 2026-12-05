@@ -95,7 +95,7 @@ impl Game {
             SpatialEffect {
                 actor: ray.actor,
                 target,
-                ability: ray.ability.clone(),
+                source: crate::combat::SpatialEffectSource::Ability(ray.ability.clone()),
                 source_disclosure,
                 tick: self.tick(),
                 delivery: EffectDelivery::Ray,
@@ -168,7 +168,7 @@ impl Game {
             SpatialEffect {
                 actor: outcome.actor,
                 target: Some(outcome.target),
-                ability: ability.clone(),
+                source: crate::combat::SpatialEffectSource::Ability(ability.clone()),
                 source_disclosure,
                 tick: self.tick(),
                 delivery: EffectDelivery::Target,

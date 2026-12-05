@@ -77,7 +77,7 @@ impl Game {
             crate::combat::SpatialEffect {
                 actor,
                 target: impact.target,
-                ability: plan.ability.clone(),
+                source: crate::combat::SpatialEffectSource::Ability(plan.ability.clone()),
                 source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
                 tick: self.tick(),
                 delivery: crate::combat::EffectDelivery::Projectile,

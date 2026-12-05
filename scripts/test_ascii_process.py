@@ -637,6 +637,8 @@ class DetectionChartAsciiProcesses(ProcessTestCase):
         server = self.server("--checkpoint-interval", 1, scenario=package)
         owner, initial = self.client(actor=1)
         peer, _ = self.client(actor=2)
+        initial = detection.acquire_doses(self, owner, peer, initial, self.chart_settle,
+                                          mapping=True)
         doses = detection.initial_doses(self, initial)
         before = self.chart_snapshot(owner)
         self.assertIsNone(self.act(owner, {"type": "read", "item": doses["food"]})["error"])

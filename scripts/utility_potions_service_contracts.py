@@ -9,6 +9,7 @@ import os
 import unittest
 
 from service_contract_host import ServiceHost
+from unexamined_item_process_support import place_unexamined_start_items
 from utility_potions_package import (
     assert_extra_healing, assert_poison, assert_sight, condition, deadline, fixture, initial_items, inventory_item, observation, extra_healing_roll, fixture_roll,
 )
@@ -96,6 +97,39 @@ class UtilityServiceHarness(unittest.TestCase):
         self.assertEqual(len(snapshots), 1)
         return snapshots[0]
 
+    def take_unexamined_stock(self, category, count):
+        frame = self.snapshot()
+        for left in range(count, 0, -1):
+            items = [row["item"] for row in observation(frame)["ground_items"]
+                     if row["reachable"] and row["item"]["class"] == category
+                     and not row["item"]["identified"]]
+            self.assertEqual(len(items), left)
+            frame = self.act(1, {"type": "take", "item": items[0]["id"], "quantity": None})
+        # Transfer resolution can precede the end of the last pickup's recovery.
+        # Start the witness at the ready boundary, not at the transfer tick.
+        for _ in range(16):
+            if frame["readiness"]["admission"] and observation(frame)["ready"]:
+                return frame
+            self.wait_ready_peers(1)
+            self.assertEqual(self.step_and_drain(1)[0], {"status": "progress"})
+            frame = self.snapshot()
+        self.fail("Fixture stock pickup did not finish recovering")
+
+    def wait_ready_peers(self, actor):
+        for other in self.actors:
+            if other != actor:
+                peer = self.snapshot(other)
+                if peer["readiness"]["admission"] and observation(peer)["ready"]:
+                    self.request(other, self.command(peer, {"type": "wait"}))
+
+    def step_and_drain(self, actor):
+        result = self.host.call("step", case=self.case)
+        rows = self.drain(actor)
+        for other in self.actors:
+            if other != actor:
+                self.drain(other)
+        return result, rows
+
     @staticmethod
     def command(frame, action):
         return {"type": "command", "context": {"stream": frame["context"],
@@ -117,27 +151,27 @@ class UtilityServiceHarness(unittest.TestCase):
             self.assertFalse([row for row in statuses if row["phase"] in ("failed", "cancelled")], statuses)
             if any(row["phase"] == "resolved" for row in statuses):
                 return self.snapshot(actor)
-            for other in self.actors:
-                if other == actor:
-                    continue
-                peer = self.snapshot(other)
-                if peer["readiness"]["admission"] and observation(peer)["ready"]:
-                    self.request(other, self.command(peer, {"type": "wait"}))
-            result = self.host.call("step", case=self.case)
-            rows = self.drain(actor)
-            for other in self.actors:
-                if other != actor:
-                    self.drain(other)
+            self.wait_ready_peers(actor)
+            result, rows = self.step_and_drain(actor)
             self.assertEqual(result, {"status": "progress"})
         self.fail("Ordinary utility-item work did not resolve within 64 scheduler boundaries")
 
 
+def ordinary_potions_fixture():
+    data = fixture()
+    place_unexamined_start_items(data["manifest"], data["regions"],
+                                 {"rogue.poison", "rogue.see_invisible", "rogue.extra_healing"})
+    return data
+
+
 class UtilityPotionsServiceContracts(UtilityServiceHarness):
+    make_fixture = staticmethod(ordinary_potions_fixture)
+
     def drink(self, identity):
         return self.act(1, {"type": "drink", "item": identity})
 
     def test_poison_is_restorable_and_sight_cures_reveals_extends_without_identification(self):
-        initial = self.snapshot()
+        initial = self.take_unexamined_stock("potion", 3)
         ids = initial_items(self, initial)
         poisoned = self.drink(ids["poison"])
         assert_poison(self, poisoned, ids["poison"])
@@ -159,7 +193,7 @@ class UtilityPotionsServiceContracts(UtilityServiceHarness):
         self.assertFalse(second["state"]["wizard_game"])
 
     def test_extra_healing_respects_owned_hd_caps_cures_blindness_and_identifies(self):
-        ids = initial_items(self, self.snapshot())
+        ids = initial_items(self, self.take_unexamined_stock("potion", 3))
         blind = self.drink(ids["blind"])
         healed = self.drink(ids["extra"])
         # No attack or poison precedes this dose: the only rules-stream draw

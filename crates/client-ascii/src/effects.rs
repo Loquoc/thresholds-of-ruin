@@ -20,6 +20,7 @@ use tor_protocol::{
 const MAX_PROJECTILE_BEATS: usize = 4;
 const MAX_ANIMATIONS: usize = 64;
 const STEP_MS: u64 = 60;
+const TELEPORT_POINT_MS: u64 = 180;
 const RAY_STEP_MS: u64 = 110;
 const RAY_HOLD_MS: u64 = 250;
 const MAX_DURATION_MS: u64 = 1800;
@@ -78,7 +79,19 @@ impl EffectAnimations {
         segments: &[Vec<Position>],
     ) {
         let appearance = &presentation.form;
-        if *appearance == EffectAppearance::StatusIndicator || delivery == EffectDelivery::Area {
+        // Area previews are not fake traveling projectiles. The teleport
+        // styles opt in only to an independently disclosed, anchored point.
+        let teleport_point = delivery == EffectDelivery::Area
+            && matches!(
+                (appearance, presentation.style.as_deref()),
+                (EffectAppearance::Flash, Some("teleport.departure"))
+                    | (EffectAppearance::Halo, Some("teleport.arrival"))
+            )
+            && matches!((anchors, segments), ([anchor], [segment])
+                if segment.as_slice() == [anchor.position]);
+        if *appearance == EffectAppearance::StatusIndicator
+            || (delivery == EffectDelivery::Area && !teleport_point)
+        {
             return;
         }
         let keys: BTreeMap<_, _> = anchors
@@ -129,7 +142,13 @@ impl EffectAnimations {
         let gap_steps = usize::from(delivery == EffectDelivery::Projectile);
         let steps = paths.iter().map(Vec::len).sum::<usize>() + gap_steps * (paths.len() - 1);
         let trail = delivery == EffectDelivery::Ray;
-        let step_ms = if trail { RAY_STEP_MS } else { STEP_MS };
+        let step_ms = if teleport_point {
+            TELEPORT_POINT_MS
+        } else if trail {
+            RAY_STEP_MS
+        } else {
+            STEP_MS
+        };
         self.active.push_back(Animation {
             segments: paths,
             trail,

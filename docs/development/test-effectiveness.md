@@ -116,6 +116,38 @@ observation change, then preserves the selected height only after freshly
 validated rows reproduce the same saved drawing. An actual new survey opens
 at the beginning, with no player mark inferred from either sample.
 
+## Starting loadouts and unexamined found gear
+
+A real first-frame fixture checks a fully known starting wand beside a later
+copy. A matching type name is not evidence that its remaining charges are
+known. Both states survive replay, and the Identify menu offers only the copy
+with something left to learn. The equipped Rogue kit supplies a separate
+witness for known armor condition and weapon enchantments. The First Dungeon
+blade exercises the region-carried path with no character loadout; it was
+missing full instance knowledge even after the loadout-only fix.
+
+When loadouts gained full knowledge, two existing curse/Identify process
+fixtures still used loadouts as a shortcut to unexamined items. Both now
+acquire their items through ordinary pickup. Wearing armor measures its
+reduction, so the removal failure compares the numbers before and after, and
+checks that the failure reveals the curse but not protection. Paid Identify
+then reveals protection; the spare still does not reveal instance facts.
+
+Extending the rule to region-carried gear exposed three stale interaction
+oracles: the equipped ring is now known, and initially carried test potions
+are no longer unknown. The interaction fixture places its two same-looking
+potion stacks on the floor. Ordinary pickup restores the original ambiguous
+choice and consumption witnesses without hiding legitimate starting knowledge.
+The native test measures equipment and consumption from the post-pickup tick.
+
+Detection and Hallucination process fixtures likewise acquire unknown stock
+from the floor. Keep the original paid durations, replay, hidden-identity and
+exact guise assertions relative to the later play boundary. The low-level
+fixtures are unchanged. Wire item samples obtain an unexamined sword through
+ordinary pickup before capturing its later exact identification. The edible
+affordance fixture also obtains an unexamined meal from the floor; the peer's
+shorter turn preserves the original suspended paid-work and privacy checks.
+
 ## Magic Mapping and an already-hydrated viewport
 
 A paid read already saved a historical chart, but the server did not add its
@@ -153,6 +185,23 @@ narration assertions. This was one missing-feedback defect, seen by two
 methods: an occupied landing should narrate the opening alone and a later
 entrant should narrate the fall alone. Keep both controls; a success-only
 fall cannot rule out emitting both messages at the initial contact.
+
+### Teleport contact and relocation feedback
+
+The authored teleport-trap Text process spent an ordinary east step and
+reopened the resulting journal on baseline `f0c8360d`, but failed the
+immediate relocation narration assertion. The matching simulation fixture
+requires an actual same-floor relocation before checking sensory wording.
+Keep the no-landing control: learning that a cell contains a trap does not
+establish that it moved the player, and a failed relocation must not draw RNG.
+The Text process also checks that its one live cue is recorded and restored
+from the journal, with no trapdoor wording.
+
+Teleport visuals exhausted the same raw-event and observer-receipt limits as
+gameplay. The regression fills the last required slot and the last required
+binding independently. The separate bounded visual allowance preserves both
+required caps; exhausting the visual allowance still commits relocation and
+its ordinary feedback. Checkpoint restoration verifies both visual counters.
 
 ## Projectile selection and empty ammunition
 
@@ -2382,3 +2431,55 @@ paused preparation as an attack. The HUD and Help now share wording based on
 the already disclosed preparation. Native witnesses check an ordinary scout
 interrupting a greatsword removal and an attack, then verify that F8 continues
 the original work instead of admitting a replacement.
+
+### Save 81, starting-stock knowledge, and teleport qualification
+
+PR #167's first full run exposed fixture assumptions the targeted playthroughs
+did not exercise. Count each failure class once, not each test or repeated
+platform failure:
+
+- **Unknown stock placed in starting inventory.** A first-dose, wand,
+  projectile, Identify, corrosion, or bot test that needs an unknown item now
+  acquires it after character creation. Ordinary floor pickup is preferred.
+  Where dark-room or cold-region admission needs tick zero, use the existing
+  journaled wizard grant for the authored recipe, then exercise the device
+  through the ordinary encoded Service. Keep the original knowledge, event,
+  retry, and source-free replay assertions.
+- **Knowledge mismatch in item comparisons.** A real headless test verifies
+  that a fully examined starting stack does not merge with unexamined stock
+  and reveal its facts. The equally unknown case still merges and retains its
+  original carried handle. The ordinary mace used to compare against a guise
+  is unexamined; the comparison still checks every other disclosed field.
+  Spectator comparisons remove known-item facts only from the expected owner
+  projection, never from the actual received frame.
+- **Stale save fixture and test ownership.** Record the archive-81 scenario
+  golden from the production writer and compare against it through the
+  ordinary suite, leaving the archived archive-80 evidence untouched. A
+  process fixture shared across modules lives in support rather than in a
+  different test module. The replacement-rewind test takes its authored
+  floor poison before drinking; it still checks the exact injury and rewind.
+
+The qualification repair also needed the repository tooling lint to catch a
+helper import below module constants and a redundant module-level wizard token
+import. Only import placement and scope changed; the locally scoped wizard
+helpers used by the tests remain in place.
+
+### ASCII quiver pickup could discard its settled acknowledgement
+
+The native quiver-pickup witness received nine arrows under the original ID
+in a ready, current picture at tick 300, but the same frame acknowledged the
+key press. The test consumed that frame and incorrectly waited for a duplicate.
+Replaying the recorded stream reproduced the timeout. The test now accepts
+the acknowledged frame if it matches the settled server state, or waits for
+that state when the acknowledgement came first. The subsequent quiver and
+save/reopen assertions remain required.
+
+### Service fixtures also assumed starting stock was unknown
+
+After the process lanes passed, both Linux Rust partitions passed their Cargo
+tests but failed the separate encoded Service suite in seven methods. Potion,
+wand, and hallucination fixtures now obtain unexamined stock through ordinary
+pickup. The theft fixture already uses wizard setup and takes its unexamined
+stock from that path. The witnesses still require concealment before first use,
+after non-identifying effects, and through theft and retrieval. Hallucination
+phase checks are anchored to the actual drink tick rather than fixture setup.

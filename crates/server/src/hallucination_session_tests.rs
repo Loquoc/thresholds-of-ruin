@@ -6,6 +6,10 @@ use super::*;
 const CONDITION: &str = "rogue.hallucinating";
 
 fn source(root: &Path) -> crate::Scenario {
+    source_with_hallucination_stock(root, true)
+}
+
+fn source_with_hallucination_stock(root: &Path, starts_carried: bool) -> crate::Scenario {
     let baseline = imported_nothing_source(root);
     let original = baseline.package.as_ref().unwrap();
     let rules = toml::to_string(original.rules().unwrap().document()).unwrap();
@@ -40,7 +44,7 @@ fn source(root: &Path) -> crate::Scenario {
         "actors":[{"id":2,"at":[4,2,0],"turn_ticks":100,"controller":"external",
             "creature":peer,"body":body}],
         "items":[
-            {"id":30,"at":[2,2,0],"archetype":"rogue.hallucination","quantity":6,"carried_by":1},
+            {"id":30,"at":[2,2,0],"archetype":"rogue.hallucination","quantity":6,"carried_by":starts_carried.then_some(1)},
             {"id":31,"at":[2,2,0],"archetype":"rogue.extra_healing","quantity":3,"carried_by":1},
             {"id":32,"at":[2,2,0],"archetype":"rogue.blindness","quantity":4,"carried_by":1},
             {"id":33,"at":[2,2,0],"archetype":"rogue.healing","quantity":2,"carried_by":1},
@@ -412,8 +416,10 @@ fn peer_driven_base_turn_keeps_owner_and_followed_disguises_stable() {
 #[test]
 fn first_blind_dose_identifies_without_disclosing_eye_only_cosmetics() {
     let directory = tempfile::tempdir().unwrap();
-    let mut wire = Wire::new(Engine::memory(source(directory.path())).unwrap());
-    let potion = item(&mut wire, 30);
+    let mut wire = Wire::new(
+        Engine::memory(source_with_hallucination_stock(directory.path(), false)).unwrap(),
+    );
+    let potion = wire.take_authored_stack(30);
     assert!(!nothing_identified(&wire.snapshot(OWNER), potion));
     drink(&mut wire, 32, "blind-before-first-dose");
     assert!(condition(&mut wire, "rogue.blindness").is_some());

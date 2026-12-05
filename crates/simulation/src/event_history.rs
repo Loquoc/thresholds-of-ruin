@@ -1,7 +1,10 @@
 //! Frozen current-batch disclosure. Reads consume receipts and never infer history
 //! from today's senses. Transient witnesses are discarded on checkpoint restore.
 pub(crate) use crate::combat::SourceAbilityDisclosure;
-use crate::combat::{CombatEvent, DisclosedCombatEvent};
+use crate::combat::{
+    CombatEvent, DisclosedCombatEvent, EffectCue, EffectDelivery, EffectTiming, SpatialEffect,
+    SpatialEffectSource, TeleportEndpoint,
+};
 use crate::content_ids::{AbilityId, ConditionId};
 use crate::perception::ActorReferenceKind;
 use crate::{ActorId, Game, GameError, Observation};
@@ -10,6 +13,15 @@ use std::collections::BTreeMap;
 use tor_world::Shared;
 
 type Reference = Option<ActorReferenceKind>;
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+fn teleport_visual(event: &CombatEvent) -> bool {
+    matches!(event, CombatEvent::Effect { effect }
+        if matches!(&effect.source, SpatialEffectSource::Teleport(_)))
+}
 
 fn invalid() -> GameError {
     GameError::Rule(crate::abilities::RuleError::InvalidPlan)
@@ -66,6 +78,8 @@ struct EffectKey {
     cue: crate::combat::EffectCue,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     object_subject: Option<crate::ItemId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    teleport_visual: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -149,6 +163,7 @@ impl EventKey {
                     delivery: effect.delivery,
                     cue: effect.cue,
                     object_subject: effect.object_origin.as_ref().map(|object| object.subject),
+                    teleport_visual: teleport_visual(event),
                 }),
                 _ => None,
             },
@@ -500,6 +515,94 @@ impl Game {
         })
     }
 
+    /// Capture the view of a single endpoint without granting any observer
+    /// knowledge of the actor, its other endpoint, or its route. The actor's
+    /// internal self-reference serves only the participant receipt contract.
+    pub(crate) fn capture_teleport_point(
+        &self,
+        actor: ActorId,
+        at: tor_world::Location,
+    ) -> Option<SpatialEffectOrigin> {
+        if !self.can_publish_teleport_visual() {
+            return None;
+        }
+        let mut witnesses = BTreeMap::new();
+        for (observer, state) in self.actors.iter() {
+            if !state.alive() || self.actor_frozen(*observer) || !state.perception().sight {
+                continue;
+            }
+            if self
+                .scene_snapshot_shared(*observer)
+                .ok()
+                .is_some_and(|snapshot| snapshot.has_illuminated_eye_sight(at))
+            {
+                if witnesses.len() == crate::limits::TELEPORT_VISUAL_RECEIPTS {
+                    // Presentation is optional; resource pressure must not
+                    // change whether the physical teleport succeeds.
+                    return None;
+                }
+                witnesses.insert(
+                    *observer,
+                    SpatialWitness {
+                        source: (*observer == actor).then_some(ActorReferenceKind::Creature),
+                        identified: Default::default(),
+                        visible: [at].into(),
+                    },
+                );
+            }
+        }
+        if witnesses.is_empty() {
+            return None;
+        }
+        let mut origin = self.capture_event_origin(actor, actor);
+        origin.spatial = Some(std::sync::Arc::new(witnesses));
+        Some(SpatialEffectOrigin { origin })
+    }
+
+    pub(crate) fn publish_teleport_point(
+        &mut self,
+        actor: ActorId,
+        at: tor_world::Location,
+        endpoint: TeleportEndpoint,
+        origin: Option<SpatialEffectOrigin>,
+    ) -> Result<(), GameError> {
+        if let Some(origin) = origin.filter(|_| self.can_publish_teleport_visual()) {
+            self.publish_spatial_effect(
+                SpatialEffect {
+                    actor,
+                    target: None,
+                    source: SpatialEffectSource::Teleport(endpoint),
+                    source_disclosure: SourceAbilityDisclosure::Concealed,
+                    tick: self.tick,
+                    timing: EffectTiming::Instant,
+                    appearance: endpoint.appearance(),
+                    object_origin: None,
+                    delivery: EffectDelivery::Area,
+                    cue: EffectCue::Neutral,
+                    segments: vec![vec![at]],
+                },
+                origin,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn effect_source_valid(&self, effect: &SpatialEffect) -> bool {
+        match &effect.source {
+            SpatialEffectSource::Ability(id) => self.content.rules.ability(id).is_some(),
+            SpatialEffectSource::Teleport(endpoint) => {
+                effect.target.is_none()
+                    && effect.object_origin.is_none()
+                    && effect.source_disclosure == SourceAbilityDisclosure::Concealed
+                    && effect.timing == EffectTiming::Instant
+                    && effect.appearance == endpoint.appearance()
+                    && effect.delivery == EffectDelivery::Area
+                    && effect.cue == EffectCue::Neutral
+                    && matches!(effect.segments.as_slice(), [segment] if segment.len() == 1)
+            }
+        }
+    }
+
     /// Attach the actual resolved path to immutable pre-resolution disclosure.
     pub(crate) fn publish_spatial_effect(
         &mut self,
@@ -510,7 +613,7 @@ impl Game {
             || effect.tick > self.tick
             || !self.effect_object_origin_valid(&effect)
             || !valid_segments(&effect.segments)
-            || self.content.rules.ability(&effect.ability).is_none()
+            || !self.effect_source_valid(&effect)
         {
             return Err(invalid());
         }
@@ -651,6 +754,11 @@ struct EventReceipt {
     spatial: Option<Vec<Vec<tor_world::Location>>>,
 }
 
+impl EventReceipt {
+    fn teleport_visual(&self) -> bool {
+        self.key.effect.is_some_and(|effect| effect.teleport_visual)
+    }
+}
 impl<'de> Deserialize<'de> for EventReceipt {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -736,7 +844,10 @@ fn permitted_ability(
             if source == Some(ActorReferenceKind::Creature)
                 && effect.source_disclosure.permits(observer, effect.actor) =>
         {
-            Some(&effect.ability)
+            match &effect.source {
+                SpatialEffectSource::Ability(id) => Some(id),
+                SpatialEffectSource::Teleport(_) => None,
+            }
         }
         CombatEvent::Resolved {
             outcome,
@@ -765,7 +876,7 @@ impl<'de> Deserialize<'de> for ObserverReceipts {
         struct Fields {
             generation: u64,
             through: usize,
-            entries: crate::bounded::Bounded<EventReceipt, { crate::limits::EVENT_RECEIPTS }>,
+            entries: crate::bounded::Bounded<EventReceipt, { crate::limits::TOTAL_EVENT_RECEIPTS }>,
         }
         let f: Fields = crate::bounded::named_map(d)?;
         Ok(Self {
@@ -782,6 +893,10 @@ pub(crate) struct EventReceipts {
     generation: u64,
     sealed: usize,
     bindings: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    teleport_events: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    teleport_bindings: usize,
     observers: Shared<BTreeMap<ActorId, Shared<ObserverReceipts>>>,
 }
 impl<'de> Deserialize<'de> for EventReceipts {
@@ -792,6 +907,10 @@ impl<'de> Deserialize<'de> for EventReceipts {
             generation: u64,
             sealed: usize,
             bindings: usize,
+            #[serde(default)]
+            teleport_events: usize,
+            #[serde(default)]
+            teleport_bindings: usize,
             #[serde(deserialize_with = "read_observers")]
             observers: BTreeMap<ActorId, Shared<ObserverReceipts>>,
         }
@@ -800,6 +919,8 @@ impl<'de> Deserialize<'de> for EventReceipts {
             generation: f.generation,
             sealed: f.sealed,
             bindings: f.bindings,
+            teleport_events: f.teleport_events,
+            teleport_bindings: f.teleport_bindings,
             observers: Shared::new(f.observers),
         })
     }
@@ -824,7 +945,8 @@ fn read_observers<'de, D: serde::Deserializer<'de>>(
                 count = count
                     .checked_add(value.entries.len().max(1))
                     .ok_or_else(|| A::Error::custom("event receipts exceed limit"))?;
-                if count > crate::limits::EVENT_RECEIPTS || result.insert(id, value).is_some() {
+                if count > crate::limits::TOTAL_EVENT_RECEIPTS || result.insert(id, value).is_some()
+                {
                     return Err(A::Error::custom("duplicate or excessive event receipts"));
                 }
             }
@@ -983,11 +1105,29 @@ impl Game {
         Ok(())
     }
 
+    fn can_publish_teleport_visual(&self) -> bool {
+        self.event_receipts.teleport_events < crate::limits::TELEPORT_VISUAL_EVENTS
+            && self.event_receipts.teleport_bindings < crate::limits::TELEPORT_VISUAL_RECEIPTS
+    }
+
     pub(crate) fn push_event(
         &mut self,
         mut event: CombatEvent,
         mut origin: Option<EventOrigin>,
     ) -> Result<(), GameError> {
+        let optional = teleport_visual(&event);
+        if optional && !self.can_publish_teleport_visual() {
+            return Ok(());
+        }
+        if !optional
+            && self
+                .event_log
+                .len()
+                .saturating_sub(self.event_receipts.teleport_events)
+                >= crate::limits::EVENTS_PER_BATCH
+        {
+            return Err(invalid());
+        }
         self.note_event_hooks(&event);
         if let CombatEvent::Resolved {
             outcome,
@@ -1011,9 +1151,6 @@ impl Game {
             }
             origin.event = Some(key);
         }
-        if self.event_log.len() >= crate::limits::EVENTS_PER_BATCH {
-            return Err(invalid());
-        }
         if self.event_origins.entries.len() < self.event_log.len() {
             self.event_origins
                 .entries
@@ -1023,6 +1160,7 @@ impl Game {
             self.event_receipts.generation = 1;
         }
         self.event_log.push(event);
+        self.event_receipts.teleport_events += usize::from(optional);
         self.event_origins.entries.push(origin);
         Ok(())
     }
@@ -1034,6 +1172,15 @@ impl Game {
         if start < self.event_receipts.sealed || start > self.event_log.len() {
             return Err(invalid());
         }
+        let removed_visuals = self.event_log[start..]
+            .iter()
+            .filter(|event| teleport_visual(event))
+            .count();
+        self.event_receipts.teleport_events = self
+            .event_receipts
+            .teleport_events
+            .checked_sub(removed_visuals)
+            .ok_or_else(invalid)?;
         self.event_origins
             .entries
             .resize(self.event_log.len(), None);
@@ -1060,7 +1207,7 @@ impl Game {
     fn add_event_receipts(
         &mut self,
         observer: ActorId,
-        entries: Vec<EventReceipt>,
+        mut entries: Vec<EventReceipt>,
         through: usize,
     ) -> Result<(), GameError> {
         if entries.is_empty() {
@@ -1091,14 +1238,29 @@ impl Game {
         }) {
             return Err(invalid());
         }
+        let mut required = 0;
+        let mut optional = self.event_receipts.teleport_bindings;
+        // Keep the proof order, and never spend the required budget on a cue.
+        entries.retain(|entry| {
+            if !entry.teleport_visual() {
+                required += 1;
+                return true;
+            }
+            if optional >= crate::limits::TELEPORT_VISUAL_RECEIPTS {
+                return false;
+            }
+            optional += 1;
+            true
+        });
+        if entries.is_empty() {
+            return Ok(());
+        }
         let total = self
             .event_receipts
             .bindings
-            .checked_add(entries.len())
+            .checked_add(required)
+            .filter(|total| *total <= crate::limits::EVENT_RECEIPTS)
             .ok_or_else(invalid)?;
-        if total > crate::limits::EVENT_RECEIPTS {
-            return Err(invalid());
-        }
         if self.event_receipts.observers.is_shared() {
             crate::diagnostics::event_receipt_cow_bindings(self.event_receipts.observers.len());
         }
@@ -1147,6 +1309,7 @@ impl Game {
         }
         row.through = through;
         self.event_receipts.bindings = total;
+        self.event_receipts.teleport_bindings = optional;
         Ok(())
     }
 
@@ -1190,7 +1353,7 @@ impl Game {
     /// and event reordering are final. Public simulation transactions call this.
     pub(crate) fn seal_participant_events(&mut self) -> Result<(), GameError> {
         let start = self.event_receipts.sealed;
-        if start > self.event_log.len() || self.event_log.len() > crate::limits::EVENTS_PER_BATCH {
+        if start > self.event_log.len() || self.event_log.len() > crate::limits::TOTAL_EVENT_BATCH {
             return Err(invalid());
         }
         let mut additions: BTreeMap<ActorId, Vec<EventReceipt>> = BTreeMap::new();
@@ -1460,6 +1623,11 @@ impl Game {
         };
         let row = self.event_receipts.observers.get(&observer);
         proof.entries.iter().any(|entry| {
+            if entry.teleport_visual()
+                && self.event_receipts.teleport_bindings >= crate::limits::TELEPORT_VISUAL_RECEIPTS
+            {
+                return false;
+            }
             !row.is_some_and(|row| {
                 row.entries
                     .binary_search_by_key(&entry.index, |old| {
@@ -1620,8 +1788,38 @@ impl Game {
                 CombatEvent::Effect { effect } => {
                     let frozen = receipt.spatial.as_ref()?;
                     let snapshot = self.scene_snapshot_shared(observer).ok()?;
+                    let (caster, visual, style, point) = match &effect.source {
+                        SpatialEffectSource::Ability(id) => {
+                            let definition = self.content.rules.ability(id)?;
+                            (
+                                receipt.source,
+                                definition.effect_visual,
+                                definition.effect_style.clone(),
+                                None,
+                            )
+                        }
+                        SpatialEffectSource::Teleport(endpoint) => {
+                            let [segment] = frozen.as_slice() else {
+                                return None;
+                            };
+                            let [point] = segment.as_slice() else {
+                                return None;
+                            };
+                            if !snapshot.has_illuminated_eye_sight(*point) {
+                                return None;
+                            }
+                            (
+                                None,
+                                crate::rules::EffectVisual::Radiance,
+                                Some(endpoint.style().into()),
+                                Some(*point),
+                            )
+                        }
+                    };
                     let mut cells = BTreeMap::new();
-                    for cell in snapshot.shared_cells().iter().filter(|cell| cell.physical) {
+                    for cell in snapshot.shared_cells().iter().filter(|cell| {
+                        cell.physical && point.is_none_or(|point| cell.location == point)
+                    }) {
                         cells
                             .entry(cell.location)
                             .or_insert((cell.offset, cell.rotation));
@@ -1637,8 +1835,8 @@ impl Game {
                             .map(|definition| (id.clone(), definition.name.clone()))
                     });
                     Some(DisclosedCombatEvent::Effect {
-                        caster: receipt.source.map(|_| effect.actor),
-                        caster_reference: receipt.source,
+                        caster: caster.map(|_| effect.actor),
+                        caster_reference: caster,
                         cue: if ability.is_some() {
                             effect.cue
                         } else {
@@ -1648,13 +1846,8 @@ impl Game {
                         tick: effect.tick,
                         timing: effect.timing,
                         appearance: effect.appearance,
-                        visual: self.content.rules.ability(&effect.ability)?.effect_visual,
-                        style: self
-                            .content
-                            .rules
-                            .ability(&effect.ability)?
-                            .effect_style
-                            .clone(),
+                        visual,
+                        style,
                         object: effect
                             .object_origin
                             .as_ref()
@@ -1800,9 +1993,16 @@ impl Game {
     }
 
     pub(crate) fn event_receipts_valid(&self) -> bool {
+        let teleport_events = self
+            .event_log
+            .iter()
+            .filter(|event| teleport_visual(event))
+            .count();
         if (!self.event_log.is_empty() && self.event_receipts.generation == 0)
             || self.event_receipts.sealed != self.event_log.len()
-            || self.event_log.len() > crate::limits::EVENTS_PER_BATCH
+            || self.event_log.len() - teleport_events > crate::limits::EVENTS_PER_BATCH
+            || teleport_events > crate::limits::TELEPORT_VISUAL_EVENTS
+            || teleport_events != self.event_receipts.teleport_events
         {
             return false;
         }
@@ -1817,7 +2017,7 @@ impl Game {
             || effect.target.is_some_and(|target| target.0 == 0 || target.0 >= self.next_actor_id)
             || (effect.delivery == crate::combat::EffectDelivery::Target && effect.target.is_none())
             || !self.effect_object_origin_valid(effect)
-            || self.content.rules.ability(&effect.ability).is_none() || !valid_segments(&effect.segments))) {
+            || !self.effect_source_valid(effect) || !valid_segments(&effect.segments))) {
             return false;
         }
         let provenance = self.event_log.iter().try_fold(0usize, |total, event| {
@@ -1836,6 +2036,7 @@ impl Game {
             return false;
         }
         let mut total = 0usize;
+        let mut optional = 0usize;
         for (owner, row) in self.event_receipts.observers.iter() {
             if owner.0 == 0
                 || owner.0 >= self.next_actor_id
@@ -1847,7 +2048,7 @@ impl Game {
                 return false;
             }
             total = match total.checked_add(row.entries.len()) {
-                Some(n) if n <= crate::limits::EVENT_RECEIPTS => n,
+                Some(n) if n <= crate::limits::TOTAL_EVENT_RECEIPTS => n,
                 _ => return false,
             };
             let mut previous = None;
@@ -1865,6 +2066,7 @@ impl Game {
                     return false;
                 }
                 previous = Some(receipt.index);
+                optional += usize::from(receipt.teleport_visual());
                 let event = &self.event_log[receipt.index];
                 if receipt.disclosed_ability.as_ref()
                     != permitted_ability(event, *owner, receipt.source)
@@ -1910,7 +2112,11 @@ impl Game {
                 }
             }
         }
-        total == self.event_receipts.bindings
+        let required = total - optional;
+        required <= crate::limits::EVENT_RECEIPTS
+            && optional <= crate::limits::TELEPORT_VISUAL_RECEIPTS
+            && required == self.event_receipts.bindings
+            && optional == self.event_receipts.teleport_bindings
     }
 }
 

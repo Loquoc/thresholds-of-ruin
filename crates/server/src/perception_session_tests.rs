@@ -65,11 +65,7 @@ fn scenario(xeroc: bool) -> crate::Scenario {
     let character = &mut manifest["characters"][0];
     character["anchor"] = json!("1/start");
     character["known_identities"] = json!([]);
-    character["loadout"] = if xeroc {
-        json!([{"archetype":"rogue.mace","quantity":1}])
-    } else {
-        json!([])
-    };
+    character["loadout"] = json!([]);
     character["creature"]["nutrition"] = json!({"kind":"exempt"});
     character["creature"]["future_growth"] = json!({"kind":"disabled"});
     // These template-bearing observers are synthetic unowned perception probes,
@@ -122,7 +118,9 @@ fn scenario(xeroc: bool) -> crate::Scenario {
     }
     let region: RegionDef = serde_json::from_value(json!({
         "id":1,"name":"Perception laboratory","size":[7,5,2],"chamber":true,
-        "anchors":{"start":[2,2,0]},"actors":[
+        "anchors":{"start":[2,2,0]},
+        "items":if xeroc {json!([{"id":30,"at":[2,2,0],"archetype":"rogue.mace"}])} else {json!([])},
+        "actors":[
             {"id":2,"at":[3,2,0],
              "archetype":if xeroc {"rogue.xeroc"} else {"rogue.phantom"},"controller":"external"},
             {"id":3,"at":[2,3,0],"turn_ticks":100,"body":body,"creature":witness,"controller":"external"}
@@ -184,10 +182,46 @@ impl Wire {
         let mut engine = Engine::memory(source).unwrap();
         if xeroc {
             // Trusted fixture setup, before any client connects. Start all
-            // bodies in distinct cells. Drop a genuine source-owned loadout
-            // item and move only the observer. X stays at its authored cell:
-            // any relocation would legitimately reveal its one-shot guise.
-            // No made-up inventory ID, occupancy bypass, or guise edit is used.
+            // bodies in distinct cells. Compare with an unexamined ordinary
+            // mace, not a starter whose instance statistics are already known.
+            // Drop it and move only the observer; moving X would reveal the guise.
+            let setup_action = |engine: &mut Engine, actor, request_id: &str, action| {
+                engine
+                    .command(
+                        "fixture-setup",
+                        "fixture-setup",
+                        actor,
+                        request_id,
+                        &engine.branch().clone(),
+                        crate::journal::Command::Act {
+                            expected_boundary: engine.causal_boundary(actor).unwrap(),
+                            action,
+                        },
+                    )
+                    .unwrap();
+            };
+            setup_action(
+                &mut engine,
+                OWNER,
+                "fixture-take",
+                crate::actions::Action::Take {
+                    item: 30,
+                    quantity: None,
+                },
+            );
+            for turn in 0..12 {
+                let actor = engine.next_actor().unwrap();
+                if actor == OWNER {
+                    break;
+                }
+                setup_action(
+                    &mut engine,
+                    actor,
+                    &format!("fixture-peer-{turn}"),
+                    crate::actions::Action::Wait,
+                );
+            }
+            assert_eq!(engine.next_actor(), Some(OWNER));
             let item = engine.observation(OWNER).unwrap().inventory[0].id;
             let action = engine
                 .decode_action(
@@ -198,19 +232,7 @@ impl Wire {
                     },
                 )
                 .unwrap();
-            engine
-                .command(
-                    "fixture-setup",
-                    "fixture-setup",
-                    OWNER,
-                    "fixture-drop",
-                    &engine.branch().clone(),
-                    crate::journal::Command::Act {
-                        expected_boundary: engine.causal_boundary(OWNER).unwrap(),
-                        action,
-                    },
-                )
-                .unwrap();
+            setup_action(&mut engine, OWNER, "fixture-drop", action);
             engine.enable_wizard().unwrap();
             engine
                 .command(
@@ -621,6 +643,18 @@ fn encoded_service_preserves_contact_and_apparent_object_authority() {
     );
     let resolved = x.finish("touch-guise", &touch);
     assert_eq!(admitted.entry_id(), resolved.entry_id());
+    // A resolved receipt can precede movement of the shared clock when
+    // external peers are still ready at the admission tick. Do not give the
+    // owner another action to manufacture evidence of time spent.
+    for turn in 0..8 {
+        x.service.run_until_blocked();
+        if x.snapshot(OWNER).state.observation.tick > passive.state.observation.tick {
+            break;
+        }
+        let peer = x.service.engine.next_actor().unwrap();
+        assert_ne!(peer, OWNER, "zero-time touch would leave the owner ready");
+        x.act(peer, &format!("touch-clock-{turn}"), Action::Wait);
+    }
     let revealed = x.snapshot(OWNER);
     assert!(
         revealed.state.observation.tick > passive.state.observation.tick,

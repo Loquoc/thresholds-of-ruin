@@ -41,7 +41,7 @@ fn scenario() -> Scenario {
     source["id"] = json!("perception-persistence");
     source["characters"].as_array_mut().unwrap().truncate(1);
     source["characters"][0]["known_identities"] = json!([]);
-    source["characters"][0]["loadout"] = json!([{ "archetype":"rogue.mace", "quantity":1 }]);
+    source["characters"][0]["loadout"] = json!([]);
     source["characters"][0]["creature"]["nutrition"] = json!({"kind":"exempt"});
     source["characters"][0]["creature"]["future_growth"] = json!({"kind":"disabled"});
     // Retain ordinary basic-melee resolution and its contact targeting, but
@@ -329,9 +329,8 @@ fn prepare_distant_ambush(engine: &mut Engine) -> Option<Value> {
     spawn(engine, "fixture.observer", DETECTOR, 1, 4, 4);
     spawn(engine, "rogue.phantom", PHANTOM, 1, 5, 3);
     teleport(engine, OWNER, DISTANT, 4, 3);
-    let mace = engine.game.observe(SimActor(OWNER)).unwrap().inventory[0]
-        .id
-        .0;
+    let mace =
+        crate::unexamined_items::grant(engine, ActorId(OWNER), "rogue.mace", "item.weapon.mace");
     command(
         engine,
         OWNER,

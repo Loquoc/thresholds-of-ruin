@@ -1135,6 +1135,14 @@ class ProcessTestCase(unittest.TestCase):
                 "enchantments": {"hit": None, "damage": None, "armor": None, "potency": None},
                 "condition": {"corrosion": None, "armor_deterioration": None, "protected": None},
             }
+        interaction = expected.get("interactions")
+        if interaction is not None:
+            interaction["identification"] = None
+            interaction["curse_blocked"] = []
+            for gear in interaction["inventory"]:
+                for field in ("charges", "known_equipment", "known_projectile_bonus",
+                              "known_cursed", "known_protected"):
+                    gear[field] = None
         return expected
 
     def assertSpectatorStateEqual(self, spectator, player, message=None):

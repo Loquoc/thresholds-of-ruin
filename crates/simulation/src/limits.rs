@@ -58,6 +58,12 @@ pub const DESCRIPTORS_PER_SEQUENCE: usize = 256;
 /// Authoritative current-batch events and compact observer bindings.
 pub const EVENTS_PER_BATCH: usize = 65_536;
 pub const EVENT_RECEIPTS: usize = 262_144;
+/// Optional teleport cues have a small independent budget so they never take
+/// an event or a disclosure binding away from mandatory gameplay.
+pub(crate) const TELEPORT_VISUAL_EVENTS: usize = 64;
+pub(crate) const TELEPORT_VISUAL_RECEIPTS: usize = 4096;
+pub(crate) const TOTAL_EVENT_BATCH: usize = EVENTS_PER_BATCH + TELEPORT_VISUAL_EVENTS;
+pub(crate) const TOTAL_EVENT_RECEIPTS: usize = EVENT_RECEIPTS + TELEPORT_VISUAL_RECEIPTS;
 
 /// Retained exact HD choice versions supporting first-earned Intellect thresholds.
 pub const EXPERTISE_HISTORY_ROWS: usize = 4096;
