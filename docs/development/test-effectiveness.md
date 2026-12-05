@@ -2458,3 +2458,8 @@ platform failure:
   process fixture shared across modules lives in support rather than in a
   different test module. The replacement-rewind test takes its authored
   floor poison before drinking; it still checks the exact injury and rewind.
+
+The qualification repair also needed the repository tooling lint to catch a
+helper import below module constants and a redundant module-level wizard token
+import. Only import placement and scope changed; the locally scoped wizard
+helpers used by the tests remain in place.

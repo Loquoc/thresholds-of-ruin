@@ -37,15 +37,13 @@ from process_work_budget import ProcessWorkBudget
 from rogue_roster_package import PRODUCTION, encounter_sources
 from scalar_wire import u64
 from status_condition_package import combat, observation, checkpoint, actor_creature
+from unexamined_item_process_support import place_unexamined_start_items, take_unexamined_start_items
 
 
 GAZE = "rogue.confusing_gaze"
 CONFUSED = "rogue.confused"
 SEARCH = "rogue.search"
 WITNESS = "Authored perception witness"
-
-
-from unexamined_item_process_support import place_unexamined_start_items, take_unexamined_start_items
 
 
 def perception_package(test, species, arm, *, turn_ticks=25, cancellation=False):

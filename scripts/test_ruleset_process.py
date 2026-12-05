@@ -3,7 +3,7 @@ import json
 import shutil
 import subprocess
 
-from process_harness import ProcessTestCase, ROOT, WIZARD_TOKEN
+from process_harness import ProcessTestCase, ROOT
 from ruleset_sources import load_rules
 
 
