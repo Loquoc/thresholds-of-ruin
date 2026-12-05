@@ -21,7 +21,7 @@ def override(*path):
 
 
 class RogueProjectileContent(unittest.TestCase):
-    def test_spear_retains_melee_and_generation_with_expert_only_durable_throw(self):
+    def test_spear_retains_melee_and_generation_with_durable_throw(self):
         item = source("catalog/items.toml")["items"]["rogue.spear"]
         self.assertEqual(item["equipment_generation"], {"kind": "weapon", "curse_percent": 10,
                          "enchant_percent": 5, "minimum": 1, "maximum": 3})
@@ -33,16 +33,17 @@ class RogueProjectileContent(unittest.TestCase):
                                                 "sides": 3, "bonus": 0}}]}})
         self.assertIn("weapon_profile", item["equipment"])
         self.assertEqual(item["equipment"]["weapon_profile"], {
-            "expertise": "rogue.spear", "base_traits": [], "expert_traits": {
-                "add": [{"kind": "thrown", "range": {"short_feet": 20, "long_feet": 60}}],
-                "remove": []}, "thrown_payload": {"recovery": "recoverable", "damage": {
+            "expertise": "rogue.spear", "base_traits": [
+                {"kind": "thrown", "range": {"short_feet": 20, "long_feet": 60}},
+                {"kind": "throw_disadvantage"}], "expert_traits": {
+                "add": [], "remove": ["throw_disadvantage"]}, "thrown_payload": {"recovery": "recoverable", "damage": {
                     "primary": {"category": "keen", "sides": 6}, "components": [
                         {"category": "keen", "amount": {"type": "rolled", "count": 1,
                                                         "sides": 6, "bonus": 0}}]}}})
         self.assertNotIn("projectile", item)
         self.assertEqual(item["equipment"]["modifiers"], [])
 
-    def test_dagger_retains_damage_and_timing_with_expert_only_throw_and_offhand(self):
+    def test_dagger_retains_damage_and_timing_with_throw_and_expert_offhand(self):
         equipment = source("catalog/items.toml")["items"]["rogue.dagger"]["equipment"]
         self.assertEqual(equipment["attack"], {
             "skill": "light_weaponry", "bonus": 0, "wind_up": 60, "recovery": 40,
@@ -51,9 +52,10 @@ class RogueProjectileContent(unittest.TestCase):
                                                 "sides": 6, "bonus": 0}}]}})
         self.assertIn("weapon_profile", equipment)
         self.assertEqual(equipment["weapon_profile"], {
-            "expertise": "rogue.knife", "base_traits": [], "expert_traits": {
-                "add": [{"kind": "thrown", "range": {"short_feet": 20, "long_feet": 60}},
-                        {"kind": "offhand"}], "remove": []}})
+            "expertise": "rogue.knife", "base_traits": [
+                {"kind": "thrown", "range": {"short_feet": 20, "long_feet": 60}},
+                {"kind": "throw_disadvantage"}], "expert_traits": {
+                "add": [{"kind": "offhand"}], "remove": ["throw_disadvantage"]}})
 
     def test_shortbow_owns_range_two_handed_requirement_and_expert_quickdraw(self):
         items = source("catalog/items.toml")["items"]
@@ -109,14 +111,15 @@ class RogueProjectileContent(unittest.TestCase):
             self.assertNotIn("cooldown", ability)
 
     def test_expertises_are_choices_with_explicit_combat_prices_and_no_automatic_grants(self):
-        for name in ("knife", "shortbow", "spear", "dart"):
+        for name in ("knife", "shortbow", "spear", "dart", "shuriken"):
             self.assertEqual(override("expertises", "rogue." + name), {
                 "id": "rogue." + name, "name": name.title(), "category": "equipment"})
         self.assertEqual(override("growth", "threat", "overrides"), [
             {"source": {"kind": "expertise", "id": "rogue.knife"}, "points": 10},
             {"source": {"kind": "expertise", "id": "rogue.shortbow"}, "points": 10},
             {"source": {"kind": "expertise", "id": "rogue.spear"}, "points": 10},
-            {"source": {"kind": "expertise", "id": "rogue.dart"}, "points": 10}])
+            {"source": {"kind": "expertise", "id": "rogue.dart"}, "points": 10},
+            {"source": {"kind": "expertise", "id": "rogue.shuriken"}, "points": 10}])
         shared = tomllib.loads((ROOT / "crates/simulation/data/default-ruleset.toml").read_text())
         self.assertEqual(shared["growth"]["threat"]["expertise"], 0)
         pool = next(row for row in shared["point_pools"] if row["id"] == "advancement")
@@ -153,7 +156,10 @@ class RogueProjectileContent(unittest.TestCase):
         for name, (primary, amount, count, sides) in expected.items():
             identity = "rogue." + name
             dart = name == "dart"
-            basic_traits = [{"kind": "thrown", "range": {"short_feet": 15, "long_feet": 45}}] if dart else []
+            regular_range = {"short_feet": 20, "long_feet": 60}
+            base_range = {"short_feet": 15, "long_feet": 45} if dart else regular_range
+            basic_traits = [{"kind": "thrown", "range": base_range}]
+            expert_add = [{"kind": "thrown", "range": regular_range}] if dart else [{"kind": "fast_throw"}]
             with self.subTest(identity=identity):
                 self.assertTrue(identity in items, f"Missing standalone inventory weapon {identity}")
                 self.assertEqual(items[identity], {
@@ -165,9 +171,9 @@ class RogueProjectileContent(unittest.TestCase):
                         "skill": "light_weaponry", "bonus": 0, "wind_up": 60, "recovery": 40,
                         "damage": {"primary": primary, "components": [
                             {"category": "keen", "amount": amount}]}}, "weapon_profile": {
-                        "expertise": "rogue.dart" if dart else "rogue.knife",
+                        "expertise": identity,
                         "base_traits": basic_traits, "expert_traits": {
-                            "add": [{"kind": "thrown", "range": {"short_feet": 20, "long_feet": 60}}],
+                            "add": expert_add,
                             "remove": ["thrown"] if dart else []}, "thrown_payload": {"recovery": "consumed_on_hit",
                             "damage": {"primary": {"category": "keen", "sides": sides}, "components": [
                                 {"category": "keen", "amount": {"type": "rolled", "count": count,

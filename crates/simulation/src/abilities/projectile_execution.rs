@@ -4,7 +4,6 @@ use super::*;
 use crate::conditions::TokenReservation;
 use crate::creatures::CheckContext;
 use crate::rules::{CheckActor, DefenseKind};
-use crate::weapon_profiles::RangeClassification;
 use crate::{ActorId, Game, GameError};
 use std::collections::BTreeMap;
 
@@ -49,11 +48,9 @@ impl Game {
         intention: Option<crate::IntentionId>,
     ) -> Result<Outcome, GameError> {
         let invalid = || GameError::Rule(RuleError::InvalidPlan);
-        let range_penalty = match projectile.range.classify(distance_feet) {
-            RangeClassification::Normal => 0,
-            RangeClassification::Disadvantage => 1,
-            RangeClassification::Unavailable => return Err(invalid()),
-        };
+        let penalty = projectile
+            .check_penalty(self.content.rules(), distance_feet)
+            .ok_or_else(invalid)?;
         crate::diagnostics::strike_resolution();
         self.release_control_hold(target)?;
         let awareness = self.capture_attack_awareness(projectile.actor, target)?;
@@ -92,9 +89,7 @@ impl Game {
             threshold: CheckThreshold::Fixed {
                 value: i64::from(creature.derived().defenses.physical),
             },
-            edge: edge
-                .checked_sub(range_penalty + i64::from(projectile.threatened))
-                .ok_or_else(invalid)?,
+            edge: edge.checked_sub(penalty).ok_or_else(invalid)?,
         };
         let plan = ResolutionPlan::ProjectileEncounter {
             projectile,

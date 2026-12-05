@@ -77,6 +77,8 @@ pub enum WeaponTraitKind {
     Offhand,
     Quickdraw,
     Thrown,
+    ThrowDisadvantage,
+    FastThrow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -86,6 +88,8 @@ pub enum WeaponTrait {
     Offhand,
     Quickdraw,
     Thrown { range: RangeBands },
+    ThrowDisadvantage,
+    FastThrow,
 }
 
 impl WeaponTrait {
@@ -95,6 +99,8 @@ impl WeaponTrait {
             Self::Offhand => WeaponTraitKind::Offhand,
             Self::Quickdraw => WeaponTraitKind::Quickdraw,
             Self::Thrown { .. } => WeaponTraitKind::Thrown,
+            Self::ThrowDisadvantage => WeaponTraitKind::ThrowDisadvantage,
+            Self::FastThrow => WeaponTraitKind::FastThrow,
         }
     }
 }
@@ -110,12 +116,16 @@ impl<'de> Deserialize<'de> for WeaponTrait {
             Offhand {},
             Quickdraw {},
             Thrown { range: RangeBands },
+            ThrowDisadvantage {},
+            FastThrow {},
         }
         Ok(match crate::bounded::named_map(d)? {
             Fields::TwoHanded {} => Self::TwoHanded,
             Fields::Offhand {} => Self::Offhand,
             Fields::Quickdraw {} => Self::Quickdraw,
             Fields::Thrown { range } => Self::Thrown { range },
+            Fields::ThrowDisadvantage {} => Self::ThrowDisadvantage,
+            Fields::FastThrow {} => Self::FastThrow,
         })
     }
 }
@@ -223,6 +233,7 @@ impl<'de> Deserialize<'de> for WeaponProfileSpec {
 pub enum WeaponProfileError {
     InvalidRange,
     InvalidThrownPayload,
+    ThrowModifierWithoutThrown,
     TooManyTraits,
     DuplicateTrait(WeaponTraitKind),
     MissingBaseTrait(WeaponTraitKind),
@@ -237,6 +248,9 @@ impl std::fmt::Display for WeaponProfileError {
             ),
             Self::InvalidThrownPayload => {
                 f.write_str("thrown payload requires valid primary damage and a thrown state")
+            }
+            Self::ThrowModifierWithoutThrown => {
+                f.write_str("throw modifiers require a Thrown trait in the effective state")
             }
             Self::TooManyTraits => f.write_str("weapon trait collection exceeds limit"),
             Self::DuplicateTrait(kind) => write!(f, "duplicate weapon trait: {kind:?}"),
@@ -295,6 +309,16 @@ impl WeaponProfileSpec {
         // Removal first permits an explicit replacement, such as a new thrown range.
         expert_traits.extend_from_slice(&self.expert_traits.add);
         validate_traits(&expert_traits)?;
+        for traits in [&self.base_traits, &expert_traits] {
+            if (traits.contains(&WeaponTrait::ThrowDisadvantage)
+                || traits.contains(&WeaponTrait::FastThrow))
+                && !traits
+                    .iter()
+                    .any(|value| matches!(value, WeaponTrait::Thrown { .. }))
+            {
+                return Err(WeaponProfileError::ThrowModifierWithoutThrown);
+            }
+        }
         if self.thrown_payload.as_ref().is_some_and(|payload| {
             payload.validate_shape().is_err()
                 || !self
@@ -418,6 +442,12 @@ impl EffectiveWeaponProfile {
             WeaponTrait::Thrown { range } => Some(*range),
             _ => None,
         })
+    }
+    pub(crate) fn throw_disadvantage(&self) -> bool {
+        self.traits.contains(&WeaponTrait::ThrowDisadvantage)
+    }
+    pub(crate) fn fast_throw(&self) -> bool {
+        self.traits.contains(&WeaponTrait::FastThrow)
     }
     pub fn thrown_payload(&self) -> Option<&crate::projectile_profiles::ThrownPayload> {
         self.thrown()?;

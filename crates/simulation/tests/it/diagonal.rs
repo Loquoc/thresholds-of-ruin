@@ -37,6 +37,141 @@ fn diagonal_cost_and_one_clear_side() {
 }
 
 #[test]
+fn diagonal_steps_past_a_non_hostile_when_the_other_side_is_a_wall() {
+    let (mut game, actor) = game(100);
+    let neighbor = game
+        .spawn_actor(cell(1, 2), NonZeroU64::new(200).unwrap())
+        .unwrap();
+    assert!(!game.hostile(actor, neighbor));
+    game.set_wall(cell(2, 1), true).unwrap();
+
+    game.act(actor, Action::Move(Direction::NorthWest)).unwrap();
+
+    game.act(neighbor, Action::Wait).unwrap();
+    assert_eq!(game.tick(), 142);
+    assert_eq!(game.observe(actor).unwrap().location, cell(1, 1));
+    assert_eq!(game.observe(neighbor).unwrap().location, cell(1, 2));
+}
+
+#[test]
+fn a_squeeze_cannot_enter_an_occupied_destination() {
+    let (mut game, actor) = game(100);
+    for at in [cell(1, 2), cell(1, 1)] {
+        game.spawn_actor(at, NonZeroU64::new(100).unwrap()).unwrap();
+    }
+    game.set_wall(cell(2, 1), true).unwrap();
+    let before = game.clone();
+    assert!(game.act(actor, Action::Move(Direction::NorthWest)).is_err());
+    assert_eq!(game, before);
+}
+
+fn hostile_squeeze(seed: u64) -> (Game, tor_simulation::ActorId, tor_simulation::ActorId) {
+    use std::collections::{BTreeMap, BTreeSet};
+    use tor_simulation::{
+        attributes::{ManaBinding, Skill},
+        creatures::{Content, CreatureBuild, CreatureSize, DisplacementProfile, ScenarioCatalog},
+        progression::{HdLedger, HdSource},
+        CreatureIdentity,
+    };
+
+    let mut mover = super::creature_fixture::species();
+    mover.id = tor_simulation::content_ids::SpeciesId::new("squeeze_mover").unwrap();
+    let mut yeti = mover.clone();
+    yeti.id = tor_simulation::content_ids::SpeciesId::new("squeeze_yeti").unwrap();
+    yeti.displacement = Some(DisplacementProfile {
+        size: CreatureSize::Large,
+        anchored: false,
+    });
+    let content = Content::new(
+        super::creature_fixture::ruleset(),
+        ScenarioCatalog {
+            species: BTreeMap::from([
+                (mover.id.clone(), mover.clone()),
+                (yeti.id.clone(), yeti.clone()),
+            ]),
+            templates: Default::default(),
+        },
+    )
+    .unwrap();
+    let world = World::new(
+        vec![Region {
+            id: RegionId(1),
+            name: "room".into(),
+            bounds: Extent::new(5, 5, 1).unwrap(),
+        }],
+        vec![],
+    )
+    .unwrap();
+    let mut game = Game::new(world, seed, content.clone());
+    let player = game
+        .spawn_actor(cell(2, 2), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    let blocker = game
+        .spawn_actor(cell(1, 2), NonZeroU64::new(200).unwrap())
+        .unwrap();
+    for (id, species, faction) in [(player, mover, "delver"), (blocker, yeti, "yeti")] {
+        let build = CreatureBuild::new(
+            content.clone(),
+            species.id,
+            HdLedger::seeded(vec![HdSource::Racial], 42).unwrap(),
+            ManaBinding::Intellect,
+            [Skill::Deception, Skill::Persuasion],
+        )
+        .unwrap();
+        game.configure_creature(
+            id,
+            CreatureIdentity {
+                corpse_identity: "item.corpse.test.figure".parse().unwrap(),
+                name: faction.into(),
+                faction: faction.into(),
+            },
+            build,
+        )
+        .unwrap();
+    }
+    game.configure_run(
+        player,
+        BTreeSet::from([player]),
+        BTreeMap::from([("delver".into(), BTreeSet::from(["yeti".into()]))]),
+    )
+    .unwrap();
+    game.set_wall(cell(2, 1), true).unwrap();
+    assert!(game.hostile(player, blocker));
+    (game, player, blocker)
+}
+
+#[test]
+fn hostile_squeeze_spends_one_move_on_success_or_failure_and_prefers_the_open_side() {
+    let mut success = false;
+    let mut failure = false;
+    for seed in 1..=32 {
+        let (mut game, player, blocker) = hostile_squeeze(seed);
+        let mut clear = game.clone();
+        clear
+            .act(player, Action::Move(Direction::SouthWest))
+            .unwrap();
+        assert_eq!(clear.observe(player).unwrap().location, cell(1, 3));
+        clear.act(blocker, Action::Wait).unwrap();
+
+        game.act(player, Action::Move(Direction::NorthWest))
+            .unwrap();
+        match game.observe(player).unwrap().location {
+            at if at == cell(1, 1) => success = true,
+            at if at == cell(2, 2) => failure = true,
+            unexpected => panic!("unexpected squeeze position: {unexpected:?}"),
+        }
+        game.act(blocker, Action::Wait).unwrap();
+        assert_eq!(game.tick(), clear.tick());
+        assert!(game.tick() > 0);
+        assert_eq!(game.observe(blocker).unwrap().location, cell(1, 2));
+    }
+    assert!(
+        success && failure,
+        "the fixed seed cohort exercises both outcomes"
+    );
+}
+
+#[test]
 fn blocked_corners_and_overflow_are_atomic() {
     let (mut game, actor) = game(100);
     game.set_wall(cell(2, 1), true).unwrap();
@@ -87,10 +222,9 @@ fn travel_uses_diagonals() {
 }
 
 #[test]
-fn actors_and_closed_doors_block_sides_but_items_do_not() {
+fn closed_doors_and_walls_block_diagonal_sides_but_items_do_not() {
     let (mut game, actor) = game(100);
-    game.spawn_actor(cell(2, 1), NonZeroU64::new(100).unwrap())
-        .unwrap();
+    game.set_wall(cell(2, 1), true).unwrap();
     game.place_door(cell(3, 2), false, game.door_clearance(cell(3, 2)))
         .unwrap();
     let before = game.clone();

@@ -86,10 +86,10 @@ class RogueSpearProcesses(ProcessTestCase):
         self.assertFalse(initial["state"]["wizard_game"])
         self.replies = []
         text = self.text()
-        start = len(self.replies)
-        self.assertIn("No choices", text.command("throw"))
-        self.assertEqual(self.reply("projectile_choices", start)["page"]["choices"], [])
-        text.command("cancel")
+        self.assertFalse(any(row["expertise"]["id"] == "rogue.spear"
+                             for row in observation(initial)["combat"]["own_stats"]["expertises"]))
+        self.choose(text, spear(initial)["id"], "east")
+        text.command("no")
         self.assertDisclosedStateEqual(self.snapshot()["state"], initial["state"])
         self.assertIn("Starting skills", text.command("advancement"))
         self.assertIn("Confirm", text.command("advancement purchase 2 advancement expertise rogue.spear"))

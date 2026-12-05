@@ -17,6 +17,7 @@ struct PreparedAction {
     kind: OutcomeKind,
     new_orientation: u8,
     ordinary_movement: Option<tor_world::Direction>,
+    squeeze_dc: Option<i32>,
     requested_destination: Option<(tor_world::Location, u8)>,
     bear_trap_struggle: bool,
     stair_landings: Vec<(tor_world::Location, u8)>,
@@ -333,6 +334,7 @@ impl Game {
         candidate.begin_action_boundary(id)?;
         candidate.redirect_confused_movement(&mut prepared);
         candidate.check_plane_glide(&mut prepared)?;
+        candidate.check_diagonal_squeeze(&mut prepared)?;
         candidate.select_stair_landing(&mut prepared);
         candidate.on_action_committed()?;
         if let Some(binding) = &prepared.human_operands {
@@ -400,6 +402,26 @@ impl Game {
         Ok(())
     }
 
+    fn check_diagonal_squeeze(&mut self, prepared: &mut PreparedAction) -> Result<(), GameError> {
+        let Some(dc) = prepared
+            .squeeze_dc
+            .filter(|_| matches!(prepared.kind, OutcomeKind::Moved { .. }))
+        else {
+            return Ok(());
+        };
+        if self.resolve_hazard_skill_check_in_transaction(
+            prepared.actor,
+            crate::attributes::Skill::Agility,
+            dc,
+        )? {
+            return Ok(());
+        }
+        prepared.kind = OutcomeKind::Waited;
+        prepared.new_orientation = self.actors[&prepared.actor].orientation;
+        prepared.requested_destination = None;
+        Ok(())
+    }
+
     /// The original action and its admitted movement context have already been
     /// validated. Draw only on the transaction candidate: any later failure
     /// rolls back the sample together with the movement, time and other effects.
@@ -446,9 +468,12 @@ impl Game {
         let actor = &self.actors[&prepared.actor];
         let from = actor.location;
         let orientation = actor.orientation;
-        if let Some((to, orientation)) = selected
-            .and_then(|direction| self.actor_physical_translation(prepared.actor, direction))
+        prepared.squeeze_dc = None;
+        if let Some(movement) =
+            selected.and_then(|direction| self.movement_candidate(prepared.actor, direction, false))
         {
+            let (to, orientation) = movement.destination;
+            prepared.squeeze_dc = movement.squeeze_dc;
             prepared.kind = OutcomeKind::Moved { from, to };
             prepared.new_orientation = orientation;
         } else {
@@ -497,6 +522,7 @@ impl Game {
             .ready_at
             .checked_add(debt)
             .ok_or(GameError::Schedule(crate::ScheduleError::TimeExhausted))?;
+        self.check_diagonal_squeeze(&mut prepared)?;
         self.select_stair_landing(&mut prepared);
         self.on_action_committed()?;
         self.apply_action_effect(&prepared)?;
@@ -723,6 +749,7 @@ impl Game {
         let mut planned = None;
         let mut transfer = None;
         let mut touches = Vec::new();
+        let mut squeeze_dc = None;
         let mut requested_destination = struggling.then_some((actor.location, actor.orientation));
         let mut stair_landings = Vec::new();
         let (kind, duration) = match action.clone() {
@@ -824,7 +851,9 @@ impl Game {
                 )
             }
             Action::Move(direction) => {
-                let mut destination = self.actor_translation(id, direction);
+                let movement = self.movement_candidate(id, direction, true);
+                squeeze_dc = movement.and_then(|movement| movement.squeeze_dc);
+                let mut destination = movement.map(|movement| movement.destination);
                 if let Some((landing, orientation)) = (destination.is_none()
                     && entry != ActionEntry::ReplayFailed)
                     .then(|| self.abstract_stair_destination(id, direction))
@@ -911,6 +940,7 @@ impl Game {
             plan: planned,
             transfer,
             ordinary_movement,
+            squeeze_dc,
             requested_destination,
             bear_trap_struggle: struggling,
             stair_landings,

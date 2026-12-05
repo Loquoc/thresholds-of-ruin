@@ -204,21 +204,21 @@ using the [pinned weapon dice](https://github.com/phs/rogue/blob/c7c119f893bd2f8
 mace 2d4, long sword 3d4, dagger 1d6, two handed sword 4d4 and spear 2d3.
 All currently use 60 wind-up / 40 recovery ticks. This common timing and the TOR
 skill/damage-category mapping are conservative provisional tuning, not Rogue
-attack-speed claims. The dagger's typed profile adds Thrown 20/60 feet and
-Offhand only while Knife expertise is active; its existing LightWeaponry 1d6 Keen
-melee math and 60/40 timing are unchanged. A thrown dagger remains recoverable
-on a successful hit. The spear likewise gains expert-only Throw after an ordinary
-Spear expertise purchase: its explicit thrown payload is 1d6 Keen, while melee
-remains HeavyWeaponry 2d3 Keen. Its 20/60-foot range, 60/40 timing and recoverable
-hit policy are TOR handling choices. It is a singleton weapon, not ammunition or
-a stack; existing exact-item holds, curse restrictions and landing rules apply.
-Neither spear availability nor starting expertise is changed.
+attack-speed claims. Dagger and spear can both be thrown 20/60 feet without
+expertise, with one extra disadvantage independent of distance. Knife expertise
+removes that penalty for a dagger and permits Offhand; Spear expertise removes it
+for a spear. Dagger melee remains LightWeaponry 1d6 Keen. Spear melee remains
+HeavyWeaponry 2d3 Keen, with its own thrown payload of 1d6 Keen. Both weapons
+remain recoverable after a hit and use 60/40 timing. Starting expertise and spear
+availability are unchanged.
 
 The `rogue.dart` and `rogue.shuriken` items are standalone stackable weapons,
 not ammunition. Dart melee is fixed 1 Keen (not an invalid one-sided die) and its
 throw is 1d3 Keen. Its base Throw range is 15/45 feet and Dart expertise
-increases it to 20/60 feet. Shuriken melee is 1d2 Keen, and Knife expertise
-unlocks its 2d4 Keen throw at 20/60 feet. Both use 60/40 timing.
+increases it to 20/60 feet. Shuriken melee is 1d2 Keen, and anyone can throw one
+for 2d4 Keen at 20/60 feet. Shuriken expertise grants Fast for that throw alone,
+halving wind-up and recovery from 60/40 to 30/20 ticks before other timing
+modifiers. It leaves melee timing at 60/40.
 These handling choices and damage categories are TOR adaptations; expertise is
 not free. A successful hit consumes the thrown unit. Misses use ordinary bounded
 floor recovery, including loss when no legal landing exists. Birth conditions,

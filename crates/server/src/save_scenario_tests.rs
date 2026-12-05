@@ -1,4 +1,23 @@
 #[test]
+fn stored_throw_traits_round_trip_exact_named_vocabulary() {
+    use super::{Borrowed, Owned};
+    for kind in ["throw_disadvantage", "fast_throw"] {
+        let value = serde_json::json!({"kind":kind});
+        let trait_: Owned<source::WeaponTrait> = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(Borrowed(&trait_.0)).unwrap(), value);
+        let invalid = serde_json::json!({"kind":kind,"range":{"short_feet":20,"long_feet":60}});
+        assert!(serde_json::from_value::<Owned<source::WeaponTrait>>(invalid).is_err());
+        let value = serde_json::json!(kind);
+        let trait_kind: Owned<source::WeaponTraitKind> =
+            serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(Borrowed(&trait_kind.0)).unwrap(),
+            value
+        );
+    }
+}
+
+#[test]
 fn stored_seeded_item_pairs_and_appearance_entries_round_trip_independent_schema() {
     use super::{Borrowed, Owned};
     let item: source::Item =
@@ -412,7 +431,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (79, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
+        (80, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
     );
 }
 

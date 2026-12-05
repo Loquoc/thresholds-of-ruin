@@ -97,6 +97,27 @@ fn references_require_known_equipment_expertise() {
     }
 }
 #[test]
+fn throw_modifiers_require_thrown_in_each_effective_state() {
+    for modifier in [WeaponTrait::ThrowDisadvantage, WeaponTrait::FastThrow] {
+        let mut authored = spec();
+        authored.base_traits.push(modifier);
+        assert_eq!(
+            authored.validate(&rules()).unwrap_err(),
+            WeaponProfileError::ThrowModifierWithoutThrown
+        );
+        authored
+            .base_traits
+            .push(WeaponTrait::Thrown { range: range() });
+        assert!(authored.validate(&rules()).is_ok());
+        authored.expert_traits.remove.push(WeaponTraitKind::Thrown);
+        assert_eq!(
+            authored.validate(&rules()).unwrap_err(),
+            WeaponProfileError::ThrowModifierWithoutThrown
+        );
+    }
+}
+
+#[test]
 fn only_active_expertise_applies_typed_trait_changes() {
     let mut s = spec();
     s.base_traits = vec![WeaponTrait::TwoHanded];
