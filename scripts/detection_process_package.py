@@ -98,7 +98,29 @@ def prepare(test, *, paging=False, mapping=False, certified=True):
     # when an actual process test runs, never during pure fixture tests/import.
     from discovery_package import write_package
     data = fixture(paging=paging, mapping=mapping, certified=certified)
+    for item in data["regions"][0]["items"]:
+        # These are unexamined test doses, not genuinely known starting gear.
+        item.pop("carried_by", None)
     return write_package(test, data, data["manifest"]["id"])
+
+
+def acquire_doses(test, owner, peer, frame, settle, *, mapping=False):
+    """Acquire the intended unknown doses by ordinary pickup before testing use."""
+    quantities = {str(quantity) for _, _, quantity in DOSES.values()}
+    if mapping:
+        quantities.add("2")
+    rows = [row["item"] for row in frame["state"]["observation"]["ground_items"]
+            if row["item"]["class"] in {"potion", "scroll"}
+            and row["item"]["quantity"] in quantities]
+    test.assertCountEqual((item["quantity"] for item in rows), quantities)
+    test.assertTrue(all(not item["identified"] for item in rows))
+    for item in rows:
+        taken = test.act(owner, {"type": "take", "item": item["id"], "quantity": None})
+        test.assertIsNone(taken["error"])
+        frame = settle(owner, peer)
+    inventory = frame["state"]["observation"]["inventory"]
+    test.assertCountEqual((item["quantity"] for item in inventory if not item["identified"]), quantities)
+    return frame
 
 
 def initial_doses(test, frame):

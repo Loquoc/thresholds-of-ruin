@@ -308,6 +308,38 @@ pub struct EffectObjectOrigin {
     pub(crate) observers: std::collections::BTreeMap<ActorId, Option<u64>>,
 }
 
+/// The internal origin of a spatial cue. Environmental effects are not abilities
+/// and do not permit a caster or an ability reference on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpatialEffectSource {
+    Ability(crate::content_ids::AbilityId),
+    Teleport(TeleportEndpoint),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeleportEndpoint {
+    Departure,
+    Arrival,
+}
+
+impl TeleportEndpoint {
+    pub(crate) fn appearance(self) -> EffectAppearance {
+        match self {
+            Self::Departure => EffectAppearance::Flash,
+            Self::Arrival => EffectAppearance::Halo,
+        }
+    }
+
+    pub(crate) fn style(self) -> &'static str {
+        match self {
+            Self::Departure => "teleport.departure",
+            Self::Arrival => "teleport.arrival",
+        }
+    }
+}
+
 /// Authoritative traversed geometry. Segments never bridge a topology discontinuity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -316,7 +348,7 @@ pub struct SpatialEffect {
     /// Resolved contact endpoint, if any. Its event-time identity gates path disclosure.
     #[serde(deserialize_with = "crate::bounded::required_option")]
     pub target: Option<ActorId>,
-    pub ability: crate::content_ids::AbilityId,
+    pub source: SpatialEffectSource,
     pub source_disclosure: SourceAbilityDisclosure,
     pub tick: u64,
     pub timing: EffectTiming,

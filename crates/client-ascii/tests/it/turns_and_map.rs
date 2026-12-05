@@ -2464,6 +2464,74 @@ fn ascii_animation_long_paths_expire_and_areas_are_not_fake_projectiles() {
     assert!(a.glyphs(&view()).is_empty());
 }
 
+fn teleport_area(form: EffectAppearance, style: &str, xs: &[i32]) -> CombatEventView {
+    let mut event = visual_event(EffectDelivery::Area, vec![path(xs)]);
+    let CombatEventView::Effect { presentation, .. } = &mut event else {
+        unreachable!()
+    };
+    presentation.form = form;
+    presentation.style = Some(style.into());
+    event
+}
+
+#[test]
+fn ascii_teleport_points_are_visible_cosmetics_only() {
+    use std::time::Duration;
+
+    for (form, style, glyph) in [
+        (EffectAppearance::Flash, "teleport.departure", '*'),
+        (EffectAppearance::Halo, "teleport.arrival", 'o'),
+    ] {
+        let mut a = app();
+        let original = a.state.as_ref().unwrap().state().clone();
+        let mut canvas = render::Canvas::default();
+        canvas.draw(&a);
+        let baseline = canvas.pixels.clone();
+        show_effect(&mut a, teleport_area(form, style, &[-1]));
+        let o = &original.observation;
+        let glyphs = a.playback.glyphs(o, &a.palette);
+        assert_eq!(glyphs.len(), 1, "{style} should paint one endpoint");
+        assert_eq!(
+            (glyphs[0].position, glyphs[0].glyph),
+            (path(&[-1])[0], glyph)
+        );
+        canvas.draw(&a);
+        assert!(canvas.pixels != baseline);
+        let mut hidden = o.clone();
+        hidden
+            .visible_cells
+            .retain(|cell| cell.position != path(&[-1])[0]);
+        assert!(a.playback.glyphs(&hidden, &a.palette).is_empty());
+        a.playback.advance(Duration::from_millis(179));
+        assert_eq!(a.playback.glyphs(o, &a.palette).len(), 1);
+        a.playback.advance(Duration::from_millis(1));
+        canvas.draw(&a);
+        assert!(canvas.pixels == baseline);
+        assert_eq!(*a.state.as_ref().unwrap().state(), original);
+    }
+}
+
+#[test]
+fn ascii_teleport_point_rejects_other_areas() {
+    let mut a = tor_client_ascii::effects::EffectAnimations::default();
+    for (form, style, xs) in [
+        (EffectAppearance::Halo, "teleport.departure", &[-1][..]),
+        (EffectAppearance::Flash, "other.departure", &[-1][..]),
+        (EffectAppearance::Flash, "teleport.departure", &[-1, 0][..]),
+    ] {
+        push_effect(&mut a, teleport_area(form, style, xs));
+        assert!(a.glyphs(&view()).is_empty(), "{style} should not paint");
+    }
+
+    let mut mismatch = teleport_area(EffectAppearance::Halo, "teleport.arrival", &[-1]);
+    let CombatEventView::Effect { anchors, .. } = &mut mismatch else {
+        unreachable!()
+    };
+    anchors[0].position = path(&[0])[0];
+    push_effect(&mut a, mismatch);
+    assert!(a.glyphs(&view()).is_empty(), "anchor must match point");
+}
+
 #[test]
 fn ascii_effects_reject_ambiguous_portal_anchors_and_use_current_frame_direction() {
     let mut a = tor_client_ascii::effects::EffectAnimations::default();

@@ -165,7 +165,7 @@ pub struct Snapshot {
 fn read_events<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<crate::combat::CombatEvent>, D::Error> {
-    Ok(crate::bounded::Bounded::<crate::combat::CombatEvent, { crate::limits::EVENTS_PER_BATCH }>::deserialize(d)?.0)
+    Ok(crate::bounded::Bounded::<crate::combat::CombatEvent, { crate::limits::TOTAL_EVENT_BATCH }>::deserialize(d)?.0)
 }
 
 /// Frequently changing active-floor clocks must not duplicate the large prepared

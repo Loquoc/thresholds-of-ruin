@@ -22,7 +22,7 @@ from first_contact_catalog_package import prepare as prepare_imported_first_cont
 from torch_catalog_package import prepare as prepare_imported_torch
 from haste_catalog_package import prepare as prepare_imported_haste
 from growth_catalog_package import prepare as prepare_imported_growth
-from hallucination_catalog_package import prepare as prepare_imported_hallucination
+from hallucination_catalog_package import acquire_doses as acquire_hallucination_doses, prepare as prepare_imported_hallucination
 import detection_process_package as detection
 import polymorph_process_package as polymorph
 from hallucination_package import FIRST_DISGUISE_TICKS, assert_sample as assert_hallucination_sample, initial_items as hallucination_initial_items
@@ -90,6 +90,95 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         moved = self.act(player, {"type": "move", "direction": "east"})
         self.assertIsNone(moved["error"])
         self.assertEqual(int(observation(moved)["tick"]) - int(observation(start)["tick"]), 72)
+
+    @non_graphical
+    def test_starting_item_facts_are_private_instance_knowledge_and_replay(self):
+        package = self.package()
+        path = package / "scenario.toml"
+        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+        manifest["characters"][0]["loadout"] = [{"archetype": "ember", "quantity": 1}]
+        path.write_text(toml_source(manifest), encoding="utf-8")
+        checked = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        game = self.server("--checkpoint-interval", 0, scenario=package)
+        player, initial = self.client()
+        starter, = items(initial, "wand")
+        self.assertTrue(starter["identified"], "the first frame knows the starting identity")
+        self.assertEqual(charges(initial, starter["id"]), 3)
+
+        ground = next(row["item"] for row in observation(initial)["ground_items"]
+                      if row["item"]["class"] == "wand")
+        self.assertTrue(ground["identified"], "type knowledge extends to copies")
+        taken = self.act(player, {"type": "take", "item": ground["id"], "quantity": None})
+        self.assertIsNone(taken["error"])
+        carried = self.snapshot(player)
+        known, unknown = sorted((charges(carried, item["id"]) for item in items(carried, "wand")),
+                                key=lambda n: n is None)
+        self.assertEqual((known, unknown), (3, None), "fresh copies do not inherit charge facts")
+        unexamined, = [item for item in items(carried, "wand")
+                       if charges(carried, item["id"]) is None]
+        scroll = next(row["item"] for row in observation(carried)["ground_items"]
+                      if row["item"]["class"] == "scroll")
+        taken = self.act(player, {"type": "take", "item": scroll["id"], "quantity": "1"})
+        self.assertIsNone(taken["error"])
+        inventory_scroll, = items(taken, "scroll")
+        read = self.act(player, {"type": "read", "item": inventory_scroll["id"]})
+        self.assertIsNone(read["error"])
+        pending = interactions(self.snapshot(player))["identification"]
+        self.assertEqual(pending["items"], [unexamined["id"]],
+                         "fully known starting gear is not offered")
+        cancelled = self.act(player, {"type": "identify", "choice": pending["choice"], "item": None})
+        self.assertIsNone(cancelled["error"])
+        self.flush_save()
+        player.stop(save=False)
+        game.stop(save=False)
+        self.server("--checkpoint-interval", 0, seed=None)
+        _, reopened = self.client()
+        restored = [item for item in items(reopened, "wand") if item["identified"]]
+        self.assertEqual(len(restored), 2)
+        self.assertCountEqual([charges(reopened, item["id"]) for item in restored], [3, None])
+
+    @non_graphical
+    def test_rogue_starting_equipped_gear_discloses_actual_enchantments_and_condition(self):
+        self.server(scenario="rogue")
+        _, initial = self.client()
+        mace, = [item for item in items(initial, "weapon")
+                 if item["identity"] == "item.weapon.mace"]
+        armor, = items(initial, "armor")
+        self.assertEqual(mace["knowledge"]["buc"], "item.buc.uncursed")
+        self.assertEqual((mace["knowledge"]["enchantments"]["hit"],
+                          mace["knowledge"]["enchantments"]["damage"]), (1, 1))
+        self.assertEqual(armor["knowledge"]["buc"], "item.buc.uncursed")
+        self.assertEqual(armor["knowledge"]["condition"]["corrosion"], 0)
+        self.assertEqual(armor["knowledge"]["condition"]["armor_deterioration"], 0)
+        self.assertEqual(armor["knowledge"]["condition"]["protected"], False)
+        carried = {row["item"]: row for row in interactions(initial)["inventory"]}
+        self.assertIsNotNone(carried[mace["id"]]["equipped_slot"])
+        self.assertIsNotNone(carried[armor["id"]]["equipped_slot"])
+
+    @non_graphical
+    def test_first_dungeon_region_carried_blade_is_identified_from_first_frame(self):
+        game = self.server("--checkpoint-interval", 0, scenario="first-dungeon")
+        player, initial = self.client()
+
+        def starter_facts(frame):
+            blade, = items(frame, "weapon")
+            self.assertTrue(blade["identified"], "region-carried gear is also starting gear")
+            self.assertEqual(blade["identity"], "item.weapon.delver-blade")
+            self.assertEqual(blade["knowledge"]["buc"], "item.buc.uncursed")
+            self.assertEqual(blade["knowledge"]["enchantments"]["damage"], 0)
+            carried = {row["item"]: row for row in interactions(frame)["inventory"]}
+            self.assertEqual(carried[blade["id"]]["equipped_slot"], 0)
+
+        starter_facts(initial)
+        self.assertIsNone(self.act(player, {"type": "wait"})["error"])
+        self.flush_save()
+        player.stop(save=False)
+        game.stop(save=False)
+        self.server("--checkpoint-interval", 0, seed=None)
+        _, reopened = self.client()
+        starter_facts(reopened)
 
     def advance(self, subject, peers, predicate=settled):
         for _ in range(24):
@@ -262,6 +351,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         server = self.server("--checkpoint-interval", 1, scenario=package)
         owner, initial, relay = self.detection_client()
         peer, _ = self.client(actor=2)
+        initial = detection.acquire_doses(self, owner, peer, initial,
+                                          lambda a, b: self.advance(a, [b]), mapping=True)
         ids = detection.initial_doses(self, initial)
         ground = {row["item"]["class"]: row["item"]["id"] for row in observation(initial)["ground_items"]}
         positive = {}
@@ -543,28 +634,35 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                                   {"kind": "alter_equipment", "selection": {"kind": "slot", "slot": "body_armor", "class": "armor", "last": False}, "alteration": "enchant_armor"}]}},
         })
         manifest["appearance_pools"].update({"armor_pages": {"appearances": [{"name": "indigo page"}]}, "enchant_pages": {"appearances": [{"name": "silver page"}]}})
-        manifest["characters"][0].update({"known_identities": ["item.armor.mail"], "loadout": [
-            {"archetype": "mail", "quantity": 1, "equipped_slot": 1},
-            {"archetype": "mail", "quantity": 1},
-            {"archetype": "armor_identify", "quantity": 1},
-            {"archetype": "armor_enchant", "quantity": 2},
-        ]})
+        # These items must begin unexamined; starting gear is fully known.
+        manifest["characters"][0]["known_identities"] = ["item.armor.mail"]
         path.write_text(toml_source(manifest), encoding="utf-8")
         region_path = package / "regions/1.toml"
         region = tomllib.loads(region_path.read_text(encoding="utf-8"))
-        region["items"] = []
+        region["items"] = [
+            {"id": i, "at": [1, 2, 0], "archetype": name, "quantity": quantity}
+            for i, (name, quantity) in enumerate(
+                [("mail", 1), ("mail", 1), ("armor_identify", 1), ("armor_enchant", 2)], 10)
+        ]
         region_path.write_text(toml_source(region), encoding="utf-8")
         validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                    capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
         return package
 
+    def equip_unexamined_armor(self, text, probe):
+        for name in ("first ring mail", "ring mail", "indigo page", "silver page"):
+            self.assertIn("You pick up ", self.say(text, "take " + name))
+        self.assertIn("finish equipping", self.say(text, "wear first ring mail").lower())
+        return self.snapshot(probe)
+
     def test_native_inventory_explains_known_armor_protection(self):
         self.server(scenario=self.armor_package())
         text, _ = self.adventure()
+        probe, _ = self.client(observe=True)
+        initial = self.equip_unexamined_armor(text, probe)
         self.send(text, "read indigo page")
         text.until(lambda line: "choose an item to identify" in line.lower())
-        probe, initial = self.client(observe=True)
         worn = next(row["item"] for row in interactions(initial)["inventory"] if row["equipped_slot"] == 1)
         self.send(text, "identify #" + worn)
         text.until(lambda line: "you identify the ring mail" in line.lower())
@@ -579,8 +677,9 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
     def test_text_cursed_armor_enchantment_and_source_free_reopen(self):
         package = self.armor_package()
         server = self.server("--checkpoint-interval", 1, scenario=package)
-        probe, initial = self.client(observe=True)
+        probe, _ = self.client(observe=True)
         text, _ = self.adventure()
+        initial = self.equip_unexamined_armor(text, probe)
         worn = next(row["item"] for row in interactions(initial)["inventory"] if row["equipped_slot"] == 1)
         spare = next(row["id"] for row in items(initial, "armor") if row["id"] != worn)
         self.assertTrue(any(row["name"] == "indigo page" for row in items(initial, "scroll")))
@@ -600,11 +699,16 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         failed = self.snapshot(probe)
         self.assertEqual(row(failed, worn)["equipped_slot"], 1)
         self.assertTrue(row(failed, worn)["known_cursed"])
-        self.assertIsNone(row(failed, worn)["known_equipment"])
+        # Wearing normally measures armor reduction; the failed removal
+        # reveals the curse, not more numbers or the protection state.
+        self.assertIsNotNone(row(initial, worn)["known_equipment"])
+        self.assertEqual(row(failed, worn)["known_equipment"], row(initial, worn)["known_equipment"])
+        self.assertIsNone(row(failed, worn)["known_protected"])
         said("read indigo page", "choose an item to identify")
         said("identify #" + worn, "you identify the ring mail")
         identified = self.snapshot(probe)
         self.assertIsNotNone(row(identified, worn)["known_equipment"])
+        self.assertEqual(row(identified, worn)["known_protected"], False)
         self.assertIsNone(row(identified, spare)["known_equipment"])
         said("read silver page", "finish reading the silver page")
         enchanted = self.snapshot(probe)
@@ -666,22 +770,22 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         }
         manifest["appearance_pools"]["rings"] = {"appearances": [{"name": "agate ring"}]}
         manifest["archetypes"]["identify"]["readable"]["identify"] = ["ring", "wand"]
-        manifest["characters"][0]["loadout"] = [
-            {"archetype": "ring", "quantity": 1},
-            {"archetype": "ring", "quantity": 1},
-            {"archetype": "ember", "quantity": 1},
-            {"archetype": "identify", "quantity": 2},
-        ]
         path.write_text(toml_source(manifest), encoding="utf-8")
         region_path = package / "regions/1.toml"
         region = tomllib.loads(region_path.read_text(encoding="utf-8"))
-        region["items"] = []
+        # Ordinary pickup keeps the two rings and the device genuinely unknown.
+        region["items"] = [
+            {"id": i, "at": [1, 2, 0], "archetype": name, "quantity": quantity}
+            for i, (name, quantity) in enumerate(
+                [("ring", 1), ("ring", 1), ("ember", 1), ("identify", 2)], 10)
+        ]
         region_path.write_text(toml_source(region), encoding="utf-8")
         validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                    capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
         server = self.server("--checkpoint-interval", 1, scenario=package)
-        owner, initial = self.client()
+        owner, first = self.client()
+        initial = self.collect(owner, first)
         ring, spare = [item["id"] for item in items(initial, "ring")]
         wand = items(initial, "wand")[0]["id"]
         scroll = items(initial, "scroll")[0]["id"]
@@ -1215,23 +1319,25 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         server = self.server("--checkpoint-interval", 1, scenario=package)
         probe, initial = self.client(actor=1)
         peer, _ = self.client(actor=2)
+        initial = acquire_hallucination_doses(self, probe, peer, initial,
+                                              lambda a, b: self.advance(a, [b]))
+        start_tick = int(observation(initial)["tick"])
         ids = hallucination_initial_items(self, initial)
         initial_ground = observation(initial)["ground_items"][0]["item"]["id"]
         initial_actor = next(row["id"] for row in observation(initial)["visible_actors"]
                              if row["name"] == "actual visible peer")
         pending = self.act(probe, {"type": "drink", "item": ids["hallucination"]})
-        # Fresh saves do not have a checkpoint before the first durable record.
-        # Admission captures paid work at tick zero; the external peer still
-        # prevents its tick-100 effect, so this is a genuine pre-draw baseline.
+        # Admission captures paid work at the post-pickup tick. The external
+        # peer holds completion, so this is a genuine pre-draw baseline.
         self.assertIsNone(pending["error"])
-        self.assertEqual(observation(pending)["tick"], "0")
+        self.assertIn(int(observation(pending)["tick"]), (start_tick, start_tick + 50))
         self.assertIsNone(hallucination_condition(pending, "rogue.hallucinating"))
         self.assertTrue(pending["intentions"], "the first paid dose must be admitted")
         before = checkpoint(self, probe)
-        self.assertEqual(before["tick"], 0)
+        self.assertEqual(before["tick"], start_tick + 50)
         self.assertIsNone(before["actors"]["1"]["hallucination"])
         first = self.advance(probe, [peer])
-        self.assertEqual(observation(first)["tick"], "100")
+        self.assertEqual(int(observation(first)["tick"]) - start_tick, 100)
         assert_hallucination_sample(self, observation(first), 0)
         self.assertEqual(hallucination_item(first, ids["hallucination"])["quantity"], "5")
         self.assertEqual(hallucination_item(first, ids["hallucination"])["name"], "potion of hallucination")
@@ -1250,7 +1356,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.hallucination_samples = {"visual": self.hallucination_snapshot_sample(probe, first)}
         self.assertIsNone(self.act(probe, {"type": "drink", "item": ids["hallucination"]})["error"])
         second = self.advance(probe, [peer])
-        self.assertEqual(observation(second)["tick"], "200")
+        self.assertEqual(int(observation(second)["tick"]) - start_tick, 200)
         assert_hallucination_sample(self, observation(second), 0)
         extension = hallucination_deadline(second, "rogue.hallucinating") - hallucination_deadline(first, "rogue.hallucinating")
         self.assertIn(extension, range(80800, 89201, 100))
@@ -2190,17 +2296,19 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.server("--checkpoint-interval", 1, scenario=package)
         owner, initial, _ = self.detection_client()
         peer, _ = self.client(actor=2)
+        initial = detection.acquire_doses(self, owner, peer, initial,
+                                          lambda a, b: self.advance(a, [b]))
         ids = detection.initial_doses(self, initial)
         actual = {row["id"] for row in observation(initial)["visible_actors"]
                   if row["name"] == "PRIVATE detection peer"}
         self.assertEqual(len(actual), 1)
-        # The external peer holds the first real paid completion at tick0.
+        # The external peer holds the first real paid completion at the post-pickup tick.
         pending = self.act(owner, {"type": "drink", "item": ids["monsters"]})
         self.assertIsNone(pending["error"])
         self.assertIsNone(hallucination_condition(pending, "rogue.detecting_monsters"))
         before = detection.raw_checkpoint(self, owner)
         first = self.advance(owner, [peer])
-        self.assertEqual(observation(first)["tick"], "100")
+        self.assertEqual(int(observation(first)["tick"]) - int(observation(initial)["tick"]), 100)
         self.assertEqual(hallucination_condition(first, "rogue.detecting_monsters")["remaining_ticks"], "2000")
         self.assertEqual(hallucination_item(first, ids["monsters"])["name"], "potion of monster detection")
         self.assertTrue(hallucination_item(first, ids["monsters"])["identified"])
@@ -2269,6 +2377,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         server = self.server("--checkpoint-interval", 1, scenario=package)
         owner, initial, relay = self.detection_client()
         peer, _ = self.client(actor=2)
+        initial = detection.acquire_doses(self, owner, peer, initial,
+                                          lambda a, b: self.advance(a, [b]), mapping=True)
         ids = detection.initial_doses(self, initial)
         ground = {row["item"]["class"]: row["item"]["id"] for row in observation(initial)["ground_items"]}
         positive = {}
@@ -2386,8 +2496,10 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
     def test_imported_mapping_uncertified_rejects_before_payment_or_identification(self):
         package = detection.prepare(self, mapping=True, certified=False)
         self.server("--checkpoint-interval", 1, scenario=package)
-        owner, _, _ = self.detection_client()
+        owner, initial, _ = self.detection_client()
         peer, _ = self.client(actor=2)
+        initial = detection.acquire_doses(self, owner, peer, initial,
+                                          lambda a, b: self.advance(a, [b]), mapping=True)
         self.assertIsNone(self.act(owner, {"type": "wait"})["error"])
         self.advance(owner, [peer])
         before = self.snapshot(owner)
@@ -2415,6 +2527,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.server("--checkpoint-interval", 1, scenario=package)
         owner, initial, _ = self.detection_client()
         peer, _ = self.client(actor=2)
+        initial = detection.acquire_doses(self, owner, peer, initial,
+                                          lambda a, b: self.advance(a, [b]))
         ids = detection.initial_doses(self, initial)
         frame = self.detection_use(owner, peer, ids["food"])
         self.assertEqual(observation(frame)["ground_items"], [], "513 food instances are genuinely out of view")
@@ -2509,25 +2623,29 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
     def test_imported_hallucination_text_visual_cadence_and_source_free_reopen(self):
         package = prepare_imported_hallucination(self)
         server = self.server("--checkpoint-interval", 1, scenario=package)
-        probe, initial = self.client(observe=True, actor=1)
+        setup, initial = self.client(actor=1)
         peer, _ = self.client(actor=2)
+        acquire_hallucination_doses(self, setup, peer, initial, lambda a, b: self.advance(a, [b]))
+        self.assertIsNone(self.request(setup, {"type": "release_control"})["error"])
+        setup.stop()
+        probe, initial = self.client(observe=True, actor=1)
         text, _ = self.adventure()
+        start_tick = int(observation(initial)["tick"])
         ids = hallucination_initial_items(self, initial)
         initial_ground = observation(initial)["ground_items"][0]["item"]["id"]
         initial_actor = next(row["id"] for row in observation(initial)["visible_actors"]
                              if row["name"] == "actual visible peer")
         pending = self.hallucination_adventure_begin(text, probe, initial, ids["hallucination"])
-        # Fresh saves do not have a checkpoint before the first durable record.
-        # Admission captures paid work at tick zero; the external peer still
-        # prevents its tick-100 effect, so this is a genuine pre-draw baseline.
-        self.assertEqual(observation(pending)["tick"], "0")
+        # Admission captures paid work at the post-pickup tick. The external
+        # peer holds completion, so this is a genuine pre-draw baseline.
+        self.assertIn(int(observation(pending)["tick"]), (start_tick, start_tick + 50))
         self.assertIsNone(hallucination_condition(pending, "rogue.hallucinating"))
         self.assertTrue(pending["intentions"], "the first paid dose must be admitted")
         before = checkpoint(self, probe)
-        self.assertEqual(before["tick"], 0)
+        self.assertEqual(before["tick"], start_tick + 50)
         self.assertIsNone(before["actors"]["1"]["hallucination"])
         first = self.hallucination_adventure_finish(text, probe, peer)
-        self.assertEqual(observation(first)["tick"], "100")
+        self.assertEqual(int(observation(first)["tick"]) - start_tick, 100)
         assert_hallucination_sample(self, observation(first), 0)
         self.assertEqual(hallucination_item(first, ids["hallucination"])["quantity"], "5")
         self.assertEqual(hallucination_item(first, ids["hallucination"])["name"], "potion of hallucination")
@@ -2551,7 +2669,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.hallucination_samples = {"visual": self.hallucination_snapshot_sample(probe, first)}
         self.hallucination_adventure_begin(text, probe, first, ids["hallucination"])
         second = self.hallucination_adventure_finish(text, probe, peer)
-        self.assertEqual(observation(second)["tick"], "200")
+        self.assertEqual(int(observation(second)["tick"]) - start_tick, 200)
         assert_hallucination_sample(self, observation(second), 0)
         extension = hallucination_deadline(second, "rogue.hallucinating") - hallucination_deadline(first, "rogue.hallucinating")
         self.assertIn(extension, range(80800, 89201, 100))
@@ -2601,6 +2719,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.server("--checkpoint-interval", 1, scenario=package)
         owner, initial = self.client(actor=1)
         peer, _ = self.client(actor=2)
+        initial = acquire_hallucination_doses(self, owner, peer, initial,
+                                              lambda a, b: self.advance(a, [b]))
         ids = hallucination_initial_items(self, initial)
         self.hallucination_drink(owner, peer, ids["blind"])
         first = self.hallucination_drink(owner, peer, ids["hallucination"])
@@ -2634,6 +2754,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         server = self.server("--checkpoint-interval", 1, scenario=package)
         owner, initial = self.client(actor=1)
         peer, _ = self.client(actor=2)
+        initial = acquire_hallucination_doses(self, owner, peer, initial,
+                                              lambda a, b: self.advance(a, [b]))
         ids = hallucination_initial_items(self, initial)
         first = self.hallucination_drink(owner, peer, ids["hallucination"])
         assert_hallucination_sample(self, observation(first), 0)
@@ -2643,7 +2765,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             "invocation": {"aim": {"kind": "actor_target", "target": target}, "weapon": {"kind": "default"}}})["error"])
         acquired = self.advance(owner, [peer])
         plan = observation(acquired)["combat"]["public_plan"]
-        self.assertEqual((plan["observed_at"], plan["subject_name"]), ("200", "emu"))
+        self.assertEqual((int(plan["observed_at"]) - int(observation(first)["tick"]),
+                          plan["subject_name"]), (100, "emu"))
         remembered = self.hallucination_memory(owner, acquired)
         self.assertTrue(any(row["item"]["presentation"] is not None for row in remembered["ground_items"]))
         door, = {cell["door"]["id"] for cell in observation(acquired)["visible_cells"] if cell.get("door")}

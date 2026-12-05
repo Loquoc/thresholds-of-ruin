@@ -242,7 +242,7 @@ fn rattling_blow_projects_only_a_real_status_change_to_its_recipient() {
             usize::from(!already_rattled && !miss),
         );
         assert!(!game.event_log.iter().any(|event| matches!(event,
-            CombatEvent::Effect { effect } if effect.ability.as_str() == "rattling_blow"
+            CombatEvent::Effect { effect } if matches!(&effect.source, crate::combat::SpatialEffectSource::Ability(id) if id.as_str() == "rattling_blow")
         )));
         for bystander in [caster, witness] {
             assert!(!events(&game, bystander).iter().any(|event| matches!(
@@ -2339,7 +2339,9 @@ fn spatial_effects_freeze_identity_and_geometry_before_resolution() {
         SpatialEffect {
             actor: ActorId(1),
             target: Some(ActorId(2)),
-            ability: AbilityId::new("basic_melee").unwrap(),
+            source: crate::combat::SpatialEffectSource::Ability(
+                AbilityId::new("basic_melee").unwrap(),
+            ),
             source_disclosure: SourceAbilityDisclosure::Public,
             tick: game.tick,
             timing: crate::combat::EffectTiming::Instant,
@@ -2399,7 +2401,9 @@ fn spatial_effect_positions_follow_current_observer_frame_not_old_offsets() {
         SpatialEffect {
             actor: ActorId(1),
             target: Some(ActorId(2)),
-            ability: AbilityId::new("basic_melee").unwrap(),
+            source: crate::combat::SpatialEffectSource::Ability(
+                AbilityId::new("basic_melee").unwrap(),
+            ),
             source_disclosure: SourceAbilityDisclosure::Public,
             tick: game.tick,
             timing: crate::combat::EffectTiming::Instant,
@@ -2460,7 +2464,9 @@ fn spatial_target_effect_does_not_locate_an_invisible_target() {
             SpatialEffect {
                 actor: ActorId(1),
                 target: Some(ActorId(2)),
-                ability: AbilityId::new("basic_melee").unwrap(),
+                source: crate::combat::SpatialEffectSource::Ability(
+                    AbilityId::new("basic_melee").unwrap(),
+                ),
                 source_disclosure: SourceAbilityDisclosure::Public,
                 tick: game.tick,
                 timing: crate::combat::EffectTiming::Instant,
@@ -2517,7 +2523,9 @@ fn spatial_receipt_key_binds_timing_appearance_and_semantics() {
         effect: SpatialEffect {
             actor: ActorId(1),
             target: None,
-            ability: AbilityId::new("basic_melee").unwrap(),
+            source: crate::combat::SpatialEffectSource::Ability(
+                AbilityId::new("basic_melee").unwrap(),
+            ),
             source_disclosure: SourceAbilityDisclosure::Public,
             tick: 7,
             timing: EffectTiming::Instant,
@@ -2643,7 +2651,9 @@ fn visible_flight_does_not_require_identifying_its_hidden_source() {
         SpatialEffect {
             actor: ActorId(1),
             target: None,
-            ability: AbilityId::new("basic_melee").unwrap(),
+            source: crate::combat::SpatialEffectSource::Ability(
+                AbilityId::new("basic_melee").unwrap(),
+            ),
             source_disclosure: SourceAbilityDisclosure::Concealed,
             tick: game.tick,
             timing: EffectTiming::Instant,
@@ -2674,4 +2684,251 @@ fn visible_flight_does_not_require_identifying_its_hidden_source() {
         "actual visible-flight events: {disclosed:?}"
     );
     assert!(game.event_receipts_valid());
+}
+
+#[test]
+fn teleport_points_freeze_each_witness_without_naming_the_actor() {
+    use crate::combat::{
+        EffectAppearance,
+        TeleportEndpoint::{Arrival, Departure},
+    };
+    let mut game = fixture();
+    let actor = ActorId(1);
+    let destination_witness = ActorId(2);
+    let blind = ActorId(3);
+    template(&mut game, blind, Some("event_blind"));
+    let region = RegionId(3);
+    game.add_chamber(tor_world::Region {
+        id: region,
+        name: "isolated destination".into(),
+        bounds: tor_world::Extent::new(6, 4, 2).unwrap(),
+    })
+    .unwrap();
+    game.set_region_light(RegionId(1), true).unwrap();
+    game.set_region_light(region, true).unwrap();
+    let from = at(1, 1);
+    let to = Location { region, ..at(1, 1) };
+    let destination_station = Location { region, ..at(2, 1) };
+    game.actors.get_mut(&destination_witness).unwrap().location = destination_station;
+    let origin_witness = game
+        .spawn_actor(at(0, 1), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+
+    game.host_region_continuation = true;
+    game.begin_event_batch().unwrap();
+    let departure = game.capture_teleport_point(actor, from);
+    game.actors.get_mut(&actor).unwrap().location = to;
+    let arrival = game.capture_teleport_point(actor, to);
+    game.publish_teleport_point(actor, from, Departure, departure)
+        .unwrap();
+    game.publish_teleport_point(actor, to, Arrival, arrival)
+        .unwrap();
+    game.seal_participant_events().unwrap();
+
+    // The former blind observer now sees the origin, but did not at the event.
+    template(&mut game, blind, None);
+    let witness = game.event_observation_witness();
+    for observer in [origin_witness, destination_witness, blind] {
+        capture(&mut game, observer, &witness);
+    }
+    let assert_endpoint = |game: &Game, viewer, endpoint: TeleportEndpoint, where_at| {
+        let visible = game.disclosed_event_history(viewer);
+        let [DisclosedCombatEvent::Effect {
+            caster: None,
+            caster_reference: None,
+            ability: None,
+            object: None,
+            style: Some(style),
+            appearance,
+            segments,
+            ..
+        }] = visible.as_slice()
+        else {
+            panic!("one independent unattributed endpoint expected: {visible:?}");
+        };
+        let cell = game.scene_snapshot_shared(viewer).unwrap().shared_cells();
+        let position = cell
+            .iter()
+            .find(|c| c.location == where_at && c.physical)
+            .unwrap()
+            .offset;
+        assert_eq!(style, endpoint.style());
+        assert_eq!(
+            *appearance,
+            match endpoint {
+                Departure => EffectAppearance::Flash,
+                Arrival => EffectAppearance::Halo,
+            }
+        );
+        assert!(matches!(segments.as_slice(), [segment] if segment.as_slice() == [position]));
+    };
+    assert_endpoint(&game, origin_witness, Departure, from);
+    assert_endpoint(&game, destination_witness, Arrival, to);
+    assert!(game.disclosed_event_history(blind).is_empty());
+
+    game.host_region_continuation = false;
+    game.seal_event_observations().unwrap();
+    let mut reopened = restored(&game);
+    assert_endpoint(&reopened, origin_witness, Departure, from);
+    assert_endpoint(&reopened, destination_witness, Arrival, to);
+    // An authenticated old receipt is still clipped after the observer departs.
+    reopened
+        .actors
+        .get_mut(&destination_witness)
+        .unwrap()
+        .location = at(2, 1);
+    assert!(reopened
+        .disclosed_event_history(destination_witness)
+        .is_empty());
+}
+
+#[test]
+fn teleport_visual_never_takes_the_last_required_event_slot() {
+    let mut game = fixture();
+    let actor = ActorId(1);
+    let origin = game.actors[&actor].location;
+    game.set_region_light(origin.region, true).unwrap();
+    game.host_region_continuation = true;
+    game.begin_event_batch().unwrap();
+    let required = CombatEvent::Interrupted {
+        actor,
+        intention: None,
+    };
+    for _ in 1..crate::limits::EVENTS_PER_BATCH {
+        game.push_event(required.clone(), None).unwrap();
+    }
+    let visual = game.capture_teleport_point(actor, origin).unwrap();
+    game.publish_teleport_point(actor, origin, TeleportEndpoint::Departure, Some(visual))
+        .unwrap();
+    game.push_event(required.clone(), None)
+        .expect("a cosmetic effect must not consume the final required slot");
+    assert!(
+        game.push_event(required, None).is_err(),
+        "the required cap is still strict"
+    );
+    game.host_region_continuation = false;
+    game.seal_event_observations().unwrap();
+    assert_eq!(
+        restored(&game),
+        game,
+        "bounded decoder must admit the separate visual slot"
+    );
+}
+
+#[test]
+fn teleport_visual_receipts_do_not_consume_required_bindings() {
+    let mut game = fixture();
+    let actor = ActorId(1);
+    let observer = ActorId(2);
+    let origin = game.actors[&actor].location;
+    game.set_region_light(origin.region, true).unwrap();
+    game.host_region_continuation = true;
+    game.begin_event_batch().unwrap();
+    // Sentinels exercise the allocator boundary without building 262,144
+    // unrelated receipts. Actual restored bookkeeping is checked below.
+    game.event_receipts.bindings = crate::limits::EVENT_RECEIPTS;
+    let visual = game.capture_teleport_point(actor, origin).unwrap();
+    game.publish_teleport_point(actor, origin, TeleportEndpoint::Departure, Some(visual))
+        .unwrap();
+    game.seal_participant_events()
+        .expect("the actor's visual receipt must not consume required capacity");
+    assert!(game.owns_event_receipt(actor, 0));
+
+    let witness = game.event_observation_witness();
+    let facts = game.capture_commit_event_facts(observer).unwrap();
+    assert!(game.event_observation_pending(facts.proof()));
+    game.record_commit_event_facts(&witness, &facts)
+        .expect("the witness's visual receipt must not consume required capacity");
+    assert!(game.event_receipts.observers[&observer]
+        .entries
+        .iter()
+        .any(|entry| entry.index == 0));
+    assert_eq!(game.event_receipts.bindings, crate::limits::EVENT_RECEIPTS);
+    game.event_receipts.bindings = 0;
+    game.host_region_continuation = false;
+    game.seal_event_observations().unwrap();
+    assert!(game.event_receipts_valid());
+    assert_eq!(restored(&game), game);
+}
+
+#[test]
+fn teleport_visual_caps_leave_relocation_and_required_feedback_intact() {
+    let mut game = fixture();
+    let actor = ActorId(1);
+    let from = game.actors[&actor].location;
+    game.set_region_light(from.region, true).unwrap();
+    game.host_region_continuation = true;
+    game.begin_event_batch().unwrap();
+    let witness = game.capture_teleport_point(actor, from).unwrap();
+    for _ in 0..=crate::limits::TELEPORT_VISUAL_EVENTS {
+        game.publish_teleport_point(
+            actor,
+            from,
+            TeleportEndpoint::Departure,
+            Some(witness.clone()),
+        )
+        .unwrap();
+    }
+    let limit = crate::limits::TELEPORT_VISUAL_EVENTS;
+    assert_eq!(game.event_log.len(), limit);
+    assert_eq!(game.event_receipts.teleport_events, limit);
+    let (tail, origins) = game.take_event_suffix(limit - 1).unwrap();
+    assert_eq!(game.event_receipts.teleport_events, limit - 1);
+    game.append_event_suffix(tail, origins).unwrap();
+    assert_eq!(game.event_receipts.teleport_events, limit);
+
+    // Only one more optional receipt fits. Other ordinary receipts must
+    // still bind, including feedback after a real relocation.
+    game.event_receipts.teleport_bindings = crate::limits::TELEPORT_VISUAL_RECEIPTS - 1;
+    let mut rng = game.rules_rng;
+    let landed = game
+        .with_effect_publication(|next| {
+            let landed = next.relocate_teleport_trap(actor, &mut rng)?.unwrap();
+            next.push_event(
+                CombatEvent::Interrupted {
+                    actor,
+                    intention: None,
+                },
+                None,
+            )?;
+            Ok(landed)
+        })
+        .unwrap();
+    assert_ne!(landed.location, from);
+    assert_eq!(game.actors[&actor].location, landed.location);
+    assert_eq!(game.event_log.len(), limit + 1);
+    assert_eq!(game.event_receipts.teleport_events, limit);
+    assert_eq!(
+        game.event_receipts.teleport_bindings,
+        crate::limits::TELEPORT_VISUAL_RECEIPTS
+    );
+    assert_eq!(game.event_receipts.bindings, 1);
+    assert!(game.owns_event_receipt(actor, limit));
+    let peer = ActorId(2);
+    let proof = game.capture_commit_event_facts(peer).unwrap();
+    assert!(!game.event_observation_pending(proof.proof()));
+    game.record_commit_event_facts(&game.event_observation_witness(), &proof)
+        .unwrap();
+    assert!(!game.event_receipts.observers.contains_key(&peer));
+
+    game.event_receipts.teleport_bindings = 1;
+    game.host_region_continuation = false;
+    game.seal_event_observations().unwrap();
+    assert_eq!(restored(&game), game);
+    for field in ["teleport_events", "teleport_bindings"] {
+        let mut corrupt = game.clone();
+        let mut encoded = serde_json::to_value(&game.event_receipts).unwrap();
+        encoded[field] = serde_json::json!(0);
+        corrupt.event_receipts = serde_json::from_value(encoded).unwrap();
+        let mut shared = crate::checkpoint::SharedState::default();
+        assert!(
+            Game::restore_checkpoint(
+                corrupt.checkpoint(&mut shared),
+                &shared,
+                corrupt.content().clone()
+            )
+            .is_err(),
+            "{field} must agree with actual events and receipts"
+        );
+    }
 }
