@@ -860,7 +860,7 @@ class ProjectileProcesses(ProcessTestCase):
             aim = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
         self.assertEqual(aim["quiver_notice"], "You quiver the arrow.")
         self.key(window, "escape")
-        self.key(window, "pickup", wait_for_simulation=False)
+        pickup = self.key(window, "pickup", wait_for_simulation=False)
         done = self.settle()
         carried = item(done, "arrow")
         self.assertEqual(int(carried["quantity"]), 9)
@@ -870,9 +870,15 @@ class ProjectileProcesses(ProcessTestCase):
         # recovery) also shows nine arrows, and the paced picture that ends the
         # recovery would then replace the menu's picture and close the menu.
         settled = done["state"]["observation"]["tick"]
-        self.ascii_frame(window, lambda f: f["can_admit_intention"] and f["observation_current"]
-                         and f["state"]["observation"]["tick"] == settled
-                         and int(item(f, "arrow")["quantity"]) == 9)
+        def settled_pickup(frame):
+            return (frame["can_admit_intention"] and frame["observation_current"]
+                    and view(frame)["tick"] == settled
+                    and item(frame, "arrow")["id"] == original["id"]
+                    and int(item(frame, "arrow")["quantity"]) == 9)
+
+        # The acknowledgement may itself be the only settled presentation.
+        if not settled_pickup(pickup):
+            self.ascii_frame(window, settled_pickup)
 
         aim = self.key(window, "fire")
         if not aim["projectile_prompt"]:

@@ -2463,3 +2463,13 @@ The qualification repair also needed the repository tooling lint to catch a
 helper import below module constants and a redundant module-level wizard token
 import. Only import placement and scope changed; the locally scoped wizard
 helpers used by the tests remain in place.
+
+### ASCII quiver pickup could discard its settled acknowledgement
+
+The native quiver-pickup witness received nine arrows under the original ID
+in a ready, current picture at tick 300, but the same frame acknowledged the
+key press. The test consumed that frame and incorrectly waited for a duplicate.
+Replaying the recorded stream reproduced the timeout. The test now accepts
+the acknowledged frame if it matches the settled server state, or waits for
+that state when the acknowledgement came first. The subsequent quiver and
+save/reopen assertions remain required.
