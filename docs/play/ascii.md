@@ -113,8 +113,19 @@ The screen is read-only, including for spectators: clicks, attack, pickup and
 stair keys do not act on chart marks. Closing restores ordinary controls. Charts
 never add sight, ordinary map coverage, item/actor targets or navigation routes.
 
-Mapping charts show sparse historical geometry and generic presence facts in
-separate component panels. Reading a Magic Mapping scroll also records new
+Mapping charts draw aligned historical marks using the ordinary map glyphs.
+Use Left/Right to step through views, < and > to jump up and down between
+mapped heights in the current panel, and Shift+Left/Right to switch between
+disconnected panels. Changing height keeps the same part of the drawing if
+it is mapped there, or shows the closest mapped part. If an updated view
+confirms the same saved drawing, it opens on the page you were viewing.
+Heights are local to each panel, not named floors.
+A 32-cell room and its surrounding walls can fit on one screen. Blank
+cells are unknown, not open floor. A doorway or stair glyph shows
+presence, not whether a door is open or which way stairs go. The drawing does
+not place the player; scroll down for the individual marks, including
+inconsistent observations that cannot be positioned. Reading a Magic Mapping
+scroll also records new
 terrain in the ordinary map where the survey can be aligned to the reader.
 Newly mapped tiles use the same remembered styling as visited terrain. They
 do not reveal items or creatures, grant stair travel or trap operations, or

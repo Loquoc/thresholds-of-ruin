@@ -106,6 +106,16 @@ more rows than counting fixed-width character chunks. After a live item
 refresh shortens the text, scrolling starts at the visible clamped row.
 The actual-window fixture counts original inventory as well as added keepsakes.
 
+## Saved map height and refresh navigation
+
+On a multi-tile chart, changing height jumped from the eastern tile to the
+western tile even when the same eastern area was drawn above. Height changes
+now prefer the same known tile and otherwise the closest disclosed tile in
+that component. A separate client test withholds stale chart rows across an
+observation change, then preserves the selected height only after freshly
+validated rows reproduce the same saved drawing. An actual new survey opens
+at the beginning, with no player mark inferred from either sample.
+
 ## Magic Mapping and an already-hydrated viewport
 
 A paid read already saved a historical chart, but the server did not add its

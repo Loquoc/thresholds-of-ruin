@@ -385,6 +385,9 @@ pub struct App {
     pub charts: tor_client_common::charts::ChartPages,
     pub chart_selected: usize,
     pub chart_scroll: usize,
+    chart_map: Option<crate::chart_map::ChartMap>,
+    chart_map_page: usize,
+    chart_map_selection: Option<crate::chart_map::MapSelection>,
     /// Current connection palette, including stale state during recovery.
     pub palette: tor_client_common::Palette,
     pub advancement_open: bool,
@@ -494,6 +497,9 @@ impl App {
             charts: Default::default(),
             chart_selected: 0,
             chart_scroll: 0,
+            chart_map: None,
+            chart_map_page: 0,
+            chart_map_selection: None,
             palette: Default::default(),
             advancement_open: false,
             advancement_command: String::new(),
@@ -646,6 +652,8 @@ impl App {
         self.submitted = None;
         // A new transport owner has no matching local chart selection.
         self.charts.clear();
+        self.chart_map = None;
+        self.chart_map_selection = None;
         self.chart_selected = 0;
         self.clear_magic_selection();
         self.hold_choices.clear();
@@ -902,6 +910,8 @@ impl App {
         // that has no corresponding worker query.
         self.discovery_rows = None;
         self.charts.clear();
+        self.chart_map = None;
+        self.chart_map_selection = None;
         self.chart_selected = 0;
         self.hold_choices.clear();
         self.clear_magic_selection();
@@ -922,6 +932,19 @@ impl App {
     fn state_changed(&mut self, old: Option<(BranchId, u64)>, refresh_transfer: bool) {
         if let Some(state) = &self.state {
             self.charts.observe(state);
+            if old
+                .as_ref()
+                .is_some_and(|(branch, _)| branch != state.branch())
+            {
+                self.chart_map = None;
+                self.chart_map_selection = None;
+            } else if self.charts.display().is_none() {
+                self.chart_map_selection = self
+                    .chart_map
+                    .take()
+                    .and_then(|map| map.selection(self.chart_map_page))
+                    .or(self.chart_map_selection.take());
+            }
         }
         self.chart_scroll = 0;
         if self
@@ -1413,6 +1436,8 @@ impl App {
             .map(|_| controls::MovementPrefix::Cancelled);
         self.applying = false;
         self.charts.clear();
+        self.chart_map = None;
+        self.chart_map_selection = None;
         self.charts_open = false;
         self.reset_aim_memory();
         self.close_projectile_picker();
@@ -2517,9 +2542,49 @@ impl App {
             return;
         }
         self.charts.clear();
+        self.chart_map = None;
+        self.chart_map_selection = None;
         self.chart_selected = 0;
         self.chart_scroll = 0;
         self.status = "Chart page timed out; select the chart again to retry.".into();
+    }
+
+    pub fn install_chart_presentation(
+        &mut self,
+        update: tor_client_common::charts::ChartPresentation,
+    ) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        if self.charts.install(update, state).is_ok() {
+            let previous = self
+                .chart_map
+                .take()
+                .and_then(|map| map.selection(self.chart_map_page))
+                .or(self.chart_map_selection.take());
+            self.chart_map = self
+                .charts
+                .display()
+                .and_then(crate::chart_map::ChartMap::from_display);
+            self.chart_map_page = previous
+                .as_ref()
+                .and_then(|selection| self.chart_map.as_ref()?.restore(selection))
+                .unwrap_or(0);
+            self.chart_scroll = 0;
+        }
+    }
+
+    fn displayed_chart_map(&self) -> Option<&crate::chart_map::ChartMap> {
+        // ChartPages invalidates on a replaced observation or chart selection.
+        self.charts.display().and(self.chart_map.as_ref())
+    }
+
+    pub(crate) fn chart_viewport_lines(&self) -> usize {
+        if self.displayed_chart_map().is_some() {
+            crate::chart_map::VIEWPORT_LINES
+        } else {
+            24
+        }
     }
 
     pub fn chart_lines(&self) -> Vec<String> {
@@ -2540,6 +2605,9 @@ impl App {
                 ));
             }
         }
+        if let Some(map) = self.displayed_chart_map() {
+            lines.extend(map.lines(self.chart_map_page));
+        }
         lines.extend(self.charts.lines(state));
         lines
             .into_iter()
@@ -2553,6 +2621,8 @@ impl App {
         };
         if matches!(key, Key::Escape | Key::Charts) {
             self.charts_open = false;
+            self.chart_map = None;
+            self.chart_map_selection = None;
             if let Some(state) = &self.state {
                 let _ = self.charts.request(Chart::Cancel, state);
             }
@@ -2564,6 +2634,8 @@ impl App {
         let command = match key {
             Key::Tab => {
                 self.chart_scroll = 0;
+                self.chart_map = None;
+                self.chart_map_selection = None;
                 Some(Chart::Overview)
             }
             Key::Up if self.charts.selected().is_none() => {
@@ -2580,8 +2652,38 @@ impl App {
                 None
             }
             Key::Down => {
-                self.chart_scroll =
-                    (self.chart_scroll + 1).min(self.chart_lines().len().saturating_sub(24));
+                self.chart_scroll = (self.chart_scroll + 1).min(
+                    self.chart_lines()
+                        .len()
+                        .saturating_sub(self.chart_viewport_lines()),
+                );
+                None
+            }
+            Key::Left if self.displayed_chart_map().is_some() => {
+                self.chart_map_page = self.chart_map_page.saturating_sub(1);
+                self.chart_scroll = 0;
+                None
+            }
+            Key::Right => {
+                if let Some(map) = self.displayed_chart_map() {
+                    self.chart_map_page = (self.chart_map_page + 1).min(map.len() - 1);
+                    self.chart_scroll = 0;
+                }
+                None
+            }
+            Key::Ascend | Key::Descend => {
+                if let Some(map) = self.displayed_chart_map() {
+                    self.chart_map_page = map.step_height(self.chart_map_page, key == Key::Ascend);
+                    self.chart_scroll = 0;
+                }
+                None
+            }
+            Key::RunLeft | Key::RunRight => {
+                if let Some(map) = self.displayed_chart_map() {
+                    self.chart_map_page =
+                        map.step_component(self.chart_map_page, key == Key::RunRight);
+                    self.chart_scroll = 0;
+                }
                 None
             }
             Key::OlderHistory => {

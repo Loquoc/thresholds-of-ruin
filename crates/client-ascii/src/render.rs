@@ -518,14 +518,16 @@ impl Canvas {
                 "DETECTION CHARTS — READ ONLY",
                 "UP/DOWN choose or scroll   ENTER load   TAB catalog   PgUp/PgDn rows   ESC closes",
             );
+            let rows = app.chart_viewport_lines();
+            let row_step = 528 / rows;
             for (i, line) in app
                 .chart_lines()
                 .iter()
                 .skip(app.chart_scroll)
-                .take(24)
+                .take(rows)
                 .enumerate()
             {
-                self.text(72, 156 + i * 22, line, TEXT, 1, 96);
+                self.text(72, 156 + i * row_step, line, TEXT, 1, 96);
             }
         }
     }

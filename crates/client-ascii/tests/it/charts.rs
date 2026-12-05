@@ -347,7 +347,7 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
         mode: ChartMode::Historical,
         acquired_at: 0,
         total_components: 1,
-        total_records: 4,
+        total_records: 5,
         start: 0,
         next: None,
         records: vec![
@@ -378,6 +378,13 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
                     fact: MappingMark::TrapPresence,
                 },
             }),
+            ChartRecord::Row(ChartRow {
+                component: 0,
+                position: Some([0, 0, 2]),
+                mark: ChartMark::Mapping {
+                    fact: MappingMark::Passage,
+                },
+            }),
         ],
     };
     let context = state.reply_context();
@@ -395,10 +402,20 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
             state,
         )
         .unwrap();
-    app.charts
-        .install(worker.presentation().unwrap(), state)
-        .unwrap();
+    let old_presentation = worker.presentation().unwrap();
+    app.install_chart_presentation(old_presentation.clone());
     let text = app.chart_lines().join("\n");
+    assert!(text.contains("Saved map 1/2 | Panel 1 | Height 0"));
+    assert_eq!(key(&mut app, Key::Right), Effect::None);
+    assert!(app
+        .chart_lines()
+        .join("\n")
+        .contains("Saved map 2/2 | Panel 1 | Height 2"));
+    assert_eq!(key(&mut app, Key::Left), Effect::None);
+    assert!(app
+        .chart_lines()
+        .join("\n")
+        .contains("Saved map 1/2 | Panel 1 | Height 0"));
     for label in [
         "Mapping: historical",
         "Unsupported in the current scope",
@@ -408,15 +425,20 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
     ] {
         assert!(text.contains(label), "{text}");
     }
+    let initial_tick = app.state.as_ref().unwrap().state().observation.tick;
+    assert_eq!(key(&mut app, Key::Ascend), Effect::None);
+    assert!(app.chart_lines()[0].ends_with("Height 2"));
+    assert_eq!(key(&mut app, Key::RunRight), Effect::None);
+    assert!(app.chart_lines()[0].ends_with("Height 2"));
+    assert_eq!(key(&mut app, Key::Descend), Effect::None);
+    assert_eq!(app.chart_lines().join("\n"), text);
+    assert_eq!(
+        app.state.as_ref().unwrap().state().observation.tick,
+        initial_tick
+    );
     let mut canvas = tor_client_ascii::render::Canvas::default();
     canvas.draw(&app);
-    for pressed in [
-        Key::Descend,
-        Key::Ascend,
-        Key::Attack,
-        Key::Pickup,
-        Key::Wait,
-    ] {
+    for pressed in [Key::Attack, Key::Pickup, Key::Wait] {
         assert_eq!(key(&mut app, pressed), Effect::None);
     }
     assert_eq!(
@@ -427,6 +449,72 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
         tor_client_ascii::render::map_tiles(app.state.as_ref().unwrap(), &app.palette),
         tiles
     );
+    // Follow the same historical sample to a fresh observation. An old reply
+    // must not paint rows, and a fresh reply should keep the selected height.
+    assert_eq!(key(&mut app, Key::Ascend), Effect::None);
+    for (sequence, token, acquired_at, height) in [
+        (1, "same-sample-new-boundary", 0, 2),
+        (2, "new-acquisition", 2, 0),
+    ] {
+        let state = app.state.as_ref().unwrap();
+        let mut next = state.state().clone();
+        next.revision += 1;
+        next.snapshot = SnapshotId(format!("fresh-chart-{sequence}"));
+        next.observation.tick = sequence;
+        next.observation.charts[0].chart = Some(token.into());
+        next.observation.charts[0].acquired_at = Some(acquired_at);
+        app.update(StreamUpdate {
+            context: state.context().clone(),
+            actor: next.observation.actor,
+            branch: state.branch().clone(),
+            cursor: StreamCursor {
+                sequence,
+                tick: next.observation.tick,
+            },
+            body: UpdateBody::Observation {
+                state: Arc::new(next),
+                event: None,
+            },
+        })
+        .unwrap();
+        assert!(!app.chart_lines().join("\n").contains("Saved map"));
+        app.install_chart_presentation(old_presentation.clone());
+        assert!(!app.chart_lines().join("\n").contains("Saved map"));
+
+        let state = app.state.as_ref().unwrap();
+        let query = app.charts.next_query().unwrap();
+        let mut worker = ChartPages::default();
+        worker.bind(&query, "fresh-map", state).unwrap();
+        let mut current = page.clone();
+        current.context = query.context.clone();
+        current.branch = query.branch.clone();
+        current.base = query.base.clone();
+        current.chart = query.chart.clone();
+        current.acquired_at = acquired_at;
+        let context = state.reply_context();
+        let bytes = serde_json::to_vec(&ServerMessage::ChartPage {
+            context: context.clone(),
+            request_id: "fresh-map".into(),
+            page: Box::new(current.clone()),
+        })
+        .unwrap()
+        .len();
+        worker
+            .accept(&context, "fresh-map", &current, bytes, state)
+            .unwrap();
+        app.install_chart_presentation(worker.presentation().unwrap());
+        let lines = app.chart_lines();
+        assert!(
+            lines[0].ends_with(&format!("Height {height}")),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines.iter().all(|line| !line.contains('@')),
+            "no orientation data"
+        );
+    }
+
     assert_eq!(key(&mut app, Key::Escape), Effect::CancelCharts);
     assert!(app
         .state
