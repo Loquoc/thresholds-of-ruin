@@ -107,6 +107,9 @@ pub enum Event {
         #[serde(with = "crate::integers::unsigned")]
         quantity: u64,
     },
+    BatchTransferred {
+        effects: crate::ItemTransferEffects,
+    },
     Waited,
     /// The actor returned to its home plane.
     PlaneReturned,

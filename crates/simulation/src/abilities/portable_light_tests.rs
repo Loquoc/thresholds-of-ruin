@@ -161,6 +161,69 @@ fn torch_cursed_drop_and_invalid_ignition_are_atomic() {
     assert_eq!(game, before);
 }
 #[test]
+fn batch_drop_retains_lit_torch_or_rolls_back_when_its_undisclosed_curse_blocks_drop() {
+    use crate::{ItemLocation, ItemSpec, TransferBatch, TransferOperand, TransferTarget};
+
+    let (mut game, torch, slot) = equipped(1000, 4);
+    let ration = game
+        .place_item_stack(
+            31,
+            at(1),
+            Some(OWNER),
+            1,
+            ItemSpec::ordinary("item.test.batch-ration".parse().unwrap(), "ration".into()),
+        )
+        .unwrap();
+    paid(&mut game, Action::Ignite { item: torch }, 100);
+    let action = Action::TransferBatch(
+        TransferBatch::new(
+            false,
+            [ration, torch]
+                .map(|item| TransferOperand {
+                    target: TransferTarget::Item(item),
+                    quantity: None,
+                })
+                .to_vec(),
+        )
+        .unwrap(),
+    );
+    let mut cursed = game.clone();
+    cursed
+        .items
+        .edit(torch, |item| item.condition.cursed = true)
+        .unwrap();
+    let torch_offer = |state: &Game| {
+        state
+            .observe(OWNER)
+            .unwrap()
+            .interactions
+            .unwrap()
+            .inventory
+            .into_iter()
+            .find(|offer| offer.item == torch)
+            .unwrap()
+    };
+    let uncursed_offer = torch_offer(&game);
+    assert_eq!(uncursed_offer.known_cursed, None);
+    assert_eq!(torch_offer(&cursed), uncursed_offer);
+    let before = cursed.clone();
+    assert_eq!(
+        cursed.act(OWNER, action.clone()),
+        Err(crate::GameError::ItemUnavailable)
+    );
+    assert_eq!(cursed, before, "the earlier ration must not be dropped");
+    assert_eq!(cursed.equipment(OWNER).unwrap().get(&slot), Some(&torch));
+
+    let tick = game.tick();
+    game.act(OWNER, action).unwrap();
+    assert_eq!(game.tick() - tick, 50);
+    assert_eq!(game.items[&ration].location, ItemLocation::Ground(at(1)));
+    assert_eq!(game.items[&torch].location, ItemLocation::Ground(at(1)));
+    assert!(game.items[&torch].fuel.unwrap().lit);
+    assert_eq!(game.equipment(OWNER).unwrap().get(&slot), None);
+}
+
+#[test]
 fn torch_expiry_is_an_exact_physics_boundary_and_zero_fuel_cannot_reignite() {
     let (mut game, item, _) = equipped(7, 4);
     paid(&mut game, Action::Ignite { item }, 100);

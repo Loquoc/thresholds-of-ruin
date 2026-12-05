@@ -81,6 +81,90 @@ class AsciiInteractionProcesses(ProcessTestCase):
         self.assertIn("pale limestone", looked["messages"]["turn"])
         self.assertEqual(looked["state"], initial["state"])
 
+    def test_batch_transfers_two_pages_once_and_cancel_is_free(self):
+        from arena_matrix import toml_source
+
+        package = self.directory / "ascii-batch-transfer"
+        shutil.copytree(ROOT / "scenarios/tests/magic-items", package)
+        manifest = package / "scenario.toml"
+        definition = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        definition["id"] = "ascii-batch-transfer"
+        room = package / "regions/1.toml"
+        region = tomllib.loads(room.read_text(encoding="utf-8"))
+        region["items"] = []
+        for i in range(32):
+            key = f"batch-token-{i:02d}"
+            definition["archetypes"][key] = {
+                "identity": f"item.misc.{key}", "class": "misc", "name": f"batch token {i:02d}",
+            }
+            region["items"].append({"id": 100 + i, "at": region["anchors"]["start"], "archetype": key})
+        manifest.write_text(toml_source(definition), encoding="utf-8")
+        room.write_text(toml_source(region), encoding="utf-8")
+        validation = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                    capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(validation.returncode, 0, validation.stderr)
+        self.server(scenario=package)
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+        initial = self.ascii_frame(window, lambda frame: frame["state"] and not frame["busy"]
+                                   and frame["observation_current"] is True
+                                   and frame["can_admit_intention"] is True)
+
+        def view(frame):
+            return frame["state"]["observation"]
+
+        native = self.native_keys(window)
+
+        def press(name):
+            keys = {"pickup": "comma", "drop": "d", "wait": "space", "tab": "Tab",
+                    "enter": "Return", "escape": "Escape", "descend": "period"}
+            if name != "descend":
+                return self.native_press(window, native, keys[name], name,
+                                         wait_for_simulation=False)
+            native("Shift_L", True)
+            try:
+                return self.native_press(window, native, keys[name], name,
+                                         wait_for_simulation=False)
+            finally:
+                native("Shift_L", False)
+
+        def elapsed(before, after):
+            return int(view(after)["tick"]) - int(view(before)["tick"])
+
+        def settled_count(frame, count):
+            def settled(candidate):
+                return (candidate["state"] is not None
+                        and not candidate["screen"]["pickup"]
+                        and len(view(candidate)["inventory"]) == count
+                        and candidate["observation_current"] is True
+                        and candidate["character_ready"] is True
+                        and candidate["can_admit_intention"] is True)
+            return frame if settled(frame) else self.ascii_frame(window, settled)
+
+        self.assertEqual(len(view(initial)["ground_items"]), 32)
+        self.assertEqual(view(initial)["inventory"], [])
+        press("pickup")
+        self.assertEqual(press("descend")["item_picker_page"], "Page 2/3")
+        self.assertEqual(press("wait")["transfer_mark_count"], 1)
+        self.assertEqual(elapsed(initial, press("escape")), 0)
+        self.assertEqual(view(initial)["ground_items"], view(press("pickup"))["ground_items"])
+
+        # An ordinary single pickup gives the cost oracle for the same actor.
+        ordinary = settled_count(press("enter"), 1)
+        single_cost = elapsed(initial, ordinary)
+        self.assertGreater(single_cost, 0)
+        press("pickup")
+        self.assertEqual(press("wait")["transfer_mark_count"], 1)
+        self.assertEqual(press("descend")["item_picker_page"], "Page 2/3")
+        self.assertEqual(press("wait")["transfer_mark_count"], 2)
+        picked = settled_count(press("enter"), 3)
+        self.assertEqual(elapsed(ordinary, picked), single_cost)
+
+        press("drop")
+        self.assertEqual(press("tab")["transfer_mark_count"], 3)
+        dropped = settled_count(press("enter"), 0)
+        self.assertEqual(elapsed(picked, dropped), single_cost)
+        self.assertEqual(len(view(dropped)["ground_items"]), len(view(initial)["ground_items"]))
+
     def test_fire_quiver_depletion_replacement_and_cancel(self):
         package = self.directory / "rogue-quiver"
         shutil.copytree(ROOT / "scenarios/rogue", package)

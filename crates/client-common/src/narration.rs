@@ -1129,12 +1129,41 @@ fn action_with_name(event: &Event, name: Option<&OutcomeName>) -> String {
             if *open { "open" } else { "close" },
             named().unwrap_or_else(|| "door".into())
         ),
+        Event::BatchTransferred { effects } => transfer_summary(effects),
         Event::Waited => "Time passes.".into(),
         Event::PlaneReturned => "You return to your own plane.".into(),
         Event::PreparationPaused => "Your preparation is paused until you act again.".into(),
         Event::AbilityStarted { ability, .. } => {
             format!("You prepare to use {}.", label(&ability.name, "ability"))
         }
+    }
+}
+
+/// Narrate committed rows without consulting later inventory or hidden names.
+pub fn transfer_summary(effects: &tor_protocol::ItemTransferEffects) -> String {
+    use tor_protocol::ItemTransferEffect;
+    let (mut taken, mut dropped, mut crumbled) = (0, 0, 0);
+    for row in effects.rows() {
+        match row {
+            ItemTransferEffect::Taken { .. } => taken += 1,
+            ItemTransferEffect::Dropped { .. } => dropped += 1,
+            ItemTransferEffect::Crumbled { .. } => crumbled += 1,
+        }
+    }
+    let stacks = |n| if n == 1 { "stack" } else { "stacks" };
+    if dropped != 0 {
+        return format!("You drop {dropped} item {}.", stacks(dropped));
+    }
+    let pickup = format!("You pick up {taken} item {}.", stacks(taken));
+    let crumbles = if crumbled == 1 {
+        "One item stack crumbles as you try to pick it up.".to_owned()
+    } else {
+        format!("{crumbled} item stacks crumble as you try to pick them up.")
+    };
+    match (taken, crumbled) {
+        (_, 0) => pickup,
+        (0, _) => crumbles,
+        _ => format!("{pickup} {crumbles}"),
     }
 }
 
@@ -1208,6 +1237,7 @@ fn action_legacy(event: &Event, view: &Observation) -> String {
                 .map_or_else(|| "door".into(), |d| label(&d.name, "door"));
             format!("You {} the {name}.", if *open { "open" } else { "close" })
         }
+        Event::BatchTransferred { effects } => transfer_summary(effects),
         Event::Waited => "Time passes.".into(),
         Event::PlaneReturned => "You return to your own plane.".into(),
         Event::PreparationPaused => "Your preparation is paused until you act again.".into(),

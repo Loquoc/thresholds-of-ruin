@@ -327,7 +327,7 @@ of this wire representation.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":82,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":83,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -1483,6 +1483,15 @@ Retries, actor audiences, snapshots, rewind and strict replay use the existing
 boundaries. See [place knowledge](movement.md).
 
 ## Item quantities and knowledge
+
+An `act` command can submit `take_batch` or `drop_batch` with a
+`selection` of 1–64 distinct item handles in player-selected order. Each row
+has an `item` and an optional `quantity`: a positive unsigned integer string
+requests that many units; null or omitted requests the whole eligible stack.
+The server validates the whole selection, spends the ordinary pickup or drop
+cost once, and records ordered effects in `batch_transferred` History when
+multiple rows transfer. A failed selection moves nothing. Ordinary `take` and
+`drop` remain available for single-item requests.
 
 See [items and character knowledge](items.md) for quantity-aware pickup/drop,
 stack identity, randomized appearances, disclosed protocol fields, scenario

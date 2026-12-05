@@ -676,7 +676,7 @@ impl Canvas {
                     "letter or UP/DOWN + ENTER chooses   ESC cancels".to_owned()
                 } else {
                     format!(
-                        "letter or UP/DOWN + ENTER chooses   digits set a count (now: {})   ESC cancels",
+                        "SPACE marks  TAB marks all  ENTER confirms  ESC cancels  Count: {}",
                         if app.quantity.is_empty() {
                             "all"
                         } else {
@@ -688,19 +688,24 @@ impl Canvas {
                 1,
                 100,
             );
-            let (page, rows) = app.item_picker_page();
-            self.text(188, 224, &format!("{page}   </> pages"), MUTED, 1, 100);
-            let start = rows.start;
+            let (page, range) = app.item_picker_page();
+            let count = app.transfer_mark_count();
+            let caption = if count == 0 {
+                format!("{page}   </> pages")
+            } else {
+                format!("{page}   </> pages   {count} marked")
+            };
+            self.text(188, 224, &caption, MUTED, 1, 100);
             for (i, row) in app
                 .item_rows()
                 .iter()
                 .enumerate()
-                .skip(start)
-                .take(rows.len())
+                .skip(range.start)
+                .take(range.len())
             {
                 self.text(
                     188,
-                    240 + (i - start) * 32,
+                    244 + (i - range.start) * 32,
                     row,
                     if i == app.selected { GOLD } else { TEXT },
                     2,

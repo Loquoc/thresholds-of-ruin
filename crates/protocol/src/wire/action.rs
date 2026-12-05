@@ -138,6 +138,12 @@ pub enum Action {
         #[serde(default, with = "crate::integers::optional_unsigned")]
         quantity: Option<u64>,
     },
+    TakeBatch {
+        selection: crate::ItemTransferSelection,
+    },
+    DropBatch {
+        selection: crate::ItemTransferSelection,
+    },
     Wait,
     /// Return to the home plane, when the actor's stay away offers it.
     ReturnPlane,
@@ -223,6 +229,12 @@ impl<'de> Deserialize<'de> for Action {
                 #[serde(default, with = "crate::integers::optional_unsigned")]
                 quantity: Option<u64>,
             },
+            TakeBatch {
+                selection: crate::ItemTransferSelection,
+            },
+            DropBatch {
+                selection: crate::ItemTransferSelection,
+            },
             Wait,
             ReturnPlane,
         }
@@ -274,6 +286,8 @@ impl<'de> Deserialize<'de> for Action {
             Fields::Move { direction } => Self::Move { direction },
             Fields::Take { item, quantity } => Self::Take { item, quantity },
             Fields::Drop { item, quantity } => Self::Drop { item, quantity },
+            Fields::TakeBatch { selection } => Self::TakeBatch { selection },
+            Fields::DropBatch { selection } => Self::DropBatch { selection },
             Fields::Wait => Self::Wait,
             Fields::ReturnPlane => Self::ReturnPlane,
         })

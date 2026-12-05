@@ -11,6 +11,7 @@ use tor_protocol::*;
 
 mod controls;
 mod input;
+mod transfer_selection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -190,6 +191,11 @@ struct PendingWeaponSwap {
     slot: u16,
     intention: Option<IntentionId>,
     resolved: bool,
+}
+
+enum TransferSubmission {
+    AwaitingReceipt,
+    Admitted(IntentionId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -465,6 +471,9 @@ pub struct App {
     command_selected_explicit: bool,
     movement_prefix: Option<controls::MovementPrefix>,
     pub pickup: Vec<ItemView>,
+    transfer_marks: transfer_selection::TransferMarks,
+    transfer_pending: Option<TransferSubmission>,
+    transfer_needs_review: bool,
     /// Apply selects one disclosed usable portable light, not a generic game tool.
     pub applying: bool,
     pub dropping: bool,
@@ -568,6 +577,9 @@ impl App {
             command_selected_explicit: false,
             movement_prefix: None,
             pickup: vec![],
+            transfer_marks: Default::default(),
+            transfer_pending: None,
+            transfer_needs_review: false,
             applying: false,
             dropping: false,
             item_operation: None,
@@ -599,6 +611,9 @@ impl App {
         {
             self.item_operation = None;
             self.pickup.clear();
+            self.transfer_marks.clear();
+            self.transfer_pending = None;
+            self.transfer_needs_review = false;
             self.applying = false;
         }
     }
@@ -682,6 +697,12 @@ impl App {
                 let mut timeline = tor_client_common::compositor::Timeline::default();
                 timeline.push(&update);
                 Some(timeline)
+            }
+            _ => None,
+        };
+        let transfer_settlement = match &update.body {
+            UpdateBody::Intention { status, .. } if matches!(&self.transfer_pending, Some(TransferSubmission::Admitted(id)) if id == &status.intention) => {
+                Some(status.phase)
             }
             _ => None,
         };
@@ -823,6 +844,9 @@ impl App {
             {
                 self.item_operation = None;
                 self.pickup.clear();
+                self.transfer_marks.clear();
+                self.transfer_pending = None;
+                self.transfer_needs_review = false;
                 self.applying = false;
             }
             self.zap_selection = None;
@@ -870,6 +894,9 @@ impl App {
         self.strike_sources_open = false;
         self.strike_detail_open = false;
         self.inspection = None;
+        if let Some(phase) = transfer_settlement {
+            self.settle_transfer(phase);
+        }
         self.state_changed(old, refresh_transfer);
         self.observe_weapon_swap(swap_phase);
         if self.role == AccessRole::Player {
@@ -994,6 +1021,9 @@ impl App {
             .as_ref()
             .is_some_and(|(branch, _)| branch != state.branch())
         {
+            self.inventory_highlight = None;
+            self.inventory_index = 0;
+            self.inventory_detail = None;
             self.travel_cursor = None;
             self.movement_prefix = self
                 .movement_prefix
@@ -1001,6 +1031,9 @@ impl App {
             self.command_line = None;
             self.note = None;
             self.pickup.clear();
+            self.transfer_marks.clear();
+            self.transfer_pending = None;
+            self.transfer_needs_review = false;
             self.applying = false;
             self.item_operation = None;
             self.zap_selection = None;
@@ -1034,21 +1067,43 @@ impl App {
                 .place_selected
                 .min(state.state().observation.places.len().saturating_sub(1));
             let ordinary_transfer = self.ordinary_transfer_open();
-            let refreshed = if refresh_transfer && ordinary_transfer && state.has_control() {
-                self.pickup.get(self.selected).and_then(|item| {
-                    let rows = Self::transfer_rows(&state.state().observation, self.dropping);
-                    let index = rows.iter().position(|row| row.id == item.id)?;
-                    Some((rows, index))
-                })
-            } else {
-                None
-            };
-            if let Some((rows, index)) = refreshed {
-                self.pickup = rows;
-                self.selected = index;
+            if refresh_transfer && ordinary_transfer && state.has_control() {
+                let rows = Self::transfer_rows(&state.state().observation, self.dropping);
+                let cursor = self.pickup.get(self.selected).map(|row| row.id);
+                let retained_cursor =
+                    cursor.and_then(|id| rows.iter().position(|row| row.id == id));
+                let had_marks = self.transfer_mark_count() != 0 || self.transfer_needs_review;
+                if !rows.is_empty()
+                    && (retained_cursor.is_some() || had_marks || self.transfer_pending.is_some())
+                {
+                    self.selected = retained_cursor
+                        .unwrap_or_else(|| self.selected.min(rows.len().saturating_sub(1)));
+                    self.pickup = rows;
+                    let prior = self.transfer_mark_count();
+                    self.transfer_marks.retain(|id| {
+                        self.pickup
+                            .iter()
+                            .find(|row| row.id == id)
+                            .map(|row| row.quantity)
+                    });
+                    if self.transfer_mark_count() != prior && self.transfer_pending.is_none() {
+                        self.transfer_needs_review = true;
+                        self.status = "Some marked items changed. Review the selection.".into();
+                    }
+                } else {
+                    self.pickup.clear();
+                    self.quantity.clear();
+                    self.transfer_marks.clear();
+                    self.transfer_pending = None;
+                    self.transfer_needs_review = false;
+                    self.status = "The transfer choices changed. Open the picker again.".into();
+                }
             } else {
                 self.pickup.clear();
                 self.quantity.clear();
+                self.transfer_marks.clear();
+                self.transfer_pending = None;
+                self.transfer_needs_review = false;
                 self.applying = false;
                 self.item_operation = None;
                 if ordinary_transfer {
@@ -1073,6 +1128,9 @@ impl App {
                 .movement_prefix
                 .map(|_| controls::MovementPrefix::Cancelled);
             self.pickup.clear();
+            self.transfer_marks.clear();
+            self.transfer_pending = None;
+            self.transfer_needs_review = false;
             self.applying = false;
             self.item_operation = None;
             self.zap_selection = None;
@@ -1118,6 +1176,7 @@ impl App {
     /// The server refused a request: stop any run and say why, in terms of
     /// what the player tried.
     pub fn refused(&mut self, status: String) {
+        self.transfer_pending = None;
         let status = if self.weapon_swap.take().is_some_and(|swap| {
             matches!(
                 swap.step,
@@ -1241,6 +1300,10 @@ impl App {
             .unwrap_or_else(|| ('a'..='z').chain('A'..='Z').nth(index).unwrap_or('?'))
     }
 
+    pub fn transfer_mark_count(&self) -> usize {
+        self.transfer_marks.rows().len()
+    }
+
     /// Item picker rows use only this exact instance's disclosed charge count.
     pub fn item_rows(&self) -> Vec<String> {
         self.pickup
@@ -1271,6 +1334,17 @@ impl App {
                     .and_then(|offer| offer.charges)
                 {
                     label.push_str(&format!(" [charges: {charges}]"));
+                }
+                let mark = self
+                    .transfer_marks
+                    .rows()
+                    .iter()
+                    .find(|row| row.item == item.id);
+                if let Some(mark) = mark {
+                    let amount = mark
+                        .quantity
+                        .map_or_else(|| "all".to_owned(), |n| n.to_string());
+                    label = format!("[x {amount}] {label}");
                 }
                 format!(
                     "{} {} - {}",
@@ -1324,6 +1398,16 @@ impl App {
         self.act(Action::Move { direction })
     }
 
+    fn settle_transfer(&mut self, phase: IntentionPhase) {
+        match phase {
+            IntentionPhase::Resolved => self.close_item_picker(),
+            IntentionPhase::Failed | IntentionPhase::Cancelled => {
+                self.transfer_pending = None;
+            }
+            _ => {}
+        }
+    }
+
     pub fn note_admission(&mut self, receipt: &RequestReceipt) {
         if let Some(pending) = self.pending_aim.take() {
             self.last_aim = match pending {
@@ -1353,6 +1437,21 @@ impl App {
                 // admitting commit was published before the swap knew its
                 // intention. The receipt carries that phase.
                 self.observe_weapon_swap(Some(*phase));
+            }
+        }
+        if matches!(
+            self.transfer_pending,
+            Some(TransferSubmission::AwaitingReceipt)
+        ) && self.state.as_ref().is_some_and(|state| {
+            state.actor() == receipt.actor() && state.branch() == receipt.branch()
+        }) {
+            if let RequestReceipt::Admitted {
+                intention, phase, ..
+            } = receipt
+            {
+                self.transfer_pending = Some(TransferSubmission::Admitted(intention.clone()));
+                // As with weapon swaps, the terminal update can precede its receipt.
+                self.settle_transfer(*phase);
             }
         }
         self.submitted = tor_client_common::compositor::AdmissionBoundary::new(receipt)
@@ -1455,6 +1554,9 @@ impl App {
         self.stats_open = false;
         self.note = None;
         self.pickup.clear();
+        self.transfer_marks.clear();
+        self.transfer_pending = None;
+        self.transfer_needs_review = false;
         self.applying = false;
         self.item_operation = None;
         self.zap_selection = None;
@@ -2768,6 +2870,9 @@ impl App {
         if std::mem::take(&mut self.choosing_secondary_weapon) {
             self.item_operation = None;
             self.pickup.clear();
+            self.transfer_marks.clear();
+            self.transfer_pending = None;
+            self.transfer_needs_review = false;
         }
     }
 

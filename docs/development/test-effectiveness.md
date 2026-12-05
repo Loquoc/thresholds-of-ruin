@@ -2483,3 +2483,24 @@ pickup. The theft fixture already uses wizard setup and takes its unexamined
 stock from that path. The witnesses still require concealment before first use,
 after non-identifying effects, and through theft and retrieval. Hallucination
 phase checks are anchored to the actual drink tick rather than fixture setup.
+
+### ASCII batch transfer and staged picker updates
+
+The transfer picker reuses the inventory paging controls and preserves marks by
+disclosed item ID across pages. Tests distinguish invalid quantity or a changed
+selection from a confirmed action, and check that cancellation does not spend
+time. The native witness measures both pickup and drop against the same
+actor's single-transfer cost. It checks the frame returned by the confirmation
+key before waiting for another picture; a fast acknowledgement can already
+contain the settled result.
+
+The Select All witness first failed because it marked worn armor along with a
+held light and a ration. It now distinguishes known ineligible equipment,
+unknown curse status, and an empty eligible list without changing single-item
+selection. Paired simulation checks cover an apparently identical cursed torch
+that makes a batch fail without dropping the earlier ration or spending time.
+
+Recording wire 83 first exposed one stale recorder assertion: a starting
+dagger is a valid projectile choice without expertise under the shipped throw
+rules. The recorder now verifies the exact disclosed dagger and equipped
+socket; the ordinary throw witnesses still own timing and expertise penalties.

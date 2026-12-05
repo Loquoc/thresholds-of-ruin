@@ -3,6 +3,7 @@ pub use crate::actions::{
     AbilityAim, AbilityInvocation, Action, Direction, SelectedSupply, SupplySelection,
     WeaponSelection,
 };
+pub use crate::transfer_journal::{TransferEffect, TransferJournal};
 use serde::{Deserialize, Serialize};
 use tor_protocol::{
     ActorId, Anchor, AnnotationCategory, Audience, Author, BranchId, ClientSource, EntryId,
@@ -187,6 +188,10 @@ pub enum Event {
         item: u64,
         result: u64,
         quantity: u64,
+    },
+    /// One action, not one history record per selected item.
+    BatchTransferred {
+        effects: TransferJournal,
     },
     /// The actor took the scenario's exit; scripts decide what it means.
     Escaped,
