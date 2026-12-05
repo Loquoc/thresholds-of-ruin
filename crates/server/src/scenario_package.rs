@@ -2881,7 +2881,9 @@ impl Package {
         if areas.is_empty() {
             return None;
         }
-        areas.iter().position(|area| area.contains(location.position))
+        areas
+            .iter()
+            .position(|area| area.contains(location.position))
     }
 
     /// Resolve a specific location's effective atmosphere (`world -> zone -> area`).
@@ -2901,12 +2903,10 @@ impl Package {
         observer_gravity: Option<[i8; 3]>,
     ) -> Option<tor_protocol::AtmosphereView> {
         let indexed = self.index.region(region);
-        let zone_name = indexed
-            .and_then(|r| r.zone.as_deref())
-            .or_else(|| {
-                self.procedural_family(region)
-                    .and_then(|(_, f)| f.zone.as_deref())
-            });
+        let zone_name = indexed.and_then(|r| r.zone.as_deref()).or_else(|| {
+            self.procedural_family(region)
+                .and_then(|(_, f)| f.zone.as_deref())
+        });
         let zone = zone_name.and_then(|z| self.manifest.zones.get(z));
         let area = area_idx.and_then(|i| indexed?.areas.get(i));
         let empty_overrides = BTreeMap::new();

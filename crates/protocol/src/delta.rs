@@ -454,9 +454,10 @@ impl StateDelta {
             || !sorted(&cells)
             || cells.iter().any(|c| {
                 c.style.is_some_and(|i| usize::from(i) >= cell_styles.len())
-                    || c.face_overrides
-                        .iter()
-                        .any(|ov| ov.style.is_some_and(|i| usize::from(i) >= cell_styles.len()))
+                    || c.face_overrides.iter().any(|ov| {
+                        ov.style
+                            .is_some_and(|i| usize::from(i) >= cell_styles.len())
+                    })
             })
         {
             return Err(DeltaError::InvalidChange);

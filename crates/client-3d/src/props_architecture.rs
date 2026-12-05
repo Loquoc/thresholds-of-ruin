@@ -115,7 +115,8 @@ pub(super) fn add_trap_plate(p: &mut Parts, surface: CaveSurface) {
                 pal.primary,
             );
             for (x, z) in [(-0.24, -0.24), (0.24, -0.24), (-0.24, 0.24), (0.24, 0.24)] {
-                p.metal.blob(Vec3::new(x, 0.024, z), Vec3::splat(0.014), 0, 0.0, IRON);
+                p.metal
+                    .blob(Vec3::new(x, 0.024, z), Vec3::splat(0.014), 0, 0.0, IRON);
             }
         }
         CaveSurface::Wood => {
@@ -268,7 +269,11 @@ pub(super) fn door_frame(surface: CaveSurface) -> Parts {
                         Vec3::new(side * (0.47 + j), y, 0.0),
                         Vec3::new(0.078 + j.abs(), 0.185, 0.175),
                         Quat::from_rotation_y(j * 1.4),
-                        if k % 2 == 0 { pal.primary } else { pal.secondary },
+                        if k % 2 == 0 {
+                            pal.primary
+                        } else {
+                            pal.secondary
+                        },
                     );
                 }
             }
@@ -299,7 +304,11 @@ pub(super) fn door_frame(surface: CaveSurface) -> Parts {
                         0.12,
                         0.115,
                         6,
-                        if k % 2 == 0 { pal.primary } else { pal.secondary },
+                        if k % 2 == 0 {
+                            pal.primary
+                        } else {
+                            pal.secondary
+                        },
                         0.0,
                     );
                 }
@@ -344,7 +353,11 @@ pub(super) fn door_frame(surface: CaveSurface) -> Parts {
                 } else {
                     (
                         Vec3::new(0.10, 0.09, 0.18),
-                        if k % 2 == 0 { pal.primary } else { pal.secondary },
+                        if k % 2 == 0 {
+                            pal.primary
+                        } else {
+                            pal.secondary
+                        },
                     )
                 };
                 p.stone
@@ -484,15 +497,8 @@ pub(super) fn door_leaf(surface: CaveSurface) -> Parts {
                 }
             }
             for z in [-0.07, 0.07] {
-                p.metal.torus(
-                    Vec3::new(0.7, 0.95, z),
-                    Vec3::Z,
-                    0.045,
-                    0.008,
-                    10,
-                    3,
-                    ring,
-                );
+                p.metal
+                    .torus(Vec3::new(0.7, 0.95, z), Vec3::Z, 0.045, 0.008, 10, 3, ring);
             }
         }
     }
@@ -572,7 +578,11 @@ pub(super) fn secret_door_frame(surface: CaveSurface) -> Parts {
             for side in [-1.0f32, 1.0] {
                 for k in 0..5 {
                     let y = 0.20 + k as f32 * 0.38;
-                    let shade = if k % 2 == 0 { pal.primary } else { pal.secondary };
+                    let shade = if k % 2 == 0 {
+                        pal.primary
+                    } else {
+                        pal.secondary
+                    };
                     p.stone.cuboid(
                         Vec3::new(side * 0.475, y, 0.0),
                         Vec3::new(0.058, 0.185, 0.205),
@@ -583,7 +593,11 @@ pub(super) fn secret_door_frame(surface: CaveSurface) -> Parts {
             }
             for k in -2..=2 {
                 let x = k as f32 * 0.21;
-                let shade = if k % 2 == 0 { pal.primary } else { pal.secondary };
+                let shade = if k % 2 == 0 {
+                    pal.primary
+                } else {
+                    pal.secondary
+                };
                 p.stone.cuboid(
                     Vec3::new(x, 1.98, 0.0),
                     Vec3::new(0.105, 0.075, 0.21),
@@ -746,8 +760,16 @@ pub(super) fn secret_door_leaf(surface: CaveSurface) -> Parts {
                 let split = if row % 2 == 0 { 0.44 } else { 0.34 };
                 let left_w = split * 0.5 - 0.008;
                 let right_w = (0.81 - split) * 0.5 - 0.008;
-                let s0 = if row % 2 == 0 { pal.primary } else { pal.secondary };
-                let s1 = if row % 2 == 0 { pal.secondary } else { pal.primary };
+                let s0 = if row % 2 == 0 {
+                    pal.primary
+                } else {
+                    pal.secondary
+                };
+                let s1 = if row % 2 == 0 {
+                    pal.secondary
+                } else {
+                    pal.primary
+                };
                 p.stone.cuboid(
                     Vec3::new(left_w + 0.006, y, 0.0),
                     Vec3::new(left_w, 0.175, 0.085),
@@ -914,7 +936,11 @@ fn build_stairs_up_masonry(p: &mut Parts, surface: CaveSurface, pal: BiomePalett
         let y_top = 0.16 + t * 1.76;
         let z = 0.56 - t * 0.94;
         let half_w = if i < 2 { 0.62 - i as f32 * 0.05 } else { 0.50 };
-        let shade = if i % 2 == 0 { pal.primary } else { pal.secondary };
+        let shade = if i % 2 == 0 {
+            pal.primary
+        } else {
+            pal.secondary
+        };
         // Solid masonry riser support down to the floor so there are no gaps from any angle.
         p.stone.cuboid(
             Vec3::new(0.0, y_top * 0.5, z),
@@ -947,7 +973,11 @@ fn build_stairs_up_masonry(p: &mut Parts, surface: CaveSurface, pal: BiomePalett
                 Vec3::new(side * 0.56, h * 0.5, z),
                 Vec3::new(0.085, h * 0.5, 0.16),
                 Quat::IDENTITY,
-                if k % 2 == 0 { pal.secondary } else { pal.primary },
+                if k % 2 == 0 {
+                    pal.secondary
+                } else {
+                    pal.primary
+                },
             );
         }
         // Entry bollard/monolith on the flared apron.
@@ -969,13 +999,15 @@ fn build_stairs_up_masonry(p: &mut Parts, surface: CaveSurface, pal: BiomePalett
         CaveSurface::Threshold => {
             // Glowing violet amethyst crystal clusters flanking the entry monoliths.
             for side in [-1.0f32, 1.0] {
-                for (dx, dz, h, tilt) in [
-                    (0.0, 0.09, 0.26, 0.16),
-                    (side * 0.07, 0.05, 0.19, -0.22),
-                ] {
+                for (dx, dz, h, tilt) in [(0.0, 0.09, 0.26, 0.16), (side * 0.07, 0.05, 0.19, -0.22)]
+                {
                     p.glow.prism(
                         Vec3::new(side * 0.62 + dx, 0.04, 0.66 + dz),
-                        Vec3::new(side * 0.62 + dx + side * tilt * 0.2, 0.04 + h, 0.66 + dz + 0.04),
+                        Vec3::new(
+                            side * 0.62 + dx + side * tilt * 0.2,
+                            0.04 + h,
+                            0.66 + dz + 0.04,
+                        ),
                         0.038,
                         0.008,
                         5,
@@ -1168,7 +1200,11 @@ fn build_stairs_up_ice(p: &mut Parts, pal: BiomePalette) {
             Vec3::new(0.0, y_top * 0.5, z),
             Vec3::new(half_w, y_top * 0.5, 0.10),
             Quat::from_rotation_y(tilt),
-            if i % 2 == 0 { pal.primary } else { pal.secondary },
+            if i % 2 == 0 {
+                pal.primary
+            } else {
+                pal.secondary
+            },
         );
         // Frosted snow-ice tread crust.
         p.matte.cuboid(
@@ -1216,7 +1252,11 @@ fn build_stairs_up_metal(p: &mut Parts, pal: BiomePalette) {
             Vec3::new(0.0, y, z),
             Vec3::new(half_w, 0.026, 0.09),
             Quat::IDENTITY,
-            if i % 2 == 0 { pal.primary } else { pal.secondary },
+            if i % 2 == 0 {
+                pal.primary
+            } else {
+                pal.secondary
+            },
         );
         // Subtle front nosing bar.
         p.metal.cuboid(
@@ -1343,7 +1383,13 @@ fn build_stairs_up_wood(p: &mut Parts, pal: BiomePalette) {
 // ---------------------------------------------------------------------------
 
 /// Shared dark recessed mouth + 4 visible descending steps inside a raised curb.
-fn add_descending_well_core(p: &mut Parts, tread_color: Vec3, rim_color: Vec3, use_metal: bool, use_wood: bool) {
+fn add_descending_well_core(
+    p: &mut Parts,
+    tread_color: Vec3,
+    rim_color: Vec3,
+    use_metal: bool,
+    use_wood: bool,
+) {
     // Deep black shaft floor slightly above y=0 so it never z-fights the cave floor.
     p.matte.cuboid(
         Vec3::new(0.0, 0.012, 0.05),
@@ -1432,7 +1478,11 @@ fn build_stairs_down_masonry(p: &mut Parts, surface: CaveSurface, pal: BiomePale
             );
         }
     } else if surface == CaveSurface::Granite {
-        for (x, y, z) in [(-0.54, 0.28, -0.38), (0.52, 0.27, 0.18), (-0.56, 0.45, 0.58)] {
+        for (x, y, z) in [
+            (-0.54, 0.28, -0.38),
+            (0.52, 0.27, 0.18),
+            (-0.56, 0.45, 0.58),
+        ] {
             p.matte.blob(
                 Vec3::new(x, y, z),
                 Vec3::new(0.11, 0.045, 0.10),
@@ -1451,7 +1501,11 @@ fn build_stairs_down_natural(p: &mut Parts, surface: CaveSurface, pal: BiomePale
         let a = k as f32 * TAU / stones as f32;
         // Leave the +Z entry sector (a near PI/2) low & inviting; raise the back & sides.
         let entry_align = a.sin(); // +1 at +Z, -1 at -Z
-        let h = if entry_align > 0.55 { 0.075 } else { 0.16 + (1.0 - entry_align) * 0.06 };
+        let h = if entry_align > 0.55 {
+            0.075
+        } else {
+            0.16 + (1.0 - entry_align) * 0.06
+        };
         let r = 0.55 + (rand(k as u64 + 3, surface.index() as u32) - 0.5) * 0.09;
         let shade = if k % 3 == 0 {
             pal.highlight
@@ -1516,7 +1570,11 @@ fn build_stairs_down_basalt(p: &mut Parts, pal: BiomePalette) {
             0.15,
             0.14,
             6,
-            if k % 2 == 0 { pal.primary } else { pal.secondary },
+            if k % 2 == 0 {
+                pal.primary
+            } else {
+                pal.secondary
+            },
             0.0,
         );
     }
@@ -1539,7 +1597,11 @@ fn build_stairs_down_ice(p: &mut Parts, pal: BiomePalette) {
     for k in 0..stones {
         let a = k as f32 * TAU / stones as f32;
         let entry_align = a.sin();
-        let h = if entry_align > 0.55 { 0.07 } else { 0.22 + (1.0 - entry_align) * 0.10 };
+        let h = if entry_align > 0.55 {
+            0.07
+        } else {
+            0.22 + (1.0 - entry_align) * 0.10
+        };
         let r = 0.56 + (k % 2) as f32 * 0.06;
         p.glass.prism(
             Vec3::new(a.cos() * r, 0.0, a.sin() * r),
@@ -1547,7 +1609,11 @@ fn build_stairs_down_ice(p: &mut Parts, pal: BiomePalette) {
             0.14,
             0.04,
             5,
-            if k % 2 == 0 { pal.primary } else { pal.secondary },
+            if k % 2 == 0 {
+                pal.primary
+            } else {
+                pal.secondary
+            },
             0.0,
         );
     }

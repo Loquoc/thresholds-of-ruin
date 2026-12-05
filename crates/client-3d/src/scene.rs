@@ -444,10 +444,7 @@ fn look(cell: &tor_client_3d_model::Terrain<'_>, surface: crate::cave::CaveSurfa
 /// Choose a cardinal yaw rotation for a staircase so its overlapping entry
 /// apron (`+Z` in model space) spills into an open neighbor cell, preferring
 /// to back its upper/closed end (`-Z`) against a solid wall when present.
-fn stair_orientation(
-    b: IVec3,
-    solids: &HashMap<IVec3, Solid>,
-) -> f32 {
+fn stair_orientation(b: IVec3, solids: &HashMap<IVec3, Solid>) -> f32 {
     // Candidate forward directions (+Z in local stair space) in camera-preferred order:
     // +Z (south, toward viewer), +X (east), -X (west), -Z (north).
     const CANDIDATES: [(IVec3, f32, IVec3); 4] = [
@@ -2444,9 +2441,7 @@ mod residency_tests {
         // Solid wall to the west (-X): backs against -X, faces east (+X = +PI/2).
         let mut west_wall = HashMap::new();
         west_wall.insert(IVec3::NEG_X, solid());
-        assert!(
-            (stair_orientation(center, &west_wall) - std::f32::consts::FRAC_PI_2).abs() < 1e-5
-        );
+        assert!((stair_orientation(center, &west_wall) - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
 
         // Solid wall to the south (+Z): backs against +Z, faces north (-Z = PI).
         let mut south_wall = HashMap::new();

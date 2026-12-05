@@ -1244,15 +1244,8 @@ impl CaveWorld {
                     + f32::from(u8::from(self.solid(front + su + sv))) * wu * wv * 0.6;
                 shade[i as usize][j as usize] = ((1.0 - 0.42 * occ).max(0.35)) * extra_shade;
                 if !buried {
-                    edge_tint[i as usize][j as usize] = self.boundary_vertex_tint(
-                        cell,
-                        d,
-                        u,
-                        v,
-                        lu,
-                        lv,
-                        style.surface,
-                    );
+                    edge_tint[i as usize][j as usize] =
+                        self.boundary_vertex_tint(cell, d, u, v, lu, lv, style.surface);
                 }
             }
         }
@@ -1548,7 +1541,9 @@ impl CaveWorld {
                     let center = Vec3::new(seam_base.x, y_world, seam_base.z)
                         + across * reach
                         + normal * (half_n * 0.40);
-                    wall_quoin(rock, center, normal, across, half_n, half_a, half_y, wall_dim);
+                    wall_quoin(
+                        rock, center, normal, across, half_n, half_a, half_y, wall_dim,
+                    );
                 }
             }
         }
@@ -1584,7 +1579,13 @@ impl CaveWorld {
                 + across * ((rand(solid.key, 420 + k) - 0.5) * 0.68);
             at.y = cell.y as f32 + 0.5 + self.floor_y_offset(at.x, at.z, cell);
             let size = 0.028 + rand(solid.key, 430 + k).powi(2) * 0.042;
-            pebble(rock, at, size, solid.key.wrapping_add(440 + u64::from(k)), dim);
+            pebble(
+                rock,
+                at,
+                size,
+                solid.key.wrapping_add(440 + u64::from(k)),
+                dim,
+            );
         }
     }
 
@@ -1738,12 +1739,7 @@ impl Builder {
                 )
             };
             let mut accum: HashMap<IVec3, Vec3> = HashMap::with_capacity(self.positions.len() / 2);
-            for ((&p, &n), &owner) in self
-                .positions
-                .iter()
-                .zip(&self.normals)
-                .zip(&self.owners)
-            {
+            for ((&p, &n), &owner) in self.positions.iter().zip(&self.normals).zip(&self.owners) {
                 // Keep cutaway cross-section caps crisp.
                 let tag = owner[0] - (owner[0] + 0.015625).floor();
                 if tag > 0.125 {
@@ -1871,7 +1867,8 @@ fn boundary_slab(
     for i in 0..6 {
         let a = i as f32 * std::f32::consts::TAU / 6.0;
         let jitter = 0.78 + rand(seed, i as u32) * 0.38;
-        let offset = fwd * (a.cos() * half_fwd * jitter) + across * (a.sin() * half_across * jitter);
+        let offset =
+            fwd * (a.cos() * half_fwd * jitter) + across * (a.sin() * half_across * jitter);
         base_pts[i] = center + offset - Vec3::Y * 0.014;
         top_pts[i] = center + offset * 0.74 + Vec3::Y * height;
     }
@@ -1879,7 +1876,11 @@ fn boundary_slab(
     let inside = center - Vec3::Y * 0.02;
     for i in 0..6 {
         let next = (i + 1) % 6;
-        out.tri_out([base_pts[i], base_pts[next], top_pts[next]], inside, dim * 0.82);
+        out.tri_out(
+            [base_pts[i], base_pts[next], top_pts[next]],
+            inside,
+            dim * 0.82,
+        );
         out.tri_out([base_pts[i], top_pts[next], top_pts[i]], inside, dim * 0.86);
         out.tri_out([top_pts[i], top_pts[next], top_center], inside, dim * 0.96);
     }

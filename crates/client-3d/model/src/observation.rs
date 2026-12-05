@@ -728,10 +728,7 @@ impl View {
                 stairs_up: c.stairs_up,
                 stairs_down: c.stairs_down,
                 door: c.door.as_ref().map(|d| d.open),
-                door_secret: c
-                    .door
-                    .as_ref()
-                    .is_some_and(|d| d.name == "secret entrance"),
+                door_secret: c.door.as_ref().is_some_and(|d| d.name == "secret entrance"),
                 trap: c.trap.as_ref().map(|t| t.family),
                 seen: true,
                 lit: c.lit,
@@ -745,10 +742,7 @@ impl View {
                 stairs_up: c.stairs_up,
                 stairs_down: c.stairs_down,
                 door: c.door.as_ref().map(|d| d.open),
-                door_secret: c
-                    .door
-                    .as_ref()
-                    .is_some_and(|d| d.name == "secret entrance"),
+                door_secret: c.door.as_ref().is_some_and(|d| d.name == "secret entrance"),
                 trap: c.trap.as_ref().map(|t| t.family),
                 seen: false,
                 lit: false,

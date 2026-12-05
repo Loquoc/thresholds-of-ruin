@@ -19,11 +19,11 @@ use bevy::{
 };
 use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
 
+#[path = "props_architecture.rs"]
+pub(crate) mod architecture;
 #[cfg(test)]
 #[path = "props_art_tests.rs"]
 mod art_contract_tests;
-#[path = "props_architecture.rs"]
-pub(crate) mod architecture;
 #[path = "props_item_surfaces.rs"]
 mod item_surfaces;
 #[path = "props_rogue_supplies.rs"]

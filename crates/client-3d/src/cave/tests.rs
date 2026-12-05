@@ -903,10 +903,7 @@ fn two_sided_dividing_wall_emits_distinct_surface_meshes_per_face() {
     };
     cave.update(
         HashMap::from([(IVec3::ZERO, solid)]),
-        HashMap::from([
-            (IVec3::NEG_X, Appearance::Lit),
-            (IVec3::X, Appearance::Lit),
-        ]),
+        HashMap::from([(IVec3::NEG_X, Appearance::Lit), (IVec3::X, Appearance::Lit)]),
         HashSet::new(),
     );
     let limestone = CaveStyle {
@@ -946,7 +943,10 @@ fn floor_undulation_is_nonzero_in_open_caves_and_pinned_near_doors() {
     };
     cave.update(
         HashMap::from([(IVec3::ZERO, solid), (IVec3::new(3, 0, 0), solid)]),
-        HashMap::from([(IVec3::Y, Appearance::Lit), (IVec3::new(3, 1, 0), Appearance::Lit)]),
+        HashMap::from([
+            (IVec3::Y, Appearance::Lit),
+            (IVec3::new(3, 1, 0), Appearance::Lit),
+        ]),
         HashSet::from([IVec3::new(3, 1, 0)]),
     );
     assert_eq!(cave.floor_y_offset(3.0, 0.0, IVec3::new(3, 0, 0)), 0.0);
