@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Maximum distinct cell styles referenced in one observation's style table.
-pub const MAX_CELL_STYLES: usize = 16;
+pub const MAX_CELL_STYLES: usize = 32;
 /// Maximum procedural decoration rules disclosed for one area.
 pub const MAX_ATMOSPHERE_DECORATIONS: usize = 16;
 /// Maximum face overrides on one solid cell (one per exposed face).
@@ -121,7 +121,7 @@ pub enum DecorationCoverage {
 }
 
 /// One deterministic procedural decoration rule disclosed for an area.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecorationRuleView {
     pub id: String,
@@ -151,7 +151,7 @@ impl DecorationRuleView {
 
 /// Disclosed atmospheric defaults and procedural decoration rules for the
 /// observer's current area.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AtmosphereView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,6 +308,198 @@ pub fn valid_unit_gravity(g: [i8; 3]) -> bool {
     nonzero <= 1
 }
 
+/// Semantic vocabulary axes shared across scenario authoring, server
+/// validation, protocol projection, and all clients.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VocabularyAxis {
+    Form,
+    Surface,
+    Finish,
+    Tone,
+    Sound,
+    Scent,
+    Air,
+    Exposure,
+    Effect,
+    Pattern,
+}
+
+/// Classification of a dotted semantic token against the canonical registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenMatch {
+    /// Exact canonical token known to server and clients.
+    Exact,
+    /// Unknown dotted child token whose nearest known ancestor is `parent`.
+    ChildOf(&'static str),
+    /// Invalid syntax or no known canonical token/ancestor on this axis.
+    Unknown,
+}
+
+pub const CANONICAL_FORMS: &[&str] = &[
+    "shell",
+    "shell.sculpted",
+    "shell.cut",
+    "shell.coursed",
+    "shell.planked",
+    "shell.packed",
+];
+
+pub const CANONICAL_SURFACES: &[&str] = &[
+    "stone",
+    "stone.limestone",
+    "stone.basalt",
+    "stone.granite",
+    "stone.sandstone",
+    "stone.ashlar",
+    "stone.ruin_slate",
+    "earth",
+    "earth.clay",
+    "earth.sand",
+    "earth.packed",
+    "wood",
+    "wood.timber",
+    "metal",
+    "metal.iron",
+    "plaster",
+    "ice",
+    "ice.glacial",
+];
+
+pub const CANONICAL_FINISHES: &[&str] = &[
+    "finish",
+    "finish.matte",
+    "finish.damp",
+    "finish.worn",
+    "finish.painted",
+    "finish.frosted",
+];
+
+pub const CANONICAL_TONES: &[&str] = &[
+    "pale",
+    "charcoal",
+    "slate",
+    "ochre",
+    "moss",
+    "rust",
+    "frost",
+    "iron",
+    "violet",
+    "warm",
+    "grey",
+];
+
+pub const CANONICAL_SOUNDS: &[&str] = &[
+    "ambient",
+    "ambient.quiet",
+    "ambient.drip",
+    "ambient.drip.occasional",
+    "ambient.wind",
+    "ambient.leaves",
+    "ambient.water",
+    "ambient.echo",
+];
+
+pub const CANONICAL_SCENTS: &[&str] = &[
+    "scent",
+    "scent.earth",
+    "scent.wood",
+    "scent.stale",
+    "scent.wax",
+];
+
+pub const CANONICAL_AIR: &[&str] = &["air", "cool", "still", "breezy", "close"];
+
+pub const CANONICAL_EXPOSURES: &[&str] = &[
+    "exposure",
+    "exposure.enclosed",
+    "exposure.sheltered",
+    "exposure.open",
+];
+
+pub const CANONICAL_EFFECTS: &[&str] = &[
+    "effect",
+    "effect.haze",
+    "effect.dust",
+    "effect.embers",
+    "effect.chill",
+];
+
+pub const CANONICAL_PATTERNS: &[&str] = &[
+    "relief",
+    "relief.ribs",
+    "relief.flowstone",
+    "relief.columns",
+    "relief.ropy",
+    "relief.spiral",
+    "relief.panel",
+    "relief.coffer",
+    "relief.incised",
+    "relief.star_lozenge",
+    "relief.niche",
+    "relief.strata_ledge",
+    "relief.roots",
+    "relief.rivets",
+    "relief.grate",
+    "relief.beams",
+    "mark",
+    "mark.band",
+    "mark.stain",
+    "mark.wear",
+    "mark.tool",
+    "mark.scorch",
+    "cover",
+    "cover.scatter",
+    "cover.growth",
+    "cover.ash",
+    "cover.frost",
+    "cover.sand_drift",
+    "formation",
+    "formation.crystal",
+    "formation.amethyst",
+    "formation.ice_spire",
+    "formation.icicle",
+    "formation.spire",
+    "formation.rubble",
+    "formation.stalagmite",
+    "formation.stalactite",
+    "formation.lava_drip",
+];
+
+impl VocabularyAxis {
+    pub const fn canonical_tokens(self) -> &'static [&'static str] {
+        match self {
+            Self::Form => CANONICAL_FORMS,
+            Self::Surface => CANONICAL_SURFACES,
+            Self::Finish => CANONICAL_FINISHES,
+            Self::Tone => CANONICAL_TONES,
+            Self::Sound => CANONICAL_SOUNDS,
+            Self::Scent => CANONICAL_SCENTS,
+            Self::Air => CANONICAL_AIR,
+            Self::Exposure => CANONICAL_EXPOSURES,
+            Self::Effect => CANONICAL_EFFECTS,
+            Self::Pattern => CANONICAL_PATTERNS,
+        }
+    }
+
+    pub fn classify(self, token: &str) -> TokenMatch {
+        if !valid_dotted_token(token) {
+            return TokenMatch::Unknown;
+        }
+        let table = self.canonical_tokens();
+        if table.contains(&token) {
+            return TokenMatch::Exact;
+        }
+        let mut current = token;
+        while let Some((parent, _)) = current.rsplit_once('.') {
+            if let Some(&known) = table.iter().find(|&&k| k == parent) {
+                return TokenMatch::ChildOf(known);
+            }
+            current = parent;
+        }
+        TokenMatch::Unknown
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +568,35 @@ mod tests {
             ..Default::default()
         };
         assert!(bad_face.validate().is_err());
+    }
+
+    #[test]
+    fn canonical_vocabulary_classifies_exact_children_and_unknowns() {
+        assert_eq!(
+            VocabularyAxis::Surface.classify("stone.limestone"),
+            TokenMatch::Exact
+        );
+        assert_eq!(
+            VocabularyAxis::Surface.classify("stone.limestone.fossil"),
+            TokenMatch::ChildOf("stone.limestone")
+        );
+        assert_eq!(
+            VocabularyAxis::Surface.classify("stone.exotic"),
+            TokenMatch::ChildOf("stone")
+        );
+        assert_eq!(
+            VocabularyAxis::Surface.classify("bogus.material"),
+            TokenMatch::Unknown
+        );
+        assert_eq!(VocabularyAxis::Tone.classify("ochre"), TokenMatch::Exact);
+        assert_eq!(VocabularyAxis::Tone.classify("purpl"), TokenMatch::Unknown);
+        assert_eq!(
+            VocabularyAxis::Pattern.classify("relief.beams"),
+            TokenMatch::Exact
+        );
+        assert_eq!(
+            VocabularyAxis::Effect.classify("effect.chill"),
+            TokenMatch::Exact
+        );
     }
 }

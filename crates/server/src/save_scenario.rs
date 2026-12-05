@@ -2755,6 +2755,8 @@ struct RegionDef {
     places: Vec<source::PlaceDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     areas: Vec<source::AreaDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    face_overrides: Vec<source::RegionFaceOverrideDef>,
     #[serde(with = "mapped")]
     portals: Vec<source::Portal>,
     #[serde(with = "mapped")]

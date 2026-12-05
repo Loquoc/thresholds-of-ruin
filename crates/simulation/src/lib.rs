@@ -1425,6 +1425,26 @@ impl Game {
         })
     }
 
+    /// Store authoritative semantic biome/atmosphere styles for `region`.
+    pub fn set_region_styles(&mut self, region: RegionId, styles: tor_world::RegionStyles) {
+        self.world.set_region_styles(region, styles);
+    }
+
+    /// Authoritative semantic style table for `region`, if populated.
+    pub fn region_styles(&self, region: RegionId) -> Option<&tor_world::RegionStyles> {
+        self.world.region_styles(region)
+    }
+
+    /// Resolve the authoritative semantic style at `location`, if owned by `World`.
+    pub fn style_at(&self, location: Location) -> Option<&tor_world::RegionStyle> {
+        self.world.style_at(location)
+    }
+
+    /// Resolve the local style palette index at `location`, if owned by `World`.
+    pub fn style_index_at(&self, location: Location) -> Option<u8> {
+        self.world.style_index_at(location)
+    }
+
     /// Return the unit gravity axis at `location` rotated into `actor`'s
     /// observation frame (`None` when the region has no gravity).
     pub fn observer_unit_gravity(&self, actor: ActorId, location: Location) -> Option<[i8; 3]> {

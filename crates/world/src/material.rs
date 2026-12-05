@@ -65,6 +65,122 @@ impl FaceOverride {
     }
 }
 
+/// One deterministic procedural decoration rule stored in authoritative world
+/// region style state.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StyleDecoration {
+    pub id: String,
+    pub pattern: String,
+    /// Face selector string (`"support"`, `"overhead"`, `"lateral"`, `"any"`, `"+x"`..`"-z"`).
+    pub on: String,
+    /// Coverage string (`"sparse"`, `"moderate"`, `"dense"`).
+    pub coverage: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+}
+
+/// Authoritative resolved semantic style stored per region in `World`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionStyle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub air: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decorations: Vec<StyleDecoration>,
+}
+
+/// Ordered axis-aligned style box inside a region (`min..=max`, inclusive).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StyleBox {
+    pub id: String,
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+    /// Index into `RegionStyles::palette`.
+    pub style: u8,
+}
+
+impl StyleBox {
+    pub fn contains(&self, p: crate::Position) -> bool {
+        p.x >= self.min[0]
+            && p.x <= self.max[0]
+            && p.y >= self.min[1]
+            && p.y <= self.max[1]
+            && p.z >= self.min[2]
+            && p.z <= self.max[2]
+    }
+}
+
+/// Authoritative per-region style table and spatial assignments.
+/// Precedence for a cell: `cell_overrides` -> last matching `boxes` -> `default_style`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionStyles {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette: Vec<RegionStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_style: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boxes: Vec<StyleBox>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub cell_overrides: std::collections::BTreeMap<[i32; 3], u8>,
+}
+
+impl RegionStyles {
+    pub fn is_empty(&self) -> bool {
+        self.palette.is_empty()
+            || (self.default_style.is_none()
+                && self.boxes.is_empty()
+                && self.cell_overrides.is_empty())
+    }
+
+    /// Intern `style` into `palette`, returning its `u8` index (or `None` if palette is full).
+    pub fn intern(&mut self, style: RegionStyle) -> Option<u8> {
+        if let Some(pos) = self.palette.iter().position(|s| *s == style) {
+            return u8::try_from(pos).ok();
+        }
+        let idx = u8::try_from(self.palette.len()).ok()?;
+        self.palette.push(style);
+        Some(idx)
+    }
+
+    /// Resolve the style index at `pos` (`cell_overrides` -> last matching `boxes` -> `default_style`).
+    pub fn style_index_at(&self, pos: crate::Position) -> Option<u8> {
+        if let Some(&idx) = self.cell_overrides.get(&[pos.x, pos.y, pos.z]) {
+            return Some(idx);
+        }
+        for b in self.boxes.iter().rev() {
+            if b.contains(pos) {
+                return Some(b.style);
+            }
+        }
+        self.default_style
+    }
+
+    /// Resolve the [`RegionStyle`] at `pos`, if any.
+    pub fn style_at(&self, pos: crate::Position) -> Option<&RegionStyle> {
+        let idx = self.style_index_at(pos)?;
+        self.palette.get(usize::from(idx))
+    }
+}
+
 /// Exposed solid face index (`0..6`) to outward unit normal.
 pub const fn face_normal(face: u8) -> Option<[i64; 3]> {
     match face {
@@ -210,5 +326,70 @@ mod tests {
         // Re-filling `front` buries `back`'s -X face and removes its override.
         world.set_wall(front, true).unwrap();
         assert!(world.face_override(back, 0).is_none());
+    }
+
+    #[test]
+    fn region_styles_precedence_and_slice_detach_attach_round_trip() {
+        let region_id = RegionId(1);
+        let region = Region {
+            id: region_id,
+            name: "test".into(),
+            bounds: Extent::new(6, 6, 3).unwrap(),
+        };
+        let mut world = World::new(vec![region], vec![]).unwrap();
+
+        let base = RegionStyle {
+            surface: Some("stone.limestone".into()),
+            ..Default::default()
+        };
+        let outer = RegionStyle {
+            surface: Some("stone.basalt".into()),
+            ..Default::default()
+        };
+        let inner = RegionStyle {
+            surface: Some("ice.glacial".into()),
+            ..Default::default()
+        };
+        let cell_ov = RegionStyle {
+            surface: Some("metal.iron".into()),
+            ..Default::default()
+        };
+
+        let mut styles = RegionStyles::default();
+        let i_base = styles.intern(base.clone()).unwrap();
+        let i_outer = styles.intern(outer.clone()).unwrap();
+        let i_inner = styles.intern(inner.clone()).unwrap();
+        let i_cell = styles.intern(cell_ov.clone()).unwrap();
+        styles.default_style = Some(i_base);
+        styles.boxes.push(StyleBox {
+            id: "outer".into(),
+            min: [1, 1, 0],
+            max: [4, 4, 2],
+            style: i_outer,
+        });
+        styles.boxes.push(StyleBox {
+            id: "inner".into(),
+            min: [2, 2, 0],
+            max: [3, 3, 2],
+            style: i_inner,
+        });
+        styles.cell_overrides.insert([2, 2, 0], i_cell);
+        world.set_region_styles(region_id, styles);
+
+        let loc = |x, y, z| Location {
+            region: region_id,
+            position: Position { x, y, z },
+        };
+        assert_eq!(world.style_at(loc(0, 0, 0)), Some(&base));
+        assert_eq!(world.style_at(loc(1, 1, 0)), Some(&outer));
+        assert_eq!(world.style_at(loc(3, 3, 0)), Some(&inner));
+        assert_eq!(world.style_at(loc(2, 2, 0)), Some(&cell_ov));
+
+        let slice = world.detach_region(region_id).unwrap();
+        assert_eq!(world.style_at(loc(0, 0, 0)), None);
+        world.attach_region(slice).unwrap();
+        assert_eq!(world.style_at(loc(0, 0, 0)), Some(&base));
+        assert_eq!(world.style_at(loc(3, 3, 0)), Some(&inner));
+        assert_eq!(world.style_at(loc(2, 2, 0)), Some(&cell_ov));
     }
 }

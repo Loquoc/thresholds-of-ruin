@@ -289,6 +289,37 @@ pub fn listen(state: &dyn ScenicView, palette: &Palette, places: &Places) -> Str
     text
 }
 
+/// Derive a concise mood adjective from server-disclosed `AtmosphereView` so
+/// styled regions never contradict their authored biome with legacy random prose.
+fn disclosed_mood(atmo: &tor_protocol::AtmosphereView) -> &'static str {
+    if atmo
+        .effect
+        .as_deref()
+        .is_some_and(|e| e == "effect.haze" || e.starts_with("effect.haze."))
+    {
+        return "misty";
+    }
+    if atmo
+        .effect
+        .as_deref()
+        .is_some_and(|e| e == "effect.chill" || e.starts_with("effect.chill."))
+    {
+        return "frigid";
+    }
+    match atmo.finish.as_deref() {
+        Some("finish.damp") => "damp",
+        Some("finish.frosted") => "frosted",
+        Some("finish.worn") => "weathered",
+        Some("finish.painted") => "painted",
+        _ => match atmo.air.as_deref() {
+            Some("cool") => "cool",
+            Some("breezy") => "draughty",
+            Some("close") => "close",
+            _ => "quiet",
+        },
+    }
+}
+
 /// The place's kind with its mood word, "the dusty chamber", or with an
 /// indefinite article when `definite` isn't set.
 pub fn place_noun(
@@ -298,7 +329,13 @@ pub fn place_noun(
     places: &Places,
     definite: bool,
 ) -> String {
-    let mood = atmosphere_of(state, palette, place, places).mood;
+    let mood = state
+        .current()
+        .observation
+        .atmosphere
+        .as_ref()
+        .map(disclosed_mood)
+        .unwrap_or_else(|| atmosphere_of(state, palette, place, places).mood);
     let phrase = noun(place, mood);
     match phrase.split_once(' ') {
         Some((_, rest)) if definite => format!("the {rest}"),
@@ -356,13 +393,22 @@ pub fn describe_surveyed(
     places: &Places,
 ) -> String {
     let (floor, walls) = surfaces_here(state, palette);
-    let mood = atmosphere_of(state, palette, place, places);
-    let mut sentences = vec![format!(
-        "You are in {}{}.",
-        noun(place, mood.mood),
-        fabric_phrase(floor.as_deref(), &walls)
-    )];
-    sentences.extend(mood.description.iter().map(|s| (*s).to_owned()));
+    let mut sentences = if let Some(atmo) = &state.current().observation.atmosphere {
+        vec![format!(
+            "You are in {}{}.",
+            noun(place, disclosed_mood(atmo)),
+            fabric_phrase(floor.as_deref(), &walls)
+        )]
+    } else {
+        let mood = atmosphere_of(state, palette, place, places);
+        let mut s = vec![format!(
+            "You are in {}{}.",
+            noun(place, mood.mood),
+            fabric_phrase(floor.as_deref(), &walls)
+        )];
+        s.extend(mood.description.iter().map(|line| (*line).to_owned()));
+        s
+    };
     let cells = &state.scenery().observation.visible_cells;
     if let Some((_, height)) = surfaces::ceiling_above(cells, Position { x: 0, y: 0, z: 0 }) {
         if height >= 4 {

@@ -215,6 +215,7 @@ impl Package {
             openings: Vec::new(),
             places: Vec::new(),
             areas: Vec::new(),
+            face_overrides: Vec::new(),
             portals,
             doors: Vec::new(),
             traps: Vec::new(),

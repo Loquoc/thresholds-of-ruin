@@ -5,13 +5,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use tor_protocol::{
     valid_dotted_token, valid_token, AtmosphereView, DecorationCoverage, DecorationRuleView,
-    FaceSelector, MAX_ATMOSPHERE_DECORATIONS,
+    FaceSelector, TokenMatch, VocabularyAxis, MAX_ATMOSPHERE_DECORATIONS,
 };
 
-/// Authored `[biomes."..."]` recipe in `scenario.toml`.
+/// Authored `[biomes."..."]` recipe in `scenario.toml` or a catalog module.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BiomeDecl {
+    /// Optional parent biome (authored or built-in) to inherit fields and
+    /// decoration rules from before applying local overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -32,6 +36,9 @@ pub struct BiomeDecl {
     pub effect: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorations: Vec<DecorationRuleDecl>,
+    /// Decoration rule IDs inherited via `extends` to drop.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_decorations: Vec<String>,
 }
 
 /// Authored `[[biomes."...".decorations]]` rule.
@@ -86,21 +93,8 @@ pub struct DecorationRuleOverride {
     pub tone: Option<String>,
 }
 
-/// Known root families for each typed vocabulary field.
-const SURFACE_ROOTS: &[&str] = &["stone", "earth", "wood", "metal", "plaster", "ice"];
-const FORM_ROOTS: &[&str] = &["shell"];
-const FINISH_ROOTS: &[&str] = &["finish"];
-const SOUND_ROOTS: &[&str] = &["ambient"];
-const SCENT_ROOTS: &[&str] = &["scent"];
-const AIR_ROOTS: &[&str] = &["cool", "still", "breezy", "close", "air"];
-const EXPOSURE_ROOTS: &[&str] = &["exposure"];
-const EFFECT_ROOTS: &[&str] = &["effect"];
-const PATTERN_ROOTS: &[&str] = &["relief", "mark", "cover", "formation"];
-
-fn has_valid_root(token: &str, roots: &[&str]) -> bool {
-    let root = token.split('.').next().unwrap_or("");
-    roots.contains(&root)
-}
+/// Maximum inheritance depth for `BiomeDecl::extends`.
+const MAX_BIOME_EXTENDS_DEPTH: usize = 8;
 
 fn decoration(
     id: &str,
@@ -349,7 +343,7 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             exposure: Some("exposure.enclosed".into()),
             ..Default::default()
         }),
-        "chapel.lychgate" => Some(BiomeDecl {
+        "hall.archway" => Some(BiomeDecl {
             form: Some("shell.coursed".into()),
             surface: Some("stone".into()),
             finish: Some("finish.worn".into()),
@@ -357,7 +351,7 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             exposure: Some("exposure.sheltered".into()),
             ..Default::default()
         }),
-        "chapel.nave" => Some(BiomeDecl {
+        "hall.stone" => Some(BiomeDecl {
             form: Some("shell.coursed".into()),
             surface: Some("stone".into()),
             finish: Some("finish.worn".into()),
@@ -373,7 +367,7 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             }],
             ..Default::default()
         }),
-        "chapel.vestry" => Some(BiomeDecl {
+        "room.timber" => Some(BiomeDecl {
             form: Some("shell.planked".into()),
             surface: Some("wood".into()),
             finish: Some("finish.worn".into()),
@@ -383,7 +377,7 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             exposure: Some("exposure.enclosed".into()),
             ..Default::default()
         }),
-        "chapel.grey_nave" => Some(BiomeDecl {
+        "hall.misty" => Some(BiomeDecl {
             form: Some("shell.coursed".into()),
             surface: Some("stone".into()),
             finish: Some("finish.matte".into()),
@@ -394,19 +388,158 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             effect: Some("effect.haze".into()),
             ..Default::default()
         }),
+        "mine.timber" => Some(BiomeDecl {
+            form: Some("shell.planked".into()),
+            surface: Some("wood.timber".into()),
+            finish: Some("finish.worn".into()),
+            tone: Some("warm".into()),
+            sound: Some("ambient.quiet".into()),
+            scent: Some("scent.wood".into()),
+            air: Some("still".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("timber_shoring", "relief.beams", Lateral, Moderate, None),
+                decoration("pick_marks", "mark.tool", Lateral, Sparse, None),
+                decoration("mine_rubble", "formation.rubble", Support, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "catacomb.stone" => Some(BiomeDecl {
+            form: Some("shell.coursed".into()),
+            surface: Some("stone.limestone".into()),
+            finish: Some("finish.worn".into()),
+            tone: Some("pale".into()),
+            sound: Some("ambient.echo".into()),
+            scent: Some("scent.stale".into()),
+            air: Some("cool".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("ossuary_niches", "relief.niche", Lateral, Moderate, None),
+                decoration("carved_panels", "relief.panel", Lateral, Sparse, None),
+                decoration("age_stains", "mark.stain", Lateral, Sparse, Some("ochre")),
+            ],
+            ..Default::default()
+        }),
+        "warren.rough" => Some(BiomeDecl {
+            form: Some("shell.packed".into()),
+            surface: Some("earth.clay".into()),
+            finish: Some("finish.matte".into()),
+            tone: Some("ochre".into()),
+            sound: Some("ambient.quiet".into()),
+            scent: Some("scent.earth".into()),
+            air: Some("close".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("dug_marks", "mark.tool", Lateral, Moderate, None),
+                decoration("floor_grit", "cover.scatter", Support, Moderate, None),
+                decoration("loose_rubble", "formation.rubble", Support, Sparse, None),
+            ],
+            ..Default::default()
+        }),
         _ => None,
     }
 }
 
-/// Look up an authored biome first, falling back to the built-in catalog.
+/// Look up an authored biome first, falling back to the built-in catalog,
+/// recursively resolving any `extends` inheritance chain.
 pub fn lookup_biome(authored: &BTreeMap<String, BiomeDecl>, name: &str) -> Option<BiomeDecl> {
-    authored.get(name).cloned().or_else(|| builtin_biome(name))
+    resolve_biome_decl(authored, name).ok().flatten()
 }
 
-fn validate_field(
+/// Resolve a biome by name, expanding any `extends` inheritance chain with
+/// cycle detection and decoration merging.
+pub fn resolve_biome_decl(
+    authored: &BTreeMap<String, BiomeDecl>,
+    name: &str,
+) -> Result<Option<BiomeDecl>, String> {
+    let mut visited = BTreeSet::new();
+    resolve_biome_recursive(authored, name, &mut visited, 0)
+}
+
+fn resolve_biome_recursive(
+    authored: &BTreeMap<String, BiomeDecl>,
+    name: &str,
+    visited: &mut BTreeSet<String>,
+    depth: usize,
+) -> Result<Option<BiomeDecl>, String> {
+    if depth > MAX_BIOME_EXTENDS_DEPTH {
+        return Err(format!(
+            "biome '{name}' exceeds maximum extends depth of {MAX_BIOME_EXTENDS_DEPTH}"
+        ));
+    }
+    if !visited.insert(name.to_owned()) {
+        return Err(format!("cyclic biome extends involving '{name}'"));
+    }
+    let Some(decl) = authored.get(name).cloned().or_else(|| builtin_biome(name)) else {
+        visited.remove(name);
+        return Ok(None);
+    };
+    let resolved = if let Some(parent_name) = &decl.extends {
+        let mut base = resolve_biome_recursive(authored, parent_name, visited, depth + 1)?
+            .ok_or_else(|| format!("biome '{name}' extends unknown biome '{parent_name}'"))?;
+        if decl.form.is_some() {
+            base.form = decl.form;
+        }
+        if decl.surface.is_some() {
+            base.surface = decl.surface;
+        }
+        if decl.finish.is_some() {
+            base.finish = decl.finish;
+        }
+        if decl.tone.is_some() {
+            base.tone = decl.tone;
+        }
+        if decl.sound.is_some() {
+            base.sound = decl.sound;
+        }
+        if decl.scent.is_some() {
+            base.scent = decl.scent;
+        }
+        if decl.air.is_some() {
+            base.air = decl.air;
+        }
+        if decl.exposure.is_some() {
+            base.exposure = decl.exposure;
+        }
+        if decl.effect.is_some() {
+            base.effect = decl.effect;
+        }
+        for rm in &decl.remove_decorations {
+            let Some(pos) = base.decorations.iter().position(|r| r.id == *rm) else {
+                visited.remove(name);
+                return Err(format!(
+                    "biome '{name}' remove_decorations references unknown rule id '{rm}'"
+                ));
+            };
+            base.decorations.remove(pos);
+        }
+        for rule in decl.decorations {
+            if let Some(existing) = base.decorations.iter_mut().find(|r| r.id == rule.id) {
+                *existing = rule;
+            } else {
+                base.decorations.push(rule);
+            }
+        }
+        if base.decorations.len() > MAX_ATMOSPHERE_DECORATIONS {
+            visited.remove(name);
+            return Err(format!(
+                "biome '{name}' exceeds maximum of {MAX_ATMOSPHERE_DECORATIONS} decoration rules after extends"
+            ));
+        }
+        base.extends = None;
+        base.remove_decorations.clear();
+        base
+    } else {
+        decl
+    };
+    visited.remove(name);
+    Ok(Some(resolved))
+}
+
+pub fn validate_axis_token(
     field_name: &str,
     value: Option<&str>,
-    roots: Option<&[&str]>,
+    axis: VocabularyAxis,
 ) -> Result<(), String> {
     let Some(v) = value else {
         return Ok(());
@@ -414,30 +547,36 @@ fn validate_field(
     if !valid_dotted_token(v) {
         return Err(format!("invalid {field_name} token '{v}'"));
     }
-    if let Some(allowed) = roots {
-        if !has_valid_root(v, allowed) {
-            return Err(format!(
-                "incompatible {field_name} '{v}': expected one of {}",
-                allowed.join(", ")
-            ));
-        }
+    match axis.classify(v) {
+        TokenMatch::Exact | TokenMatch::ChildOf(_) => Ok(()),
+        TokenMatch::Unknown => Err(format!(
+            "unknown {field_name} token '{v}': expected a canonical token or dotted child"
+        )),
     }
-    Ok(())
 }
 
 pub fn validate_biome_decl(name: &str, decl: &BiomeDecl) -> Result<(), String> {
     if !valid_dotted_token(name) {
         return Err(format!("invalid biome name '{name}'"));
     }
-    validate_field("form", decl.form.as_deref(), Some(FORM_ROOTS))?;
-    validate_field("surface", decl.surface.as_deref(), Some(SURFACE_ROOTS))?;
-    validate_field("finish", decl.finish.as_deref(), Some(FINISH_ROOTS))?;
-    validate_field("tone", decl.tone.as_deref(), None)?;
-    validate_field("sound", decl.sound.as_deref(), Some(SOUND_ROOTS))?;
-    validate_field("scent", decl.scent.as_deref(), Some(SCENT_ROOTS))?;
-    validate_field("air", decl.air.as_deref(), Some(AIR_ROOTS))?;
-    validate_field("exposure", decl.exposure.as_deref(), Some(EXPOSURE_ROOTS))?;
-    validate_field("effect", decl.effect.as_deref(), Some(EFFECT_ROOTS))?;
+    if let Some(parent) = &decl.extends {
+        if !valid_dotted_token(parent) {
+            return Err(format!("biome '{name}' has invalid extends name '{parent}'"));
+        }
+    }
+    validate_axis_token("form", decl.form.as_deref(), VocabularyAxis::Form)?;
+    validate_axis_token("surface", decl.surface.as_deref(), VocabularyAxis::Surface)?;
+    validate_axis_token("finish", decl.finish.as_deref(), VocabularyAxis::Finish)?;
+    validate_axis_token("tone", decl.tone.as_deref(), VocabularyAxis::Tone)?;
+    validate_axis_token("sound", decl.sound.as_deref(), VocabularyAxis::Sound)?;
+    validate_axis_token("scent", decl.scent.as_deref(), VocabularyAxis::Scent)?;
+    validate_axis_token("air", decl.air.as_deref(), VocabularyAxis::Air)?;
+    validate_axis_token(
+        "exposure",
+        decl.exposure.as_deref(),
+        VocabularyAxis::Exposure,
+    )?;
+    validate_axis_token("effect", decl.effect.as_deref(), VocabularyAxis::Effect)?;
     if decl.decorations.len() > MAX_ATMOSPHERE_DECORATIONS {
         return Err(format!(
             "biome '{name}' exceeds maximum of {MAX_ATMOSPHERE_DECORATIONS} decoration rules"
@@ -457,31 +596,54 @@ pub fn validate_biome_decl(name: &str, decl: &BiomeDecl) -> Result<(), String> {
                 rule.id
             ));
         }
-        validate_field("pattern", Some(&rule.pattern), Some(PATTERN_ROOTS))?;
-        validate_field("tone", rule.tone.as_deref(), None)?;
+        validate_axis_token("pattern", Some(&rule.pattern), VocabularyAxis::Pattern)?;
+        validate_axis_token("tone", rule.tone.as_deref(), VocabularyAxis::Tone)?;
+    }
+    for rm in &decl.remove_decorations {
+        if !valid_token(rm) {
+            return Err(format!(
+                "biome '{name}' has invalid remove_decorations id '{rm}'"
+            ));
+        }
     }
     Ok(())
 }
 
 pub fn validate_atmosphere_override(scope: &str, ov: &AtmosphereOverride) -> Result<(), String> {
     let prefix = |field: &str| format!("{scope}.atmosphere.{field}");
-    validate_field(&prefix("form"), ov.form.as_deref(), Some(FORM_ROOTS))?;
-    validate_field(
+    validate_axis_token(&prefix("form"), ov.form.as_deref(), VocabularyAxis::Form)?;
+    validate_axis_token(
         &prefix("surface"),
         ov.surface.as_deref(),
-        Some(SURFACE_ROOTS),
+        VocabularyAxis::Surface,
     )?;
-    validate_field(&prefix("finish"), ov.finish.as_deref(), Some(FINISH_ROOTS))?;
-    validate_field(&prefix("tone"), ov.tone.as_deref(), None)?;
-    validate_field(&prefix("sound"), ov.sound.as_deref(), Some(SOUND_ROOTS))?;
-    validate_field(&prefix("scent"), ov.scent.as_deref(), Some(SCENT_ROOTS))?;
-    validate_field(&prefix("air"), ov.air.as_deref(), Some(AIR_ROOTS))?;
-    validate_field(
+    validate_axis_token(
+        &prefix("finish"),
+        ov.finish.as_deref(),
+        VocabularyAxis::Finish,
+    )?;
+    validate_axis_token(&prefix("tone"), ov.tone.as_deref(), VocabularyAxis::Tone)?;
+    validate_axis_token(
+        &prefix("sound"),
+        ov.sound.as_deref(),
+        VocabularyAxis::Sound,
+    )?;
+    validate_axis_token(
+        &prefix("scent"),
+        ov.scent.as_deref(),
+        VocabularyAxis::Scent,
+    )?;
+    validate_axis_token(&prefix("air"), ov.air.as_deref(), VocabularyAxis::Air)?;
+    validate_axis_token(
         &prefix("exposure"),
         ov.exposure.as_deref(),
-        Some(EXPOSURE_ROOTS),
+        VocabularyAxis::Exposure,
     )?;
-    validate_field(&prefix("effect"), ov.effect.as_deref(), Some(EFFECT_ROOTS))?;
+    validate_axis_token(
+        &prefix("effect"),
+        ov.effect.as_deref(),
+        VocabularyAxis::Effect,
+    )?;
     Ok(())
 }
 
@@ -541,6 +703,135 @@ pub fn resolve_atmosphere(
     )
 }
 
+/// One ordered sub-region area layer applied on top of `world -> zone`.
+#[derive(Clone, Copy, Debug)]
+pub struct AreaLayer<'a> {
+    pub biome: Option<&'a str>,
+    pub atmosphere: Option<&'a AtmosphereOverride>,
+    pub decoration_overrides: &'a BTreeMap<String, DecorationRuleOverride>,
+}
+
+fn apply_biome_decl(view: &mut AtmosphereView, decl: BiomeDecl) {
+    view.form = decl.form;
+    view.surface = decl.surface;
+    view.finish = decl.finish;
+    view.tone = decl.tone;
+    view.sound = decl.sound;
+    view.scent = decl.scent;
+    view.air = decl.air;
+    view.exposure = decl.exposure;
+    view.effect = decl.effect;
+    view.decorations = decl
+        .decorations
+        .into_iter()
+        .map(|r| DecorationRuleView {
+            id: r.id,
+            pattern: r.pattern,
+            on: r.on,
+            coverage: r.coverage,
+            tone: r.tone,
+        })
+        .collect();
+}
+
+fn apply_decoration_overrides(
+    view: &mut AtmosphereView,
+    overrides: &BTreeMap<String, DecorationRuleOverride>,
+) -> Result<(), String> {
+    for (rule_id, ov) in overrides {
+        let Some(pos) = view.decorations.iter().position(|r| r.id == *rule_id) else {
+            return Err(format!(
+                "decoration_override references unknown rule id '{rule_id}'"
+            ));
+        };
+        if ov.enabled == Some(false) {
+            view.decorations.remove(pos);
+            continue;
+        }
+        let rule = &mut view.decorations[pos];
+        if let Some(p) = &ov.pattern {
+            validate_axis_token("pattern", Some(p), VocabularyAxis::Pattern)?;
+            rule.pattern = p.clone();
+        }
+        if let Some(on) = ov.on {
+            rule.on = on;
+        }
+        if let Some(cov) = ov.coverage {
+            rule.coverage = cov;
+        }
+        if let Some(tone) = &ov.tone {
+            validate_axis_token("tone", Some(tone), VocabularyAxis::Tone)?;
+            rule.tone = Some(tone.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Resolve the effective [`AtmosphereView`] with ordered sub-region area
+/// layers using `world -> zone -> area[0] -> area[1] -> ...` precedence.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_atmosphere_layers(
+    biomes: &BTreeMap<String, BiomeDecl>,
+    world_biome: Option<&str>,
+    world_override: Option<&AtmosphereOverride>,
+    zone_biome: Option<&str>,
+    zone_override: Option<&AtmosphereOverride>,
+    zone_decoration_overrides: &BTreeMap<String, DecorationRuleOverride>,
+    areas: &[AreaLayer<'_>],
+    observer_gravity: Option<[i8; 3]>,
+) -> Result<Option<AtmosphereView>, String> {
+    let any_area = areas.iter().any(|a| {
+        a.biome.is_some() || a.atmosphere.is_some() || !a.decoration_overrides.is_empty()
+    });
+    if world_biome.is_none()
+        && zone_biome.is_none()
+        && world_override.is_none()
+        && zone_override.is_none()
+        && zone_decoration_overrides.is_empty()
+        && !any_area
+    {
+        return Ok(None);
+    }
+
+    let mut view = AtmosphereView::default();
+    if let Some(name) = zone_biome.or(world_biome) {
+        let decl = resolve_biome_decl(biomes, name)?
+            .ok_or_else(|| format!("unknown biome '{name}'"))?;
+        apply_biome_decl(&mut view, decl);
+    }
+    if let Some(ov) = world_override {
+        apply_override(&mut view, ov);
+    }
+    if let Some(ov) = zone_override {
+        apply_override(&mut view, ov);
+    }
+    let area_replaces_biome = areas.iter().any(|a| a.biome.is_some());
+    if !area_replaces_biome {
+        apply_decoration_overrides(&mut view, zone_decoration_overrides)?;
+    }
+
+    for area in areas {
+        if let Some(name) = area.biome {
+            let decl = resolve_biome_decl(biomes, name)?
+                .ok_or_else(|| format!("unknown biome '{name}'"))?;
+            apply_biome_decl(&mut view, decl);
+        }
+        if let Some(ov) = area.atmosphere {
+            apply_override(&mut view, ov);
+        }
+        if !area.decoration_overrides.is_empty() {
+            apply_decoration_overrides(&mut view, area.decoration_overrides)?;
+        }
+    }
+
+    view.gravity = observer_gravity;
+    if view.is_empty() {
+        return Ok(None);
+    }
+    view.validate().map_err(str::to_owned)?;
+    Ok(Some(view))
+}
+
 /// Resolve the effective [`AtmosphereView`] with optional sub-region area
 /// overrides using single precedence: `world -> zone -> area`.
 #[allow(clippy::too_many_arguments)]
@@ -556,103 +847,134 @@ pub fn resolve_atmosphere_with_area(
     area_decoration_overrides: Option<&BTreeMap<String, DecorationRuleOverride>>,
     observer_gravity: Option<[i8; 3]>,
 ) -> Result<Option<AtmosphereView>, String> {
-    let selected_biome = area_biome.or(zone_biome).or(world_biome);
-    let area_has_dec = area_decoration_overrides.is_some_and(|m| !m.is_empty());
-    if selected_biome.is_none()
-        && world_override.is_none()
-        && zone_override.is_none()
-        && area_override.is_none()
-        && zone_decoration_overrides.is_empty()
-        && !area_has_dec
+    let empty = BTreeMap::new();
+    let layer = [AreaLayer {
+        biome: area_biome,
+        atmosphere: area_override,
+        decoration_overrides: area_decoration_overrides.unwrap_or(&empty),
+    }];
+    let areas = if area_biome.is_some()
+        || area_override.is_some()
+        || area_decoration_overrides.is_some_and(|m| !m.is_empty())
     {
-        return Ok(None);
-    }
-
-    let mut view = AtmosphereView::default();
-    if let Some(name) = selected_biome {
-        let decl = lookup_biome(biomes, name).ok_or_else(|| format!("unknown biome '{name}'"))?;
-        view.form = decl.form;
-        view.surface = decl.surface;
-        view.finish = decl.finish;
-        view.tone = decl.tone;
-        view.sound = decl.sound;
-        view.scent = decl.scent;
-        view.air = decl.air;
-        view.exposure = decl.exposure;
-        view.effect = decl.effect;
-        view.decorations = decl
-            .decorations
-            .into_iter()
-            .map(|r| DecorationRuleView {
-                id: r.id,
-                pattern: r.pattern,
-                on: r.on,
-                coverage: r.coverage,
-                tone: r.tone,
-            })
-            .collect();
-    }
-
-    if let Some(ov) = world_override {
-        apply_override(&mut view, ov);
-    }
-    if let Some(ov) = zone_override {
-        apply_override(&mut view, ov);
-    }
-    if let Some(ov) = area_override {
-        apply_override(&mut view, ov);
-    }
-
-    // Apply decoration overrides against the selected recipe's rule IDs.
-    // When an area selects its own biome, only the area's decoration overrides
-    // apply to that new recipe; otherwise zone overrides apply first, then area.
-    let apply_dec = |view: &mut AtmosphereView,
-                     overrides: &BTreeMap<String, DecorationRuleOverride>|
-     -> Result<(), String> {
-        for (rule_id, ov) in overrides {
-            let Some(pos) = view.decorations.iter().position(|r| r.id == *rule_id) else {
-                return Err(format!(
-                    "decoration_override references unknown rule id '{rule_id}'"
-                ));
-            };
-            if ov.enabled == Some(false) {
-                view.decorations.remove(pos);
-                continue;
-            }
-            let rule = &mut view.decorations[pos];
-            if let Some(p) = &ov.pattern {
-                validate_field("pattern", Some(p), Some(PATTERN_ROOTS))?;
-                rule.pattern = p.clone();
-            }
-            if let Some(on) = ov.on {
-                rule.on = on;
-            }
-            if let Some(cov) = ov.coverage {
-                rule.coverage = cov;
-            }
-            if let Some(tone) = &ov.tone {
-                validate_field("tone", Some(tone), None)?;
-                rule.tone = Some(tone.clone());
-            }
-        }
-        Ok(())
+        &layer[..]
+    } else {
+        &[]
     };
-    if area_biome.is_none() {
-        apply_dec(&mut view, zone_decoration_overrides)?;
-    }
-    if let Some(area_dec) = area_decoration_overrides {
-        apply_dec(&mut view, area_dec)?;
-    }
-
-    view.gravity = observer_gravity;
-    if view.is_empty() {
-        return Ok(None);
-    }
-    view.validate().map_err(str::to_owned)?;
-    Ok(Some(view))
+    resolve_atmosphere_layers(
+        biomes,
+        world_biome,
+        world_override,
+        zone_biome,
+        zone_override,
+        zone_decoration_overrides,
+        areas,
+        observer_gravity,
+    )
 }
 
 pub use tor_world::observer_unit_gravity;
+
+/// Convert a resolved [`AtmosphereView`] (ignoring gravity) into an authoritative
+/// [`tor_world::RegionStyle`] for storage in `World`.
+pub fn atmosphere_to_world_style(view: &AtmosphereView) -> tor_world::RegionStyle {
+    let on_str = |sel: FaceSelector| -> &'static str {
+        match sel {
+            FaceSelector::Support => "support",
+            FaceSelector::Overhead => "overhead",
+            FaceSelector::Lateral => "lateral",
+            FaceSelector::Any => "any",
+            FaceSelector::PosX => "+x",
+            FaceSelector::NegX => "-x",
+            FaceSelector::PosY => "+y",
+            FaceSelector::NegY => "-y",
+            FaceSelector::PosZ => "+z",
+            FaceSelector::NegZ => "-z",
+        }
+    };
+    let cov_str = |cov: DecorationCoverage| -> &'static str {
+        match cov {
+            DecorationCoverage::Sparse => "sparse",
+            DecorationCoverage::Moderate => "moderate",
+            DecorationCoverage::Dense => "dense",
+        }
+    };
+    tor_world::RegionStyle {
+        form: view.form.clone(),
+        surface: view.surface.clone(),
+        finish: view.finish.clone(),
+        tone: view.tone.clone(),
+        sound: view.sound.clone(),
+        scent: view.scent.clone(),
+        air: view.air.clone(),
+        exposure: view.exposure.clone(),
+        effect: view.effect.clone(),
+        decorations: view
+            .decorations
+            .iter()
+            .map(|r| tor_world::StyleDecoration {
+                id: r.id.clone(),
+                pattern: r.pattern.clone(),
+                on: on_str(r.on).into(),
+                coverage: cov_str(r.coverage).into(),
+                tone: r.tone.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// Project an authoritative [`tor_world::RegionStyle`] with `observer_gravity`
+/// into a wire [`AtmosphereView`].
+pub fn world_style_to_atmosphere(
+    style: &tor_world::RegionStyle,
+    observer_gravity: Option<[i8; 3]>,
+) -> AtmosphereView {
+    let parse_on = |s: &str| -> FaceSelector {
+        match s {
+            "support" => FaceSelector::Support,
+            "overhead" => FaceSelector::Overhead,
+            "lateral" => FaceSelector::Lateral,
+            "any" => FaceSelector::Any,
+            "+x" => FaceSelector::PosX,
+            "-x" => FaceSelector::NegX,
+            "+y" => FaceSelector::PosY,
+            "-y" => FaceSelector::NegY,
+            "+z" => FaceSelector::PosZ,
+            "-z" => FaceSelector::NegZ,
+            _ => FaceSelector::Any,
+        }
+    };
+    let parse_cov = |s: &str| -> DecorationCoverage {
+        match s {
+            "sparse" => DecorationCoverage::Sparse,
+            "dense" => DecorationCoverage::Dense,
+            _ => DecorationCoverage::Moderate,
+        }
+    };
+    AtmosphereView {
+        form: style.form.clone(),
+        surface: style.surface.clone(),
+        finish: style.finish.clone(),
+        tone: style.tone.clone(),
+        sound: style.sound.clone(),
+        scent: style.scent.clone(),
+        air: style.air.clone(),
+        exposure: style.exposure.clone(),
+        effect: style.effect.clone(),
+        gravity: observer_gravity,
+        decorations: style
+            .decorations
+            .iter()
+            .map(|r| DecorationRuleView {
+                id: r.id.clone(),
+                pattern: r.pattern.clone(),
+                on: parse_on(&r.on),
+                coverage: parse_cov(&r.coverage),
+                tone: r.tone.clone(),
+            })
+            .collect(),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -876,6 +1198,118 @@ mod tests {
         assert_eq!(resolved.surface.as_deref(), Some("stone.ruin_slate"));
         assert_eq!(resolved.air.as_deref(), Some("cool"));
         assert_eq!(resolved.tone.as_deref(), Some("frost"));
+    }
+
+    #[test]
+    fn biome_extends_merges_fields_and_decorations_and_rejects_cycles() {
+        let mut authored = BTreeMap::new();
+        authored.insert(
+            "custom.flooded_catacomb".into(),
+            BiomeDecl {
+                extends: Some("catacomb.stone".into()),
+                finish: Some("finish.damp".into()),
+                effect: Some("effect.haze".into()),
+                remove_decorations: vec!["age_stains".into()],
+                decorations: vec![decoration(
+                    "wall_moss",
+                    "cover.growth",
+                    FaceSelector::Lateral,
+                    DecorationCoverage::Moderate,
+                    Some("moss"),
+                )],
+                ..Default::default()
+            },
+        );
+        let resolved = resolve_biome_decl(&authored, "custom.flooded_catacomb")
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved.surface.as_deref(), Some("stone.limestone"));
+        assert_eq!(resolved.finish.as_deref(), Some("finish.damp"));
+        assert_eq!(resolved.effect.as_deref(), Some("effect.haze"));
+        assert!(resolved.decorations.iter().all(|r| r.id != "age_stains"));
+        assert!(resolved.decorations.iter().any(|r| r.id == "ossuary_niches"));
+        assert!(resolved.decorations.iter().any(|r| r.id == "wall_moss"));
+
+        // Cyclic extends must fail.
+        let mut cyclic = BTreeMap::new();
+        cyclic.insert(
+            "a.one".into(),
+            BiomeDecl {
+                extends: Some("a.two".into()),
+                ..Default::default()
+            },
+        );
+        cyclic.insert(
+            "a.two".into(),
+            BiomeDecl {
+                extends: Some("a.one".into()),
+                ..Default::default()
+            },
+        );
+        assert!(resolve_biome_decl(&cyclic, "a.one").is_err());
+    }
+
+    #[test]
+    fn new_and_generalized_builtin_biomes_validate_and_reject_unknown_tones() {
+        for name in [
+            "hall.archway",
+            "hall.stone",
+            "room.timber",
+            "hall.misty",
+            "mine.timber",
+            "catacomb.stone",
+            "warren.rough",
+        ] {
+            let decl = builtin_biome(name).unwrap_or_else(|| panic!("missing builtin {name}"));
+            validate_biome_decl(name, &decl).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        let bad_tone = BiomeDecl {
+            surface: Some("stone".into()),
+            tone: Some("purpl".into()),
+            ..Default::default()
+        };
+        assert!(validate_biome_decl("custom.typo", &bad_tone).is_err());
+    }
+
+    #[test]
+    fn overlapping_ordered_area_layers_compose_in_declaration_order() {
+        let empty_biomes = BTreeMap::new();
+        let empty = BTreeMap::new();
+        let outer_ov = AtmosphereOverride {
+            finish: Some("finish.damp".into()),
+            ..Default::default()
+        };
+        let inner_ov = AtmosphereOverride {
+            effect: Some("effect.haze".into()),
+            ..Default::default()
+        };
+        let layers = [
+            AreaLayer {
+                biome: Some("cave.limestone"),
+                atmosphere: Some(&outer_ov),
+                decoration_overrides: &empty,
+            },
+            AreaLayer {
+                biome: None,
+                atmosphere: Some(&inner_ov),
+                decoration_overrides: &empty,
+            },
+        ];
+        let resolved = resolve_atmosphere_layers(
+            &empty_biomes,
+            None,
+            None,
+            Some("dungeon.stone"),
+            None,
+            &empty,
+            &layers,
+            Some([0, 0, -1]),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(resolved.surface.as_deref(), Some("stone.limestone"));
+        assert_eq!(resolved.finish.as_deref(), Some("finish.damp"));
+        assert_eq!(resolved.effect.as_deref(), Some("effect.haze"));
     }
 
     #[test]

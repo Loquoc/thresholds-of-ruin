@@ -26,9 +26,11 @@ const SURFACES: &[(&str, &str)] = &[
     ("stone.ashlar", "dressed stone blocks"),
     ("stone.ruin_slate", "weathered slate ashlar"),
     ("stone", "stone"),
-    ("earth.clay", "clay"),
+    ("earth.clay", "packed clay"),
     ("earth.sand", "packed sand"),
+    ("earth.packed", "packed earth"),
     ("earth", "earth"),
+    ("wood.timber", "rough-hewn timber"),
     ("wood", "wood"),
     ("metal.iron", "riveted dark iron"),
     ("metal", "dull metal"),
@@ -70,11 +72,13 @@ const MARKS: &[(&str, &str)] = &[
     ("relief.roots", "creeping gnarled roots"),
     ("relief.rivets", "riveted iron plates"),
     ("relief.grate", "recessed iron grating"),
+    ("relief.beams", "heavy timber shoring"),
     ("relief", "carved relief"),
     ("mark.band", "thin mineral banding"),
     ("mark.stain", "mineral staining"),
     ("mark.wear", "worn patches"),
     ("mark.tool", "shallow tool nicks"),
+    ("mark.scorch", "blackened scorch marks"),
     ("mark", "surface markings"),
     ("cover.scatter", "scattered grit"),
     ("cover.growth", "clinging moss"),
@@ -131,6 +135,9 @@ const AIR: &[(&str, &str)] = &[
 
 const EFFECTS: &[(&str, &str)] = &[
     ("effect.haze", "Outlines nearby fade into a pale haze."),
+    ("effect.dust", "Fine motes of dust hang motionless in the air."),
+    ("effect.embers", "Faint embers drift lazily through the warm air."),
+    ("effect.chill", "A biting chill hangs in the air."),
     ("effect", "The air softens distant outlines."),
 ];
 

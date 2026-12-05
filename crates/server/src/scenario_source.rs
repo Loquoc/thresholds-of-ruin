@@ -34,6 +34,8 @@ struct CatalogModule {
     stair_pairs: BTreeMap<String, StairPair>,
     #[serde(default)]
     procedural_worlds: BTreeMap<String, crate::procedural_world::WorldFamily>,
+    #[serde(default)]
+    biomes: BTreeMap<String, crate::atmosphere::BiomeDecl>,
 }
 
 #[derive(Deserialize)]
@@ -513,6 +515,14 @@ pub fn resolve_source(root: &Path) -> Result<ResolvedSource, Failure> {
             &mut manifest.procedural_worlds,
             module.procedural_worlds,
             "procedural_worlds",
+            scope,
+            file,
+            &mut provenance,
+        )?;
+        merge(
+            &mut manifest.biomes,
+            module.biomes,
+            "biomes",
             scope,
             file,
             &mut provenance,

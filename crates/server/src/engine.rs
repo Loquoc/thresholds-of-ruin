@@ -3537,22 +3537,33 @@ impl Engine {
                 })
         };
         let styled_package = self.styled_package();
-        let mut style_cache = BTreeMap::new();
-        let mut cell_styles = Vec::new();
+        let mut style_cache: BTreeMap<(tor_world::RegionId, Option<u8>, Option<[i8; 3]>), Option<u8>> =
+            BTreeMap::new();
+        let mut cell_styles: Vec<tor_protocol::AtmosphereView> = Vec::new();
+        let resolve_location_style = |loc: tor_world::Location,
+                                      gravity: Option<[i8; 3]>|
+         -> Option<tor_protocol::AtmosphereView> {
+            if let Some(world_style) = self.game.style_at(loc) {
+                return Some(crate::atmosphere::world_style_to_atmosphere(
+                    world_style,
+                    gravity,
+                ));
+            }
+            styled_package?.location_atmosphere(loc, gravity)
+        };
         let cell_style = |cell: &tor_simulation::CellView| {
-            let package = styled_package?;
             let gravity = crate::atmosphere::observer_unit_gravity(
                 view.gravity.at(cell.location),
                 cell.frame,
             );
-            let area = package.location_area_index(cell.location);
-            let key = (cell.location.region, area, gravity);
-            if let Some(index) = style_cache.get(&key) {
-                return *index;
-            }
-            let index = package
-                .location_atmosphere(cell.location, gravity)
-                .and_then(|style| {
+            // Fast path: when World owns region_styles, cache by O(1) style_index_at.
+            if let Some(world_idx) = self.game.style_index_at(cell.location) {
+                let key = (cell.location.region, Some(world_idx), gravity);
+                if let Some(index) = style_cache.get(&key) {
+                    return *index;
+                }
+                let index = self.game.style_at(cell.location).and_then(|ws| {
+                    let style = crate::atmosphere::world_style_to_atmosphere(ws, gravity);
                     if let Some(existing) = cell_styles.iter().position(|s| *s == style) {
                         return Some(existing as u8);
                     }
@@ -3563,10 +3574,23 @@ impl Engine {
                     cell_styles.push(style);
                     Some(index)
                 });
-            if style_cache.len() < MAX_CELL_STYLES {
-                style_cache.insert(key, index);
+                if style_cache.len() < MAX_CELL_STYLES {
+                    style_cache.insert(key, index);
+                }
+                return index;
             }
-            index
+            // Legacy fallback for saves/packages without baked World region_styles.
+            let package = styled_package?;
+            let style = package.location_atmosphere(cell.location, gravity)?;
+            if let Some(existing) = cell_styles.iter().position(|s| *s == style) {
+                return Some(existing as u8);
+            }
+            if cell_styles.len() >= MAX_CELL_STYLES {
+                return None;
+            }
+            let index = cell_styles.len() as u8;
+            cell_styles.push(style);
+            Some(index)
         };
         let mut observation = self.cell_keys.with(&self.archive.view_salt, actor, |keys| {
             adapt::observation_keyed(
@@ -3579,6 +3603,28 @@ impl Engine {
                 &self.target_scope(actor),
             )
         });
+        // Canonically sort `cell_styles` and remap indices so FOV iteration
+        // order never renumbers `cell_styles` or thrashes protocol deltas.
+        if cell_styles.len() > 1 {
+            let mut order: Vec<usize> = (0..cell_styles.len()).collect();
+            order.sort_by(|&a, &b| cell_styles[a].cmp(&cell_styles[b]));
+            let mut remap = vec![0u8; cell_styles.len()];
+            for (new_idx, &old_idx) in order.iter().enumerate() {
+                remap[old_idx] = new_idx as u8;
+            }
+            let sorted: Vec<_> = order.into_iter().map(|i| cell_styles[i].clone()).collect();
+            cell_styles = sorted;
+            for cell in &mut observation.visible_cells {
+                if let Some(idx) = cell.style {
+                    cell.style = Some(remap[usize::from(idx)]);
+                }
+                for ov in &mut cell.face_overrides {
+                    if let Some(idx) = ov.style {
+                        ov.style = Some(remap[usize::from(idx)]);
+                    }
+                }
+            }
+        }
         observation.level_name = package.and_then(|package| {
             package
                 .manifest
@@ -3591,9 +3637,8 @@ impl Engine {
                 )
                 .map(std::borrow::Cow::into_owned)
         });
-        observation.atmosphere = styled_package.and_then(|package| {
-            package.location_atmosphere(view.observation.location, view.observer_gravity)
-        });
+        observation.atmosphere =
+            resolve_location_style(view.observation.location, view.observer_gravity);
         observation.cell_styles = cell_styles;
         observation.charts = view.charts.summaries(
             &self.archive.view_salt,
@@ -6101,9 +6146,10 @@ impl Candidate {
             WizardOperation::SetWall { position, wall } => {
                 let location = adapt::location(*position);
                 let styled = !*wall
-                    && package
-                        .and_then(|p| p.location_atmosphere(location, None))
-                        .is_some();
+                    && (self.game.style_at(location).is_some()
+                        || package
+                            .and_then(|p| p.location_atmosphere(location, None))
+                            .is_some());
                 if styled {
                     let bare = tor_world::FaceOverride::bare_exposure();
                     self.game
