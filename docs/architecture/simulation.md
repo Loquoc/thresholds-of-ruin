@@ -647,3 +647,25 @@ short-circuiting and growth validation order; a successful no-op does not detach
 a shared creature payload. Positive retries still use the existing transactional
 mutation path. Diagnostics count actual strong-shared no-op decisions separately
 from actor-table copies and do not influence rules.
+
+### Observer projection validation
+
+When an action's commit changes perception, the server validates every
+observer's rich-projection inputs on both the committed game and the
+candidate, so a fast path rejects exactly the states the full projection would
+reject. Those checks now read only what can actually fail: the observer and its
+region, each carried item's equipment slot, and hallucination time arithmetic.
+
+An actor's anatomy is no longer one of them. `Anatomy` pairs the authored
+`AnatomySpec` with each socket's position in the game's rules, and only
+`Anatomy::resolve` builds one, from a specification that is valid against those
+rules. Configuration, species derivation, body replacement and actor restore
+all resolve, so an actor cannot hold an undefined slot, and socket lookups index
+the rules directly instead of searching by name. A position is used only after
+confirming that the rules define the same slot there; under other rules (only
+tests replace a game's rules) the slot is looked up by name. Saves keep the
+specification and resolve it again on restore.
+
+Rules index their definitions by identity in unkeyed, deterministic hash maps
+(`IdMap`). The tables are only probed, never iterated into output, so lookup
+order cannot affect game state.

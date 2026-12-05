@@ -107,6 +107,49 @@ interned_ids!(
     PointPoolId,
     SupplyId
 );
+/// Lookup tables keyed by content identity: the rules' definition indexes.
+///
+/// Identities compare by text, so an ordered map pays several string
+/// comparisons per lookup. These tables are only probed, never iterated into
+/// output, so a hash map serves them; its hasher is unkeyed and deterministic
+/// because the keys are authored content, not untrusted input.
+pub(crate) type IdMap<K, V> =
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<IdHasher>>;
+
+/// Multiply-rotate word hashing (the "Fx" scheme) for short identity text.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct IdHasher(u64);
+impl IdHasher {
+    const SEED: u64 = 0xf135_7aea_2e62_a9c5;
+    fn add(&mut self, word: u64) {
+        self.0 = self.0.wrapping_add(word).wrapping_mul(Self::SEED);
+    }
+}
+impl std::hash::Hasher for IdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut words = bytes.chunks_exact(8);
+        for word in &mut words {
+            self.add(u64::from_le_bytes(word.try_into().expect("eight bytes")));
+        }
+        let rest = words.remainder();
+        if !rest.is_empty() {
+            let mut word = [0; 8];
+            word[..rest.len()].copy_from_slice(rest);
+            self.add(u64::from_le_bytes(word));
+        }
+    }
+    fn write_u8(&mut self, value: u8) {
+        self.add(u64::from(value));
+    }
+    fn write_usize(&mut self, value: usize) {
+        self.add(value as u64);
+    }
+    fn finish(&self) -> u64 {
+        // Spread the high product bits into the low bits hash tables probe.
+        self.0.rotate_left(26)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Rejected text from a content identity's syntax/length check.
 pub struct InvalidContentId(pub String);
@@ -145,5 +188,52 @@ mod tests {
         ability.intern(&mut pool);
         talent.intern(&mut pool);
         assert!(Arc::ptr_eq(&ability.0, &talent.0));
+    }
+    #[test]
+    fn id_maps_find_every_identity_and_reject_near_misses_deterministically() {
+        // Shared prefixes, word-boundary lengths and suffix variants.
+        let texts: Vec<String> = [
+            "ring",
+            "rings",
+            "ring.left",
+            "weapon",
+            "weapon_",
+            "held_light",
+        ]
+        .into_iter()
+        .map(String::from)
+        .chain((0..200).map(|i| format!("slot.{i:03}")))
+        .chain((0..17).map(|len| "a".repeat(len + 1)))
+        .collect();
+        let build = || -> IdMap<EquipmentSlot, usize> {
+            texts
+                .iter()
+                .enumerate()
+                .map(|(index, text)| (EquipmentSlot::new(text).unwrap(), index))
+                .collect()
+        };
+        let map = build();
+        assert_eq!(map.len(), texts.len());
+        for (index, text) in texts.iter().enumerate() {
+            assert_eq!(map.get(&EquipmentSlot::new(text).unwrap()), Some(&index));
+        }
+        for missing in [
+            "rin",
+            "ring.",
+            "weapon__",
+            "slot.200",
+            "slot.00",
+            &"a".repeat(18),
+        ] {
+            assert_eq!(
+                map.get(&EquipmentSlot::new(missing).unwrap()),
+                None,
+                "{missing}"
+            );
+        }
+        // Unkeyed: equal contents hash, and therefore iterate, identically.
+        let again = build();
+        assert!(map.keys().eq(again.keys()));
+        assert_eq!(map, again);
     }
 }

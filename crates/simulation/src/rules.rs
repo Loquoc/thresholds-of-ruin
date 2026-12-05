@@ -6,6 +6,7 @@
 //! graph, references and structural limits. Scenario-owned definitions need their
 //! own validation against the resulting ruleset. A syntactically valid content
 //! ID alone never proves that a referenced definition exists.
+use crate::content_ids::IdMap;
 use crate::HdCount;
 mod advancement;
 mod cancellation;
@@ -2297,21 +2298,21 @@ impl ReferenceSets {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Indexes {
-    supplies: BTreeMap<SupplyId, usize>,
-    abilities: BTreeMap<AbilityId, usize>,
-    forms: BTreeMap<FormId, usize>,
-    ability_tags: BTreeMap<AbilityTagId, usize>,
-    tag_members: BTreeMap<AbilityTagId, Vec<AbilityId>>,
-    talents: BTreeMap<TalentId, usize>,
-    expertises: BTreeMap<ExpertiseId, usize>,
-    creature_types: BTreeMap<TypeId, usize>,
-    subtypes: BTreeMap<SubtypeId, usize>,
-    classes: BTreeMap<ClassId, usize>,
-    conditions: BTreeMap<ConditionId, usize>,
-    flags: BTreeMap<FlagId, usize>,
-    descriptors: BTreeMap<DescriptorId, usize>,
-    equipment_slots: BTreeMap<EquipmentSlot, usize>,
-    point_pools: BTreeMap<PointPoolId, usize>,
+    supplies: IdMap<SupplyId, usize>,
+    abilities: IdMap<AbilityId, usize>,
+    forms: IdMap<FormId, usize>,
+    ability_tags: IdMap<AbilityTagId, usize>,
+    tag_members: IdMap<AbilityTagId, Vec<AbilityId>>,
+    talents: IdMap<TalentId, usize>,
+    expertises: IdMap<ExpertiseId, usize>,
+    creature_types: IdMap<TypeId, usize>,
+    subtypes: IdMap<SubtypeId, usize>,
+    classes: IdMap<ClassId, usize>,
+    conditions: IdMap<ConditionId, usize>,
+    flags: IdMap<FlagId, usize>,
+    descriptors: IdMap<DescriptorId, usize>,
+    equipment_slots: IdMap<EquipmentSlot, usize>,
+    point_pools: IdMap<PointPoolId, usize>,
 }
 impl Ruleset {
     /// Validation references against this ruleset's own definitions.
@@ -2489,6 +2490,14 @@ impl Ruleset {
             .get(id)
             .and_then(|&index| self.document.equipment_slots.get(index))
     }
+    /// The definition's position, for callers that resolve a slot once.
+    pub(crate) fn equipment_slot_position(&self, id: &EquipmentSlot) -> Option<u16> {
+        let index = *self.indexes.equipment_slots.get(id)?;
+        u16::try_from(index).ok()
+    }
+    pub(crate) fn equipment_slot_at(&self, position: u16) -> Option<&EquipmentSlotDef> {
+        self.document.equipment_slots.get(usize::from(position))
+    }
     pub fn point_pool(&self, id: &PointPoolId) -> Option<&PointPoolDef> {
         self.indexes
             .point_pools
@@ -2614,7 +2623,7 @@ impl Ruleset {
         }
         let flags = catalog!(flags);
         let equipment_slots = catalog!(equipment_slots);
-        let equipment_slot_index: BTreeMap<_, _> = document
+        let equipment_slot_index: IdMap<_, _> = document
             .equipment_slots
             .iter()
             .enumerate()
@@ -2843,7 +2852,7 @@ impl Ruleset {
                     .collect()
             };
         }
-        let mut tag_members: BTreeMap<_, Vec<_>> = ability_tags
+        let mut tag_members: IdMap<_, Vec<_>> = ability_tags
             .iter()
             .map(|tag| (tag.clone(), Vec::new()))
             .collect();
@@ -3010,7 +3019,7 @@ struct References<'a> {
     persistent_conditions: &'a BTreeSet<ConditionId>,
     descriptors: &'a BTreeSet<DescriptorId>,
     flags: &'a BTreeSet<FlagId>,
-    equipment_slot_index: &'a BTreeMap<EquipmentSlot, usize>,
+    equipment_slot_index: &'a IdMap<EquipmentSlot, usize>,
     equipment_slots: &'a [EquipmentSlotDef],
 }
 impl References<'_> {

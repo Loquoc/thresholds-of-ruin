@@ -2096,17 +2096,14 @@ mod boundary_effects_contracts {
     }
     #[test]
     fn tick_fast_path_preserves_malformed_projection_rejection() {
-        let before = fixture();
+        // An actor's anatomy cannot be malformed (it is resolved when built);
+        // a carried item's definition is the remaining fallible input.
+        let mut before = fixture();
         let observer = ActorId(1);
+        let item = crate::test_support::place_carried_cloak(&mut before, observer, 900);
         assert!(before.observe(observer).is_ok(), "valid positive baseline");
         let mut after = before.clone();
-        after
-            .actors
-            .get_mut(&observer)
-            .unwrap()
-            .anatomy
-            .slots
-            .push(crate::content_ids::EquipmentSlot::new("missing_fixture_slot").unwrap());
+        crate::test_support::rename_equipment_slot(&mut after, item, "missing_fixture_slot");
         after.tick += 1;
         assert!(after.observe(observer).is_err());
         assert!(after

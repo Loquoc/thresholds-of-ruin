@@ -97,7 +97,11 @@ equipped phrase, compatible item classes, attack capability, and equip/remove
 turn multipliers. Rules data also declares the default anatomy. An actor’s
 numeric socket index identifies a particular position, including repeated slots;
 clients receive the slot ID and disclosed presentation/capability data. Unknown
-slot references are rejected in authored content and restored state. Attributes
+slot references are rejected in authored content and restored state. A live
+actor's anatomy is resolved against the game's rules when it is configured,
+derived from a species or body, or restored: each socket records its slot
+definition's position, so socket lookups need no name search. Saves keep the
+slot IDs and resolve them again on restore. Attributes
 and resources use named fields. Health rolls remain seeded per hit die
 and independent of the rules RNG. The ledger retains exact Health identity;
 body-enrolled builds use stable body/personal ownership rather than interpreting

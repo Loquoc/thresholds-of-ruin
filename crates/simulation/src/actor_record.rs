@@ -153,7 +153,7 @@ impl ActorRecord {
             awareness: actor.awareness.clone(),
             control: actor.control.clone(),
             active_since: actor.active_since,
-            anatomy: actor.anatomy.clone(),
+            anatomy: actor.anatomy.shared_spec().clone(),
             equipment: actor.equipment.clone(),
             pending: actor.pending.clone(),
             combat: actor.combat.as_ref().map(|combat| CombatantRecord {
@@ -209,7 +209,8 @@ impl ActorRecord {
             awareness: self.awareness.clone(),
             control: self.control.clone(),
             active_since: self.active_since,
-            anatomy: self.anatomy.clone(),
+            anatomy: crate::Anatomy::resolve(self.anatomy.clone(), content.rules())
+                .ok_or(crate::checkpoint::PersistError::ActorState { actor })?,
             equipment: self.equipment.clone(),
             pending: self.pending.clone(),
             combat: match &self.combat {

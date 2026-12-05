@@ -467,10 +467,13 @@ fn a_hallucinated_figure_shows_none_of_its_true_gear() {
         .unwrap();
     {
         let mut wearer = game.actors.get_mut(&SUBJECT).unwrap();
-        wearer.anatomy = tor_world::Shared::new(AnatomySpec {
-            slots: vec![EquipmentSlot::new("body_armor").unwrap()],
-            ..AnatomySpec::default()
-        });
+        wearer.anatomy = crate::Anatomy::resolved(
+            AnatomySpec {
+                slots: vec![EquipmentSlot::new("body_armor").unwrap()],
+                ..AnatomySpec::default()
+            },
+            &game.content.rules,
+        );
         wearer.equipment.insert(EquipmentSlotId(0), mail);
     }
     let seen = |view: &Observation| {
@@ -638,19 +641,18 @@ fn map_projection_matches_full_appearances_without_rich_materialization() {
 }
 
 #[test]
-fn map_projection_preserves_invalid_observer_and_anatomy_errors() {
+fn map_projection_preserves_invalid_observer_and_item_definition_errors() {
     let mut game = named_fixture(&[]);
     let missing = crate::ActorId(u64::MAX);
     assert_eq!(
         game.observe_map_shared_scene(missing).unwrap_err(),
         game.observe_event_shared_scene(missing).unwrap_err()
     );
-    game.actors
-        .get_mut(&OWNER)
-        .unwrap()
-        .anatomy
-        .slots
-        .push(crate::content_ids::EquipmentSlot::new("missing_map_fixture_slot").unwrap());
+    // An actor's anatomy cannot be malformed (it is resolved when built);
+    // a carried item's definition is the remaining fallible input.
+    let item = crate::test_support::place_carried_cloak(&mut game, OWNER, 900);
+    assert!(game.observe_map_shared_scene(OWNER).is_ok());
+    crate::test_support::rename_equipment_slot(&mut game, item, "missing_map_fixture_slot");
     assert_eq!(
         game.observe_map_shared_scene(OWNER).unwrap_err(),
         game.observe_event_shared_scene(OWNER).unwrap_err()

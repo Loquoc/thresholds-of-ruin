@@ -975,6 +975,9 @@ impl Game {
 
     /// Fallible rich-projection checks not performed by minimal event facts.
     /// Keep this list adjacent to the canonical projection below.
+    ///
+    /// Anatomy slots need no check: an actor's [`crate::Anatomy`] is resolved
+    /// against the game's rules when it is built.
     pub(crate) fn validate_observation_projection_inputs(
         &self,
         id: ActorId,
@@ -983,22 +986,15 @@ impl Game {
         self.world
             .region(actor.location.region)
             .ok_or(GameError::InvalidLocation)?;
-        let validate_slot = |slot| {
-            self.content
-                .rules
-                .equipment_slot(slot)
-                .map(|_| ())
-                .ok_or(GameError::Rule(
-                    crate::abilities::RuleError::InvalidDefinition,
-                ))
-        };
-        for slot in &actor.anatomy.slots {
-            validate_slot(slot)?;
-        }
         // An empty scene selects precisely the carried-item bucket.
         for (_, item) in self.items.perceived(id, &BTreeSet::new()) {
             if let Some(equipment) = &item.spec.equipment {
-                validate_slot(&equipment.slot)?;
+                self.content
+                    .rules
+                    .equipment_slot(&equipment.slot)
+                    .ok_or(GameError::Rule(
+                        crate::abilities::RuleError::InvalidDefinition,
+                    ))?;
             }
         }
         self.projected_hallucination(id)?;
@@ -1326,14 +1322,11 @@ impl Game {
                 _ => None,
             })
             .collect();
-        let slots = actor
-            .anatomy
-            .slots
-            .iter()
-            .map(|id| {
-                self.content
-                    .rules
-                    .equipment_slot(id)
+        let slots = (0..actor.anatomy.slots.len())
+            .map(|socket| {
+                actor
+                    .anatomy
+                    .slot(socket, &self.content.rules)
                     .map(crate::EquipmentSlotView::from)
                     .ok_or(GameError::Rule(
                         crate::abilities::RuleError::InvalidDefinition,

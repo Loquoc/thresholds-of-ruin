@@ -1147,7 +1147,8 @@ fn decoded_catalog_and_item_definitions_share_across_distinct_boundaries() {
     assert!(!restored[0].items.shares_storage(&restored[1].items));
     assert!(restored[0].actors[&actor]
         .anatomy
-        .shares_storage(&restored[1].actors[&actor].anatomy));
+        .shared_spec()
+        .shares_storage(restored[1].actors[&actor].anatomy.shared_spec()));
     assert!(restored[0].items[&item]
         .spec
         .shares_storage(&restored[1].items[&item].spec));
