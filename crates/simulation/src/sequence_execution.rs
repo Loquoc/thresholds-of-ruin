@@ -144,7 +144,7 @@ impl Game {
         crate::diagnostics::preparation_validation_kind(preparation.active, completion_due);
         let available = {
             let _span = crate::diagnostics::spans::span("preparation_live_validation");
-            self.preparation_still_available(preparation, None)
+            self.witnessed_preparation_still_available(id, preparation)
         };
         if !available || self.physics.displaced.contains(&id) {
             let mut outcome = self.actor_outcome(id)?;
