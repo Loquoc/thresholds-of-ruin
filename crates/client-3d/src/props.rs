@@ -19,6 +19,8 @@ use bevy::{
 };
 use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
 
+#[path = "props_architecture.rs"]
+pub(crate) mod architecture;
 #[cfg(test)]
 #[path = "props_art_tests.rs"]
 mod art_contract_tests;
@@ -243,11 +245,13 @@ impl PropMaterials {
 /// Fixed terrain models that can be drawn from the player's map memory.
 pub(super) enum TerrainProp {
     Object(Kind),
-    DoorFrame,
-    DoorLeaf,
-    StairsUp,
-    StairsDown,
-    Trap(Option<tor_protocol::TrapFamily>),
+    DoorFrame(crate::cave::CaveSurface),
+    DoorLeaf(crate::cave::CaveSurface),
+    SecretDoorFrame(crate::cave::CaveSurface),
+    SecretDoorLeaf(crate::cave::CaveSurface),
+    StairsUp(crate::cave::CaveSurface),
+    StairsDown(crate::cave::CaveSurface),
+    Trap(Option<tor_protocol::TrapFamily>, crate::cave::CaveSurface),
 }
 
 /// A finished model: meshes with their materials, positioned in model space,
@@ -912,19 +916,23 @@ impl PropLibrary {
         use TerrainProp::*;
         let key = match kind {
             Object(kind) => format!("item:{kind:?}"),
-            DoorFrame => "door-frame".into(),
-            DoorLeaf => "door-leaf".into(),
-            StairsUp => "stairs-up".into(),
-            StairsDown => "stairs-down".into(),
-            Trap(family) => format!("trap:{family:?}"),
+            DoorFrame(surface) => format!("door-frame:{surface:?}"),
+            DoorLeaf(surface) => format!("door-leaf:{surface:?}"),
+            SecretDoorFrame(surface) => format!("secret-door-frame:{surface:?}"),
+            SecretDoorLeaf(surface) => format!("secret-door-leaf:{surface:?}"),
+            StairsUp(surface) => format!("stairs-up:{surface:?}"),
+            StairsDown(surface) => format!("stairs-down:{surface:?}"),
+            Trap(family, surface) => format!("trap:{family:?}:{surface:?}"),
         };
         let build = || match kind {
             Object(kind) => build_item(kind, "neutral"),
-            DoorFrame => door_frame(),
-            DoorLeaf => door_leaf(),
-            StairsUp => stairs_up(),
-            StairsDown => stairs_down(),
-            Trap(family) => trap(family),
+            DoorFrame(surface) => architecture::door_frame(surface),
+            DoorLeaf(surface) => architecture::door_leaf(surface),
+            SecretDoorFrame(surface) => architecture::secret_door_frame(surface),
+            SecretDoorLeaf(surface) => architecture::secret_door_leaf(surface),
+            StairsUp(surface) => architecture::stairs_up(surface),
+            StairsDown(surface) => architecture::stairs_down(surface),
+            Trap(family, surface) => trap(family, surface),
         };
         if !remembered {
             return self.get(key, meshes, build);
@@ -1080,7 +1088,7 @@ fn accent_for(name: &str) -> Accent {
 fn build_item(kind: Kind, name: &str) -> Parts {
     let mut p = Parts::default();
     match kind {
-        Kind::Stairs => return stairs_down(),
+        Kind::Stairs => return architecture::stairs_down(crate::cave::CaveSurface::Stone),
         Kind::Placeholder => p.matte.blob(
             Vec3::Y * 0.16,
             Vec3::new(0.22, 0.16, 0.22),
@@ -1247,7 +1255,7 @@ fn body_armor(p: &mut Parts, kind: Kind) {
 
 /// A pressure plate sunk in the floor. Unknown traps show only a warning
 /// rim; a known family adds the mechanism it springs.
-fn trap(family: Option<tor_protocol::TrapFamily>) -> Parts {
+fn trap(family: Option<tor_protocol::TrapFamily>, surface: crate::cave::CaveSurface) -> Parts {
     use tor_protocol::TrapFamily as F;
     let accent = match family {
         None | Some(F::Mysterious) => Accent::Amber,
@@ -1260,12 +1268,7 @@ fn trap(family: Option<tor_protocol::TrapFamily>) -> Parts {
         accent: Some(accent),
         ..default()
     };
-    p.metal.cuboid(
-        Vec3::Y * 0.012,
-        Vec3::new(0.3, 0.012, 0.3),
-        Quat::IDENTITY,
-        IRON * 0.7,
-    );
+    architecture::add_trap_plate(&mut p, surface);
     // A thin glowing seam round the plate.
     for (center, half) in [
         (Vec3::new(0.0, 0.026, 0.31), Vec3::new(0.32, 0.004, 0.012)),
@@ -1976,189 +1979,6 @@ fn pouch(p: &mut Parts) {
         3,
         TWINE,
     );
-}
-
-/// A carved stone doorway two cells high, with an amber lamp on its lintel.
-/// The opening spans the model's x axis.
-fn door_frame() -> Parts {
-    let mut p = Parts {
-        accent: Some(Accent::Amber),
-        ..default()
-    };
-    for side in [-1.0f32, 1.0] {
-        for k in 0..5 {
-            let y = 0.2 + k as f32 * 0.38;
-            let jitter = rand(k as u64 + 7, side.to_bits()) * 0.03;
-            let shade = if k % 2 == 0 { STONE } else { STONE_DARK };
-            p.stone.cuboid(
-                Vec3::new(side * (0.47 + jitter), y, 0.0),
-                Vec3::new(0.07 + jitter, 0.18, 0.17),
-                Quat::from_rotation_y(jitter),
-                shade,
-            );
-        }
-    }
-    for k in -2..=2 {
-        let x = k as f32 * 0.22;
-        let (half, color) = if k == 0 {
-            (Vec3::new(0.1, 0.13, 0.2), STONE * 1.1)
-        } else {
-            (
-                Vec3::new(0.1, 0.09, 0.18),
-                if k % 2 == 0 { STONE } else { STONE_DARK },
-            )
-        };
-        p.stone
-            .cuboid(Vec3::new(x, 2.0, 0.0), half, Quat::IDENTITY, color);
-    }
-    p.metal.cuboid(
-        Vec3::new(0.0, 1.84, 0.2),
-        Vec3::new(0.015, 0.05, 0.04),
-        Quat::IDENTITY,
-        IRON,
-    );
-    p.glow.blob(
-        Vec3::new(0.0, 1.77, 0.24),
-        Vec3::new(0.035, 0.05, 0.035),
-        3,
-        0.05,
-        Vec3::ONE,
-    );
-    p
-}
-
-/// A plank door with iron bands and a ring pull, hinged at its origin.
-fn door_leaf() -> Parts {
-    let mut p = Parts::default();
-    for k in 0..4 {
-        let shade = if k % 2 == 0 { WOOD } else { WOOD * 0.85 };
-        p.wood.cuboid(
-            Vec3::new(0.11 + k as f32 * 0.205, 0.97, 0.0),
-            Vec3::new(0.1, 0.94, 0.035),
-            Quat::IDENTITY,
-            shade,
-        );
-    }
-    for y in [0.4, 1.5] {
-        p.metal.cuboid(
-            Vec3::new(0.42, y, 0.0),
-            Vec3::new(0.41, 0.035, 0.045),
-            Quat::IDENTITY,
-            IRON,
-        );
-        for k in 0..4 {
-            p.metal.blob(
-                Vec3::new(0.11 + k as f32 * 0.205, y, 0.05),
-                Vec3::splat(0.012),
-                0,
-                0.0,
-                IRON,
-            );
-        }
-    }
-    p.metal.torus(
-        Vec3::new(0.7, 0.95, 0.07),
-        Vec3::Z,
-        0.045,
-        0.008,
-        10,
-        3,
-        BRONZE,
-    );
-    p.metal.torus(
-        Vec3::new(0.7, 0.95, -0.07),
-        Vec3::Z,
-        0.045,
-        0.008,
-        10,
-        3,
-        BRONZE,
-    );
-    p
-}
-
-/// A stone stair spiralling up around a pillar, ringed by a teal rune.
-fn stairs_up() -> Parts {
-    let mut p = Parts {
-        accent: Some(Accent::Teal),
-        ..default()
-    };
-    p.matte.prism(
-        Vec3::ZERO,
-        Vec3::new(0.0, 2.2, 0.0),
-        0.09,
-        0.08,
-        8,
-        STONE_DARK,
-        0.0,
-    );
-    for i in 0..15 {
-        let a = i as f32 * 0.46;
-        let y = 0.06 + i as f32 * 0.14;
-        let shade = if i % 2 == 0 { STONE } else { STONE * 0.9 };
-        p.matte.cuboid(
-            Vec3::new(a.cos() * 0.27, y, a.sin() * 0.27),
-            Vec3::new(0.2, 0.035, 0.085),
-            Quat::from_rotation_y(-a),
-            shade,
-        );
-    }
-    p.glow.torus(
-        Vec3::new(0.0, 0.012, 0.0),
-        Vec3::Y,
-        0.45,
-        0.012,
-        24,
-        3,
-        Vec3::ONE,
-    );
-    p
-}
-
-/// A dark shaft ringed by worked stone, with steps winding down into it.
-fn stairs_down() -> Parts {
-    let mut p = Parts {
-        accent: Some(Accent::Abyss),
-        ..default()
-    };
-    p.matte.prism(
-        Vec3::new(0.0, 0.002, 0.0),
-        Vec3::new(0.0, 0.01, 0.0),
-        0.39,
-        0.39,
-        20,
-        Vec3::splat(0.01),
-        0.0,
-    );
-    p.glow.torus(
-        Vec3::new(0.0, 0.014, 0.0),
-        Vec3::Y,
-        0.36,
-        0.012,
-        24,
-        3,
-        Vec3::ONE,
-    );
-    for k in 0..10 {
-        let a = k as f32 * TAU / 10.0;
-        p.matte.cuboid(
-            Vec3::new(a.cos() * 0.43, 0.04, a.sin() * 0.43),
-            Vec3::new(0.06, 0.045, 0.13),
-            Quat::from_rotation_y(-a),
-            if k % 2 == 0 { STONE } else { STONE_DARK },
-        );
-    }
-    for i in 0..10 {
-        let a = i as f32 * 0.55;
-        let y = -0.1 - i as f32 * 0.14;
-        p.matte.cuboid(
-            Vec3::new(a.cos() * 0.2, y, a.sin() * 0.2),
-            Vec3::new(0.15, 0.03, 0.07),
-            Quat::from_rotation_y(-a),
-            STONE_DARK,
-        );
-    }
-    p
 }
 
 pub(crate) fn basis(axis: Vec3) -> (Vec3, Vec3) {

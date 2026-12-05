@@ -1878,8 +1878,11 @@ fn surface(r: &Referent, scene: &Scene) -> String {
         _ => tor_protocol::FaceSelector::Support,
     };
     let faces = observation.visible_cells.iter().flat_map(|cell| {
-        let style = observation.cell_atmosphere(cell);
-        tor_client_common::atmosphere::visible_faces(cell, style).filter(move |detail| {
+        tor_client_common::atmosphere::visible_faces_for(cell, move |face| {
+            observation.face_atmosphere(cell, face)
+        })
+        .filter(move |detail| {
+            let style = observation.face_atmosphere(cell, detail.face);
             tor_protocol::face_normal(detail.face)
                 .is_some_and(|normal| role.matches_face(normal, style.and_then(|s| s.gravity)))
         })

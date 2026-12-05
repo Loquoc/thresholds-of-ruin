@@ -2699,6 +2699,8 @@ struct IndexedRegion {
     size: [i32; 3],
     chamber: bool,
     zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    areas: Vec<source::AreaDef>,
     anchors: BTreeMap<String, [i32; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     stair_anchors: Vec<String>,
@@ -2751,6 +2753,8 @@ struct RegionDef {
     openings: Vec<[i32; 3]>,
     #[serde(with = "mapped")]
     places: Vec<source::PlaceDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    areas: Vec<source::AreaDef>,
     #[serde(with = "mapped")]
     portals: Vec<source::Portal>,
     #[serde(with = "mapped")]

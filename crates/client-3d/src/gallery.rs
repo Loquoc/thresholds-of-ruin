@@ -234,8 +234,16 @@ fn setup(
             },
         ));
     }
-    let frame = library.terrain(crate::props::TerrainProp::DoorFrame, false, &mut meshes);
-    let leaf = library.terrain(crate::props::TerrainProp::DoorLeaf, false, &mut meshes);
+    let frame = library.terrain(
+        crate::props::TerrainProp::DoorFrame(crate::cave::CaveSurface::Ancient),
+        false,
+        &mut meshes,
+    );
+    let leaf = library.terrain(
+        crate::props::TerrainProp::DoorLeaf(crate::cave::CaveSurface::Ancient),
+        false,
+        &mut meshes,
+    );
     for (cell, open, label) in [
         (IVec3::new(-1, 0, 0), false, "door"),
         (IVec3::new(-1, 0, 2), true, "open door"),
@@ -300,8 +308,16 @@ fn setup(
             },
         ));
     }
-    let up = library.terrain(crate::props::TerrainProp::StairsUp, false, &mut meshes);
-    let down = library.terrain(crate::props::TerrainProp::StairsDown, false, &mut meshes);
+    let up = library.terrain(
+        crate::props::TerrainProp::StairsUp(crate::cave::CaveSurface::Ancient),
+        false,
+        &mut meshes,
+    );
+    let down = library.terrain(
+        crate::props::TerrainProp::StairsDown(crate::cave::CaveSurface::Ancient),
+        false,
+        &mut meshes,
+    );
     for (cell, model, label) in [
         (IVec3::new(10, 0, 0), up, "stairs up"),
         (IVec3::new(10, 0, 2), down, "stairs down"),

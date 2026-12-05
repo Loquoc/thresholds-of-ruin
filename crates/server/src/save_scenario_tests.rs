@@ -437,7 +437,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
 
 #[test]
 fn discovery_formats_preserve_physical_envelopes() {
-    assert_eq!(tor_protocol::PROTOCOL_VERSION, 81);
+    assert_eq!(tor_protocol::PROTOCOL_VERSION, 82);
     assert_eq!(super::RULES_INPUT_FORMAT, 27);
     assert_eq!(super::REGION_INPUT_FORMAT, 10);
     // Physical framing uses unified Frame Format 8 across base, journal, and region rows.

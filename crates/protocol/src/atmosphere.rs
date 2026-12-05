@@ -235,6 +235,11 @@ impl AtmosphereView {
 pub struct FaceOverrideView {
     /// Observer-frame face index (`0..6`).
     pub face: u8,
+    /// Optional index into `Observation::cell_styles` overriding the owning
+    /// cell's area style for this face (used on shared dividing walls between
+    /// different biomes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

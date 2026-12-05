@@ -107,10 +107,16 @@ impl StateView {
         {
             return Err(InvalidState::InvalidLinkedHold);
         }
-        if o.visible_cells
-            .iter()
-            .any(|cell| !cell.valid_presentation())
-            || o.ground_items.iter().any(|item| !item.valid_presentation())
+        if o.visible_cells.iter().any(|cell| {
+            !cell.valid_presentation()
+                || cell
+                    .style
+                    .is_some_and(|i| usize::from(i) >= o.cell_styles.len())
+                || cell.face_overrides.iter().any(|ov| {
+                    ov.style
+                        .is_some_and(|i| usize::from(i) >= o.cell_styles.len())
+                })
+        }) || o.ground_items.iter().any(|item| !item.valid_presentation())
         {
             return Err(InvalidState::InvalidPresentation);
         }

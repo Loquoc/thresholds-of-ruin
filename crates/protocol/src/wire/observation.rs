@@ -198,6 +198,21 @@ impl Observation {
             None
         }
     }
+
+    /// Resolve the effective atmosphere for one visible face of a cell.
+    /// A sparse `FaceOverrideView::style` takes precedence over `cell.style`
+    /// so shared dividing walls carry each room's biome on its own side.
+    pub fn face_atmosphere(&self, cell: &CellView, face: u8) -> Option<&crate::AtmosphereView> {
+        if let Some(idx) = cell
+            .face_overrides
+            .iter()
+            .find(|ov| ov.face == face)
+            .and_then(|ov| ov.style)
+        {
+            return self.cell_styles.get(idx as usize);
+        }
+        self.cell_atmosphere(cell)
+    }
 }
 
 /// The display and authoring limits are shared so a valid package cannot put an

@@ -892,3 +892,263 @@ fn expanded_biomes_map_distinct_surfaces_tone_tints_and_reliefs() {
     assert!(built.crystals[Glow::Violet as usize].is_none());
     assert_eq!(built.lights.len(), 1);
 }
+
+#[test]
+fn two_sided_dividing_wall_emits_distinct_surface_meshes_per_face() {
+    let mut cave = CaveWorld::default();
+    let solid = Solid {
+        key: 123,
+        seen: true,
+        lit: true,
+    };
+    cave.update(
+        HashMap::from([(IVec3::ZERO, solid)]),
+        HashMap::from([(IVec3::NEG_X, Appearance::Lit), (IVec3::X, Appearance::Lit)]),
+        HashSet::new(),
+    );
+    let limestone = CaveStyle {
+        form: CaveForm::Sculpted,
+        surface: CaveSurface::Limestone,
+        tone: CaveTone::Neutral,
+        formations: false,
+        support_dir: IVec3::Y,
+    };
+    let basalt = CaveStyle {
+        form: CaveForm::Sculpted,
+        surface: CaveSurface::Basalt,
+        tone: CaveTone::Neutral,
+        formations: false,
+        support_dir: IVec3::Y,
+    };
+    let mut fs = FaceStyle::default();
+    // East face (+X, TOR face 1) belongs to the adjacent basalt room.
+    fs.set_face_style(1, basalt);
+    cave.update_styles(
+        HashMap::from([(IVec3::ZERO, limestone)]),
+        HashMap::from([(IVec3::ZERO, fs)]),
+    );
+    let built = cave.build(IVec3::ZERO);
+    let surfaces: Vec<CaveSurface> = built.styled_rock.iter().map(|(s, _)| *s).collect();
+    assert!(surfaces.contains(&CaveSurface::Limestone));
+    assert!(surfaces.contains(&CaveSurface::Basalt));
+}
+
+#[test]
+fn floor_undulation_is_nonzero_in_open_caves_and_pinned_near_doors() {
+    let mut cave = CaveWorld::default();
+    let solid = Solid {
+        key: 55,
+        seen: true,
+        lit: true,
+    };
+    cave.update(
+        HashMap::from([(IVec3::ZERO, solid), (IVec3::new(3, 0, 0), solid)]),
+        HashMap::from([
+            (IVec3::Y, Appearance::Lit),
+            (IVec3::new(3, 1, 0), Appearance::Lit),
+        ]),
+        HashSet::from([IVec3::new(3, 1, 0)]),
+    );
+    assert_eq!(cave.floor_y_offset(3.0, 0.0, IVec3::new(3, 0, 0)), 0.0);
+    let any_undulation = (0..10).any(|i| {
+        cave.floor_y_offset(i as f32 * 0.37, i as f32 * 0.29, IVec3::ZERO)
+            .abs()
+            > 0.005
+    });
+    assert!(
+        any_undulation,
+        "sculpted cave floors should undulate cosmetically"
+    );
+}
+
+#[test]
+fn undulating_floor_stays_watertight_next_to_blocked_door_cell() {
+    let mut cave = CaveWorld::default();
+    let solid = Solid {
+        key: 88,
+        seen: true,
+        lit: true,
+    };
+    let door_floor = IVec3::new(2, 0, 0);
+    let neighbor_floor = IVec3::new(1, 0, 0);
+    cave.update(
+        HashMap::from([(door_floor, solid), (neighbor_floor, solid)]),
+        HashMap::from([
+            (door_floor + IVec3::Y, Appearance::Lit),
+            (neighbor_floor + IVec3::Y, Appearance::Lit),
+        ]),
+        HashSet::from([door_floor + IVec3::Y]),
+    );
+    let style = CaveStyle::default();
+    let mut a = Builder::default();
+    let mut b = Builder::default();
+    cave.face(&mut a, door_floor, IVec3::Y, Vec3::ONE, style);
+    cave.face(&mut b, neighbor_floor, IVec3::Y, Vec3::ONE, style);
+    // Every vertex on the shared x = 1.5 seam must match identically in XYZ.
+    let seam = |pts: &[[f32; 3]]| -> Vec<[f32; 3]> {
+        let mut v: Vec<_> = pts
+            .iter()
+            .copied()
+            .filter(|p| (p[0] - 1.5).abs() < 0.25)
+            .collect();
+        v.sort_by(|p, q| {
+            p[2].total_cmp(&q[2])
+                .then(p[0].total_cmp(&q[0]))
+                .then(p[1].total_cmp(&q[1]))
+        });
+        v.dedup();
+        v
+    };
+    let seam_a = seam(&a.positions);
+    let seam_b = seam(&b.positions);
+    assert!(!seam_a.is_empty());
+    assert_eq!(
+        seam_a, seam_b,
+        "shared edge between blocked door floor and undulating neighbor must be watertight"
+    );
+}
+
+#[test]
+fn inter_biome_boundary_emits_overlapping_doodads_and_color_feathering() {
+    let mut cave = CaveWorld::default();
+    let solid = |key| Solid {
+        key,
+        seen: true,
+        lit: true,
+    };
+    let left = IVec3::new(0, 0, 0);
+    let right = IVec3::new(1, 0, 0);
+    cave.update(
+        HashMap::from([(left, solid(11)), (right, solid(22))]),
+        HashMap::from([
+            (left + IVec3::Y, Appearance::Lit),
+            (right + IVec3::Y, Appearance::Lit),
+        ]),
+        HashSet::new(),
+    );
+    cave.update_styles(
+        HashMap::from([
+            (
+                left,
+                CaveStyle {
+                    form: CaveForm::Sculpted,
+                    surface: CaveSurface::Limestone,
+                    formations: false,
+                    ..Default::default()
+                },
+            ),
+            (
+                right,
+                CaveStyle {
+                    form: CaveForm::Sculpted,
+                    surface: CaveSurface::Sandstone,
+                    formations: false,
+                    ..Default::default()
+                },
+            ),
+        ]),
+        HashMap::new(),
+    );
+    let built = cave.build(IVec3::ZERO);
+    let mesh_of = |surf: CaveSurface| -> &Mesh {
+        built
+            .styled_rock
+            .iter()
+            .find(|(s, _)| *s == surf)
+            .map(|(_, m)| m)
+            .expect("expected surface mesh")
+    };
+    let lime = mesh_of(CaveSurface::Limestone);
+    let sand = mesh_of(CaveSurface::Sandstone);
+
+    let max_x = |m: &Mesh| -> f32 {
+        let Some(VertexAttributeValues::Float32x3(pts)) = m.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        pts.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max)
+    };
+    let min_x = |m: &Mesh| -> f32 {
+        let Some(VertexAttributeValues::Float32x3(pts)) = m.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        pts.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min)
+    };
+    // Both biomes overlap across the x = 0.5 seam onto each other's side via straddling doodads.
+    assert!(
+        max_x(lime) > 0.65,
+        "limestone boundary doodads should overlap into sandstone (max_x={})",
+        max_x(lime)
+    );
+    assert!(
+        min_x(sand) < 0.35,
+        "sandstone boundary doodads should overlap into limestone (min_x={})",
+        min_x(sand)
+    );
+
+    // Per-vertex RGB feathering should warm limestone vertices near the sandstone edge (R > B).
+    let Some(VertexAttributeValues::Float32x4(cols)) = lime.attribute(Mesh::ATTRIBUTE_COLOR) else {
+        panic!("colors");
+    };
+    assert!(
+        cols.iter().any(|c| c[0] > c[2] + 0.04),
+        "limestone vertices near sandstone should feather warmer toward terracotta"
+    );
+}
+
+#[test]
+fn face_style_override_floor_does_not_emit_spurious_interior_boundary_doodads() {
+    let mut cave = CaveWorld::default();
+    let solid = |key| Solid {
+        key,
+        seen: true,
+        lit: true,
+    };
+    let a = IVec3::new(0, 0, 0);
+    let b = IVec3::new(1, 0, 0);
+    cave.update(
+        HashMap::from([(a, solid(11)), (b, solid(22))]),
+        HashMap::from([
+            (a + IVec3::Y, Appearance::Lit),
+            (b + IVec3::Y, Appearance::Lit),
+        ]),
+        HashSet::new(),
+    );
+    let limestone = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Limestone,
+        formations: false,
+        ..Default::default()
+    };
+    let sandstone = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Sandstone,
+        formations: false,
+        ..Default::default()
+    };
+    // Both floor cells have cell_style = Limestone, but their +Y face is overridden to Sandstone
+    // (as happens for a sub-region [[areas]] starting at z=0 above z=-1 floor cells).
+    let mut fs = FaceStyle::default();
+    fs.set_face_style(5, sandstone);
+    cave.update_styles(
+        HashMap::from([(a, limestone), (b, limestone)]),
+        HashMap::from([(a, fs), (b, fs)]),
+    );
+    let built = cave.build(IVec3::ZERO);
+    // Neither cell should emit Limestone boundary doodads onto the Sandstone floor.
+    let lime_mesh = built
+        .styled_rock
+        .iter()
+        .find(|(s, _)| *s == CaveSurface::Limestone);
+    if let Some((_, m)) = lime_mesh {
+        let Some(VertexAttributeValues::Float32x3(pts)) = m.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        assert!(
+            pts.iter().all(|p| p[1] <= 0.501),
+            "sub-region overridden floor should not emit parent-biome slabs above y=0.5"
+        );
+    }
+}

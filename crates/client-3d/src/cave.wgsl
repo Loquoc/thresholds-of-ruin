@@ -868,18 +868,24 @@ fn fragment(
     }
 
     var color = mix(wall, ground, floor_w);
+    // Subtle universal ground-contact occlusion at wall-floor junctions so
+    // every biome's walls sit firmly grounded into the floor cove.
+    let ground_contact = smoothstep(cave.player.w + 0.36, cave.player.w - 0.04, wp.y) * (1.0 - floor_w);
+    color *= 1.0 - 0.18 * ground_contact;
 #ifdef VERTEX_UVS_A
     let cap_tag = in.uv.x - floor(in.uv.x + 0.015625);
     if (cave.cut_origin.w >= 0 && cap_tag > 0.125 && cap_tag < 0.375) {
-        // A sliced wall has a solid stone cross-section, distinct from the
-        // walkable floor beside it even on carved paving or wet rock.
-        color = mix(cave.wall_a.rgb, cave.wall_b.rgb, vnoise(wp * 3.0)) * 0.48;
+        // A sliced wall has a solid geological/stone cross-section with subtle
+        // layered grain, distinct from the walkable floor beside it.
+        let cap_strata = fbm(wp * 2.4 + vec3(3.1, 0.0, 5.7));
+        let cap_grain = vnoise(wp * 11.0);
+        color = mix(cave.wall_a.rgb, cave.wall_b.rgb, cap_strata) * (0.36 + 0.16 * cap_grain);
         wet = 0.0;
         moss = 0.0;
         fleck = 0.0;
-        detail_grad = vec3(0.0);
-        roughness_override = 0.92;
-        reflectance_override = 0.3;
+        detail_grad = vec3((cap_grain - 0.5) * 0.45, 0.0, (cap_strata - 0.5) * 0.45);
+        roughness_override = 0.90;
+        reflectance_override = 0.28;
     }
 #endif
     if (mode == 5) {
@@ -888,9 +894,24 @@ fn fragment(
         let mist = 0.24 + 0.16 * smoothstep(cave.player.w, cave.player.w + 1.6, wp.y) + 0.08 * wisp;
         color = mix(color, vec3(0.58, 0.62, 0.69), clamp(mist, 0.0, 0.58));
     }
-    // Tops of walls cut off above the body read as dark cross-sections.
+    // Tops of walls cut off above the body read as matte biome-harmonized dark cross-sections.
     let cut_top = floor_w * smoothstep(cave.player.w + 1.5, cave.player.w + 1.7, wp.y);
-    color = mix(color, vec3(0.025, 0.024, 0.035), cut_top);
+    let cap_dark = mix(vec3(0.022, 0.021, 0.028), cave.wall_a.rgb * 0.14, 0.45);
+    color = mix(color, cap_dark, cut_top);
+    detail_grad *= 1.0 - cut_top;
+    wet *= 1.0 - cut_top;
+    if (cut_top > 0.01) {
+        roughness_override = select(
+            mix(0.88, 0.95, cut_top),
+            mix(roughness_override, 0.95, cut_top),
+            roughness_override >= 0.0,
+        );
+        reflectance_override = select(
+            mix(0.30, 0.20, cut_top),
+            mix(reflectance_override, 0.20, cut_top),
+            reflectance_override >= 0.0,
+        );
+    }
 
     // RGB is geometric occlusion; alpha separately encodes the chart state:
     // 0 remembered, 0.5 perceived without light, 1 physically illuminated.

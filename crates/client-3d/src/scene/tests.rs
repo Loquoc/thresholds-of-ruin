@@ -1373,7 +1373,7 @@ fn unknown_stair_recipe_changes_scene_models_and_cure_restores_real_stairs() {
     let old = app.world().resource::<Game>().cells[&ivec(at)].0;
     assert!(matches!(
         app.world().resource::<Game>().cells[&ivec(at)].1,
-        CellLook::StairsUp
+        CellLook::StairsUp(_)
     ));
     for (kind, model) in [
         (
@@ -1413,7 +1413,7 @@ fn unknown_stair_recipe_changes_scene_models_and_cure_restores_real_stairs() {
     update(&mut app);
     assert!(matches!(
         app.world().resource::<Game>().cells[&ivec(at)].1,
-        CellLook::StairsUp
+        CellLook::StairsUp(_)
     ));
 }
 
@@ -1808,7 +1808,7 @@ fn a_discovered_trap_is_drawn_and_redrawn_once_its_family_is_known() {
         .push(floor);
     update(&mut app);
     let (first, look, _) = app.world().resource::<Game>().cells[&ivec(at)];
-    assert!(matches!(look, CellLook::Trap(None)));
+    assert!(matches!(look, CellLook::Trap(None, _)));
     app.world_mut().resource_mut::<Fixture>().0.visible[1]
         .trap
         .as_mut()
@@ -1818,7 +1818,7 @@ fn a_discovered_trap_is_drawn_and_redrawn_once_its_family_is_known() {
     let (second, look, _) = app.world().resource::<Game>().cells[&ivec(at)];
     assert!(matches!(
         look,
-        CellLook::Trap(Some(tor_protocol::TrapFamily::Teleport))
+        CellLook::Trap(Some(tor_protocol::TrapFamily::Teleport), _)
     ));
     assert_ne!(first, second, "the identified trap is redrawn");
     assert!(!app.world().entities().contains(first));
@@ -2524,7 +2524,7 @@ fn current_stairs_keep_their_recipe_in_darkness_then_use_only_map_memory() {
     let world = app.world();
     let game = world.resource::<Game>();
     let (remembered, look, _) = game.cells[&ivec(at)];
-    assert!(matches!(look, CellLook::StairsDown));
+    assert!(matches!(look, CellLook::StairsDown(_)));
     assert!(!world.entities().contains(current));
     assert_eq!(
         world.get::<Appearance>(remembered),
