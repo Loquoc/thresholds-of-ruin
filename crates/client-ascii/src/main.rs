@@ -351,9 +351,7 @@ fn apply_network_event(app: &mut App, event: Event) -> Result<bool, Error> {
         Event::ChartCancelled(query) => app.chart_cancelled(&query),
         Event::ChartPresentation(update) => {
             if app.charts_open {
-                if let Some(state) = &app.state {
-                    let _ = app.charts.install(update, state);
-                }
+                app.install_chart_presentation(update);
             }
         }
         Event::CreatureInspection(report) => app.show_inspection(&report)?,
