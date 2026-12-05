@@ -916,6 +916,142 @@ fn floor_with_trapdoor(game: &mut Game) -> Location {
 }
 
 #[test]
+fn teleport_trap_owner_narration_respects_blindness_before_hallucination() {
+    use crate::scripting::{Audience, MessageSegment};
+    for (conditions, expected) in [
+        (&[][..], "You suddenly find yourself somewhere else."),
+        (
+            &["fixture_blind"][..],
+            "You feel a sudden jolt as you're whisked away.",
+        ),
+        (
+            &["fixture_hallucination"][..],
+            "The world seems to blink, and you're somewhere else.",
+        ),
+        (
+            &["fixture_blind", "fixture_hallucination"][..],
+            "You feel a sudden jolt as you're whisked away.",
+        ),
+    ] {
+        let (mut game, actor) = fixture(vec![]);
+        game.set_gravity(RegionId(1), [0, 0, -1]).unwrap();
+        place(&mut game, TrapKind::Teleport {});
+        for &id in conditions {
+            game.apply_effects_in_transaction(
+                actor,
+                &[crate::rules::Effect::ApplyCondition {
+                    condition: condition(id),
+                    duration: 500,
+                }],
+            )
+            .unwrap();
+        }
+        game.take_script_report();
+        game.act(actor, crate::Action::Move(Direction::East))
+            .unwrap();
+        let location = game.actors[&actor].location;
+        assert_eq!(location.region, RegionId(1));
+        assert_ne!(location, at(2));
+        let report = game.take_script_report();
+        let [message] = report.gameplay_narration.as_slice() else {
+            panic!(
+                "expected one private relocation cue: {:?}",
+                report.gameplay_narration
+            );
+        };
+        assert_eq!(message.audience, Audience::Actor(actor));
+        assert_eq!(message.segments, [MessageSegment::Text(expected.into())]);
+    }
+}
+
+#[test]
+fn lit_teleport_trap_arrival_discloses_one_unattributed_point_to_its_owner() {
+    use crate::combat::{
+        DisclosedCombatEvent, EffectAppearance, EffectCue, EffectDelivery, EffectTiming,
+    };
+
+    let (mut game, actor) = fixture(vec![]);
+    game.set_gravity(RegionId(1), [0, 0, -1]).unwrap();
+    game.set_region_light(RegionId(1), true).unwrap();
+    place(&mut game, TrapKind::Teleport {});
+    game.act(actor, crate::Action::Move(Direction::East))
+        .unwrap();
+    let landing = game.actors[&actor].location;
+    assert_ne!(landing, at(2), "the actor must actually teleport");
+    let cells = game.scene_snapshot_shared(actor).unwrap().shared_cells();
+    let position = cells
+        .iter()
+        .find(|cell| cell.location == landing && cell.physical)
+        .expect("the accepted lit landing must project into the new frame")
+        .offset;
+    let events = game.disclosed_event_history(actor);
+    let arrivals: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(event, DisclosedCombatEvent::Effect { style: Some(style), .. }
+            if style == "teleport.arrival")
+        })
+        .collect();
+    assert_eq!(arrivals.len(), 1, "a lit landing needs exactly one arrival");
+    assert!(matches!(
+        arrivals[0],
+        DisclosedCombatEvent::Effect {
+            caster: None,
+            caster_reference: None,
+            ability: None,
+            appearance: EffectAppearance::Halo,
+            timing: EffectTiming::Instant,
+            object: None,
+            delivery: EffectDelivery::Area,
+            cue: EffectCue::Neutral,
+            segments,
+            ..
+        } if segments == &vec![vec![position]]
+    ));
+}
+
+#[test]
+fn teleport_trap_with_no_landing_does_not_claim_relocation() {
+    let (mut game, actor) = fixture(vec![]);
+    game.set_gravity(RegionId(1), [0, 0, -1]).unwrap();
+    let body = &game.actors[&actor];
+    let occupied = game
+        .body_cells(body.location, body.orientation, &body.body)
+        .unwrap();
+    for z in 0..2 {
+        for y in 0..4 {
+            for x in 0..6 {
+                let location = Location {
+                    region: RegionId(1),
+                    position: Position { x, y, z },
+                };
+                if !occupied.iter().any(|(cell, _)| *cell == location) {
+                    game.set_wall(location, true).unwrap();
+                }
+            }
+        }
+    }
+    assert!(game.random_relocation_candidates(actor).unwrap().is_empty());
+    game.place_trap(
+        at(1),
+        Trap {
+            id: 1,
+            dc: 99,
+            avoidance_dc: None,
+            kind: TrapKind::Teleport {},
+        },
+    )
+    .unwrap();
+    let rng = game.rules_rng;
+    game.take_script_report();
+    game.reconcile_trap_contacts(actor, None).unwrap();
+    assert_eq!(game.actors[&actor].location, at(1));
+    assert!(game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
+    assert_eq!(game.rules_rng, rng);
+    assert!(game.take_script_report().gameplay_narration.is_empty());
+}
+
+#[test]
 fn trapdoor_owner_narration_uses_sight_and_hallucination_at_each_event() {
     use crate::scripting::{Audience, MessageSegment};
     for (conditions, expected) in [

@@ -18,6 +18,7 @@ from utility_wands_package import (
     assert_anonymous_recipient_feedback, assert_invisibility, assert_persistent, fixture, initial_items,
 )
 
+from unexamined_item_process_support import place_unexamined_start_items, take_unexamined_start_items
 
 class RogueUtilityWandsProcesses(ProcessTestCase):
     def snapshot(self, client):
@@ -54,6 +55,7 @@ class RogueUtilityWandsProcesses(ProcessTestCase):
 
     def package(self):
         data = fixture()
+        place_unexamined_start_items(data["manifest"], data["regions"], {"rogue.wand_invisibility"})
         package = self.directory / "utility-wands"
         (package / "regions").mkdir(parents=True)
         (package / "scenario.toml").write_text(toml_source(data["manifest"]), encoding="utf-8")
@@ -107,6 +109,7 @@ class RogueUtilityWandsProcesses(ProcessTestCase):
         target, _ = self.client(actor=3, omit_memory=True)
         rear, _ = self.client(actor=4, omit_memory=True)
         clients = (player, target, rear)
+        initial = take_unexamined_start_items(self, player, (target, rear), initial, "wand", 1)
         ids = initial_items(self, initial)
         self.zap(clients, ids["haste"])
         recipient = self.snapshot(target)

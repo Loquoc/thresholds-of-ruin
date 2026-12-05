@@ -229,6 +229,13 @@ impl EquipmentKnowledge {
     fn fact(&self, item: ItemId) -> Option<&EquipmentFact> {
         self.index(item).ok().map(|index| &self.0[index])
     }
+    /// Completeness is a fact about remembered knowledge. Do not compare
+    /// against hidden condition: eligibility must not signal a secret change.
+    pub(crate) fn has_all_fields(&self, item: ItemId) -> bool {
+        self.fact(item).is_some_and(|fact| {
+            fact.numbers.is_some() && fact.cursed.is_some() && fact.protected.is_some()
+        })
+    }
     pub(crate) fn can_learn(&self, item: ItemId) -> bool {
         self.index(item).is_ok() || self.0.len() < MAX_EQUIPMENT_FACTS
     }

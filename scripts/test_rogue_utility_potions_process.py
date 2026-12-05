@@ -17,6 +17,7 @@ from utility_potions_package import (
     assert_extra_healing, assert_poison, assert_sight, condition, deadline, fixture, initial_items, inventory_item, observation, extra_healing_roll, fixture_roll,
 )
 
+from unexamined_item_process_support import place_unexamined_start_items, take_unexamined_start_items
 
 class RogueUtilityPotionsProcesses(ProcessTestCase):
     def snapshot(self, client):
@@ -26,6 +27,7 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
 
     def package(self):
         source = fixture()
+        place_unexamined_start_items(source["manifest"], source["regions"], {"rogue.poison", "rogue.see_invisible", "rogue.extra_healing"})
         package = self.directory / "utility-potions"
         (package / "regions").mkdir(parents=True)
         (package / "scenario.toml").write_text(toml_source(source["manifest"]), encoding="utf-8")
@@ -54,6 +56,7 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
         server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=42)
         player, initial = self.client(actor=1, omit_memory=True)
         phantom, _ = self.client(actor=3, omit_memory=True)
+        initial = take_unexamined_start_items(self, player, (phantom,), initial, "potion", 3)
         ids = initial_items(self, initial)
         poisoned = self.drink(player, phantom, ids["poison"])
         deficit = assert_poison(self, poisoned, ids["poison"])

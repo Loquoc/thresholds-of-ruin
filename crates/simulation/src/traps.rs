@@ -882,8 +882,20 @@ impl Game {
             }
             TrapKind::Teleport {} => {
                 let mut rng = self.rules_rng;
-                self.relocate_random_in_transaction(actor, &mut rng, false)?;
+                let moved = self.relocate_teleport_trap(actor, &mut rng)?;
                 self.rules_rng = rng;
+                // The trap work queue processes landing contacts after this
+                // payload. Record feedback only for an accepted relocation.
+                if moved.is_some() {
+                    let cue = if !self.actors[&actor].perception().sight {
+                        "You feel a sudden jolt as you're whisked away."
+                    } else if self.projected_hallucination(actor)?.is_some() {
+                        "The world seems to blink, and you're somewhere else."
+                    } else {
+                        "You suddenly find yourself somewhere else."
+                    };
+                    self.narrate_gameplay(actor, cue.into());
+                }
             }
             TrapKind::Arrow {
                 attack_bonus,

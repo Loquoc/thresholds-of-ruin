@@ -118,20 +118,10 @@ class AmuletProcesses(ProcessTestCase):
         return result
 
     def assert_spectator_state_equal(self, actual, owner):
-        # New observer-owned fields differ deliberately; all legacy picture
-        # fields and retrieval affordances remain exactly equal.
-        expected = copy.deepcopy(owner)
-        rows = expected["observation"]["inventory"] + [
-            row["item"] for row in expected["observation"]["ground_items"]]
+        observed = owner["observation"]
+        rows = observed["inventory"] + [row["item"] for row in observed["ground_items"]]
         self.assertTrue(any(item["identity"] == "item.amulet.fixture-retrieval" for item in rows))
-        for item in rows:
-            item["identity"] = "item.unknown"
-            item["knowledge"] = {
-                "buc": "item.buc.unknown",
-                "enchantments": {"hit": None, "damage": None, "armor": None, "potency": None},
-                "condition": {"corrosion": None, "armor_deterioration": None, "protected": None},
-            }
-        self.assertDisclosedStateEqual(actual, expected)
+        self.assertSpectatorStateEqual(actual, owner)
 
     def fixture(self, start_depth=26):
         manifest = copy.deepcopy(encounter_sources()["manifest"])

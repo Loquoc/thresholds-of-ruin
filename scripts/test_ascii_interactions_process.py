@@ -3,13 +3,62 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
 import unittest
 
 from process_harness import ROOT, ProcessTestCase, read_capture
+from interactions_process_support import acquire_unexamined_potions
 
 
 class AsciiInteractionProcesses(ProcessTestCase):
     graphical = True
+
+    def test_inventory_pages_and_inspects_a_long_name_in_the_native_window(self):
+        from arena_matrix import toml_source
+
+        package = self.directory / "inventory-pages"
+        shutil.copytree(ROOT / "scenarios/tests/interactions", package)
+        scenario = package / "scenario.toml"
+        definition = tomllib.loads(scenario.read_text(encoding="utf-8"))
+        definition["id"] = "inventory-pages"
+        loadout = []
+        suffix = "with words that extend past the edge of the visible inventory row"
+        for i in range(31):
+            key = f"inventory-page-{i:02d}"
+            definition["archetypes"][key] = {
+                "identity": f"item.misc.{key}", "class": "misc", "name": f"keepsake {i:02d} {suffix}",
+            }
+            loadout.append({"archetype": key, "quantity": 1})
+        definition["characters"][0]["loadout"] = loadout
+        scenario.write_text(toml_source(definition), encoding="utf-8")
+        validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                   capture_output=True, text=True, timeout=30)
+        self.assertEqual(validated.returncode, 0, validated.stderr)
+        self.server(scenario=package)
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+        initial = self.ascii_frame(window, lambda frame: frame["state"] and not frame["busy"])
+        native = self.native_keys(window)
+        first = self.native_press(window, native, "i", "inventory")
+        self.assertEqual(first["inventory_page"], "Page 1/2")
+        self.assertEqual(len(first["inventory_rows"]), 25)
+        native("Shift_L", True)
+        try:
+            later = self.native_press(window, native, "period", "descend")
+        finally:
+            native("Shift_L", False)
+        self.assertEqual(later["inventory_page"], "Page 2/2")
+        total = len(initial["state"]["observation"]["inventory"])
+        self.assertGreaterEqual(total, len(loadout))
+        self.assertEqual(len(later["inventory_rows"]), total - 25)
+        self.assertTrue(set(first["inventory_item_ids"]).isdisjoint(later["inventory_item_ids"]))
+        inspected = self.native_press(window, native, "Return", "enter")
+        details = inspected["inventory_detail_rows"]
+        self.assertGreater(len(details), 1)
+        self.assertEqual(" ".join(details), later["inventory_rows"][later["inventory_highlight"]])
+        self.assertTrue(" ".join(details).endswith(suffix))
+        self.assertTrue(all(len(line) <= 64 for line in details))
+        self.assertEqual(inspected["state"], initial["state"])
+        self.assertEqual(inspected["history"], initial["history"])
 
     def test_understone_look_inspects_limestone_in_a_presented_frame(self):
         self.server(scenario="understone-passage", seed=7)
@@ -265,10 +314,11 @@ class AsciiInteractionProcesses(ProcessTestCase):
             row, = [i for i, entry in enumerate(owned) if entry["id"] not in prior_inventory
                     and entry["name"] == item["name"]]
             self.assertEqual(owned[row].get("asset"), item.get("asset"))
-            text = inventory["inventory_rows"][row]
+            visible_row = inventory["inventory_item_ids"].index(owned[row]["id"])
+            text = inventory["inventory_rows"][visible_row]
             self.assertEqual(text[4], glyph)
             self.assertIn(item["name"], text, "item remains recognizable by name without color")
-            assert_pixels_at(pixels, 136, 156 + row * 22, color)
+            assert_pixels_at(pixels, 136, 156 + visible_row * 22, color)
 
         potion_before, glyph, color = witnesses[-1]
         self.assertEqual(potion_before["class"], "potion")
@@ -304,12 +354,17 @@ class AsciiInteractionProcesses(ProcessTestCase):
         item_after = view(inventory_after)["inventory"][row_after]
         self.assertEqual(item_after["identity"], ground_after["identity"])
         self.assertEqual(item_after["asset"], owned_before["asset"])
-        self.assertEqual(inventory_after["inventory_rows"][row_after][4], glyph)
-        self.assertIn(ground_after["name"], inventory_after["inventory_rows"][row_after])
-        assert_pixels_at(read_capture(capture).split(b"\n", 3)[3], 136, 156 + row_after * 22, color)
+        visible_row = inventory_after["inventory_item_ids"].index(item_after["id"])
+        self.assertEqual(inventory_after["inventory_rows"][visible_row][4], glyph)
+        self.assertIn(ground_after["name"], inventory_after["inventory_rows"][visible_row])
+        assert_pixels_at(read_capture(capture).split(b"\n", 3)[3], 136, 156 + visible_row * 22, color)
 
     def test_native_equipment_removal_and_unknown_potion_choices(self):
         self.server(scenario="interactions")
+        setup, ground = self.client()
+        acquire_unexamined_potions(self, setup, ground)
+        self.request(setup, {"type": "release_control"})
+        setup.stop()
         capture = self.save.parent / "interactions.ppm"
         window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames", "--capture", capture])
         initial = self.ascii_frame(window, lambda f: f["state"] and not f["busy"] and f["can_admit_intention"])
@@ -327,13 +382,14 @@ class AsciiInteractionProcesses(ProcessTestCase):
         def view(frame):
             return frame["state"]["observation"]
 
+        start_tick = int(view(initial)["tick"])
         mail = next(item["id"] for item in view(initial)["inventory"] if item["name"] == "mail")
         # W always asks, even with one eligible armor item.
         asking = press("W", "wear")
         self.assertEqual(view(asking), view(initial), "opening a selection costs no turn")
         equipped = press("Return", "enter", wait_for_ready=True, wait_for_admission=True)
         self.assertEqual(next(item for item in view(equipped)["interactions"]["inventory"] if item["item"] == mail)["equipped_slot"], 1)
-        self.assertEqual(int(view(equipped)["tick"]), 300)
+        self.assertEqual(int(view(equipped)["tick"]), start_tick + 300)
         self.assertEqual(equipped["messages"]["turn"].count("You finish equipping the mail."), 1)
         self.assertEqual(equipped["messages"]["turn"], "You finish equipping the mail.")
         selected = press("T", "take_off")
@@ -351,14 +407,14 @@ class AsciiInteractionProcesses(ProcessTestCase):
         native("b", True)
         try:
             removed = self.ascii_frame(
-                window, lambda f: f["can_admit_intention"] and not f["busy"] and int(view(f)["tick"]) >= 600
+                window, lambda f: f["can_admit_intention"] and not f["busy"] and int(view(f)["tick"]) >= start_tick + 600
             )
         finally:
             native("b", False)
         self.assertIsNone(next(item for item in view(removed)["interactions"]["inventory"] if item["item"] == mail)["equipped_slot"])
         self.assertNotEqual(removed["input_done"], "south_west")
         self.assertEqual(view(removed)["position"], view(equipped)["position"])
-        self.assertEqual(int(view(removed)["tick"]), 600)
+        self.assertEqual(int(view(removed)["tick"]), start_tick + 600)
         choosing = press("q", "drink")
         self.assertEqual(view(choosing), view(removed))
         self.assertNotIn("potion of healing", json.dumps(choosing["state"]))
@@ -369,7 +425,7 @@ class AsciiInteractionProcesses(ProcessTestCase):
         consumed = press("Return", "enter", wait_for_ready=True, wait_for_admission=True)
         potions = [item for item in view(consumed)["inventory"] if item["class"] == "potion"]
         self.assertEqual(sorted(int(item["quantity"]) for item in potions), [1, 2])
-        self.assertEqual(int(view(consumed)["tick"]), 700)
+        self.assertEqual(int(view(consumed)["tick"]), start_tick + 700)
         self.assertEqual(consumed["messages"]["turn"].count("You finish drinking the red potion."), 1)
         first_potion = potions[0]["id"]
         press("q", "drink")

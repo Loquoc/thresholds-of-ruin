@@ -435,9 +435,52 @@ pub(crate) fn read_known_charges<'de, D: serde::Deserializer<'de>>(
     Ok(tor_world::Shared::new(ChargeKnowledge(facts)))
 }
 
+fn can_learn_identification_facts(owner: &crate::Actor, id: ItemId, item: &crate::Item) -> bool {
+    (!item.spec.has_instance_condition() || owner.known_equipment.can_learn(id))
+        && (item.charges.is_none()
+            || owner.known_charges.len() < MAX_KNOWN_CHARGES
+            || owner.known_charges.contains(&id))
+}
+
+fn learn_identification_facts(
+    owner: &mut crate::Actor,
+    id: ItemId,
+    item: &crate::Item,
+) -> Result<(), GameError> {
+    if item.spec.has_instance_condition() {
+        owner.known_equipment.identify(id, item.condition)?;
+    }
+    owner.knowledge.insert(item.spec.identity.clone());
+    if let Some(charges) = item.charges {
+        owner.known_charges.insert(id, charges);
+    }
+    Ok(())
+}
+
+fn identification_can_add_facts(owner: &crate::Actor, id: ItemId, item: &crate::Item) -> bool {
+    !owner.knowledge.contains(&item.spec.identity)
+        || (item.spec.has_instance_condition() && !owner.known_equipment.has_all_fields(id))
+        || (item.charges.is_some() && owner.known_charges.observed(id, item.charges).is_none())
+}
+
 impl Game {
+    /// Trusted scenario setup: learn the selected actor's starting inventory.
+    /// Shares the same facts as paid Identify, without a paid choice or narration.
+    pub fn identify_starting_inventory(&mut self, actor: ActorId) -> Result<(), GameError> {
+        let mut owner = self.actors.get_mut(&actor).ok_or(GameError::UnknownActor)?;
+        for id in self.items.at(ItemLocation::Carried(actor)) {
+            let item = self.items.get(&id).ok_or(GameError::ItemUnavailable)?;
+            if !can_learn_identification_facts(&owner, id, item) {
+                return Err(GameError::ItemUnavailable);
+            }
+            learn_identification_facts(&mut owner, id, item)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn identification_view(&self, actor: ActorId) -> Option<IdentificationChoiceView> {
-        let pending = self.actors.get(&actor)?.identification.as_ref()?;
+        let owner = self.actors.get(&actor)?;
+        let pending = owner.identification.as_ref()?;
         Some(IdentificationChoiceView {
             choice: pending.choice,
             classes: pending.classes.clone(),
@@ -445,9 +488,10 @@ impl Game {
                 .items
                 .at(ItemLocation::Carried(actor))
                 .filter(|id| {
-                    self.items
-                        .get(id)
-                        .is_some_and(|item| pending.classes.contains(&item.spec.class))
+                    self.items.get(id).is_some_and(|item| {
+                        pending.classes.contains(&item.spec.class)
+                            && identification_can_add_facts(owner, *id, item)
+                    })
                 })
                 .take(MAX_IDENTIFICATION_ITEMS)
                 .collect(),
@@ -480,18 +524,7 @@ impl Game {
             {
                 return Err(GameError::ItemUnavailable);
             }
-            if self
-                .items
-                .get(&id)
-                .is_some_and(|i| i.spec.has_instance_condition())
-                && !owner.known_equipment.can_learn(id)
-            {
-                return Err(GameError::ItemUnavailable);
-            }
-            if self.items.get(&id).is_some_and(|i| i.charges.is_some())
-                && owner.known_charges.len() == MAX_KNOWN_CHARGES
-                && !owner.known_charges.contains(&id)
-            {
+            if !can_learn_identification_facts(owner, id, &self.items[&id]) {
                 return Err(GameError::ItemUnavailable);
             }
         }
@@ -513,14 +546,7 @@ impl Game {
         });
         let mut outcome = self.actor_outcome(actor)?;
         if let Some(id) = item {
-            let item = &self.items[&id];
-            if item.spec.has_instance_condition() {
-                outcome.state.known_equipment.identify(id, item.condition)?;
-            }
-            outcome.state.knowledge.insert(item.spec.identity.clone());
-            if let Some(charges) = item.charges {
-                outcome.state.known_charges.insert(id, charges);
-            }
+            learn_identification_facts(&mut outcome.state, id, &self.items[&id])?;
         }
         outcome.state.identification = None;
         self.apply_outcome(outcome)?;

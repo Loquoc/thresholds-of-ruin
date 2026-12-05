@@ -42,7 +42,15 @@ asks. The server checks held units, capacity and ordinary action costs; a partly
 reserved stack can be refused without moving anything.
 
 Inventory, creature details, help and logs never take permanent space; they
-open on demand over the map.
+open on demand over the map. Inventory groups items by category without changing
+their inventory letters. In inventory and ordinary item pickers, use `<` or `>`
+to change pages, or Up/Down to move the highlight. In inventory, Enter opens the
+full item description, including any disclosed equipment details, without
+taking a turn. Details wrap at word boundaries. Use Up/Down to scroll, Page Up
+or Page Down to move a screen at a time, and Enter or Esc to return to the list.
+An ordinary pickup or drop list keeps your highlighted item and typed quantity
+when a live refresh still shows that choice in reach. If you move or lose that
+choice, reopen the list rather than confirming a different item by accident.
 
 Automatic running waits for both your character's turn and permission to submit
 the next action. It sends only one step at a time. A stale or rejected request
@@ -105,8 +113,19 @@ The screen is read-only, including for spectators: clicks, attack, pickup and
 stair keys do not act on chart marks. Closing restores ordinary controls. Charts
 never add sight, ordinary map coverage, item/actor targets or navigation routes.
 
-Mapping charts show sparse historical geometry and generic presence facts in
-separate component panels. Reading a Magic Mapping scroll also records new
+Mapping charts draw aligned historical marks using the ordinary map glyphs.
+Use Left/Right to step through views, < and > to jump up and down between
+mapped heights in the current panel, and Shift+Left/Right to switch between
+disconnected panels. Changing height keeps the same part of the drawing if
+it is mapped there, or shows the closest mapped part. If an updated view
+confirms the same saved drawing, it opens on the page you were viewing.
+Heights are local to each panel, not named floors.
+A 32-cell room and its surrounding walls can fit on one screen. Blank
+cells are unknown, not open floor. A doorway or stair glyph shows
+presence, not whether a door is open or which way stairs go. The drawing does
+not place the player; scroll down for the individual marks, including
+inconsistent observations that cannot be positioned. Reading a Magic Mapping
+scroll also records new
 terrain in the ordinary map where the survey can be aligned to the reader.
 Newly mapped tiles use the same remembered styling as visited terrain. They
 do not reveal items or creatures, grant stair travel or trap operations, or

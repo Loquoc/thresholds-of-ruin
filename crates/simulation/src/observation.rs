@@ -220,6 +220,12 @@ impl CachedScene {
         })
     }
 
+    pub(crate) fn has_illuminated_eye_sight(&self, at: Location) -> bool {
+        self.sight
+            .iter()
+            .any(|cell| cell.physical && cell.location == at)
+    }
+
     pub(crate) fn projection_cells(&self) -> &BTreeSet<Location> {
         &self.projection().cells
     }

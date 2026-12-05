@@ -385,6 +385,9 @@ pub struct App {
     pub charts: tor_client_common::charts::ChartPages,
     pub chart_selected: usize,
     pub chart_scroll: usize,
+    chart_map: Option<crate::chart_map::ChartMap>,
+    chart_map_page: usize,
+    chart_map_selection: Option<crate::chart_map::MapSelection>,
     /// Current connection palette, including stale state during recovery.
     pub palette: tor_client_common::Palette,
     pub advancement_open: bool,
@@ -418,6 +421,9 @@ pub struct App {
     /// The look cursor, while choosing a cell to describe.
     pub look_cursor: Option<Position>,
     pub inventory_open: bool,
+    inventory_highlight: Option<ItemTarget>,
+    inventory_index: usize,
+    inventory_detail: Option<usize>,
     secondary_weapon: Option<ItemTarget>,
     choosing_secondary_weapon: bool,
     weapon_swap: Option<PendingWeaponSwap>,
@@ -491,6 +497,9 @@ impl App {
             charts: Default::default(),
             chart_selected: 0,
             chart_scroll: 0,
+            chart_map: None,
+            chart_map_page: 0,
+            chart_map_selection: None,
             palette: Default::default(),
             advancement_open: false,
             advancement_command: String::new(),
@@ -520,6 +529,9 @@ impl App {
             quiver_notice: None,
             look_cursor: None,
             inventory_open: false,
+            inventory_highlight: None,
+            inventory_index: 0,
+            inventory_detail: None,
             secondary_weapon: None,
             choosing_secondary_weapon: false,
             weapon_swap: None,
@@ -640,10 +652,15 @@ impl App {
         self.submitted = None;
         // A new transport owner has no matching local chart selection.
         self.charts.clear();
+        self.chart_map = None;
+        self.chart_map_selection = None;
         self.chart_selected = 0;
         self.clear_magic_selection();
         self.hold_choices.clear();
-        self.state_changed(old);
+        if self.ordinary_transfer_open() {
+            self.close_item_picker();
+        }
+        self.state_changed(old, false);
     }
 
     /// Apply every disclosed boundary, even when several updates share a frame.
@@ -731,10 +748,14 @@ impl App {
             UpdateBody::Travel { status, .. } => Some(status.phase),
             _ => None,
         };
+        let refresh_transfer = observed && self.ordinary_transfer_open();
         let state = self
             .state
             .as_mut()
             .ok_or(tor_client_common::StreamError::InconsistentState)?;
+        let old_transfer_cell = refresh_transfer
+            .then(|| transfer_cell(&state.state().observation))
+            .flatten();
         let strength_loss = |observation: &Observation| {
             observation
                 .combat
@@ -751,6 +772,8 @@ impl App {
         let struggling = self.last_move && was_bear_trapped;
         let old = Some((state.branch().clone(), state.state().revision));
         state.apply(update)?;
+        let refresh_transfer = old_transfer_cell
+            .is_some_and(|before| transfer_cell(&state.state().observation) == Some(before));
         // A spectator never sends commands; start the next followed turn
         // only after releasing the previous turn's visual/message gates.
         if outcome
@@ -847,7 +870,7 @@ impl App {
         self.strike_sources_open = false;
         self.strike_detail_open = false;
         self.inspection = None;
-        self.state_changed(old);
+        self.state_changed(old, refresh_transfer);
         self.observe_weapon_swap(swap_phase);
         if self.role == AccessRole::Player {
             if let Some((failed, message)) = action_message {
@@ -887,6 +910,8 @@ impl App {
         // that has no corresponding worker query.
         self.discovery_rows = None;
         self.charts.clear();
+        self.chart_map = None;
+        self.chart_map_selection = None;
         self.chart_selected = 0;
         self.hold_choices.clear();
         self.clear_magic_selection();
@@ -897,13 +922,29 @@ impl App {
         self.wizard_command = None;
         self.stats_open = false;
         self.close_advancement();
-        self.state_changed(old);
+        if self.ordinary_transfer_open() {
+            self.close_item_picker();
+        }
+        self.state_changed(old, false);
         Ok(())
     }
 
-    fn state_changed(&mut self, old: Option<(BranchId, u64)>) {
+    fn state_changed(&mut self, old: Option<(BranchId, u64)>, refresh_transfer: bool) {
         if let Some(state) = &self.state {
             self.charts.observe(state);
+            if old
+                .as_ref()
+                .is_some_and(|(branch, _)| branch != state.branch())
+            {
+                self.chart_map = None;
+                self.chart_map_selection = None;
+            } else if self.charts.display().is_none() {
+                self.chart_map_selection = self
+                    .chart_map
+                    .take()
+                    .and_then(|map| map.selection(self.chart_map_page))
+                    .or(self.chart_map_selection.take());
+            }
         }
         self.chart_scroll = 0;
         if self
@@ -992,9 +1033,28 @@ impl App {
             self.place_selected = self
                 .place_selected
                 .min(state.state().observation.places.len().saturating_sub(1));
-            self.pickup.clear();
-            self.applying = false;
-            self.item_operation = None;
+            let ordinary_transfer = self.ordinary_transfer_open();
+            let refreshed = if refresh_transfer && ordinary_transfer && state.has_control() {
+                self.pickup.get(self.selected).and_then(|item| {
+                    let rows = Self::transfer_rows(&state.state().observation, self.dropping);
+                    let index = rows.iter().position(|row| row.id == item.id)?;
+                    Some((rows, index))
+                })
+            } else {
+                None
+            };
+            if let Some((rows, index)) = refreshed {
+                self.pickup = rows;
+                self.selected = index;
+            } else {
+                self.pickup.clear();
+                self.quantity.clear();
+                self.applying = false;
+                self.item_operation = None;
+                if ordinary_transfer {
+                    self.status = "The transfer choices changed. Open the picker again.".into();
+                }
+            }
             self.zap_selection = None;
             self.attack_targets.clear();
             self.ability_choices.clear();
@@ -1145,6 +1205,26 @@ impl App {
                 && cell.door.as_ref().is_none_or(|door| door.open)
                 && (!known_drop || cell.stairs_up || cell.stairs_down)
         })
+    }
+
+    fn ordinary_transfer_open(&self) -> bool {
+        !self.pickup.is_empty() && !self.applying && self.item_operation.is_none()
+    }
+
+    fn transfer_rows(view: &Observation, dropping: bool) -> Vec<ItemView> {
+        let mut rows: Vec<_> = if dropping {
+            view.inventory.clone()
+        } else {
+            view.ground_items
+                .iter()
+                .filter(|row| row.reachable)
+                .map(|row| row.item.clone())
+                .collect()
+        };
+        // Keep disclosed choice order; opaque identities have no ordinal meaning.
+        let mut seen = std::collections::BTreeSet::new();
+        rows.retain(|item| seen.insert(item.id));
+        rows
     }
 
     /// A menu row's letter: an item's inventory letter when choosing from
@@ -1356,6 +1436,8 @@ impl App {
             .map(|_| controls::MovementPrefix::Cancelled);
         self.applying = false;
         self.charts.clear();
+        self.chart_map = None;
+        self.chart_map_selection = None;
         self.charts_open = false;
         self.reset_aim_memory();
         self.close_projectile_picker();
@@ -2460,9 +2542,49 @@ impl App {
             return;
         }
         self.charts.clear();
+        self.chart_map = None;
+        self.chart_map_selection = None;
         self.chart_selected = 0;
         self.chart_scroll = 0;
         self.status = "Chart page timed out; select the chart again to retry.".into();
+    }
+
+    pub fn install_chart_presentation(
+        &mut self,
+        update: tor_client_common::charts::ChartPresentation,
+    ) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        if self.charts.install(update, state).is_ok() {
+            let previous = self
+                .chart_map
+                .take()
+                .and_then(|map| map.selection(self.chart_map_page))
+                .or(self.chart_map_selection.take());
+            self.chart_map = self
+                .charts
+                .display()
+                .and_then(crate::chart_map::ChartMap::from_display);
+            self.chart_map_page = previous
+                .as_ref()
+                .and_then(|selection| self.chart_map.as_ref()?.restore(selection))
+                .unwrap_or(0);
+            self.chart_scroll = 0;
+        }
+    }
+
+    fn displayed_chart_map(&self) -> Option<&crate::chart_map::ChartMap> {
+        // ChartPages invalidates on a replaced observation or chart selection.
+        self.charts.display().and(self.chart_map.as_ref())
+    }
+
+    pub(crate) fn chart_viewport_lines(&self) -> usize {
+        if self.displayed_chart_map().is_some() {
+            crate::chart_map::VIEWPORT_LINES
+        } else {
+            24
+        }
     }
 
     pub fn chart_lines(&self) -> Vec<String> {
@@ -2483,6 +2605,9 @@ impl App {
                 ));
             }
         }
+        if let Some(map) = self.displayed_chart_map() {
+            lines.extend(map.lines(self.chart_map_page));
+        }
         lines.extend(self.charts.lines(state));
         lines
             .into_iter()
@@ -2496,6 +2621,8 @@ impl App {
         };
         if matches!(key, Key::Escape | Key::Charts) {
             self.charts_open = false;
+            self.chart_map = None;
+            self.chart_map_selection = None;
             if let Some(state) = &self.state {
                 let _ = self.charts.request(Chart::Cancel, state);
             }
@@ -2507,6 +2634,8 @@ impl App {
         let command = match key {
             Key::Tab => {
                 self.chart_scroll = 0;
+                self.chart_map = None;
+                self.chart_map_selection = None;
                 Some(Chart::Overview)
             }
             Key::Up if self.charts.selected().is_none() => {
@@ -2523,8 +2652,38 @@ impl App {
                 None
             }
             Key::Down => {
-                self.chart_scroll =
-                    (self.chart_scroll + 1).min(self.chart_lines().len().saturating_sub(24));
+                self.chart_scroll = (self.chart_scroll + 1).min(
+                    self.chart_lines()
+                        .len()
+                        .saturating_sub(self.chart_viewport_lines()),
+                );
+                None
+            }
+            Key::Left if self.displayed_chart_map().is_some() => {
+                self.chart_map_page = self.chart_map_page.saturating_sub(1);
+                self.chart_scroll = 0;
+                None
+            }
+            Key::Right => {
+                if let Some(map) = self.displayed_chart_map() {
+                    self.chart_map_page = (self.chart_map_page + 1).min(map.len() - 1);
+                    self.chart_scroll = 0;
+                }
+                None
+            }
+            Key::Ascend | Key::Descend => {
+                if let Some(map) = self.displayed_chart_map() {
+                    self.chart_map_page = map.step_height(self.chart_map_page, key == Key::Ascend);
+                    self.chart_scroll = 0;
+                }
+                None
+            }
+            Key::RunLeft | Key::RunRight => {
+                if let Some(map) = self.displayed_chart_map() {
+                    self.chart_map_page =
+                        map.step_component(self.chart_map_page, key == Key::RunRight);
+                    self.chart_scroll = 0;
+                }
                 None
             }
             Key::OlderHistory => {
@@ -3938,6 +4097,17 @@ pub fn item_glyph(class: ItemClass) -> char {
     }
 }
 
+/// Preserve an armed transfer only within a confirmed physical cell and owner,
+/// not merely at the same projected coordinates after movement or replacement.
+fn transfer_cell(view: &Observation) -> Option<(ActorTarget, Position, String, Option<String>)> {
+    Some((
+        view.self_target,
+        view.position,
+        LastAim::origin_key(view)?.to_owned(),
+        view.plane.as_ref().map(|view| view.plane.key.clone()),
+    ))
+}
+
 /// Why a journey stopped short, as a message; arriving needs none.
 pub fn travel_stop(phase: TravelPhase) -> Option<&'static str> {
     Some(match phase {
@@ -3951,9 +4121,69 @@ pub fn travel_stop(phase: TravelPhase) -> Option<&'static str> {
     })
 }
 
+impl App {
+    fn inventory_menu(&self) -> (Vec<InventoryEntry>, crate::item_pages::Page) {
+        let mut entries = self.state.as_ref().map_or_else(Vec::new, |state| {
+            inventory_entries(self, &state.state().observation)
+        });
+        entries.sort_by_key(|item| item.class);
+        let cursor = self
+            .inventory_highlight
+            .and_then(|item| entries.iter().position(|entry| entry.id == item))
+            .unwrap_or(self.inventory_index);
+        let page =
+            crate::item_pages::Page::new(entries.len(), cursor, crate::item_pages::INVENTORY_ROWS);
+        (entries, page)
+    }
+
+    /// The same page the window draws, with the highlighted row relative to it.
+    pub fn inventory_list(&self) -> (String, Option<usize>, Vec<InventoryEntry>) {
+        let (entries, page) = self.inventory_menu();
+        let rows = page.rows();
+        let highlighted = (!rows.is_empty()).then_some(page.cursor - rows.start);
+        (
+            page.label(),
+            highlighted,
+            entries
+                .into_iter()
+                .skip(rows.start)
+                .take(rows.len())
+                .collect(),
+        )
+    }
+
+    pub fn inventory_detail_lines(&self) -> Option<Vec<String>> {
+        let offset = self.inventory_detail?;
+        let (entries, page) = self.inventory_menu();
+        let entry = entries
+            .get(page.cursor)
+            .filter(|entry| Some(entry.id) == self.inventory_highlight)?;
+        let lines = entry.detail_rows();
+        let offset = offset.min(lines.len().saturating_sub(crate::item_pages::DETAIL_ROWS));
+        Some(
+            lines
+                .into_iter()
+                .skip(offset)
+                .take(crate::item_pages::DETAIL_ROWS)
+                .collect(),
+        )
+    }
+
+    pub fn item_picker_page(&self) -> (String, std::ops::Range<usize>) {
+        let page = crate::item_pages::Page::new(
+            self.pickup.len(),
+            self.selected,
+            crate::item_pages::PICKER_ROWS,
+        );
+        (page.label(), page.rows())
+    }
+}
+
 /// One carried item as the inventory shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InventoryEntry {
+    pub id: ItemTarget,
+    pub class: ItemClass,
     pub letter: char,
     pub glyph: char,
     pub color: u32,
@@ -3968,6 +4198,10 @@ pub struct InventoryEntry {
 }
 
 impl InventoryEntry {
+    fn detail_rows(&self) -> Vec<String> {
+        crate::messages::word_wrap(&self.long(), crate::item_pages::DETAIL_WIDTH)
+    }
+
     pub fn short(&self) -> String {
         format!(
             "{} - {}",
@@ -4098,6 +4332,8 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
             let stats = (!parts.is_empty()).then(|| parts.join(", "));
             let appearance = crate::map::item(&app.palette, item);
             InventoryEntry {
+                id: item.id,
+                class: item.class,
                 letter: app.letters.get(&item.id).copied().unwrap_or('?'),
                 glyph: appearance.glyph,
                 color: appearance.color,

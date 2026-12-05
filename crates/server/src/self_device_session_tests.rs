@@ -1,6 +1,13 @@
 //! Ordinary admitted self-device delivery, immutable preparation and source-free replay.
 use super::*;
 
+/// Grant the real authored wand after character creation, without advancing
+/// protected cold-region clocks or relying on a visible item in a dark room.
+fn with_unexamined_ember(mut engine: Engine) -> Engine {
+    crate::unexamined_items::grant(&mut engine, OWNER, "ember", "item.wand.nothing");
+    engine
+}
+
 fn nothing_source(root: &Path, with_other: bool) -> crate::Scenario {
     self_device_source(root, with_other, false)
 }
@@ -1170,6 +1177,14 @@ fn imported_nothing_paid_unknown_then_identified_self_survives_source_deleted_re
 }
 
 fn authored_room_light_source(root: &Path, passage: bool) -> crate::Scenario {
+    authored_room_light_source_with_stock(root, passage, true)
+}
+
+fn authored_room_light_source_with_stock(
+    root: &Path,
+    passage: bool,
+    starts_carried: bool,
+) -> crate::Scenario {
     let baseline = self_device_source(root, false, false);
     let source = baseline.package.as_ref().unwrap();
     let mut document = source.rules().unwrap().document().clone();
@@ -1193,9 +1208,11 @@ fn authored_room_light_source(root: &Path, passage: bool) -> crate::Scenario {
     let mut region = serde_json::to_value(&regions[0]).unwrap();
     region["lit"] = json!(false);
     region["lighting"] = json!([]);
-    // Ordinary authored inventory avoids relying on visibility of a dark floor
-    // item before testing the actual paid device. No synthetic item injection.
-    region["items"] = json!([{"id":30,"at":[1,2,0],"archetype":"ember","carried_by":1}]);
+    region["items"] = if starts_carried {
+        json!([{"id":30,"at":[1,2,0],"archetype":"ember","carried_by":1}])
+    } else {
+        json!([])
+    };
     regions[0] = serde_json::from_value(region).unwrap();
     let checked = Package::from_parts_scripted(
         serde_json::from_value(manifest).unwrap(),
@@ -1230,10 +1247,10 @@ fn paid_authored_room_light(passage: bool, stored_checkpoint: bool) {
         checkpoint_interval: if stored_checkpoint { 1 } else { 4096 },
         ..Default::default()
     };
-    let mut wire = Wire::new(
-        Engine::open_with_policy(&path, authored_room_light_source(&root, passage), policy)
-            .unwrap(),
-    );
+    let source = authored_room_light_source_with_stock(&root, passage, false);
+    let mut wire = Wire::new(with_unexamined_ember(
+        Engine::open_with_policy(&path, source, policy).unwrap(),
+    ));
     let snapshot = wire.snapshot(OWNER);
     let wand = snapshot
         .state
@@ -1910,7 +1927,7 @@ fn drain_life_source(root: &Path, health: u64, caster: [i32; 3], targets: bool) 
     let mut region = serde_json::to_value(&definitions[0]).unwrap();
     region["size"] = json!([11, 5, 2]);
     region["anchors"]["start"] = json!(caster);
-    region["items"] = json!([{"id":30,"at":caster,"archetype":"ember","carried_by":1}]);
+    region["items"] = json!([]);
     region["actors"] = if targets {
         json!([(2,[1,2,0]),(3,[5,2,0]),(4,[7,2,0]),(5,[9,2,0])].into_iter()
             .map(|(id,at)|json!({"id":id,"at":at,"turn_ticks":100,"controller":"external","creature":creature})).collect::<Vec<_>>())
@@ -1968,7 +1985,7 @@ fn paid_drain_life(health: u64, caster: [i32; 3], targets: bool, selected: &[u64
     } else {
         vec![OWNER]
     };
-    let mut wire = Wire::for_actors(engine, owners);
+    let mut wire = Wire::for_actors(with_unexamined_ember(engine), owners);
     assert_eq!(wire.service.engine.next_actor(), Some(OWNER));
     assert_eq!(drain_health(&mut wire, OWNER), (health, health));
     let before_health: BTreeMap<_, _> = (2..=if targets { 5 } else { 1 })
@@ -2158,15 +2175,17 @@ fn managed_drain_life_zero_share_alerts_remote_frozen_actor_without_waking_or_di
     // Existing managed fixture uses journal-only until explicit flush, retaining
     // the real freshly detached RegionRecord for the no-clock-advance oracle.
     let mut wire = Wire::for_actors(
-        Engine::open_with_policy(
-            &path,
-            scenario,
-            crate::SavePolicy {
-                checkpoint_interval: 4096,
-                ..Default::default()
-            },
-        )
-        .unwrap(),
+        with_unexamined_ember(
+            Engine::open_with_policy(
+                &path,
+                scenario,
+                crate::SavePolicy {
+                    checkpoint_interval: 4096,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        ),
         [OWNER, OTHER],
     );
     assert_eq!(wire.service.engine.next_actor(), Some(OWNER));
@@ -2529,7 +2548,7 @@ fn hidden_drain_observations(count: u64) -> (Value, Value, Value, Value) {
     crate::scenario_package::check(&root).unwrap();
     let scenario = crate::scenario_package::load(&root, 42, None, true).unwrap();
     let mut wire = Wire::for_actors(
-        Engine::memory(scenario).unwrap(),
+        with_unexamined_ember(Engine::memory(scenario).unwrap()),
         (1..=count + 1).map(ActorId),
     );
     assert_eq!(wire.service.engine.next_actor(), Some(OWNER));
@@ -2754,7 +2773,8 @@ fn first_contact_chain_source(root: &Path, noncombat: bool, ordinary: bool) -> c
         json!([{"at":[31,2,0],"direction":"east","to":"2/west","kind":"portal","height":2}]);
     local["actors"] =
         json!([{"id":2,"at":[5,3,0],"turn_ticks":100,"controller":"external","creature":creature}]);
-    local["items"] = json!([{"id":30,"at":[1,2,0],"archetype":"ember","carried_by":1}, {"id":20,"at":[1,2,0],"archetype":"identify","quantity":1,"carried_by":1}]);
+    local["items"] =
+        json!([{"id":20,"at":[1,2,0],"archetype":"identify","quantity":1,"carried_by":1}]);
     let mut regions = vec![serde_json::from_value(local).unwrap()];
     for region in 2..=5 {
         let mut portals = vec![
@@ -2935,15 +2955,17 @@ fn paid_first_contact_chain(noncombat: bool, ordinary: bool) {
         vec![OWNER, OTHER]
     };
     let mut wire = Wire::for_actors(
-        Engine::open_with_policy(
-            &path,
-            scenario,
-            crate::SavePolicy {
-                checkpoint_interval: 1,
-                ..Default::default()
-            },
-        )
-        .unwrap(),
+        with_unexamined_ember(
+            Engine::open_with_policy(
+                &path,
+                scenario,
+                crate::SavePolicy {
+                    checkpoint_interval: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        ),
         owners.iter().copied(),
     );
     assert_eq!(wire.service.engine.next_actor(), Some(OWNER));

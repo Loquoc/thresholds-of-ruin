@@ -22,9 +22,11 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **82**, save format **80**, scenario format **38**,
+**Current formats:** protocol **82**, save format **81**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 80
+Unsupported identities are rejected rather than migrated. Save format 81
+preserves starting inventory knowledge during replay and records independent
+teleport trap cues alongside private relocation narration. Save format 80
 records the new throw technique and timing traits in frozen weapon sources.
 It also records diagonal squeeze outcomes: a clear side is preferred, non-hostile
 squeezes need no roll, and a failed hostile squeeze still costs the move.

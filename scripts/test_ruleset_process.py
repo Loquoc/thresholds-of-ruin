@@ -3,7 +3,7 @@ import json
 import shutil
 import subprocess
 
-from process_harness import ProcessTestCase, ROOT, WIZARD_TOKEN
+from process_harness import ProcessTestCase, ROOT
 from ruleset_sources import load_rules
 
 
@@ -200,7 +200,11 @@ melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, stri
         items = initial["state"]["observation"]["inventory"]
         sword = next(item["id"] for item in items if item["name"] == "sword")
         mail = next(item["id"] for item in items if item["name"] == "mail")
-        potion = next(item["id"] for item in items if item["class"] == "potion")
+        potion = next(row["item"]["id"] for row in initial["state"]["observation"]["ground_items"]
+                      if row["item"]["class"] == "potion")
+        carried = self.act(player, {"type": "take", "item": potion, "quantity": None})
+        self.assertIsNone(carried["error"])
+        start_tick = int(carried["state"]["observation"]["tick"])
         for action, tick in [
             ({"type": "unequip", "item": sword}, 300),
             ({"type": "equip", "item": sword, "slot": 0}, 500),
@@ -211,7 +215,7 @@ melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, stri
             with self.subTest(action=action):
                 result = self.act(player, action)
                 self.assertIsNone(result["error"])
-                self.assertEqual(int(result["state"]["observation"]["tick"]), tick)
+                self.assertEqual(int(result["state"]["observation"]["tick"]) - start_tick, tick)
                 self.assertEqual(result["intentions"], [])
 
     def test_data_only_weapon_tag_inherits_talent_damage_and_discloses_provenance(self):
@@ -304,11 +308,9 @@ melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, stri
         slot = initial["state"]["observation"]["interactions"]["slots"][0]
         self.assertEqual(slot, {"id": "tentacle", "name": "Tentacle",
                                "equipped_phrase": "held by a tentacle", "requires_attack": True})
-        self.assertTrue(all(item["known_equipment"] is None for item in
-                            initial["state"]["observation"]["interactions"]["inventory"]))
-        wizard, _ = self.client(WIZARD_TOKEN, observe=True)
-        self.wizard_command(wizard, "identify 1 10")
-        wizard.stop()
+        initial_inventory = initial["state"]["observation"]["interactions"]["inventory"]
+        sword, = [item for item in initial_inventory if item["equipped_slot"] == 0]
+        self.assertIsNotNone(sword["known_equipment"]["attack"])
         text, _ = self.text_client()
         self.assertIn("You begin to remove the sword.", text.command("remove sword"))
         self.assertIn("You begin to equip the sword.", text.command("wear sword"))

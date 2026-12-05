@@ -87,8 +87,6 @@ def theft_package(test, species):
                               {"archetype": GOLD, "quantity": 9 if species == "orc" else 2}])
     character["creature"].update(species="fixture.theft_witness", name="Authored theft witness",
                                  nutrition={"kind": "exempt"}, future_growth={"kind": "disabled"})
-    if species == "nymph":
-        character["loadout"].append({"archetype": POTION, "quantity": 1})
     manifest["characters"] = [character]
     manifest["generation_recipes"] = {"room": {"kind": "grid_rooms", "version": 1,
         "room_width": [7, 7], "room_height": [5, 5], "extra_connections": [0, 0]}}
@@ -107,6 +105,12 @@ def theft_package(test, species):
         "profiles": {"witness": {"version": 1, "stages": [{"id": "ordinary_foe", "version": 1,
             "kind": "actors", "count": [1, 1], "ai": "ordinary", "bands": [{
                 "depth": {"kind": "open", "minimum": 1}, "choices": [choice]}]}]}}}
+    if species == "nymph":
+        manifest["floor_activation"]["profiles"]["witness"]["stages"].append({
+            "id": "unexamined_stock", "version": 1, "kind": "items", "count": [1, 1],
+            "quantity": 1, "bands": [{"depth": {"kind": "open", "minimum": 1},
+                                      "choices": [{"archetype": POTION, "weight": 1}]}],
+        })
     package = test.directory / ("theft-" + species)
     (package / "catalog").mkdir(parents=True)
     for module in manifest["modules"]:
@@ -412,6 +416,14 @@ class RogueTheftProcesses(ProcessTestCase):
                 born = receipts[0]["decisions"][0]["result"]["attempts"][0]
                 self.assertEqual((born["kind"], born["content"]), ("placed", "rogue." + species))
                 actor = born["entity"]["id"]
+                if species == "nymph":
+                    dose, = [row["item"] for row in observation(current)["ground_items"]
+                             if row["item"]["class"] == "potion"]
+                    self.assertFalse(dose["identified"])
+                    current = self.take_dropped(player, current, dose["name"])
+                    carried_dose, = [row for row in observation(current)["inventory"]
+                                     if row["class"] == "potion"]
+                    self.assertFalse(carried_dose["identified"])
                 current = self.execute(player, {"type": "wait"})
                 initial = checkpoint(self, player)
                 creature = actor_creature(initial, actor)

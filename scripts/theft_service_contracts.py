@@ -57,7 +57,6 @@ def fixture():
         appearance_pools=items["appearance_pools"])
     manifest["characters"] = [copy.deepcopy(manifest["characters"][0])]
     manifest["characters"][0].update(known_identities=[], loadout=[
-        {"archetype": "rogue.restore_strength", "quantity": 2},
         {"archetype": "rogue.gold", "quantity": 100}])
     manifest["characters"][0]["creature"]["nutrition"] = {"kind": "exempt"}
     manifest["characters"][0]["creature"]["future_growth"] = {"kind": "disabled"}
@@ -108,6 +107,9 @@ class TheftServiceContracts(unittest.TestCase):
         self.drain(self.wizard)
         self.request(self.wizard, {"type": "attach", "actor": "1"})
         self.setup_command("teleport 1 1 4 3 0")
+        # Ordinary wizard-given items are not part of the identified loadout.
+        for _ in range(2):
+            self.setup_command("item give self recipe rogue.restore_strength")
 
     def drain(self, peer):
         result = self.host.call("drain", case=self.case, connection=peer)
@@ -221,6 +223,7 @@ class TheftServiceContracts(unittest.TestCase):
     def test_zero_damage_nymph_preserves_concealment_relocates_and_drops_while_leprechaun_conserves_gold(self):
         initial = self.snapshot(1)
         self.assertEqual(inventory_units(initial, "potion"), 2)
+        self.assertTrue(all(not item["identified"] for item in observation(initial)["inventory"] if item["class"] == "potion"))
         hp = observation(initial)["combat"]["hp"]
         nymph = self.spawn("nymph")
         before = next(row["position"] for row in observation(self.snapshot(1))["visible_actors"] if row["name"] == "nymph")
