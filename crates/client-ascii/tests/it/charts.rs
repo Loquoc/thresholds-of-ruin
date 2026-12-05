@@ -467,9 +467,16 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
             context: state.context().clone(),
             actor: next.observation.actor,
             branch: state.branch().clone(),
-            cursor: StreamCursor { sequence, tick: next.observation.tick },
-            body: UpdateBody::Observation { state: Arc::new(next), event: None },
-        }).unwrap();
+            cursor: StreamCursor {
+                sequence,
+                tick: next.observation.tick,
+            },
+            body: UpdateBody::Observation {
+                state: Arc::new(next),
+                event: None,
+            },
+        })
+        .unwrap();
         assert!(!app.chart_lines().join("\n").contains("Saved map"));
         app.install_chart_presentation(old_presentation.clone());
         assert!(!app.chart_lines().join("\n").contains("Saved map"));
@@ -489,12 +496,23 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
             context: context.clone(),
             request_id: "fresh-map".into(),
             page: Box::new(current.clone()),
-        }).unwrap().len();
-        worker.accept(&context, "fresh-map", &current, bytes, state).unwrap();
+        })
+        .unwrap()
+        .len();
+        worker
+            .accept(&context, "fresh-map", &current, bytes, state)
+            .unwrap();
         app.install_chart_presentation(worker.presentation().unwrap());
         let lines = app.chart_lines();
-        assert!(lines[0].ends_with(&format!("Height {height}")), "{}", lines[0]);
-        assert!(lines.iter().all(|line| !line.contains('@')), "no orientation data");
+        assert!(
+            lines[0].ends_with(&format!("Height {height}")),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines.iter().all(|line| !line.contains('@')),
+            "no orientation data"
+        );
     }
 
     assert_eq!(key(&mut app, Key::Escape), Effect::CancelCharts);
