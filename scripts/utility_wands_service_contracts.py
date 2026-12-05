@@ -1,6 +1,7 @@
 """Encoded source utility rays, persistence, nonstacking and neutralization."""
 import json
 
+from unexamined_item_process_support import place_unexamined_start_items
 from utility_potions_package import observation
 from utility_potions_service_contracts import UtilityServiceHarness
 from process_harness import ProcessTestCase
@@ -9,8 +10,14 @@ from utility_wands_package import (
 )
 
 
+def ordinary_wands_fixture():
+    data = fixture()
+    place_unexamined_start_items(data["manifest"], data["regions"], {"rogue.wand_invisibility"})
+    return data
+
+
 class UtilityWandsServiceContracts(UtilityServiceHarness):
-    make_fixture = staticmethod(fixture)
+    make_fixture = staticmethod(ordinary_wands_fixture)
     actors = (1, 3, 4)
 
     def setUp(self):
@@ -124,7 +131,7 @@ class UtilityWandsServiceContracts(UtilityServiceHarness):
         return self.act(1, {"type": "zap", "item": identity, "aim": {"kind": "direction", "direction": "east"}})
 
     def test_source_wands_keep_single_persistent_status_cancel_to_neutral_and_stop_at_first_contact(self):
-        ids = initial_items(self, self.snapshot())
+        ids = initial_items(self, self.take_unexamined_stock("wand", 1))
         baseline = observation(self.snapshot(3))["combat"]["own_stats"]
         self.zap(ids["haste"])
         assert_persistent(self, self.snapshot(3), "haste")

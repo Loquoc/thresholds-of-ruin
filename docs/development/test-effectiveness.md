@@ -2473,3 +2473,13 @@ Replaying the recorded stream reproduced the timeout. The test now accepts
 the acknowledged frame if it matches the settled server state, or waits for
 that state when the acknowledgement came first. The subsequent quiver and
 save/reopen assertions remain required.
+
+### Service fixtures also assumed starting stock was unknown
+
+After the process lanes passed, both Linux Rust partitions passed their Cargo
+tests but failed the separate encoded Service suite in seven methods. Potion,
+wand, and hallucination fixtures now obtain unexamined stock through ordinary
+pickup. The theft fixture already uses wizard setup and takes its unexamined
+stock from that path. The witnesses still require concealment before first use,
+after non-identifying effects, and through theft and retrieval. Hallucination
+phase checks are anchored to the actual drink tick rather than fixture setup.

@@ -12,21 +12,30 @@ from utility_potions_service_contracts import UtilityServiceHarness
 CONDITION = "rogue.hallucinating"
 
 
+def ordinary_hallucination_fixture():
+    data = fixture()
+    # Keep the same object IDs and appearance sample inputs. Only the ordinary
+    # drink witness needs unexamined stock, acquired through paid pickup.
+    for item in data["regions"][0]["items"]:
+        item.pop("carried_by", None)
+    return data
+
+
 class HallucinationServiceContracts(UtilityServiceHarness):
-    make_fixture = staticmethod(fixture)
+    make_fixture = staticmethod(ordinary_hallucination_fixture)
     actors = (1, 2)
 
     def drink(self, identity):
         return self.act(1, {"type": "drink", "item": identity})
 
     def test_exact_visual_sample_preserves_authority_and_queries_do_not_resample(self):
-        initial = self.snapshot()
+        initial = self.take_unexamined_stock("potion", 5)
         ids = initial_items(self, initial)
         self.assertTrue(any(row["name"] == "actual visible peer" for row in observation(initial)["visible_actors"]))
         self.assertEqual(observation(initial)["ground_items"][0]["item"]["name"], "gold coin")
         self.assertIsNone(observation(initial)["ground_items"][0]["presentation"])
         first = self.drink(ids["hallucination"])
-        self.assertEqual(observation(first)["tick"], "100")
+        self.assertEqual(int(observation(first)["tick"]) - int(observation(initial)["tick"]), 100)
         assert_sample(self, observation(first), 0)
         self.assertEqual(inventory_item(first, ids["hallucination"])["name"], "potion of hallucination")
         self.assertEqual(inventory_item(first, ids["hallucination"])["quantity"], "5")
@@ -46,7 +55,7 @@ class HallucinationServiceContracts(UtilityServiceHarness):
         self.assertFalse(first["state"]["wizard_game"])
 
     def test_first_blind_on_use_repeat_duration_and_exact_extra_healing_cure(self):
-        ids = initial_items(self, self.snapshot())
+        ids = initial_items(self, self.take_unexamined_stock("potion", 5))
         self.drink(ids["blind"])
         first = self.drink(ids["hallucination"])
         self.assertIsNotNone(condition(first, "rogue.blindness"))
@@ -72,9 +81,11 @@ class HallucinationServiceContracts(UtilityServiceHarness):
         self.assertTrue(any(row["name"] == "actual visible peer" for row in observation(cured)["visible_actors"]))
 
     def test_peer_time_marks_owner_and_follower_visual_demand_before_requested_phase_pictures(self):
-        ids = initial_items(self, self.snapshot())
+        ids = initial_items(self, self.take_unexamined_stock("potion", 5))
         first = self.drink(ids["hallucination"])
         assert_sample(self, observation(first), 0)
+        start = int(observation(first)["tick"])
+        next_turn = str(start + 100)
         follower = self.host.call("connect", case=self.case, role="spectator",
             user="hallucination-follower", actors=[1])["connection"]
 
@@ -111,18 +122,20 @@ class HallucinationServiceContracts(UtilityServiceHarness):
             collect(self.drain(1), owner_updates)
             collect(drain_follower(), follower_updates)
             self.drain(2)
-            if any(row["cursor"]["tick"] == "200" for row in owner_updates):
+            if any(row["cursor"]["tick"] == next_turn for row in owner_updates):
                 break
             if status == "blocked":
                 peer = self.snapshot(2)
-                self.assertEqual(observation(peer)["tick"], "100")
+                peer_tick = int(observation(peer)["tick"])
+                self.assertLessEqual(start, peer_tick)
+                self.assertLess(peer_tick, int(next_turn))
                 self.assertTrue(peer["readiness"]["admission"])
                 self.request(2, self.command(peer, {"type": "wait"}))
             else:
                 self.assertEqual(status, "progress")
 
         for updates in (owner_updates, follower_updates):
-            shifted = [row for row in updates if row["cursor"]["tick"] == "200"]
+            shifted = [row for row in updates if row["cursor"]["tick"] == next_turn]
             self.assertTrue(shifted, "actual unsolicited causal publication is required")
             self.assertTrue(any(row["body"]["visual_changed"] for row in shifted),
                             "The housekeeping boundary must invalidate both attachments' pictures")
@@ -134,12 +147,11 @@ class HallucinationServiceContracts(UtilityServiceHarness):
                           request={"type": "snapshot"})
         refreshed = [row["snapshot"] for row in drain_follower() if row["type"] == "snapshot"]
         self.assertEqual(len(refreshed), 1)
-        self.assertEqual(observation(refreshed[0])["tick"], "200")
+        self.assertEqual(observation(refreshed[0])["tick"], next_turn)
         assert_sample(self, observation(refreshed[0]), 0)
 
         # Preserve the actual changed-picture witness at the independently
         # derived first boundary, rather than merely weakening phase-one checks.
-        start = int(observation(first)["tick"])
         boundary = start + FIRST_DISGUISE_TICKS
         for target, sample in ((boundary - 100, 0), (boundary, 1)):
             owner_updates.clear()
