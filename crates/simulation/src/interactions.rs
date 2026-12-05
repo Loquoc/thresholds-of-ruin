@@ -50,6 +50,90 @@ impl<'de> Deserialize<'de> for AnatomySpec {
         Ok(result)
     }
 }
+/// An actor's anatomy, each socket resolved to its definition in the game's
+/// rules. Only resolving a valid specification builds one, so an actor cannot
+/// hold a slot its rules do not define. Saves keep the authored
+/// [`AnatomySpec`] text and resolve it again on restore.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Anatomy {
+    spec: tor_world::Shared<AnatomySpec>,
+    positions: tor_world::Shared<Vec<u16>>,
+}
+impl Anatomy {
+    /// Resolve a valid anatomy; `None` when any slot or socket is invalid.
+    pub(crate) fn resolve(
+        spec: tor_world::Shared<AnatomySpec>,
+        rules: &crate::rules::Ruleset,
+    ) -> Option<Self> {
+        if !spec.valid(rules) {
+            return None;
+        }
+        let positions = spec
+            .slots
+            .iter()
+            .map(|id| rules.equipment_slot_position(id))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            spec,
+            positions: tor_world::Shared::new(positions),
+        })
+    }
+    /// The authored anatomy, shared with saves and observations.
+    pub fn spec(&self) -> &AnatomySpec {
+        &self.spec
+    }
+    pub(crate) fn shared_spec(&self) -> &tor_world::Shared<AnatomySpec> {
+        &self.spec
+    }
+    /// Let a checkpoint pool substitute an equal shared specification; the
+    /// resolved positions depend only on its value.
+    pub(crate) fn share_spec(&mut self, share: impl FnOnce(&mut tor_world::Shared<AnatomySpec>)) {
+        #[cfg(debug_assertions)]
+        let before = (*self.spec).clone();
+        share(&mut self.spec);
+        #[cfg(debug_assertions)]
+        assert_eq!(*self.spec, before, "shared anatomy must be equal");
+    }
+    /// The definition of one socket, without a name lookup. `None` only for
+    /// a socket outside this anatomy. A ruleset other than the one resolved
+    /// against (only tests replace a game's rules) is looked up by name.
+    pub(crate) fn slot<'r>(
+        &self,
+        socket: usize,
+        rules: &'r crate::rules::Ruleset,
+    ) -> Option<&'r crate::rules::EquipmentSlotDef> {
+        let id = self.spec.slots.get(socket)?;
+        self.positions
+            .get(socket)
+            .and_then(|&position| rules.equipment_slot_at(position))
+            .filter(|definition| definition.id == *id)
+            .or_else(|| rules.equipment_slot(id))
+    }
+}
+#[cfg(test)]
+impl Anatomy {
+    /// A valid test anatomy, resolved against `rules`.
+    pub(crate) fn resolved(spec: AnatomySpec, rules: &crate::rules::Ruleset) -> Self {
+        Self::resolve(tor_world::Shared::new(spec), rules).expect("valid test anatomy")
+    }
+    /// This anatomy with an edited specification, resolved again.
+    pub(crate) fn edited(
+        &self,
+        rules: &crate::rules::Ruleset,
+        edit: impl FnOnce(&mut AnatomySpec),
+    ) -> Self {
+        let mut spec = (*self.spec).clone();
+        edit(&mut spec);
+        Self::resolved(spec, rules)
+    }
+}
+impl std::ops::Deref for Anatomy {
+    type Target = AnatomySpec;
+    fn deref(&self) -> &AnatomySpec {
+        &self.spec
+    }
+}
+
 impl AnatomySpec {
     pub fn from_rules(rules: &crate::rules::Ruleset) -> Self {
         rules.constants().default_anatomy.clone()
@@ -714,7 +798,10 @@ impl Game {
                 crate::creatures::BuildError::InvalidDefinition,
             ));
         }
-        actor.anatomy = tor_world::Shared::new(anatomy);
+        actor.anatomy = Anatomy::resolve(tor_world::Shared::new(anatomy), &self.content.rules)
+            .ok_or(GameError::Build(
+                crate::creatures::BuildError::InvalidDefinition,
+            ))?;
         Ok(())
     }
     pub fn anatomy(&self, actor: ActorId) -> Option<&AnatomySpec> {
@@ -850,10 +937,9 @@ impl Game {
             if original.equipment.get(socket) == Some(item) {
                 continue;
             }
-            let slot = self
-                .content
-                .rules
-                .equipment_slot(&original.anatomy.slots[usize::from(socket.0)])
+            let slot = original
+                .anatomy
+                .slot(usize::from(socket.0), &self.content.rules)
                 .ok_or(GameError::ItemUnavailable)?;
             if slot.capacity.resource().is_some_and(|resource| {
                 Some(resource) != frozen_pool && deficits.contains_key(resource)
@@ -1816,6 +1902,70 @@ mod equipment_collection_format_tests {
             assert!(
                 error.to_string().contains("collection exceeds limit"),
                 "{field}: {error}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod anatomy_tests {
+    use super::*;
+
+    fn rules() -> std::sync::Arc<crate::rules::Ruleset> {
+        crate::test_creatures::content().rules().clone()
+    }
+
+    #[test]
+    fn anatomy_resolves_every_socket_and_rejects_undefined_slots() {
+        let rules = rules();
+        let spec = AnatomySpec::from_rules(&rules);
+        // The default anatomy repeats slot kinds (two weapons, two rings).
+        assert!(spec.slots.len() > 1);
+        let anatomy = Anatomy::resolve(tor_world::Shared::new(spec.clone()), &rules).unwrap();
+        assert_eq!(anatomy.spec(), &spec);
+        for (socket, id) in spec.slots.iter().enumerate() {
+            assert_eq!(
+                &anatomy.slot(socket, &rules).unwrap().id,
+                id,
+                "socket {socket}"
+            );
+        }
+        assert!(anatomy.slot(spec.slots.len(), &rules).is_none());
+
+        let mut unknown = spec.clone();
+        unknown
+            .slots
+            .push(EquipmentSlot::new("unknown_slot").unwrap());
+        assert!(Anatomy::resolve(tor_world::Shared::new(unknown), &rules).is_none());
+        let mut misplaced = spec;
+        let armor = misplaced
+            .slots
+            .iter()
+            .position(|id| {
+                rules
+                    .equipment_slot(id)
+                    .is_some_and(|slot| !slot.requires_attack)
+            })
+            .unwrap();
+        misplaced.primary_attack_socket = crate::equipment_capacity::PrimaryAttackSocket::Socket {
+            slot: EquipmentSlotId(armor as u16),
+        };
+        assert!(Anatomy::resolve(tor_world::Shared::new(misplaced), &rules).is_none());
+    }
+
+    #[test]
+    fn anatomy_slots_follow_names_under_other_rules() {
+        let rules = rules();
+        let spec = AnatomySpec::from_rules(&rules);
+        let anatomy = Anatomy::resolve(tor_world::Shared::new(spec.clone()), &rules).unwrap();
+        let mut document = rules.document().clone();
+        document.equipment_slots.reverse();
+        let reordered = crate::rules::Ruleset::validate(document).unwrap();
+        for (socket, id) in spec.slots.iter().enumerate() {
+            assert_eq!(
+                &anatomy.slot(socket, &reordered).unwrap().id,
+                id,
+                "socket {socket}"
             );
         }
     }

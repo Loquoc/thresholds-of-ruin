@@ -161,7 +161,8 @@ impl Game {
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
         let mut candidate = actor.clone();
-        candidate.anatomy = Shared::new(anatomy);
+        candidate.anatomy = crate::Anatomy::resolve(Shared::new(anatomy), &self.content.rules)
+            .ok_or(GameError::Build(BuildError::InvalidDefinition))?;
         candidate.equipment = equipment;
         if *candidate.body != package.body {
             candidate.readied_ambush.retire();

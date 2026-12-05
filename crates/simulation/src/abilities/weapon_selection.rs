@@ -380,16 +380,9 @@ impl Game {
         };
         let socket = selected.socket.ok_or_else(invalid)?;
         let owner = self.actors.get(&actor).ok_or(GameError::UnknownActor)?;
-        let slot = self
-            .content
-            .rules()
-            .equipment_slot(
-                owner
-                    .anatomy
-                    .slots
-                    .get(usize::from(socket.0))
-                    .ok_or_else(invalid)?,
-            )
+        let slot = owner
+            .anatomy
+            .slot(usize::from(socket.0), self.content.rules())
             .ok_or_else(invalid)?;
         if let EquipmentCapacityUse::Shared { resource, .. } = &slot.capacity {
             if creature
@@ -514,9 +507,7 @@ impl Game {
                     .is_some_and(|item| item.location == ItemLocation::Carried(actor))
                 && owner
                     .anatomy
-                    .slots
-                    .get(usize::from(socket.0))
-                    .and_then(|id| self.content.rules().equipment_slot(id))
+                    .slot(usize::from(socket.0), self.content.rules())
                     .is_some_and(|slot| slot.requires_attack)
         })
     }

@@ -361,10 +361,9 @@ impl Game {
         let mut occupants = Vec::new();
         if let Some(resource) = slot.capacity.resource() {
             for (socket, item) in &owner.equipment {
-                let other = self
-                    .content
-                    .rules()
-                    .equipment_slot(&owner.anatomy.slots[usize::from(socket.0)])
+                let other = owner
+                    .anatomy
+                    .slot(usize::from(socket.0), self.content.rules())
                     .ok_or(GameError::ItemUnavailable)?;
                 if other.capacity.resource() == Some(resource) {
                     occupants.push(CapturedEquipOccupant {

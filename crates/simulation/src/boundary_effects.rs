@@ -109,8 +109,9 @@ impl BoundaryEffects<'_> {
         };
         if result != ObservationChange::NeedsProjection {
             // These are the fallible DTO-only checks omitted by light event
-            // facts. Preserve rejection of malformed observer/item definitions
+            // facts. Preserve rejection of malformed carried-item definitions
             // and hallucination arithmetic, including before-side failures.
+            // An actor's anatomy is resolved when built and cannot be malformed.
             before.validate_observation_projection_inputs(observer)?;
             after.validate_observation_projection_inputs(observer)?;
         }

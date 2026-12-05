@@ -1943,7 +1943,6 @@ mod tests {
     fn equipment_refresh_validates_candidate_anatomy_without_publishing_it() {
         use crate::{AnatomySpec, EquipmentSlotId, EquipmentSpec, ItemSpec};
         use std::collections::BTreeMap;
-        use tor_world::Shared;
 
         let content = game().content().clone();
         let mut game = Game::two_room_in_stone(42, content);
@@ -1981,7 +1980,7 @@ mod tests {
         game.refresh_equipment_outcome(&mut unchanged, BTreeMap::from([(existing_socket, item)]))
             .unwrap();
         let mut removed = game.settled_actor_outcome(actor).unwrap();
-        removed.state.anatomy = Shared::new(AnatomySpec::default());
+        removed.state.anatomy = crate::Anatomy::default();
         assert!(
             game.refresh_equipment_outcome(&mut removed, BTreeMap::from([(existing_socket, item)]))
                 .is_err(),
@@ -1993,7 +1992,7 @@ mod tests {
         let new_socket = EquipmentSlotId(expanded.slots.len() as u16);
         expanded.slots.push(ring);
         assert!(expanded.valid(game.content().rules()));
-        added.state.anatomy = Shared::new(expanded);
+        added.state.anatomy = crate::Anatomy::resolved(expanded, game.content().rules());
         game.refresh_equipment_outcome(&mut added, BTreeMap::from([(new_socket, item)]))
             .unwrap();
         assert_eq!(added.state.equipment.get(&new_socket), Some(&item));

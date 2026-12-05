@@ -393,7 +393,13 @@ impl Game {
             ));
         }
         actor.active_since = active_since;
-        actor.anatomy = Shared::new(creature.derived().anatomy.clone());
+        actor.anatomy = crate::Anatomy::resolve(
+            Shared::new(creature.derived().anatomy.clone()),
+            &self.content.rules,
+        )
+        .ok_or(GameError::Build(
+            crate::creatures::BuildError::InvalidDefinition,
+        ))?;
         actor.combat = Some(CombatState::from_creature(identity, creature));
         actor.cancel_preparation();
         Ok(outcome)

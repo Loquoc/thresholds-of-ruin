@@ -189,9 +189,9 @@ pub use magic_items::{
 };
 mod interactions;
 pub use interactions::{
-    AnatomySpec, ConsumableSpec, EdibleSpec, EquipmentSlot, EquipmentSlotId, EquipmentSlotView,
-    EquipmentSpec, InteractionView, ItemInteractionView, ItemRefusal, ItemRefusalView,
-    PreparationView, Work,
+    Anatomy, AnatomySpec, ConsumableSpec, EdibleSpec, EquipmentSlot, EquipmentSlotId,
+    EquipmentSlotView, EquipmentSpec, InteractionView, ItemInteractionView, ItemRefusal,
+    ItemRefusalView, PreparationView, Work,
 };
 pub mod checkpoint;
 pub use checkpoint::PersistError;
@@ -632,7 +632,7 @@ struct Actor {
     awareness: awareness::Awareness,
     control: control_scrolls::ControlState,
     active_since: u64,
-    anatomy: Shared<AnatomySpec>,
+    anatomy: interactions::Anatomy,
     equipment: BTreeMap<EquipmentSlotId, ItemId>,
     pending: Option<combat::Preparation>,
     combat: Option<combat::CombatState>,
@@ -1056,7 +1056,7 @@ impl Game {
                 holds: linked_hold::HoldBook::default(),
                 behavior: behavior::Behavior::new(self.seed, id),
                 active_since: self.tick,
-                anatomy: Shared::default(),
+                anatomy: interactions::Anatomy::default(),
                 equipment: BTreeMap::new(),
                 combat: None,
                 pending: None,

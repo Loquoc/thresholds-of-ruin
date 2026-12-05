@@ -48,10 +48,9 @@ impl Game {
         if !weapon.valid() || owner.equipment.get(&weapon.socket) != Some(&weapon.item) {
             return None;
         }
-        let slot = self
-            .content
-            .rules()
-            .equipment_slot(owner.anatomy.slots.get(usize::from(weapon.socket.0))?)?;
+        let slot = owner
+            .anatomy
+            .slot(usize::from(weapon.socket.0), self.content.rules())?;
         if !slot.requires_attack
             || slot.capacity.resource().is_some_and(|resource| {
                 self.creature(actor).is_none_or(|creature| {

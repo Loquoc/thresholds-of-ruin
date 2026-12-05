@@ -1428,22 +1428,22 @@ fn frozen_equip_compares_only_its_complete_pool_and_rejects_capacity_changes() {
     };
     assert!(game.frozen_equip_available(ActorId(1), item, EquipmentSlotId(10), allocation));
     let mut changed = game.clone();
-    changed
-        .actors
-        .get_mut(&ActorId(1))
-        .unwrap()
+    let anatomy = changed.actors[&ActorId(1)]
         .anatomy
-        .capacities = crate::equipment_capacity::EquipmentCapacities::new(
-        [
-            (
-                crate::content_ids::EquipmentCapacityId::new("grip").unwrap(),
-                3,
-            ),
-            (jewelry, 1),
-        ]
-        .into(),
-    )
-    .unwrap();
+        .edited(&changed.content.rules, |anatomy| {
+            anatomy.capacities = crate::equipment_capacity::EquipmentCapacities::new(
+                [
+                    (
+                        crate::content_ids::EquipmentCapacityId::new("grip").unwrap(),
+                        3,
+                    ),
+                    (jewelry, 1),
+                ]
+                .into(),
+            )
+            .unwrap();
+        });
+    changed.actors.get_mut(&ActorId(1)).unwrap().anatomy = anatomy;
     assert!(!changed.frozen_equip_available(ActorId(1), item, EquipmentSlotId(10), allocation));
     finish_fixture_preparation(&mut game);
     assert_eq!(

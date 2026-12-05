@@ -3,7 +3,7 @@
 use super::*;
 use crate::interactions::{AnatomySpec, EquipmentSlot, EquipmentSlotId};
 use std::num::NonZeroU64;
-use tor_world::{Position, RegionId, Shared};
+use tor_world::{Position, RegionId};
 
 const SLOTS: [&str; 5] = ["weapon", "body_armor", "ring", "ring", "weapon"];
 
@@ -36,13 +36,19 @@ fn fixture() -> (Game, ActorId, ActorId) {
             NonZeroU64::new(100).unwrap(),
         )
         .unwrap();
-    game.actors.get_mut(&wearer).unwrap().anatomy = Shared::new(AnatomySpec {
-        slots: SLOTS
-            .iter()
-            .map(|s| EquipmentSlot::new(s).unwrap())
-            .collect(),
-        ..AnatomySpec::default()
-    });
+    let anatomy = crate::Anatomy::resolved(
+        AnatomySpec {
+            slots: SLOTS
+                .iter()
+                .map(|s| EquipmentSlot::new(s).unwrap())
+                .collect(),
+            // Weapon sockets share the rules' grip capacity.
+            capacities: AnatomySpec::from_rules(&game.content.rules).capacities,
+            ..AnatomySpec::default()
+        },
+        &game.content.rules,
+    );
+    game.actors.get_mut(&wearer).unwrap().anatomy = anatomy;
     (game, wearer, observer)
 }
 

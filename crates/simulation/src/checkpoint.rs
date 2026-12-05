@@ -1183,7 +1183,9 @@ impl<'a> RestoreContext<'a> {
                         index: record_index,
                     })?
                     .restore(id, self.content.clone(), items)?;
-                share_definition(&mut self.anatomies, &mut actor.anatomy);
+                actor
+                    .anatomy
+                    .share_spec(|spec| share_definition(&mut self.anatomies, spec));
                 share_definition(&mut self.bodies, &mut actor.body);
                 let actor = Shared::new(actor);
                 self.actor_records.insert(key, actor.clone());
