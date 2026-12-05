@@ -684,14 +684,28 @@ fn build_cells(
                 continue;
             }
             let face_atmo = view.face_atmosphere(cell, face);
-            let (form, _, _, _, _) = tor_client_common::atmosphere::resolve_face_into(
-                cell,
-                face,
-                face_atmo,
-                &mut scratch_marks,
-            );
+            let (form, surface, finish, tone, overridden) =
+                tor_client_common::atmosphere::resolve_face_into(
+                    cell,
+                    face,
+                    face_atmo,
+                    &mut scratch_marks,
+                );
             fs.set_resolved_parts(face, form, &scratch_marks);
-            if face_atmo != cell_atmo {
+            let has_field_override = overridden
+                && (surface != face_atmo.and_then(|a| a.surface.as_deref())
+                    || finish != face_atmo.and_then(|a| a.finish.as_deref())
+                    || tone != face_atmo.and_then(|a| a.tone.as_deref())
+                    || (form != face_atmo.and_then(|a| a.form.as_deref())
+                        && form != Some("shell.cut")));
+            if has_field_override {
+                let mut patched = face_atmo.cloned().unwrap_or_default();
+                patched.form = form.map(str::to_owned);
+                patched.surface = surface.map(str::to_owned);
+                patched.finish = finish.map(str::to_owned);
+                patched.tone = tone.map(str::to_owned);
+                fs.set_face_style(face, crate::cave::CaveStyle::from_atmosphere(Some(&patched)));
+            } else if face_atmo != cell_atmo {
                 fs.set_face_style(face, crate::cave::CaveStyle::from_atmosphere(face_atmo));
             }
         }

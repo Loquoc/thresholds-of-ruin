@@ -576,6 +576,7 @@ fn relief_profiles_vary_deterministically_by_cell_seed() {
             tone: CaveTone::Neutral,
             formations: false,
             support_dir: IVec3::Y,
+            ..Default::default()
         };
         let face = bevy_dir_to_tor_face(dir).unwrap();
         let mut faces = FaceStyle::default();
@@ -827,6 +828,7 @@ fn expanded_biomes_map_distinct_surfaces_tone_tints_and_reliefs() {
             tone: CaveTone::Neutral,
             formations: false,
             support_dir: IVec3::Y,
+            ..Default::default()
         };
         let mut faces = FaceStyle::default();
         faces.set_resolved(
@@ -880,6 +882,7 @@ fn expanded_biomes_map_distinct_surfaces_tone_tints_and_reliefs() {
         tone: CaveTone::Neutral,
         formations: false,
         support_dir: IVec3::Y,
+        ..Default::default()
     };
     ice_cave.update_styles(
         HashMap::from([(IVec3::ZERO, ice_style), (IVec3::new(1, 1, 0), ice_style)]),
@@ -910,6 +913,7 @@ fn two_sided_dividing_wall_emits_distinct_surface_meshes_per_face() {
         tone: CaveTone::Neutral,
         formations: false,
         support_dir: IVec3::Y,
+        ..Default::default()
     };
     let basalt = CaveStyle {
         form: CaveForm::Sculpted,
@@ -917,6 +921,7 @@ fn two_sided_dividing_wall_emits_distinct_surface_meshes_per_face() {
         tone: CaveTone::Neutral,
         formations: false,
         support_dir: IVec3::Y,
+        ..Default::default()
     };
     let mut fs = FaceStyle::default();
     // East face (+X, TOR face 1) belongs to the adjacent basalt room.
@@ -1341,4 +1346,64 @@ fn boundary_wall_quoins_are_suppressed_in_one_cell_corridors() {
         "1-cell corridor should suppress protruding wall quoins, got {}",
         max_z_in_front(&narrow)
     );
+}
+
+#[test]
+fn effect_haze_preserves_underlying_typed_surface_and_sets_orthogonal_effect() {
+    let hazy_wood = tor_protocol::AtmosphereView {
+        form: Some("shell.planked".into()),
+        surface: Some("wood.timber".into()),
+        finish: Some("finish.damp".into()),
+        effect: Some("effect.haze".into()),
+        ..Default::default()
+    };
+    let style = CaveStyle::from_atmosphere(Some(&hazy_wood));
+    assert_eq!(style.surface, CaveSurface::Wood);
+    assert_eq!(style.finish, CaveFinish::Damp);
+    assert_eq!(style.effect, CaveEffect::Haze);
+    assert!(style.effect.haze_strength() > 0.3);
+    assert!(style.finish.roughness_delta() < 0.0);
+
+    // Generic stone + haze still resolves to GreyMist for mist-filled stone halls.
+    let grey_hall = tor_protocol::AtmosphereView {
+        form: Some("shell.coursed".into()),
+        surface: Some("stone".into()),
+        tone: Some("grey".into()),
+        effect: Some("effect.haze".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        CaveStyle::from_atmosphere(Some(&grey_hall)).surface,
+        CaveSurface::GreyMist
+    );
+}
+
+#[test]
+fn stone_ashlar_subtoken_and_earth_surfaces_map_cleanly() {
+    let mossy_ashlar = tor_protocol::AtmosphereView {
+        form: Some("shell.coursed".into()),
+        surface: Some("stone.ashlar.mossy".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        CaveStyle::from_atmosphere(Some(&mossy_ashlar)).surface,
+        CaveSurface::Ancient
+    );
+
+    let clay_warren = tor_protocol::AtmosphereView {
+        form: Some("shell.packed".into()),
+        surface: Some("earth.clay".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        CaveStyle::from_atmosphere(Some(&clay_warren)).surface,
+        CaveSurface::Sandstone
+    );
+
+    for surface in CaveSurface::ALL {
+        let def = surface.visual_def();
+        assert_eq!(surface.roughness(), def.roughness);
+        assert_eq!(surface.is_organic_rock(), def.organic_rock);
+        assert_eq!(surface.boundary_albedo(), def.boundary_albedo);
+    }
 }
