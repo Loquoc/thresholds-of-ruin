@@ -42,7 +42,15 @@ asks. The server checks held units, capacity and ordinary action costs; a partly
 reserved stack can be refused without moving anything.
 
 Inventory, creature details, help and logs never take permanent space; they
-open on demand over the map.
+open on demand over the map. Inventory groups items by category without changing
+their inventory letters. In inventory and ordinary item pickers, use `<` or `>`
+to change pages, or Up/Down to move the highlight. In inventory, Enter opens the
+full item description, including any disclosed equipment details, without
+taking a turn. Details wrap at word boundaries. Use Up/Down to scroll, Page Up
+or Page Down to move a screen at a time, and Enter or Esc to return to the list.
+An ordinary pickup or drop list keeps your highlighted item and typed quantity
+when a live refresh still shows that choice in reach. If you move or lose that
+choice, reopen the list rather than confirming a different item by accident.
 
 Automatic running waits for both your character's turn and permission to submit
 the next action. It sends only one step at a time. A stale or rejected request

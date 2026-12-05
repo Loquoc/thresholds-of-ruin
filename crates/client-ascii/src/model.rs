@@ -421,6 +421,9 @@ pub struct App {
     /// The look cursor, while choosing a cell to describe.
     pub look_cursor: Option<Position>,
     pub inventory_open: bool,
+    inventory_highlight: Option<ItemTarget>,
+    inventory_index: usize,
+    inventory_detail: Option<usize>,
     secondary_weapon: Option<ItemTarget>,
     choosing_secondary_weapon: bool,
     weapon_swap: Option<PendingWeaponSwap>,
@@ -526,6 +529,9 @@ impl App {
             quiver_notice: None,
             look_cursor: None,
             inventory_open: false,
+            inventory_highlight: None,
+            inventory_index: 0,
+            inventory_detail: None,
             secondary_weapon: None,
             choosing_secondary_weapon: false,
             weapon_swap: None,
@@ -651,7 +657,10 @@ impl App {
         self.chart_selected = 0;
         self.clear_magic_selection();
         self.hold_choices.clear();
-        self.state_changed(old);
+        if self.ordinary_transfer_open() {
+            self.close_item_picker();
+        }
+        self.state_changed(old, false);
     }
 
     /// Apply every disclosed boundary, even when several updates share a frame.
@@ -739,10 +748,14 @@ impl App {
             UpdateBody::Travel { status, .. } => Some(status.phase),
             _ => None,
         };
+        let refresh_transfer = observed && self.ordinary_transfer_open();
         let state = self
             .state
             .as_mut()
             .ok_or(tor_client_common::StreamError::InconsistentState)?;
+        let old_transfer_cell = refresh_transfer
+            .then(|| transfer_cell(&state.state().observation))
+            .flatten();
         let strength_loss = |observation: &Observation| {
             observation
                 .combat
@@ -759,6 +772,8 @@ impl App {
         let struggling = self.last_move && was_bear_trapped;
         let old = Some((state.branch().clone(), state.state().revision));
         state.apply(update)?;
+        let refresh_transfer = old_transfer_cell
+            .is_some_and(|before| transfer_cell(&state.state().observation) == Some(before));
         // A spectator never sends commands; start the next followed turn
         // only after releasing the previous turn's visual/message gates.
         if outcome
@@ -855,7 +870,7 @@ impl App {
         self.strike_sources_open = false;
         self.strike_detail_open = false;
         self.inspection = None;
-        self.state_changed(old);
+        self.state_changed(old, refresh_transfer);
         self.observe_weapon_swap(swap_phase);
         if self.role == AccessRole::Player {
             if let Some((failed, message)) = action_message {
@@ -907,11 +922,14 @@ impl App {
         self.wizard_command = None;
         self.stats_open = false;
         self.close_advancement();
-        self.state_changed(old);
+        if self.ordinary_transfer_open() {
+            self.close_item_picker();
+        }
+        self.state_changed(old, false);
         Ok(())
     }
 
-    fn state_changed(&mut self, old: Option<(BranchId, u64)>) {
+    fn state_changed(&mut self, old: Option<(BranchId, u64)>, refresh_transfer: bool) {
         if let Some(state) = &self.state {
             self.charts.observe(state);
             if old
@@ -1015,9 +1033,28 @@ impl App {
             self.place_selected = self
                 .place_selected
                 .min(state.state().observation.places.len().saturating_sub(1));
-            self.pickup.clear();
-            self.applying = false;
-            self.item_operation = None;
+            let ordinary_transfer = self.ordinary_transfer_open();
+            let refreshed = if refresh_transfer && ordinary_transfer && state.has_control() {
+                self.pickup.get(self.selected).and_then(|item| {
+                    let rows = Self::transfer_rows(&state.state().observation, self.dropping);
+                    let index = rows.iter().position(|row| row.id == item.id)?;
+                    Some((rows, index))
+                })
+            } else {
+                None
+            };
+            if let Some((rows, index)) = refreshed {
+                self.pickup = rows;
+                self.selected = index;
+            } else {
+                self.pickup.clear();
+                self.quantity.clear();
+                self.applying = false;
+                self.item_operation = None;
+                if ordinary_transfer {
+                    self.status = "The transfer choices changed. Open the picker again.".into();
+                }
+            }
             self.zap_selection = None;
             self.attack_targets.clear();
             self.ability_choices.clear();
@@ -1168,6 +1205,26 @@ impl App {
                 && cell.door.as_ref().is_none_or(|door| door.open)
                 && (!known_drop || cell.stairs_up || cell.stairs_down)
         })
+    }
+
+    fn ordinary_transfer_open(&self) -> bool {
+        !self.pickup.is_empty() && !self.applying && self.item_operation.is_none()
+    }
+
+    fn transfer_rows(view: &Observation, dropping: bool) -> Vec<ItemView> {
+        let mut rows: Vec<_> = if dropping {
+            view.inventory.clone()
+        } else {
+            view.ground_items
+                .iter()
+                .filter(|row| row.reachable)
+                .map(|row| row.item.clone())
+                .collect()
+        };
+        // Keep disclosed choice order; opaque identities have no ordinal meaning.
+        let mut seen = std::collections::BTreeSet::new();
+        rows.retain(|item| seen.insert(item.id));
+        rows
     }
 
     /// A menu row's letter: an item's inventory letter when choosing from
@@ -4040,6 +4097,17 @@ pub fn item_glyph(class: ItemClass) -> char {
     }
 }
 
+/// Preserve an armed transfer only within a confirmed physical cell and owner,
+/// not merely at the same projected coordinates after movement or replacement.
+fn transfer_cell(view: &Observation) -> Option<(ActorTarget, Position, String, Option<String>)> {
+    Some((
+        view.self_target,
+        view.position,
+        LastAim::origin_key(view)?.to_owned(),
+        view.plane.as_ref().map(|view| view.plane.key.clone()),
+    ))
+}
+
 /// Why a journey stopped short, as a message; arriving needs none.
 pub fn travel_stop(phase: TravelPhase) -> Option<&'static str> {
     Some(match phase {
@@ -4053,9 +4121,69 @@ pub fn travel_stop(phase: TravelPhase) -> Option<&'static str> {
     })
 }
 
+impl App {
+    fn inventory_menu(&self) -> (Vec<InventoryEntry>, crate::item_pages::Page) {
+        let mut entries = self.state.as_ref().map_or_else(Vec::new, |state| {
+            inventory_entries(self, &state.state().observation)
+        });
+        entries.sort_by_key(|item| item.class);
+        let cursor = self
+            .inventory_highlight
+            .and_then(|item| entries.iter().position(|entry| entry.id == item))
+            .unwrap_or(self.inventory_index);
+        let page =
+            crate::item_pages::Page::new(entries.len(), cursor, crate::item_pages::INVENTORY_ROWS);
+        (entries, page)
+    }
+
+    /// The same page the window draws, with the highlighted row relative to it.
+    pub fn inventory_list(&self) -> (String, Option<usize>, Vec<InventoryEntry>) {
+        let (entries, page) = self.inventory_menu();
+        let rows = page.rows();
+        let highlighted = (!rows.is_empty()).then_some(page.cursor - rows.start);
+        (
+            page.label(),
+            highlighted,
+            entries
+                .into_iter()
+                .skip(rows.start)
+                .take(rows.len())
+                .collect(),
+        )
+    }
+
+    pub fn inventory_detail_lines(&self) -> Option<Vec<String>> {
+        let offset = self.inventory_detail?;
+        let (entries, page) = self.inventory_menu();
+        let entry = entries
+            .get(page.cursor)
+            .filter(|entry| Some(entry.id) == self.inventory_highlight)?;
+        let lines = entry.detail_rows();
+        let offset = offset.min(lines.len().saturating_sub(crate::item_pages::DETAIL_ROWS));
+        Some(
+            lines
+                .into_iter()
+                .skip(offset)
+                .take(crate::item_pages::DETAIL_ROWS)
+                .collect(),
+        )
+    }
+
+    pub fn item_picker_page(&self) -> (String, std::ops::Range<usize>) {
+        let page = crate::item_pages::Page::new(
+            self.pickup.len(),
+            self.selected,
+            crate::item_pages::PICKER_ROWS,
+        );
+        (page.label(), page.rows())
+    }
+}
+
 /// One carried item as the inventory shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InventoryEntry {
+    pub id: ItemTarget,
+    pub class: ItemClass,
     pub letter: char,
     pub glyph: char,
     pub color: u32,
@@ -4070,6 +4198,10 @@ pub struct InventoryEntry {
 }
 
 impl InventoryEntry {
+    fn detail_rows(&self) -> Vec<String> {
+        crate::messages::word_wrap(&self.long(), crate::item_pages::DETAIL_WIDTH)
+    }
+
     pub fn short(&self) -> String {
         format!(
             "{} - {}",
@@ -4200,6 +4332,8 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
             let stats = (!parts.is_empty()).then(|| parts.join(", "));
             let appearance = crate::map::item(&app.palette, item);
             InventoryEntry {
+                id: item.id,
+                class: item.class,
                 letter: app.letters.get(&item.id).copied().unwrap_or('?'),
                 glyph: appearance.glyph,
                 color: appearance.color,

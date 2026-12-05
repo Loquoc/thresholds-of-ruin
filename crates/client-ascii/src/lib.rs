@@ -11,6 +11,7 @@
 //! retains player-visible turns independently of display refreshes.
 mod chart_map;
 pub mod effects;
+mod item_pages;
 pub mod map;
 pub mod messages;
 mod model;
