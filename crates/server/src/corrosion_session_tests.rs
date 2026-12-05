@@ -22,10 +22,7 @@ fn scenario() -> crate::Scenario {
     let owner = &mut manifest["characters"][0];
     owner["anchor"] = json!("1/start");
     owner["known_identities"] = json!(["item.armor.ring-mail"]);
-    owner["loadout"] = json!([
-        {"archetype":"rogue.ring_mail","quantity":1,"equipped_slot":2},
-        {"archetype":"rogue.ring_mail","quantity":1}
-    ]);
+    owner["loadout"] = json!([]);
     owner["creature"]["nutrition"] = json!({"kind":"exempt"});
     owner["creature"]["future_growth"] = json!({"kind":"disabled"});
     for key in [
@@ -50,8 +47,12 @@ fn scenario() -> crate::Scenario {
     );
     let region: RegionDef = serde_json::from_value(json!({
         "id":1,"name":"Corrosion laboratory","size":[7,5,2],"chamber":true,
-        "anchors":{"start":[2,2,0]},"actors":[{"id":2,"at":[3,2,0],"archetype":"rogue.aquator","controller":"external"}]
-    })).unwrap();
+        "anchors":{"start":[2,2,0]},
+        "items":[{"id":40,"at":[2,2,0],"archetype":"rogue.ring_mail"},
+                 {"id":41,"at":[2,2,0],"archetype":"rogue.ring_mail"}],
+        "actors":[{"id":2,"at":[3,2,0],"archetype":"rogue.aquator","controller":"external"}]
+    }))
+    .unwrap();
     let package = Package::from_parts(
         serde_json::from_value(manifest).unwrap(),
         vec![region],
@@ -172,6 +173,20 @@ impl Wire {
         }
         panic!("bounded ordinary corrosion preparation failed to resolve")
     }
+    fn ready_owner(&mut self) {
+        for _ in 0..24 {
+            self.service.run_until_blocked();
+            let next = self.service.engine.next_actor().unwrap();
+            if next == OWNER && self.snapshot(OWNER).readiness.admission {
+                return;
+            }
+            self.serial += 1;
+            let wait = self.request(next, Action::Wait);
+            let id = format!("observe-clock-{}", self.serial);
+            ack(self.send(next, &id, wait));
+        }
+        panic!("owner never regained admission");
+    }
     fn saved(&self) -> Value {
         serde_json::to_value(
             crate::engine::Checkpoint::capture(&self.service.engine).encode("corrosion", 0),
@@ -238,6 +253,23 @@ fn encoded_co1_changes_one_item_once_with_retry_disclosure_and_source_free_reope
         ..Default::default()
     };
     let mut wire = Wire::new(Engine::open_with_policy(&save, scenario(), policy.clone()).unwrap());
+    let ground = wire.snapshot(OWNER).state.observation.ground_items.clone();
+    let [worn, spare] = ground.iter().map(|row| row.item.id).collect::<Vec<_>>()[..] else {
+        panic!("two distinct unexamined floor armors")
+    };
+    for (index, item) in [worn, spare].into_iter().enumerate() {
+        wire.ready_owner();
+        let request = wire.request(
+            OWNER,
+            Action::Take {
+                item,
+                quantity: None,
+            },
+        );
+        let id = format!("take-armor-{index}");
+        ack(wire.send(OWNER, &id, request.clone()));
+        wire.finish(OWNER, &id, &request);
+    }
     let unknown = wire.snapshot(OWNER);
     let inventory = &unknown
         .state
@@ -250,21 +282,11 @@ fn encoded_co1_changes_one_item_once_with_retry_disclosure_and_source_free_reope
     assert!(inventory
         .iter()
         .all(|item| item.known_cursed.is_none() && item.known_protected.is_none()));
-    let worn = inventory
-        .iter()
-        .find(|item| item.equipped_slot.is_some())
-        .unwrap();
-    let slot = worn.equipped_slot.unwrap();
-    let worn = worn.item;
-    let spare = inventory
-        .iter()
-        .find(|item| item.equipped_slot.is_none())
-        .unwrap()
-        .item;
+    assert_eq!(inventory.len(), 2);
+    let slot = 2;
     // Ordinary paid wearing observes each exact armor's numeric state without
     // granting type-wide or curse/protection knowledge.
     for (index, action) in [
-        Action::Unequip { item: worn },
         Action::Equip { item: spare, slot },
         Action::Unequip { item: spare },
         Action::Equip { item: worn, slot },
@@ -272,17 +294,7 @@ fn encoded_co1_changes_one_item_once_with_retry_disclosure_and_source_free_reope
     .into_iter()
     .enumerate()
     {
-        for _ in 0..24 {
-            wire.service.run_until_blocked();
-            if wire.snapshot(OWNER).readiness.admission {
-                break;
-            }
-            let next = wire.service.engine.next_actor().unwrap();
-            wire.serial += 1;
-            let wait = wire.request(next, Action::Wait);
-            let id = format!("observe-clock-{}", wire.serial);
-            ack(wire.send(next, &id, wait));
-        }
+        wire.ready_owner();
         let request = wire.request(OWNER, action);
         let id = format!("observe-armor-{index}");
         ack(wire.send(OWNER, &id, request.clone()));

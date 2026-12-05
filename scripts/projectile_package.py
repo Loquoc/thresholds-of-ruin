@@ -14,7 +14,7 @@ from rogue_roster_package import PRODUCTION, encounter
 
 def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed_dagger=False,
                        offhand_mace=False, off_axis_target=False, occupied_landing=False,
-                       miss_kestrel=False, ground_arrows=0, elevated_kestrel=False):
+                       miss_kestrel=False, ground_arrows=0, elevated_kestrel=False, unexamined_carried_arrows=False):
     species_id = "kestrel" if miss_kestrel or elevated_kestrel else "emu"
     manifest, region = encounter(species_id, height=6 if short_ranges or elevated_kestrel else 2)
     if elevated_kestrel:
@@ -44,6 +44,11 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
         {"archetype": "rogue.shortbow", "quantity": 1},
         {"archetype": "rogue.arrow", "quantity": 6},
     ]
+    if unexamined_carried_arrows:
+        character["loadout"].pop()
+        region.setdefault("items", []).append(
+            {"id": 52, "at": [1, 2, 0], "archetype": "rogue.arrow", "quantity": 6}
+        )
     if elevated_kestrel:
         # Equip the launcher at setup so both externally controlled actors
         # begin the elevation witness at the same ordinary action boundary.

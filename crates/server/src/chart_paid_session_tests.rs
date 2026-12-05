@@ -3,6 +3,9 @@
 use super::*;
 use tor_protocol::chart_pages::*;
 fn chart_source(root: &Path, kind: &str) -> crate::Scenario {
+    chart_source_with_dose(root, kind, true)
+}
+fn chart_source_with_dose(root: &Path, kind: &str, starts_carried: bool) -> crate::Scenario {
     let base = scenario(true);
     let source = base.package.as_ref().unwrap();
     let mut rules = source.rules().unwrap().document().clone();
@@ -42,7 +45,7 @@ fn chart_source(root: &Path, kind: &str) -> crate::Scenario {
         "id":3,"at":[27,27,0],"turn_ticks":100,"controller":"external"
     }));
     region["items"] = json!([
-        {"id":10,"at":[1,2,0],"archetype":"draught","quantity":3,"carried_by":1},
+        {"id":10,"at":[1,2,0],"archetype":"draught","quantity":3,"carried_by":starts_carried.then_some(1)},
         {"id":30,"at":[28,25,0],"archetype":"ember"}
     ]);
     regions[0] = serde_json::from_value(region).unwrap();
@@ -394,7 +397,7 @@ fn paid_magic_history_encoder_rejection_allows_explicit_new_user_transaction() {
 
 fn paid_magic_history_encoder_rollback(exact_retry: bool) {
     let temporary = tempfile::tempdir().unwrap();
-    let source = chart_source(&temporary.path().join("source"), "detect_magic");
+    let source = chart_source_with_dose(&temporary.path().join("source"), "detect_magic", false);
     let mut wire = Wire::new(
         Engine::open_with_policy(
             temporary.path().join("game.db"),
@@ -406,7 +409,9 @@ fn paid_magic_history_encoder_rollback(exact_retry: bool) {
         )
         .unwrap(),
     );
-    let dose = potion(&mut wire);
+    // Rollback must preserve ignorance, so acquire this stock after character
+    // creation (new players receive full disclosure of starting items).
+    let dose = wire.take_authored_stack(10);
     let request = wire.request(OWNER, Action::Drink { item: dose });
     let admitted = ack(wire.send(OWNER, "storage-dose", request.clone()));
     assert!(matches!(admitted, RequestReceipt::Admitted { .. }));

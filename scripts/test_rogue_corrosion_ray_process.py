@@ -1,7 +1,7 @@
 """Bounded production A/D mechanism cases, not balance or long-survival evidence.
 
-The creature recipes, owned purchases, rules and selected Warrior kit are copied
-unchanged. Only the lit encounter geometry and external foe control differ.
+The creature recipes, owned purchases, rules and equipment recipes are copied
+from production. The unexamined-armor case places the same mail on the floor.
 Each case uses one fixed seed and ordinary client commands. Public item/creature
 state is checked again after deleting the copied source and reopening its save.
 Text/ASCII controls and stream repair remain covered by their existing owners.
@@ -25,7 +25,7 @@ from status_condition_package import combat, observation
 from rogue_test_support import disclosed_frames, resolved_events, decision_boundary, ordered_combat_events
 
 
-def mechanism_package(test, species, *, size=None, start=None, foe=None):
+def mechanism_package(test, species, *, size=None, start=None, foe=None, unexamined_armor=False):
     source = encounter_sources()
     identity = "rogue." + species
     if identity not in source["actors"]:
@@ -39,6 +39,11 @@ def mechanism_package(test, species, *, size=None, start=None, foe=None):
               "chamber": True, "gravity": [0, 0, -1], "anchors": {"start": start or [2, 2, 0]},
               "actors": [{"id": 3, "at": foe or [3, 2, 0], "archetype": identity,
                           "controller": "external"}]}
+    if unexamined_armor:
+        armor, = [row for row in character["loadout"] if row["archetype"] == "rogue.ring_mail"]
+        character["loadout"].remove(armor)
+        region["items"] = [{"id": 52, "at": region["anchors"]["start"],
+                            "archetype": armor["archetype"], "quantity": armor["quantity"]}]
     package = test.directory / ("mechanism-" + species)
     (package / "regions").mkdir(parents=True)
     (package / "catalog").mkdir()
@@ -409,7 +414,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         server.stop()
 
     def test_production_aquator_rusts_owned_armor_to_floor_without_changing_defense(self):
-        package = mechanism_package(self, "aquator")
+        package = mechanism_package(self, "aquator", unexamined_armor=True)
         server = self.server("--checkpoint-interval", 4096, scenario=package, seed=42)
         player, initial = self.client(actor=1)
         foe, initial_foe = self.client(actor=3)
@@ -417,21 +422,21 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         self.assertFalse(initial["state"]["wizard_game"])
         self.assertEqual(u64(combat(initial_foe)["own_stats"]["hit_dice"]["total"]), 5)
         self.assertEqual(observation(initial_foe)["inventory"], [])
-        item = armor_item(initial)["id"]
-        gear = next(row for row in observation(initial)["interactions"]["inventory"]
+        # Ordinary, found production mail is still unexamined. Wear must
+        # reveal its defensive source without identifying curse/protection.
+        item, = [row["item"]["id"] for row in observation(initial)["ground_items"]
+                 if row["item"]["class"] == "armor"]
+        self.assertIsNone(self.act(player, {"type": "take", "item": item, "quantity": None})["error"])
+        carried, _ = self.advance_until(clients, lambda frames: observation(frames[0])["ready"])
+        gear = next(row for row in observation(carried)["interactions"]["inventory"]
                     if row["item"] == item)
         self.assertIsNone(gear["known_equipment"])
         self.assertIsNone(gear["known_cursed"])
         self.assertIsNone(gear["known_protected"])
-        slot = gear["equipped_slot"]
-        # Authored starting equipment is not an exact-instance numeric witness.
-        # Ordinary removal and wearing observes this armor without identifying
-        # its curse/protection state or changing the production kit.
-        for action in ({"type": "unequip", "item": item},
-                       {"type": "equip", "item": item, "slot": slot}):
-            self.advance_until(clients, lambda frames: observation(frames[0])["ready"])
-            self.assertIsNone(self.act(player, action)["error"])
-            self.advance_until(clients, lambda frames: not frames[0]["intentions"])
+        self.assertEqual(gear["slot"]["id"], "body_armor")
+        slot = 2  # Production Warrior body armor socket.
+        self.assertIsNone(self.act(player, {"type": "equip", "item": item, "slot": slot})["error"])
+        self.advance_until(clients, lambda frames: not frames[0]["intentions"])
         initial, _ = self.advance_until(clients, lambda frames: observation(frames[1])["ready"])
         self.assertEqual(armor_reductions(initial), [2, 2])
         gear = next(row for row in observation(initial)["interactions"]["inventory"]

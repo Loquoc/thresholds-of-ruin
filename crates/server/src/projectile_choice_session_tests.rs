@@ -28,7 +28,23 @@ fn menu_scenario_with_launcher(
         {"archetype":"fixture.primary","quantity":1,"equipped_slot":0},
         {"archetype":"fixture.secondary","quantity":1}
     ]);
-    if wielded {
+    let mut regions = package.region_defs().unwrap();
+    let at = regions[0].anchors["start"];
+    let mut add_floor_stock = |id, archetype: &str, quantity| {
+        regions[0].items.push(
+            serde_json::from_value(json!({
+                "id": id, "at": at, "archetype": archetype, "quantity": quantity
+            }))
+            .unwrap(),
+        );
+    };
+    if concealed_launcher {
+        manifest["characters"][0]["loadout"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        add_floor_stock(40, "fixture.secondary", 1);
+    } else if wielded {
         manifest["characters"][0]["loadout"][1]["equipped_slot"] = json!(10);
     }
     for index in 0..ammunition {
@@ -44,21 +60,76 @@ fn menu_scenario_with_launcher(
                 json!({"appearances":[{"name":"unknown ammunition"}]});
         }
         manifest["archetypes"][&id] = archetype;
-        manifest["characters"][0]["loadout"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"archetype":id,"quantity":2}));
+        if concealed_ammunition && index == 0 {
+            add_floor_stock(41, &id, 2);
+        } else {
+            manifest["characters"][0]["loadout"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"archetype":id,"quantity":2}));
+        }
     }
     scenario.package = Some(Arc::new(
         crate::scenario_package::Package::from_parts(
             serde_json::from_value(manifest).unwrap(),
-            package.region_defs().unwrap(),
+            regions,
             &toml::to_string(package.rules().unwrap().document()).unwrap(),
         )
         .unwrap(),
     ));
     scenario
 }
+fn acquire_concealed_ordinarily(wire: &mut Wire, appearance: &str, wield: bool) {
+    let observation = wire.service.engine.observation(SOURCE).unwrap();
+    let item = observation
+        .ground_items
+        .iter()
+        .find(|row| row.item.name == appearance)
+        .expect("concealed stock on the source's floor")
+        .item
+        .id;
+    let mut actions = vec![Action::Take {
+        item,
+        quantity: None,
+    }];
+    if wield {
+        actions.push(Action::Equip { item, slot: 10 });
+    }
+    for (index, action) in actions.into_iter().enumerate() {
+        let request = wire.request(SOURCE, action);
+        ack(wire.send(SOURCE, &format!("fixture-acquire-{index}"), request));
+        for turn in 0..12 {
+            wire.service.run_until_blocked();
+            let actor = wire.service.engine.next_actor().unwrap();
+            if actor == SOURCE && wire.service.engine.pending_intentions(SOURCE).is_empty() {
+                break;
+            }
+            let wait = wire.request(actor, Action::Wait);
+            ack(wire.send(actor, &format!("fixture-clock-{index}-{turn}"), wait));
+        }
+        assert_eq!(wire.service.engine.next_actor(), Some(SOURCE));
+        assert!(wire.service.engine.pending_intentions(SOURCE).is_empty());
+    }
+    let observation = wire.service.engine.observation(SOURCE).unwrap();
+    let row = observation
+        .inventory
+        .iter()
+        .find(|row| row.id == item)
+        .unwrap();
+    assert!(
+        !row.identified,
+        "ordinary acquisition does not reveal this type"
+    );
+    if wield {
+        assert!(observation
+            .interactions
+            .unwrap()
+            .inventory
+            .iter()
+            .any(|row| row.item == item && row.equipped_slot == Some(10)));
+    }
+}
+
 fn query(phase: ProjectileChoicePhase) -> ProjectileChoiceQuery {
     ProjectileChoiceQuery {
         ability: "fixture.launch".into(),
@@ -238,6 +309,7 @@ fn encoded_launch_menu_explains_known_missing_requirements() {
     // Holding a hidden launcher type is not evidence of a known wielding option.
     let mut hidden =
         Wire::connect(Engine::memory(menu_scenario_with_launcher(1, true, false, false)).unwrap());
+    acquire_concealed_ordinarily(&mut hidden, "unknown weapon", false);
     assert!(fetch(&mut hidden, query(ProjectileChoicePhase::Sources {}))
         .choices
         .is_empty());
@@ -260,6 +332,9 @@ fn encoded_launch_refusal_explains_known_operands_and_hides_unknown_types() {
     ] {
         let scenario = menu_scenario_with_launcher(1, concealed, false, wielded);
         let mut wire = Wire::connect(Engine::memory(scenario).unwrap());
+        if concealed {
+            acquire_concealed_ordinarily(&mut wire, "unknown weapon", wielded);
+        }
         let view = wire.service.engine.observation(SOURCE).unwrap();
         let item = |name| {
             view.inventory
@@ -422,6 +497,7 @@ fn encoded_projectile_choices_require_current_owner_launcher_and_controller_cont
 #[test]
 fn encoded_projectile_choices_withhold_unidentified_type_capabilities() {
     let mut wire = Wire::connect(Engine::memory(menu_scenario(2, false, true)).unwrap());
+    acquire_concealed_ordinarily(&mut wire, "unknown ammunition", false);
     let launcher = launcher(&mut wire);
     let page = fetch(
         &mut wire,
@@ -435,6 +511,7 @@ fn encoded_projectile_choices_withhold_unidentified_type_capabilities() {
         .id;
     assert_eq!(page.choices, [ProjectileChoice::Ammunition { item: known }]);
     let mut wire = Wire::connect(Engine::memory(menu_scenario(1, true, false)).unwrap());
+    acquire_concealed_ordinarily(&mut wire, "unknown weapon", true);
     assert!(fetch(&mut wire, query(ProjectileChoicePhase::Sources {}))
         .choices
         .is_empty());

@@ -7,7 +7,7 @@ import tomllib
 import unittest
 
 from process_harness import ROOT, ProcessTestCase, read_capture
-from test_interactions_process import acquire_unexamined_potions
+from interactions_process_support import acquire_unexamined_potions
 
 
 class AsciiInteractionProcesses(ProcessTestCase):

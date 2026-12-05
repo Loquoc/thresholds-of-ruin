@@ -89,6 +89,10 @@ pub use engine::arena_evaluation;
 mod test_packages;
 
 #[cfg(test)]
+#[path = "../test_support/unexamined_items.rs"]
+mod unexamined_items;
+
+#[cfg(test)]
 use crate as host;
 #[cfg(test)]
 #[path = "../test_support/public_plan.rs"]

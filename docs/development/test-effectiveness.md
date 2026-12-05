@@ -2431,3 +2431,30 @@ paused preparation as an attack. The HUD and Help now share wording based on
 the already disclosed preparation. Native witnesses check an ordinary scout
 interrupting a greatsword removal and an attack, then verify that F8 continues
 the original work instead of admitting a replacement.
+
+### Save 81, starting-stock knowledge, and teleport qualification
+
+PR #167's first full run exposed fixture assumptions the targeted playthroughs
+did not exercise. Count each failure class once, not each test or repeated
+platform failure:
+
+- **Unknown stock placed in starting inventory.** A first-dose, wand,
+  projectile, Identify, corrosion, or bot test that needs an unknown item now
+  acquires it after character creation. Ordinary floor pickup is preferred.
+  Where dark-room or cold-region admission needs tick zero, use the existing
+  journaled wizard grant for the authored recipe, then exercise the device
+  through the ordinary encoded Service. Keep the original knowledge, event,
+  retry, and source-free replay assertions.
+- **Knowledge mismatch in item comparisons.** A real headless test verifies
+  that a fully examined starting stack does not merge with unexamined stock
+  and reveal its facts. The equally unknown case still merges and retains its
+  original carried handle. The ordinary mace used to compare against a guise
+  is unexamined; the comparison still checks every other disclosed field.
+  Spectator comparisons remove known-item facts only from the expected owner
+  projection, never from the actual received frame.
+- **Stale save fixture and test ownership.** Record the archive-81 scenario
+  golden from the production writer and compare against it through the
+  ordinary suite, leaving the archived archive-80 evidence untouched. A
+  process fixture shared across modules lives in support rather than in a
+  different test module. The replacement-rewind test takes its authored
+  floor poison before drinking; it still checks the exact injury and rewind.

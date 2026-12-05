@@ -796,9 +796,54 @@ class ProjectileProcesses(ProcessTestCase):
         acted = self.key(window, "wait")
         self.assertEqual(sum(row.count(wording) for row in acted["messages"]["log"]), 1)
 
-    def test_ascii_pickup_merges_into_the_quivered_stack(self):
-        self.setup_encounter(primary_dagger=True, ground_arrows=3)
+    @non_graphical
+    def test_known_starting_arrows_do_not_identify_or_merge_a_found_stack(self):
+        self.setup_encounter(ground_arrows=3)
         owner, initial = self.client()
+        starter = item(initial, "arrow")
+        self.assertIsNotNone(starter["knowledge"]["enchantments"]["hit"])
+        extra, = [row["item"] for row in view(initial)["ground_items"] if row["item"]["name"] == "arrow"]
+        self.assertIsNone(extra["knowledge"]["enchantments"]["hit"])
+        self.assertIsNone(self.act(owner, {"type": "take", "item": extra["id"], "quantity": None})["error"])
+        self.settle()
+        after = self.request(owner, {"type": "snapshot"})
+        arrows = {row["id"]: row for row in view(after)["inventory"] if row["name"] == "arrow"}
+        self.assertCountEqual((row["quantity"] for row in arrows.values()), ["3", "6"])
+        self.assertEqual(arrows[starter["id"]], starter)
+        self.assertIsNone(next(row for row in arrows.values() if row["quantity"] == "3")
+                          ["knowledge"]["enchantments"]["hit"])
+        self.assertEqual(self.arrow_positions(after), [])
+
+    @non_graphical
+    def test_two_unexamined_arrow_stacks_still_merge_without_new_knowledge(self):
+        self.setup_encounter(ground_arrows=3, unexamined_carried_arrows=True)
+        owner, frame = self.client()
+        carried_id = None
+        for quantity, total in (("6", "6"), ("3", "9")):
+            pile, = [row["item"] for row in view(frame)["ground_items"]
+                     if row["item"]["name"] == "arrow" and row["item"]["quantity"] == quantity]
+            self.assertIsNone(pile["knowledge"]["enchantments"]["hit"])
+            self.assertIsNone(self.act(owner, {"type": "take", "item": pile["id"], "quantity": None})["error"])
+            self.settle()
+            frame = self.request(owner, {"type": "snapshot"})
+            stack, = [row for row in view(frame)["inventory"] if row["name"] == "arrow"]
+            self.assertEqual(stack["quantity"], total)
+            self.assertIsNone(stack["knowledge"]["enchantments"]["hit"])
+            if carried_id is not None:
+                self.assertEqual(stack["id"], carried_id)
+            carried_id = stack["id"]
+        self.assertEqual(self.arrow_positions(frame), [])
+
+    def test_ascii_pickup_merges_into_the_quivered_stack(self):
+        self.setup_encounter(primary_dagger=True, ground_arrows=3, unexamined_carried_arrows=True)
+        owner, initial = self.client()
+        # Equal disclosed instance facts permit consolidation without using the
+        # game to reveal a difference between known and unexamined ammunition.
+        arrows, = [row["item"] for row in view(initial)["ground_items"]
+                   if row["item"]["name"] == "arrow" and row["item"]["quantity"] == "6"]
+        self.assertIsNone(self.act(owner, {"type": "take", "item": arrows["id"], "quantity": None})["error"])
+        self.settle()
+        initial = self.request(owner, {"type": "snapshot"})
         self.assertIsNone(self.act(owner, {"type": "unequip", "item": item(initial, "dagger")["id"]})["error"])
         self.settle()
         self.assertIsNone(self.act(owner, {"type": "equip", "item": item(initial, "shortbow")["id"],

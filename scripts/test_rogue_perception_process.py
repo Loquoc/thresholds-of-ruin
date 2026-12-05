@@ -45,6 +45,9 @@ SEARCH = "rogue.search"
 WITNESS = "Authored perception witness"
 
 
+from unexamined_item_process_support import place_unexamined_start_items, take_unexamined_start_items
+
+
 def perception_package(test, species, arm, *, turn_ticks=25, cancellation=False):
     """Change only fixture geometry/control and the explicitly synthetic victim."""
     source = encounter_sources()
@@ -79,6 +82,8 @@ def perception_package(test, species, arm, *, turn_ticks=25, cancellation=False)
               "chamber": True, "gravity": [0, 0, -1], "anchors": {"start": [1, 2, 0]},
               "actors": [{"id": 3, "at": [2, 2, 0], "archetype": "rogue." + species,
                           "controller": "external"}]}
+    if cancellation:
+        place_unexamined_start_items(manifest, [region], {"rogue.wand_cancellation"})
     package = test.directory / ("perception-" + arm)
     (package / "regions").mkdir(parents=True)
     (package / "catalog").mkdir()
@@ -401,13 +406,15 @@ class RoguePerceptionProcesses(ProcessTestCase):
         player, initial = self.client(actor=1)
         foe, foe_initial = self.client(actor=3)
         self.assertFalse(initial["state"]["wizard_game"])
+        self.assertEqual((tick(initial), tick(foe_initial)), (0, 0))
         if cancellation:
+            initial = take_unexamined_start_items(self, player, (foe,), initial, "wand", 1)
+            foe_initial = self.snapshot(foe)
             self.assertEqual(len(observation(initial)["inventory"]), 1)
             self.assertEqual(observation(initial)["inventory"][0]["class"], "wand")
             self.assertFalse(observation(initial)["inventory"][0]["identified"])
         else:
             self.assertEqual(observation(initial)["inventory"], [])
-        self.assertEqual((tick(initial), tick(foe_initial)), (0, 0))
         return server, (player, foe), (initial, foe_initial)
 
     def advance_until(self, clients, predicate):
