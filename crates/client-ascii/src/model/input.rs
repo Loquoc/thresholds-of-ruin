@@ -316,8 +316,39 @@ impl App {
         if !self.inventory_open {
             return None;
         }
-        if let Input::Key { .. } = input {
-            self.inventory_open = false;
+        if let Input::Key { key } = *input {
+            let (entries, page) = self.inventory_menu();
+            if self.inventory_highlight != entries.get(page.cursor).map(|entry| entry.id) {
+                self.inventory_detail = None;
+            }
+            if let Some(offset) = self.inventory_detail {
+                let lines = entries
+                    .get(page.cursor)
+                    .map_or(0, |entry| entry.detail_rows().len());
+                let size = crate::item_pages::DETAIL_ROWS;
+                let limit = lines.saturating_sub(size);
+                // A refreshed detail can be shorter than the last saved offset.
+                let offset = offset.min(limit);
+                self.inventory_detail = match key {
+                    Key::Escape | Key::Enter => None,
+                    Key::Up => Some(offset.saturating_sub(1)),
+                    Key::Down => Some(offset.saturating_add(1).min(limit)),
+                    Key::OlderHistory => Some(offset.saturating_sub(size)),
+                    Key::RecentHistory => Some(offset.saturating_add(size).min(limit)),
+                    _ => Some(offset),
+                };
+            } else if let Some(cursor) = page.navigate(key) {
+                self.inventory_index = cursor;
+                self.inventory_highlight = entries.get(cursor).map(|entry| entry.id);
+            } else if key == Key::Enter {
+                if let Some(entry) = entries.get(page.cursor) {
+                    self.inventory_index = page.cursor;
+                    self.inventory_highlight = Some(entry.id);
+                    self.inventory_detail = Some(0);
+                }
+            } else {
+                self.inventory_open = false;
+            }
         }
         Some(Effect::None)
     }
@@ -872,12 +903,19 @@ impl App {
         if self.pickup.is_empty() {
             return None;
         }
+        let page = crate::item_pages::Page::new(
+            self.pickup.len(),
+            self.selected,
+            crate::item_pages::PICKER_ROWS,
+        );
+        if let Some(cursor) = page.navigate(key) {
+            self.selected = cursor;
+            return Some(Effect::None);
+        }
         match key {
             Key::Backspace => {
                 self.quantity.pop();
             }
-            Key::Up => self.selected = self.selected.saturating_sub(1),
-            Key::Down => self.selected = (self.selected + 1).min(self.pickup.len() - 1),
             Key::Enter => return Some(self.choose_pickup_row()),
             _ => {}
         }
@@ -885,8 +923,9 @@ impl App {
     }
 
     /// Clear the item picker and any operation it was choosing for.
-    fn close_item_picker(&mut self) {
+    pub(super) fn close_item_picker(&mut self) {
         self.pickup.clear();
+        self.quantity.clear();
         self.applying = false;
         self.item_operation = None;
     }
@@ -1162,6 +1201,9 @@ impl App {
             }
             Key::Inventory => {
                 self.inventory_open = true;
+                self.inventory_highlight = None;
+                self.inventory_index = 0;
+                self.inventory_detail = None;
                 Effect::None
             }
             Key::Stats => {
@@ -1372,19 +1414,7 @@ impl App {
         let Some(state) = &self.state else {
             return Effect::None;
         };
-        let o = &state.state().observation;
-        let mut items: Vec<_> = if dropping {
-            o.inventory.clone()
-        } else {
-            o.ground_items
-                .iter()
-                .filter(|i| i.reachable)
-                .map(|i| i.item.clone())
-                .collect()
-        };
-        // Keep disclosed choice order; opaque identities have no ordinal meaning.
-        let mut seen = std::collections::BTreeSet::new();
-        items.retain(|item| seen.insert(item.id));
+        let items = Self::transfer_rows(&state.state().observation, dropping);
         match items.as_slice() {
             [] => {
                 self.status = if dropping {

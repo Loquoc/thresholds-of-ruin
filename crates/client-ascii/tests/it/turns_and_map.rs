@@ -2649,3 +2649,247 @@ fn server_user_messages_reach_the_top_rows_with_this_clients_keys() {
     }
     render::Canvas::default().draw(&app);
 }
+
+#[test]
+fn inventory_and_drop_picker_page_without_spending_time() {
+    let mut snapshot = snapshot();
+    let o = &mut Arc::make_mut(&mut snapshot.state).observation;
+    let potion = o.inventory[0].clone();
+    let armor = o.inventory[1].clone();
+    for i in 10..40 {
+        o.inventory.push(ItemView {
+            id: super::item_target(i),
+            name: format!("very long fixture potion {i} {}", "x".repeat(160)),
+            ..potion.clone()
+        });
+    }
+    let mut app = App::new();
+    app.role = AccessRole::Player;
+    app.set_state(ClientState::from_snapshot(snapshot.clone()).unwrap());
+    app.ready();
+    let press = |app: &mut App, key| app.input(Input::Key { key });
+    assert_eq!(press(&mut app, Key::Inventory), Effect::None);
+    let (page, _, first) = app.inventory_list();
+    assert_eq!(page, "Page 1/2");
+    assert_eq!(first.len(), 25);
+    assert_eq!(first[0].id, armor.id);
+
+    assert_eq!(press(&mut app, Key::Descend), Effect::None);
+    let (page, highlighted, second) = app.inventory_list();
+    assert_eq!(page, "Page 2/2");
+    let selected = second[highlighted.unwrap()].clone();
+    assert_eq!(press(&mut app, Key::Enter), Effect::None);
+    let details = app.inventory_detail_lines().unwrap();
+    assert!(details.len() > 1);
+    assert!(details.iter().all(|line| line.chars().count() <= 64));
+    let without_spaces = |text: &str| {
+        text.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+    };
+    assert_eq!(
+        without_spaces(&details.concat()),
+        without_spaces(&selected.long())
+    );
+
+    Arc::make_mut(&mut snapshot.state)
+        .observation
+        .inventory
+        .push(ItemView {
+            id: super::item_target(40),
+            ..armor
+        });
+    app.set_state(ClientState::from_snapshot(snapshot.clone()).unwrap());
+    let (_, highlighted, refreshed) = app.inventory_list();
+    assert_eq!(refreshed[highlighted.unwrap()].id, selected.id);
+    assert_eq!(
+        without_spaces(&app.inventory_detail_lines().unwrap().concat()),
+        without_spaces(&selected.long())
+    );
+    Arc::make_mut(&mut snapshot.state)
+        .observation
+        .inventory
+        .retain(|entry| entry.id != selected.id);
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    assert!(
+        app.inventory_detail_lines().is_none(),
+        "a removed item must not retarget details to another"
+    );
+    assert_eq!(press(&mut app, Key::Escape), Effect::None);
+    assert!(!app.inventory_open);
+
+    assert_eq!(press(&mut app, Key::Drop), Effect::None);
+    assert_eq!(app.item_picker_page(), ("Page 1/3".into(), 0..11));
+    assert_eq!(press(&mut app, Key::Descend), Effect::None);
+    assert_eq!(app.item_picker_page(), ("Page 2/3".into(), 11..22));
+    assert_eq!(app.selected, 11);
+    assert_eq!(press(&mut app, Key::Ascend), Effect::None);
+    assert_eq!(app.selected, 0);
+    assert_eq!(app.state.as_ref().unwrap().state().observation.tick, 100);
+}
+
+#[test]
+fn ordinary_transfer_picker_refresh_keeps_the_same_item_across_pages() {
+    let mut start = snapshot();
+    let inventory = &mut Arc::make_mut(&mut start.state).observation.inventory;
+    let potion = inventory[0].clone();
+    for i in 10..35 {
+        inventory.push(ItemView {
+            id: super::item_target(i),
+            name: format!("potion {i}"),
+            quantity: 4,
+            ..potion.clone()
+        });
+    }
+    let mut app = App::new();
+    app.role = AccessRole::Player;
+    app.set_state(ClientState::from_snapshot(start).unwrap());
+    app.ready();
+    let press = |app: &mut App, key| app.input(Input::Key { key });
+    assert_eq!(press(&mut app, Key::Drop), Effect::None);
+    assert_eq!(press(&mut app, Key::Descend), Effect::None);
+    assert_eq!(app.item_picker_page().0, "Page 2/3");
+    let chosen = app.pickup[app.selected].id;
+    assert_eq!(app.input(Input::Text { text: "2".into() }), Effect::None);
+
+    update(&mut app, 1, |o| o.inventory.reverse());
+    assert_eq!(app.item_picker_page().0, "Page 2/3");
+    assert_eq!(app.pickup[app.selected].id, chosen);
+    assert_eq!(app.quantity, "2");
+
+    update(&mut app, 2, |o| {
+        let index = o
+            .inventory
+            .iter()
+            .position(|item| item.id == chosen)
+            .unwrap();
+        let entry = o.inventory.remove(index);
+        o.inventory.insert(0, entry);
+    });
+    assert_eq!(app.item_picker_page().0, "Page 1/3");
+    assert_eq!(app.pickup[app.selected].id, chosen);
+    assert_eq!(app.quantity, "2");
+
+    update(&mut app, 3, |o| {
+        o.inventory.retain(|entry| entry.id != chosen)
+    });
+    assert!(
+        app.pickup.is_empty(),
+        "do not silently retarget an armed transfer"
+    );
+    assert_eq!(press(&mut app, Key::Enter), Effect::None);
+}
+
+#[test]
+fn ordinary_transfer_picker_does_not_follow_a_new_cell_or_unreachable_item() {
+    let mut drop = app();
+    assert_eq!(drop.input(Input::Key { key: Key::Drop }), Effect::None);
+    update(&mut drop, 1, |o| {
+        let cell = o
+            .visible_cells
+            .iter_mut()
+            .find(|c| c.position == o.position)
+            .unwrap();
+        cell.key = "different-physical-cell-same-relative-coordinate".into();
+    });
+    assert!(
+        drop.pickup.is_empty(),
+        "do not carry a drop into another cell"
+    );
+
+    let mut start = snapshot();
+    let ground = &mut Arc::make_mut(&mut start.state).observation.ground_items;
+    let mut second = ground[0].clone();
+    second.item.id = super::item_target(8);
+    ground.push(second);
+    let mut pickup = App::new();
+    pickup.role = AccessRole::Player;
+    pickup.set_state(ClientState::from_snapshot(start).unwrap());
+    pickup.ready();
+    assert_eq!(pickup.input(Input::Key { key: Key::Pickup }), Effect::None);
+    assert_eq!(pickup.pickup.len(), 2);
+    let chosen = pickup.pickup[pickup.selected].id;
+    update(&mut pickup, 1, |o| o.ground_items.reverse());
+    assert_eq!(
+        pickup.pickup.get(pickup.selected).map(|row| row.id),
+        Some(chosen)
+    );
+    update(&mut pickup, 2, |o| {
+        o.ground_items
+            .iter_mut()
+            .find(|row| row.item.id == chosen)
+            .unwrap()
+            .reachable = false;
+    });
+    assert!(
+        pickup.pickup.is_empty(),
+        "do not substitute a reachable stack"
+    );
+}
+
+#[test]
+fn a_refreshed_drop_submits_the_displayed_item_and_explicit_count() {
+    let mut drop = app();
+    update(&mut drop, 1, |o| o.inventory[1].quantity = 3);
+    assert_eq!(drop.input(Input::Key { key: Key::Drop }), Effect::None);
+    assert_eq!(drop.input(Input::Key { key: Key::Down }), Effect::None);
+    let chosen = drop.pickup[drop.selected].id;
+    assert_eq!(drop.input(Input::Text { text: "2".into() }), Effect::None);
+    update(&mut drop, 2, |o| o.inventory.swap(0, 1));
+    assert!(matches!(
+        super::request(drop.input(Input::Key { key: Key::Enter })),
+        Some(Request::Command {
+            command: Command::Act { action: Action::Drop { item, quantity: Some(2) }, .. },
+            ..
+        }) if item == chosen
+    ));
+}
+
+#[test]
+fn inventory_details_wrap_whole_words_and_scroll_to_the_last_line() {
+    let mut snapshot = snapshot();
+    let view = &mut Arc::make_mut(&mut snapshot.state).observation;
+    let armor = view.inventory[1].clone();
+    let first_word = "x".repeat(54);
+    let words = (0..31)
+        .map(|i| format!("label{i:02}{}", "y".repeat(26)))
+        .collect::<Vec<_>>();
+    view.inventory = vec![ItemView {
+        name: format!("{first_word} {}", words.join(" ")),
+        ..armor
+    }];
+    let mut app = App::new();
+    app.role = AccessRole::Player;
+    app.set_state(ClientState::from_snapshot(snapshot.clone()).unwrap());
+    app.ready();
+    let key = |app: &mut App, key| app.input(Input::Key { key });
+    assert_eq!(key(&mut app, Key::Inventory), Effect::None);
+    assert_eq!(key(&mut app, Key::Enter), Effect::None);
+    let top = app.inventory_detail_lines().unwrap();
+    assert!(
+        top[0].ends_with(&first_word),
+        "a fitting word should not split"
+    );
+    assert_eq!(top[1], words[0]);
+    assert_eq!(top.len(), 25);
+    for _ in 0..50 {
+        assert_eq!(key(&mut app, Key::Down), Effect::None);
+    }
+    let bottom = app.inventory_detail_lines().unwrap();
+    assert!(bottom.iter().any(|row| row.contains(&words[30])));
+    assert_eq!(key(&mut app, Key::OlderHistory), Effect::None);
+    assert_eq!(app.inventory_detail_lines().unwrap(), top);
+    assert_eq!(key(&mut app, Key::RecentHistory), Effect::None);
+    assert_eq!(app.inventory_detail_lines().unwrap(), bottom);
+
+    // A refresh of the same item can replace a long set of disclosed details.
+    // Scroll from the effective displayed row, not the old out-of-range offset.
+    Arc::make_mut(&mut snapshot.state).observation.inventory[0].name =
+        format!("{first_word} {}", words[..25].join(" "));
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    assert_eq!(app.inventory_detail_lines().unwrap()[0], words[0]);
+    assert_eq!(key(&mut app, Key::Up), Effect::None);
+    assert!(app.inventory_detail_lines().unwrap()[0].ends_with(&first_word));
+    assert_eq!(app.state.as_ref().unwrap().state().observation.tick, 100);
+    render::Canvas::default().draw(&app);
+}

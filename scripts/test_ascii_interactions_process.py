@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
 import unittest
 
 from process_harness import ROOT, ProcessTestCase, read_capture
@@ -10,6 +11,53 @@ from process_harness import ROOT, ProcessTestCase, read_capture
 
 class AsciiInteractionProcesses(ProcessTestCase):
     graphical = True
+
+    def test_inventory_pages_and_inspects_a_long_name_in_the_native_window(self):
+        from arena_matrix import toml_source
+
+        package = self.directory / "inventory-pages"
+        shutil.copytree(ROOT / "scenarios/tests/interactions", package)
+        scenario = package / "scenario.toml"
+        definition = tomllib.loads(scenario.read_text(encoding="utf-8"))
+        definition["id"] = "inventory-pages"
+        loadout = []
+        suffix = "with words that extend past the edge of the visible inventory row"
+        for i in range(31):
+            key = f"inventory-page-{i:02d}"
+            definition["archetypes"][key] = {
+                "identity": f"item.misc.{key}", "class": "misc", "name": f"keepsake {i:02d} {suffix}",
+            }
+            loadout.append({"archetype": key, "quantity": 1})
+        definition["characters"][0]["loadout"] = loadout
+        scenario.write_text(toml_source(definition), encoding="utf-8")
+        validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                   capture_output=True, text=True, timeout=30)
+        self.assertEqual(validated.returncode, 0, validated.stderr)
+        self.server(scenario=package)
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+        initial = self.ascii_frame(window, lambda frame: frame["state"] and not frame["busy"])
+        native = self.native_keys(window)
+        first = self.native_press(window, native, "i", "inventory")
+        self.assertEqual(first["inventory_page"], "Page 1/2")
+        self.assertEqual(len(first["inventory_rows"]), 25)
+        native("Shift_L", True)
+        try:
+            later = self.native_press(window, native, "period", "descend")
+        finally:
+            native("Shift_L", False)
+        self.assertEqual(later["inventory_page"], "Page 2/2")
+        total = len(initial["state"]["observation"]["inventory"])
+        self.assertGreaterEqual(total, len(loadout))
+        self.assertEqual(len(later["inventory_rows"]), total - 25)
+        self.assertTrue(set(first["inventory_item_ids"]).isdisjoint(later["inventory_item_ids"]))
+        inspected = self.native_press(window, native, "Return", "enter")
+        details = inspected["inventory_detail_rows"]
+        self.assertGreater(len(details), 1)
+        self.assertEqual(" ".join(details), later["inventory_rows"][later["inventory_highlight"]])
+        self.assertTrue(" ".join(details).endswith(suffix))
+        self.assertTrue(all(len(line) <= 64 for line in details))
+        self.assertEqual(inspected["state"], initial["state"])
+        self.assertEqual(inspected["history"], initial["history"])
 
     def test_understone_look_inspects_limestone_in_a_presented_frame(self):
         self.server(scenario="understone-passage", seed=7)
@@ -265,10 +313,11 @@ class AsciiInteractionProcesses(ProcessTestCase):
             row, = [i for i, entry in enumerate(owned) if entry["id"] not in prior_inventory
                     and entry["name"] == item["name"]]
             self.assertEqual(owned[row].get("asset"), item.get("asset"))
-            text = inventory["inventory_rows"][row]
+            visible_row = inventory["inventory_item_ids"].index(owned[row]["id"])
+            text = inventory["inventory_rows"][visible_row]
             self.assertEqual(text[4], glyph)
             self.assertIn(item["name"], text, "item remains recognizable by name without color")
-            assert_pixels_at(pixels, 136, 156 + row * 22, color)
+            assert_pixels_at(pixels, 136, 156 + visible_row * 22, color)
 
         potion_before, glyph, color = witnesses[-1]
         self.assertEqual(potion_before["class"], "potion")
@@ -304,9 +353,10 @@ class AsciiInteractionProcesses(ProcessTestCase):
         item_after = view(inventory_after)["inventory"][row_after]
         self.assertEqual(item_after["identity"], ground_after["identity"])
         self.assertEqual(item_after["asset"], owned_before["asset"])
-        self.assertEqual(inventory_after["inventory_rows"][row_after][4], glyph)
-        self.assertIn(ground_after["name"], inventory_after["inventory_rows"][row_after])
-        assert_pixels_at(read_capture(capture).split(b"\n", 3)[3], 136, 156 + row_after * 22, color)
+        visible_row = inventory_after["inventory_item_ids"].index(item_after["id"])
+        self.assertEqual(inventory_after["inventory_rows"][visible_row][4], glyph)
+        self.assertIn(ground_after["name"], inventory_after["inventory_rows"][visible_row])
+        assert_pixels_at(read_capture(capture).split(b"\n", 3)[3], 136, 156 + visible_row * 22, color)
 
     def test_native_equipment_removal_and_unknown_potion_choices(self):
         self.server(scenario="interactions")

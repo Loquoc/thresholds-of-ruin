@@ -487,6 +487,7 @@ struct FrameFacts {
 fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
     let state = app.state.as_ref();
     let presented = state.map(|state| tor_client_ascii::render::presented_map(app, state));
+    let inventory = app.inventory_open.then(|| app.inventory_list());
     let mut report = serde_json::json!({"type":"frame","frame":facts.frame,
                 "presented_unix_ns":facts.presented_unix_ns,
                 "profile":facts.profile,"window_open":facts.window_open,
@@ -504,7 +505,6 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
     let serde_json::Value::Object(screen_fields) = serde_json::json!({
                 "messages":{"shown":app.messages.shown(app.role!=tor_protocol::AccessRole::Spectator),"more":app.messages.more(),"turn":app.messages.text(),"log":app.messages.log().collect::<Vec<_>>()},
                 "screen":{"pickup":!app.pickup.is_empty(),"inventory":app.inventory_open,"charts":app.charts_open,"help":app.help_page.is_some(),"help_page":app.help_page.map(|page| page.title()),"help_paused_action":app.help_page.and_then(|_| app.paused_action_label()),"stats":app.stats_open,"stats_scroll":app.stats_scroll,"message_log":app.message_log,"look_cursor":app.look_cursor,"running":app.running},
-                "inventory_rows":if app.inventory_open { state.map(|s|tor_client_ascii::inventory_entries(app,&s.state().observation).iter().take(26).map(|entry|entry.long()).collect::<Vec<_>>()) } else { None },
                 "history_rows":app.history_page.as_ref().map(|page|tor_client_ascii::history_lines(&page.entries)
                     .into_iter().skip(app.history_scroll).take(tor_client_ascii::HISTORY_ROWS).collect::<Vec<_>>()),
                 "discovery_rows":app.discovery_rows,
@@ -532,6 +532,16 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
         .as_object_mut()
         .expect("the frame report is an object literal");
     object.extend(screen_fields);
+    let serde_json::Value::Object(inventory_fields) = serde_json::json!({
+"inventory_rows":inventory.as_ref().map(|(_, _, entries)| entries.iter().map(|entry|entry.long()).collect::<Vec<_>>()),
+                "inventory_item_ids":inventory.as_ref().map(|(_, _, entries)| entries.iter().map(|entry|entry.id).collect::<Vec<_>>()),
+                "inventory_page":inventory.as_ref().map(|(page, _, _)| page),
+                "inventory_highlight":inventory.as_ref().and_then(|(_, index, _)| *index),
+                "inventory_detail_rows":app.inventory_open.then(|| app.inventory_detail_lines()).flatten()})
+    else {
+        unreachable!("the inventory report is an object literal");
+    };
+    object.extend(inventory_fields);
     object.insert(
         "close_dialog".into(),
         serde_json::json!(match &app.close_prompt {
