@@ -517,14 +517,12 @@ impl CaveStyle {
     }
 }
 
-/// Sparse per-cell face flags for procedural relief (`relief.ribs`,
-/// `relief.incised`), flat-cut faces (`shell.cut`), and server-assigned
-/// per-face biome styles on shared dividing walls, indexed by TOR observer
-/// face bit (`0..6`).
+/// Sparse per-cell face flags for procedural relief (`relief.ribs`), flat-cut
+/// faces (`shell.cut`), surface marks, and server-assigned per-face biome
+/// styles on shared dividing walls, indexed by TOR observer face bit (`0..6`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FaceStyle {
     pub relief_faces: u8,
-    pub incised_faces: u8,
     pub cut_faces: u8,
     marks: [FaceMarks; 6],
     /// Optional per-face biome style overriding the cell's owning style.
@@ -537,11 +535,15 @@ impl FaceStyle {
         face: u8,
         resolved: &tor_client_common::atmosphere::ResolvedFace<'_>,
     ) {
+        self.set_resolved_parts(face, resolved.form, &resolved.marks);
+    }
+
+    pub fn set_resolved_parts(&mut self, face: u8, form: Option<&str>, marks: &[&str]) {
         let bit = 1 << face;
-        if resolved.form == Some("shell.cut") {
+        if form == Some("shell.cut") {
             self.cut_faces |= bit;
         }
-        for &mark in &resolved.marks {
+        for &mark in marks {
             if mark == "relief.ribs" || mark.starts_with("relief.ribs.") {
                 self.relief_faces |= bit;
             } else {
@@ -583,6 +585,8 @@ pub struct CaveWorld {
     pub face_styles: HashMap<IVec3, FaceStyle>,
     cut_level: Option<i32>,
     pub roof_lips: HashMap<IVec3, RoofLip>,
+    /// Solids grouped by chunk coordinate so `build(chunk)` is O(chunk_solids).
+    chunk_solids: HashMap<IVec3, Vec<(IVec3, Solid)>>,
     displacement: HashMap<IVec3, Vec3>,
 }
 
@@ -638,9 +642,25 @@ impl CaveWorld {
         for cell in blocked.symmetric_difference(&self.blocked) {
             touch(*cell);
         }
+        let solids_changed =
+            solids.len() != self.solids.len() || !dirty.is_empty();
         self.solids = solids;
         self.open = open;
         self.blocked = blocked;
+        if solids_changed {
+            self.chunk_solids.clear();
+            for (&cell, &solid) in &self.solids {
+                self.chunk_solids
+                    .entry(chunk_of(cell))
+                    .or_default()
+                    .push((cell, solid));
+            }
+        }
+        // Keep the lattice displacement cache bounded across level changes.
+        let max_disp = self.solids.len().saturating_mul(32).max(4096);
+        if self.displacement.len() > max_disp {
+            self.displacement.clear();
+        }
         dirty
     }
 
@@ -839,7 +859,7 @@ impl CaveWorld {
     /// stairs). Depending solely on `lattice` guarantees both adjoining biomes
     /// share the exact displaced vertex with zero cracks, breaking up straight
     /// grid-aligned floor transitions.
-    fn floor_biome_wobble(&self, lattice: IVec3) -> Vec3 {
+    fn floor_biome_wobble(&self, lattice: IVec3, pin: f32) -> Vec3 {
         let s = 2 * N;
         if (lattice.y + N).rem_euclid(s) != 0 {
             return Vec3::ZERO;
@@ -850,7 +870,7 @@ impl CaveWorld {
         if !on_x && !on_z {
             return Vec3::ZERO;
         }
-        if self.floor_undulation_scale(lattice) < 0.99 {
+        if pin < 0.99 {
             return Vec3::ZERO;
         }
         let fy = (lattice.y - N).div_euclid(s);
@@ -982,9 +1002,7 @@ impl CaveWorld {
     /// shared by terrain meshing, actors, and ground items.
     pub fn floor_y_offset(&self, world_x: f32, world_z: f32, floor_cell: IVec3) -> f32 {
         let style = self
-            .cell_styles
-            .get(&floor_cell)
-            .copied()
+            .effective_face_style(floor_cell, IVec3::Y)
             .unwrap_or_default();
         let amount = style.form.displacement();
         if amount <= 0.0 {
@@ -1016,20 +1034,33 @@ impl CaveWorld {
 
     pub fn build(&mut self, chunk: IVec3) -> ChunkMeshes {
         let cells: Vec<(IVec3, Solid)> = self
-            .solids
-            .iter()
-            .filter(|(c, _)| chunk_of(**c) == chunk)
-            .map(|(c, s)| (*c, *s))
-            .collect();
+            .chunk_solids
+            .get(&chunk)
+            .cloned()
+            .unwrap_or_default();
+        // Fast-path check: if no blocked cell lies within 2 cells of this chunk,
+        // `floor_undulation_scale` is guaranteed to be 1.0 everywhere in the chunk.
+        let chunk_min = chunk * CHUNK - IVec3::splat(2);
+        let chunk_max = (chunk + IVec3::ONE) * CHUNK + IVec3::splat(2);
+        let chunk_has_nearby_blocked = !self.blocked.is_empty()
+            && self.blocked.iter().any(|b| {
+                b.x >= chunk_min.x
+                    && b.x <= chunk_max.x
+                    && b.y >= chunk_min.y
+                    && b.y <= chunk_max.y
+                    && b.z >= chunk_min.z
+                    && b.z <= chunk_max.z
+            });
         let mut builders =
             std::array::from_fn::<Builder, { CaveSurface::COUNT }, _>(|_| Builder::default());
         let mut crystals = [Builder::default(), Builder::default()];
         let mut lights = Vec::new();
+        let mut cap_edges = Vec::new();
         for (cell, solid) in cells {
             let cell_style = self.cell_styles.get(&cell).copied().unwrap_or_default();
             let tint = cell_style.tint();
             let appearance = Appearance::terrain(solid.seen, solid.lit);
-            let mut cap_edges = Vec::new();
+            cap_edges.clear();
             let level = self.cut_level;
             for d in DIRS {
                 let buried = self.solid(cell + d);
@@ -1051,7 +1082,14 @@ impl CaveWorld {
                 // wall also takes that face's chart state where available.
                 face_rock.coverage = self.open.get(&(cell + d)).copied().unwrap_or(appearance);
                 let first = face_rock.positions.len();
-                self.face(face_rock, cell, d, effective_style.tint(), effective_style);
+                self.face_with_blocked(
+                    face_rock,
+                    cell,
+                    d,
+                    effective_style.tint(),
+                    effective_style,
+                    chunk_has_nearby_blocked,
+                );
                 if level == Some(cell.y) && d.y == 0 {
                     cutaway::slice_edges(
                         &face_rock.positions[first..],
@@ -1131,16 +1169,10 @@ impl CaveWorld {
         }
         let mut finished: [Option<Mesh>; CaveSurface::COUNT] = std::array::from_fn(|i| {
             let surface = CaveSurface::ALL[i];
-            let smooth = matches!(
-                surface,
-                CaveSurface::Sculpted
-                    | CaveSurface::Limestone
-                    | CaveSurface::Basalt
-                    | CaveSurface::Ice
-                    | CaveSurface::Sandstone
-            );
             let builder = std::mem::take(&mut builders[i]);
-            if smooth {
+            if builder.positions.is_empty() {
+                None
+            } else if surface.is_organic_rock() {
                 builder.finish_smoothed(0.62)
             } else {
                 builder.finish()
@@ -1164,7 +1196,21 @@ impl CaveWorld {
         }
     }
 
+    #[cfg(test)]
     fn face(&mut self, out: &mut Builder, cell: IVec3, d: IVec3, dim: Vec3, style: CaveStyle) {
+        let has_blocked = !self.blocked.is_empty();
+        self.face_with_blocked(out, cell, d, dim, style, has_blocked);
+    }
+
+    fn face_with_blocked(
+        &mut self,
+        out: &mut Builder,
+        cell: IVec3,
+        d: IVec3,
+        dim: Vec3,
+        style: CaveStyle,
+        chunk_has_nearby_blocked: bool,
+    ) {
         let u = if d.y != 0 { IVec3::X } else { IVec3::Y };
         let v = d.cross(u);
         // Lattice units are 1/(2N) of a cell, so cell edges land on integers.
@@ -1187,7 +1233,6 @@ impl CaveWorld {
         let face = bevy_dir_to_tor_face(d).expect("cardinal cave face");
         let face_bit = 1u8 << face;
         let has_ribs = (face_style.relief_faces & face_bit) != 0;
-        let has_incised = (face_style.incised_faces & face_bit) != 0;
         let is_cut = (face_style.cut_faces & face_bit) != 0;
         let normal = d.as_vec3();
         let mut form_disp = style.form.displacement();
@@ -1205,20 +1250,24 @@ impl CaveWorld {
                 } else {
                     self.edge_displacement(cell, lattice, form_disp)
                 };
+                let on_floor_plane = (lattice.y + N).rem_euclid(2 * N) == 0;
+                let pin = if on_floor_plane && chunk_has_nearby_blocked {
+                    self.floor_undulation_scale(lattice)
+                } else {
+                    1.0
+                };
                 let mut pos = if amount > 0.0 {
                     let mut organic = self.displaced(lattice) + self.organic_blend(lattice);
                     // Smoothly pin vertical floor undulation around doors/stairs
                     // using a lattice-only falloff so adjacent cells stay watertight.
-                    let pin = self.floor_undulation_scale(lattice);
-                    if pin < 1.0 && (lattice.y + N).rem_euclid(2 * N) == 0 {
+                    if pin < 1.0 && on_floor_plane {
                         organic.y = flat.y + (organic.y - flat.y) * pin;
                     }
                     flat.lerp(organic, amount)
                 } else {
                     flat
                 };
-                pos += self.floor_biome_wobble(lattice);
-                let mut extra_shade = 1.0f32;
+                pos += self.floor_biome_wobble(lattice, pin);
                 if interior {
                     if is_cut {
                         let organic = self.displaced(lattice);
@@ -1226,10 +1275,6 @@ impl CaveWorld {
                     } else if has_ribs {
                         let phase = (i as f32 / N as f32) * std::f32::consts::TAU;
                         pos += normal * (0.06 * phase.sin());
-                    } else if has_incised {
-                        // Crisp recessed floor border inlay (`relief.incised`).
-                        pos -= normal * 0.032;
-                        extra_shade = 0.78;
                     }
                 }
                 grid[i as usize][j as usize] = pos;
@@ -1242,7 +1287,7 @@ impl CaveWorld {
                 let occ = f32::from(u8::from(self.solid(front + su))) * wu
                     + f32::from(u8::from(self.solid(front + sv))) * wv
                     + f32::from(u8::from(self.solid(front + su + sv))) * wu * wv * 0.6;
-                shade[i as usize][j as usize] = ((1.0 - 0.42 * occ).max(0.35)) * extra_shade;
+                shade[i as usize][j as usize] = (1.0 - 0.42 * occ).max(0.35);
                 if !buried {
                     edge_tint[i as usize][j as usize] =
                         self.boundary_vertex_tint(cell, d, u, v, lu, lv, style.surface);
@@ -1275,7 +1320,17 @@ impl CaveWorld {
             let vertical = footwall.unwrap_or(style.support_dir);
             let up_uv = Vec2::new(u.dot(vertical) as f32, v.dot(vertical) as f32);
             let up_uv = if up_uv == Vec2::ZERO { Vec2::Y } else { up_uv };
-            marks.mesh(out, &grid, &shade, dim, normal, up_uv, seed, clearance);
+            marks.mesh(
+                out,
+                &grid,
+                &shade,
+                &edge_tint,
+                dim,
+                normal,
+                up_uv,
+                seed,
+                clearance,
+            );
             return;
         }
         for i in 0..N as usize {
@@ -1490,7 +1545,9 @@ impl CaveWorld {
             .map(|lvl| lvl as f32 - 0.15);
         for (d_idx, d) in SIDES.into_iter().enumerate() {
             let front = cell + d;
-            if self.solid(front) {
+            // Suppress protruding boundary quoins in 1-cell corridors or blocked
+            // doorway/stair/item cells so narrow passages stay uncluttered.
+            if self.solid(front) || self.solid(front + d) || self.blocked.contains(&front) {
                 continue;
             }
             let Some(&cov) = self.open.get(&front) else {

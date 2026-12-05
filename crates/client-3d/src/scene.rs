@@ -442,9 +442,13 @@ fn look(cell: &tor_client_3d_model::Terrain<'_>, surface: crate::cave::CaveSurfa
 }
 
 /// Choose a cardinal yaw rotation for a staircase so its overlapping entry
-/// apron (`+Z` in model space) spills into an open neighbor cell, preferring
-/// to back its upper/closed end (`-Z`) against a solid wall when present.
-fn stair_orientation(b: IVec3, solids: &HashMap<IVec3, Solid>) -> f32 {
+/// apron (`+Z` in model space) spills into an unblocked open neighbor cell,
+/// preferring to back its upper/closed end (`-Z`) against a solid wall when present.
+fn stair_orientation(
+    b: IVec3,
+    solids: &HashMap<IVec3, Solid>,
+    blocked: &HashSet<IVec3>,
+) -> f32 {
     // Candidate forward directions (+Z in local stair space) in camera-preferred order:
     // +Z (south, toward viewer), +X (east), -X (west), -Z (north).
     const CANDIDATES: [(IVec3, f32, IVec3); 4] = [
@@ -457,9 +461,17 @@ fn stair_orientation(b: IVec3, solids: &HashMap<IVec3, Solid>) -> f32 {
     let mut best_score = i32::MIN;
     for (fwd, turn, side) in CANDIDATES {
         let mut score = 0;
-        if !solids.contains_key(&(b + fwd)) {
+        let approach = b + fwd;
+        if !solids.contains_key(&approach) {
             score += 4;
-            if !solids.contains_key(&(b + side)) && !solids.contains_key(&(b - side)) {
+            if !blocked.contains(&approach) {
+                score += 3;
+            }
+            if !solids.contains_key(&(b + side))
+                && !solids.contains_key(&(b - side))
+                && !blocked.contains(&(b + side))
+                && !blocked.contains(&(b - side))
+            {
                 score += 1;
             }
         }
@@ -653,6 +665,7 @@ fn build_cells(
         }
     }
     let mut face_styles = HashMap::new();
+    let mut scratch_marks: Vec<&str> = Vec::new();
     for cell in &view.visible {
         if !cell.wall || cell.visible_faces == 0 {
             continue;
@@ -671,8 +684,13 @@ fn build_cells(
                 continue;
             }
             let face_atmo = view.face_atmosphere(cell, face);
-            let resolved = tor_client_common::atmosphere::resolve_face(cell, face, face_atmo);
-            fs.set_resolved(face, &resolved);
+            let (form, _, _, _, _) = tor_client_common::atmosphere::resolve_face_into(
+                cell,
+                face,
+                face_atmo,
+                &mut scratch_marks,
+            );
+            fs.set_resolved_parts(face, form, &scratch_marks);
             if face_atmo != cell_atmo {
                 fs.set_face_style(face, crate::cave::CaveStyle::from_atmosphere(face_atmo));
             }
@@ -831,7 +849,7 @@ fn build_cells(
             }
             CellLook::StairsUp(surface) => {
                 let model = library.terrain(TerrainProp::StairsUp(*surface), remembered, meshes);
-                let turn = stair_orientation(bevy_cell(at), &game.cave.solids);
+                let turn = stair_orientation(bevy_cell(at), &game.cave.solids, &game.cave.blocked);
                 let light_color = props::architecture::stair_up_light_color(*surface);
                 commands
                     .spawn((
@@ -856,7 +874,7 @@ fn build_cells(
             }
             CellLook::StairsDown(surface) => {
                 let model = library.terrain(TerrainProp::StairsDown(*surface), remembered, meshes);
-                let turn = stair_orientation(bevy_cell(at), &game.cave.solids);
+                let turn = stair_orientation(bevy_cell(at), &game.cave.solids, &game.cave.blocked);
                 let light_color = props::architecture::stair_down_light_color(*surface);
                 commands
                     .spawn((
@@ -2434,18 +2452,34 @@ mod residency_tests {
             key: 1,
         };
         let center = IVec3::ZERO;
+        let empty_blocked = HashSet::new();
         // Open room: prefers +Z (0.0 rad, facing the 3/4 camera).
         let open = HashMap::new();
-        assert!((stair_orientation(center, &open) - 0.0).abs() < 1e-5);
+        assert!((stair_orientation(center, &open, &empty_blocked) - 0.0).abs() < 1e-5);
 
         // Solid wall to the west (-X): backs against -X, faces east (+X = +PI/2).
         let mut west_wall = HashMap::new();
         west_wall.insert(IVec3::NEG_X, solid());
-        assert!((stair_orientation(center, &west_wall) - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        assert!(
+            (stair_orientation(center, &west_wall, &empty_blocked) - std::f32::consts::FRAC_PI_2)
+                .abs()
+                < 1e-5
+        );
 
         // Solid wall to the south (+Z): backs against +Z, faces north (-Z = PI).
         let mut south_wall = HashMap::new();
         south_wall.insert(IVec3::Z, solid());
-        assert!((stair_orientation(center, &south_wall) - std::f32::consts::PI).abs() < 1e-5);
+        assert!(
+            (stair_orientation(center, &south_wall, &empty_blocked) - std::f32::consts::PI).abs()
+                < 1e-5
+        );
+
+        // Blocked cell (door/trap/item) to the south (+Z): avoids spilling onto
+        // or flanking the blocked cell, facing north (-Z = PI) with clear sides.
+        let mut blocked_south = HashSet::new();
+        blocked_south.insert(IVec3::Z);
+        assert!(
+            (stair_orientation(center, &open, &blocked_south) - std::f32::consts::PI).abs() < 1e-5
+        );
     }
 }

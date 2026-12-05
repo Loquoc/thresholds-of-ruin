@@ -6102,7 +6102,7 @@ impl Candidate {
                 let location = adapt::location(*position);
                 let styled = !*wall
                     && package
-                        .and_then(|p| p.region_atmosphere(location.region.0, None))
+                        .and_then(|p| p.location_atmosphere(location, None))
                         .is_some();
                 if styled {
                     let bare = tor_world::FaceOverride::bare_exposure();

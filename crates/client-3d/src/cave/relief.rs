@@ -98,6 +98,7 @@ impl FaceMarks {
         out: &mut Builder,
         grid: &[[Vec3; N as usize + 1]; N as usize + 1],
         shade: &[[f32; N as usize + 1]; N as usize + 1],
+        edge_tint: &[[Vec3; N as usize + 1]; N as usize + 1],
         dim: Vec3,
         normal: Vec3,
         up_uv: Vec2,
@@ -144,8 +145,11 @@ impl FaceMarks {
                 let light = shade[a][b] * weights[0]
                     + shade[c][d] * weights[1]
                     + shade[a + 1][b + 1] * weights[2];
+                let tint = edge_tint[a][b] * weights[0]
+                    + edge_tint[c][d] * weights[1]
+                    + edge_tint[a + 1][b + 1] * weights[2];
                 if edge_i || edge_j {
-                    *vertex = (p, dim * light);
+                    *vertex = (p, dim * light * tint);
                 } else {
                     let uv = Vec2::new(i as f32, j as f32) / side as f32 - Vec2::splat(0.5);
                     let rim = ((0.5 - uv.abs().max_element()) * 8.0).clamp(0.0, 1.0);
@@ -153,7 +157,7 @@ impl FaceMarks {
                     let (height, color) = self.profile(local, offset, phase, seed);
                     *vertex = (
                         p + normal * (height.clamp(-0.19, clearance) * rim),
-                        dim * light * Vec3::ONE.lerp(color, rim),
+                        dim * light * tint * Vec3::ONE.lerp(color, rim),
                     );
                 }
             }

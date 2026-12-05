@@ -352,7 +352,6 @@ fn three_rock_presets_and_relief_cut_styles_produce_distinct_geometry() {
             IVec3::ZERO,
             FaceStyle {
                 relief_faces: 1 << 5,
-                incised_faces: 0,
                 cut_faces: 0,
                 ..Default::default()
             },
@@ -375,7 +374,6 @@ fn three_rock_presets_and_relief_cut_styles_produce_distinct_geometry() {
             IVec3::ZERO,
             FaceStyle {
                 relief_faces: 0,
-                incised_faces: 0,
                 cut_faces: 1 << 5,
                 ..Default::default()
             },
@@ -1151,4 +1149,196 @@ fn face_style_override_floor_does_not_emit_spurious_interior_boundary_doodads() 
             "sub-region overridden floor should not emit parent-biome slabs above y=0.5"
         );
     }
+}
+
+#[test]
+fn marked_face_adjacent_to_biome_seam_preserves_edge_tint_feathering() {
+    let mut cave = CaveWorld::default();
+    let solid = |key| Solid {
+        key,
+        seen: true,
+        lit: true,
+    };
+    let a = IVec3::new(0, 0, 0);
+    let b = IVec3::new(1, 0, 0);
+    cave.update(
+        HashMap::from([(a, solid(10)), (b, solid(20))]),
+        HashMap::from([
+            (a + IVec3::Y, Appearance::Lit),
+            (b + IVec3::Y, Appearance::Lit),
+        ]),
+        HashSet::new(),
+    );
+    let limestone = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Limestone,
+        formations: false,
+        ..Default::default()
+    };
+    let basalt = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Basalt,
+        formations: false,
+        ..Default::default()
+    };
+    let mut fs = FaceStyle::default();
+    fs.set_resolved_parts(5, None, &["cover.growth"]);
+
+    // Baseline: marked limestone cell surrounded only by limestone (no seam).
+    cave.update_styles(
+        HashMap::from([(a, limestone), (b, limestone)]),
+        HashMap::from([(a, fs)]),
+    );
+    let mut same_biome = Builder::default();
+    cave.face(&mut same_biome, a, IVec3::Y, Vec3::ONE, limestone);
+
+    // Seam: neighbor b switches to dark basalt; shared edge vertices on a must darken.
+    cave.update_styles(
+        HashMap::from([(a, limestone), (b, basalt)]),
+        HashMap::from([(a, fs)]),
+    );
+    let mut seam_biome = Builder::default();
+    cave.face(&mut seam_biome, a, IVec3::Y, Vec3::ONE, limestone);
+
+    let seam_edge_luma = |builder: &Builder| -> f32 {
+        let mut sum = 0.0;
+        let mut count = 0;
+        for (p, c) in builder.positions.iter().zip(builder.colors.iter()) {
+            if p[0] > 0.49 {
+                sum += c[0] + c[1] + c[2];
+                count += 1;
+            }
+        }
+        assert!(count > 0);
+        sum / count as f32
+    };
+    assert!(
+        seam_edge_luma(&seam_biome) < seam_edge_luma(&same_biome) * 0.92,
+        "marked face at biome seam should feather toward darker neighbor: same={} seam={}",
+        seam_edge_luma(&same_biome),
+        seam_edge_luma(&seam_biome),
+    );
+}
+
+#[test]
+fn floor_y_offset_honors_top_face_style_override() {
+    let mut cave = CaveWorld::default();
+    let floor = IVec3::new(0, 0, 0);
+    cave.update(
+        HashMap::from([(
+            floor,
+            Solid {
+                key: 7,
+                seen: true,
+                lit: true,
+            },
+        )]),
+        HashMap::from([(floor + IVec3::Y, Appearance::Lit)]),
+        HashSet::new(),
+    );
+    let coursed = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Ancient,
+        formations: false,
+        ..Default::default()
+    };
+    let sculpted = CaveStyle {
+        form: CaveForm::Sculpted,
+        surface: CaveSurface::Limestone,
+        formations: false,
+        ..Default::default()
+    };
+    // Cell itself is flat coursed stone, but its +Y floor face is overridden to sculpted rock.
+    let mut fs = FaceStyle::default();
+    fs.set_face_style(5, sculpted);
+    cave.update_styles(
+        HashMap::from([(floor, coursed)]),
+        HashMap::from([(floor, fs)]),
+    );
+    // Sample a few points on the cell; sculpted floor has non-zero undulation whereas coursed is 0.
+    let max_abs = (-2..=2)
+        .map(|i| cave.floor_y_offset(i as f32 * 0.17, i as f32 * 0.13, floor).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_abs > 1e-4,
+        "floor_y_offset must follow +Y face override displacement, got {max_abs}"
+    );
+}
+
+#[test]
+fn boundary_wall_quoins_are_suppressed_in_one_cell_corridors() {
+    let mut cave = CaveWorld::default();
+    let solid = |key| Solid {
+        key,
+        seen: true,
+        lit: true,
+    };
+    // Wall seam along z=0 between x=0 (Limestone) and x=1 (Basalt), facing +Z (z=1).
+    // Opposite wall at z=2 makes z=1 a 1-cell-wide corridor.
+    let w0 = IVec3::new(0, 0, 0);
+    let w1 = IVec3::new(1, 0, 0);
+    let opp0 = IVec3::new(0, 0, 2);
+    let opp1 = IVec3::new(1, 0, 2);
+    let limestone = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Limestone,
+        formations: false,
+        ..Default::default()
+    };
+    let basalt = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Basalt,
+        formations: false,
+        ..Default::default()
+    };
+
+    // Wide room (no opposite wall at z=2): quoins protrude into z > 0.5.
+    cave.update(
+        HashMap::from([(w0, solid(1)), (w1, solid(2))]),
+        HashMap::from([(IVec3::new(0, 0, 1), Appearance::Lit), (IVec3::new(1, 0, 1), Appearance::Lit)]),
+        HashSet::new(),
+    );
+    cave.update_styles(
+        HashMap::from([(w0, limestone), (w1, basalt)]),
+        HashMap::new(),
+    );
+    let wide = cave.build(IVec3::ZERO);
+    let max_z_in_front = |built: &ChunkMeshes| -> f32 {
+        built
+            .styled_rock
+            .iter()
+            .find(|(s, _)| *s == CaveSurface::Limestone)
+            .and_then(|(_, m)| {
+                let VertexAttributeValues::Float32x3(pts) = m.attribute(Mesh::ATTRIBUTE_POSITION)?
+                else {
+                    return None;
+                };
+                pts.iter()
+                    .filter(|p| p[2] > 0.5 && p[2] < 1.0)
+                    .map(|p| p[2])
+                    .reduce(f32::max)
+            })
+            .unwrap_or(0.5)
+    };
+    assert!(
+        max_z_in_front(&wide) > 0.52,
+        "wide room should emit protruding wall quoins at biome seam"
+    );
+
+    // 1-cell corridor (opposite wall at z=2): quoins are suppressed.
+    cave.update(
+        HashMap::from([(w0, solid(1)), (w1, solid(2)), (opp0, solid(3)), (opp1, solid(4))]),
+        HashMap::from([(IVec3::new(0, 0, 1), Appearance::Lit), (IVec3::new(1, 0, 1), Appearance::Lit)]),
+        HashSet::new(),
+    );
+    cave.update_styles(
+        HashMap::from([(w0, limestone), (w1, basalt), (opp0, limestone), (opp1, basalt)]),
+        HashMap::new(),
+    );
+    let narrow = cave.build(IVec3::ZERO);
+    assert!(
+        max_z_in_front(&narrow) <= 0.501,
+        "1-cell corridor should suppress protruding wall quoins, got {}",
+        max_z_in_front(&narrow)
+    );
 }
