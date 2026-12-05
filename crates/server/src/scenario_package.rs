@@ -5140,8 +5140,7 @@ impl Package {
             .iter()
             .filter_map(|a| a.archetype.clone())
             .collect();
-        let is_maze = r.name.to_ascii_lowercase().contains("maze")
-            || (r.walls.len() * 3 > (r.size[0] * r.size[1]).max(1) as usize);
+        let is_maze = r.name.to_ascii_lowercase().contains("maze");
         let room = tor_scripting::DressRoomInfo {
             id: slot as u32,
             min: [0, 0, 0],

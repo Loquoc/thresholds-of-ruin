@@ -733,7 +733,7 @@ impl CaveStyle {
         let formations = atmo.decorations.iter().any(|r| {
             matches!(
                 r.pattern.as_str(),
-                "formation.crystal" | "formation.spire" | "formation.rubble"
+                "formation.crystal" | "formation.spire"
             )
         });
         // Convert observer-frame TOR gravity `(x, south, up)` to Bevy support normal `(x, up, south)`.

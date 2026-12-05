@@ -389,8 +389,8 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             ..Default::default()
         }),
         "mine.timber" => Some(BiomeDecl {
-            form: Some("shell.planked".into()),
-            surface: Some("wood.timber".into()),
+            form: Some("shell.cut".into()),
+            surface: Some("stone".into()),
             finish: Some("finish.worn".into()),
             tone: Some("warm".into()),
             sound: Some("ambient.quiet".into()),
@@ -398,9 +398,17 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             air: Some("still".into()),
             exposure: Some("exposure.enclosed".into()),
             decorations: vec![
-                decoration("timber_shoring", "relief.beams", Lateral, Moderate, None),
-                decoration("pick_marks", "mark.tool", Lateral, Sparse, None),
+                decoration(
+                    "timber_shoring",
+                    "relief.beams",
+                    Lateral,
+                    DecorationCoverage::Dense,
+                    None,
+                ),
+                decoration("overhead_beams", "relief.beams", Overhead, Moderate, None),
+                decoration("pick_marks", "mark.tool", Lateral, Moderate, None),
                 decoration("mine_rubble", "formation.rubble", Support, Sparse, None),
+                decoration("mine_grit", "cover.scatter", Support, Sparse, None),
             ],
             ..Default::default()
         }),
