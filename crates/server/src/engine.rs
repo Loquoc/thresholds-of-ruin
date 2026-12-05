@@ -3545,12 +3545,13 @@ impl Engine {
                 view.gravity.at(cell.location),
                 cell.frame,
             );
-            let key = (cell.location.region, gravity);
+            let area = package.location_area_index(cell.location);
+            let key = (cell.location.region, area, gravity);
             if let Some(index) = style_cache.get(&key) {
                 return *index;
             }
             let index = package
-                .region_atmosphere(cell.location.region.0, gravity)
+                .location_atmosphere(cell.location, gravity)
                 .and_then(|style| {
                     if let Some(existing) = cell_styles.iter().position(|s| *s == style) {
                         return Some(existing as u8);
@@ -3591,7 +3592,7 @@ impl Engine {
                 .map(std::borrow::Cow::into_owned)
         });
         observation.atmosphere = styled_package.and_then(|package| {
-            package.region_atmosphere(view.observation.location.region.0, view.observer_gravity)
+            package.location_atmosphere(view.observation.location, view.observer_gravity)
         });
         observation.cell_styles = cell_styles;
         observation.charts = view.charts.summaries(

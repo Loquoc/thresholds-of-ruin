@@ -537,6 +537,10 @@ pub struct RegionDef {
     pub openings: Vec<[i32; 3]>,
     #[serde(default)]
     pub places: Vec<PlaceDef>,
+    /// Optional sub-region atmospheric areas overriding the region's biome
+    /// within non-overlapping `[min, max]` boxes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<AreaDef>,
     #[serde(default)]
     pub portals: Vec<Portal>,
     #[serde(default)]
@@ -561,6 +565,42 @@ pub struct RegionDef {
 pub struct Gravity {
     pub at: [i32; 3],
     pub vector: [i32; 3],
+}
+
+/// Sub-region atmospheric area overriding the enclosing region's biome or
+/// atmosphere fields within an inclusive axis-aligned box `[min, max]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaDef {
+    pub id: String,
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<crate::atmosphere::AtmosphereOverride>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub decoration_overrides: BTreeMap<String, crate::atmosphere::DecorationRuleOverride>,
+}
+
+impl AreaDef {
+    pub fn contains(&self, p: tor_world::Position) -> bool {
+        p.x >= self.min[0]
+            && p.x <= self.max[0]
+            && p.y >= self.min[1]
+            && p.y <= self.max[1]
+            && p.z >= self.min[2]
+            && p.z <= self.max[2]
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        self.min[0] <= other.max[0]
+            && other.min[0] <= self.max[0]
+            && self.min[1] <= other.max[1]
+            && other.min[1] <= self.max[1]
+            && self.min[2] <= other.max[2]
+            && other.min[2] <= self.max[2]
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -798,6 +838,8 @@ pub struct IndexedRegion {
     pub size: [i32; 3],
     pub chamber: bool,
     pub zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<AreaDef>,
     pub anchors: BTreeMap<String, [i32; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stair_anchors: Vec<String>,
@@ -845,6 +887,7 @@ impl IndexedRegion {
             size: def.size,
             chamber: def.chamber,
             zone: def.zone.clone(),
+            areas: def.areas.clone(),
             anchors: def.anchors.clone(),
             stair_anchors: def
                 .generate
@@ -2829,23 +2872,54 @@ impl Package {
         region: u64,
         observer_gravity: Option<[i8; 3]>,
     ) -> Option<tor_protocol::AtmosphereView> {
-        let zone_name = self
-            .index
-            .region(region)
+        self.resolve_area_atmosphere(region, None, observer_gravity)
+    }
+
+    /// Index of the sub-region atmospheric area containing `location`, if any.
+    pub fn location_area_index(&self, location: tor_world::Location) -> Option<usize> {
+        let areas = &self.index.region(location.region.0)?.areas;
+        if areas.is_empty() {
+            return None;
+        }
+        areas.iter().position(|area| area.contains(location.position))
+    }
+
+    /// Resolve a specific location's effective atmosphere (`world -> zone -> area`).
+    pub fn location_atmosphere(
+        &self,
+        location: tor_world::Location,
+        observer_gravity: Option<[i8; 3]>,
+    ) -> Option<tor_protocol::AtmosphereView> {
+        let area_idx = self.location_area_index(location);
+        self.resolve_area_atmosphere(location.region.0, area_idx, observer_gravity)
+    }
+
+    fn resolve_area_atmosphere(
+        &self,
+        region: u64,
+        area_idx: Option<usize>,
+        observer_gravity: Option<[i8; 3]>,
+    ) -> Option<tor_protocol::AtmosphereView> {
+        let indexed = self.index.region(region);
+        let zone_name = indexed
             .and_then(|r| r.zone.as_deref())
             .or_else(|| {
                 self.procedural_family(region)
                     .and_then(|(_, f)| f.zone.as_deref())
             });
         let zone = zone_name.and_then(|z| self.manifest.zones.get(z));
+        let area = area_idx.and_then(|i| indexed?.areas.get(i));
         let empty_overrides = BTreeMap::new();
-        crate::atmosphere::resolve_atmosphere(
+        crate::atmosphere::resolve_atmosphere_with_area(
             &self.manifest.biomes,
             self.manifest.biome.as_deref(),
             self.manifest.atmosphere.as_ref(),
             zone.and_then(|z| z.biome.as_deref()),
             zone.and_then(|z| z.atmosphere.as_ref()),
             zone.map_or(&empty_overrides, |z| &z.decoration_overrides),
+            area.and_then(|a| a.biome.as_deref()),
+            area.and_then(|a| a.atmosphere.as_ref()),
+            area.map(|a| &a.decoration_overrides),
             observer_gravity,
         )
         .ok()
@@ -3343,6 +3417,51 @@ impl Package {
                         ReferenceValue::Text(zone),
                     )
                 })?;
+            }
+            if !r.areas.is_empty() {
+                let mut area_ids = BTreeSet::new();
+                let zone = r.zone.as_deref().and_then(|z| self.manifest.zones.get(z));
+                let empty_overrides = BTreeMap::new();
+                for (idx, area) in r.areas.iter().enumerate() {
+                    require(
+                        tor_protocol::valid_token(&area.id) && area_ids.insert(area.id.as_str()),
+                        "Duplicate or invalid sub-region area ID",
+                    )?;
+                    for axis in 0..3 {
+                        require(
+                            area.min[axis] >= 0
+                                && area.min[axis] <= area.max[axis]
+                                && area.max[axis] < r.size[axis],
+                            "Sub-region area bounds must lie within the region",
+                        )?;
+                    }
+                    for prior in &r.areas[..idx] {
+                        require(
+                            !area.overlaps(prior),
+                            "Overlapping sub-region atmospheric areas are not allowed",
+                        )?;
+                    }
+                    if let Some(ov) = &area.atmosphere {
+                        crate::atmosphere::validate_atmosphere_override(
+                            &format!("areas.{}", area.id),
+                            ov,
+                        )
+                        .map_err(fail)?;
+                    }
+                    crate::atmosphere::resolve_atmosphere_with_area(
+                        &self.manifest.biomes,
+                        self.manifest.biome.as_deref(),
+                        self.manifest.atmosphere.as_ref(),
+                        zone.and_then(|z| z.biome.as_deref()),
+                        zone.and_then(|z| z.atmosphere.as_ref()),
+                        zone.map_or(&empty_overrides, |z| &z.decoration_overrides),
+                        area.biome.as_deref(),
+                        area.atmosphere.as_ref(),
+                        Some(&area.decoration_overrides),
+                        Some([0, 0, -1]),
+                    )
+                    .map_err(fail)?;
+                }
             }
             for a in &r.actors {
                 require(

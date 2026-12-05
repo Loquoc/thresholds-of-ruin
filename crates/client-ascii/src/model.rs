@@ -4294,7 +4294,9 @@ pub fn describe(
             .iter()
             .find(|c| c.position.x == x && c.position.y == y && Some(c.position.z) == target_z)
         {
-            let faces = tor_client_common::atmosphere::visible_faces(cell, o.cell_atmosphere(cell));
+            let faces = tor_client_common::atmosphere::visible_faces_for(cell, |face| {
+                o.face_atmosphere(cell, face)
+            });
             for description in tor_client_common::atmosphere::inspect_faces(faces) {
                 out.push(' ');
                 out.push_str(&description);

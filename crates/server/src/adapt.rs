@@ -939,6 +939,51 @@ impl CombatAdapter<'_> {
     }
 }
 
+fn project_boundary_face_styles<T>(
+    visible_faces: u8,
+    cell_offset: w::Position,
+    own_style: Option<u8>,
+    open_by_offset: &std::collections::HashMap<w::Position, T>,
+    mut cell_style: impl FnMut(&T) -> Option<u8>,
+    face_overrides: &mut Vec<p::FaceOverrideView>,
+) {
+    if visible_faces == 0 {
+        return;
+    }
+    for obs_face in 0..6u8 {
+        if visible_faces & (1u8 << obs_face) == 0 {
+            continue;
+        }
+        let Some([dx, dy, dz]) = p::face_normal(obs_face) else {
+            continue;
+        };
+        let front_offset = w::Position {
+            x: cell_offset.x + i32::from(dx),
+            y: cell_offset.y + i32::from(dy),
+            z: cell_offset.z + i32::from(dz),
+        };
+        let Some(front) = open_by_offset.get(&front_offset) else {
+            continue;
+        };
+        let front_style = cell_style(front);
+        if front_style.is_none() || front_style == own_style {
+            continue;
+        }
+        if let Some(existing) = face_overrides.iter_mut().find(|ov| ov.face == obs_face) {
+            if !existing.suppress_procedural && existing.surface.is_none() {
+                existing.style = front_style;
+            }
+        } else {
+            face_overrides.push(p::FaceOverrideView {
+                face: obs_face,
+                style: front_style,
+                ..Default::default()
+            });
+        }
+    }
+    face_overrides.sort_by_key(|ov| ov.face);
+}
+
 /// The picture adaptation, taking cell keys from an observer's key memo.
 pub(crate) fn observation_keyed(
     view: s::Observation,
@@ -974,6 +1019,16 @@ pub(crate) fn observation_keyed(
         .iter()
         .map(|visible| ((visible.location, visible.frame), visible))
         .collect();
+    // Index visible open cells by observer-frame offset once so boundary wall
+    // faces bordering a different biome inherit the room they enclose without
+    // extra world queries.
+    let open_by_offset: std::collections::HashMap<w::Position, &tor_simulation::CellView> = scene
+        .iter()
+        .filter_map(|cell| {
+            let visible = disclosed.get(&(cell.location, cell.rotation))?;
+            (!visible.wall).then_some((cell.offset, *visible))
+        })
+        .collect();
     for cell in scene {
         let Some(&visible) = disclosed.get(&(cell.location, cell.rotation)) else {
             continue;
@@ -986,7 +1041,8 @@ pub(crate) fn observation_keyed(
         } else {
             0
         };
-        let face_overrides = if visible_faces != 0 && !visible.face_overrides.is_empty() {
+        let own_style = cell_style(visible);
+        let mut face_overrides = if visible_faces != 0 && !visible.face_overrides.is_empty() {
             let mut out = Vec::new();
             for (local_face, ov) in &visible.face_overrides {
                 let Some(obs_face) = w::local_face_to_observer(*local_face, cell.rotation) else {
@@ -997,6 +1053,7 @@ pub(crate) fn observation_keyed(
                 }
                 out.push(p::FaceOverrideView {
                     face: obs_face,
+                    style: None,
                     form: ov.form.clone(),
                     surface: ov.surface.clone(),
                     finish: ov.finish.clone(),
@@ -1005,11 +1062,18 @@ pub(crate) fn observation_keyed(
                     suppress_procedural: ov.suppress_procedural,
                 });
             }
-            out.sort_by_key(|ov| ov.face);
             out
         } else {
             Vec::new()
         };
+        project_boundary_face_styles(
+            visible_faces,
+            cell.offset,
+            own_style,
+            &open_by_offset,
+            |front| cell_style(front),
+            &mut face_overrides,
+        );
         visible_cells.push(p::CellView {
             object_presentation: visible
                 .object_presentation
@@ -1019,7 +1083,7 @@ pub(crate) fn observation_keyed(
             asset: if visible.wall { wall } else { floor },
             visible_faces,
             face_overrides,
-            style: cell_style(visible),
+            style: own_style,
             door: visible.door.map(|door| p::DoorView {
                 id: targets.door(door.id),
                 name: door_appearance(visible.door_secret).0.into(),
@@ -2092,5 +2156,82 @@ mod spatial_effect_adapter_tests {
             serde_json::from_value::<p::CombatEventView>(value).unwrap(),
             event
         );
+    }
+}
+
+#[cfg(test)]
+mod boundary_face_style_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn dividing_wall_inherits_neighbor_room_style_per_exposed_face_only() {
+        let wall_offset = w::Position { x: 0, y: 0, z: 0 };
+        // face 0 = -x (own style 0), face 1 = +x (neighbor style 1),
+        // face 3 = +y (neighbor style 2, hidden).
+        let mut open = HashMap::new();
+        open.insert(w::Position { x: 1, y: 0, z: 0 }, Some(1u8));
+        open.insert(w::Position { x: -1, y: 0, z: 0 }, Some(0u8));
+        open.insert(w::Position { x: 0, y: 1, z: 0 }, Some(2u8));
+
+        // Faces 0 (-x) and 1 (+x) are visible; face 3 (+y) is NOT visible.
+        let visible_faces = (1u8 << 0) | (1u8 << 1);
+        let mut overrides = Vec::new();
+        project_boundary_face_styles(
+            visible_faces,
+            wall_offset,
+            Some(0),
+            &open,
+            |&style| style,
+            &mut overrides,
+        );
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].face, 1);
+        assert_eq!(overrides[0].style, Some(1));
+    }
+
+    #[test]
+    fn explicit_surface_or_suppressed_override_preserves_own_substrate() {
+        let wall_offset = w::Position { x: 0, y: 0, z: 0 };
+        // face 0 = -x, face 1 = +x, face 3 = +y
+        let mut open = HashMap::new();
+        open.insert(w::Position { x: -1, y: 0, z: 0 }, Some(1u8));
+        open.insert(w::Position { x: 1, y: 0, z: 0 }, Some(1u8));
+        open.insert(w::Position { x: 0, y: 1, z: 0 }, Some(1u8));
+
+        let visible_faces = (1u8 << 0) | (1u8 << 1) | (1u8 << 3);
+        let mut overrides = vec![
+            // Face 0 (-x): excavated cut surface -> must NOT inherit neighbor style.
+            p::FaceOverrideView {
+                face: 0,
+                surface: Some("shell.cut".into()),
+                ..Default::default()
+            },
+            // Face 1 (+x): procedural suppressed -> must NOT inherit neighbor style.
+            p::FaceOverrideView {
+                face: 1,
+                suppress_procedural: true,
+                ..Default::default()
+            },
+            // Face 3 (+y): mark-only override (no surface, not suppressed) -> SHOULD inherit style.
+            p::FaceOverrideView {
+                face: 3,
+                marks: vec!["chisel".into()],
+                ..Default::default()
+            },
+        ];
+        project_boundary_face_styles(
+            visible_faces,
+            wall_offset,
+            Some(0),
+            &open,
+            |&style| style,
+            &mut overrides,
+        );
+        assert_eq!(overrides.len(), 3);
+        assert_eq!(overrides[0].style, None);
+        assert_eq!(overrides[1].style, None);
+        assert_eq!(overrides[2].style, Some(1));
+        assert_eq!(overrides[2].marks, vec!["chisel"]);
     }
 }

@@ -527,11 +527,43 @@ pub fn resolve_atmosphere(
     decoration_overrides: &BTreeMap<String, DecorationRuleOverride>,
     observer_gravity: Option<[i8; 3]>,
 ) -> Result<Option<AtmosphereView>, String> {
-    let selected_biome = zone_biome.or(world_biome);
+    resolve_atmosphere_with_area(
+        biomes,
+        world_biome,
+        world_override,
+        zone_biome,
+        zone_override,
+        decoration_overrides,
+        None,
+        None,
+        None,
+        observer_gravity,
+    )
+}
+
+/// Resolve the effective [`AtmosphereView`] with optional sub-region area
+/// overrides using single precedence: `world -> zone -> area`.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_atmosphere_with_area(
+    biomes: &BTreeMap<String, BiomeDecl>,
+    world_biome: Option<&str>,
+    world_override: Option<&AtmosphereOverride>,
+    zone_biome: Option<&str>,
+    zone_override: Option<&AtmosphereOverride>,
+    zone_decoration_overrides: &BTreeMap<String, DecorationRuleOverride>,
+    area_biome: Option<&str>,
+    area_override: Option<&AtmosphereOverride>,
+    area_decoration_overrides: Option<&BTreeMap<String, DecorationRuleOverride>>,
+    observer_gravity: Option<[i8; 3]>,
+) -> Result<Option<AtmosphereView>, String> {
+    let selected_biome = area_biome.or(zone_biome).or(world_biome);
+    let area_has_dec = area_decoration_overrides.is_some_and(|m| !m.is_empty());
     if selected_biome.is_none()
         && world_override.is_none()
         && zone_override.is_none()
-        && decoration_overrides.is_empty()
+        && area_override.is_none()
+        && zone_decoration_overrides.is_empty()
+        && !area_has_dec
     {
         return Ok(None);
     }
@@ -567,33 +599,49 @@ pub fn resolve_atmosphere(
     if let Some(ov) = zone_override {
         apply_override(&mut view, ov);
     }
+    if let Some(ov) = area_override {
+        apply_override(&mut view, ov);
+    }
 
     // Apply decoration overrides against the selected recipe's rule IDs.
-    for (rule_id, ov) in decoration_overrides {
-        let Some(pos) = view.decorations.iter().position(|r| r.id == *rule_id) else {
-            return Err(format!(
-                "decoration_override references unknown rule id '{rule_id}'"
-            ));
-        };
-        if ov.enabled == Some(false) {
-            view.decorations.remove(pos);
-            continue;
+    // When an area selects its own biome, only the area's decoration overrides
+    // apply to that new recipe; otherwise zone overrides apply first, then area.
+    let apply_dec = |view: &mut AtmosphereView,
+                     overrides: &BTreeMap<String, DecorationRuleOverride>|
+     -> Result<(), String> {
+        for (rule_id, ov) in overrides {
+            let Some(pos) = view.decorations.iter().position(|r| r.id == *rule_id) else {
+                return Err(format!(
+                    "decoration_override references unknown rule id '{rule_id}'"
+                ));
+            };
+            if ov.enabled == Some(false) {
+                view.decorations.remove(pos);
+                continue;
+            }
+            let rule = &mut view.decorations[pos];
+            if let Some(p) = &ov.pattern {
+                validate_field("pattern", Some(p), Some(PATTERN_ROOTS))?;
+                rule.pattern = p.clone();
+            }
+            if let Some(on) = ov.on {
+                rule.on = on;
+            }
+            if let Some(cov) = ov.coverage {
+                rule.coverage = cov;
+            }
+            if let Some(tone) = &ov.tone {
+                validate_field("tone", Some(tone), None)?;
+                rule.tone = Some(tone.clone());
+            }
         }
-        let rule = &mut view.decorations[pos];
-        if let Some(p) = &ov.pattern {
-            validate_field("pattern", Some(p), Some(PATTERN_ROOTS))?;
-            rule.pattern = p.clone();
-        }
-        if let Some(on) = ov.on {
-            rule.on = on;
-        }
-        if let Some(cov) = ov.coverage {
-            rule.coverage = cov;
-        }
-        if let Some(tone) = &ov.tone {
-            validate_field("tone", Some(tone), None)?;
-            rule.tone = Some(tone.clone());
-        }
+        Ok(())
+    };
+    if area_biome.is_none() {
+        apply_dec(&mut view, zone_decoration_overrides)?;
+    }
+    if let Some(area_dec) = area_decoration_overrides {
+        apply_dec(&mut view, area_dec)?;
     }
 
     view.gravity = observer_gravity;
@@ -800,6 +848,37 @@ mod tests {
     }
 
     #[test]
+    fn sub_region_area_overrides_zone_biome_and_fields_in_single_precedence() {
+        let empty = BTreeMap::new();
+        let zone_ov = AtmosphereOverride {
+            air: Some("cool".into()),
+            ..Default::default()
+        };
+        let area_ov = AtmosphereOverride {
+            tone: Some("frost".into()),
+            ..Default::default()
+        };
+        let resolved = resolve_atmosphere_with_area(
+            &empty,
+            Some("cave.limestone"),
+            None,
+            Some("tube.volcanic"),
+            Some(&zone_ov),
+            &BTreeMap::new(),
+            Some("dungeon.threshold_ruin"),
+            Some(&area_ov),
+            None,
+            Some([0, 0, -1]),
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(resolved.surface.as_deref(), Some("stone.ruin_slate"));
+        assert_eq!(resolved.air.as_deref(), Some("cool"));
+        assert_eq!(resolved.tone.as_deref(), Some("frost"));
+    }
+
+    #[test]
     fn rejects_unknown_biome_unknown_rule_override_and_duplicate_rule_ids() {
         let empty = BTreeMap::new();
         assert!(resolve_atmosphere(
@@ -938,7 +1017,7 @@ mod tests {
         let looks: Vec<String> = presets
             .iter()
             .map(|atmo| {
-                tor_client_common::atmosphere::describe_area_look(Some(atmo), &cells, |_| {
+                tor_client_common::atmosphere::describe_area_look(Some(atmo), &cells, |_, _| {
                     Some(atmo)
                 })
                 .unwrap()

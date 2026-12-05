@@ -2294,7 +2294,7 @@ evidence about gameplay.
 
 ### Raw headless lines compared against completed frames
 
-Protocol 81 omits default cell fields and the headless client prints `state`
+The lean wire protocol omits default cell fields and the headless client prints `state`
 only when it changes. The process harness restores both, so a test that
 compared a raw line, a relayed snapshot or a raw transcript scan with a harness
 frame saw spurious differences: missing `wall`/`lit` keys, a `KeyError`, or a
@@ -2340,7 +2340,7 @@ by the fixes above.
 ### A missing `lit` no longer means unknown
 
 The bot API documented that a cell without `lit` reads as `None` (unknown), and
-two tests (`test_bot_api`, `test_rogue_o_matic`) asserted it. Protocol 81 omits
+two tests (`test_bot_api`, `test_rogue_o_matic`) asserted it. The lean wire protocol omits
 `lit` for every unlit cell, so `None` would have hidden all darkness from the
 bot's light-device decision. The bot already read a missing field as `False`;
 the two tests and the bot guide were stale (one root cause, two methods, one

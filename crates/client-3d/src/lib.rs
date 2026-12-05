@@ -1003,11 +1003,14 @@ impl Default for CameraRig {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CellLook {
     Object(ItemModel),
-    Door,
-    StairsUp,
-    StairsDown,
-    /// A discovered trap, by family once known.
-    Trap(Option<tor_protocol::TrapFamily>),
+    Door {
+        secret: bool,
+        surface: cave::CaveSurface,
+    },
+    StairsUp(cave::CaveSurface),
+    StairsDown(cave::CaveSurface),
+    /// A discovered trap, by family once known, with its floor biome surface.
+    Trap(Option<tor_protocol::TrapFamily>, cave::CaveSurface),
 }
 
 #[derive(Resource)]

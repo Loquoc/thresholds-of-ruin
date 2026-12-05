@@ -424,18 +424,57 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
     game.snap_camera = true;
 }
 
-fn look(cell: &tor_client_3d_model::Terrain<'_>) -> CellLook {
+fn look(cell: &tor_client_3d_model::Terrain<'_>, surface: crate::cave::CaveSurface) -> CellLook {
     if cell.door.is_some() {
-        CellLook::Door
+        CellLook::Door {
+            secret: cell.door_secret,
+            surface,
+        }
     } else if let Some(model) = cell.object_model {
         CellLook::Object(model)
     } else if cell.stairs_up {
-        CellLook::StairsUp
+        CellLook::StairsUp(surface)
     } else if cell.stairs_down {
-        CellLook::StairsDown
+        CellLook::StairsDown(surface)
     } else {
-        CellLook::Trap(cell.trap.flatten())
+        CellLook::Trap(cell.trap.flatten(), surface)
     }
+}
+
+/// Choose a cardinal yaw rotation for a staircase so its overlapping entry
+/// apron (`+Z` in model space) spills into an open neighbor cell, preferring
+/// to back its upper/closed end (`-Z`) against a solid wall when present.
+fn stair_orientation(
+    b: IVec3,
+    solids: &HashMap<IVec3, Solid>,
+) -> f32 {
+    // Candidate forward directions (+Z in local stair space) in camera-preferred order:
+    // +Z (south, toward viewer), +X (east), -X (west), -Z (north).
+    const CANDIDATES: [(IVec3, f32, IVec3); 4] = [
+        (IVec3::Z, 0.0, IVec3::X),
+        (IVec3::X, std::f32::consts::FRAC_PI_2, IVec3::Z),
+        (IVec3::NEG_X, -std::f32::consts::FRAC_PI_2, IVec3::Z),
+        (IVec3::NEG_Z, std::f32::consts::PI, IVec3::X),
+    ];
+    let mut best_turn = 0.0f32;
+    let mut best_score = i32::MIN;
+    for (fwd, turn, side) in CANDIDATES {
+        let mut score = 0;
+        if !solids.contains_key(&(b + fwd)) {
+            score += 4;
+            if !solids.contains_key(&(b + side)) && !solids.contains_key(&(b - side)) {
+                score += 1;
+            }
+        }
+        if solids.contains_key(&(b - fwd)) {
+            score += 2;
+        }
+        if score > best_score {
+            best_score = score;
+            best_turn = turn;
+        }
+    }
+    best_turn
 }
 
 /// Grid (x, south, up) to Bevy cell coordinates (x, up, south).
@@ -462,7 +501,7 @@ fn roof_edges(
         if pos.z < view.feet.z + 2 || ceiling.visible_faces & (1 << 4) == 0 {
             continue;
         }
-        let atmo = view.cell_atmosphere(ceiling);
+        let atmo = view.face_atmosphere(ceiling, 4);
         let face = tor_client_common::atmosphere::resolve_face(ceiling, 4, atmo);
         let style = crate::cave::CaveStyle::from_atmosphere(atmo);
         for (step, wall_face) in [
@@ -514,7 +553,7 @@ fn build_cells(
         .collect();
     let feet_z = view.feet.z;
     let (roof_lips, high_walls) = roof_edges(view, game.offset);
-    let mut wanted: HashMap<IVec3, (CellLook, tor_client_3d_model::Terrain<'_>)> = HashMap::new();
+    let mut wanted: HashMap<IVec3, tor_client_3d_model::Terrain<'_>> = HashMap::new();
     let cells = view.terrain();
     let debug = std::env::var_os("TOR_3D_DEBUG").is_some();
     for cell in cells {
@@ -544,20 +583,30 @@ fn build_cells(
             .or_insert(lighting::Appearance::terrain(seen, cell.lit));
         if cell.trap.is_some() && !(cell.door.is_some() || cell.stairs_up || cell.stairs_down) {
             // A trap lies on open floor; it does not block the way.
-            wanted.entry(at).or_insert((look(&cell), cell));
+            wanted.entry(at).or_insert(cell);
             continue;
         }
         if !(cell.door.is_some() || cell.stairs_up || cell.stairs_down) {
             continue;
         }
         blocked.insert(bevy_cell(at));
-        wanted.entry(at).or_insert((look(&cell), cell));
+        wanted.entry(at).or_insert(cell);
     }
+    let mut prop_surfaces: HashMap<IVec3, crate::cave::CaveSurface> = HashMap::new();
     let mut cell_styles = HashMap::new();
     for cell in &view.visible {
-        let pos = bevy_cell(ivec(cell.position) + game.offset);
+        let grid_at = ivec(cell.position) + game.offset;
+        let pos = bevy_cell(grid_at);
         if !cell.wall || cell.door.is_some() {
             game.remembered_support.remove(&pos);
+            if cell.door.is_some() || cell.stairs_up || cell.stairs_down || cell.trap.is_some() {
+                if let Some(atmo) = view.cell_atmosphere(cell) {
+                    prop_surfaces.insert(
+                        grid_at,
+                        crate::cave::CaveStyle::from_atmosphere(Some(atmo)).surface,
+                    );
+                }
+            }
             continue;
         }
         if let Some(atmo) = view.cell_atmosphere(cell) {
@@ -615,8 +664,8 @@ fn build_cells(
         if dz >= 2 && !high_walls.contains(&ivec(cell.position)) {
             continue;
         }
-        let atmo = view.cell_atmosphere(cell);
-        if atmo.is_none() && cell.face_overrides.is_empty() {
+        let cell_atmo = view.cell_atmosphere(cell);
+        if cell_atmo.is_none() && cell.face_overrides.is_empty() {
             continue;
         }
         let mut fs = crate::cave::FaceStyle::default();
@@ -624,8 +673,12 @@ fn build_cells(
             if cell.visible_faces & (1u8 << face) == 0 {
                 continue;
             }
-            let resolved = tor_client_common::atmosphere::resolve_face(cell, face, atmo);
+            let face_atmo = view.face_atmosphere(cell, face);
+            let resolved = tor_client_common::atmosphere::resolve_face(cell, face, face_atmo);
             fs.set_resolved(face, &resolved);
+            if face_atmo != cell_atmo {
+                fs.set_face_style(face, crate::cave::CaveStyle::from_atmosphere(face_atmo));
+            }
         }
         if fs != crate::cave::FaceStyle::default() {
             let at = ivec(cell.position) + game.offset;
@@ -644,6 +697,25 @@ fn build_cells(
             started.elapsed().as_secs_f64() * 1000.0
         );
     }
+    let wanted: HashMap<IVec3, (CellLook, tor_client_3d_model::Terrain<'_>)> = wanted
+        .into_iter()
+        .map(|(at, cell)| {
+            let b = bevy_cell(at);
+            let surface = prop_surfaces
+                .get(&at)
+                .copied()
+                .or_else(|| {
+                    game.cave
+                        .cell_styles
+                        .get(&(b - IVec3::Y))
+                        .map(|style| style.surface)
+                })
+                .unwrap_or_else(|| {
+                    crate::cave::CaveStyle::from_atmosphere(view.atmosphere.as_ref()).surface
+                });
+            (at, (look(&cell, surface), cell))
+        })
+        .collect();
     let door_leaves = &mut game.door_leaves;
     game.cells.retain(|at, (entity, current, remembered)| {
         let keep = wanted
@@ -657,7 +729,7 @@ fn build_cells(
     });
     let doors: HashSet<IVec3> = wanted
         .iter()
-        .filter(|(_, (look, _))| *look == CellLook::Door)
+        .filter(|(_, (look, _))| matches!(look, CellLook::Door { .. }))
         .map(|(at, _)| *at)
         .collect();
     for (at, (look, cell)) in &wanted {
@@ -689,7 +761,7 @@ fn build_cells(
                     .with_children(|parent| model.attach(parent))
                     .id()
             }
-            CellLook::Door => {
+            CellLook::Door { secret, surface } => {
                 // A door two cells high is drawn once, from its lower cell.
                 if doors.contains(&(at - IVec3::Z)) {
                     continue;
@@ -704,8 +776,19 @@ fn build_cells(
                     std::f32::consts::FRAC_PI_2
                 };
                 let open = cell.door == Some(true);
-                let frame = library.terrain(TerrainProp::DoorFrame, remembered, meshes);
-                let leaf_model = library.terrain(TerrainProp::DoorLeaf, remembered, meshes);
+                let (frame_prop, leaf_prop) = if *secret {
+                    (
+                        TerrainProp::SecretDoorFrame(*surface),
+                        TerrainProp::SecretDoorLeaf(*surface),
+                    )
+                } else {
+                    (
+                        TerrainProp::DoorFrame(*surface),
+                        TerrainProp::DoorLeaf(*surface),
+                    )
+                };
+                let frame = library.terrain(frame_prop, remembered, meshes);
+                let leaf_model = library.terrain(leaf_prop, remembered, meshes);
                 let leaf = commands
                     .spawn((
                         DoorLeaf { open },
@@ -715,6 +798,7 @@ fn build_cells(
                     .with_children(|parent| leaf_model.attach(parent))
                     .id();
                 game.door_leaves.insert(at, leaf);
+                let light_color = props::architecture::door_light_color(*surface);
                 commands
                     .spawn((
                         Transform::from_translation(base)
@@ -723,49 +807,77 @@ fn build_cells(
                     ))
                     .with_children(|parent| {
                         frame.attach(parent);
-                        parent.spawn((
-                            PointLight {
-                                color: props::Accent::Amber.light(),
-                                intensity: 6_000.0,
-                                range: 4.0,
-                                shadows_enabled: false,
-                                ..default()
-                            },
-                            Transform::from_xyz(0.0, 1.7, 0.4),
-                        ));
+                        if !*secret {
+                            parent.spawn((
+                                PointLight {
+                                    color: light_color,
+                                    intensity: 6_000.0,
+                                    range: 4.0,
+                                    shadows_enabled: false,
+                                    ..default()
+                                },
+                                Transform::from_xyz(0.0, 1.7, 0.4),
+                            ));
+                        }
                     })
                     .add_child(leaf)
                     .id()
             }
-            CellLook::Trap(family) => {
-                let model = library.terrain(TerrainProp::Trap(*family), remembered, meshes);
+            CellLook::Trap(family, surface) => {
+                let model =
+                    library.terrain(TerrainProp::Trap(*family, *surface), remembered, meshes);
+                let base = stand_on(&game.cave, at);
                 commands
                     .spawn((Transform::from_translation(base), Visibility::default()))
                     .with_children(|parent| model.attach(parent))
                     .id()
             }
-            CellLook::StairsUp => {
-                let model = library.terrain(TerrainProp::StairsUp, remembered, meshes);
+            CellLook::StairsUp(surface) => {
+                let model = library.terrain(TerrainProp::StairsUp(*surface), remembered, meshes);
+                let turn = stair_orientation(bevy_cell(at), &game.cave.solids);
+                let light_color = props::architecture::stair_up_light_color(*surface);
                 commands
-                    .spawn((Transform::from_translation(base), Visibility::default()))
-                    .with_children(|parent| model.attach(parent))
-                    .id()
-            }
-            CellLook::StairsDown => {
-                let model = library.terrain(TerrainProp::StairsDown, remembered, meshes);
-                commands
-                    .spawn((Transform::from_translation(base), Visibility::default()))
+                    .spawn((
+                        Transform::from_translation(base)
+                            .with_rotation(Quat::from_rotation_y(turn)),
+                        Visibility::default(),
+                    ))
                     .with_children(|parent| {
                         model.attach(parent);
                         parent.spawn((
                             PointLight {
-                                color: Color::srgb(0.3, 0.5, 1.0),
+                                color: light_color,
+                                intensity: 3_500.0,
+                                range: 3.2,
+                                shadows_enabled: false,
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 0.95, 0.45),
+                        ));
+                    })
+                    .id()
+            }
+            CellLook::StairsDown(surface) => {
+                let model = library.terrain(TerrainProp::StairsDown(*surface), remembered, meshes);
+                let turn = stair_orientation(bevy_cell(at), &game.cave.solids);
+                let light_color = props::architecture::stair_down_light_color(*surface);
+                commands
+                    .spawn((
+                        Transform::from_translation(base)
+                            .with_rotation(Quat::from_rotation_y(turn)),
+                        Visibility::default(),
+                    ))
+                    .with_children(|parent| {
+                        model.attach(parent);
+                        parent.spawn((
+                            PointLight {
+                                color: light_color,
                                 intensity: 5_000.0,
                                 range: 3.5,
                                 shadows_enabled: false,
                                 ..default()
                             },
-                            Transform::from_xyz(0.0, -0.6, 0.0),
+                            Transform::from_xyz(0.0, 0.25, 0.05),
                         ));
                     })
                     .id()
@@ -852,6 +964,14 @@ fn rebuild_chunks(
 /// Feet of a creature standing in a cell: on top of the solid cell below.
 pub(super) fn stand(at: IVec3) -> Vec3 {
     world(at) - Vec3::Y * 0.5
+}
+
+/// Cosmetic floor-grounded position on top of undulating cave floors, staying
+/// pinned to `stand(at)` on flat architecture and near doors/stairs.
+fn stand_on(cave: &crate::cave::CaveWorld, at: IVec3) -> Vec3 {
+    let base = stand(at);
+    let floor_cell = bevy_cell(at) - IVec3::Y;
+    base + Vec3::Y * cave.floor_y_offset(base.x, base.z, floor_cell)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -989,7 +1109,7 @@ fn build_actors(
         if !represented.insert(actor.id) {
             continue;
         }
-        let goal = stand(ivec(anchor(actor)) + game.offset);
+        let goal = stand_on(&game.cave, ivec(anchor(actor)) + game.offset);
         // A tall body is fully illuminated only when all its disclosed cells
         // are lit. This avoids lighting dark portions from another body cell.
         let lit = if view
@@ -1674,13 +1794,14 @@ fn build_items(
             if let Some(old) = game.corpses.remove(&item.id) {
                 commands.entity(old.entity).despawn();
             }
+            let grounded = stand_on(&game.cave, at);
             let entity = creatures::corpse::request_corpse(
                 commands,
                 library,
                 meshes,
                 item.corpse_model,
-                stand(at),
-                lying_yaw(game, stand(at)),
+                grounded,
+                lying_yaw(game, grounded),
                 creatures::individual(item.corpse_seed),
             );
             commands.entity(entity).insert((
@@ -1710,7 +1831,13 @@ fn build_items(
         let pile_kinds = &kinds_by_cell[&at];
         if pile_kinds.len() > crate::pile_picker::SMALL_PILE_LIMIT {
             if piled.insert(at) {
-                let entity = spawn_ground_pile(commands, library, meshes, pile_kinds, stand(at));
+                let entity = spawn_ground_pile(
+                    commands,
+                    library,
+                    meshes,
+                    pile_kinds,
+                    stand_on(&game.cave, at),
+                );
                 commands.entity(entity).insert((
                     lit,
                     crate::picking::Pick(tor_client_3d_model::Focus::Cell(item.position)),
@@ -1725,7 +1852,7 @@ fn build_items(
             meshes,
             item.model,
             item.surface,
-            stand(at) + spread,
+            stand_on(&game.cave, at) + spread,
             angle,
         );
         commands.entity(entity).insert((
@@ -2300,5 +2427,30 @@ mod residency_tests {
         let remaining = &world.resource::<Game>().dormant_actors;
         assert_eq!(remaining.len(), 1);
         assert!(remaining.contains_key(&ActorTarget::from_digest([4; 32])));
+    }
+
+    #[test]
+    fn stair_orientation_faces_open_approach_and_backs_against_walls() {
+        let solid = || Solid {
+            seen: true,
+            lit: true,
+            key: 1,
+        };
+        let center = IVec3::ZERO;
+        // Open room: prefers +Z (0.0 rad, facing the 3/4 camera).
+        let open = HashMap::new();
+        assert!((stair_orientation(center, &open) - 0.0).abs() < 1e-5);
+
+        // Solid wall to the west (-X): backs against -X, faces east (+X = +PI/2).
+        let mut west_wall = HashMap::new();
+        west_wall.insert(IVec3::NEG_X, solid());
+        assert!(
+            (stair_orientation(center, &west_wall) - std::f32::consts::FRAC_PI_2).abs() < 1e-5
+        );
+
+        // Solid wall to the south (+Z): backs against +Z, faces north (-Z = PI).
+        let mut south_wall = HashMap::new();
+        south_wall.insert(IVec3::Z, solid());
+        assert!((stair_orientation(center, &south_wall) - std::f32::consts::PI).abs() < 1e-5);
     }
 }

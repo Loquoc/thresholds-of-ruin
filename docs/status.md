@@ -22,7 +22,7 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **81**, save format **80**, scenario format **38**,
+**Current formats:** protocol **82**, save format **80**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
 Unsupported identities are rejected rather than migrated. Save format 80
 records the new throw technique and timing traits in frozen weapon sources.
@@ -41,8 +41,10 @@ Frame Format 7 (bounded zlib framing across `TORB`/`TORR`/`TORH`/`TORP`/`TORS`,
 `TORH` history segments), pools duplicate population actors and item specs,
 encodes world geometry and region navigation maps as strictly ordered tuples,
 and omits empty default archive and record fields.
-Identification results remain available in the turn and History. Protocol 81
-omits default cell fields and unchanged observation-delta sections. The protocol
+Identification results remain available in the turn and History. Protocol 82
+adds optional `FaceOverrideView.style` so shared dividing walls carry each
+enclosed room's or sub-region area's biome on its own face, while omitting
+default cell fields and unchanged observation-delta sections. The protocol
 includes optional area `atmosphere` and solid-cell `visible_faces` / `face_overrides`
 for [scenario atmospherics](plans/scenario-atmospherics.md), alongside
 [read-only command receipt lookup](reference/protocol.md#connection-and-control)

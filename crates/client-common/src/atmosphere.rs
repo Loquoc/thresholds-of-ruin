@@ -328,9 +328,18 @@ pub fn visible_faces<'a>(
     cell: &'a CellView,
     atmosphere: Option<&'a AtmosphereView>,
 ) -> impl Iterator<Item = ResolvedFace<'a>> + 'a {
+    visible_faces_for(cell, move |_| atmosphere)
+}
+
+/// Like [`visible_faces`], resolving each exposed face against its own
+/// server-assigned atmosphere (supporting two-sided dividing walls).
+pub fn visible_faces_for<'a>(
+    cell: &'a CellView,
+    face_atmosphere: impl Fn(u8) -> Option<&'a AtmosphereView> + 'a,
+) -> impl Iterator<Item = ResolvedFace<'a>> + 'a {
     (0..6)
         .filter(move |face| cell.wall && cell.lit && cell.visible_faces & (1 << face) != 0)
-        .map(move |face| resolve_face(cell, face, atmosphere))
+        .map(move |face| resolve_face(cell, face, face_atmosphere(face)))
 }
 
 /// Report each distinct observed face description once, in observation order.
@@ -348,7 +357,7 @@ pub fn inspect_faces<'a>(faces: impl Iterator<Item = ResolvedFace<'a>>) -> Vec<S
 pub fn describe_area_look<'a>(
     atmosphere: Option<&AtmosphereView>,
     cells: &'a [CellView],
-    cell_atmosphere: impl Fn(&CellView) -> Option<&'a AtmosphereView>,
+    face_atmosphere: impl Fn(&CellView, u8) -> Option<&'a AtmosphereView>,
 ) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some((atmosphere, surface)) =
@@ -372,7 +381,7 @@ pub fn describe_area_look<'a>(
     let mut seen_marks: Vec<&'static str> = Vec::new();
     let mut saw_cut = false;
     for cell in cells {
-        for resolved in visible_faces(cell, cell_atmosphere(cell)) {
+        for resolved in visible_faces_for(cell, |face| face_atmosphere(cell, face)) {
             if resolved.overridden && resolved.form == Some("shell.cut") {
                 saw_cut = true;
             }
@@ -594,7 +603,7 @@ mod tests {
         let look = describe_area_look(
             observation.atmosphere.as_ref(),
             &observation.visible_cells,
-            |cell| observation.cell_atmosphere(cell),
+            |cell, face| observation.face_atmosphere(cell, face),
         )
         .unwrap();
         // Near room's ribs must NOT be reported on far-room or unstyled walls.

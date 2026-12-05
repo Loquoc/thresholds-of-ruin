@@ -678,6 +678,8 @@ pub struct Terrain<'a> {
     pub stairs_up: bool,
     pub stairs_down: bool,
     pub door: Option<bool>,
+    /// True when the disclosed door is a discovered secret entrance.
+    pub door_secret: bool,
     /// A discovered trap, by family once that is known.
     pub trap: Option<Option<TrapFamily>>,
     pub seen: bool,
@@ -697,6 +699,20 @@ impl View {
         }
     }
 
+    /// Resolve the effective atmosphere for one visible face of a cell,
+    /// honoring sparse `FaceOverrideView::style` on shared dividing walls.
+    pub fn face_atmosphere(&self, cell: &CellView, face: u8) -> Option<&AtmosphereView> {
+        if let Some(idx) = cell
+            .face_overrides
+            .iter()
+            .find(|ov| ov.face == face)
+            .and_then(|ov| ov.style)
+        {
+            return self.cell_styles.get(idx as usize);
+        }
+        self.cell_atmosphere(cell)
+    }
+
     /// Current cell appearances followed by aligned remembered appearances.
     /// Remembered entries are unlit and carry no live door/item/actor targets.
     /// This iterator does not deduplicate repeated disclosed cell identities.
@@ -712,6 +728,10 @@ impl View {
                 stairs_up: c.stairs_up,
                 stairs_down: c.stairs_down,
                 door: c.door.as_ref().map(|d| d.open),
+                door_secret: c
+                    .door
+                    .as_ref()
+                    .is_some_and(|d| d.name == "secret entrance"),
                 trap: c.trap.as_ref().map(|t| t.family),
                 seen: true,
                 lit: c.lit,
@@ -725,6 +745,10 @@ impl View {
                 stairs_up: c.stairs_up,
                 stairs_down: c.stairs_down,
                 door: c.door.as_ref().map(|d| d.open),
+                door_secret: c
+                    .door
+                    .as_ref()
+                    .is_some_and(|d| d.name == "secret entrance"),
                 trap: c.trap.as_ref().map(|t| t.family),
                 seen: false,
                 lit: false,

@@ -75,7 +75,7 @@ leads down to the Old Cistern. Text's `look` and ASCII's terrain inspection
 describe details on illuminated faces. The same disclosed marks shape the 3D
 surface.
 
-Set `biome` on a zone to reuse one of the three recipes.
+Set `biome` on a zone — or on a sub-region `[[areas]]` box inside a region file — to reuse one of the built-in recipes.
 
 | Recipe | Visible character |
 | --- | --- |
@@ -87,6 +87,8 @@ Set `biome` on a zone to reuse one of the three recipes.
 | `dungeon.threshold_ruin` | Weathered slate ashlar with carved star lozenges, recessed sentinel niches, fractured slabs, coffers and violet amethyst clusters |
 | `forge.ironworks` | Riveted dark iron wall plates, rust and verdigris streaks, recessed floor grating and beam coffers |
 | `tube.volcanic` | Fractured basalt columns, frozen drips, ropy floor ridges, ash and iron stains on cooled stone |
+
+A region file may also declare non-overlapping `[[areas]]` entries (`id`, `min`, `max`, and optional `biome`, `atmosphere`, `decoration_overrides`) to give individual rooms or alcoves within a single region their own biome or atmosphere. Resolution follows `world -> zone -> area` precedence, and an exposed wall face bordering an open cell with a different resolved style inherits that facing style via `FaceOverrideView.style` unless an explicit or carved surface override already covers that face.
 
 Face decorations use a cell's disclosed identity, the face and its recipe.
 They leave the traversable cells, door state and stair connection in the
