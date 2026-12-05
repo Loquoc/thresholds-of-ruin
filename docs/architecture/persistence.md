@@ -405,7 +405,10 @@ explicit z/appearance-reference pairs, with one pair per remembered cell. Plain
 same-region, zero-rotation neighbors use explicit z/mask pairs in the same column
 shape. Masks from 1 through 63 encode only the six witnessed axial neighbors;
 checked coordinate addition reconstructs their targets. Exceptional links and
-ambiguous evidence retain their full explicit records. Witness and child tables
+ambiguous evidence retain their full explicit records. Memory uses the same
+shape: one neighbor row per source cell holds its plain mask and its exceptional
+links ordered by direction, so the codec copies rows instead of expanding or
+regrouping individual links. Witness and child tables
 remain explicit and cross-validated. No run, inferred cell or current-world lookup
 fills missing knowledge. Equal actor-to-map-instance owner directories are pooled
 across snapshots without merging differing owners or historical map values.
