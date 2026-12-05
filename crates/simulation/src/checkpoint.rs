@@ -2373,7 +2373,7 @@ mod navigation_regions {
 /// and rewind boundaries. Only the current, explicit four-table shape is read.
 mod explored_map_regions {
     use super::*;
-    use crate::explored_map::{ChildKey, MapAppearance, Neighbor, Witness};
+    use crate::explored_map::{ChildKey, MapAppearance, Neighbor, NeighborRow, Neighbors, Witness};
     use crate::navigation_map::{RegionBucket, RegionKey, RegionMap};
     use serde::{Deserializer, Serializer};
     use std::rc::Rc;
@@ -2440,14 +2440,14 @@ mod explored_map_regions {
     #[derive(Clone)]
     struct Regions {
         cells: Vec<RegionMap<Location, Shared<MapAppearance>>>,
-        neighbors: Vec<RegionMap<(Location, Direction), Neighbor>>,
+        neighbors: Vec<NeighborRows>,
         witnesses: Vec<RegionMap<Location, Witness>>,
         children: Vec<RegionMap<ChildKey, u8>>,
         instances: Vec<Instance>,
     }
 
     type Cells = RegionMap<Location, Shared<MapAppearance>>;
-    type Neighbors = RegionMap<(Location, Direction), Neighbor>;
+    type NeighborRows = RegionMap<Location, NeighborRow>;
     /// Each row is explicit: one cell or at most six ordinary links. There are
     /// no runs or products of dimensions controlled by checkpoint input.
     type Columns<T> = Vec<(i32, i32, Vec<(i32, T)>)>;
@@ -2506,31 +2506,6 @@ mod explored_map_regions {
         }
     }
 
-    const DIRECTIONS: [Direction; 6] = [
-        Direction::North,
-        Direction::East,
-        Direction::South,
-        Direction::West,
-        Direction::Up,
-        Direction::Down,
-    ];
-    fn plain_target(from: Location, direction: Direction) -> Option<Location> {
-        let (dx, dy, dz) = direction.delta();
-        let p = from.position;
-        Some(Location {
-            region: from.region,
-            position: Position {
-                x: p.x.checked_add(dx)?,
-                y: p.y.checked_add(dy)?,
-                z: p.z.checked_add(dz)?,
-            },
-        })
-    }
-    fn is_plain(from: Location, direction: Direction, edge: &Neighbor) -> bool {
-        matches!(edge, Neighbor::Placed { target, rotation: 0 }
-            if plain_target(from, direction) == Some(*target))
-    }
-
     #[derive(Serialize)]
     struct NeighborRegion {
         region: RegionId,
@@ -2555,66 +2530,56 @@ mod explored_map_regions {
         }
     }
     impl NeighborRegion {
-        fn encode(map: &Neighbors) -> Self {
-            let mut plain = BTreeMap::<Position, u8>::new();
+        fn encode(rows: &NeighborRows) -> Self {
             let mut other = Vec::new();
-            for (&(from, direction), edge) in map.iter() {
-                match DIRECTIONS.iter().position(|d| *d == direction) {
-                    Some(bit) if is_plain(from, direction, edge) => {
-                        *plain.entry(from.position).or_default() |= 1 << bit;
-                    }
-                    _ => other.push(((from, direction), edge.clone())),
-                }
+            for (&from, row) in rows.iter() {
+                other.extend(
+                    row.other()
+                        .iter()
+                        .map(|(d, edge)| ((from, *d), edge.clone())),
+                );
             }
             Self {
-                region: map
+                region: rows
                     .keys()
                     .next()
                     .expect("pooled regions are nonempty")
-                    .0
                     .region,
-                plain: columns(plain),
+                plain: columns(
+                    rows.iter()
+                        .filter(|(_, row)| row.plain() != 0)
+                        .map(|(from, row)| (from.position, row.plain())),
+                ),
                 other,
             }
         }
-        fn decode(self) -> Option<Neighbors> {
-            let mut map = Neighbors::default();
+        fn decode(self) -> Option<NeighborRows> {
+            let mut links = BTreeMap::<Location, (u8, Vec<(Direction, Neighbor)>)>::new();
             expand_columns(self.plain, |position, mask| {
-                if !(1..64).contains(&mask) {
+                if mask == 0 {
                     return None;
                 }
                 let from = Location {
                     region: self.region,
                     position,
                 };
-                for (bit, direction) in DIRECTIONS.into_iter().enumerate() {
-                    if mask & (1 << bit) != 0 {
-                        map.insert(
-                            (from, direction),
-                            Neighbor::Placed {
-                                target: plain_target(from, direction)?,
-                                rotation: 0,
-                            },
-                        );
-                    }
-                }
+                links.insert(from, (mask, Vec::new()));
                 Some(())
             })?;
             let mut previous = None;
             for ((from, direction), edge) in self.other {
                 let key = (from, direction);
-                if from.region != self.region
-                    || !DIRECTIONS.contains(&direction)
-                    || previous.is_some_and(|before| before >= key)
-                    || is_plain(from, direction, &edge)
-                    || map.contains_key(&key)
-                {
+                if from.region != self.region || previous.is_some_and(|before| before >= key) {
                     return None;
                 }
                 previous = Some(key);
-                map.insert(key, edge);
+                links.entry(from).or_default().1.push((direction, edge));
             }
-            map.is_checkpoint_region().then_some(map)
+            let mut rows = NeighborRows::default();
+            for (from, (plain, other)) in links {
+                rows.insert(from, NeighborRow::new(from, plain, other)?);
+            }
+            rows.is_checkpoint_region().then_some(rows)
         }
     }
 
@@ -2770,7 +2735,7 @@ mod explored_map_regions {
             self.cmp(other)
         }
     }
-    impl PoolValue for Neighbor {}
+    impl PoolValue for NeighborRow {}
     impl PoolValue for Witness {}
     impl PoolValue for u8 {}
     impl PoolValue for Shared<MapAppearance> {
@@ -2888,7 +2853,7 @@ mod explored_map_regions {
             .iter()
             .map(|map| Instance {
                 cells: cells.indices(&map.cells),
-                neighbors: neighbors.indices(&map.neighbors),
+                neighbors: neighbors.indices(map.neighbors.rows()),
                 witnesses: witnesses.indices(&map.witnesses),
                 children: children.indices(&map.children),
             })
@@ -2942,7 +2907,10 @@ mod explored_map_regions {
             .map(|instance| {
                 Some(Shared::new(ExploredMap {
                     cells: RegionMap::restore_regions(&instance.cells, &saved.cells)?,
-                    neighbors: RegionMap::restore_regions(&instance.neighbors, &saved.neighbors)?,
+                    neighbors: Neighbors::from_rows(RegionMap::restore_regions(
+                        &instance.neighbors,
+                        &saved.neighbors,
+                    )?),
                     witnesses: RegionMap::restore_regions(&instance.witnesses, &saved.witnesses)?,
                     children: RegionMap::restore_regions(&instance.children, &saved.children)?,
                 }))
@@ -3167,25 +3135,21 @@ mod explored_map_regions {
             let mut neighbor_dependencies = Vec::new();
             for bucket in &saved.neighbors {
                 let mut depends = Dependencies::default();
-                for ((source, direction), edge) in bucket.iter() {
-                    visit!(neighbor_rows);
-                    if !matches!(
-                        direction,
-                        Direction::North
-                            | Direction::East
-                            | Direction::South
-                            | Direction::West
-                            | Direction::Up
-                            | Direction::Down
-                    ) {
-                        return None;
-                    }
+                for (source, row) in bucket.iter() {
+                    // Rows hold only the six axis directions, and plain links
+                    // stay in their source region.
                     depends.cells.insert(source.region);
-                    if let Neighbor::Placed { target, rotation } = edge {
-                        if *rotation >= 24 {
-                            return None;
+                    for _ in 0..row.plain().count_ones() {
+                        visit!(neighbor_rows);
+                    }
+                    for (_, edge) in row.other() {
+                        visit!(neighbor_rows);
+                        if let Neighbor::Placed { target, rotation } = edge {
+                            if *rotation >= 24 {
+                                return None;
+                            }
+                            depends.cells.insert(target.region);
                         }
-                        depends.cells.insert(target.region);
                     }
                 }
                 neighbor_dependencies.push(depends);
@@ -3262,12 +3226,16 @@ mod explored_map_regions {
                 )?;
                 let key = (bucket, dependencies);
                 if !self.valid_neighbors.contains(&key) {
-                    for ((source, _), edge) in self.saved.neighbors[bucket].iter() {
-                        visit!(neighbor_rows);
-                        if !has_cell(&self.saved, directory, *source)
-                            || matches!(edge, Neighbor::Placed { target, .. } if !has_cell(&self.saved, directory, *target))
-                        {
+                    for (&source, row) in self.saved.neighbors[bucket].iter() {
+                        if !has_cell(&self.saved, directory, source) {
                             return None;
+                        }
+                        for (_, edge) in row.links(source) {
+                            visit!(neighbor_rows);
+                            if matches!(edge, Neighbor::Placed { target, .. } if !has_cell(&self.saved, directory, target))
+                            {
+                                return None;
+                            }
                         }
                     }
                     self.valid_neighbors.insert(key);

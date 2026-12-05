@@ -227,7 +227,7 @@ impl<'de> Deserialize<'de> for ExploredMap {
         #[serde(deny_unknown_fields)]
         struct Fields {
             cells: RegionMap<Location, Shared<MapAppearance>>,
-            neighbors: RegionMap<(Location, Direction), Neighbor>,
+            neighbors: Neighbors,
             witnesses: RegionMap<Location, Witness>,
             children: RegionMap<ChildKey, u8>,
         }
@@ -611,6 +611,193 @@ pub(crate) enum Neighbor {
     Ambiguous,
 }
 
+/// Mask bit of one of the six [`DIRECTIONS`] a link may take.
+fn direction_bit(direction: Direction) -> Option<u8> {
+    DIRECTIONS
+        .iter()
+        .position(|d| *d == direction)
+        .map(|bit| 1 << bit)
+}
+
+/// The adjacent cell of the same region, if its coordinates exist.
+pub(crate) fn plain_target(from: Location, direction: Direction) -> Option<Location> {
+    let (dx, dy, dz) = direction.delta();
+    let p = from.position;
+    Some(Location {
+        region: from.region,
+        position: Position {
+            x: p.x.checked_add(dx)?,
+            y: p.y.checked_add(dy)?,
+            z: p.z.checked_add(dz)?,
+        },
+    })
+}
+
+/// A link to the adjacent cell of the same region, without rotation.
+pub(crate) fn is_plain(from: Location, direction: Direction, edge: &Neighbor) -> bool {
+    matches!(edge, Neighbor::Placed { target, rotation: 0 }
+        if plain_target(from, direction) == Some(*target))
+}
+
+/// The links of one source cell. Almost every link is plain, so bit `i` of
+/// `plain` stands for the plain link in `DIRECTIONS[i]`; `other` holds the
+/// remaining links ordered by direction. A direction is in at most one of the
+/// two, and a stored row has at least one link.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct NeighborRow {
+    plain: u8,
+    other: Box<[(Direction, Neighbor)]>,
+}
+
+impl NeighborRow {
+    /// The row for `from`, if canonical: plain links within the six
+    /// directions with existing targets, other links strictly ordered, outside
+    /// `plain` and not plain themselves, and at least one link.
+    pub(crate) fn new(
+        from: Location,
+        plain: u8,
+        other: Vec<(Direction, Neighbor)>,
+    ) -> Option<Self> {
+        if plain >= 1 << DIRECTIONS.len() || (plain == 0 && other.is_empty()) {
+            return None;
+        }
+        for (bit, &direction) in DIRECTIONS.iter().enumerate() {
+            if plain & (1 << bit) != 0 {
+                plain_target(from, direction)?;
+            }
+        }
+        let mut previous = None;
+        for (direction, edge) in &other {
+            let bit = direction_bit(*direction)?;
+            if plain & bit != 0
+                || previous.is_some_and(|before| before >= *direction)
+                || is_plain(from, *direction, edge)
+            {
+                return None;
+            }
+            previous = Some(*direction);
+        }
+        Some(Self {
+            plain,
+            other: other.into_boxed_slice(),
+        })
+    }
+    pub(crate) fn plain(&self) -> u8 {
+        self.plain
+    }
+    pub(crate) fn other(&self) -> &[(Direction, Neighbor)] {
+        &self.other
+    }
+    fn get(&self, from: Location, direction: Direction) -> Option<Neighbor> {
+        if self.plain & direction_bit(direction)? != 0 {
+            return Some(Neighbor::Placed {
+                target: plain_target(from, direction)?,
+                rotation: 0,
+            });
+        }
+        self.other
+            .iter()
+            .find(|(d, _)| *d == direction)
+            .map(|(_, edge)| edge.clone())
+    }
+    /// Links in direction order, which is also their key order.
+    pub(crate) fn links(&self, from: Location) -> impl Iterator<Item = (Direction, Neighbor)> + '_ {
+        DIRECTIONS
+            .into_iter()
+            .filter_map(move |direction| Some((direction, self.get(from, direction)?)))
+    }
+    fn set(&mut self, from: Location, direction: Direction, bit: u8, edge: Neighbor) {
+        self.plain &= !bit;
+        let mut other: Vec<_> = std::mem::take(&mut self.other)
+            .into_vec()
+            .into_iter()
+            .filter(|(d, _)| *d != direction)
+            .collect();
+        if is_plain(from, direction, &edge) {
+            self.plain |= bit;
+        } else {
+            let at = other.partition_point(|(d, _)| *d < direction);
+            other.insert(at, (direction, edge));
+        }
+        self.other = other.into_boxed_slice();
+    }
+}
+
+/// Every link of an explored map, stored as one [`NeighborRow`] per source cell.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Neighbors(RegionMap<Location, NeighborRow>);
+
+impl Neighbors {
+    pub(crate) fn from_rows(rows: RegionMap<Location, NeighborRow>) -> Self {
+        Self(rows)
+    }
+    pub(crate) fn rows(&self) -> &RegionMap<Location, NeighborRow> {
+        &self.0
+    }
+    pub(crate) fn get(&self, &(from, direction): &(Location, Direction)) -> Option<Neighbor> {
+        self.0.get(&from)?.get(from, direction)
+    }
+    /// Records the link from `from` in `direction`, replacing any previous one.
+    /// Links only take the six axis directions; any other is not recorded.
+    pub(crate) fn insert(&mut self, (from, direction): (Location, Direction), edge: Neighbor) {
+        let Some(bit) = direction_bit(direction) else {
+            debug_assert!(false, "explored-map links take the six axis directions");
+            return;
+        };
+        if let Some(row) = self.0.get_mut(&from) {
+            row.set(from, direction, bit, edge);
+        } else {
+            let mut row = NeighborRow::default();
+            row.set(from, direction, bit, edge);
+            self.0.insert(from, row);
+        }
+    }
+    pub(crate) fn iter(&self) -> impl Iterator<Item = ((Location, Direction), Neighbor)> + '_ {
+        self.0.iter().flat_map(|(&from, row)| {
+            row.links(from)
+                .map(move |(direction, edge)| ((from, direction), edge))
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn region(
+        &self,
+        region: tor_world::RegionId,
+    ) -> Option<&crate::navigation_map::RegionBucket<Location, NeighborRow>> {
+        self.0.region(region)
+    }
+    pub(crate) fn region_count(&self) -> usize {
+        self.0.region_count()
+    }
+    pub(crate) fn copy_on_write_entries(&self, (from, _): &(Location, Direction)) -> usize {
+        self.0.copy_on_write_entries(from)
+    }
+}
+
+impl Serialize for Neighbors {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Neighbors {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Clone, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Row {
+            plain: u8,
+            other: Vec<(Direction, Neighbor)>,
+        }
+        let raw = RegionMap::<Location, Row>::deserialize(d)?;
+        let mut rows = RegionMap::default();
+        for (&from, row) in raw.iter() {
+            let row = NeighborRow::new(from, row.plain, row.other.clone())
+                .ok_or_else(|| serde::de::Error::custom("invalid explored-map neighbor row"))?;
+            rows.insert(from, row);
+        }
+        Ok(Self(rows))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Witness {
@@ -670,7 +857,7 @@ impl RegionKey for ChildKey {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExploredMap {
     pub(crate) cells: RegionMap<Location, Shared<MapAppearance>>,
-    pub(crate) neighbors: RegionMap<(Location, Direction), Neighbor>,
+    pub(crate) neighbors: Neighbors,
     pub(crate) witnesses: RegionMap<Location, Witness>,
     pub(crate) children: RegionMap<ChildKey, u8>,
 }
@@ -732,14 +919,13 @@ impl ExploredMap {
         self.cells.iter().all(|(_, appearance)| {
             count(|n| n.validation_cells += 1);
             appearance.valid()
-        }) && self.neighbors.iter().all(|((source, direction), edge)| {
+        }) && self.neighbors.iter().all(|((source, _), edge)| {
             count(|n| n.validation_relations += 1);
-            DIRECTIONS.contains(direction)
-                && self.cells.contains_key(source)
+            self.cells.contains_key(&source)
                 && match edge {
                     Neighbor::Ambiguous => true,
                     Neighbor::Placed { target, rotation } => {
-                        *rotation < 24 && self.cells.contains_key(target)
+                        rotation < 24 && self.cells.contains_key(&target)
                     }
                 }
         }) && self.witnesses.iter().all(|(child, witness)| {
@@ -1274,7 +1460,9 @@ impl Game {
                 .and_then(|m| m.cells.get(at))
                 .is_none_or(|old| &**old != *appearance)
         });
-        neighbors.retain(|key, value| previous.and_then(|m| m.neighbors.get(key)) != Some(value));
+        neighbors.retain(|key, value| {
+            previous.and_then(|m| m.neighbors.get(key)).as_ref() != Some(value)
+        });
         witnesses.retain(|key, value| previous.and_then(|m| m.witnesses.get(key)) != Some(value));
         if appearances.is_empty() && neighbors.is_empty() && witnesses.is_empty() {
             if let Some(map) = self.explored_maps.get(&actor) {
@@ -1563,14 +1751,14 @@ impl Projection<'_> {
             if !self.relation() {
                 return;
             }
-            match self.map.neighbors.get(&(p.at, direction)).cloned() {
+            match self.map.neighbors.get(&(p.at, direction)) {
                 Some(Neighbor::Placed { target, rotation }) if rotation < 24 => {
                     if !self.inverse() {
                         return;
                     }
                     let reverse = opposite(direction).rotated(rotation);
                     if self.map.neighbors.get(&(target, reverse))
-                        == Some(&Neighbor::Placed {
+                        == Some(Neighbor::Placed {
                             target: p.at,
                             rotation: tor_world::inverse_rotation(rotation),
                         })
