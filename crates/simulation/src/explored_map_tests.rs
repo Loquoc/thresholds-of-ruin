@@ -989,3 +989,233 @@ fn saved_item_labels_obey_the_ordinary_source_bounds() {
     value.ground_items[0].appearance = "x".repeat(81);
     assert!(!value.valid());
 }
+
+fn cell(region: u64, x: i32, y: i32, z: i32) -> Location {
+    Location {
+        region: RegionId(region),
+        position: pos(x, y, z),
+    }
+}
+
+#[test]
+fn neighbor_rows_answer_exactly_like_one_entry_per_link() {
+    // Independent model: the former representation, one entry per link.
+    let mut reference = BTreeMap::<(Location, Direction), Neighbor>::new();
+    let mut neighbors = Neighbors::default();
+    let sources: Vec<Location> = [1, 2]
+        .into_iter()
+        .flat_map(|r| (0..3).flat_map(move |x| (0..2).map(move |y| cell(r, x, y, 0))))
+        .chain([cell(1, i32::MAX, 0, 0), cell(1, 0, i32::MIN, 0)])
+        .collect();
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state % bound as u64).unwrap()
+    };
+    for _ in 0..4000 {
+        let from = sources[next(sources.len())];
+        let direction = DIRECTIONS[next(DIRECTIONS.len())];
+        let adjacent = plain_target(from, direction);
+        let edge = match next(5) {
+            // Plain, unless the adjacent coordinate does not exist.
+            0 | 1 => adjacent.map_or(Neighbor::Ambiguous, |target| Neighbor::Placed {
+                target,
+                rotation: 0,
+            }),
+            // Adjacent but rotated.
+            2 => Neighbor::Placed {
+                target: adjacent.unwrap_or(from),
+                rotation: 3,
+            },
+            // Unrotated, but another region or a distant cell.
+            3 => Neighbor::Placed {
+                target: sources[next(sources.len())],
+                rotation: 0,
+            },
+            _ => Neighbor::Ambiguous,
+        };
+        reference.insert((from, direction), edge.clone());
+        neighbors.insert((from, direction), edge);
+        for direction in DIRECTIONS {
+            assert_eq!(
+                neighbors.get(&(from, direction)),
+                reference.get(&(from, direction)).cloned()
+            );
+        }
+    }
+    let links: Vec<_> = neighbors.iter().collect();
+    let expected: Vec<_> = reference.clone().into_iter().collect();
+    assert_eq!(links, expected, "links iterate in key order");
+    // Diagonal directions are never links.
+    assert_eq!(neighbors.get(&(sources[0], Direction::NorthEast)), None);
+    let rows: Vec<_> = neighbors.rows().iter().collect();
+    let sources_with_links: BTreeSet<_> = reference.keys().map(|(from, _)| *from).collect();
+    assert_eq!(
+        rows.len(),
+        sources_with_links.len(),
+        "one stored row per source cell"
+    );
+    for (from, row) in rows {
+        let plain = DIRECTIONS
+            .iter()
+            .filter(|d| {
+                reference
+                    .get(&(*from, **d))
+                    .is_some_and(|e| is_plain(*from, **d, e))
+            })
+            .count();
+        assert_eq!(row.plain().count_ones() as usize, plain);
+        let linked = DIRECTIONS
+            .iter()
+            .filter(|d| reference.contains_key(&(*from, **d)))
+            .count();
+        assert_eq!(row.other().len(), linked - plain);
+    }
+}
+
+#[test]
+fn fully_linked_cells_store_one_plain_row_each() {
+    let mut map = ExploredMap::default();
+    let cells: Vec<_> = (0..3)
+        .flat_map(|x| (0..3).flat_map(move |y| (0..3).map(move |z| cell(1, x, y, z))))
+        .collect();
+    for &at in &cells {
+        map.cells.insert(at, Shared::new(appearance("floor")));
+    }
+    let mut links = 0;
+    for &from in &cells {
+        for direction in DIRECTIONS {
+            let target = plain_target(from, direction).unwrap();
+            if map.cells.contains_key(&target) {
+                map.neighbors.insert(
+                    (from, direction),
+                    Neighbor::Placed {
+                        target,
+                        rotation: 0,
+                    },
+                );
+                links += 1;
+            }
+        }
+    }
+    assert_eq!(links, 3 * 3 * 3 * 6 - 6 * 9);
+    assert_eq!(map.neighbors.iter().count(), links);
+    assert_eq!(map.neighbors.rows().iter().count(), cells.len());
+    assert!(map
+        .neighbors
+        .rows()
+        .iter()
+        .all(|(_, row)| row.other().is_empty()));
+    assert!(map.structurally_valid());
+    // A replaced link leaves the plain mask and returns on replacement.
+    let (from, east) = (cell(1, 1, 1, 1), Direction::East);
+    map.neighbors.insert((from, east), Neighbor::Ambiguous);
+    assert_eq!(map.neighbors.get(&(from, east)), Some(Neighbor::Ambiguous));
+    assert_eq!(
+        map.neighbors
+            .rows()
+            .get(&from)
+            .unwrap()
+            .plain()
+            .count_ones(),
+        5
+    );
+    let target = cell(1, 2, 1, 1);
+    map.neighbors.insert(
+        (from, east),
+        Neighbor::Placed {
+            target,
+            rotation: 0,
+        },
+    );
+    assert_eq!(map.neighbors.rows().get(&from).unwrap().plain(), 0b11_1111);
+    assert!(map.neighbors.rows().get(&from).unwrap().other().is_empty());
+    assert_eq!(map.neighbors.iter().count(), links);
+}
+
+#[test]
+fn explored_map_codec_rejects_noncanonical_neighbor_rows() {
+    let mut map = ExploredMap::default();
+    for x in 0..3 {
+        map.cells
+            .insert(cell(1, x, 0, 0), Shared::new(appearance("floor")));
+    }
+    let (a, b) = (cell(1, 0, 0, 0), cell(1, 1, 0, 0));
+    map.neighbors.insert(
+        (a, Direction::East),
+        Neighbor::Placed {
+            target: b,
+            rotation: 0,
+        },
+    );
+    map.neighbors
+        .insert((a, Direction::South), Neighbor::Ambiguous);
+    map.neighbors.insert(
+        (a, Direction::Up),
+        Neighbor::Placed {
+            target: b,
+            rotation: 5,
+        },
+    );
+    let good = serde_json::to_value(&map).unwrap();
+    let row = &good["neighbors"][0][1][0][1];
+    assert_eq!(
+        row,
+        &serde_json::json!({
+            "plain": 0b10,
+            "other": [["South", {"kind": "ambiguous"}],
+                      ["Up", {"kind": "placed", "target": b, "rotation": 5}]],
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<ExploredMap>(good.clone()).unwrap(),
+        map
+    );
+    let reject = |plain: serde_json::Value, other: serde_json::Value| {
+        let mut bad = good.clone();
+        bad["neighbors"][0][1][0][1] = serde_json::json!({"plain": plain, "other": other});
+        assert!(
+            serde_json::from_value::<ExploredMap>(bad).is_err(),
+            "{plain} {other}"
+        );
+    };
+    let placed = |target: Location, rotation: u8| serde_json::json!({"kind": "placed", "target": target, "rotation": rotation});
+    // Empty row and a mask outside the six directions.
+    reject(serde_json::json!(0), serde_json::json!([]));
+    reject(serde_json::json!(64), serde_json::json!([]));
+    // A plain link stored as another link, alone or beside its mask.
+    reject(
+        serde_json::json!(0),
+        serde_json::json!([["East", placed(b, 0)]]),
+    );
+    reject(
+        serde_json::json!(1),
+        serde_json::json!([["East", placed(b, 0)]]),
+    );
+    // A direction both plain and other, and other links out of order.
+    reject(
+        serde_json::json!(0b10),
+        serde_json::json!([["East", {"kind": "ambiguous"}]]),
+    );
+    reject(
+        serde_json::json!(0),
+        serde_json::json!([["Up", {"kind": "ambiguous"}], ["South", {"kind": "ambiguous"}]]),
+    );
+    reject(
+        serde_json::json!(0),
+        serde_json::json!([["South", {"kind": "ambiguous"}], ["South", {"kind": "ambiguous"}]]),
+    );
+    // Diagonal directions are not links.
+    reject(
+        serde_json::json!(0),
+        serde_json::json!([["NorthEast", {"kind": "ambiguous"}]]),
+    );
+    // A plain link must have an adjacent coordinate: West of the last column
+    // exists, East of it does not.
+    let at_edge =
+        |plain: u8| serde_json::json!([[1, [[[i32::MAX, 0, 0], {"plain": plain, "other": []}]]]]);
+    assert!(serde_json::from_value::<Neighbors>(at_edge(0b1000)).is_ok());
+    assert!(serde_json::from_value::<Neighbors>(at_edge(0b10)).is_err());
+}
