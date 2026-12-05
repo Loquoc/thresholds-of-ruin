@@ -339,7 +339,6 @@ pub(crate) fn invoke(
 mod tests {
     use super::*;
     use crate::{Program, Runtime, RuntimeConfig, ScriptSource};
-    use std::sync::Arc;
 
     #[test]
     fn rogue_biomes_script_is_deterministic_and_progresses_across_depths() {
