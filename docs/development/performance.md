@@ -2180,6 +2180,32 @@ Every deterministic count matched except the intended ones: 955,656 of
 Save time (n=3 per side) read +13.7% p50; the change does not touch saving, and
 three samples do not establish a direction.
 
+### Resolved anatomy and projection validation
+
+Per-action observer projection validation looked up every anatomy socket by
+name in the rules, for every observer, on both the committed game and the
+candidate. A callgrind profile of 16 active-mob steps on `main` attributed 11.7%
+of all instructions to that validation, 9.4% to the B-tree slot searches alone
+(12 per call, about 311 instructions each). Actors now hold a resolved
+`Anatomy`, so the check is a type invariant; rules index definitions in hash
+maps. See
+[observer projection validation](../architecture/simulation.md#observer-projection-validation).
+
+Measured on December 5, 2026 in a Linux cloud container with
+`scripts/perf_compare.py origin/main --case active-mobs --rounds 3 --order balanced`
+(`main` `c2e7b3f`, 3 ABBA rounds, `r20-ai100-s64`):
+
+| Metric | n | `main` p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| Player cycle | 192 | 288.1 / 354.9 ms | 270.1 / 327.4 ms (−6.2% / −7.7%) |
+| AI command | 38,100 | 1.174 / 2.072 ms | 1.076 / 1.916 ms (−8.3% / −7.5%) |
+| Workload | 3 | 18,297 / 19,135 ms | 17,186 / 17,540 ms (−6.1% / −8.3%) |
+
+Every deterministic count matched. Both sides ran slower than the
+[previous comparison](#witnessed-preparation-availability) on the same machine
+fingerprint, so compare only within one run. The player cycle remains above
+the 200 ms a 5Hz move allows.
+
 ### Population checkpoint size regression
 
 The deterministic
