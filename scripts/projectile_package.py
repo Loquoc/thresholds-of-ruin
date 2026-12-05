@@ -78,7 +78,7 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
     if short_ranges:
         # Keep the inside and outside boundaries of both deliveries in sight.
         dagger = items["items"]["rogue.dagger"]["equipment"]["weapon_profile"]
-        thrown = next(trait for trait in dagger["expert_traits"]["add"] if trait["kind"] == "thrown")
+        thrown = next(trait for trait in dagger["base_traits"] if trait["kind"] == "thrown")
         thrown["range"] = {"short_feet": 5, "long_feet": 10}
         bow = items["items"]["rogue.shortbow"]["equipment"]["weapon_profile"]
         bow["launcher"]["range"] = {"short_feet": 10, "long_feet": 15}

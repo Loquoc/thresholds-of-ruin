@@ -1673,6 +1673,14 @@ fn projectile_capture_uses_exact_payload_damage_and_both_enchantments_once() {
 fn projectile_throw_fixture(
     qualification: Option<crate::conditions::TokenQualification>,
 ) -> (Game, ProjectilePlan) {
+    projectile_throw_fixture_with_profile(qualification, |_| {}, false)
+}
+
+fn projectile_throw_fixture_with_profile(
+    qualification: Option<crate::conditions::TokenQualification>,
+    configure: impl FnOnce(&mut WeaponProfileSpec),
+    expert: bool,
+) -> (Game, ProjectilePlan) {
     use crate::projectile_profiles::ProjectileDeliveryKind;
     let throw = AbilityId::new("fixture.throw").unwrap();
     let mut game = fixture_sources(
@@ -1701,20 +1709,24 @@ fn projectile_throw_fixture(
         },
     );
     let item = equip_configured(&mut game, 0, false, |item| {
-        item.equipment
+        let profile = item
+            .equipment
             .as_mut()
             .unwrap()
             .weapon_profile
             .as_mut()
-            .unwrap()
-            .base_traits
-            .push(WeaponTrait::Thrown {
-                range: crate::weapon_profiles::RangeBands {
-                    short_feet: 20,
-                    long_feet: 60,
-                },
-            });
+            .unwrap();
+        profile.base_traits.push(WeaponTrait::Thrown {
+            range: crate::weapon_profiles::RangeBands {
+                short_feet: 20,
+                long_feet: 60,
+            },
+        });
+        configure(profile);
     });
+    if expert {
+        trained(&mut game);
+    }
     let mut outcome = game.actor_outcome(ActorId(1)).unwrap();
     let combat = outcome.state.combat.as_mut().unwrap();
     let mut creature = combat.creature().clone();
@@ -1742,6 +1754,49 @@ fn projectile_throw_fixture(
         )
         .unwrap();
     (game, plan)
+}
+
+#[test]
+fn projectile_technique_is_frozen_and_independent_of_distance_and_distraction() {
+    use crate::weapon_profiles::WeaponTraitKind;
+    let configure = |profile: &mut WeaponProfileSpec| {
+        profile.base_traits.push(WeaponTrait::ThrowDisadvantage);
+        profile
+            .expert_traits
+            .remove
+            .push(WeaponTraitKind::ThrowDisadvantage);
+    };
+    let (mut game, mut pending) = projectile_throw_fixture_with_profile(None, configure, false);
+    let (trained_game, mut fresh) = projectile_throw_fixture_with_profile(None, configure, true);
+    trained(&mut game);
+    for (plan, rules, technique) in [
+        (&mut pending, game.content.rules(), 1),
+        (&mut fresh, trained_game.content.rules(), 0),
+    ] {
+        for threatened in [false, true] {
+            plan.threatened = threatened;
+            let close = technique + i64::from(threatened);
+            assert_eq!(plan.check_penalty(rules, 20), Some(close));
+            assert_eq!(plan.check_penalty(rules, 25), Some(close + 1));
+            assert_eq!(plan.check_penalty(rules, 65), None);
+        }
+    }
+}
+
+#[test]
+fn fast_throw_halves_equipped_throw_timing_without_changing_melee() {
+    let configure = |profile: &mut WeaponProfileSpec| {
+        profile.expert_traits.add.push(WeaponTrait::FastThrow);
+    };
+    for expert in [false, true] {
+        let (game, throw) = projectile_throw_fixture_with_profile(None, configure, expert);
+        let melee = selected(&game, throw.source.item().unwrap(), 0).unwrap();
+        assert_eq!((melee.preparation(), melee.recovery()), (10, 20));
+        assert_eq!(
+            (throw.preparation, throw.recovery),
+            if expert { (5, 10) } else { (10, 20) }
+        );
+    }
 }
 
 #[test]

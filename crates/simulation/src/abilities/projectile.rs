@@ -5,7 +5,7 @@ use super::{
     ThrownSourceSelection,
 };
 use crate::projectile_profiles::{ProjectileDeliveryKind, ProjectileSpec};
-use crate::weapon_profiles::RangeBands;
+use crate::weapon_profiles::{RangeBands, RangeClassification};
 use crate::{ActorId, EquipmentSlotId, ItemId};
 use serde::{Deserialize, Serialize};
 
@@ -109,18 +109,20 @@ impl ProjectileSource {
             Self::ThrowCarried { allocation, .. } => Some(&allocation.target),
         }
     }
-    fn thrown_payload(
+    fn thrown_profile(
         &self,
         rules: &crate::rules::Ruleset,
-    ) -> Option<crate::projectile_profiles::ThrownPayload> {
+    ) -> Option<crate::weapon_profiles::EffectiveWeaponProfile> {
         if matches!(self, Self::Launch { .. }) {
             return None;
         }
-        self.profile()?
-            .resolve(rules)
-            .ok()??
-            .thrown_payload()
-            .cloned()
+        let profile = self.profile()?.resolve(rules).ok()??;
+        profile.thrown()?;
+        Some(profile)
+    }
+    fn throw_disadvantage(&self, rules: &crate::rules::Ruleset) -> bool {
+        self.thrown_profile(rules)
+            .is_some_and(|profile| profile.throw_disadvantage())
     }
     pub(crate) fn hit_recovery(
         &self,
@@ -129,8 +131,7 @@ impl ProjectileSource {
         match self {
             Self::Launch { payload, .. } => Some(payload.recovery),
             _ => {
-                let profile = self.profile()?.resolve(rules).ok()??;
-                profile.thrown()?;
+                let profile = self.thrown_profile(rules)?;
                 Some(profile.thrown_payload().map_or(
                     crate::projectile_profiles::HitRecovery::Recoverable,
                     |payload| payload.recovery,
@@ -242,6 +243,22 @@ pub struct ProjectilePlan {
     pub recovery: u64,
     pub cost: Option<crate::costs::CostBundle>,
     pub cooldown: Option<std::num::NonZeroU64>,
+}
+impl ProjectilePlan {
+    pub(super) fn check_penalty(
+        &self,
+        rules: &crate::rules::Ruleset,
+        distance_feet: u32,
+    ) -> Option<i64> {
+        let range = match self.range.classify(distance_feet) {
+            RangeClassification::Normal => 0,
+            RangeClassification::Disadvantage => 1,
+            RangeClassification::Unavailable => return None,
+        };
+        // Technique, distance, and distraction compose independently. Use
+        // the captured expertise, not the creature's current build.
+        Some(range + i64::from(self.threatened) + i64::from(self.source.throw_disadvantage(rules)))
+    }
 }
 fn read_footprint<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -536,18 +553,31 @@ impl crate::Game {
                 )
             }
         };
-        if let Some(payload) = source.thrown_payload(self.content.rules()) {
+        if let Some(profile) = source
+            .thrown_profile(self.content.rules())
+            .filter(|profile| profile.fast_throw() || profile.thrown_payload().is_some())
+        {
             let crate::attacks::SelectedMeleeAttack::Weapon(weapon) = &attack.attack else {
                 return Err(invalid());
             };
-            // Replace only base damage. The selected attack already includes the
-            // instance's hit enchantment; retain both signed enchantments once.
+            // Throw traits act on the captured release only. Preserve the
+            // selected item's signed enchantments exactly once.
+            let timing = |ticks: u64| {
+                if profile.fast_throw() {
+                    ticks.div_ceil(2)
+                } else {
+                    ticks
+                }
+            };
+            let damage = profile
+                .thrown_payload()
+                .map_or_else(|| weapon.damage().clone(), |payload| payload.damage.clone());
             let released = crate::attacks::MeleeAttack::new(
                 weapon.skill(),
                 weapon.bonus(),
-                weapon.wind_up(),
-                weapon.recovery(),
-                payload.damage,
+                timing(weapon.wind_up()),
+                timing(weapon.recovery()),
+                damage,
             )
             .map_err(|_| invalid())?
             .with_enchantment(0, weapon.damage_enchantment())

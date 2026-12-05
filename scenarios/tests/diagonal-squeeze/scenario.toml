@@ -1,0 +1,21 @@
+format = 38
+id = "diagonal-squeeze"
+version = "1.0"
+ruleset = "rules.toml"
+default_character = 1
+factions = { delvers = ["yeti"], yeti = [] }
+characters = [{ id = 1, anchor = "1/start", turn_ticks = 100, creature = { corpse_identity = "item.corpse.persona.delver", species = "delver", name = "delver", faction = "delvers", binding = "intellect", hit_dice = [{ source = "racial", purchases = [] }], starting_skills = ["deception", "persuasion"], restoration = "authored", nutrition = { kind = "exempt" } } }]
+
+[creatures.species.delver]
+behavior = { disposition = "passive", idle = "wait", memory_ticks = 1000 }
+kind = "humanoid"
+attributes = { strength = 0, speed = 0, intellect = 0, willpower = 0, awareness = 0, presence = 0 }
+melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 10, recovery = 90, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "fixed", amount = 1 } }] } }], on_failure = [], descriptors = [], riders = [] }] }
+
+[creatures.species.yeti]
+behavior = { disposition = "passive", idle = "wait", memory_ticks = 1000 }
+kind = "giant"
+attributes = { strength = 0, speed = 0, intellect = 0, willpower = 0, awareness = 0, presence = 0 }
+melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 10, recovery = 90, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "fixed", amount = 1 } }] } }], on_failure = [], descriptors = [], riders = [] }] }
+displacement = { size = "large", anchored = false }
+modifiers = [{ scope = "always", op = { kind = "locomotion", value = { kind = "stationary", enabled = true } } }]

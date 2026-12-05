@@ -394,6 +394,8 @@ pub enum WeaponTrait {
     Offhand {},
     Quickdraw {},
     Thrown { range: WeaponRangeBands },
+    ThrowDisadvantage {},
+    FastThrow {},
 }
 impl From<WeaponTrait> for tor_simulation::weapon_profiles::WeaponTrait {
     fn from(value: WeaponTrait) -> Self {
@@ -404,6 +406,8 @@ impl From<WeaponTrait> for tor_simulation::weapon_profiles::WeaponTrait {
             WeaponTrait::Thrown { range } => Self::Thrown {
                 range: range.into(),
             },
+            WeaponTrait::ThrowDisadvantage {} => Self::ThrowDisadvantage,
+            WeaponTrait::FastThrow {} => Self::FastThrow,
         }
     }
 }
@@ -414,6 +418,8 @@ pub enum WeaponTraitKind {
     Offhand,
     Quickdraw,
     Thrown,
+    ThrowDisadvantage,
+    FastThrow,
 }
 impl From<WeaponTraitKind> for tor_simulation::weapon_profiles::WeaponTraitKind {
     fn from(value: WeaponTraitKind) -> Self {
@@ -422,6 +428,8 @@ impl From<WeaponTraitKind> for tor_simulation::weapon_profiles::WeaponTraitKind 
             WeaponTraitKind::Offhand => Self::Offhand,
             WeaponTraitKind::Quickdraw => Self::Quickdraw,
             WeaponTraitKind::Thrown => Self::Thrown,
+            WeaponTraitKind::ThrowDisadvantage => Self::ThrowDisadvantage,
+            WeaponTraitKind::FastThrow => Self::FastThrow,
         }
     }
 }

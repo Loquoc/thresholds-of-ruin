@@ -1359,6 +1359,8 @@ enum WeaponTrait {
         #[serde(with = "mapped")]
         range: source::WeaponRangeBands,
     },
+    ThrowDisadvantage {},
+    FastThrow {},
 }
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "source::WeaponTraitKind", rename_all = "snake_case")]
@@ -1367,6 +1369,8 @@ enum WeaponTraitKind {
     Offhand,
     Quickdraw,
     Thrown,
+    ThrowDisadvantage,
+    FastThrow,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "source::WeaponTraitChanges", deny_unknown_fields)]

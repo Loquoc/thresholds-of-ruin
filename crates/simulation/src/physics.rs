@@ -261,6 +261,41 @@ impl<'de> Deserialize<'de> for Physics {
     }
 }
 
+/// A deterministic proposed move; its optional check belongs to commit, not routing.
+#[derive(Clone, Copy)]
+pub(crate) struct MovementCandidate {
+    pub destination: (Location, u8),
+    pub squeeze_dc: Option<i32>,
+}
+
+fn squeeze_dc(size: crate::creatures::CreatureSize) -> i32 {
+    use crate::creatures::CreatureSize::*;
+    match size {
+        Tiny => 8,
+        Small => 9,
+        Medium => 10,
+        Large => 12,
+        Huge => 14,
+        Colossal => 16,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn squeeze_checks_use_the_blocker_size_table() {
+    use crate::creatures::CreatureSize::*;
+    for (size, dc) in [
+        (Tiny, 8),
+        (Small, 9),
+        (Medium, 10),
+        (Large, 12),
+        (Huge, 14),
+        (Colossal, 16),
+    ] {
+        assert_eq!(squeeze_dc(size), dc);
+    }
+}
+
 impl Game {
     pub(crate) fn physics_valid(&self) -> bool {
         let mut episodes = BTreeSet::new();
@@ -507,6 +542,26 @@ impl Game {
             }
             return result;
         }
+        let (to, next_frame) = self.translate_body_leg_geometry(at, frame, body, delta)?;
+        let excluded = match entity {
+            PhysicsEntity::Actor(id) => id,
+            PhysicsEntity::Item(_) => ActorId(0),
+        };
+        // Loose items may share cells with actors, like existing pickup/drop.
+        if matches!(entity, PhysicsEntity::Actor(_))
+            && !self.body_fits(excluded, to, next_frame, body)
+        {
+            return None;
+        }
+        Some((to, next_frame))
+    }
+    fn translate_body_leg_geometry(
+        &self,
+        at: Location,
+        frame: u8,
+        body: &BodySpec,
+        delta: [i64; 3],
+    ) -> Option<(Location, u8)> {
         let dir = Direction::from_delta(rotate_vector(frame, delta))?;
         let (to, turn) = self.world.physics_neighbor(at, dir)?;
         let next_frame = compose_rotation(frame, turn);
@@ -522,18 +577,9 @@ impl Game {
                 return None;
             }
         }
-        let excluded = match entity {
-            PhysicsEntity::Actor(id) => id,
-            PhysicsEntity::Item(_) => ActorId(0),
-        };
-        // Loose items may share cells with actors, like existing pickup/drop.
-        if matches!(entity, PhysicsEntity::Actor(_))
-            && !self.body_fits(excluded, to, next_frame, body)
-        {
-            return None;
-        }
         Some((to, next_frame))
     }
+
     /// Voluntary movement checks each resolved cardinal leg in its region's
     /// coordinates, including actor-local confusion samples. Imposed motion
     /// deliberately continues to use translate_body.
@@ -631,7 +677,8 @@ impl Game {
         id: ActorId,
         direction: Direction,
     ) -> Option<(Location, u8)> {
-        self.actor_translation_with_stairs(id, direction, true)
+        self.movement_candidate(id, direction, true)
+            .map(|m| m.destination)
     }
 
     pub(crate) fn abstract_stair_destination(
@@ -714,13 +761,15 @@ impl Game {
         Vec::new()
     }
 
-    /// Confused samples are physical geometry, never an implicit stair choice.
+    /// Test-only eligibility view of confused physical movement.
+    #[cfg(test)]
     pub(crate) fn actor_physical_translation(
         &self,
         id: ActorId,
         direction: Direction,
     ) -> Option<(Location, u8)> {
-        self.actor_translation_with_stairs(id, direction, false)
+        self.movement_candidate(id, direction, false)
+            .map(|m| m.destination)
     }
 
     /// An obstructed physical step may touch an authored guise without entering
@@ -773,14 +822,132 @@ impl Game {
             )
         })
     }
-    fn actor_translation_with_stairs(
+    pub(crate) fn movement_candidate(
         &self,
         id: ActorId,
         direction: Direction,
         allow_stairs: bool,
-    ) -> Option<(Location, u8)> {
-        self.unwarded_translation(id, direction, allow_stairs)
-            .filter(|&(to, frame)| self.wards_allow_move(id, to, frame))
+    ) -> Option<MovementCandidate> {
+        let candidate =
+            if let Some(destination) = self.unwarded_translation(id, direction, allow_stairs) {
+                MovementCandidate {
+                    destination,
+                    squeeze_dc: None,
+                }
+            } else {
+                self.squeeze_translation(id, direction, allow_stairs)?
+            };
+        let (to, frame) = candidate.destination;
+        self.wards_allow_move(id, to, frame).then_some(candidate)
+    }
+
+    /// The intermediate footprint may overlap one creature, but the final
+    /// footprint must fit exactly as for ordinary movement. Neither physics,
+    /// contact attacks, nor observation use this voluntary exception.
+    fn squeeze_translation(
+        &self,
+        id: ActorId,
+        direction: Direction,
+        allow_stairs: bool,
+    ) -> Option<MovementCandidate> {
+        let actor = &self.actors[&id];
+        let locomotion = self.movement_locomotion(id);
+        let (x, y, z) = direction.delta();
+        let local = direction.rotated(actor.orientation);
+        let (lx, ly, lz) = local.delta();
+        if x == 0
+            || y == 0
+            || z != 0
+            || lx == 0
+            || ly == 0
+            || lz != 0
+            || locomotion.stationary
+            || self.world.is_stair(actor.location, local)
+        {
+            return None;
+        }
+        let physical = self.body_has_field(actor.location, actor.orientation, &actor.body);
+        if physical && !locomotion.hovers() && !self.supported(id) {
+            return None;
+        }
+        let entity = PhysicsEntity::Actor(id);
+        let by = |first: [i64; 3], second: [i64; 3]| {
+            let local = Direction::from_delta(rotate_vector(actor.orientation, first))?;
+            if !self.voluntary_leg_allowed(
+                id,
+                actor.location,
+                local,
+                locomotion.flying,
+                allow_stairs,
+            ) {
+                return None;
+            }
+            let compact = actor.body.cells.len() == 1 && !physical;
+            let (side, frame) = if compact {
+                let (side, r) = self.world.movement_neighbor(actor.location, local)?;
+                (side, compose_rotation(actor.orientation, r))
+            } else {
+                self.translate_body_leg_geometry(
+                    actor.location,
+                    actor.orientation,
+                    &actor.body,
+                    first,
+                )?
+            };
+            let mut blocker = None;
+            for (cell, _) in self.body_cells(side, frame, &actor.body)? {
+                if !self.world.walkable(cell) {
+                    return None;
+                }
+                for &other in self.actors.at(&self.world, cell).keys() {
+                    if other == id || !self.actors[&other].alive() {
+                        continue;
+                    }
+                    // A disguised creature is not a known push-through route.
+                    if self.actors[&other].guise.appearance().is_some()
+                        || blocker.is_some_and(|found| found != other)
+                    {
+                        return None;
+                    }
+                    blocker = Some(other);
+                }
+            }
+            let blocker = blocker?;
+            let local = Direction::from_delta(rotate_vector(frame, second))?;
+            if !self.voluntary_leg_allowed(id, side, local, locomotion.flying, allow_stairs) {
+                return None;
+            }
+            let destination = if compact {
+                let (to, r) = self.world.movement_neighbor(side, local)?;
+                let to_frame = compose_rotation(frame, r);
+                self.body_fits(id, to, to_frame, &actor.body)
+                    .then_some((to, to_frame))?
+            } else {
+                self.translate_body(entity, side, frame, &actor.body, second)?
+            };
+            let squeeze_dc = self.hostile(id, blocker).then(|| {
+                let size = self
+                    .creature(blocker)
+                    .and_then(|creature| creature.derived().displacement)
+                    .map_or(crate::creatures::CreatureSize::Medium, |profile| {
+                        profile.size
+                    });
+                squeeze_dc(size)
+            });
+            Some(MovementCandidate {
+                destination,
+                squeeze_dc,
+            })
+        };
+        let across = [i64::from(x), 0, 0];
+        let along = [0, i64::from(y), 0];
+        match (by(across, along), by(along, across)) {
+            (Some(a), Some(b)) if a.destination == b.destination => {
+                Some(if a.squeeze_dc <= b.squeeze_dc { a } else { b })
+            }
+            (Some(one), None) | (None, Some(one)) => Some(one),
+            _ => None,
+        }
     }
 
     fn unwarded_translation(

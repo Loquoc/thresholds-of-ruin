@@ -138,11 +138,15 @@ the wand. Status screens show these persistent effects as “until removed”.
 
 ## Spear throwing
 
-A spear can be thrown after purchasing **Spear** equipment expertise through
-ordinary advancement. Select the carried or wielded spear in Throw; it deals
-1d6 Keen instead of its 2d3 melee payload and remains recoverable after a hit.
-Its range is 20/60 feet. Curses, occupied grips, paid preparation and floor landing
-rules still apply; this adds neither free expertise nor extra starter stock.
+You can throw darts and shuriken without expertise. Dart expertise extends
+range from 15/45 to 20/60 feet. Shuriken already reach 20/60 feet; Shuriken
+expertise halves only their throw timing, from 60/40 to 30/20 ticks.
+
+Choose a carried or wielded dagger or spear in Throw. Both reach 20/60 feet and
+take an extra disadvantage until you learn Knife or Spear expertise respectively.
+A thrown spear deals 1d6 Keen instead of its 2d3 melee payload and remains
+recoverable after a hit. Curses, occupied grips, paid preparation and floor
+landing still apply; none of the expertise is granted for free.
 
 
 ## Live content and layout policy

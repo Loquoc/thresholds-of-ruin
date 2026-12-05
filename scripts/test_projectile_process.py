@@ -313,7 +313,7 @@ class ProjectileProcesses(ProcessTestCase):
 
     @non_graphical
     def test_headless_projectile_payment_recovery_and_source_free_restart(self):
-        self.setup_encounter()
+        initial = self.setup_encounter()
         self.replies = []
         relay = StreamRelay(self.address, on_server_message=self.replies.append)
         self.addCleanup(relay.close)
@@ -370,7 +370,10 @@ class ProjectileProcesses(ProcessTestCase):
                 self.assertEqual(resource(after, "focus")["reserved"], 0)
             return after, sample
 
-        self.assertEqual(choices("rogue.throw", {"kind": "sources"}), [])
+        untrained_dagger = item(initial, "dagger")["id"]
+        self.assertEqual(choices("rogue.throw", {"kind": "sources"}), [{
+            "kind": "throw", "source": {"kind": "equipped", "item": untrained_dagger, "socket": 10}
+        }])
         for command in ("overview", "purchase 2 advancement expertise rogue.knife", "confirm"):
             self.assertIsNone(self.command(owner, {"type": "advancement", "command": command})["error"])
         learned = self.settle()
@@ -416,10 +419,8 @@ class ProjectileProcesses(ProcessTestCase):
     def test_text_expertise_throw_launch_payment_recovery_and_source_free_restart(self):
         initial = self.setup_encounter()
         text, _ = self.capture_client()
-        start = len(self.replies)
-        self.assertIn("No choices on this page.", text.command("throw"))
-        self.assertEqual(self.reply("projectile_choices", start)["page"]["choices"], [])
-        text.command("cancel")
+        self.text_throw_preview(text)
+        text.command("no")
         self.assertDisclosedStateEqual(self.snapshot()["state"], initial["state"])
         learned = self.learn_knife(text)
         dagger = item(learned, "dagger")["id"]

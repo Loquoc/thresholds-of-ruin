@@ -234,6 +234,39 @@ class RogueThrowingProcesses(ProcessTestCase):
         return self.picture_after(self.probe, paused)
 
     @non_graphical
+    def test_untrained_shuriken_is_a_normal_text_throw_from_a_carried_stack(self):
+        initial = self.setup_encounter()
+        expertises = observation(initial)["combat"]["own_stats"]["expertises"]
+        self.assertFalse(any(row["expertise"]["id"] in {"rogue.knife", "rogue.shuriken"}
+                             for row in expertises))
+        text = self.text()
+        preview = self.choose(text, "shuriken", "east")
+        # The ordinary fixture's Speed scales the authored 60/40 ticks.
+        self.assertEqual((preview["preparation"], preview["recovery"]), ("43", "29"))
+        self.assertNotIn("Server error", text.command("yes"))
+        self.await_throw_started("shuriken", 3)
+        final = self.settle()
+        self.assertEqual(inventory(final, "shuriken")["quantity"], "2")
+        self.assertLess(int(observation(self.request(self.peer, {"type": "snapshot"}))["combat"]["hp"]),
+                        self.target_health)
+
+    @non_graphical
+    def test_shuriken_expertise_halves_carried_throw_preview_and_captured_timing(self):
+        self.setup_encounter()
+        text = self.text()
+        learned = self.learn(text, "shuriken")
+        self.assertFalse(any(row["expertise"]["id"] == "rogue.knife"
+                             for row in observation(learned)["combat"]["own_stats"]["expertises"]))
+        preview = self.choose(text, "shuriken", "east")
+        # The same Speed applies to the halved authored 30/20 ticks.
+        self.assertEqual((preview["preparation"], preview["recovery"]), ("22", "15"))
+        self.assertNotIn("Server error", text.command("yes"))
+        pending = checkpoint(self, self.probe)["actors"]["1"]["pending"]["plan"]
+        self.assertEqual((pending["preparation"], pending["recovery"]), (22, 15))
+        self.assertTrue(pending["source"]["allocation"]["target"]["expert"])
+        self.assertEqual(inventory(self.settle(), "shuriken")["quantity"], "2")
+
+    @non_graphical
     def test_dart_expertise_improves_the_range_of_an_ordinary_dart_throw(self):
         self.setup_encounter()
         text = self.text()
@@ -288,7 +321,7 @@ class RogueThrowingProcesses(ProcessTestCase):
         self.assertIn("dart", text.command("throw"))
         choices = self.reply("projectile_choices", start)["page"]["choices"]
         self.assertEqual([choice["source"]["item"] for choice in choices],
-                         [inventory(initial, "dart")["id"]])
+                         [inventory(initial, name)["id"] for name in ("dart", "shuriken")])
         text.command("cancel")
         self.choose(text, "dart", "east")
         self.assertNotIn("Server error", text.command("no"))
@@ -429,6 +462,37 @@ class RogueThrowingProcesses(ProcessTestCase):
         self.assertEqual(checkpoint(self, self.probe), final)
 
 
+    def test_native_untrained_shuriken_picker_throws_one_unit_from_a_stack(self):
+        first = self.setup_encounter()
+        self.assertFalse(any(row["expertise"]["id"] in {"rogue.knife", "rogue.shuriken"}
+                             for row in observation(first)["combat"]["own_stats"]["expertises"]))
+        shuriken = inventory(first, "shuriken")
+        self.assertEqual(shuriken["quantity"], "3")
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+        initial = self.ascii_frame(window, lambda frame: frame["state"] is not None and not frame["busy"])
+        self.assertTrue(initial["window_open"])
+        native = self.native_keys(window)
+
+        def press(name, key):
+            return self.native_press(window, native, name, key)
+
+        sources = press("t", "throw")
+        rows = sources["projectile_selection"]["page"]["choices"]
+        matches = [index for index, row in enumerate(rows)
+                   if row["source"]["item"] == shuriken["id"]]
+        self.assertEqual(len(matches), 1, rows)
+        index, = matches
+        self.assertEqual(rows[index], {"kind": "throw", "source": {
+            "kind": "carried", "item": shuriken["id"], "socket": 10}})
+        for _ in range(index):
+            press("Down", "down")
+        press("Return", "enter")
+        preview = press("Right", "right")["weapon_preview"]["preview"]
+        self.assertEqual((preview["preparation"], preview["recovery"]), ("43", "29"))
+        press("Return", "enter")
+        self.await_throw_started("shuriken", 3)
+        self.assertEqual(inventory(self.settle(), "shuriken")["quantity"], "2")
+
     def test_native_carried_stack_picker_cancels_without_holding_and_confirms_one_unit(self):
         self.setup_encounter()
         window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
@@ -449,7 +513,7 @@ class RogueThrowingProcesses(ProcessTestCase):
             sources = press(name, key)
             rows = sources["projectile_selection"]["page"]["choices"]
             self.assertTrue(any("dart" in row for row in sources["projectile_rows"]))
-            self.assertFalse(any("shuriken" in row for row in sources["projectile_rows"]))
+            self.assertTrue(any("shuriken" in row for row in sources["projectile_rows"]))
             index = next(index for index, row in enumerate(rows) if row["source"]["item"] == dart)
             self.assertEqual(rows[index], {"kind": "throw", "source": {
                 "kind": "carried", "item": dart, "socket": 10}})

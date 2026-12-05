@@ -180,7 +180,7 @@ fallback capture. Source provenance hashes are distinct from semantic identity.
 
 SQLite transactions commit complete batches. The database uses
 `journal_mode=DELETE`, `synchronous=EXTRA`, `auto_vacuum=FULL`, application ID
-`0x544f524a`, and a `user_version` equal to the current save format (79).
+`0x544f524a`, and a `user_version` equal to the current save format (80).
 SQLite's temporary rollback journal is part of transaction recovery and must not
 be manually deleted after a crash.
 
