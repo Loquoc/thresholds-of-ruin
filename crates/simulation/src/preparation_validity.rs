@@ -16,7 +16,7 @@
 //!   progress, hold, equipment, body, location, combat and creature records),
 //!   their actor clocks and frozen bits (time projection and reach gates);
 //! - the equipped weapon's item mutation stamp, when a weapon is selected;
-//! - the owner's [`SceneWitness`](crate::observation::SceneWitness) (eye scene:
+//! - the owner's [`SceneWitness`] (eye scene:
 //!   world perception, emitters, owner disclosure) and the target's actor scene
 //!   witness;
 //! - the selected combat actor (scene disclosure for either party);
