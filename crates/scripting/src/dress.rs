@@ -113,7 +113,9 @@ pub(crate) fn parse_face_override_table(tbl: &Table) -> mlua::Result<tor_world::
         finish: tbl.get("finish")?,
         tone: tbl.get("tone")?,
         marks,
-        suppress_procedural: tbl.get::<Option<bool>>("suppress_procedural")?.unwrap_or(false),
+        suppress_procedural: tbl
+            .get::<Option<bool>>("suppress_procedural")?
+            .unwrap_or(false),
     })
 }
 
@@ -134,7 +136,11 @@ pub(crate) fn parse_region_style_table(tbl: &Table) -> mlua::Result<tor_world::R
             }
             out
         }
-        _ => return Err(mlua::Error::runtime("decorations must be an array of tables")),
+        _ => {
+            return Err(mlua::Error::runtime(
+                "decorations must be an array of tables",
+            ))
+        }
     };
     Ok(tor_world::RegionStyle {
         form: tbl.get("form")?,
@@ -295,7 +301,12 @@ pub(crate) fn invoke(
                 let min = parse_vec3_i32(&entry.get::<Table>("min")?)?;
                 let max = parse_vec3_i32(&entry.get::<Table>("max")?)?;
                 let style = parse_style_patch(&entry)?;
-                output.areas.push(DressAreaOutput { id, min, max, style });
+                output.areas.push(DressAreaOutput {
+                    id,
+                    min,
+                    max,
+                    style,
+                });
             }
         }
         if let LuaValue::Table(ovs) = res.get::<LuaValue>("face_overrides")? {
@@ -370,7 +381,11 @@ mod tests {
             .invoke_dress_region(handler, &make_input(5, 2, 42))
             .unwrap();
         assert_eq!(a, b);
-        assert!(a.default_style.as_ref().and_then(|s| s.biome.as_ref()).is_some());
+        assert!(a
+            .default_style
+            .as_ref()
+            .and_then(|s| s.biome.as_ref())
+            .is_some());
 
         // Across multiple seeds, Threshold of Ruin appears around L26+ and
         // Forge Ironworks appears only at L30+.
@@ -400,7 +415,10 @@ mod tests {
                 }
             }
         }
-        assert!(saw_threshold_26, "expected dungeon.threshold_ruin at depth 26+");
+        assert!(
+            saw_threshold_26,
+            "expected dungeon.threshold_ruin at depth 26+"
+        );
         assert!(
             !saw_ironworks_before_30,
             "forge.ironworks should not appear before depth 30"

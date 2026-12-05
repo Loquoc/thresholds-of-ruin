@@ -190,7 +190,13 @@ impl Runtime {
             .inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let result = dress::invoke(&inner.lua, &inner.chunks[module], function, input, &inner.meter);
+        let result = dress::invoke(
+            &inner.lua,
+            &inner.chunks[module],
+            function,
+            input,
+            &inner.meter,
+        );
         let exhausted = inner.meter.exhausted.load(Ordering::Relaxed);
         drop(inner);
         match result {

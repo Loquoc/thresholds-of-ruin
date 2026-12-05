@@ -2924,7 +2924,8 @@ impl Package {
     pub fn build_region_styles(&self, r: &RegionDef) -> tor_world::RegionStyles {
         let mut styles = tor_world::RegionStyles::default();
         if let Some(base) = self.resolve_areas_atmosphere(r.id, &[], None) {
-            styles.default_style = styles.intern(crate::atmosphere::atmosphere_to_world_style(&base));
+            styles.default_style =
+                styles.intern(crate::atmosphere::atmosphere_to_world_style(&base));
         }
         for (idx, area) in r.areas.iter().enumerate() {
             // For layered areas, resolve the cumulative stack up to `idx` for boxes
@@ -5051,9 +5052,12 @@ impl Package {
                     "Face override coordinates must lie within the region",
                 )?;
             }
-            let face = ov
-                .face_index()
-                .ok_or_else(|| fail(format!("Region {} invalid face override direction '{}'", r.id, ov.face)))?;
+            let face = ov.face_index().ok_or_else(|| {
+                fail(format!(
+                    "Region {} invalid face override direction '{}'",
+                    r.id, ov.face
+                ))
+            })?;
             require(
                 seen_faces.insert((ov.at, face)),
                 "Duplicate face override on the same cell and face",
@@ -5149,7 +5153,11 @@ impl Package {
                 r.size[1].saturating_sub(1),
                 r.size[2].saturating_sub(1),
             ],
-            kind: if is_maze { "maze".into() } else { "normal".into() },
+            kind: if is_maze {
+                "maze".into()
+            } else {
+                "normal".into()
+            },
             lit: r.lit,
             has_stairs_up: r.anchors.contains_key("up"),
             has_stairs_down: r.anchors.contains_key("down"),

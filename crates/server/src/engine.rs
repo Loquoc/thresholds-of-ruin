@@ -3541,8 +3541,10 @@ impl Engine {
                 })
         };
         let styled_package = self.styled_package();
-        let mut style_cache: BTreeMap<(tor_world::RegionId, Option<u8>, Option<[i8; 3]>), Option<u8>> =
-            BTreeMap::new();
+        let mut style_cache: BTreeMap<
+            (tor_world::RegionId, Option<u8>, Option<[i8; 3]>),
+            Option<u8>,
+        > = BTreeMap::new();
         let mut cell_styles: Vec<tor_protocol::AtmosphereView> = Vec::new();
         let resolve_location_style = |loc: tor_world::Location,
                                       gravity: Option<[i8; 3]>|

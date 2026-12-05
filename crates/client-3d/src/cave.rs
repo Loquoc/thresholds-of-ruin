@@ -704,7 +704,8 @@ impl CaveStyle {
         let effect = CaveEffect::from_atmosphere(atmo.effect.as_deref());
         let finish = CaveFinish::from_atmosphere(atmo.finish.as_deref());
         let exposure = CaveExposure::from_atmosphere(atmo.exposure.as_deref());
-        let generic_grey_mist = (effect == CaveEffect::Haze || atmo.tone.as_deref() == Some("grey"))
+        let generic_grey_mist = (effect == CaveEffect::Haze
+            || atmo.tone.as_deref() == Some("grey"))
             && matches!(atmo.surface.as_deref(), None | Some("stone"));
         let surface = if generic_grey_mist {
             CaveSurface::GreyMist
@@ -730,12 +731,10 @@ impl CaveStyle {
             }
         };
         let tone = CaveTone::from_atmosphere(atmo.tone.as_deref(), surface);
-        let formations = atmo.decorations.iter().any(|r| {
-            matches!(
-                r.pattern.as_str(),
-                "formation.crystal" | "formation.spire"
-            )
-        });
+        let formations = atmo
+            .decorations
+            .iter()
+            .any(|r| matches!(r.pattern.as_str(), "formation.crystal" | "formation.spire"));
         // Convert observer-frame TOR gravity `(x, south, up)` to Bevy support normal `(x, up, south)`.
         let support_dir = match atmo.gravity {
             Some([0, 0, 0]) => IVec3::ZERO,
@@ -884,8 +883,7 @@ impl CaveWorld {
         for cell in blocked.symmetric_difference(&self.blocked) {
             touch(*cell);
         }
-        let solids_changed =
-            solids.len() != self.solids.len() || !dirty.is_empty();
+        let solids_changed = solids.len() != self.solids.len() || !dirty.is_empty();
         self.solids = solids;
         self.open = open;
         self.blocked = blocked;
@@ -1275,11 +1273,7 @@ impl CaveWorld {
     }
 
     pub fn build(&mut self, chunk: IVec3) -> ChunkMeshes {
-        let cells: Vec<(IVec3, Solid)> = self
-            .chunk_solids
-            .get(&chunk)
-            .cloned()
-            .unwrap_or_default();
+        let cells: Vec<(IVec3, Solid)> = self.chunk_solids.get(&chunk).cloned().unwrap_or_default();
         // Fast-path check: if no blocked cell lies within 2 cells of this chunk,
         // `floor_undulation_scale` is guaranteed to be 1.0 everywhere in the chunk.
         let chunk_min = chunk * CHUNK - IVec3::splat(2);
@@ -1563,15 +1557,7 @@ impl CaveWorld {
             let up_uv = Vec2::new(u.dot(vertical) as f32, v.dot(vertical) as f32);
             let up_uv = if up_uv == Vec2::ZERO { Vec2::Y } else { up_uv };
             marks.mesh(
-                out,
-                &grid,
-                &shade,
-                &edge_tint,
-                dim,
-                normal,
-                up_uv,
-                seed,
-                clearance,
+                out, &grid, &shade, &edge_tint, dim, normal, up_uv, seed, clearance,
             );
             return;
         }

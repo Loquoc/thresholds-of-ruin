@@ -569,7 +569,9 @@ pub fn validate_biome_decl(name: &str, decl: &BiomeDecl) -> Result<(), String> {
     }
     if let Some(parent) = &decl.extends {
         if !valid_dotted_token(parent) {
-            return Err(format!("biome '{name}' has invalid extends name '{parent}'"));
+            return Err(format!(
+                "biome '{name}' has invalid extends name '{parent}'"
+            ));
         }
     }
     validate_axis_token("form", decl.form.as_deref(), VocabularyAxis::Form)?;
@@ -631,16 +633,8 @@ pub fn validate_atmosphere_override(scope: &str, ov: &AtmosphereOverride) -> Res
         VocabularyAxis::Finish,
     )?;
     validate_axis_token(&prefix("tone"), ov.tone.as_deref(), VocabularyAxis::Tone)?;
-    validate_axis_token(
-        &prefix("sound"),
-        ov.sound.as_deref(),
-        VocabularyAxis::Sound,
-    )?;
-    validate_axis_token(
-        &prefix("scent"),
-        ov.scent.as_deref(),
-        VocabularyAxis::Scent,
-    )?;
+    validate_axis_token(&prefix("sound"), ov.sound.as_deref(), VocabularyAxis::Sound)?;
+    validate_axis_token(&prefix("scent"), ov.scent.as_deref(), VocabularyAxis::Scent)?;
     validate_axis_token(&prefix("air"), ov.air.as_deref(), VocabularyAxis::Air)?;
     validate_axis_token(
         &prefix("exposure"),
@@ -788,9 +782,9 @@ pub fn resolve_atmosphere_layers(
     areas: &[AreaLayer<'_>],
     observer_gravity: Option<[i8; 3]>,
 ) -> Result<Option<AtmosphereView>, String> {
-    let any_area = areas.iter().any(|a| {
-        a.biome.is_some() || a.atmosphere.is_some() || !a.decoration_overrides.is_empty()
-    });
+    let any_area = areas
+        .iter()
+        .any(|a| a.biome.is_some() || a.atmosphere.is_some() || !a.decoration_overrides.is_empty());
     if world_biome.is_none()
         && zone_biome.is_none()
         && world_override.is_none()
@@ -803,8 +797,8 @@ pub fn resolve_atmosphere_layers(
 
     let mut view = AtmosphereView::default();
     if let Some(name) = zone_biome.or(world_biome) {
-        let decl = resolve_biome_decl(biomes, name)?
-            .ok_or_else(|| format!("unknown biome '{name}'"))?;
+        let decl =
+            resolve_biome_decl(biomes, name)?.ok_or_else(|| format!("unknown biome '{name}'"))?;
         apply_biome_decl(&mut view, decl);
     }
     if let Some(ov) = world_override {
@@ -1235,7 +1229,10 @@ mod tests {
         assert_eq!(resolved.finish.as_deref(), Some("finish.damp"));
         assert_eq!(resolved.effect.as_deref(), Some("effect.haze"));
         assert!(resolved.decorations.iter().all(|r| r.id != "age_stains"));
-        assert!(resolved.decorations.iter().any(|r| r.id == "ossuary_niches"));
+        assert!(resolved
+            .decorations
+            .iter()
+            .any(|r| r.id == "ossuary_niches"));
         assert!(resolved.decorations.iter().any(|r| r.id == "wall_moss"));
 
         // Cyclic extends must fail.

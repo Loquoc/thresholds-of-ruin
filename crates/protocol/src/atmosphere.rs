@@ -375,17 +375,7 @@ pub const CANONICAL_FINISHES: &[&str] = &[
 ];
 
 pub const CANONICAL_TONES: &[&str] = &[
-    "pale",
-    "charcoal",
-    "slate",
-    "ochre",
-    "moss",
-    "rust",
-    "frost",
-    "iron",
-    "violet",
-    "warm",
-    "grey",
+    "pale", "charcoal", "slate", "ochre", "moss", "rust", "frost", "iron", "violet", "warm", "grey",
 ];
 
 pub const CANONICAL_SOUNDS: &[&str] = &[

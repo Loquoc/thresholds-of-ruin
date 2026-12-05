@@ -444,11 +444,7 @@ fn look(cell: &tor_client_3d_model::Terrain<'_>, surface: crate::cave::CaveSurfa
 /// Choose a cardinal yaw rotation for a staircase so its overlapping entry
 /// apron (`+Z` in model space) spills into an unblocked open neighbor cell,
 /// preferring to back its upper/closed end (`-Z`) against a solid wall when present.
-fn stair_orientation(
-    b: IVec3,
-    solids: &HashMap<IVec3, Solid>,
-    blocked: &HashSet<IVec3>,
-) -> f32 {
+fn stair_orientation(b: IVec3, solids: &HashMap<IVec3, Solid>, blocked: &HashSet<IVec3>) -> f32 {
     // Candidate forward directions (+Z in local stair space) in camera-preferred order:
     // +Z (south, toward viewer), +X (east), -X (west), -Z (north).
     const CANDIDATES: [(IVec3, f32, IVec3); 4] = [
@@ -704,7 +700,10 @@ fn build_cells(
                 patched.surface = surface.map(str::to_owned);
                 patched.finish = finish.map(str::to_owned);
                 patched.tone = tone.map(str::to_owned);
-                fs.set_face_style(face, crate::cave::CaveStyle::from_atmosphere(Some(&patched)));
+                fs.set_face_style(
+                    face,
+                    crate::cave::CaveStyle::from_atmosphere(Some(&patched)),
+                );
             } else if face_atmo != cell_atmo {
                 fs.set_face_style(face, crate::cave::CaveStyle::from_atmosphere(face_atmo));
             }

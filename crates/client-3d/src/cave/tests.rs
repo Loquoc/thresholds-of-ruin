@@ -1262,7 +1262,10 @@ fn floor_y_offset_honors_top_face_style_override() {
     );
     // Sample a few points on the cell; sculpted floor has non-zero undulation whereas coursed is 0.
     let max_abs = (-2..=2)
-        .map(|i| cave.floor_y_offset(i as f32 * 0.17, i as f32 * 0.13, floor).abs())
+        .map(|i| {
+            cave.floor_y_offset(i as f32 * 0.17, i as f32 * 0.13, floor)
+                .abs()
+        })
         .fold(0.0_f32, f32::max);
     assert!(
         max_abs > 1e-4,
@@ -1300,7 +1303,10 @@ fn boundary_wall_quoins_are_suppressed_in_one_cell_corridors() {
     // Wide room (no opposite wall at z=2): quoins protrude into z > 0.5.
     cave.update(
         HashMap::from([(w0, solid(1)), (w1, solid(2))]),
-        HashMap::from([(IVec3::new(0, 0, 1), Appearance::Lit), (IVec3::new(1, 0, 1), Appearance::Lit)]),
+        HashMap::from([
+            (IVec3::new(0, 0, 1), Appearance::Lit),
+            (IVec3::new(1, 0, 1), Appearance::Lit),
+        ]),
         HashSet::new(),
     );
     cave.update_styles(
@@ -1314,7 +1320,8 @@ fn boundary_wall_quoins_are_suppressed_in_one_cell_corridors() {
             .iter()
             .find(|(s, _)| *s == CaveSurface::Limestone)
             .and_then(|(_, m)| {
-                let VertexAttributeValues::Float32x3(pts) = m.attribute(Mesh::ATTRIBUTE_POSITION)?
+                let VertexAttributeValues::Float32x3(pts) =
+                    m.attribute(Mesh::ATTRIBUTE_POSITION)?
                 else {
                     return None;
                 };
@@ -1332,12 +1339,25 @@ fn boundary_wall_quoins_are_suppressed_in_one_cell_corridors() {
 
     // 1-cell corridor (opposite wall at z=2): quoins are suppressed.
     cave.update(
-        HashMap::from([(w0, solid(1)), (w1, solid(2)), (opp0, solid(3)), (opp1, solid(4))]),
-        HashMap::from([(IVec3::new(0, 0, 1), Appearance::Lit), (IVec3::new(1, 0, 1), Appearance::Lit)]),
+        HashMap::from([
+            (w0, solid(1)),
+            (w1, solid(2)),
+            (opp0, solid(3)),
+            (opp1, solid(4)),
+        ]),
+        HashMap::from([
+            (IVec3::new(0, 0, 1), Appearance::Lit),
+            (IVec3::new(1, 0, 1), Appearance::Lit),
+        ]),
         HashSet::new(),
     );
     cave.update_styles(
-        HashMap::from([(w0, limestone), (w1, basalt), (opp0, limestone), (opp1, basalt)]),
+        HashMap::from([
+            (w0, limestone),
+            (w1, basalt),
+            (opp0, limestone),
+            (opp1, basalt),
+        ]),
         HashMap::new(),
     );
     let narrow = cave.build(IVec3::ZERO);

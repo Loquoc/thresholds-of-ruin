@@ -24,9 +24,10 @@ struct BiomePalette {
 fn palette(surface: CaveSurface) -> BiomePalette {
     let def = surface.visual_def();
     let (up_accent, down_accent) = match surface {
-        CaveSurface::Sculpted | CaveSurface::Stone | CaveSurface::Ancient | CaveSurface::Granite => {
-            (Accent::Teal, Accent::Abyss)
-        }
+        CaveSurface::Sculpted
+        | CaveSurface::Stone
+        | CaveSurface::Ancient
+        | CaveSurface::Granite => (Accent::Teal, Accent::Abyss),
         CaveSurface::Limestone => (Accent::Teal, Accent::Teal),
         CaveSurface::Basalt => (Accent::Ember, Accent::Ember),
         CaveSurface::Threshold => (Accent::Violet, Accent::Violet),

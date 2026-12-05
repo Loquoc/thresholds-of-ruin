@@ -626,11 +626,7 @@ fn register_effects<'scope>(
         let override_ = match arg(&a, 2) {
             LuaValue::Nil => None,
             LuaValue::Table(tbl) => Some(crate::dress::parse_face_override_table(&tbl)?),
-            _ => {
-                return Err(mlua::Error::runtime(
-                    "face override must be a table or nil",
-                ))
-            }
+            _ => return Err(mlua::Error::runtime("face override must be a table or nil")),
         };
         b.effect(ScriptEffect::SetFaceOverride {
             location,

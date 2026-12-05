@@ -549,8 +549,8 @@ impl FaceMarks {
         }
         if has(SCATTER) {
             // Fine loose gravel and stone chips on mine/warren floors.
-            let grit = ((p.x * 23.0 + phase).sin() * (p.y * 21.0 - phase).cos() * 0.5 + 0.5)
-                .powf(3.0);
+            let grit =
+                ((p.x * 23.0 + phase).sin() * (p.y * 21.0 - phase).cos() * 0.5 + 0.5).powf(3.0);
             height += 0.010 * grit;
             color *= 1.0 - 0.14 * grit;
         }

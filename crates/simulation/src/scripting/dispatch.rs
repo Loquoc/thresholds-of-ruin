@@ -854,7 +854,9 @@ impl Game {
                     .region_styles(*region)
                     .cloned()
                     .unwrap_or_default();
-                let idx = styles.intern(style.clone()).ok_or("region style palette full")?;
+                let idx = styles
+                    .intern(style.clone())
+                    .ok_or("region style palette full")?;
                 match (area_id, min, max) {
                     (Some(id), Some(lo), Some(hi)) => {
                         if let Some(existing) = styles.boxes.iter_mut().find(|b| b.id == *id) {

@@ -135,8 +135,14 @@ const AIR: &[(&str, &str)] = &[
 
 const EFFECTS: &[(&str, &str)] = &[
     ("effect.haze", "Outlines nearby fade into a pale haze."),
-    ("effect.dust", "Fine motes of dust hang motionless in the air."),
-    ("effect.embers", "Faint embers drift lazily through the warm air."),
+    (
+        "effect.dust",
+        "Fine motes of dust hang motionless in the air.",
+    ),
+    (
+        "effect.embers",
+        "Faint embers drift lazily through the warm air.",
+    ),
     ("effect.chill", "A biting chill hangs in the air."),
     ("effect", "The air softens distant outlines."),
 ];

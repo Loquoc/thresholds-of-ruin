@@ -81,7 +81,9 @@ pub struct StyleDecoration {
 }
 
 /// Authoritative resolved semantic style stored per region in `World`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub struct RegionStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
