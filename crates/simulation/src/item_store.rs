@@ -114,7 +114,6 @@ impl ItemStore {
     pub(crate) fn mutation_cursor(&self) -> MutationCursor<ItemId, ItemMutation> {
         self.mutations.cursor()
     }
-    #[cfg(test)]
     pub(crate) fn mutation_stamp(&self, id: &ItemId) -> Option<crate::mutation::MutationStamp> {
         self.mutations.stamp(id)
     }

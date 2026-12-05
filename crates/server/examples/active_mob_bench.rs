@@ -241,6 +241,7 @@ impl Samples {
             preparation_validations_due,
             preparation_validations_not_due,
             preparation_validations_paused,
+            preparation_validation_reuses,
             growth_retry_decisions,
             growth_retry_required,
             growth_retry_shared_noops,

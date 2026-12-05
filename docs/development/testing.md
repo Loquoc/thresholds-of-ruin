@@ -1527,7 +1527,10 @@ proof that the Rust implementation matches it. Turn useful findings into
 ordinary regression tests. The [retry and recovery pilot](../../specs/tla/retry-durability/README.md)
 led to a real server test for retrying a saved, suspended action after restart.
 The [ordering experiments](../../specs/tla/ordering-experiments/README.md)
-cover the ASCII weapon handoff and finite supply claims.
+cover the ASCII weapon handoff and finite supply claims. The
+[preparation availability model](../../specs/tla/preparation-validity/README.md)
+checks witnessed reuse across clones and rewinds; it led to recording only
+available answers and to the clock and region-freeze regression cases.
 
 TLC is optional and is not a required CI check. Keep the implementation
 regressions in their existing test suites; a passing model does not replace

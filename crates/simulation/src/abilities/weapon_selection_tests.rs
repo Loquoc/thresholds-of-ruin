@@ -338,6 +338,38 @@ fn missing_selected_item_is_structurally_valid_but_cancels_live_work() {
     assert!(game.start_work(plan, None).is_err());
 }
 #[test]
+fn selected_weapon_publication_forces_a_canonical_preparation_check() {
+    let mut game = fixture(|_| {});
+    let item = equip(&mut game, 10, false);
+    let plan = selected(&game, item, 10).unwrap();
+    start_plan(&mut game, &plan);
+    let check = |game: &Game| {
+        let before = crate::diagnostics::work_counts().preparation_validation_reuses;
+        let preparation = game.preparation(ActorId(1)).unwrap();
+        let available = game.witnessed_preparation_still_available(ActorId(1), preparation);
+        assert_eq!(
+            available,
+            game.preparation_still_available(preparation, None)
+        );
+        (
+            available,
+            crate::diagnostics::work_counts().preparation_validation_reuses > before,
+        )
+    };
+    // Starting the work already ran one ordered pass.
+    check(&game);
+    assert_eq!(check(&game), (true, true));
+    // Republish only the weapon, with identical contents.
+    let weapon = game.items.remove(&item).unwrap();
+    game.items.insert(item, weapon);
+    assert_eq!(
+        check(&game),
+        (true, false),
+        "a new item publication is a new witness"
+    );
+    assert_eq!(check(&game), (true, true));
+}
+#[test]
 fn invocation_and_frozen_selection_require_complete_closed_named_operands() {
     let valid = json!({"aim":{"kind":"actor_target","target":2},"weapon":{"kind":"equipped","item":1,"socket":10}});
     let invocation: AbilityInvocation = serde_json::from_value(valid.clone()).unwrap();

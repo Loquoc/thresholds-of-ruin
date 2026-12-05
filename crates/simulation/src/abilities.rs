@@ -72,6 +72,8 @@ mod edge_policy_tests;
 #[cfg(test)]
 mod movement_tests;
 #[cfg(test)]
+mod preparation_validity_tests;
+#[cfg(test)]
 mod sequence_rider_contact_tests;
 #[cfg(test)]
 mod sequence_rider_lifecycle_tests;

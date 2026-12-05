@@ -103,6 +103,7 @@ pub mod linked_hold;
 mod mapping_chart;
 mod mapping_history;
 mod preparation_facts;
+mod preparation_validity;
 pub mod projectile_profiles;
 mod region_contributions;
 pub mod scope_projection;
@@ -770,6 +771,8 @@ pub struct Game {
     preparation_region_boundary: Option<theft::PreparationRegionBoundary>,
     /// Candidate-owned derived preparation dependency facts; never serialized.
     preparation_facts: preparation_facts::PreparationFacts,
+    /// Witnessed ordered-availability results; derived, never serialized.
+    preparation_validity: preparation_validity::PreparationValidity,
     trap_region_boundary: Option<traps::TrapRegionBoundary>,
     light_region_boundary: Option<portable_light::LightRegionBoundary>,
     light_settled_witness: Option<portable_light::LightOpticalWitness>,
@@ -824,6 +827,7 @@ impl Clone for Game {
             population_entry_boundary: self.population_entry_boundary,
             preparation_region_boundary: self.preparation_region_boundary.clone(),
             preparation_facts: self.preparation_facts.clone(),
+            preparation_validity: self.preparation_validity.clone(),
             trap_region_boundary: self.trap_region_boundary.clone(),
             light_region_boundary: self.light_region_boundary.clone(),
             light_settled_witness: self.light_settled_witness.clone(),
@@ -1010,6 +1014,7 @@ impl Game {
             population_entry_boundary: None,
             preparation_region_boundary: None,
             preparation_facts: preparation_facts::PreparationFacts::default(),
+            preparation_validity: preparation_validity::PreparationValidity::default(),
             trap_region_boundary: None,
             light_region_boundary: None,
             light_settled_witness: None,

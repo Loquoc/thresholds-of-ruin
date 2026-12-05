@@ -1,7 +1,8 @@
 //! Preparation-owned classification of supplemental-region requirements.
 //!
 //! Derived, bounded and branch local. Only a matching actor publication can
-//! reuse the immutable-plan classification; availability always runs live.
+//! reuse the immutable-plan classification. Availability has its own complete
+//! witness in `preparation_validity`.
 use crate::abilities::{Plan, PlannedEffect};
 use crate::mutation::MutationStamp;
 use crate::{ActorId, Game};

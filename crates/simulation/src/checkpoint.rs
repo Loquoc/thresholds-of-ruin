@@ -1492,6 +1492,7 @@ impl Game {
             population_entry_boundary: None,
             preparation_region_boundary: None,
             preparation_facts: crate::preparation_facts::PreparationFacts::default(),
+            preparation_validity: crate::preparation_validity::PreparationValidity::default(),
             trap_region_boundary: None,
             light_region_boundary: None,
             light_settled_witness: None,

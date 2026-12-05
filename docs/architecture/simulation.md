@@ -523,11 +523,13 @@ semantic equality, ordering or RNG. Candidate clones keep independent publicatio
 ABA edits never recover a prior stamp. Global dependencies use non-owning identity
 witnesses rather than retaining authoritative payloads.
 
-Two consumers share those publications:
+Three consumers share those publications:
 
 - An exhaustive effect classification skips only provably empty supplemental
-  preparation-residency scans. All live availability checks remain canonical;
-  a matching actor stamp proves ownership of the frozen plan classification.
+  preparation-residency scans. A matching actor stamp proves ownership of the
+  frozen plan classification.
+- Ordered preparation resolution reuses a "still available" answer under a
+  complete witness (see [witnessed preparation availability](#witnessed-preparation-availability)).
 - Region contribution rows own counted edges and reverse dependencies. Changed
   owners and their affected dependents refresh before the existing ordered
   fixed-point computation; unknown/global changes rebuild. Active versus loaded
@@ -583,10 +585,48 @@ of higher end-to-end throughput.
 
 
 Preparation validation owns one lazy creature projection for its immutable
-owner read segment. Funding and owner eligibility share that projection; no
-availability result survives the call or a strike mutation. Progress, item
-shape, funding and eligibility keep their original short-circuit order, and
-self-target reach continues using its canonical independent query.
+owner read segment. Funding and owner eligibility share that projection.
+Progress, item shape, funding and eligibility keep their original short-circuit
+order, and self-target reach continues using its canonical independent query.
+
+### Witnessed preparation availability
+
+Ordered resolution validates every owner's work at every boundary so that it
+interrupts at the first unavailable boundary, in actor order. In a busy melee
+most of those checks see unchanged inputs. `preparation_validity.rs` records
+that an owner's work was available, together with a witness of everything the
+check reads, and reuses that answer only while the whole witness still matches.
+Unavailable answers are not recorded: they interrupt the work and republish the
+owner, so their witness could never match again.
+
+Only ordinary melee ability work without held item payment outside plane play
+is eligible, and only when the checked work is the owner's own record (not a
+due-settlement snapshot). The scope match is exhaustive, so a new plan or reach
+kind must choose explicitly. Everything else runs the canonical check. The
+witness is:
+
+| Input the check reads | Witness component |
+|---|---|
+| Owner and target records: frozen plan, progress, holds, equipment, body, location, combat and creature state | Actor mutation stamps |
+| Time projection of either creature, frozen-region reach gates | Actor clocks and frozen bits |
+| Selected weapon's location and presence | Item mutation stamp |
+| Owner's eye scene (World perception, emitters, owner disclosure) | Owner `SceneWitness` |
+| Target body, location and disclosure | Target actor scene witness and selected actor |
+| Contact frames, body cells, walkability, plane membership | World allocation identity |
+| Contact endpoints and diagonal occupancy by other living bodies | Actor visibility epoch |
+| Sensed-hostile time projection, when either party has contextual recovery | Perception revision and faction hostility |
+| Rules content (equipment slots, ability definitions) | Content allocation identity |
+
+The scene, contact and recovery components are the same witnesses those
+existing caches already rely on. Stamps and revisions are never reused, and
+identities are held without owning the payload, so a removed or replaced input
+cannot pass for a retained one. The table is bounded, copied with each clone,
+restored with each rewind, ignored by equality and never saved. Debug builds
+recompute every reused answer and assert that it is still available, so every
+debug test run is also a differential test. A bounded
+[TLA+ model](../../specs/tla/preparation-validity/README.md) checks the reuse
+protocol across clones, commits, rewinds, detaching, freezing and World
+reallocation; it assumes the read set itself is complete.
 
 Awareness stages compact, identity-ordered subjects rather than body-cell rows.
 It retains a copied previous contact per subject, then performs live hostility,
