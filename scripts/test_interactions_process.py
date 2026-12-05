@@ -4,10 +4,25 @@ import unittest
 from process_harness import ProcessTestCase
 
 
+def acquire_unexamined_potions(case, player, frame):
+    view = frame["state"]["observation"]
+    potions = [row["item"] for row in view["ground_items"] if row["item"]["class"] == "potion"]
+    case.assertEqual(len(potions), 2)
+    case.assertTrue(all(item["name"] == "red potion" and not item["identified"] for item in potions))
+    for item in potions:
+        frame = case.act(player, {"type": "take", "item": item["id"], "quantity": None})
+        case.assertIsNone(frame["error"])
+    return frame
+
+
 class InteractionProcesses(ProcessTestCase):
     def test_text_commands_use_carried_affordances_and_opaque_choices(self):
         self.server(scenario="interactions")
-        probe, initial = self.client(observe=True)
+        setup, initial = self.client()
+        acquire_unexamined_potions(self, setup, initial)
+        self.request(setup, {"type": "release_control"})
+        setup.stop()
+        probe, _ = self.client(observe=True)
         text, welcome = self.text_client()
         self.assertNotIn("potion of healing", welcome)
         self.assertIn("Which item", text.command("drink red potion"))
@@ -24,6 +39,10 @@ class InteractionProcesses(ProcessTestCase):
 
     def test_adventure_equips_removes_and_drinks_without_hidden_names(self):
         self.server(scenario="interactions")
+        setup, initial = self.client()
+        acquire_unexamined_potions(self, setup, initial)
+        self.request(setup, {"type": "release_control"})
+        setup.stop()
         probe, _ = self.client(observe=True)
         player, welcome = self.adventure()
         self.assertNotIn("potion of healing", welcome)
@@ -48,9 +67,9 @@ class InteractionProcesses(ProcessTestCase):
         view = initial["state"]["observation"]
         self.assertEqual([slot["id"] for slot in view["interactions"]["slots"]], ["weapon", "body_armor", "ring", "ring", "weapon"])
         items = {item["name"]: item["id"] for item in view["inventory"]}
-        ring = next(item for item in view["interactions"]["inventory"] if item["item"] == items["silver ring"])
+        ring = next(item for item in view["interactions"]["inventory"] if item["item"] == items["ring of protection"])
         self.assertEqual(ring["equipped_slot"], 2)
-        self.assertIsNone(ring["known_equipment"])
+        self.assertIsNotNone(ring["known_equipment"])
         mail = items["mail"]
         equipped = self.act(player, {"type": "equip", "item": mail, "slot": 1})
         self.assertIsNone(equipped["error"])
@@ -66,8 +85,9 @@ class InteractionProcesses(ProcessTestCase):
         self.assertEqual(int(removed["state"]["observation"]["tick"]), 600)
         # Both unknown potions have the same physical affordance; identify only
         # the instance that produces an observable effect.
-        potions = [item for item in view["inventory"] if item["class"] == "potion"]
-        final = removed
+        final = acquire_unexamined_potions(self, player, removed)
+        potions = [item for item in final["state"]["observation"]["inventory"]
+                   if item["class"] == "potion"]
         for potion in potions:
             final = self.act(player, {"type": "drink", "item": potion["id"]})
             self.assertIsNone(final["error"])

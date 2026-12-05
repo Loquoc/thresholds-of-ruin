@@ -97,6 +97,38 @@ games. A separate paid self-Zap verifies there is no duplicate record for the
 Identify prompt or answer. Existing multi-strike and directional-effect
 witnesses still exercise their distinct resolution paths.
 
+## Starting loadouts and unexamined found gear
+
+A real first-frame fixture checks a fully known starting wand beside a later
+copy. A matching type name is not evidence that its remaining charges are
+known. Both states survive replay, and the Identify menu offers only the copy
+with something left to learn. The equipped Rogue kit supplies a separate
+witness for known armor condition and weapon enchantments. The First Dungeon
+blade exercises the region-carried path with no character loadout; it was
+missing full instance knowledge even after the loadout-only fix.
+
+When loadouts gained full knowledge, two existing curse/Identify process
+fixtures still used loadouts as a shortcut to unexamined items. Both now
+acquire their items through ordinary pickup. Wearing armor measures its
+reduction, so the removal failure compares the numbers before and after, and
+checks that the failure reveals the curse but not protection. Paid Identify
+then reveals protection; the spare still does not reveal instance facts.
+
+Extending the rule to region-carried gear exposed three stale interaction
+oracles: the equipped ring is now known, and initially carried test potions
+are no longer unknown. The interaction fixture places its two same-looking
+potion stacks on the floor. Ordinary pickup restores the original ambiguous
+choice and consumption witnesses without hiding legitimate starting knowledge.
+The native test measures equipment and consumption from the post-pickup tick.
+
+Detection and Hallucination process fixtures likewise acquire unknown stock
+from the floor. Keep the original paid durations, replay, hidden-identity and
+exact guise assertions relative to the later play boundary. The low-level
+fixtures are unchanged. Wire item samples obtain an unexamined sword through
+ordinary pickup before capturing its later exact identification. The edible
+affordance fixture also obtains an unexamined meal from the floor; the peer's
+shorter turn preserves the original suspended paid-work and privacy checks.
+
 ## Magic Mapping and an already-hydrated viewport
 
 A paid read already saved a historical chart, but the server did not add its
@@ -134,6 +166,23 @@ narration assertions. This was one missing-feedback defect, seen by two
 methods: an occupied landing should narrate the opening alone and a later
 entrant should narrate the fall alone. Keep both controls; a success-only
 fall cannot rule out emitting both messages at the initial contact.
+
+### Teleport contact and relocation feedback
+
+The authored teleport-trap Text process spent an ordinary east step and
+reopened the resulting journal on baseline `f0c8360d`, but failed the
+immediate relocation narration assertion. The matching simulation fixture
+requires an actual same-floor relocation before checking sensory wording.
+Keep the no-landing control: learning that a cell contains a trap does not
+establish that it moved the player, and a failed relocation must not draw RNG.
+The Text process also checks that its one live cue is recorded and restored
+from the journal, with no trapdoor wording.
+
+Teleport visuals exhausted the same raw-event and observer-receipt limits as
+gameplay. The regression fills the last required slot and the last required
+binding independently. The separate bounded visual allowance preserves both
+required caps; exhausting the visual allowance still commits relocation and
+its ordinary feedback. Checkpoint restoration verifies both visual counters.
 
 ## Projectile selection and empty ammunition
 

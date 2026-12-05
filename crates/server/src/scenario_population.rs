@@ -1279,10 +1279,7 @@ impl Package {
             .find(|character| character.id == self.selected)
             .is_some_and(|character| !character.loadout.is_empty());
         if !has_loadout {
-            return game.activate_initial_floor().map_err(|error| {
-                crate::Failure::simulation_failure(error)
-                    .unwrap_or_else(|| fail(format!("Initial floor activation: {error:?}")))
-            });
+            return self.finish_initial_inventory(game);
         }
         let index = self.index(game.seed())?;
         self.initialize_selected_character_with_index(game, &index)
@@ -1337,6 +1334,14 @@ impl Package {
                     })?;
             }
         }
+        self.finish_initial_inventory(game)
+    }
+
+    fn finish_initial_inventory(&self, game: &mut Game) -> Result<(), Failure> {
+        // Both region-carried items and loadout rows are installed here, but
+        // initial floor population and player actions have not yet run.
+        game.identify_starting_inventory(tor_simulation::ActorId(self.selected))
+            .map_err(|error| fail(format!("Starting inventory knowledge: {error:?}")))?;
         game.activate_initial_floor().map_err(|error| {
             crate::Failure::simulation_failure(error)
                 .unwrap_or_else(|| fail(format!("Initial floor activation: {error:?}")))

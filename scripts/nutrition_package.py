@@ -27,7 +27,8 @@ def observed_meal_complete(frame, item, initial_reserve):
 
 
 def prepare(test, *, initial=8, maximum=12, unit_ticks=100, consume_turns=1,
-            meal_amount=None, spare_meal=False, peer=False, concealed=False, ground_meal=False,
+            meal_amount=None, spare_meal=False, peer=False, peer_turn_ticks=1000,
+            concealed=False, ground_meal=False,
             recovery_policies=None, terminal_on_death=False, name="nutrition-fixture"):
     package = test.directory / name
     shutil.copytree(ROOT / "scenarios/two-room", package)
@@ -77,7 +78,7 @@ def prepare(test, *, initial=8, maximum=12, unit_ticks=100, consume_turns=1,
         creature = copy.deepcopy(manifest["characters"][0]["creature"])
         creature["name"] = "nutrition peer"
         creature["corpse_identity"] = "item.corpse.fixture.nutrition-peer"
-        region["actors"].append({"id": 2, "at": [2, 1, 0], "turn_ticks": 1000,
+        region["actors"].append({"id": 2, "at": [2, 1, 0], "turn_ticks": peer_turn_ticks,
                                  "controller": "external", "creature": creature})
     region["items"] = [{"id": 10, "at": [1, 1, 0], "carried_by": 1, "archetype": "meal", "quantity": 2},
                        {"id": 11, "at": [1, 1, 0], "carried_by": 1, "archetype": "stone_food"}]

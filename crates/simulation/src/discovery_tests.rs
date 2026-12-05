@@ -292,7 +292,7 @@ fn paid_search_always_rolls_once_and_uses_only_outgoing_reserved_tokens() {
     assert_eq!(game.rules_rng, expected, "empty Search still rolls once");
     assert!(!game.combat_events().iter().any(|event| matches!(
         event,
-        crate::combat::CombatEvent::Effect { effect } if effect.ability == id("fixture_search")
+        crate::combat::CombatEvent::Effect { effect } if effect.source == crate::combat::SpatialEffectSource::Ability(id("fixture_search"))
     )));
     let creature = game.creature(OWNER).unwrap();
     assert!(!creature

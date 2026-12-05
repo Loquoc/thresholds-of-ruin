@@ -169,7 +169,8 @@ assert one 100-tick item turn for a 100-tick actor.
 
 An unknown identify scroll is consumed before its permitted class set appears.
 Its owner gets one persisted choice among at most 64 current carried items in that
-class set. `identify <name or #id>` resolves it; `identify cancel` declines without
+class set that can teach the owner an item fact. `identify <name or #id>` resolves
+it; `identify cancel` declines without
 refund. Both require the original opaque choice token. A stale, wrong-class or
 other actor's target rejects atomically. Another Read cannot bank another choice;
 death clears it. Declining is an explicit TOR usability adaptation: pinned Rogue
@@ -179,7 +180,10 @@ direction. Escape before submission cancels freely; Escape in the paid choice
 declines the spent scroll. `#release` gives up control and `Z` opens abilities.
 
 Type identity and exact-instance charge knowledge are separate actor-owned facts.
-Identifying one device learns its type for matching instances, but only that
+Starting gear provides the owner's type and applicable instance facts immediately,
+including known equipment condition, enchantments, and charges. Finding another
+copy does not carry over those instance facts. Identifying one device learns its
+type for matching instances, but only that
 selected device's charges. A charged elemental launch recognizes its type even
 without a target, but does not reveal its remaining charges. A known owner observes
 their own charge payment. Ownership transfer does not give the recipient another

@@ -226,6 +226,24 @@ impl Game {
         rng: &mut u64,
         preserve_completed_work: bool,
     ) -> Result<Option<Placement>, GameError> {
+        self.relocate_random_with_cues(actor, rng, preserve_completed_work, false)
+    }
+
+    pub(crate) fn relocate_teleport_trap(
+        &mut self,
+        actor: ActorId,
+        rng: &mut u64,
+    ) -> Result<Option<Placement>, GameError> {
+        self.relocate_random_with_cues(actor, rng, false, true)
+    }
+
+    fn relocate_random_with_cues(
+        &mut self,
+        actor: ActorId,
+        rng: &mut u64,
+        preserve_completed_work: bool,
+        trap_cues: bool,
+    ) -> Result<Option<Placement>, GameError> {
         let candidates = self.random_relocation_candidates(actor)?;
         if candidates.is_empty() {
             return Ok(None);
@@ -233,12 +251,22 @@ impl Game {
         let index =
             crate::quantity::QuantityRange::new(1, candidates.len() as u64)?.sample(rng)? - 1;
         let destination = candidates[index as usize];
+        let from = self.actors[&actor].location;
+        let departure = trap_cues
+            .then(|| self.capture_teleport_point(actor, from))
+            .flatten();
         // A destination contact can itself draw (or relocate). Publish this
         // draw before entering it, then return the fully evolved stream.
         self.rules_rng = *rng;
         let moved =
             self.relocate_exact_in_transaction(actor, destination, preserve_completed_work)?;
         *rng = self.rules_rng;
+        if trap_cues && moved {
+            use crate::combat::TeleportEndpoint::{Arrival, Departure};
+            let arrival = self.capture_teleport_point(actor, destination.location);
+            self.publish_teleport_point(actor, from, Departure, departure)?;
+            self.publish_teleport_point(actor, destination.location, Arrival, arrival)?;
+        }
         Ok(moved.then_some(destination))
     }
 }
