@@ -22,6 +22,12 @@ pub const TOP: usize = 92;
 pub const BAND: std::ops::RangeInclusive<i32> = -2..=3;
 
 pub const MEMORY_COLOR: u32 = 0x626262;
+pub(crate) const WALL_GLYPH: char = '#';
+pub(crate) const FLOOR_GLYPH: char = '.';
+pub(crate) const CLOSED_DOOR_GLYPH: char = '+';
+pub(crate) const DOWN_STAIRS_GLYPH: char = '>';
+pub(crate) const TRAP_GLYPH: char = '^';
+
 const TERRAIN: u32 = 0x7890a2;
 const LOW_WALL: u32 = 0xa58f6c;
 const DROP: u32 = 0x5f86c4;
@@ -527,22 +533,22 @@ pub(crate) fn appearance_tiles(
                     let open = cell.door.as_ref().is_some_and(|d| d.open);
                     (
                         Kind::Door,
-                        if open { '/' } else { '+' },
+                        if open { '/' } else { CLOSED_DOOR_GLYPH },
                         tint(
                             cell.door.as_ref().and_then(|door| door.asset.as_deref()),
                             DOOR,
                         ),
                     )
                 }
-                Kind::Trap => (Kind::Trap, '^', 0xe9a05c),
-                Kind::Wall => (Kind::Wall, '#', tint(cell.asset.as_deref(), TERRAIN)),
-                Kind::LowWall => (Kind::LowWall, '#', LOW_WALL),
+                Kind::Trap => (Kind::Trap, TRAP_GLYPH, 0xe9a05c),
+                Kind::Wall => (Kind::Wall, WALL_GLYPH, tint(cell.asset.as_deref(), TERRAIN)),
+                Kind::LowWall => (Kind::LowWall, WALL_GLYPH, LOW_WALL),
                 Kind::Drop => (Kind::Drop, '^', DROP),
                 Kind::StairsUp => (Kind::StairsUp, '<', STAIRS),
-                Kind::StairsDown => (Kind::StairsDown, '>', STAIRS),
+                Kind::StairsDown => (Kind::StairsDown, DOWN_STAIRS_GLYPH, STAIRS),
                 other => (
                     other,
-                    '.',
+                    FLOOR_GLYPH,
                     tint(
                         column
                             .at(-1)

@@ -97,6 +97,25 @@ games. A separate paid self-Zap verifies there is no duplicate record for the
 Identify prompt or answer. Existing multi-strike and directional-effect
 witnesses still exercise their distinct resolution paths.
 
+## ASCII inventory detail wrapping
+
+The word-boundary regression failed when the details window split a word
+that could fit on the next line. Draw and scroll now share one wrapped row
+count. The last line remains reachable even when word boundaries require
+more rows than counting fixed-width character chunks. After a live item
+refresh shortens the text, scrolling starts at the visible clamped row.
+The actual-window fixture counts original inventory as well as added keepsakes.
+
+## Saved map height and refresh navigation
+
+On a multi-tile chart, changing height jumped from the eastern tile to the
+western tile even when the same eastern area was drawn above. Height changes
+now prefer the same known tile and otherwise the closest disclosed tile in
+that component. A separate client test withholds stale chart rows across an
+observation change, then preserves the selected height only after freshly
+validated rows reproduce the same saved drawing. An actual new survey opens
+at the beginning, with no player mark inferred from either sample.
+
 ## Starting loadouts and unexamined found gear
 
 A real first-frame fixture checks a fully known starting wand beside a later

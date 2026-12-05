@@ -945,7 +945,8 @@ fn read_observers<'de, D: serde::Deserializer<'de>>(
                 count = count
                     .checked_add(value.entries.len().max(1))
                     .ok_or_else(|| A::Error::custom("event receipts exceed limit"))?;
-                if count > crate::limits::TOTAL_EVENT_RECEIPTS || result.insert(id, value).is_some() {
+                if count > crate::limits::TOTAL_EVENT_RECEIPTS || result.insert(id, value).is_some()
+                {
                     return Err(A::Error::custom("duplicate or excessive event receipts"));
                 }
             }
@@ -1119,7 +1120,10 @@ impl Game {
             return Ok(());
         }
         if !optional
-            && self.event_log.len().saturating_sub(self.event_receipts.teleport_events)
+            && self
+                .event_log
+                .len()
+                .saturating_sub(self.event_receipts.teleport_events)
                 >= crate::limits::EVENTS_PER_BATCH
         {
             return Err(invalid());
@@ -1989,7 +1993,11 @@ impl Game {
     }
 
     pub(crate) fn event_receipts_valid(&self) -> bool {
-        let teleport_events = self.event_log.iter().filter(|event| teleport_visual(event)).count();
+        let teleport_events = self
+            .event_log
+            .iter()
+            .filter(|event| teleport_visual(event))
+            .count();
         if (!self.event_log.is_empty() && self.event_receipts.generation == 0)
             || self.event_receipts.sealed != self.event_log.len()
             || self.event_log.len() - teleport_events > crate::limits::EVENTS_PER_BATCH
