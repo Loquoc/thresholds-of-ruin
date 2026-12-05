@@ -686,8 +686,16 @@ impl Canvas {
                 1,
                 100,
             );
-            let start = app.selected.saturating_sub(10);
-            for (i, row) in app.item_rows().iter().enumerate().skip(start).take(11) {
+            let (page, rows) = app.item_picker_page();
+            self.text(188, 224, &format!("{page}   </> pages"), MUTED, 1, 100);
+            let start = rows.start;
+            for (i, row) in app
+                .item_rows()
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(rows.len())
+            {
                 self.text(
                     188,
                     240 + (i - start) * 32,
@@ -701,39 +709,57 @@ impl Canvas {
     }
 
     fn draw_inventory(&mut self, app: &App) {
-        if app.inventory_open {
-            self.screen("INVENTORY", &app.secondary_weapon_hint());
-            if let Some(state) = &app.state {
-                let o = &state.state().observation;
-                let entries = crate::inventory_entries(app, o);
-                if entries.is_empty() {
-                    self.text(72, 156, "You are not carrying anything.", TEXT, 2, 60);
-                }
-                for (i, entry) in entries.iter().take(26).enumerate() {
-                    self.text(
-                        72,
-                        156 + i * 22,
-                        &entry.long(),
-                        if entry.equipped.is_some() {
-                            ACCENT
-                        } else {
-                            TEXT
-                        },
-                        2,
-                        64,
-                    );
-                    // Preserve equipped/name styling while the glyph shares
-                    // its asset colour with the map.
-                    self.text(
-                        72 + 4 * 16,
-                        156 + i * 22,
-                        &entry.glyph.to_string(),
-                        entry.color,
-                        2,
-                        1,
-                    );
-                }
+        if !app.inventory_open {
+            return;
+        }
+        if let Some(lines) = app.inventory_detail_lines() {
+            self.screen(
+                "ITEM DETAILS",
+                "UP/DOWN scroll   PGUP/PGDN page   ENTER or ESC returns",
+            );
+            for (index, line) in lines.iter().enumerate() {
+                self.text(
+                    72,
+                    156 + index * 22,
+                    line,
+                    TEXT,
+                    2,
+                    crate::item_pages::DETAIL_WIDTH,
+                );
             }
+            return;
+        }
+        let (page, highlighted, entries) = app.inventory_list();
+        self.screen(
+            "INVENTORY",
+            &format!(
+                "{page}   </> pages   UP/DOWN select   ENTER details   ESC closes   {}",
+                app.secondary_weapon_hint()
+            ),
+        );
+        if entries.is_empty() {
+            self.text(72, 156, "You are not carrying anything.", TEXT, 2, 60);
+        }
+        for (index, entry) in entries.iter().enumerate() {
+            let y = 156 + index * 22;
+            if highlighted == Some(index) {
+                self.text(56, y, ">", GOLD, 2, 1);
+            }
+            self.text(
+                72,
+                y,
+                &entry.long(),
+                if entry.equipped.is_some() {
+                    ACCENT
+                } else {
+                    TEXT
+                },
+                2,
+                64,
+            );
+            // Preserve equipped/name styling while the glyph shares its asset
+            // colour with the map.
+            self.text(136, y, &entry.glyph.to_string(), entry.color, 2, 1);
         }
     }
 

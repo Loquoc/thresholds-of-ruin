@@ -10,6 +10,7 @@
 //! use the same logical coordinates after native-window scaling. [`messages`]
 //! retains player-visible turns independently of display refreshes.
 pub mod effects;
+mod item_pages;
 pub mod map;
 pub mod messages;
 mod model;
