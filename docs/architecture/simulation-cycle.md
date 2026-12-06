@@ -178,6 +178,17 @@ The ordinary `commit_action` order is:
    and periodic search; seal participant events; publish the inner candidate only
    if all of this succeeded.
 
+Awareness reconciliation measures actor and item changes since the publication
+it last reconciled in. It skips an AI observer that was eligible then, keeps the
+same personal engagement, and whose footprint (see Phase 3 of the action
+transition) no change reaches. Attack awareness skips a listener whose footprint
+holds neither the attacker's body nor the impact point. Neither skip applies with
+planes installed, to a hallucinating observer, or without a current footprint.
+Debug builds recompute every skipped observer and assert equal contacts, no
+contest roll, and no heard or seen attack. Applying attack awareness clears only
+the global "settled" proof; the listeners it writes publish their actors, so the
+next reconciliation still reconsiders them.
+
 The deadline walk chooses the minimum of the next actor's readiness, active
 preparation completion, indexed creature timer and run deadline. Physics can stop
 earlier at another exact boundary. After a changed tick, the caller resolves
@@ -260,7 +271,8 @@ The phases are ordered, rather than independent operations to rearrange:
    Unless geometry changed, only *affected* observers do this work:
    `Game::affected_observers` leaves out an observer when nothing in its
    footprint changed. The footprint is every region its scene, local awareness
-   or hearing reaches. A skipped observer would bind no receipt and keep its
+   or hearing reaches. Planes, a hallucinating observer and a stale or missing
+   footprint prove nothing unaffected. A skipped observer would bind no receipt and keep its
    scene, validation result and navigation inputs. Debug builds still run every
    skipped observer's duties and assert exactly that. Participant receipts for
    appended events are sealed first, so binding never depends on which

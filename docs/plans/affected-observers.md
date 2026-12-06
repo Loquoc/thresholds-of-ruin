@@ -1,6 +1,6 @@
 # Affected-observer index: design note
 
-Status: **Stages A and B implemented; Stage C in progress.** It targets the 5 Hz
+Status: **Stages A, B and C implemented.** It targets the 5 Hz
 goal of an active-mob player cycle under 200 ms, about 255 ms p50 on `88aea98`.
 See [Measured results](#measured-results).
 
@@ -190,10 +190,24 @@ Gameplay activity was identical between base and head in every round.
 | --- | --- | --- | --- | --- | --- |
 | A | `6476ab2e` | −0.4% | +1.4% (noise) | −0.8% | AI-loop instructions −2.3%; witness builds 801K → 11K |
 | B | `5877eb91` | −5.6% | 266.7 → 257.2 ms (−3.5%) | −3.8% | Observer commit duties 1.29M → 0.26M; 1.03M skipped (80%) |
+| A + B + C | `5877eb91` | −9.2% | 279.0 → 258.0 ms (−7.5%) | −5.8% | Awareness subject candidates −75% (268K observers skipped); 510K attack listeners skipped |
 
+Base timings drift between runs on this machine (player cycle p50 260–279 ms),
+so compare each row's relative change rather than absolute times across rows.
 Stage A is kept for its instruction reduction although its wall time is within
 noise. Stage B skips 80% of commit-cohort observers rather than the 93%
 predicted, because footprints include hearing and the regions linked from it.
+
+Stage C first measured only −4.8% player cycle with 12K awareness skips:
+applying attack awareness reset the whole reconciliation witness, so the base
+was lost after every attack. Keeping the base and clearing only the global
+settled proof raised reconciliation skips to 268K. Mutation checks also showed
+that two Stage C conditions were implied by others, and that planes need their
+own guard: a glimpse changes perception without publishing any actor.
+
+The 5 Hz goal is not yet met. The remaining large AI-loop costs from the
+evidence table — region pin settlement, preparation witnesses and Game clone and
+drop — are outside this index.
 
 ## Verification
 
