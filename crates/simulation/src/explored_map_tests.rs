@@ -1253,6 +1253,10 @@ fn map_disclosure_changes_examine_only_actors_that_can_have_changed() {
     let mut timed = before.clone();
     timed.actors.get_mut(&actors[2]).unwrap().ready_at += 1;
     assert_eq!(examined(&timed, &before), (vec![unmapped], 2));
+    // Selecting an otherwise unchanged actor changes its disclosure.
+    let mut selected = before.clone();
+    selected.combat.selected = Some(actors[2]);
+    assert_eq!(examined(&selected, &before), (vec![actors[2], unmapped], 2));
     // Changed shared optics examine every loaded actor.
     let mut dark = before.clone();
     dark.world.set_region_light(RegionId(1), false).unwrap();
