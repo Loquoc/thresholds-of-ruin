@@ -1987,6 +1987,7 @@ impl Package {
         let generated = self.generated_group(&identity, seed)?;
         let spatial = self.canonical_generated_spatial(&identity, seed, &generated)?;
         let rooms = generated.rooms;
+        let maze_regions = generated.maze_regions;
         let definitions = generated.regions;
         let shell: BTreeMap<u64, Arc<RegionDef>> = definitions
             .into_iter()
@@ -2039,7 +2040,7 @@ impl Package {
         }
         self.add_entities(&mut game, seed, index, &members)?;
         for r in &members {
-            self.apply_region_dressing(&mut game, r, seed)?;
+            self.apply_region_dressing(&mut game, r, seed, Some(maze_regions.contains(&r.id)))?;
         }
         let records = group
             .members
@@ -4148,6 +4149,7 @@ impl Package {
         // temporary batch into definitions; it is never a terrain baseline.
         let mut generated = BTreeMap::new();
         let mut generated_rooms = BTreeMap::new();
+        let mut generated_maze_kinds = BTreeMap::new();
         let mut generated_spatial = tor_simulation::spatial_scope::registry::Registry::default();
         let mut defs = Vec::new();
         for entry in &self.index.regions {
@@ -4161,6 +4163,12 @@ impl Package {
                         )
                         .map_err(|e| fail(format!("Generated spatial capacity: {e:?}")))?;
                     generated_rooms.insert(identity.clone(), group.rooms);
+                    generated_maze_kinds.extend(
+                        group
+                            .regions
+                            .keys()
+                            .map(|&id| (id, group.maze_regions.contains(&id))),
+                    );
                     generated.extend(group.regions);
                 }
                 defs.push(Arc::new(
@@ -4180,6 +4188,12 @@ impl Package {
                 )
                 .map_err(|e| fail(format!("Generated spatial capacity: {e:?}")))?;
             generated_rooms.insert(identity, group.rooms);
+            generated_maze_kinds.extend(
+                group
+                    .regions
+                    .keys()
+                    .map(|&id| (id, group.maze_regions.contains(&id))),
+            );
             defs.extend(group.regions.into_values().map(Arc::new));
         }
         // A full build also builds every derived plane region.
@@ -4231,7 +4245,12 @@ impl Package {
         }
         self.add_entities(&mut game, seed, &index, &all)?;
         for r in &all {
-            self.apply_region_dressing(&mut game, r, seed)?;
+            self.apply_region_dressing(
+                &mut game,
+                r,
+                seed,
+                generated_maze_kinds.get(&r.id).copied(),
+            )?;
         }
         self.configure_population(&mut game, &index)?;
         let scope_owners: BTreeSet<_> = all
@@ -4797,7 +4816,7 @@ impl Package {
             )?;
         }
         self.add_entities(&mut game, seed, index, &[&r])?;
-        self.apply_region_dressing(&mut game, &r, seed)?;
+        self.apply_region_dressing(&mut game, &r, seed, None)?;
         let record = game
             .into_region_record(RegionId(region))
             .map_err(|e| fail(format!("Region {region}: {e:?}")))?;
@@ -5129,6 +5148,7 @@ impl Package {
         game: &mut Game,
         r: &RegionDef,
         seed: u64,
+        generated_maze: Option<bool>,
     ) -> Result<(), Failure> {
         let Some((runtime, handler)) = self.dress_region_handler(seed)? else {
             return Ok(());
@@ -5144,7 +5164,10 @@ impl Package {
             .iter()
             .filter_map(|a| a.archetype.clone())
             .collect();
-        let is_maze = r.name.to_ascii_lowercase().contains("maze");
+        // Procedural slot names do not describe their carved geometry.
+        // Keep the existing name convention for non-generated regions.
+        let is_maze =
+            generated_maze.unwrap_or_else(|| r.name.to_ascii_lowercase().contains("maze"));
         let room = tor_scripting::DressRoomInfo {
             id: slot as u32,
             min: [0, 0, 0],

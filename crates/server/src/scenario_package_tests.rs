@@ -3345,3 +3345,131 @@ fn authored_default_matches_existing_fixture_at_every_seed_variant() {
         }
     }
 }
+
+#[test]
+fn generated_rogue_dressing_uses_the_actual_maze_kind() {
+    use super::*;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue");
+    let package = read_package(&root).unwrap();
+    let seed = 42;
+    let depth = 11;
+    let group = package.manifest.procedural_worlds["dungeon"]
+        .group("dungeon", seed, depth)
+        .unwrap();
+    let generated = package.generated_group("dungeon/11", seed).unwrap();
+    let maze = group.members[5];
+    assert_eq!(maze, 96);
+    assert!(generated.maze_regions.contains(&maze));
+    assert!(generated.rooms.iter().any(|room| room.id == 6));
+    assert!(!generated.spatial.ordinary_room_ids.contains(&6));
+    assert!(!generated.regions[&maze].name.contains("maze"));
+    let normal: Vec<_> = generated
+        .spatial
+        .ordinary_room_ids
+        .iter()
+        .map(|&id| group.members[(id - 1) as usize])
+        .collect();
+    assert!(!normal.is_empty());
+    assert!(normal.iter().all(|id| !generated.maze_regions.contains(id)));
+
+    let index = package.index(seed).unwrap();
+    let prepared = package
+        .build_group(seed, &index, RegionId(group.members[0]))
+        .unwrap();
+    let styles = |id| {
+        let record = prepared
+            .records
+            .iter()
+            .find(|(declaration, _)| declaration.region.id.0 == id)
+            .unwrap();
+        let value = serde_json::to_value(&record.1).unwrap();
+        let styles: tor_world::RegionStyles =
+            serde_json::from_value(value["world"]["region_styles"].clone()).unwrap();
+        styles.palette[usize::from(styles.default_style.unwrap())].clone()
+    };
+    let styled_maze = styles(maze);
+    assert_eq!(styled_maze.surface.as_deref(), Some("earth.clay"));
+    assert_eq!(styled_maze.form.as_deref(), Some("shell.packed"));
+    assert!(styled_maze
+        .decorations
+        .iter()
+        .any(|decoration| decoration.id == "loose_rubble"));
+    // A true maze must not cause the whole floor to be styled as a maze.
+    assert!(normal.iter().any(|&id| styles(id) != styled_maze));
+}
+
+#[test]
+fn generated_rogue_maze_style_survives_checkpoint_and_journal_replay() {
+    use crate::journal::{Command, Position as WorldPosition, WizardOperation};
+    use crate::{Engine, SavePolicy, Scenario};
+    use tor_protocol::ActorId;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue");
+    let seed = 42;
+    let scenario = super::load(&root, seed, None, true).unwrap();
+    let generated = scenario
+        .package
+        .as_ref()
+        .unwrap()
+        .generated_group("dungeon/11", seed)
+        .unwrap();
+    let room = generated.rooms.iter().find(|room| room.id == 6).unwrap();
+    let destination = room.cells[0];
+    assert_eq!(destination.region.0, 96);
+    let actor = ActorId(1);
+    let directory = tempfile::tempdir().unwrap();
+    for interval in [0, 1] {
+        let path = directory.path().join(format!("maze-reopen-{interval}.db"));
+        let mut engine = Engine::open_with_policy(
+            &path,
+            scenario.clone(),
+            SavePolicy {
+                checkpoint_interval: interval,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        engine.enable_wizard().unwrap();
+        engine
+            .command(
+                "player",
+                "maze-regression",
+                actor,
+                "move-to-generated-maze",
+                &engine.branch().clone(),
+                Command::Wizard {
+                    display_basis: None,
+                    expected_boundary: engine.causal_boundary(actor).unwrap(),
+                    operation: WizardOperation::Teleport {
+                        actor,
+                        position: WorldPosition {
+                            region: destination.region.0,
+                            x: destination.position.x,
+                            y: destination.position.y,
+                            z: destination.position.z,
+                        },
+                    },
+                },
+            )
+            .unwrap();
+        let before = engine.observation(actor).unwrap();
+        assert_eq!(before.level_name.as_deref(), Some("Dungeon Level 11"));
+        assert_eq!(
+            before
+                .atmosphere
+                .as_ref()
+                .and_then(|view| view.surface.as_deref()),
+            Some("earth.clay"),
+        );
+        engine.flush().unwrap();
+        assert_eq!(engine.save_status().checkpoint_sequence > 0, interval == 1);
+        drop(engine);
+
+        let restored = Engine::open(&path, Scenario::two_room(0)).unwrap();
+        assert_eq!(restored.observation(actor).unwrap(), before);
+        assert_eq!(
+            restored.recovery_profile().records_replayed > 0,
+            interval == 0
+        );
+    }
+}

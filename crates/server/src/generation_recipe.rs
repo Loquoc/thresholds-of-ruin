@@ -708,6 +708,8 @@ fn validate_carving(open: &BTreeSet<(i32, i32)>, size: [i32; 3]) -> Result<(), F
 pub struct GeneratedGroup {
     pub regions: BTreeMap<u64, RegionDef>,
     pub rooms: Vec<tor_simulation::floor_activation::PreparedRoomGroup>,
+    /// Region IDs whose rooms were actually carved by the maze stage.
+    pub(crate) maze_regions: BTreeSet<u64>,
     pub(crate) spatial: GeneratedSpatialProvenance,
 }
 
@@ -1096,6 +1098,12 @@ pub fn materialize_with_feature_bases(
     Ok(GeneratedGroup {
         regions: definitions,
         rooms,
+        maze_regions: group
+            .members
+            .iter()
+            .zip(maze_slots)
+            .filter_map(|(&region, is_maze)| is_maze.then_some(region))
+            .collect(),
         spatial,
     })
 }
