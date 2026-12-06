@@ -3003,6 +3003,28 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 else:
                     self.assertNotEqual(decision[1], "remove_weapon_curse")
 
+    def test_quiet_weapon_choice_depends_on_available_arrows(self):
+        slot = {"id": "weapon", "name": "Weapon"}
+        weapons = [{"id": name, "name": name, "identity": f"item.weapon.{name}",
+                    "identified": True, "quantity": 1} for name in ("shortbow", "mace")]
+        offers = [{"item": item["id"], "slot": slot} for item in weapons]
+        arrow = {"id": "arrow", "name": "arrow", "identity": "item.weapon.arrow", "identified": True, "quantity": 1}
+        for ammunition, expected in (([arrow], "shortbow"), ([], "mace")):
+            with self.subTest(expected=expected):
+                turn = player_turn([cell("here", down=True)], inventory=weapons + ammunition,
+                                   interactions={"slots": [slot], "inventory": offers})
+                action, _ = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)
+                self.assertEqual(action.item.target, expected)
+
+        # An equipped weapon stays ready while the player has ammunition for the bow.
+        for worn in weapons:
+            with self.subTest(worn=worn["id"]):
+                equipped = [dict(offer, equipped_slot=0) if offer["item"] == worn["id"] else offer
+                            for offer in offers]
+                turn = player_turn([cell("here", down=True)], inventory=weapons + [arrow],
+                                   interactions={"slots": [slot], "inventory": equipped})
+                self.assertEqual(choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)[1], "descend")
+
     def test_readies_a_melee_weapon_when_a_foe_closes_even_with_arrows_left(self):
         from tor_client_bot import Unequip
 

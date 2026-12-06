@@ -1517,6 +1517,41 @@ sword. It still prefers a remove-curse scroll when both are usable.
 In full reruns on seeds 52, 54, and 56, the new remedy never triggered.
 All three reproduced the reference decisions and terminal depth.
 
+### Weapon choice between encounters
+
+On seed 4102 the bot repeatedly put away its mace when a distant foe appeared,
+then equipped the same mace when it lost sight of the foe. Each change used
+a turn. During quiet exploration the bot now keeps its current weapon type
+when it has arrows, and favors the shortbow when its weapon slot is empty.
+Without arrows it prepares for melee. Visible enemies still trigger the
+existing range-based choices.
+
+Paired full Rogue campaigns used the Windows release server from `7b71fad1`,
+fresh saves, and a 40,000-action budget. The table shows the deepest floor
+reported by the bot. Both arms reached a gameplay outcome on these eight
+seeds. The new policy went deeper on 5 and less far on 3.
+
+| Seed | Main | Revised |
+| ---: | ---: | ---: |
+| 4102 | 3 | 19 |
+| 4103 | 19 | 9 |
+| 4105 | 13 | 18 |
+| 4106 | 15 | 17 |
+| 4107 | 21 | 9 |
+| 5101 | 14 | 9 |
+| 5102 | 8 | 24 |
+| 5103 | 10 | 11 |
+
+Across these runs the number of weapon-change commands per 1,000 actions
+fell from 8.14 to 5.05. The revised bot picked up the amulet on
+seed 5102 and ascended once before dying. Neither policy escaped. Main
+exhausted its routes on 5103. The other completed runs ended in death.
+
+An additional pair on seed 4104 stopped at the same readiness timeout on
+floor 24 after 9,996 actions. A restored save reproduced the stopped tick.
+Seed 4107 supplied the replacement pair. Seeds 5101–5103 were held out
+from development of the quiet-room rule.
+
 ## Recovering arrows after losing sight of a hostile
 
 On seed 64, an archer allowed to follow distant arrows encountered hostiles
