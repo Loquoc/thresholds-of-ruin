@@ -332,7 +332,7 @@ impl RegionSlice {
 
 /// A world-table key that sorts by region first, so one region's keys are a
 /// contiguous range starting at [`RegionKey::first`].
-pub(super) trait RegionKey: Ord + Clone {
+trait RegionKey: Ord + Clone {
     fn region(&self) -> RegionId;
     /// The smallest key in `region`.
     fn first(region: RegionId) -> Self;
@@ -595,7 +595,6 @@ impl World {
             // Structural, like named anchors: overlaps outlive residency.
             planes: _,
             sight,
-            cells,
         } = self;
         let links = take_region(passages, id);
         let mut turns = take_region(rotations, id);
@@ -631,7 +630,6 @@ impl World {
         }
         regions.remove(&id);
         absent.insert(id, slice.region.clone());
-        cells.forget(id);
         sight.region_presence_changed(id);
         Ok(slice)
     }
@@ -759,7 +757,6 @@ impl World {
         if !face_overrides.is_empty() {
             self.face_overrides.extend(face_overrides);
         }
-        self.cells.forget(id);
         self.sight.region_presence_changed(id);
         Ok(())
     }
