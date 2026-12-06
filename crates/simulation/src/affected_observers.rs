@@ -32,6 +32,12 @@ impl PartialEq for ObserverFootprints {
 }
 impl Eq for ObserverFootprints {}
 
+impl ObserverFootprints {
+    fn lock(&self) -> std::sync::MutexGuard<'_, FootprintIndex> {
+        self.0.lock().expect("observer footprints")
+    }
+}
+
 #[derive(Debug, Default)]
 struct FootprintIndex {
     generation: Option<Generation>,
@@ -70,7 +76,7 @@ impl Game {
         let Some(scope) = self.change_scope(before, &generation) else {
             return observers.to_vec();
         };
-        let index = self.lifecycle.footprints.0.lock().expect("observer footprints");
+        let index = self.lifecycle.footprints.lock();
         let current = index.generation.as_ref() == Some(&generation);
         observers
             .iter()
@@ -98,7 +104,7 @@ impl Game {
         };
         let scene = self.scene_snapshot_shared(observer)?;
         let generation = self.footprint_generation();
-        let mut index = self.lifecycle.footprints.0.lock().expect("observer footprints");
+        let mut index = self.lifecycle.footprints.lock();
         if index.generation.as_ref() != Some(&generation) {
             index.entries.clear();
             index.generation = Some(generation);

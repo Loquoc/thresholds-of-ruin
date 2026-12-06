@@ -67,7 +67,10 @@ fn a_restored_game_has_no_footprints_and_processes_everyone() {
     let mut shared = crate::checkpoint::SharedState::default();
     let saved = game.checkpoint(&mut shared);
     let restored = Game::restore_checkpoint(saved, &shared, game.content().clone()).unwrap();
-    assert_eq!(restored.clone().affected_observers(&restored, &actors), actors);
+    assert_eq!(
+        restored.clone().affected_observers(&restored, &actors),
+        actors
+    );
 }
 
 #[test]
@@ -80,7 +83,10 @@ fn an_observer_seeing_through_a_portal_is_affected() {
     note_all(&game, &actors);
     let before = game.clone();
     game.act(mover, Action::Move(Direction::West)).unwrap();
-    assert_eq!(game.affected_observers(&before, &actors), vec![mover, watcher]);
+    assert_eq!(
+        game.affected_observers(&before, &actors),
+        vec![mover, watcher]
+    );
     assert!(!game.affected_observers(&before, &actors).contains(&far));
 }
 
@@ -185,7 +191,16 @@ fn an_observer_seeing_beyond_hearing_is_affected() {
             (at(id + 1, 0), Direction::West, at(id, 0)),
         ] {
             world
-                .connect_area(Passage { from, direction, to }, 0, 3, 1)
+                .connect_area(
+                    Passage {
+                        from,
+                        direction,
+                        to,
+                    },
+                    0,
+                    3,
+                    1,
+                )
                 .unwrap();
         }
     }
@@ -225,6 +240,8 @@ fn an_observer_seeing_beyond_hearing_is_affected() {
     note_all(&game, &[watcher]);
     let mut later = game.clone();
     let spec = crate::ItemSpec::ordinary("item.test.pebble".parse().unwrap(), "pebble".into());
-    later.place_item_stack(900, at(region.0, 1), None, 1, spec).unwrap();
+    later
+        .place_item_stack(900, at(region.0, 1), None, 1, spec)
+        .unwrap();
     assert_eq!(later.affected_observers(&game, &[watcher]), vec![watcher]);
 }

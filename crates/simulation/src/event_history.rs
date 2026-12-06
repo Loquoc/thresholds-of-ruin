@@ -1607,7 +1607,12 @@ impl Game {
         for (index, event) in self.event_log.iter().enumerate().skip(start) {
             let key = EventKey::capture(event);
             subjects.extend([key.actor, key.target]);
-            if let Some(origin) = self.event_origins.entries.get(index).and_then(Option::as_ref) {
+            if let Some(origin) = self
+                .event_origins
+                .entries
+                .get(index)
+                .and_then(Option::as_ref)
+            {
                 subjects.extend([origin.actor, origin.target]);
                 if let Some(spatial) = &origin.spatial {
                     owners.extend(spatial.keys().copied());

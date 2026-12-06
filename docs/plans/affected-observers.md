@@ -1,8 +1,8 @@
 # Affected-observer index: design note
 
-Status: **proposed**. Investigation only; no implementation is authorized by this
-note. It targets the 5 Hz goal of an active-mob player cycle under 200 ms, about
-255 ms p50 on `88aea98`.
+Status: **Stages A and B implemented; Stage C in progress.** It targets the 5 Hz
+goal of an active-mob player cycle under 200 ms, about 255 ms p50 on `88aea98`.
+See [Measured results](#measured-results).
 
 ## Problem and evidence
 
@@ -179,6 +179,21 @@ index cut instructions by 2.6% but ran slower.
 If the passes shrink to about 7 of 101 observers, AI-loop instructions fall by
 roughly 30%. Turning that into a player cycle under 200 ms is plausible but not
 yet shown.
+
+### Measured results
+
+Each stage was compared with `scripts/perf_compare.py --case active-mobs
+--rounds 5 --order balanced` on the same machine (2.1 GHz Xeon, 15.7 GiB).
+Gameplay activity was identical between base and head in every round.
+
+| Stage | Base | AI command p50 | Player cycle p50 | Workload p50 | Other evidence |
+| --- | --- | --- | --- | --- | --- |
+| A | `6476ab2e` | −0.4% | +1.4% (noise) | −0.8% | AI-loop instructions −2.3%; witness builds 801K → 11K |
+| B | `5877eb91` | −5.6% | 266.7 → 257.2 ms (−3.5%) | −3.8% | Observer commit duties 1.29M → 0.26M; 1.03M skipped (80%) |
+
+Stage A is kept for its instruction reduction although its wall time is within
+noise. Stage B skips 80% of commit-cohort observers rather than the 93%
+predicted, because footprints include hearing and the regions linked from it.
 
 ## Verification
 
