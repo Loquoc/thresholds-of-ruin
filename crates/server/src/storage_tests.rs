@@ -1651,3 +1651,34 @@ fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
         assert_eq!(error.code, tor_protocol::ErrorCode::InvalidArchive, "{why}");
     }
 }
+
+#[test]
+fn region_frames_keep_a_runtime_cell_style_override() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/two-room");
+    let package = crate::scenario_package::read_package(&root).unwrap();
+    let content = package.content().unwrap();
+    let id = tor_world::RegionId(1);
+    let world = tor_world::World::new(
+        vec![tor_world::Region {
+            id,
+            name: "style-round-trip".into(),
+            bounds: tor_world::Extent::new(5, 5, 2).unwrap(),
+        }],
+        vec![],
+    )
+    .unwrap();
+    let mut game = tor_simulation::Game::new(world, 42, content.clone());
+    let mut styles = tor_world::RegionStyles::default();
+    let slot = styles
+        .intern(tor_world::RegionStyle {
+            surface: Some("stone.limestone".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    styles.cell_overrides.insert([2, 2, 0], slot);
+    game.set_region_styles(id, styles);
+
+    let record = game.into_region_record(id).unwrap();
+    let bytes = region_frame(7, &record).unwrap();
+    assert_eq!(decode_region(&bytes, 7, content).unwrap(), record);
+}

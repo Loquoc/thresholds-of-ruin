@@ -141,7 +141,11 @@ pub struct RegionStyles {
     pub default_style: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub boxes: Vec<StyleBox>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        with = "crate::checkpoint_map"
+    )]
     pub cell_overrides: std::collections::BTreeMap<[i32; 3], u8>,
 }
 
@@ -387,11 +391,42 @@ mod tests {
         assert_eq!(world.style_at(loc(3, 3, 0)), Some(&inner));
         assert_eq!(world.style_at(loc(2, 2, 0)), Some(&cell_ov));
 
+        let loaded: World = serde_json::from_slice(&serde_json::to_vec(&world).unwrap()).unwrap();
+        assert_eq!(loaded, world);
         let slice = world.detach_region(region_id).unwrap();
         assert_eq!(world.style_at(loc(0, 0, 0)), None);
-        world.attach_region(slice).unwrap();
+        let loaded_slice = serde_json::from_slice(&serde_json::to_vec(&slice).unwrap()).unwrap();
+        assert_eq!(slice, loaded_slice);
+        world.attach_region(loaded_slice).unwrap();
         assert_eq!(world.style_at(loc(0, 0, 0)), Some(&base));
         assert_eq!(world.style_at(loc(3, 3, 0)), Some(&inner));
         assert_eq!(world.style_at(loc(2, 2, 0)), Some(&cell_ov));
+    }
+
+    #[test]
+    fn region_style_overrides_use_ordered_compound_keys_without_changing_empty_encoding() {
+        let legacy = r#"{"palette":[{"surface":"stone.limestone"}],"default_style":0}"#;
+        let mut styles: RegionStyles = serde_json::from_str(legacy).unwrap();
+        assert!(styles.cell_overrides.is_empty());
+        assert_eq!(serde_json::to_string(&styles).unwrap(), legacy);
+
+        styles.cell_overrides.insert([4, 2, 0], 0);
+        styles.cell_overrides.insert([1, 4, 1], 0);
+        let mut encoded = serde_json::to_value(&styles).unwrap();
+        assert_eq!(
+            encoded["cell_overrides"],
+            serde_json::json!([[[1, 4, 1], 0], [[4, 2, 0], 0]])
+        );
+        assert_eq!(
+            serde_json::from_value::<RegionStyles>(encoded.clone()).unwrap(),
+            styles
+        );
+        for invalid in [
+            serde_json::json!([[[1, 4, 1], 0], [[1, 4, 1], 0]]),
+            serde_json::json!([[[4, 2, 0], 0], [[1, 4, 1], 0]]),
+        ] {
+            encoded["cell_overrides"] = invalid;
+            assert!(serde_json::from_value::<RegionStyles>(encoded.clone()).is_err());
+        }
     }
 }
