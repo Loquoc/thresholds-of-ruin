@@ -879,6 +879,70 @@ mod tests {
         assert_eq!(game.touch_continuation(&plan, false).unwrap(), None);
     }
     #[test]
+    fn mixed_pickup_uses_ordinary_paid_touch_without_moving_real_stock() {
+        use crate::{ItemLocation, ItemSpec, TransferBatch, TransferOperand, TransferTarget};
+        for guise_first in [false, true] {
+            let mut game = continuation_fixture_with_perception(1000, true, &[], 100);
+            let at = game.actors[&OWNER].location;
+            let spec = ItemSpec::ordinary(
+                "item.test.batch-token".parse().unwrap(),
+                "batch token".into(),
+            );
+            let item = game.place_item_stack(100, at, None, 1, spec).unwrap();
+            assert_eq!(game.items[&item].location, ItemLocation::Ground(at));
+            let physical = TransferOperand {
+                target: TransferTarget::Item(item),
+                quantity: None,
+            };
+            let guise = TransferOperand {
+                target: TransferTarget::ApparentObject(SUBJECT),
+                quantity: None,
+            };
+            let arrange = |physical| {
+                let rows = if guise_first {
+                    vec![guise, physical]
+                } else {
+                    vec![physical, guise]
+                };
+                Action::TransferBatch(TransferBatch::new(true, rows).unwrap())
+            };
+            let invalid = arrange(TransferOperand {
+                quantity: Some(2),
+                ..physical
+            });
+            let before = game.clone();
+            assert_eq!(
+                game.admit_intention(OWNER, invalid, crate::IntentionOrigin::Human),
+                Err(GameError::InvalidQuantity)
+            );
+            assert_eq!(game, before);
+            let valid = arrange(physical);
+            let mut ordinary = game.clone();
+            let expected = ordinary
+                .act(
+                    OWNER,
+                    Action::TouchApparentObject {
+                        subject: SUBJECT,
+                        quantity: None,
+                    },
+                )
+                .unwrap();
+            game.admit_intention(OWNER, valid, crate::IntentionOrigin::Human)
+                .unwrap();
+            assert_eq!(
+                released(&game),
+                0,
+                "admission alone does not touch the guise"
+            );
+            let actual = game.execute_next_intention().unwrap().outcome.unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(game.items, ordinary.items);
+            assert_eq!(game.items[&item].location, ItemLocation::Ground(at));
+            assert_eq!(released(&game), 1);
+        }
+    }
+
+    #[test]
     fn touch_continuation_invalid_quantity_does_not_spend_or_acquire() {
         // Authored high concealment makes this a positively disclosed object
         // selector fixture, not an assumption about a lucky discovery roll.

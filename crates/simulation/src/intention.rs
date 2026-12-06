@@ -956,6 +956,9 @@ impl Game {
                         IntentionWork::Action(
                             Action::Take { item, quantity } | Action::Drop { item, quantity },
                         ) => item.0 != 0 && quantity.is_none_or(|quantity| quantity != 0),
+                        IntentionWork::Action(Action::TransferBatch(batch)) => {
+                            batch.issued_operands(self.next_actor_id, self.next_item_id)
+                        }
                         IntentionWork::Action(Action::Move(_) | Action::Wait | Action::ReturnPlane) => true,
                         IntentionWork::AiDecision => entry.origin == IntentionOrigin::Autonomous,
                         IntentionWork::ResumePreparation { work } => {

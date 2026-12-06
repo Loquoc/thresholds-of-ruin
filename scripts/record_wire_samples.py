@@ -324,6 +324,10 @@ CLIENT = [
                 {"type": "move", "direction": "north_east"},
                 {"type": "take", "item": "i_" + "04" * 32, "quantity": "2"},
                 {"type": "drop", "item": "i_" + "04" * 32, "quantity": None},
+                *({"type": batch, "selection": [
+                    {"item": "i_" + "05" * 32, "quantity": "2"},
+                    {"item": "i_" + "04" * 32, "quantity": None},
+                ]} for batch in ("take_batch", "drop_batch")),
                 {"type": "escape", "hold": "h_" + "09" * 32},
                 {"type": "wait"},
                 {"type": "return_plane"},
@@ -542,9 +546,13 @@ class Recorder(ProcessTestCase):
         sample = next(message for message in reversed(messages)
                       if message and message["type"] == "projectile_choices")
         self.assertEqual(sample["page"]["query"], query)
-        # This ordinary character has not purchased knife expertise yet: an
-        # actual empty owner page records the capability gate without auto-grants.
-        self.assertEqual(sample["page"]["choices"], [])
+        # An ordinary untrained player can throw the equipped dagger. The
+        # expertise penalty is resolved by the server, not by hiding the choice.
+        dagger, = (row["id"] for row in observation(current)["inventory"]
+                   if row["identity"] == "item.weapon.dagger")
+        self.assertEqual(sample["page"]["choices"], [{
+            "kind": "throw", "source": {"kind": "equipped", "item": dagger, "socket": 10},
+        }])
         server_samples["projectile_choices"] = sample
         owner.stop()
         server.stop()

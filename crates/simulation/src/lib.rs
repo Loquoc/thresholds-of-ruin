@@ -174,6 +174,8 @@ mod armor;
 mod item_store;
 pub use armor::{ArmorMaterial, ArmorSpec};
 mod equipment_generation;
+mod item_transfer;
+pub use item_transfer::{TransferBatch, TransferOperand, TransferTarget};
 mod items;
 pub use equipment_generation::EquipmentGeneration;
 mod equipment_magic;
@@ -337,6 +339,7 @@ pub enum Action {
         item: ItemId,
         quantity: Option<u64>,
     },
+    TransferBatch(TransferBatch),
     Wait,
     /// Return to the home plane, when the actor's stay offers it.
     ReturnPlane,
@@ -431,6 +434,7 @@ impl<'de> serde::Deserialize<'de> for Action {
                 item: ItemId,
                 quantity: Option<u64>,
             },
+            TransferBatch(TransferBatch),
             Wait,
             ReturnPlane,
         }
@@ -478,6 +482,7 @@ impl<'de> serde::Deserialize<'de> for Action {
             }
             Fields::Take { item, quantity } => Self::Take { item, quantity },
             Fields::Drop { item, quantity } => Self::Drop { item, quantity },
+            Fields::TransferBatch(batch) => Self::TransferBatch(batch),
             Fields::Wait => Self::Wait,
             Fields::ReturnPlane => Self::ReturnPlane,
         })
@@ -618,6 +623,8 @@ pub struct ActionOutcome {
     pub actor: ActorId,
     pub at_tick: u64,
     pub kind: OutcomeKind,
+    /// Successful follow-up rows from the same action, in request order.
+    pub additional_transfers: Vec<OutcomeKind>,
     pub next_actor: Option<ActorId>,
     pub next_tick: u64,
 }

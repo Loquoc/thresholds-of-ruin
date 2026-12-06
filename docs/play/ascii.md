@@ -498,6 +498,15 @@ can resume eligible suspended or paused work. F9 can cancel eligible queued
 work or combat preparation, but not item preparation. These controls do not
 introduce a general travel-cancellation command.
 
+In pickup and drop lists, Space marks or unmarks the highlighted stack, and
+Tab marks all eligible rows across pages (up to 64). This skips ordinary equipped
+gear and held lights with a known curse. The server still checks restrictions
+you do not know about. Digits before Space
+set the amount for that stack; otherwise the mark uses the whole stack.
+Enter confirms the marked stacks as one action. Before confirmation, Escape
+cancels without moving anything. Without marks, the item letter or Enter
+still chooses one stack.
+
 Equipment, removal, drinking and eating use inventory letters, with arrow/Enter selection
 also available. Choosing is free; server execution controls timing and effects.
 See [items](../reference/items.md) and [creature rules](../reference/creature-rules.md).

@@ -290,6 +290,7 @@ pub fn action(action: &a::Action) -> s::Action {
             open: *open,
         },
         a::Action::Move { direction } => s::Action::Move(simulation_direction(*direction)),
+        a::Action::TransferBatch(batch) => s::Action::TransferBatch(batch.clone()),
         a::Action::Take { item, quantity } => s::Action::Take {
             item: s::ItemId(*item),
             quantity: *quantity,
@@ -400,6 +401,7 @@ pub fn work(action: &a::Action) -> Option<s::Work> {
         | a::Action::Take { .. }
         | a::Action::TouchApparentObject { .. }
         | a::Action::Drop { .. }
+        | a::Action::TransferBatch(_)
         | a::Action::Wait
         | a::Action::ReturnPlane => return None,
     })
@@ -407,6 +409,7 @@ pub fn work(action: &a::Action) -> Option<s::Work> {
 
 pub fn recorded_action(action: s::Action) -> Option<a::Action> {
     Some(match action {
+        s::Action::TransferBatch(batch) => a::Action::TransferBatch(batch),
         s::Action::Escape { hold } => a::Action::Escape { hold },
         s::Action::ChooseGrowthSource { basis, source } => a::Action::ChooseGrowthSource {
             basis: Box::new(basis),
@@ -589,6 +592,46 @@ pub(crate) fn message_segments(
         })
         .collect::<Option<Vec<_>>>()?;
     p::valid_user_message(&segments).then_some(segments)
+}
+
+/// Convert a completed action exactly once; its tail must not be silently
+/// dropped by either original execution or save replay.
+pub(crate) fn action_event(outcome: s::ActionOutcome) -> Option<crate::journal::Event> {
+    use crate::journal::{Event, TransferEffect, TransferJournal};
+    if outcome.additional_transfers.is_empty() {
+        return Some(event(outcome.kind));
+    }
+    let effects = std::iter::once(outcome.kind)
+        .chain(outcome.additional_transfers)
+        .map(|effect| {
+            Some(match effect {
+                s::OutcomeKind::Taken {
+                    item,
+                    result,
+                    quantity,
+                } => TransferEffect::Taken {
+                    item: item.0,
+                    result: result.0,
+                    quantity,
+                },
+                s::OutcomeKind::Dropped {
+                    item,
+                    result,
+                    quantity,
+                } => TransferEffect::Dropped {
+                    item: item.0,
+                    result: result.0,
+                    quantity,
+                },
+                s::OutcomeKind::Crumbled { item, quantity } => TransferEffect::Crumbled {
+                    item: item.0,
+                    quantity,
+                },
+                _ => return None,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    TransferJournal::new(effects).map(|effects| Event::BatchTransferred { effects })
 }
 
 pub fn event(kind: s::OutcomeKind) -> crate::journal::Event {

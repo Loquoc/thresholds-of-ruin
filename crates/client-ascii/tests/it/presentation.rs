@@ -1324,6 +1324,354 @@ fn losing_control_or_disconnect_prevents_actions() {
     );
 }
 
+fn batch_picker_snapshot() -> Snapshot {
+    let mut snapshot = state().reset_snapshot().unwrap();
+    let view = &mut Arc::make_mut(&mut snapshot.state).observation;
+    let original = view.ground_items[0].clone();
+    view.ground_items = (1..=28)
+        .map(|id| {
+            let mut row = original.clone();
+            row.item.id = super::item_target(id);
+            row.item.quantity = 5;
+            row
+        })
+        .collect();
+    view.inventory = view
+        .ground_items
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let mut item = row.item.clone();
+            item.id = super::item_target(101 + i as u64);
+            item
+        })
+        .collect();
+    snapshot
+}
+
+#[test]
+fn batch_picker_confirms_two_pages_once_in_mark_order() {
+    for key in [Key::Pickup, Key::Drop] {
+        let mut app = App::new();
+        app.role = AccessRole::Player;
+        app.set_state(ClientState::from_snapshot(batch_picker_snapshot()).unwrap());
+        app.ready();
+        assert_eq!(app.input(Input::Key { key }), Effect::None);
+        for k in [Key::Descend, Key::Descend] {
+            assert_eq!(app.input(Input::Key { key: k }), Effect::None);
+        }
+        let later = app.pickup[app.selected].id;
+        let first = app.pickup[0].id;
+        assert_ne!(later, first);
+        assert_eq!(app.input(Input::Text { text: "2".into() }), Effect::None);
+        assert_eq!(app.input(Input::Key { key: Key::Wait }), Effect::None);
+        for k in [Key::Ascend, Key::Ascend, Key::Wait] {
+            assert_eq!(app.input(Input::Key { key: k }), Effect::None);
+        }
+        assert_eq!(app.transfer_mark_count(), 2);
+        let req = super::request(app.input(Input::Key { key: Key::Enter })).unwrap();
+        let selection = match (key, req) {
+            (
+                Key::Pickup,
+                Request::Command {
+                    command:
+                        Command::Act {
+                            action: Action::TakeBatch { selection },
+                        },
+                    ..
+                },
+            )
+            | (
+                Key::Drop,
+                Request::Command {
+                    command:
+                        Command::Act {
+                            action: Action::DropBatch { selection },
+                        },
+                    ..
+                },
+            ) => selection,
+            other => panic!("expected one batch request, got {other:?}"),
+        };
+        assert_eq!(
+            selection.rows(),
+            &[
+                ItemTransferRow {
+                    item: later,
+                    quantity: Some(2)
+                },
+                ItemTransferRow {
+                    item: first,
+                    quantity: None
+                },
+            ]
+        );
+        assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+        app.refused("Review the selected quantities.".into());
+        app.ready();
+        assert_eq!(app.transfer_mark_count(), 2);
+        assert_eq!(app.input(Input::Key { key: Key::Escape }), Effect::None);
+        assert!(app.pickup.is_empty());
+        assert_eq!(app.transfer_mark_count(), 0);
+    }
+}
+
+#[test]
+fn batch_picker_refresh_moves_pages_without_losing_highlight_or_marked_ids() {
+    let mut snapshot = batch_picker_snapshot();
+    let mut app = App::new();
+    app.role = AccessRole::Player;
+    app.set_state(ClientState::from_snapshot(snapshot.clone()).unwrap());
+    app.ready();
+
+    for key in [Key::Drop, Key::Wait, Key::Descend, Key::Descend, Key::Wait] {
+        assert_eq!(app.input(Input::Key { key }), Effect::None);
+    }
+    let first = app.pickup[0].id;
+    let later = app.pickup[app.selected].id;
+    assert_ne!(first, later);
+    assert_ne!(app.item_picker_page().1.start, 0);
+    assert_eq!(app.transfer_mark_count(), 2);
+
+    let next = Arc::make_mut(&mut snapshot.state);
+    next.observation
+        .inventory
+        .retain(|row| row.id == first || row.id == later);
+    next.snapshot.0.push_str("-compacted");
+    next.revision += 1;
+    app.update(StreamUpdate {
+        context: snapshot.context,
+        actor: snapshot.actor,
+        branch: snapshot.branch,
+        cursor: StreamCursor {
+            sequence: snapshot.cursor.sequence + 1,
+            tick: snapshot.cursor.tick,
+        },
+        body: UpdateBody::Observation {
+            state: snapshot.state,
+            event: None,
+        },
+    })
+    .unwrap();
+
+    assert_eq!(app.item_picker_page().1, 0..2);
+    assert_eq!(app.pickup[app.selected].id, later);
+    assert_eq!(app.transfer_mark_count(), 2);
+    match super::request(app.input(Input::Key { key: Key::Enter })) {
+        Some(Request::Command {
+            command:
+                Command::Act {
+                    action: Action::DropBatch { selection },
+                },
+            ..
+        }) => assert_eq!(
+            selection.rows(),
+            &[
+                ItemTransferRow {
+                    item: first,
+                    quantity: None
+                },
+                ItemTransferRow {
+                    item: later,
+                    quantity: None
+                },
+            ],
+        ),
+        other => panic!("expected the same marked rows in one request, got {other:?}"),
+    }
+}
+
+#[test]
+fn batch_picker_settles_only_its_own_intention_or_terminal_receipt() {
+    for phase in [IntentionPhase::Queued, IntentionPhase::Resolved] {
+        let snapshot = batch_picker_snapshot();
+        let mut app = App::new();
+        app.role = AccessRole::Player;
+        app.set_state(ClientState::from_snapshot(snapshot.clone()).unwrap());
+        app.ready();
+        assert_eq!(app.input(Input::Key { key: Key::Drop }), Effect::None);
+        assert_eq!(app.input(Input::Key { key: Key::Wait }), Effect::None);
+        assert!(matches!(
+            app.input(Input::Key { key: Key::Enter }),
+            Effect::Request(_)
+        ));
+        let update = |sequence, id: &str, phase| StreamUpdate {
+            context: snapshot.context.clone(),
+            actor: snapshot.actor,
+            branch: snapshot.branch.clone(),
+            cursor: StreamCursor {
+                sequence,
+                tick: snapshot.cursor.tick,
+            },
+            body: UpdateBody::Intention {
+                failure: None,
+                status: IntentionStatus {
+                    actor: snapshot.actor,
+                    branch: snapshot.branch.clone(),
+                    intention: IntentionId(id.into()),
+                    entry_id: EntryId(format!("{id}-entry")),
+                    phase,
+                },
+            },
+        };
+        let mut seq = snapshot.cursor.sequence;
+        let mut receive = |app: &mut App, id, phase| {
+            seq += 1;
+            app.update(update(seq, id, phase)).unwrap();
+        };
+        if phase == IntentionPhase::Queued {
+            receive(&mut app, "unrelated", IntentionPhase::Queued);
+            receive(&mut app, "unrelated", IntentionPhase::Started);
+        }
+        receive(&mut app, "transfer", IntentionPhase::Queued);
+        if phase == IntentionPhase::Resolved {
+            // Stream updates can arrive before the request's own receipt.
+            receive(&mut app, "transfer", IntentionPhase::Resolved);
+            assert_eq!(app.transfer_mark_count(), 1);
+        }
+        app.note_admission(&RequestReceipt::Admitted {
+            actor: snapshot.actor,
+            branch: snapshot.branch.clone(),
+            intention: IntentionId("transfer".into()),
+            entry_id: EntryId("transfer-entry".into()),
+            phase,
+        });
+        if phase == IntentionPhase::Queued {
+            receive(&mut app, "unrelated", IntentionPhase::Resolved);
+            assert_eq!(app.transfer_mark_count(), 1);
+            receive(&mut app, "transfer", IntentionPhase::Resolved);
+        }
+        assert!(app.pickup.is_empty());
+        assert_eq!(app.transfer_mark_count(), 0);
+    }
+}
+
+#[test]
+fn batch_picker_select_all_skips_only_disclosed_ineligible_equipment() {
+    for (known_cursed, include_torch, has_ration) in [
+        (Some(false), true, true),
+        (None, true, true),
+        (Some(true), false, true),
+        (Some(true), false, false),
+    ] {
+        let mut snapshot = carried_rings();
+        let view = &mut Arc::make_mut(&mut snapshot.state).observation;
+        let mut ration = view.inventory[0].clone();
+        ration.id = super::item_target(200);
+        ration.class = ItemClass::Food;
+        ration.identity = ration.class.unknown_identity();
+        ration.name = "ration".into();
+        let ration_id = ration.id;
+        if has_ration {
+            view.inventory.push(ration);
+        }
+        let armor = &mut view.inventory[0];
+        armor.class = ItemClass::Armor;
+        armor.identity = armor.class.unknown_identity();
+        armor.name = "armor".into();
+        let torch = &mut view.inventory[1];
+        torch.class = ItemClass::Tool;
+        torch.identity = torch.class.unknown_identity();
+        torch.name = "torch".into();
+        torch.quantity = 1;
+        let interactions = view.interactions.as_mut().unwrap();
+        interactions.slots = vec![
+            equipment_slot("armor", "worn", false),
+            equipment_slot("held_light", "held", false),
+        ];
+        interactions.inventory[0].slot = Some(interactions.slots[0].clone());
+        interactions.inventory[0].equipped_slot = Some(0);
+        interactions.inventory[1].slot = Some(interactions.slots[1].clone());
+        interactions.inventory[1].equipped_slot = Some(1);
+        interactions.inventory[1].known_cursed = known_cursed;
+        interactions.inventory[1].portable_light = Some(PortableLightView {
+            remaining: 700,
+            lit: true,
+            ignitable: false,
+            extinguishable: true,
+        });
+        let torch = view.inventory[1].id;
+        let mut app = App::new();
+        app.role = AccessRole::Player;
+        app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+        app.ready();
+        assert_eq!(app.input(Input::Key { key: Key::Drop }), Effect::None);
+        assert_eq!(
+            app.pickup.len(),
+            2 + usize::from(has_ration),
+            "ordinary single-item choices stay available"
+        );
+        assert_eq!(app.input(Input::Key { key: Key::Tab }), Effect::None);
+        if !has_ration {
+            assert_eq!(app.transfer_mark_count(), 0);
+            assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+            continue;
+        }
+        let Some(Request::Command {
+            command:
+                Command::Act {
+                    action: Action::DropBatch { selection },
+                },
+            ..
+        }) = super::request(app.input(Input::Key { key: Key::Enter }))
+        else {
+            panic!("expected a batch of the currently eligible rows");
+        };
+        let chosen: Vec<_> = selection.rows().iter().map(|row| row.item).collect();
+        let expected = if include_torch {
+            vec![torch, ration_id]
+        } else {
+            vec![ration_id]
+        };
+        assert_eq!(chosen, expected, "known curse: {known_cursed:?}");
+    }
+}
+
+#[test]
+fn batch_picker_select_all_and_stale_marks_never_submit_a_substitute() {
+    let mut snapshot = batch_picker_snapshot();
+    let mut app = App::new();
+    app.role = AccessRole::Player;
+    app.set_state(ClientState::from_snapshot(snapshot.clone()).unwrap());
+    app.ready();
+
+    assert_eq!(app.input(Input::Key { key: Key::Drop }), Effect::None);
+    assert_eq!(app.input(Input::Key { key: Key::Tab }), Effect::None);
+    assert_eq!(app.transfer_mark_count(), 28);
+    assert_eq!(app.input(Input::Key { key: Key::Escape }), Effect::None);
+    assert_eq!(app.input(Input::Key { key: Key::Drop }), Effect::None);
+    assert_eq!(app.input(Input::Key { key: Key::Wait }), Effect::None);
+    assert_eq!(app.transfer_mark_count(), 1);
+
+    let next = Arc::make_mut(&mut snapshot.state);
+    next.observation.inventory.remove(0);
+    next.snapshot.0.push_str("-next");
+    next.revision += 1;
+    app.update(StreamUpdate {
+        context: snapshot.context,
+        actor: snapshot.actor,
+        branch: snapshot.branch,
+        cursor: StreamCursor {
+            sequence: snapshot.cursor.sequence + 1,
+            tick: snapshot.cursor.tick,
+        },
+        body: UpdateBody::Observation {
+            state: snapshot.state,
+            event: None,
+        },
+    })
+    .unwrap();
+    assert_eq!(app.transfer_mark_count(), 0);
+    assert!(!app.pickup.is_empty());
+    assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+    assert_eq!(app.input(Input::Key { key: Key::Wait }), Effect::None);
+    assert!(
+        matches!(super::request(app.input(Input::Key { key: Key::Enter })),
+        Some(Request::Command { command: Command::Act { action: Action::DropBatch { selection } }, .. })
+        if selection.rows()[0].item == super::item_target(102))
+    );
+}
+
 #[test]
 fn ambiguous_pickup_is_modal_free_and_invalidated_by_an_observation_change() {
     let mut snapshot: Snapshot = serde_json::from_value(serde_json::json!({

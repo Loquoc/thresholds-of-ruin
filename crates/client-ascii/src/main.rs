@@ -541,6 +541,14 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
     };
     object.extend(inventory_fields);
     object.insert(
+        "item_picker_page".into(),
+        serde_json::json!((!app.pickup.is_empty()).then(|| app.item_picker_page().0)),
+    );
+    object.insert(
+        "transfer_mark_count".into(),
+        serde_json::json!(app.transfer_mark_count()),
+    );
+    object.insert(
         "close_dialog".into(),
         serde_json::json!(match &app.close_prompt {
             ClosePrompt::Hidden => None,

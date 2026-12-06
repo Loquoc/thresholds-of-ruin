@@ -52,6 +52,7 @@ pub fn text(entry: &HistoryEntry) -> String {
             Event::DoorChanged { open, .. } => {
                 format!("{} door.", if *open { "Opened" } else { "Closed" })
             }
+            Event::BatchTransferred { effects } => crate::narration::transfer_summary(effects),
             Event::Waited => "Waited.".into(),
             Event::PreparationPaused => "Preparation paused.".into(),
             Event::AbilityStarted { ability, .. } => format!("Prepared {}.", ability.name),

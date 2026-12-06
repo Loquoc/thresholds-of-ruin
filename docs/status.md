@@ -22,16 +22,17 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **82**, save format **81**, scenario format **38**,
+**Current formats:** protocol **83**, save format **82**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 81
+Unsupported identities are rejected rather than migrated. Save format 82
+records ordered batch pickup and drop as single replayable actions. Save format 81
 preserves starting inventory knowledge during replay and records independent
 teleport trap cues alongside private relocation narration. Save format 80
 records the new throw technique and timing traits in frozen weapon sources.
 It also records diagonal squeeze outcomes: a clear side is preferred, non-hostile
 squeezes need no roll, and a failed hostile squeeze still costs the move.
-Finish older saves with the build that wrote them. The client protocol, ruleset
-identity, and frame format are unchanged. Version 79 adopted
+Finish older saves with the build that wrote them. This cutover leaves the ruleset
+identity and Frame Format 8 unchanged. Version 79 adopted
 Frame Format 8 (zstd instead of zlib, with the checkpoint in its own `TORC`
 frame), derives journal entry IDs from per-open keys and record positions instead
 of storing them, and stores references to the 64 preceding records as offsets; see
@@ -43,8 +44,9 @@ Frame Format 7 (bounded zlib framing across `TORB`/`TORR`/`TORH`/`TORP`/`TORS`,
 `TORH` history segments), pools duplicate population actors and item specs,
 encodes world geometry and region navigation maps as strictly ordered tuples,
 and omits empty default archive and record fields.
-Identification results remain available in the turn and History. Protocol 82
-adds optional `FaceOverrideView.style` so shared dividing walls carry each
+Identification results remain available in the turn and History. Protocol 83
+adds ordered batch pickup/drop requests and the corresponding History event. The
+preceding revision added optional `FaceOverrideView.style` so shared dividing walls carry each
 enclosed room's or sub-region area's biome on its own face, while omitting
 default cell fields and unchanged observation-delta sections. The protocol
 includes optional area `atmosphere` and solid-cell `visible_faces` / `face_overrides`
