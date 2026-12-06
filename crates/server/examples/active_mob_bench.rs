@@ -251,6 +251,7 @@ impl Samples {
             awareness_subject_candidates,
             awareness_observers_unaffected,
             attack_listeners_unaffected,
+            map_disclosure_examinations,
             preparation_residency_proof_hits,
             region_contribution_actor_rebuilds,
             region_contribution_item_rebuilds,

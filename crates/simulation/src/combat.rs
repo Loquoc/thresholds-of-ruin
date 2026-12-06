@@ -929,6 +929,13 @@ impl Game {
         self.actors.get(&actor)?.pending.as_ref()
     }
 
+    /// Every loaded actor's preparation, in identity order.
+    pub fn preparations(&self) -> impl Iterator<Item = (ActorId, &Preparation)> + '_ {
+        self.actors
+            .iter()
+            .filter_map(|(id, actor)| Some((*id, actor.pending.as_ref()?)))
+    }
+
     pub fn preparation_timing(&self, actor: ActorId) -> Option<PreparationTiming> {
         let state = self.actors.get(&actor)?;
         let clock = self.actor_clock(actor);

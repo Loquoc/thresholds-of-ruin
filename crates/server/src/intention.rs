@@ -67,40 +67,50 @@ pub(super) fn derive_intention_changes(
     if !same_branch {
         return changes;
     }
+    // An intention can change only through an actor whose payload changed,
+    // apart from the entry's own. Every other row's owners keep the same
+    // preparation, which yields neither a suspension nor an end.
+    let relevant: Option<BTreeSet<_>> = after.actors_changed_since(before).map(|changed| {
+        changed
+            .into_iter()
+            .filter_map(|actor| before.preparation(actor)?.intention)
+            .chain(entry_intention(&entry.content))
+            .collect()
+    });
     // Keep independent owners for the two rules: even malformed/reused IDs must
-    // retain each old ordered-map insertion/overwrite behavior during recovery.
+    // retain each old ordered-map insertion/overwrite behavior during recovery,
+    // so a relevant row still follows every holder in identity order.
     let mut candidates = BTreeMap::new();
-    for actor in before.loaded_actor_ids() {
+    for (actor, preparation) in before.preparations() {
+        let Some(intention) = preparation.intention else {
+            continue;
+        };
+        if relevant
+            .as_ref()
+            .is_some_and(|relevant| !relevant.contains(&intention))
+        {
+            continue;
+        }
         changes.actor_visits += 1;
-        if let Some(preparation) = before.preparation(actor) {
-            if let Some(intention) = preparation.intention {
-                let row = candidates.entry(intention).or_insert((None, None));
-                row.1 = Some(actor);
-                if preparation.active {
-                    row.0 = Some(actor);
-                }
-            }
+        let row = candidates.entry(intention).or_insert((None, None));
+        row.1 = Some(actor);
+        if preparation.active {
+            row.0 = Some(actor);
         }
     }
-    let current = match &entry.content {
-        JournalContent::IntentionStarted { intention, .. }
-        | JournalContent::IntentionContinued { intention, .. } => {
-            let actor = SimActor(entry.actor.0);
-            candidates.insert(*intention, (Some(actor), Some(actor)));
-            Some(*intention)
+    let current = entry_intention(&entry.content);
+    if let Some(intention) = current {
+        let actor = SimActor(entry.actor.0);
+        if matches!(
+            entry.content,
+            JournalContent::IntentionStarted { .. } | JournalContent::IntentionContinued { .. }
+        ) {
+            // A successful start or continuation owns both rules.
+            candidates.insert(intention, (Some(actor), Some(actor)));
+        } else {
+            candidates.entry(intention).or_insert((None, None)).1 = Some(actor);
         }
-        JournalContent::IntentionFailed { intention, .. }
-        | JournalContent::IntentionContinuationFailed { intention, .. }
-        | JournalContent::IntentionChanged {
-            intention,
-            change: IntentionChange::Cancelled | IntentionChange::Escaped { .. },
-            ..
-        } => {
-            candidates.entry(*intention).or_insert((None, None)).1 = Some(SimActor(entry.actor.0));
-            Some(*intention)
-        }
-        _ => None,
-    };
+    }
     for (intention, (suspension_owner, end_owner)) in candidates {
         changes.candidate_visits += 1;
         if let Some(actor) = suspension_owner {
@@ -224,9 +234,24 @@ pub(super) fn derive_intention_changes(
             changes.ends,
             derive_intention_ends(before, after, entry, same_branch)
         );
-        assert_eq!(changes.actor_visits, before.loaded_actor_ids().count());
     }
     changes
+}
+
+/// The intention an entry starts, continues, fails or cancels.
+fn entry_intention(content: &JournalContent) -> Option<tor_simulation::IntentionId> {
+    match content {
+        JournalContent::IntentionStarted { intention, .. }
+        | JournalContent::IntentionContinued { intention, .. }
+        | JournalContent::IntentionFailed { intention, .. }
+        | JournalContent::IntentionContinuationFailed { intention, .. }
+        | JournalContent::IntentionChanged {
+            intention,
+            change: IntentionChange::Cancelled | IntentionChange::Escaped { .. },
+            ..
+        } => Some(*intention),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

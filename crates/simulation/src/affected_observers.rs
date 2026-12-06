@@ -1,4 +1,4 @@
-//! Which observers one candidate transition can affect.
+//! What one candidate transition changed, and which observers it can affect.
 //!
 //! An observer's commit-time projection reads its own actor payload, World
 //! perception, light emitters, and the actors, events and items located in the
@@ -178,6 +178,16 @@ impl Game {
             world: self.world.perception_snapshot(),
             emitters: self.emitter_signature(),
         }
+    }
+
+    /// Actors whose payload may differ between `before` and this game, as
+    /// the actor mutation ledger records them. `None` when the ledger cannot
+    /// connect the two games.
+    pub fn actors_changed_since(&self, before: &Game) -> Option<BTreeSet<ActorId>> {
+        let changes = self
+            .actors
+            .changes_since(&before.actors.mutation_cursor())?;
+        Some(changes.into_keys().collect())
     }
 
     /// This publication as a base for [`Game::changes_since_base`].

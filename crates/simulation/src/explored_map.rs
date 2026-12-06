@@ -1122,32 +1122,86 @@ impl Game {
     /// Dependency identities only skip work. A changed identity conservatively
     /// rebuilds ordinary disclosure; identities never enter saved knowledge.
     pub fn map_disclosure_changed_since(&self, before: &Game, id: ActorId) -> bool {
-        !self
-            .map_disclosure_changed_actors_since(before, [id])
-            .is_empty()
+        self.map_actor_changed_since(before, id, self.map_optics_changed_since(before))
     }
 
-    /// Compute shared optical dependencies once, preserving caller actor order.
-    /// This is not caller-supplied authority: all skip proofs use the two Games.
-    pub fn map_disclosure_changed_actors_since(
-        &self,
-        before: &Game,
-        actors: impl IntoIterator<Item = ActorId>,
-    ) -> Vec<ActorId> {
-        let now = self.emitter_signature();
-        let prior = before.emitter_signature();
-        let shared_changed = !self.world.shares_storage(&before.world)
-            || now != prior
-            || (!self.items.shares_storage(&before.items)
-                && (now.0.is_empty() || !self.map_items_equal_except_burning_fuel(before)));
-        actors
-            .into_iter()
-            .filter(|id| self.map_actor_changed_since(before, *id, shared_changed))
+    /// Loaded actors, in identity order, whose ordinary map disclosure may
+    /// differ from `before`. While World, items and emitters are unchanged,
+    /// only the actors that can have changed are examined.
+    pub fn map_disclosure_changes_since(&self, before: &Game) -> Vec<ActorId> {
+        let optics_changed = self.map_optics_changed_since(before);
+        let candidates = if optics_changed {
+            None
+        } else {
+            self.map_disclosure_candidates(before)
+        };
+        let changed: Vec<_> = match candidates {
+            Some(candidates) => candidates
+                .into_iter()
+                .filter(|id| {
+                    self.actors.get(id).is_some() && self.map_actor_changed_since(before, *id, false)
+                })
+                .collect(),
+            None => self.all_map_disclosure_changes_since(before, optics_changed),
+        };
+        #[cfg(debug_assertions)]
+        crate::diagnostics::uncounted(|| {
+            assert_eq!(
+                changed,
+                self.all_map_disclosure_changes_since(before, optics_changed),
+                "an actor outside the map disclosure candidates changed"
+            );
+        });
+        changed
+    }
+
+    fn all_map_disclosure_changes_since(&self, before: &Game, optics_changed: bool) -> Vec<ActorId> {
+        self.loaded_actor_ids()
+            .filter(|id| self.map_actor_changed_since(before, *id, optics_changed))
             .collect()
     }
 
-    fn map_actor_changed_since(&self, before: &Game, id: ActorId, shared_changed: bool) -> bool {
-        if !self.explored_maps.contains_key(&id) || shared_changed {
+    /// Every actor whose disclosure can differ while shared optics are
+    /// unchanged: actors the mutation ledger publishes, the previously and
+    /// currently selected actor, actors whose hallucination clocks project
+    /// from time alone, and actors without an explored map, which are always
+    /// reported. `None` when the ledger cannot connect `before` to this game.
+    fn map_disclosure_candidates(&self, before: &Game) -> Option<BTreeSet<ActorId>> {
+        let mut candidates = self.actors_changed_since(before)?;
+        candidates.extend(self.combat.selected);
+        candidates.extend(before.combat.selected);
+        candidates.extend(self.actors.hallucination_clock_owners());
+        candidates.extend(before.actors.hallucination_clock_owners());
+        candidates.extend(self.actors_without_explored_maps());
+        Some(candidates)
+    }
+
+    /// Loaded actors without an explored map, by merging the two
+    /// identity-ordered key sequences.
+    fn actors_without_explored_maps(&self) -> Vec<ActorId> {
+        let mut mapped = self.explored_maps.keys().copied().peekable();
+        self.loaded_actor_ids()
+            .filter(|id| {
+                while mapped.next_if(|owner| owner < id).is_some() {}
+                mapped.next_if_eq(id).is_none()
+            })
+            .collect()
+    }
+
+    /// Whether World, items or light emitters changed in a way that can
+    /// alter any actor's disclosure.
+    fn map_optics_changed_since(&self, before: &Game) -> bool {
+        let now = self.emitter_signature();
+        let prior = before.emitter_signature();
+        !self.world.shares_storage(&before.world)
+            || now != prior
+            || (!self.items.shares_storage(&before.items)
+                && (now.0.is_empty() || !self.map_items_equal_except_burning_fuel(before)))
+    }
+
+    fn map_actor_changed_since(&self, before: &Game, id: ActorId, optics_changed: bool) -> bool {
+        crate::diagnostics::map_disclosure_examination();
+        if !self.explored_maps.contains_key(&id) || optics_changed {
             return true;
         }
         let (Some(a), Some(b)) = (self.actors.get(&id), before.actors.get(&id)) else {
