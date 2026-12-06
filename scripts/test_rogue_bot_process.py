@@ -4700,6 +4700,35 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert piles <= player.supplies_guarded_until.keys(), (piles, player.supplies_guarded_until)
 """)
 
+    def test_bot_readies_its_shortbow_while_the_room_is_clear(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        character, = contents["manifest"]["characters"]
+        names = ("mace", "shortbow", "arrow")
+        character.update(loadout=[{"archetype": f"rogue.{name}", "quantity": 1} for name in names],
+                         known_identities=[f"item.weapon.{name}" for name in names])
+        region, = contents["regions"]
+        region.update(items=[], actors=[])
+        self.check_policy_scenario(contents, "prepare-bow", """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Equip, Outcome, Session
+
+with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
+    turn = game.wait_for_decision()
+    assert not turn.hostiles
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    player.observe(turn)
+    action, reason = player.choose(turn)
+    assert isinstance(action, Equip) and reason == "equip_bow", (action, reason)
+    assert turn.submit(action).status is Outcome.CONFIRMED
+    turn = game.wait_for_decision()
+    assert turn.equipment[action.slot.index].occupant.identity == "item.weapon.shortbow"
+    player.observe(turn)
+    assert player.choose(turn)[1] != "change_weapon"
+""")
+
     def test_bowless_bot_with_arrows_readies_its_mace_at_medium_range(self):
         from utility_potions_package import fixture
 

@@ -62,7 +62,8 @@ from rogue_food import (
 )
 from rogue_gear import (
     can_wield_shortbow, choose_armor, choose_growth_or_identification, choose_ring, improve_worn_gear,
-    identification_target, offered_item_use, primary_weapon_slot, ready_weapon, ready_weapon_for_range, reveal_unseen_attacker,
+    identification_target, offered_item_use, primary_weapon_slot, ready_weapon, ready_weapon_for_range,
+    reveal_unseen_attacker,
 )
 
 
@@ -847,8 +848,12 @@ class Adventurer:
                 return scroll, "arm_confusion"
         if improvement := improve_worn_gear(turn):
             return improvement
-        if weapon := ready_weapon(turn, bow=False):
-            return weapon
+        slot = primary_weapon_slot(turn)
+        if slot is not None:
+            # Drawing the bow from a wielded melee weapon would cost two quiet turns.
+            bow = (slot.occupant is None or slot.occupant.identity == "item.weapon.shortbow") and self.has_arrows(turn)
+            if weapon := ready_weapon(turn, bow=bow):
+                return weapon
 
         health = turn.health
         if health is None or recovery_deficit(health) or self.carrying_objective(turn):
