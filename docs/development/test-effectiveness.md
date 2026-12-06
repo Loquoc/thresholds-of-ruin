@@ -2514,3 +2514,11 @@ writer and reopens a record with the override intact. The World tests cover
 both attached and detached forms, reject duplicate or out-of-order coordinates,
 and ensure the existing encoding for style data without cell overrides stays
 byte-for-byte unchanged. This addresses one production root cause.
+
+## Dressing procedurally carved mazes
+
+A standard Rogue maze on seed 42, depth 11 used granite crypt styling because
+the dressing adapter looked for “maze” in a generated region name. The
+real-package regression checks the carved classification, then inspects the
+production region record for packed clay and loose rubble. A normal room on
+the same floor remains distinct. This fixes one production root cause.
