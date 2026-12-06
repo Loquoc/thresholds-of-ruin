@@ -217,3 +217,253 @@ fn ordered_resolution_interrupts_at_the_canonical_boundary() {
         "the moved target interrupts the work"
     );
 }
+
+/// Owner visits and skipped owners in the next ordered pass. A copy without
+/// the pass record visits every owner; both must end in the same game.
+fn pass(game: &mut Game) -> (usize, usize) {
+    let mut canonical = game.clone();
+    canonical.lifecycle.preparation_passes = Default::default();
+    let before = crate::diagnostics::work_counts();
+    game.resolve_preparations().unwrap();
+    let after = crate::diagnostics::work_counts();
+    canonical.resolve_preparations().unwrap();
+    assert_eq!(*game, canonical);
+    assert_eq!(game.event_log, canonical.event_log);
+    (
+        after.preparation_owner_visits - before.preparation_owner_visits,
+        after.preparation_owners_unaffected - before.preparation_owners_unaffected,
+    )
+}
+
+/// `game` after a first pass at its tick, with current footprints for both
+/// parties, so the next pass may skip owners that pass left unchanged.
+fn waiting(mut game: Game) -> Game {
+    assert_eq!(pass(&mut game).1, 0, "the first pass has no record");
+    game.note_observer_footprints([OWNER, TARGET]).unwrap();
+    game
+}
+
+#[test]
+fn later_passes_at_one_tick_skip_an_unchanged_owner() {
+    let mut game = waiting(game());
+    assert_eq!(pass(&mut game), (0, 1));
+    assert_eq!(
+        pass(&mut game),
+        (0, 1),
+        "a skipped visit is itself unchanged"
+    );
+}
+
+#[test]
+fn each_read_change_alone_makes_the_next_pass_visit() {
+    let warmed = waiting(game());
+    let far = walkable_away_from(&warmed, warmed.actors[&OWNER].location);
+    let wall = wall(&warmed);
+    let changes: Vec<(&str, Change)> = vec![
+        (
+            "owner publication",
+            Box::new(|game| drop(game.actors.get_mut(&OWNER))),
+        ),
+        (
+            "target publication",
+            Box::new(|game| drop(game.actors.get_mut(&TARGET))),
+        ),
+        ("tick", Box::new(|game| game.tick += 1)),
+        (
+            "World allocation",
+            Box::new(move |game| game.world.set_wall(wall, true).unwrap()),
+        ),
+        (
+            "World allocation without a perception change",
+            Box::new(|game| game.world.set_gravity(RegionId(1), [0, 0, -2]).unwrap()),
+        ),
+        (
+            "body arriving in the owner's footprint",
+            Box::new(move |game| {
+                game.spawn_actor(far, std::num::NonZeroU64::new(100).unwrap())
+                    .unwrap();
+            }),
+        ),
+        (
+            "selected combat actor",
+            Box::new(|game| game.combat.selected = Some(TARGET)),
+        ),
+        (
+            "faction hostility",
+            Box::new(|game| {
+                game.combat
+                    .hostility
+                    .entry("neutral".into())
+                    .or_default()
+                    .insert("other".into());
+            }),
+        ),
+        (
+            "rules content allocation",
+            Box::new(|game| game.content = std::sync::Arc::new((*game.content).clone())),
+        ),
+        (
+            "displaced owner",
+            Box::new(|game| {
+                game.physics.displaced.insert(OWNER);
+            }),
+        ),
+        (
+            "region freeze",
+            Box::new(|game| {
+                game.freeze_region_for_body_return_test(RegionId(1))
+                    .unwrap()
+            }),
+        ),
+    ];
+    for (name, change) in changes {
+        let mut game = warmed.clone();
+        change(&mut game);
+        assert_eq!(pass(&mut game).1, 0, "{name}: the owner is not skipped");
+    }
+}
+
+#[test]
+fn changes_outside_the_owner_footprint_keep_the_skip() {
+    let (game, _) = super::strike_tests::sequence_game_on_world_configured(
+        &[0, 10, 20],
+        |_| {},
+        |_, _| {},
+        Some(16),
+        |_| {},
+    );
+    let mut game = waiting(game);
+    let epoch = game.actors.visibility_epoch();
+    let distant = Location {
+        region: RegionId(9),
+        position: Position { x: 6, y: 1, z: 0 },
+    };
+    game.spawn_actor(distant, std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    assert_ne!(
+        game.actors.visibility_epoch(),
+        epoch,
+        "the reuse witness alone would recheck"
+    );
+    assert_eq!(pass(&mut game), (0, 1));
+}
+
+/// The fixture with the target attacking the owner in return.
+fn mutual(mut game: Game) -> Game {
+    use crate::{abilities::AbilityInvocation, Action, IntentionOrigin};
+    let ability = game
+        .preparation(OWNER)
+        .unwrap()
+        .plan
+        .as_ability()
+        .unwrap()
+        .ability
+        .clone();
+    game.actors.get_mut(&TARGET).unwrap().ready_at = game.tick;
+    game.admit_intention(
+        TARGET,
+        Action::UseAbility {
+            id: ability,
+            invocation: AbilityInvocation::actor_target(OWNER),
+            supplies: Default::default(),
+        },
+        IntentionOrigin::Human,
+    )
+    .unwrap();
+    game.execute_next_intention().unwrap().outcome.unwrap();
+    game
+}
+
+#[test]
+fn a_later_change_in_a_pass_withdraws_earlier_skips() {
+    let mut game = waiting(mutual(game()));
+    // The target's own work is interrupted after the owner was skipped,
+    // changing the owner's target: the owner is unchanged no longer.
+    game.physics.displaced.insert(TARGET);
+    assert_eq!(pass(&mut game), (1, 1));
+    assert!(game.preparation(TARGET).is_none());
+    assert_eq!(pass(&mut game), (1, 0));
+    assert_eq!(pass(&mut game), (0, 1));
+}
+
+#[test]
+fn work_with_contextual_health_recovery_is_always_visited() {
+    use crate::rules::{Modifier, ModifierOp, Scope, Stat};
+    let (game, _) = super::strike_tests::sequence_game_custom(
+        &[0, 10, 20],
+        |_| {},
+        |_, species| {
+            species.modifiers.push(Modifier {
+                cancellable: false,
+                scope: Scope::WhileNoSensedHostile,
+                op: ModifierOp::Add {
+                    stat: Stat::HealthRecoveryPeriodPercent,
+                    value: -25,
+                },
+            });
+        },
+    );
+    let mut game = waiting(game);
+    assert_eq!(pass(&mut game), (1, 0));
+}
+
+#[test]
+fn a_visit_that_strikes_is_not_unchanged() {
+    let mut game = game();
+    game.tick = 20;
+    let health = game.health(TARGET).unwrap().0;
+    let mut game = waiting(game);
+    assert!(
+        game.health(TARGET).unwrap().0 < health,
+        "the first strike resolved"
+    );
+    // The strike changed the game after its owner's first boundary.
+    assert_eq!(pass(&mut game), (1, 0));
+    assert_eq!(pass(&mut game), (0, 1));
+}
+
+#[test]
+fn a_target_frozen_without_a_publication_is_visited() {
+    let at = |region, x| Location {
+        region: RegionId(region),
+        position: Position { x, y: 1, z: 0 },
+    };
+    // Melee across a region seam, so the target's region freezes alone.
+    let (game, _) = super::strike_tests::sequence_game_on_world_configured(
+        &[0, 10, 20],
+        |_| {},
+        |_, _| {},
+        Some(16),
+        |game| {
+            game.actors.get_mut(&OWNER).unwrap().location = at(1, 11);
+            game.actors.get_mut(&TARGET).unwrap().location = at(2, 0);
+        },
+    );
+    let mut game = waiting(game);
+    let stamp = game.actors.mutation_stamp(&TARGET);
+    game.freeze_region_for_body_return_test(RegionId(2))
+        .unwrap();
+    assert_eq!(game.actors.mutation_stamp(&TARGET), stamp, "no publication");
+    assert_eq!(pass(&mut game).1, 0);
+    assert!(
+        game.preparation(OWNER).is_none(),
+        "a frozen target interrupts"
+    );
+}
+
+#[test]
+fn a_pending_region_transition_is_visited_and_stops_the_pass() {
+    let mut game = waiting(game());
+    let preparation = game.preparation(OWNER).unwrap();
+    game.preparation_region_boundary = Some(crate::theft::PreparationRegionBoundary {
+        actor: OWNER,
+        origin: preparation.origin,
+        intention: preparation.intention,
+        started: preparation.started,
+        members: Default::default(),
+    });
+    // The owner is visited, not skipped, and the pass stops there.
+    assert_eq!(pass(&mut game), (1, 0));
+    game.preparation_region_boundary = None;
+    assert_eq!(pass(&mut game), (1, 0), "a stopped pass leaves no skips");
+}

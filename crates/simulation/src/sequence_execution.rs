@@ -8,6 +8,17 @@ impl Game {
         let _diagnostic_span = crate::diagnostics::spans::span("preparations");
         let ids: Vec<_> = self.actors.keys().copied().collect();
         crate::diagnostics::preparation_candidates(ids.len());
+        let mut skips = self.begin_preparation_pass();
+        self.visit_preparations(ids, &mut skips)?;
+        self.finish_preparation_pass(skips);
+        Ok(())
+    }
+
+    fn visit_preparations(
+        &mut self,
+        ids: Vec<crate::ActorId>,
+        skips: &mut crate::preparation_validity::PreparationSkips,
+    ) -> Result<(), GameError> {
         for id in ids {
             if self.run_outcome().terminal {
                 break;
@@ -15,26 +26,67 @@ impl Game {
             if self.actor_frozen(id) {
                 continue;
             }
-            if self.preparation(id).is_some() {
-                crate::diagnostics::preparation_owner_visit();
+            // A pending transition stops the pass at its next visit, so that
+            // visit is never skipped.
+            if !self.region_transition_pending() && self.preparation_visit_unneeded(skips, id) {
+                crate::diagnostics::preparation_owner_unaffected();
+                #[cfg(debug_assertions)]
+                self.assert_preparation_visit_unneeded(id);
+                skips.note_unchanged(id);
+                continue;
             }
-            {
-                let _span = crate::diagnostics::spans::span("preparation_residency");
-                self.ensure_preparation_residency(id)?;
+            match self.visit_preparation(id)? {
+                PreparationVisit::Unchanged => skips.note_unchanged(id),
+                PreparationVisit::Changed => skips.note_changed(),
             }
             if self.region_transition_pending() {
-                return Ok(());
-            }
-            // Includes equal-offset rows without rescanning every actor per rider.
-            for _ in 0..=crate::limits::STRIKES {
-                match self.advance_preparation(id)? {
-                    PreparationStep::Again => {}
-                    PreparationStep::NextActor => break,
-                    PreparationStep::Stop => return Ok(()),
-                }
+                break;
             }
         }
         Ok(())
+    }
+
+    /// Check one actor's preparation at this instant, through every strike
+    /// boundary it reaches. A visit that finds a region transition pending
+    /// counts as a change, and the pass stops after it.
+    fn visit_preparation(&mut self, id: crate::ActorId) -> Result<PreparationVisit, GameError> {
+        if self.preparation(id).is_some() {
+            crate::diagnostics::preparation_owner_visit();
+        }
+        {
+            let _span = crate::diagnostics::spans::span("preparation_residency");
+            self.ensure_preparation_residency(id)?;
+        }
+        if self.region_transition_pending() {
+            return Ok(PreparationVisit::Changed);
+        }
+        // Includes equal-offset rows without rescanning every actor per rider.
+        for strike in 0..=crate::limits::STRIKES {
+            match self.advance_preparation(id)? {
+                PreparationStep::Again => {}
+                // A later boundary follows a change, so only a first one
+                // leaves the whole visit unchanged.
+                PreparationStep::Unchanged if strike == 0 => {
+                    return Ok(PreparationVisit::Unchanged)
+                }
+                PreparationStep::Unchanged | PreparationStep::NextActor => {
+                    return Ok(PreparationVisit::Changed)
+                }
+                PreparationStep::Stop => return Ok(PreparationVisit::Changed),
+            }
+        }
+        Ok(PreparationVisit::Changed)
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_preparation_visit_unneeded(&self, id: crate::ActorId) {
+        let mut shadow = self.clone();
+        let visit = crate::diagnostics::uncounted(|| shadow.visit_preparation(id))
+            .expect("shadow preparation visit");
+        assert!(
+            matches!(visit, PreparationVisit::Unchanged) && shadow == *self,
+            "a preparation visit skipped as unneeded would change the game for {id:?}"
+        );
     }
 
     /// Give equip work its own singleton unit before it resolves. Only this
@@ -82,10 +134,10 @@ impl Game {
         // An ordinary effect may relocate this actor into a frozen
         // load-only region. Preserve the paid tail, even at equal offsets.
         if self.actor_frozen(id) {
-            return Ok(PreparationStep::NextActor);
+            return Ok(PreparationStep::Unchanged);
         }
         let Some(preparation) = self.preparation(id) else {
-            return Ok(PreparationStep::NextActor);
+            return Ok(PreparationStep::Unchanged);
         };
         let due = preparation
             .started
@@ -153,7 +205,7 @@ impl Game {
             return Ok(PreparationStep::NextActor);
         }
         if !preparation.active {
-            return Ok(PreparationStep::NextActor);
+            return Ok(PreparationStep::Unchanged);
         }
         if preparation.plan.work().item().is_some()
             && !self.visible_threats(id).is_subset(&preparation.threats)
@@ -164,7 +216,7 @@ impl Game {
             return Ok(PreparationStep::NextActor);
         }
         if !completion_due {
-            return Ok(PreparationStep::NextActor);
+            return Ok(PreparationStep::Unchanged);
         }
         // This guard ends with this strike iteration, including every
         // early break/continue/error; it never covers the next owner.
@@ -481,10 +533,21 @@ impl Game {
 enum PreparationStep {
     /// Check this actor's preparation again at the same instant.
     Again,
-    /// This actor is done for now; continue with the next.
+    /// This actor is done for now, and its check changed nothing.
+    Unchanged,
+    /// This actor is done for now, possibly having changed the game.
     NextActor,
     /// Stop resolving preparations: a region transition is pending.
     Stop,
+}
+
+/// What visiting one actor's preparation did.
+enum PreparationVisit {
+    /// Nothing changed: the actor has no work to resolve now.
+    Unchanged,
+    /// The visit may have changed anything, or found a region transition
+    /// pending.
+    Changed,
 }
 
 /// Event-time visual eligibility, never a saved identity or selected-form receipt.

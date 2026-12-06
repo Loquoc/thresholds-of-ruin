@@ -640,6 +640,8 @@ pub(crate) struct Lifecycle {
     #[serde(skip)]
     pub(crate) awareness_contexts: crate::awareness::AwarenessContexts,
     #[serde(skip)]
+    pub(crate) preparation_passes: crate::preparation_validity::PreparationPasses,
+    #[serde(skip)]
     pub(crate) region_contributions: crate::region_contributions::ContributionCache,
     /// Construction-only gate; never persisted into a published game.
     #[serde(skip)]
@@ -673,6 +675,7 @@ impl Default for Lifecycle {
             recovery_contexts: crate::recovery_context::RecoveryContexts::default(),
             discovery_contexts: crate::discovery::DiscoveryContexts::default(),
             awareness_contexts: Default::default(),
+            preparation_passes: Default::default(),
             region_contributions: Default::default(),
             initial_awareness_deferred: false,
             discovery_started: false,

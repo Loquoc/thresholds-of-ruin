@@ -17,12 +17,34 @@ type Occupants = Shared<BTreeMap<ActorId, u8>>;
 pub(crate) type BodyCells = Shared<Vec<(Location, u8)>>;
 type PerceivedBodies = Vec<(ActorId, BodyCells)>;
 
-/// A touched identity is sufficient for region-contribution refresh. No actor
-/// or body payload is retained by mutation history.
+/// A touched identity, and where its body stood before the first change in a
+/// ledger interval: enough to localize the change. No actor payload is
+/// retained by mutation history; the body shape is a shared handle.
 #[derive(Clone, Debug)]
-pub(crate) struct ActorMutation;
+pub(crate) struct ActorMutation {
+    /// `None` when the actor did not exist before.
+    pub(crate) before: Option<BodyPlacement>,
+}
 impl MutationChange for ActorMutation {
+    /// The earliest placement is the interval's start.
     fn append(&mut self, _later: &Self) {}
+}
+
+/// Where an actor's body stands.
+#[derive(Clone, Debug)]
+pub(crate) struct BodyPlacement {
+    pub(crate) location: Location,
+    pub(crate) orientation: u8,
+    pub(crate) body: Shared<BodySpec>,
+}
+impl BodyPlacement {
+    pub(crate) fn of(actor: &Actor) -> Self {
+        Self {
+            location: actor.location,
+            orientation: actor.orientation,
+            body: actor.body.clone(),
+        }
+    }
 }
 
 // Like World perception versions, this is only a branch-safe derived cache
@@ -386,7 +408,7 @@ impl ActorStore {
         let mut guised_owners = BTreeSet::new();
         let mut hallucination_clocks = BTreeSet::new();
         for (&id, actor) in &entries {
-            mutations.publish(id, ActorMutation, true);
+            mutations.publish(id, ActorMutation { before: None }, true);
             add_member(&mut regions, actor.location.region, id);
             if actor.guise.appearance().is_some() {
                 guised_owners.insert(id);
@@ -714,7 +736,8 @@ impl ActorStore {
             .unwrap_or_else(|e| e.into_inner())
             .dirty
             .insert(id);
-        self.mutations.publish(id, ActorMutation, true);
+        let before = old.as_ref().map(BodyPlacement::of);
+        self.mutations.publish(id, ActorMutation { before }, true);
         old
     }
 
@@ -746,7 +769,8 @@ impl ActorStore {
             .unwrap_or_else(|e| e.into_inner())
             .dirty
             .insert(*id);
-        self.mutations.publish(*id, ActorMutation, false);
+        let before = Some(BodyPlacement::of(&old));
+        self.mutations.publish(*id, ActorMutation { before }, false);
         Some(old)
     }
 
@@ -864,7 +888,13 @@ impl Drop for ActorEdit<'_> {
             self.visibility_versions
                 .insert(self.id, fresh_perception_revision());
         }
-        self.mutations.publish(self.id, ActorMutation, true);
+        let before = Some(BodyPlacement {
+            location: self.before_visibility.location,
+            orientation: self.before_visibility.orientation,
+            body: self.before_visibility.body.clone(),
+        });
+        self.mutations
+            .publish(self.id, ActorMutation { before }, true);
         let changed = self.before_perception.as_ref().map_or_else(
             || watches_recovery(self.actor),
             |before| !before.matches(self.actor),
@@ -1032,10 +1062,8 @@ mod tests {
             .spawn_actor(at(2, 4), NonZeroU64::new(100).unwrap())
             .unwrap();
         let owners = |actors: &ActorStore| actors.hallucination_clock_owners().collect::<Vec<_>>();
-        let clock = crate::hallucination_clock::HallucinationCadence::new(
-            1,
-            NonZeroU64::new(3).unwrap(),
-        );
+        let clock =
+            crate::hallucination_clock::HallucinationCadence::new(1, NonZeroU64::new(3).unwrap());
         assert_eq!(owners(&game.actors), []);
         // An edit gains and loses the clock.
         game.actors.get_mut(&second).unwrap().hallucination = Some(clock.clone());
@@ -1043,7 +1071,11 @@ mod tests {
         let mut cleared = game.actors.clone();
         cleared.get_mut(&second).unwrap().hallucination = None;
         assert_eq!(owners(&cleared), []);
-        assert_eq!(owners(&game.actors), [second], "clones keep their own index");
+        assert_eq!(
+            owners(&game.actors),
+            [second],
+            "clones keep their own index"
+        );
         // Insertion replaces the previous payload's membership.
         let mut actor = game.actors[&first].clone();
         actor.hallucination = Some(clock.clone());
@@ -1062,6 +1094,42 @@ mod tests {
         assert_eq!(owners(&ActorStore::from_shared_entries(entries)), [second]);
         game.actors.remove(&second);
         assert_eq!(owners(&game.actors), []);
+    }
+
+    #[test]
+    fn mutation_history_keeps_where_each_changed_body_stood_first() {
+        let mut game = game();
+        let (stays, moves, leaves, replaced) = (ActorId(1), ActorId(2), ActorId(3), ActorId(4));
+        for (id, x) in [(moves, 4), (leaves, 6), (replaced, 10)] {
+            assert_eq!(
+                game.spawn_actor(at(2, x), NonZeroU64::new(100).unwrap())
+                    .unwrap(),
+                id
+            );
+        }
+        let cursor = game.actors.mutation_cursor();
+        // Two edits: the interval starts where the first one found the body.
+        game.actors.get_mut(&moves).unwrap().location = at(2, 8);
+        game.actors.get_mut(&moves).unwrap().location = at(1, 8);
+        game.actors.remove(&leaves);
+        let mut replacement = game.actors[&replaced].clone();
+        replacement.location = at(1, 12);
+        game.actors.insert(replaced, replacement);
+        let arrives = game
+            .spawn_actor(at(1, 10), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        let changes = game.actors.changes_since(&cursor).unwrap();
+        let before = |id: ActorId| {
+            changes[&id]
+                .before
+                .as_ref()
+                .map(|placement| placement.location)
+        };
+        assert!(!changes.contains_key(&stays));
+        assert_eq!(before(moves), Some(at(2, 4)));
+        assert_eq!(before(leaves), Some(at(2, 6)));
+        assert_eq!(before(replaced), Some(at(2, 10)));
+        assert_eq!(before(arrives), None, "it did not exist at the cursor");
     }
 
     #[test]

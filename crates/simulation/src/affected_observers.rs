@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex};
 
 use tor_world::RegionId;
 
-use crate::mutation::MutationStamp;
+use crate::actor_store::{ActorMutation, BodyPlacement};
+use crate::mutation::{MutationCursor, MutationStamp};
 use crate::{ActorId, Game, ItemLocation};
 
 /// Derived per-observer footprints; see the module documentation.
@@ -66,16 +67,17 @@ pub(crate) struct ChangeScope {
     pub(crate) regions: BTreeSet<RegionId>,
 }
 
-/// An earlier publication that later changes are measured from. Holding it
-/// keeps only shared storage alive; it is a derived witness, never state.
+/// An earlier publication that later changes are measured from. It holds
+/// mutation cursors, not the actor and item tables, so keeping it never makes
+/// later writes copy them. A derived witness, never state.
 #[derive(Clone, Debug)]
 pub(crate) struct ChangeBase {
     generation: Generation,
     hostility: BTreeMap<String, BTreeSet<String>>,
     content: Arc<crate::creatures::Content>,
     selected: Option<ActorId>,
-    actors: crate::actor_store::ActorStore,
-    items: crate::item_store::ItemStore,
+    actors: MutationCursor<ActorId, ActorMutation>,
+    items: MutationCursor<crate::ItemId, crate::item_store::ItemMutation>,
 }
 
 /// Footprint lookups for one game under one lock and generation check. Do
@@ -197,8 +199,8 @@ impl Game {
             hostility: self.combat.hostility.clone(),
             content: self.content.clone(),
             selected: self.combat.selected,
-            actors: self.actors.clone(),
-            items: self.items.clone(),
+            actors: self.actors.mutation_cursor(),
+            items: self.items.mutation_cursor(),
         }
     }
 
@@ -233,17 +235,10 @@ impl Game {
             scope.observers.extend(self.combat.selected);
             scope.observers.extend(base.selected);
         }
-        let mut subjects: BTreeSet<ActorId> = self
-            .actors
-            .changes_since(&base.actors.mutation_cursor())?
-            .into_keys()
-            .collect();
+        let actor_changes = self.actors.changes_since(&base.actors)?;
+        let mut subjects: BTreeSet<ActorId> = actor_changes.keys().copied().collect();
         subjects.extend(extra);
-        for change in self
-            .items
-            .changes_since(&base.items.mutation_cursor())?
-            .into_values()
-        {
+        for change in self.items.changes_since(&base.items)?.into_values() {
             for location in [change.before, change.after].into_iter().flatten() {
                 match location {
                     ItemLocation::Ground(at) => {
@@ -257,29 +252,37 @@ impl Game {
         }
         for id in subjects {
             scope.observers.insert(id);
-            for actors in [&self.actors, &base.actors] {
-                self.extend_body_regions(actors, id, &mut scope.regions);
+            // Where the body stands now, and where it stood at the base when
+            // it changed since; an unchanged subject stands where it stood.
+            self.extend_body_regions(id, &mut scope.regions);
+            let before = actor_changes
+                .get(&id)
+                .and_then(|change| change.before.as_ref());
+            if let Some(before) = before {
+                self.extend_placement_regions(before, &mut scope.regions);
             }
         }
         Some(scope)
     }
 
-    /// Regions of every cell `id`'s body occupies in `actors`, which must
-    /// share this game's World, or of its reference cell when the body does
-    /// not resolve.
-    pub(crate) fn extend_body_regions(
+    /// Regions of every cell `id`'s body occupies, or of its reference cell
+    /// when the body does not resolve.
+    pub(crate) fn extend_body_regions(&self, id: ActorId, regions: &mut BTreeSet<RegionId>) {
+        if let Some(actor) = self.actors.get(&id) {
+            self.extend_placement_regions(&BodyPlacement::of(actor), regions);
+        }
+    }
+
+    /// Regions of every cell a body at `placement` occupies in this game's
+    /// World, or of its reference cell when the body does not resolve.
+    fn extend_placement_regions(
         &self,
-        actors: &crate::actor_store::ActorStore,
-        id: ActorId,
+        placement: &BodyPlacement,
         regions: &mut BTreeSet<RegionId>,
     ) {
-        let Some(actor) = actors.get(&id) else {
-            return;
-        };
-        regions.insert(actor.location.region);
-        if let Some(cells) = self.body_cells(actor.location, actor.orientation, &actor.body) {
-            regions.extend(cells.into_iter().map(|(at, _)| at.region));
-        }
+        regions.insert(placement.location.region);
+        let cells = self.body_cells(placement.location, placement.orientation, &placement.body);
+        regions.extend(cells.into_iter().flatten().map(|(at, _)| at.region));
     }
 }
 

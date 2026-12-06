@@ -59,6 +59,37 @@ fn an_observer_outside_every_changed_region_is_skipped() {
 }
 
 #[test]
+fn a_body_that_left_is_localized_where_it_stood_and_where_it_went() {
+    let (mut game, actors) = corridor(&[(1, 2), (1, 6), (5, 6)]);
+    let (mover, stays, far) = (actors[0], actors[1], actors[2]);
+    let base = game.change_base();
+    game.actors.get_mut(&mover).unwrap().location = Location {
+        region: RegionId(5),
+        position: Position { x: 2, y: 1, z: 0 },
+    };
+    let scope = game.changes_since_base(&base, []).unwrap();
+    assert_eq!(scope.observers, BTreeSet::from([mover]));
+    assert_eq!(scope.regions, BTreeSet::from([RegionId(1), RegionId(5)]));
+    assert!(!scope.observers.contains(&stays) && !scope.observers.contains(&far));
+}
+
+#[test]
+fn a_held_change_base_never_makes_later_writes_copy_actors() {
+    let (mut game, actors) = corridor(&[(1, 2), (1, 6)]);
+    let base = game.change_base();
+    let before = crate::diagnostics::work_counts();
+    game.actors.get_mut(&actors[0]).unwrap().ready_at += 1;
+    let after = crate::diagnostics::work_counts();
+    assert_eq!(after.actor_table_copies, before.actor_table_copies);
+    assert_eq!(
+        after.actor_table_entries_copied,
+        before.actor_table_entries_copied
+    );
+    let scope = game.changes_since_base(&base, []).unwrap();
+    assert_eq!(scope.observers, BTreeSet::from([actors[0]]));
+}
+
+#[test]
 fn a_restored_game_has_no_footprints_and_processes_everyone() {
     let (game, actors) = corridor(&[(1, 2), (5, 6)]);
     note_all(&game, &actors);

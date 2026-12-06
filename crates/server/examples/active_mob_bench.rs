@@ -237,6 +237,7 @@ impl Samples {
             actor_table_entries_copied,
             preparation_candidates,
             preparation_owner_visits,
+            preparation_owners_unaffected,
             preparation_validation_evaluations,
             preparation_validations_due,
             preparation_validations_not_due,
