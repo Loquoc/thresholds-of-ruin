@@ -62,6 +62,7 @@ mod public_plan_view;
 pub mod region_streaming;
 mod regions;
 mod runner;
+mod transfer_journal;
 pub use regions::{RegionAcquisitionProfile, Streaming};
 pub mod scenario_levels;
 pub mod scenario_package;

@@ -1009,6 +1009,304 @@ mod tests {
     }
 
     #[test]
+    fn ordered_pickup_batch_merges_once_and_retries_after_restart() {
+        use tor_protocol::{ItemTransferRow, ItemTransferSelection};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("batch-retry.db");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/magic-items");
+        let scenario = || crate::scenario_package::load(&fixture, 42, None, true).unwrap();
+        let actor = ActorId(1);
+        let mut engine = Engine::open(&path, scenario()).unwrap();
+        engine.enable_wizard().unwrap();
+        let branch = engine.branch().clone();
+        let existing = engine.target_scope(actor).item(tor_simulation::ItemId(10));
+        let before_spawn = engine.state(actor).unwrap();
+        assert!(before_spawn
+            .observation
+            .ground_items
+            .iter()
+            .any(|row| row.item.id == existing && row.item.quantity == 2));
+        engine
+            .command(
+                "player",
+                "setup",
+                actor,
+                "spawn",
+                &branch,
+                Command::Wizard {
+                    display_basis: None,
+                    expected_boundary: engine.causal_boundary(actor).unwrap(),
+                    operation: crate::developer::parse_wizard(
+                        "item spawn 1 1 2 0 identity item.potion.mending",
+                    )
+                    .unwrap(),
+                },
+            )
+            .unwrap();
+        let before = engine.state(actor).unwrap();
+        let additional: Vec<_> = before
+            .observation
+            .ground_items
+            .iter()
+            .filter(|row| {
+                before_spawn
+                    .observation
+                    .ground_items
+                    .iter()
+                    .all(|old| old.item.id != row.item.id)
+            })
+            .collect();
+        assert_eq!(additional.len(), 1);
+        assert_eq!(additional[0].item.quantity, 1);
+        let first = additional[0].item.id;
+        let rows = [
+            ItemTransferRow {
+                item: first,
+                quantity: None,
+            },
+            ItemTransferRow {
+                item: existing,
+                quantity: None,
+            },
+        ];
+        let request = |rows: [ItemTransferRow; 2]| {
+            // Exercise the wire codec, not just an already typed backend Action.
+            let input = serde_json::to_vec(&WireCommand::Act {
+                action: WireAction::TakeBatch {
+                    selection: ItemTransferSelection::new(rows.to_vec()).unwrap(),
+                },
+            })
+            .unwrap();
+            wire_adapter::decode_command(&serde_json::from_slice(&input).unwrap()).unwrap()
+        };
+        let decoded = request(rows);
+        let command = engine
+            .resolve_command(actor, &branch, decoded.clone())
+            .unwrap();
+        let accepted = engine
+            .command("player", "test", actor, "batch", &branch, command)
+            .unwrap();
+        let result = engine.execute_next_intention().unwrap().unwrap();
+        let disclosed = engine.disclose_entry(&result.entry).unwrap();
+        let tor_protocol::HistoryContent::Action { event, .. } = &disclosed.content else {
+            panic!("expected one disclosed batch action");
+        };
+        let tor_protocol::Event::BatchTransferred { effects } = event.as_ref() else {
+            panic!("expected disclosed batch effects");
+        };
+        use tor_protocol::ItemTransferEffect::Taken;
+        assert_eq!(
+            effects.rows(),
+            [
+                Taken {
+                    item: first,
+                    result: first,
+                    quantity: 1
+                },
+                Taken {
+                    item: existing,
+                    result: first,
+                    quantity: 2
+                },
+            ]
+        );
+        let event_json = serde_json::to_value(event).unwrap();
+        assert_eq!(event_json["effects"][1]["quantity"], "2");
+        assert_eq!(
+            serde_json::from_value::<tor_protocol::Event>(event_json).unwrap(),
+            **event
+        );
+        let taken = engine.state(actor).unwrap();
+        assert!(taken
+            .observation
+            .ground_items
+            .iter()
+            .all(|row| row.item.id != first && row.item.id != existing));
+        assert_eq!(
+            taken
+                .observation
+                .inventory
+                .iter()
+                .filter(|row| row.id == first || row.id == existing)
+                .map(|row| (row.id, row.quantity))
+                .collect::<Vec<_>>(),
+            [(first, 3)]
+        );
+        engine.flush().unwrap();
+        drop(engine);
+
+        let engine = Engine::open(&path, scenario()).unwrap();
+        assert_eq!(engine.state(actor).unwrap(), taken);
+        let history = engine.history(actor, "player", None, 12).unwrap();
+        let visible: Vec<_> = history
+            .entries
+            .iter()
+            .filter(|entry| entry.id == disclosed.id)
+            .collect();
+        assert_eq!(visible, [&disclosed]);
+        let retry = engine
+            .retry_decoded("player", "reconnected", actor, "batch", &branch, &decoded)
+            .unwrap()
+            .unwrap();
+        assert!(retry.duplicate);
+        assert_eq!(retry.entry, accepted.entry);
+        for altered in [
+            request([rows[1], rows[0]]),
+            request([
+                rows[0],
+                ItemTransferRow {
+                    quantity: Some(1),
+                    ..rows[1]
+                },
+            ]),
+        ] {
+            assert_eq!(
+                engine
+                    .retry_decoded("player", "reconnected", actor, "batch", &branch, &altered)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::RequestConflict
+            );
+        }
+        assert_eq!(
+            engine
+                .resolve_command(actor, &branch, decoded)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidAction
+        );
+        assert_eq!(engine.state(actor).unwrap(), taken);
+    }
+
+    #[test]
+    fn drop_batch_rejects_invalid_tail_then_splits_both_stacks_for_one_action() {
+        use tor_protocol::{ItemTransferRow, ItemTransferSelection};
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/magic-items");
+        let scenario = crate::scenario_package::load(&fixture, 42, None, true).unwrap();
+        let actor = ActorId(1);
+        let mut engine = Engine::memory(scenario).unwrap();
+        let scope = engine.target_scope(actor);
+        let potion = scope.item(tor_simulation::ItemId(10));
+        let scroll = scope.item(tor_simulation::ItemId(20));
+        let submit = |engine: &mut Engine, id: &str, action: WireAction| {
+            let branch = engine.branch().clone();
+            let wire = serde_json::to_vec(&WireCommand::Act { action }).unwrap();
+            wire_adapter::decode_command(&serde_json::from_slice(&wire).unwrap())
+                .and_then(|decoded| engine.resolve_command(actor, &branch, decoded))
+                .and_then(|command| engine.command("player", "test", actor, id, &branch, command))
+        };
+        let execute = |engine: &mut Engine, id: &str, action: WireAction| {
+            let admitted = submit(engine, id, action)
+                .unwrap_or_else(|error| panic!("{id} admission refused: {error:?}"));
+            assert!(matches!(
+                admitted.entry.content,
+                crate::journal::JournalContent::IntentionAdmitted { .. }
+            ));
+            engine.execute_next_intention().unwrap().unwrap()
+        };
+        let row = |item, quantity| ItemTransferRow { item, quantity };
+        let selection = |a, b| ItemTransferSelection::new(vec![a, b]).unwrap();
+        let pickup = execute(
+            &mut engine,
+            "setup",
+            WireAction::TakeBatch {
+                selection: selection(row(potion, None), row(scroll, None)),
+            },
+        );
+        assert!(matches!(
+            pickup.entry.content,
+            crate::journal::JournalContent::IntentionStarted { .. }
+        ));
+        let before = engine.state(actor).unwrap().observation;
+
+        let rejected = submit(
+            &mut engine,
+            "invalid-tail",
+            WireAction::DropBatch {
+                selection: selection(row(potion, Some(1)), row(scroll, Some(4))),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(rejected.code, ErrorCode::InvalidAction);
+        assert_eq!(
+            rejected.message,
+            "A selected quantity is unavailable. Check the amounts and try again."
+        );
+        assert!(engine.execute_next_intention().unwrap().is_none());
+
+        let unchanged = engine.state(actor).unwrap().observation;
+        assert_eq!(unchanged.tick, before.tick);
+        assert_eq!(unchanged.inventory, before.inventory);
+        assert_eq!(unchanged.ground_items, before.ground_items);
+
+        let mut ordinary = engine.diagnostic_copy();
+        execute(
+            &mut ordinary,
+            "single",
+            WireAction::Drop {
+                item: potion,
+                quantity: Some(1),
+            },
+        );
+        let dropped = execute(
+            &mut engine,
+            "valid",
+            WireAction::DropBatch {
+                selection: selection(row(potion, Some(1)), row(scroll, Some(2))),
+            },
+        );
+        let crate::journal::JournalContent::IntentionStarted {
+            event: crate::journal::Event::BatchTransferred { effects },
+            ..
+        } = dropped.entry.content
+        else {
+            panic!("expected one completed batch event");
+        };
+        use crate::transfer_journal::TransferEffect::Dropped;
+        let [Dropped {
+            item: 10,
+            result: new_potion,
+            quantity: 1,
+        }, Dropped {
+            item: 20,
+            result: new_scroll,
+            quantity: 2,
+        }] = effects.effects()
+        else {
+            panic!("expected ordered split results");
+        };
+        let after = engine.state(actor).unwrap().observation;
+        assert_eq!(after.tick, ordinary.state(actor).unwrap().observation.tick);
+        assert!(after.tick > before.tick);
+
+        for (carried, result, quantity) in [(potion, *new_potion, 1), (scroll, *new_scroll, 2)] {
+            let result = scope.item(tor_simulation::ItemId(result));
+            assert_ne!(result, carried);
+            assert_eq!(
+                after
+                    .inventory
+                    .iter()
+                    .find(|row| row.id == carried)
+                    .unwrap()
+                    .quantity,
+                1
+            );
+            assert_eq!(
+                after
+                    .ground_items
+                    .iter()
+                    .find(|row| row.item.id == result)
+                    .unwrap()
+                    .item
+                    .quantity,
+                quantity
+            );
+        }
+    }
+
+    #[test]
     fn dropped_target_receipt_survives_rewind_and_restart_without_inventory_lookup() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("opaque-rewind.db");

@@ -36,6 +36,7 @@ pub enum Beat {
     Escaped(String),
     /// The character returned to its home plane.
     PlaneReturned(String),
+    BatchTransferred(String),
     Crumbled {
         quantity: u64,
     },
@@ -287,6 +288,9 @@ impl Chronicler {
                             beats.push(Beat::SetDoor { name, open: *open })
                         }
                         Event::Escaped { .. } => beats.push(Beat::Escaped(line.text)),
+                        Event::BatchTransferred { .. } => {
+                            beats.push(Beat::BatchTransferred(line.text))
+                        }
                         Event::PlaneReturned => beats.push(Beat::PlaneReturned(line.text)),
                         Event::EscapeStarted { .. } => beats.push(Beat::EscapeHold(line.text)),
                         Event::ItemStarted { .. } => beats.push(Beat::ItemBegan(line.text)),
@@ -433,6 +437,9 @@ impl Chronicler {
                 Event::Moved { direction } => beats.push(Beat::Stepped(*direction)),
                 Event::Escaped { .. } => beats.push(Beat::Escaped(
                     tor_client_common::narration::action(event, a),
+                )),
+                Event::BatchTransferred { effects } => beats.push(Beat::BatchTransferred(
+                    tor_client_common::narration::transfer_summary(effects),
                 )),
                 Event::PlaneReturned => beats.push(Beat::PlaneReturned(
                     tor_client_common::narration::action(event, a),

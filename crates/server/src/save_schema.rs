@@ -157,6 +157,10 @@ pub(crate) enum Action {
         item: u64,
         quantity: Option<u64>,
     },
+    TransferBatch {
+        #[serde(with = "crate::transfer_journal::saved_batch")]
+        batch: tor_simulation::TransferBatch,
+    },
     Wait,
     ReturnPlane,
 }
@@ -471,6 +475,9 @@ impl From<&crate::actions::Action> for Action {
             },
             Backend::Eat { item } => Self::Eat { item: *item },
             Backend::Wait => Self::Wait,
+            Backend::TransferBatch(batch) => Self::TransferBatch {
+                batch: batch.clone(),
+            },
             Backend::ReturnPlane => Self::ReturnPlane,
         }
     }
@@ -528,6 +535,7 @@ impl From<Action> for crate::actions::Action {
             Action::Identify { choice, item } => Self::Identify { choice, item },
             Action::Eat { item } => Self::Eat { item },
             Action::Wait => Self::Wait,
+            Action::TransferBatch { batch } => Self::TransferBatch(batch),
             Action::ReturnPlane => Self::ReturnPlane,
         }
     }

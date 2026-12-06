@@ -5,7 +5,9 @@
 //! mutation between them. A prepared action is transient, never a saved job or a
 //! client-visible promise. Persisted attack progress revalidates at each boundary.
 
-use crate::{Action, ActionOutcome, ActorId, Game, GameError, OutcomeKind};
+use crate::{Action, ActionOutcome, ActorId, Game, GameError, ItemId, OutcomeKind};
+
+use crate::item_transfer::MAX_TRANSFER_ITEMS;
 
 /// Valid only inside uninterrupted ordinary or queued AI action execution.
 /// Kept private so callers cannot retain an action across world changes.
@@ -25,6 +27,7 @@ struct PreparedAction {
     ready_at: u64,
     plan: Option<crate::abilities::Plan>,
     transfer: Option<crate::items::PreparedTransfer>,
+    transfer_tail: Vec<(ItemId, Option<u64>)>,
 }
 
 /// Fresh actions never inherit paused respec progress. Only the separately
@@ -34,6 +37,34 @@ enum ActionEntry {
     Fresh,
     ReplayFailed,
     ResumePreparation,
+}
+
+fn validate_additional_transfers(
+    first: &OutcomeKind,
+    additional: &[(ItemId, Option<u64>)],
+) -> Result<(), GameError> {
+    if additional.is_empty() {
+        return Ok(());
+    }
+    if additional.len() >= MAX_TRANSFER_ITEMS {
+        return Err(GameError::InvalidQuantity);
+    }
+    let (OutcomeKind::Taken { item, .. }
+    | OutcomeKind::Dropped { item, .. }
+    | OutcomeKind::Crumbled { item, .. }) = first
+    else {
+        return Err(GameError::ItemUnavailable);
+    };
+    let mut seen = std::collections::BTreeSet::from([*item]);
+    for &(item, quantity) in additional {
+        if quantity == Some(0) {
+            return Err(GameError::InvalidQuantity);
+        }
+        if !seen.insert(item) {
+            return Err(GameError::ItemUnavailable);
+        }
+    }
+    Ok(())
 }
 
 impl PreparedAction {
@@ -327,7 +358,22 @@ impl Game {
         mut prepared: PreparedAction,
         ai: Option<(crate::ai::Ai, crate::behavior::Behavior)>,
     ) -> Result<ActionOutcome, GameError> {
+        let tail = std::mem::take(&mut prepared.transfer_tail);
+        let (mut action, additional) = self.commit_action_with_transfers(prepared, ai, &tail)?;
+        action.additional_transfers = additional;
+        Ok(action)
+    }
+
+    /// The first row fixes the ordinary action cost. Validate each additional
+    /// row against the same unpublished transaction, not the original stacks.
+    fn commit_action_with_transfers(
+        &mut self,
+        mut prepared: PreparedAction,
+        ai: Option<(crate::ai::Ai, crate::behavior::Behavior)>,
+        additional: &[(ItemId, Option<u64>)],
+    ) -> Result<(ActionOutcome, Vec<OutcomeKind>), GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("commit_action");
+        validate_additional_transfers(&prepared.kind, additional)?;
         let mut candidate = self.clone();
         candidate.initialize_discovery()?;
         let id = prepared.actor;
@@ -340,14 +386,15 @@ impl Game {
         if let Some(binding) = &prepared.human_operands {
             candidate.validate_human_operands(id, prepared.plan.as_ref(), binding)?;
         }
-        candidate.apply_action_effect(&prepared)?;
+        let mut additional_outcomes = Vec::with_capacity(additional.len());
+        candidate.apply_action_effect(&prepared, additional, &mut additional_outcomes)?;
         if let Some((ai, behavior)) = ai {
             candidate.combat.ai.insert(id, ai);
             candidate.install_behavior(id, behavior)?;
             candidate.reconcile_recovery_contexts()?;
         }
         candidate.sync_actor_lifecycle(id)?;
-        let outcome = candidate.finish_action(prepared)?;
+        let outcome = candidate.finish_action(prepared, &additional_outcomes)?;
         candidate.reconcile_passive_discovery()?;
         candidate.reconcile_awareness()?;
         candidate.reconcile_control_contacts()?;
@@ -355,7 +402,7 @@ impl Game {
         candidate.settle_periodic_searches()?;
         candidate.seal_participant_events()?;
         *self = candidate;
-        Ok(outcome)
+        Ok((outcome, additional_outcomes))
     }
 
     fn select_stair_landing(&mut self, prepared: &mut PreparedAction) {
@@ -525,9 +572,9 @@ impl Game {
         self.check_diagonal_squeeze(&mut prepared)?;
         self.select_stair_landing(&mut prepared);
         self.on_action_committed()?;
-        self.apply_action_effect(&prepared)?;
+        self.apply_action_effect(&prepared, &[], &mut Vec::new())?;
         self.sync_actor_lifecycle(actor)?;
-        self.finish_action(prepared)
+        self.finish_action(prepared, &[])
     }
 
     fn bind_preparation_owner(
@@ -695,6 +742,63 @@ impl Game {
         Ok((kind, duration, plan))
     }
 
+    /// Use the same ordinary pickup/drop or paid apparent-object touch as the
+    /// first row. Every disclosed target is validated before a guise may react.
+    fn prepare_transfer_batch(
+        &self,
+        id: ActorId,
+        actor: &crate::Actor,
+        batch: &crate::TransferBatch,
+        entry: ActionEntry,
+    ) -> Result<PreparedAction, GameError> {
+        use crate::TransferTarget;
+        let taking = batch.taking();
+        let mut items = Vec::new();
+        let mut first_touch = None;
+        for row in batch.rows() {
+            match row.target {
+                TransferTarget::Item(item) => {
+                    self.prepare_transfer(id, item, row.quantity, taking)?;
+                    items.push((item, row.quantity));
+                }
+                TransferTarget::ApparentObject(subject) => {
+                    self.validate_apparent_touch(id, subject, row.quantity)?;
+                    first_touch.get_or_insert((subject, row.quantity));
+                }
+            }
+        }
+        if let Some((subject, quantity)) = first_touch {
+            // A touch interrupts the batch without moving any actual stock.
+            // Check the stock together on a scratch copy so a failed merge
+            // cannot turn a refused action into a paid touch/discovery.
+            if !items.is_empty() {
+                let mut scratch = self.clone();
+                for (item, quantity) in items {
+                    let transfer = scratch.prepare_transfer(id, item, quantity, taking)?;
+                    scratch.apply_action_transfer(id, &transfer, taking)?;
+                }
+            }
+            return self.prepare_available_action(
+                id,
+                actor,
+                Action::TouchApparentObject { subject, quantity },
+                None,
+                entry,
+            );
+        }
+        let Some((&(item, quantity), tail)) = items.split_first() else {
+            return Err(GameError::ItemUnavailable);
+        };
+        let action = if taking {
+            Action::Take { item, quantity }
+        } else {
+            Action::Drop { item, quantity }
+        };
+        let mut prepared = self.prepare_available_action(id, actor, action, None, entry)?;
+        prepared.transfer_tail.extend_from_slice(tail);
+        Ok(prepared)
+    }
+
     fn prepare_available_action(
         &self,
         id: ActorId,
@@ -753,6 +857,9 @@ impl Game {
         let mut requested_destination = struggling.then_some((actor.location, actor.orientation));
         let mut stair_landings = Vec::new();
         let (kind, duration) = match action.clone() {
+            Action::TransferBatch(batch) => {
+                return self.prepare_transfer_batch(id, actor, &batch, entry)
+            }
             Action::ExamineTrap { trap } => {
                 let location = self
                     .world
@@ -939,6 +1046,7 @@ impl Game {
             ready_at,
             plan: planned,
             transfer,
+            transfer_tail: Vec::new(),
             ordinary_movement,
             squeeze_dc,
             requested_destination,
@@ -949,7 +1057,12 @@ impl Game {
     }
 
     /// Apply captured effects on the transaction candidate; reject stale references.
-    fn apply_action_effect(&mut self, prepared: &PreparedAction) -> Result<(), GameError> {
+    fn apply_action_effect(
+        &mut self,
+        prepared: &PreparedAction,
+        additional: &[(ItemId, Option<u64>)],
+        additional_outcomes: &mut Vec<OutcomeKind>,
+    ) -> Result<(), GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("action_effect");
         let id = prepared.actor;
         let kind = prepared.kind.clone();
@@ -985,19 +1098,23 @@ impl Game {
         // Compare and move only already-free units before our own cancellation
         // releases claims. The enclosing action candidate rolls back both phases.
         // Capture the actor outcome afterward so inherited memory is retained.
+        let taking = !matches!(kind, OutcomeKind::Dropped { .. });
         if matches!(
             kind,
             OutcomeKind::Taken { .. } | OutcomeKind::Dropped { .. } | OutcomeKind::Crumbled { .. }
         ) {
-            self.apply_prepared_transfer(
+            self.apply_action_transfer(
+                id,
                 prepared
                     .transfer
                     .as_ref()
                     .ok_or(GameError::ItemUnavailable)?,
+                taking,
             )?;
         }
-        if let OutcomeKind::Dropped { result, .. } = kind {
-            self.arm_dropped_ward(result, id)?;
+        for &(item, quantity) in additional {
+            let row = self.prepare_transfer(id, item, quantity, taking)?;
+            additional_outcomes.push(self.apply_action_transfer(id, &row, taking)?);
         }
         let new_orientation = prepared.new_orientation;
         let mut outcome = self.actor_outcome(id)?;
@@ -1083,8 +1200,26 @@ impl Game {
         Ok(())
     }
 
+    fn apply_action_transfer(
+        &mut self,
+        actor: ActorId,
+        row: &crate::items::PreparedTransfer,
+        taking: bool,
+    ) -> Result<OutcomeKind, GameError> {
+        self.apply_prepared_transfer(row)?;
+        let outcome = row.outcome(taking);
+        if let OutcomeKind::Dropped { result, .. } = outcome {
+            self.arm_dropped_ward(result, actor)?;
+        }
+        Ok(outcome)
+    }
+
     /// Commit recovery and select the next actor with the shared stable scheduler.
-    fn finish_action(&mut self, prepared: PreparedAction) -> Result<ActionOutcome, GameError> {
+    fn finish_action(
+        &mut self,
+        prepared: PreparedAction,
+        additional_outcomes: &[OutcomeKind],
+    ) -> Result<ActionOutcome, GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("finish_action");
         let PreparedAction {
             actor: id,
@@ -1097,7 +1232,11 @@ impl Game {
             .get_mut(&id)
             .ok_or(GameError::UnknownActor)?
             .ready_at = ready_at;
-        self.note_action_hooks(id, &kind);
+        // No handler sees a partial transfer. Successful pickup/drop rows
+        // offer the same hooks in request order at this one action boundary.
+        for outcome in std::iter::once(&kind).chain(additional_outcomes) {
+            self.note_action_hooks(id, outcome);
+        }
         self.close_glimpses_of(id);
         self.settle_plane_expiry(id)?;
         if !self.region_transition_pending() {
@@ -1111,6 +1250,7 @@ impl Game {
             actor: id,
             at_tick,
             kind,
+            additional_transfers: Vec::new(),
             next_actor,
             next_tick: self.tick,
         })
@@ -1168,3 +1308,7 @@ impl Game {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "action_transfer_tests.rs"]
+mod transfer_batch_tests;

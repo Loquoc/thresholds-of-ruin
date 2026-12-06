@@ -36,6 +36,8 @@ mod attachments;
 pub use attachments::*;
 mod item_identity;
 pub use item_identity::{InvalidItemIdentity, ItemIdentity};
+mod item_transfer;
+pub use item_transfer::*;
 mod item_knowledge;
 pub use item_knowledge::{BucStatus, ItemKnowledge, KnownEnchantments, KnownItemCondition};
 

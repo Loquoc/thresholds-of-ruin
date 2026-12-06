@@ -1,6 +1,8 @@
 //! Behavior guards for the shared action validation/effect/scheduling boundary.
 use std::num::NonZeroU64;
-use tor_simulation::{Action, ActorId, Game, GameError, OutcomeKind};
+use tor_simulation::{
+    Action, ActorId, Game, GameError, OutcomeKind, TransferBatch, TransferOperand, TransferTarget,
+};
 use tor_world::{Direction, Extent, Location, Position, Region, RegionId, World};
 
 fn cell(x: i32, y: i32) -> Location {
@@ -30,7 +32,7 @@ fn fixture(turn_ticks: u64) -> (Game, ActorId) {
 #[test]
 fn every_actor_applies_effects_before_recovery_and_uses_the_same_scheduler() {
     for acting_second in [false, true] {
-        for action_index in 0..5 {
+        for action_index in 0..6 {
             let (mut game, first) = fixture(100);
             let second = game
                 .spawn_actor(cell(5, 1), NonZeroU64::new(300).unwrap())
@@ -43,6 +45,13 @@ fn every_actor_applies_effects_before_recovery_and_uses_the_same_scheduler() {
             };
             let item = game
                 .place_item(origin, "item.test.token".parse().unwrap(), "token".into())
+                .unwrap();
+            let other_item = game
+                .place_item(
+                    origin,
+                    "item.test.second-token".parse().unwrap(),
+                    "second token".into(),
+                )
                 .unwrap();
             let door_cell = cell(origin.position.x + 1, 1);
             let door = game
@@ -57,6 +66,18 @@ fn every_actor_applies_effects_before_recovery_and_uses_the_same_scheduler() {
                 Action::SetDoor { door, open: true },
                 Action::Move(Direction::North),
                 Action::Move(Direction::NorthEast),
+                Action::TransferBatch(
+                    TransferBatch::new(
+                        true,
+                        [item, other_item]
+                            .map(|id| TransferOperand {
+                                target: TransferTarget::Item(id),
+                                quantity: None,
+                            })
+                            .to_vec(),
+                    )
+                    .unwrap(),
+                ),
             ][action_index]
                 .clone();
             let outcome = game.act(actor, action.clone()).unwrap();
@@ -88,7 +109,7 @@ fn every_actor_applies_effects_before_recovery_and_uses_the_same_scheduler() {
                     unreachable!("tested separately")
                 }
                 Action::Wait => assert_eq!(outcome.kind, OutcomeKind::Waited),
-                Action::Take { .. } => {
+                Action::Take { .. } | Action::TransferBatch(_) => {
                     assert_eq!(
                         outcome.kind,
                         OutcomeKind::Taken {
@@ -99,6 +120,22 @@ fn every_actor_applies_effects_before_recovery_and_uses_the_same_scheduler() {
                     );
                     assert!(observed.inventory.iter().any(|entry| entry.id == item));
                     assert!(observed.ground_items.iter().all(|entry| entry.id != item));
+                    if matches!(action, Action::TransferBatch(_)) {
+                        assert_eq!(
+                            outcome.additional_transfers,
+                            [OutcomeKind::Taken {
+                                item: other_item,
+                                result: other_item,
+                                quantity: 1
+                            }]
+                        );
+                        assert!(observed
+                            .inventory
+                            .iter()
+                            .any(|entry| entry.id == other_item));
+                    } else {
+                        assert!(outcome.additional_transfers.is_empty());
+                    }
                 }
                 Action::SetDoor { .. } => {
                     assert_eq!(outcome.kind, OutcomeKind::DoorChanged { door, open: true });
@@ -116,7 +153,7 @@ fn every_actor_applies_effects_before_recovery_and_uses_the_same_scheduler() {
                 }
             }
             let expected_recovery = match action {
-                Action::Take { .. } => cost / 2,
+                Action::Take { .. } | Action::TransferBatch(_) => cost / 2,
                 Action::Move(Direction::NorthEast) => {
                     if acting_second {
                         425

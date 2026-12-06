@@ -1345,14 +1345,14 @@ impl Engine {
                         admission,
                         intention,
                         action,
-                        event: adapt::event(outcome.kind),
+                        event: adapt::action_event(outcome).ok_or_else(invalid_archive)?,
                     }
                 } else {
                     JournalContent::IntentionStarted {
                         admission,
                         intention,
                         action,
-                        event: adapt::event(outcome.kind),
+                        event: adapt::action_event(outcome).ok_or_else(invalid_archive)?,
                     }
                 }
             }
@@ -1370,6 +1370,12 @@ impl Engine {
                             Some(OwnerIntentionFailure::Status(IntentionFailure::CoolingDown))
                         }
                         _ => Failure::disclosed_action_refusal(error)
+                            .or_else(|| match admitted_work {
+                                crate::journal::AdmittedWork::Human(Action::TransferBatch(_)) => {
+                                    Failure::batch_transfer_refusal(error)
+                                }
+                                _ => None,
+                            })
                             .map(OwnerIntentionFailure::Requirement),
                     };
                     intention_failure = reason.map(|reason| (admission.clone(), reason));

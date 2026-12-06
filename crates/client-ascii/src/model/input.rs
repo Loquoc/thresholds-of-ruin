@@ -567,10 +567,19 @@ impl App {
         if self.pickup.is_empty() {
             return None;
         }
+        if self.transfer_pending.is_some() {
+            return Some(Effect::None);
+        }
         if let Some(letter) = text.chars().find(char::is_ascii_alphabetic) {
             if let Some(index) = (0..self.pickup.len()).find(|&i| self.choice_letter(i) == letter) {
                 self.selected = index;
-                return Some(self.input(Input::Key { key: Key::Enter }));
+                return Some(
+                    if self.transfer_mark_count() != 0 || self.transfer_needs_review {
+                        Effect::None
+                    } else {
+                        self.input(Input::Key { key: Key::Enter })
+                    },
+                );
             }
             self.status = format!("No item is lettered {letter}.");
             return Some(Effect::None);
@@ -610,9 +619,7 @@ impl App {
             || !self.pickup.is_empty()
             || self.door_direction.is_some()
         {
-            self.pickup.clear();
-            self.applying = false;
-            self.item_operation = None;
+            self.close_item_picker();
             self.attack_targets.clear();
             self.door_direction = None;
             self.status = "Cancelled.".into();
@@ -903,6 +910,9 @@ impl App {
         if self.pickup.is_empty() {
             return None;
         }
+        if self.transfer_pending.is_some() {
+            return Some(Effect::None);
+        }
         let page = crate::item_pages::Page::new(
             self.pickup.len(),
             self.selected,
@@ -916,6 +926,15 @@ impl App {
             Key::Backspace => {
                 self.quantity.pop();
             }
+            Key::Wait if self.ordinary_transfer_open() => return Some(self.toggle_transfer_mark()),
+            Key::Tab if self.ordinary_transfer_open() => return Some(self.mark_all_transfers()),
+            Key::Enter if self.transfer_needs_review => {
+                self.status = "Review the marks before confirming.".into();
+                return Some(Effect::None);
+            }
+            Key::Enter if self.transfer_mark_count() != 0 => {
+                return Some(self.confirm_transfer_marks());
+            }
             Key::Enter => return Some(self.choose_pickup_row()),
             _ => {}
         }
@@ -926,8 +945,104 @@ impl App {
     pub(super) fn close_item_picker(&mut self) {
         self.pickup.clear();
         self.quantity.clear();
+        self.clear_transfer_marks();
         self.applying = false;
         self.item_operation = None;
+    }
+
+    pub(super) fn clear_transfer_marks(&mut self) {
+        self.transfer_marks.clear();
+        self.transfer_pending = None;
+        self.transfer_needs_review = false;
+    }
+
+    fn toggle_transfer_mark(&mut self) -> Effect {
+        let Some(item) = self.pickup.get(self.selected) else {
+            return Effect::None;
+        };
+        let marked = self
+            .transfer_marks
+            .rows()
+            .iter()
+            .any(|row| row.item == item.id);
+        let quantity = if marked || self.quantity.is_empty() {
+            None
+        } else {
+            match self.quantity.parse::<u64>() {
+                Ok(q) if q > 0 && q <= item.quantity => Some(q),
+                _ => {
+                    self.status = "Enter a positive quantity no larger than this stack.".into();
+                    return Effect::None;
+                }
+            }
+        };
+        if self.transfer_marks.toggle(item.id, quantity).is_err() {
+            self.status = format!(
+                "Mark at most {} stacks per action.",
+                tor_protocol::MAX_TRANSFER_ITEMS
+            );
+        } else {
+            self.transfer_needs_review = false;
+            self.quantity.clear();
+        }
+        Effect::None
+    }
+
+    fn mark_all_transfers(&mut self) -> Effect {
+        let interactions = self
+            .state
+            .as_ref()
+            .and_then(|state| state.state().observation.interactions.as_ref());
+        let eligible = self.pickup.iter().filter(|item| {
+            !self.dropping
+                || interactions
+                    .and_then(|view| view.inventory.iter().find(|offer| offer.item == item.id))
+                    .is_none_or(|offer| {
+                        // Ordinary equipment must be removed first. A held light
+                        // can be dropped directly unless its curse is disclosed.
+                        // Unknown restrictions remain for the server to check.
+                        offer.equipped_slot.is_none()
+                            || (offer.portable_light.is_some()
+                                && offer.known_cursed != Some(true)
+                                && item.knowledge.buc != tor_protocol::BucStatus::Cursed)
+                    })
+        });
+        if self
+            .transfer_marks
+            .select_all(eligible.map(|item| item.id))
+            .is_err()
+        {
+            self.status = format!(
+                "Too many stacks for one action. Mark up to {}.",
+                tor_protocol::MAX_TRANSFER_ITEMS
+            );
+        } else {
+            self.transfer_needs_review = self.transfer_marks.rows().is_empty();
+            if self.transfer_needs_review {
+                self.status = "No eligible items to mark.".into();
+            }
+            self.quantity.clear();
+        }
+        Effect::None
+    }
+
+    fn confirm_transfer_marks(&mut self) -> Effect {
+        if self.transfer_pending.is_some() {
+            return Effect::None;
+        }
+        let Some(selection) = self.transfer_marks.selection() else {
+            return Effect::None;
+        };
+        let action = if self.dropping {
+            Action::DropBatch { selection }
+        } else {
+            Action::TakeBatch { selection }
+        };
+        let effect = self.act(action);
+        if matches!(effect, Effect::Request(_)) {
+            self.transfer_pending = Some(super::TransferSubmission::AwaitingReceipt);
+        }
+        effect
     }
 
     /// Submit an action, or show why it could not be formed.
@@ -1411,6 +1526,7 @@ impl App {
         self.item_operation = None;
         self.dropping = dropping;
         self.quantity.clear();
+        self.clear_transfer_marks();
         let Some(state) = &self.state else {
             return Effect::None;
         };
@@ -1435,7 +1551,7 @@ impl App {
                 self.pickup = items;
                 self.selected = 0;
                 self.status = format!(
-                    "What do you want to {}? Type its letter; digits first set a count.",
+                    "What do you want to {}? Space marks, Tab marks all, Enter confirms.",
                     if dropping { "drop" } else { "pick up" }
                 );
                 Effect::None

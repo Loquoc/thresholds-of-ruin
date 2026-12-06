@@ -82,6 +82,7 @@ pub enum Action {
         item: u64,
         quantity: Option<u64>,
     },
+    TransferBatch(tor_simulation::TransferBatch),
     Wait,
     /// Return to the home plane.
     ReturnPlane,
@@ -124,6 +125,13 @@ impl Action {
             Self::Move { .. } => RollbackAction::Move,
             Self::Take { .. } | Self::TouchApparentObject { .. } => RollbackAction::Take,
             Self::Drop { .. } => RollbackAction::Drop,
+            Self::TransferBatch(batch) => {
+                if batch.taking() {
+                    RollbackAction::Take
+                } else {
+                    RollbackAction::Drop
+                }
+            }
             Self::Wait => RollbackAction::Wait,
             Self::ReturnPlane => RollbackAction::ReturnPlane,
         }

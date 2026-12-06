@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 81;
+pub(crate) const ARCHIVE_VERSION: u32 = 82;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -840,6 +840,19 @@ impl Failure {
             )),
             _ => None,
         }
+    }
+
+    pub(crate) fn batch_transfer_refusal(error: tor_simulation::GameError) -> Option<Self> {
+        let message = match error {
+            tor_simulation::GameError::InvalidQuantity => {
+                "A selected quantity is unavailable. Check the amounts and try again."
+            }
+            tor_simulation::GameError::ItemUnavailable => {
+                "A selected item is unavailable. Refresh the selection and try again."
+            }
+            _ => return None,
+        };
+        Some(Self::new(ErrorCode::InvalidAction, message))
     }
 
     pub(crate) fn simulation_failure(error: tor_simulation::GameError) -> Option<Self> {
@@ -4445,7 +4458,7 @@ impl Engine {
                 audience: Audience::Actor,
                 content: JournalContent::Action {
                     action: Action::Wait,
-                    event: adapt::event(outcome.kind),
+                    event: adapt::action_event(outcome).ok_or_else(invalid_archive)?,
                 },
             };
             let receipt = Receipt {
@@ -4617,6 +4630,7 @@ impl Engine {
             | Action::Take { .. }
             | Action::TouchApparentObject { .. }
             | Action::Drop { .. }
+            | Action::TransferBatch(_)
             | Action::ReturnPlane => true,
         };
         // A live whole-scope chart can change outside ordinary sight, even on
@@ -5012,7 +5026,7 @@ impl Engine {
                     Audience::Actor,
                     JournalContent::Action {
                         action: action.into_owned(),
-                        event: adapt::event(outcome.kind),
+                        event: adapt::action_event(outcome).ok_or_else(invalid_archive)?,
                     },
                 )
             }
@@ -6236,6 +6250,11 @@ fn intention_refusal(
     action: &Action,
     error: tor_simulation::GameError,
 ) -> Failure {
+    if matches!(action, Action::TransferBatch(_)) {
+        if let Some(failure) = Failure::batch_transfer_refusal(error) {
+            return failure;
+        }
+    }
     match error {
         tor_simulation::GameError::ActionRequirement(_)
         | tor_simulation::GameError::InsufficientGrip => {

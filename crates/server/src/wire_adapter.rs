@@ -11,6 +11,41 @@ use tor_simulation as s;
 mod targets;
 pub use targets::TargetScope;
 
+fn disclosed_carried_item(
+    item: p::ItemTarget,
+    scope: &TargetScope,
+    observation: &s::Observation,
+) -> Option<s::ItemId> {
+    observation
+        .inventory
+        .iter()
+        .find(|candidate| scope.item(candidate.id) == item)
+        .map(|row| row.id)
+}
+
+fn disclosed_transfer_target(
+    taking: bool,
+    item: p::ItemTarget,
+    scope: &TargetScope,
+    observation: &s::Observation,
+) -> Option<s::TransferTarget> {
+    if !taking {
+        return disclosed_carried_item(item, scope, observation).map(s::TransferTarget::Item);
+    }
+    observation
+        .ground_items
+        .iter()
+        .find(|candidate| scope.item(candidate.id) == item)
+        .map(|row| s::TransferTarget::Item(row.id))
+        .or_else(|| {
+            observation
+                .apparent_objects
+                .iter()
+                .find(|row| scope.apparent_object(row.subject) == item)
+                .map(|row| s::TransferTarget::ApparentObject(row.subject))
+        })
+}
+
 /// Resolve only entities present in the observer's immutable disclosure.
 pub fn decode_action(
     action: &p::Action,
@@ -169,39 +204,41 @@ pub fn decode_action(
             direction: crate::adapt::requested_direction(*direction),
         },
         p::Action::Take { item, quantity } => {
-            if let Some(candidate) = observation
-                .ground_items
-                .iter()
-                .find(|candidate| scope.item(candidate.id) == *item)
+            match disclosed_transfer_target(true, *item, scope, observation)
+                .ok_or_else(unavailable)?
             {
-                a::Action::Take {
-                    item: candidate.id.0,
+                s::TransferTarget::Item(item) => a::Action::Take {
+                    item: item.0,
                     quantity: *quantity,
-                }
-            } else {
-                let object = observation
-                    .apparent_objects
-                    .iter()
-                    .find(|candidate| scope.apparent_object(candidate.subject) == *item)
-                    .ok_or_else(unavailable)?;
-                a::Action::TouchApparentObject {
-                    subject: object.subject,
+                },
+                s::TransferTarget::ApparentObject(subject) => a::Action::TouchApparentObject {
+                    subject,
                     quantity: *quantity,
-                }
+                },
             }
         }
         p::Action::Drop { item, quantity } => {
-            let identity = observation
-                .inventory
-                .iter()
-                .find(|candidate| scope.item(candidate.id) == *item)
-                .ok_or_else(unavailable)?
-                .id
-                .0;
+            let item = disclosed_carried_item(*item, scope, observation).ok_or_else(unavailable)?;
             a::Action::Drop {
-                item: identity,
+                item: item.0,
                 quantity: *quantity,
             }
+        }
+        p::Action::TakeBatch { selection } | p::Action::DropBatch { selection } => {
+            let taking = matches!(action, p::Action::TakeBatch { .. });
+            let rows = selection
+                .rows()
+                .iter()
+                .map(|row| {
+                    let target = disclosed_transfer_target(taking, row.item, scope, observation)?;
+                    Some(s::TransferOperand {
+                        target,
+                        quantity: row.quantity,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(unavailable)?;
+            a::Action::TransferBatch(s::TransferBatch::new(taking, rows).ok_or_else(unavailable)?)
         }
         p::Action::Equip { item, .. }
         | p::Action::Unequip { item }
@@ -499,6 +536,29 @@ pub fn encode_action(action: &a::Action, scope: &TargetScope) -> p::Action {
         a::Action::Move { direction } => p::Action::Move {
             direction: crate::adapt::wire_direction(*direction),
         },
+        a::Action::TransferBatch(batch) => {
+            let selection = p::ItemTransferSelection::new(
+                batch
+                    .rows()
+                    .iter()
+                    .map(|row| p::ItemTransferRow {
+                        item: match row.target {
+                            s::TransferTarget::Item(item) => scope.item(item),
+                            s::TransferTarget::ApparentObject(subject) => {
+                                scope.apparent_object(subject)
+                            }
+                        },
+                        quantity: row.quantity,
+                    })
+                    .collect(),
+            )
+            .expect("validated batch has distinct scoped item references");
+            if batch.taking() {
+                p::Action::TakeBatch { selection }
+            } else {
+                p::Action::DropBatch { selection }
+            }
+        }
         a::Action::Take { item, quantity } => p::Action::Take {
             item: scope.item(s::ItemId(*item)),
             quantity: *quantity,
@@ -1197,6 +1257,43 @@ pub fn disclose_entry(
                 | Event::RespecStarted
                 | Event::IdentificationResolved { .. }
                 | Event::TrapExamined { .. } => return None,
+                Event::BatchTransferred { effects } => {
+                    use crate::transfer_journal::TransferEffect;
+                    let item_token = |item| scope.item(s::ItemId(item));
+                    let rows = effects
+                        .effects()
+                        .iter()
+                        .map(|effect| match *effect {
+                            TransferEffect::Taken {
+                                item,
+                                result,
+                                quantity,
+                            } => p::ItemTransferEffect::Taken {
+                                item: item_token(item),
+                                result: item_token(result),
+                                quantity,
+                            },
+                            TransferEffect::Dropped {
+                                item,
+                                result,
+                                quantity,
+                            } => p::ItemTransferEffect::Dropped {
+                                item: item_token(item),
+                                result: item_token(result),
+                                quantity,
+                            },
+                            TransferEffect::Crumbled { item, quantity } => {
+                                p::ItemTransferEffect::Crumbled {
+                                    item: item_token(item),
+                                    quantity,
+                                }
+                            }
+                        })
+                        .collect();
+                    VisibleEvent::BatchTransferred {
+                        effects: p::ItemTransferEffects::new(rows)?,
+                    }
+                }
                 Event::EscapeStarted { hold } => VisibleEvent::EscapeStarted {
                     hold: scope.hold(*hold),
                 },
