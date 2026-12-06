@@ -139,7 +139,9 @@ the exact participant placements, orientations, body offsets/mappings and select
 route. Moved or reshaped participants invalidate only displacement; unrelated
 world edits do not veto it. A prior rider cannot make the next rider silently
 select a new contact. The query is bounded by 64 source cells times 26 deltas,
-with at most six component orders of three hops per candidate.
+with at most six component orders of three hops per candidate. Orders that differ
+only in where zero components fall take the same path, so each distinct order is
+walked once: one for a single-axis delta, two for a two-axis delta.
 
 Push size is separate content data: Tiny, Small, Medium, Large, Huge and Colossal
 have ordinals 0 through 5. Both participants require an explicit displacement

@@ -426,27 +426,41 @@ impl Game {
     }
 
     /// Physical touch through every component order, used for vertical melee,
-    /// holds and ground interactions.
+    /// holds and ground interactions. Every order of the nonzero components
+    /// must step through walkable cells to the same cell and frame.
     pub(crate) fn melee_neighbor_frame(
         &self,
         from: Location,
         delta: [i64; 3],
     ) -> Option<(Location, u8)> {
-        let mut destination = None;
-        for order in [
+        // Orders that differ only in where zero components fall take the same
+        // path, so each distinct order of the moving axes is walked once.
+        const ORDERS: [[usize; 3]; 6] = [
             [0, 1, 2],
             [0, 2, 1],
             [1, 0, 2],
             [1, 2, 0],
             [2, 0, 1],
             [2, 1, 0],
-        ] {
+        ];
+        let mut moving = [0; 3];
+        let mut count = 0;
+        for (axis, component) in delta.iter().enumerate() {
+            if *component != 0 {
+                moving[count] = axis;
+                count += 1;
+            }
+        }
+        let orders = match count {
+            0 | 1 => &ORDERS[..1],
+            2 => &[[0, 1, 2], [1, 0, 2]][..],
+            _ => &ORDERS[..],
+        };
+        let mut destination = None;
+        for order in orders {
             let mut at = from;
             let mut frame = 0;
-            for axis in order {
-                if delta[axis] == 0 {
-                    continue;
-                }
+            for axis in order[..count].iter().map(|index| moving[*index]) {
                 let mut component = [0; 3];
                 component[axis] = delta[axis];
                 let direction = tor_world::Direction::from_delta(rotate_vector(frame, component))?;
@@ -914,5 +928,124 @@ mod tests {
         assert!(target.name.is_empty() && target.asset.is_none());
         game.teleport(f::SUBJECT, f::at(2, 2, 4)).unwrap();
         assert_attack_matches_fresh(&game, f::OWNER, f::SUBJECT, false);
+    }
+
+    /// The walk through all six component orders that
+    /// [`Game::melee_neighbor_frame`] replaced, kept as its reference.
+    fn melee_neighbor_frame_every_order(
+        game: &Game,
+        from: Location,
+        delta: [i64; 3],
+    ) -> Option<(Location, u8)> {
+        let mut destination = None;
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let mut at = from;
+            let mut frame = 0;
+            for axis in order {
+                if delta[axis] == 0 {
+                    continue;
+                }
+                let mut component = [0; 3];
+                component[axis] = delta[axis];
+                let direction = tor_world::Direction::from_delta(rotate_vector(frame, component))?;
+                let (next, rotation) = game.world.physics_neighbor(at, direction)?;
+                if !game.world.walkable(next) {
+                    return None;
+                }
+                at = next;
+                frame = compose_rotation(frame, rotation);
+            }
+            if destination.is_some_and(|old| old != (at, frame)) {
+                return None;
+            }
+            destination = Some((at, frame));
+        }
+        destination
+    }
+
+    #[test]
+    fn melee_neighbor_frame_matches_walking_every_component_order() {
+        let region = |id| Region {
+            id: RegionId(id),
+            name: format!("frame-{id}"),
+            bounds: Extent::new(5, 5, 3).unwrap(),
+        };
+        let cell = |region, x, y, z| Location {
+            region: RegionId(region),
+            position: Position { x, y, z },
+        };
+        let mut world = World::new(vec![region(1), region(2)], vec![]).unwrap();
+        // Rotated and unrotated joins on one face, so orders that cross it
+        // at different steps can disagree on the frame.
+        for y in 0..5 {
+            for z in 0..3 {
+                world
+                    .connect(
+                        tor_world::Passage {
+                            from: cell(1, 4, y, z),
+                            direction: tor_world::Direction::East,
+                            to: cell(2, 0, y, z),
+                        },
+                        u8::from(y % 2 == 1),
+                    )
+                    .unwrap();
+            }
+        }
+        world
+            .connect_portal_area(
+                tor_world::Passage {
+                    from: cell(1, 2, 2, 0),
+                    direction: tor_world::Direction::Down,
+                    to: cell(2, 2, 2, 2),
+                },
+                0,
+                1,
+                1,
+            )
+            .unwrap();
+        for wall in [cell(1, 1, 1, 1), cell(1, 3, 2, 0), cell(2, 1, 3, 1)] {
+            world.set_wall(wall, true).unwrap();
+        }
+        let build = crate::test_creatures::build(crate::test_creatures::species());
+        let game = Game::new(world, 42, build.content().clone());
+        let mut deltas = Vec::new();
+        for x in -2..=2 {
+            for y in -2..=2 {
+                for z in -2..=2 {
+                    deltas.push([x, y, z]);
+                }
+            }
+        }
+        let (mut reached, mut crossed, mut refused) = (0, 0, 0);
+        for region in [1, 2] {
+            for x in 0..5 {
+                for y in 0..5 {
+                    for z in 0..3 {
+                        let from = cell(region, x, y, z);
+                        for delta in &deltas {
+                            let expected = melee_neighbor_frame_every_order(&game, from, *delta);
+                            assert_eq!(
+                                game.melee_neighbor_frame(from, *delta),
+                                expected,
+                                "{from:?} {delta:?}"
+                            );
+                            match expected {
+                                Some((to, _)) if to.region != from.region => crossed += 1,
+                                Some(_) => reached += 1,
+                                None => refused += 1,
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(reached > 0 && crossed > 0 && refused > 0);
     }
 }
