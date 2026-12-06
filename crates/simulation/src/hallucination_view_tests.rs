@@ -798,5 +798,7 @@ fn map_disclosure_change_reads_clock_and_selection_beyond_a_shared_payload() {
     };
     assert!(selected.actors.shares_actor_payload(&before.actors, OWNER));
     assert!(selected.map_disclosure_changed_since(&before, OWNER));
-    assert!(selected.map_disclosure_changes_since(&before).contains(&OWNER));
+    assert!(selected
+        .map_disclosure_changes_since(&before)
+        .contains(&OWNER));
 }

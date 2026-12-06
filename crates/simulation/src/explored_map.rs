@@ -1139,7 +1139,8 @@ impl Game {
             Some(candidates) => candidates
                 .into_iter()
                 .filter(|id| {
-                    self.actors.get(id).is_some() && self.map_actor_changed_since(before, *id, false)
+                    self.actors.get(id).is_some()
+                        && self.map_actor_changed_since(before, *id, false)
                 })
                 .collect(),
             None => self.all_map_disclosure_changes_since(before, optics_changed),
@@ -1155,7 +1156,11 @@ impl Game {
         changed
     }
 
-    fn all_map_disclosure_changes_since(&self, before: &Game, optics_changed: bool) -> Vec<ActorId> {
+    fn all_map_disclosure_changes_since(
+        &self,
+        before: &Game,
+        optics_changed: bool,
+    ) -> Vec<ActorId> {
         self.loaded_actor_ids()
             .filter(|id| self.map_actor_changed_since(before, *id, optics_changed))
             .collect()
