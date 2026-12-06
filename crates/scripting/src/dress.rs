@@ -1,0 +1,430 @@
+//! Deterministic build-time Luau region dressing (`dress_region`) and shared
+//! Luau table parsers for biome/atmosphere styles and face overrides.
+
+use crate::fresh_env;
+use mlua::{Function, Lua, Table, Value as LuaValue};
+use std::cell::Cell;
+use std::sync::atomic::Ordering;
+
+/// Dedicated work budget for one deterministic region-build dressing call.
+pub const DRESS_REGION_BUDGET: u64 = 2_000_000;
+const MAX_DRESS_AREAS: usize = 64;
+const MAX_DRESS_FACE_OVERRIDES: usize = 512;
+
+/// Read-only room metadata supplied to `dress_region(ctx)` for procedural regions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DressRoomInfo {
+    pub id: u32,
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+    pub kind: String,
+    pub lit: bool,
+    pub has_stairs_up: bool,
+    pub has_stairs_down: bool,
+    pub creatures: Vec<String>,
+}
+
+/// Read-only input snapshot passed to a scenario's `dress_region(ctx)` handler.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DressRegionInput {
+    pub region_id: u64,
+    pub depth: u32,
+    pub family: Option<String>,
+    pub size: [i32; 3],
+    pub seed: u64,
+    pub parent_biome: Option<String>,
+    pub rooms: Vec<DressRoomInfo>,
+}
+
+/// Declarative style patch returned by Luau for a region default or sub-area.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DressStylePatch {
+    pub biome: Option<String>,
+    pub form: Option<String>,
+    pub surface: Option<String>,
+    pub finish: Option<String>,
+    pub tone: Option<String>,
+    pub sound: Option<String>,
+    pub scent: Option<String>,
+    pub air: Option<String>,
+    pub exposure: Option<String>,
+    pub effect: Option<String>,
+}
+
+/// One ordered sub-region area returned by `dress_region(ctx)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DressAreaOutput {
+    pub id: String,
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+    pub style: DressStylePatch,
+}
+
+/// One sparse face override returned by `dress_region(ctx)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DressFaceOverrideOutput {
+    pub at: [i32; 3],
+    pub face: u8,
+    pub override_: tor_world::FaceOverride,
+}
+
+/// Complete declarative batch result returned by `dress_region(ctx)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DressRegionOutput {
+    pub default_style: Option<DressStylePatch>,
+    pub areas: Vec<DressAreaOutput>,
+    pub face_overrides: Vec<DressFaceOverrideOutput>,
+}
+
+pub(crate) fn parse_face_dir(face: &str) -> Option<u8> {
+    match face {
+        "-x" => Some(0),
+        "+x" => Some(1),
+        "-y" => Some(2),
+        "+y" => Some(3),
+        "-z" => Some(4),
+        "+z" => Some(5),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_vec3_i32(tbl: &Table) -> mlua::Result<[i32; 3]> {
+    let x: i32 = tbl.get(1)?;
+    let y: i32 = tbl.get(2)?;
+    let z: i32 = tbl.get(3)?;
+    Ok([x, y, z])
+}
+
+pub(crate) fn parse_face_override_table(tbl: &Table) -> mlua::Result<tor_world::FaceOverride> {
+    let marks = match tbl.get::<LuaValue>("marks")? {
+        LuaValue::Nil => Vec::new(),
+        LuaValue::Table(m) => {
+            let mut out = Vec::new();
+            for item in m.sequence_values::<String>() {
+                out.push(item?);
+            }
+            out
+        }
+        _ => return Err(mlua::Error::runtime("marks must be an array of strings")),
+    };
+    Ok(tor_world::FaceOverride {
+        form: tbl.get("form")?,
+        surface: tbl.get("surface")?,
+        finish: tbl.get("finish")?,
+        tone: tbl.get("tone")?,
+        marks,
+        suppress_procedural: tbl
+            .get::<Option<bool>>("suppress_procedural")?
+            .unwrap_or(false),
+    })
+}
+
+pub(crate) fn parse_region_style_table(tbl: &Table) -> mlua::Result<tor_world::RegionStyle> {
+    let decorations = match tbl.get::<LuaValue>("decorations")? {
+        LuaValue::Nil => Vec::new(),
+        LuaValue::Table(decs) => {
+            let mut out = Vec::new();
+            for entry in decs.sequence_values::<Table>() {
+                let entry = entry?;
+                out.push(tor_world::StyleDecoration {
+                    id: entry.get("id")?,
+                    pattern: entry.get("pattern")?,
+                    on: entry.get("on")?,
+                    coverage: entry.get("coverage")?,
+                    tone: entry.get("tone")?,
+                });
+            }
+            out
+        }
+        _ => {
+            return Err(mlua::Error::runtime(
+                "decorations must be an array of tables",
+            ))
+        }
+    };
+    Ok(tor_world::RegionStyle {
+        form: tbl.get("form")?,
+        surface: tbl.get("surface")?,
+        finish: tbl.get("finish")?,
+        tone: tbl.get("tone")?,
+        sound: tbl.get("sound")?,
+        scent: tbl.get("scent")?,
+        air: tbl.get("air")?,
+        exposure: tbl.get("exposure")?,
+        effect: tbl.get("effect")?,
+        decorations,
+    })
+}
+
+fn parse_style_patch(tbl: &Table) -> mlua::Result<DressStylePatch> {
+    Ok(DressStylePatch {
+        biome: tbl.get("biome")?,
+        form: tbl.get("form")?,
+        surface: tbl.get("surface")?,
+        finish: tbl.get("finish")?,
+        tone: tbl.get("tone")?,
+        sound: tbl.get("sound")?,
+        scent: tbl.get("scent")?,
+        air: tbl.get("air")?,
+        exposure: tbl.get("exposure")?,
+        effect: tbl.get("effect")?,
+    })
+}
+
+/// Deterministic SplitMix64 step for region-build randomness.
+fn mix_u64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+fn next_u64(state: &Cell<u64>) -> u64 {
+    let z = state.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
+    state.set(z);
+    mix_u64(z)
+}
+
+pub(crate) fn invoke(
+    lua: &Lua,
+    chunk: &Function,
+    function: &str,
+    input: &DressRegionInput,
+    meter: &crate::Meter,
+) -> mlua::Result<DressRegionOutput> {
+    lua.gc_collect()?;
+    meter
+        .remaining
+        .store(DRESS_REGION_BUDGET, Ordering::Relaxed);
+    meter.exhausted.store(false, Ordering::Relaxed);
+
+    let env = fresh_env(lua)?;
+    chunk.set_environment(env)?;
+    let module: Table = chunk.call(())?;
+    let handler: Function = module.get(function)?;
+
+    let rng_state = Cell::new(input.seed ^ input.region_id.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let ctx = lua.create_table()?;
+    ctx.set("region_id", input.region_id as f64)?;
+    ctx.set("depth", input.depth)?;
+    if let Some(family) = &input.family {
+        ctx.set("family", family.as_str())?;
+    }
+    let size_tbl = lua.create_table()?;
+    size_tbl.set(1, input.size[0])?;
+    size_tbl.set(2, input.size[1])?;
+    size_tbl.set(3, input.size[2])?;
+    ctx.set("size", size_tbl)?;
+    if let Some(parent) = &input.parent_biome {
+        ctx.set("parent_biome", parent.as_str())?;
+    }
+
+    let rooms_tbl = lua.create_table()?;
+    for (idx, room) in input.rooms.iter().enumerate() {
+        let r = lua.create_table()?;
+        r.set("id", room.id)?;
+        r.set("kind", room.kind.as_str())?;
+        r.set("lit", room.lit)?;
+        r.set("has_stairs_up", room.has_stairs_up)?;
+        r.set("has_stairs_down", room.has_stairs_down)?;
+        let min_t = lua.create_table()?;
+        min_t.set(1, room.min[0])?;
+        min_t.set(2, room.min[1])?;
+        min_t.set(3, room.min[2])?;
+        let max_t = lua.create_table()?;
+        max_t.set(1, room.max[0])?;
+        max_t.set(2, room.max[1])?;
+        max_t.set(3, room.max[2])?;
+        r.set("min", min_t)?;
+        r.set("max", max_t)?;
+        let creatures_t = lua.create_table()?;
+        for (ci, c) in room.creatures.iter().enumerate() {
+            creatures_t.set(ci + 1, c.as_str())?;
+        }
+        r.set("creatures", creatures_t)?;
+        rooms_tbl.set(idx + 1, r)?;
+    }
+    ctx.set("rooms", rooms_tbl)?;
+
+    let base_seed = input.seed;
+    let out = lua.scope(|scope| {
+        let rand_fn = scope.create_function(move |_, (_self, lo, hi): (LuaValue, i64, i64)| {
+            if lo > hi {
+                return Err(mlua::Error::runtime("random(min, max): min > max"));
+            }
+            let span = (hi as i128 - lo as i128 + 1) as u128;
+            let roll = (u128::from(next_u64(&rng_state)) % span) as i128;
+            Ok((lo as i128 + roll) as i64)
+        })?;
+        ctx.set("random", rand_fn)?;
+        let floor_roll_fn = scope.create_function(
+            move |_, (_self, depth, tag, lo, hi): (LuaValue, i64, i64, i64, i64)| {
+                if lo > hi {
+                    return Err(mlua::Error::runtime(
+                        "floor_roll(depth, tag, min, max): min > max",
+                    ));
+                }
+                let h = mix_u64(
+                    base_seed
+                        ^ (depth as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                        ^ (tag as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9),
+                );
+                let span = (hi as i128 - lo as i128 + 1) as u128;
+                let roll = (u128::from(h) % span) as i128;
+                Ok((lo as i128 + roll) as i64)
+            },
+        )?;
+        ctx.set("floor_roll", floor_roll_fn)?;
+        let ret: LuaValue = handler.call(ctx)?;
+        let LuaValue::Table(res) = ret else {
+            return Ok(DressRegionOutput::default());
+        };
+        let mut output = DressRegionOutput::default();
+        if let Some(biome) = res.get::<Option<String>>("default_biome")? {
+            let mut patch = match res.get::<LuaValue>("default_style")? {
+                LuaValue::Table(t) => parse_style_patch(&t)?,
+                _ => DressStylePatch::default(),
+            };
+            patch.biome = Some(biome);
+            output.default_style = Some(patch);
+        } else if let LuaValue::Table(t) = res.get::<LuaValue>("default_style")? {
+            output.default_style = Some(parse_style_patch(&t)?);
+        }
+        if let LuaValue::Table(areas) = res.get::<LuaValue>("areas")? {
+            for (i, entry) in areas.sequence_values::<Table>().enumerate() {
+                if i >= MAX_DRESS_AREAS {
+                    return Err(mlua::Error::runtime("dress_region exceeded max areas"));
+                }
+                let entry = entry?;
+                let id: String = entry
+                    .get::<Option<String>>("id")?
+                    .unwrap_or_else(|| format!("area_{i}"));
+                let min = parse_vec3_i32(&entry.get::<Table>("min")?)?;
+                let max = parse_vec3_i32(&entry.get::<Table>("max")?)?;
+                let style = parse_style_patch(&entry)?;
+                output.areas.push(DressAreaOutput {
+                    id,
+                    min,
+                    max,
+                    style,
+                });
+            }
+        }
+        if let LuaValue::Table(ovs) = res.get::<LuaValue>("face_overrides")? {
+            for (i, entry) in ovs.sequence_values::<Table>().enumerate() {
+                if i >= MAX_DRESS_FACE_OVERRIDES {
+                    return Err(mlua::Error::runtime(
+                        "dress_region exceeded max face_overrides",
+                    ));
+                }
+                let entry = entry?;
+                let at = parse_vec3_i32(&entry.get::<Table>("at")?)?;
+                let face_s: String = entry.get("face")?;
+                let face = parse_face_dir(&face_s).ok_or_else(|| {
+                    mlua::Error::runtime("face_override.face must be -x, +x, -y, +y, -z, or +z")
+                })?;
+                let override_ = parse_face_override_table(&entry)?;
+                output.face_overrides.push(DressFaceOverrideOutput {
+                    at,
+                    face,
+                    override_,
+                });
+            }
+        }
+        Ok(output)
+    })?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Program, Runtime, RuntimeConfig, ScriptSource};
+
+    #[test]
+    fn rogue_biomes_script_is_deterministic_and_progresses_across_depths() {
+        let source = include_str!("../../../scenarios/rogue/scripts/biomes.luau");
+        let program = Program::compile(&[ScriptSource {
+            name: "biomes".into(),
+            source: source.into(),
+        }])
+        .expect("biomes.luau compiles");
+        let handler = program
+            .handler_id("biomes.dress_region")
+            .expect("dress_region handler");
+        let runtime = Runtime::new(program, RuntimeConfig::default()).expect("runtime");
+
+        let make_input = |depth: u32, slot: u32, seed: u64| DressRegionInput {
+            region_id: u64::from(depth) * 16 + u64::from(slot),
+            depth,
+            family: Some("dungeon".into()),
+            size: [26, 7, 2],
+            seed,
+            parent_biome: None,
+            rooms: vec![DressRoomInfo {
+                id: slot,
+                min: [0, 0, 0],
+                max: [25, 6, 1],
+                kind: "normal".into(),
+                lit: true,
+                has_stairs_up: slot == 0,
+                has_stairs_down: slot == 8,
+                creatures: vec![],
+            }],
+        };
+
+        // Determinism check: identical inputs produce identical outputs.
+        let a = runtime
+            .invoke_dress_region(handler, &make_input(5, 2, 42))
+            .unwrap();
+        let b = runtime
+            .invoke_dress_region(handler, &make_input(5, 2, 42))
+            .unwrap();
+        assert_eq!(a, b);
+        assert!(a
+            .default_style
+            .as_ref()
+            .and_then(|s| s.biome.as_ref())
+            .is_some());
+
+        // Across multiple seeds, Threshold of Ruin appears around L26+ and
+        // Forge Ironworks appears only at L30+.
+        let mut saw_threshold_26 = false;
+        let mut saw_ironworks_before_30 = false;
+        let mut saw_ironworks_30_plus = false;
+        for seed in 1..=30u64 {
+            for depth in [1, 5, 12, 20, 26, 30, 35] {
+                for slot in 0..9u32 {
+                    let out = runtime
+                        .invoke_dress_region(handler, &make_input(depth, slot, seed))
+                        .unwrap();
+                    let biome = out
+                        .default_style
+                        .as_ref()
+                        .and_then(|s| s.biome.as_deref())
+                        .unwrap();
+                    if depth >= 26 && biome == "dungeon.threshold_ruin" {
+                        saw_threshold_26 = true;
+                    }
+                    if depth < 30 && biome == "forge.ironworks" {
+                        saw_ironworks_before_30 = true;
+                    }
+                    if depth >= 30 && biome == "forge.ironworks" {
+                        saw_ironworks_30_plus = true;
+                    }
+                }
+            }
+        }
+        assert!(
+            saw_threshold_26,
+            "expected dungeon.threshold_ruin at depth 26+"
+        );
+        assert!(
+            !saw_ironworks_before_30,
+            "forge.ironworks should not appear before depth 30"
+        );
+        assert!(
+            saw_ironworks_30_plus,
+            "expected forge.ironworks easter egg at depth 30+"
+        );
+    }
+}

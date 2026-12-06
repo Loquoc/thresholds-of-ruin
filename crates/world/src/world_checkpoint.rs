@@ -42,6 +42,7 @@ fn same_geometry(a: &World, b: &World) -> bool {
         chambers,
         place_hints,
         face_overrides,
+        region_styles,
         absent,
         planes,
         sight: _,
@@ -62,6 +63,7 @@ fn same_geometry(a: &World, b: &World) -> bool {
         && chambers == &b.chambers
         && place_hints == &b.place_hints
         && face_overrides == &b.face_overrides
+        && region_styles == &b.region_styles
         && absent == &b.absent
         && planes == &b.planes
 }

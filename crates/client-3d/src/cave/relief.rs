@@ -28,6 +28,10 @@ const FROST: u32 = 1 << 21;
 const SAND_DRIFT: u32 = 1 << 22;
 const ICICLE: u32 = 1 << 23;
 const ICE_SPIRE: u32 = 1 << 24;
+const BEAMS: u32 = 1 << 25;
+const TOOL: u32 = 1 << 26;
+const SCATTER: u32 = 1 << 27;
+const RUBBLE: u32 = 1 << 28;
 
 const PATTERNS: &[(&str, u32)] = &[
     ("relief.flowstone", FLOWSTONE),
@@ -55,6 +59,10 @@ const PATTERNS: &[(&str, u32)] = &[
     ("cover.sand_drift", SAND_DRIFT),
     ("formation.icicle", ICICLE),
     ("formation.ice_spire", ICE_SPIRE),
+    ("relief.beams", BEAMS),
+    ("mark.tool", TOOL),
+    ("cover.scatter", SCATTER),
+    ("formation.rubble", RUBBLE),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +106,7 @@ impl FaceMarks {
         out: &mut Builder,
         grid: &[[Vec3; N as usize + 1]; N as usize + 1],
         shade: &[[f32; N as usize + 1]; N as usize + 1],
+        edge_tint: &[[Vec3; N as usize + 1]; N as usize + 1],
         dim: Vec3,
         normal: Vec3,
         up_uv: Vec2,
@@ -144,8 +153,11 @@ impl FaceMarks {
                 let light = shade[a][b] * weights[0]
                     + shade[c][d] * weights[1]
                     + shade[a + 1][b + 1] * weights[2];
+                let tint = edge_tint[a][b] * weights[0]
+                    + edge_tint[c][d] * weights[1]
+                    + edge_tint[a + 1][b + 1] * weights[2];
                 if edge_i || edge_j {
-                    *vertex = (p, dim * light);
+                    *vertex = (p, dim * light * tint);
                 } else {
                     let uv = Vec2::new(i as f32, j as f32) / side as f32 - Vec2::splat(0.5);
                     let rim = ((0.5 - uv.abs().max_element()) * 8.0).clamp(0.0, 1.0);
@@ -153,7 +165,7 @@ impl FaceMarks {
                     let (height, color) = self.profile(local, offset, phase, seed);
                     *vertex = (
                         p + normal * (height.clamp(-0.19, clearance) * rim),
-                        dim * light * Vec3::ONE.lerp(color, rim),
+                        dim * light * tint * Vec3::ONE.lerp(color, rim),
                     );
                 }
             }
@@ -513,6 +525,48 @@ impl FaceMarks {
             let dune = ((0.42 - p.y + 0.12 * (p.x * 4.0 + phase).sin()) * 2.5).clamp(0.0, 1.0);
             height += 0.014 * dune * (0.65 + 0.35 * ripple);
             color *= Vec3::ONE.lerp(Vec3::new(1.36, 1.18, 0.92), dune * 0.72);
+        }
+        if has(BEAMS) {
+            // Heavy timber mine shoring: vertical posts flanking the wall face
+            // plus a top cross-beam and iron-banded joint, standing proud of the cut rock.
+            let post = (1.0 - ((p.x.abs() - 0.33).abs() / 0.085)).clamp(0.0, 1.0)
+                * ((0.45 - p.y.abs()) * 10.0).clamp(0.0, 1.0);
+            let cross = (1.0 - ((p.y - 0.31).abs() / 0.085)).clamp(0.0, 1.0)
+                * ((0.45 - p.x.abs()) * 10.0).clamp(0.0, 1.0);
+            let beam = post.max(cross);
+            let grain = 0.88 + 0.16 * (p.y * 28.0 + p.x * 6.0 + phase).sin();
+            height += 0.068 * beam;
+            let timber = Vec3::new(0.86, 0.54, 0.28) * grain;
+            color = color.lerp(timber, beam * 0.90);
+        }
+        if has(TOOL) {
+            // Shallow diagonal pickaxe/chisel grooves cut across excavated rock.
+            let diag = ((p.x * 14.0 + p.y * 9.0 + phase).sin()).abs();
+            let nick = (1.0 - diag * 3.5).clamp(0.0, 1.0)
+                * ((0.38 - p.abs().max_element()) * 8.0).clamp(0.0, 1.0);
+            height -= 0.016 * nick;
+            color *= 1.0 + 0.12 * nick;
+        }
+        if has(SCATTER) {
+            // Fine loose gravel and stone chips on mine/warren floors.
+            let grit =
+                ((p.x * 23.0 + phase).sin() * (p.y * 21.0 - phase).cos() * 0.5 + 0.5).powf(3.0);
+            height += 0.010 * grit;
+            color *= 1.0 - 0.14 * grit;
+        }
+        if has(RUBBLE) {
+            // Low scattered angular cobbles and broken rock chunks (never stalagmites).
+            let mut lump = 0.0f32;
+            for k in 0..4u32 {
+                let cx = (rand(seed, 30 + k * 2) - 0.5) * 0.56;
+                let cy = (rand(seed, 31 + k * 2) - 0.5) * 0.56;
+                let r = 0.08 + rand(seed, 40 + k) * 0.06;
+                let d = (p - Vec2::new(cx, cy)).length();
+                let chunk = (1.0 - d / r).clamp(0.0, 1.0).powf(0.65);
+                lump = lump.max(chunk);
+            }
+            height += 0.024 * lump;
+            color *= 0.86 + 0.24 * lump;
         }
         (height, color)
     }

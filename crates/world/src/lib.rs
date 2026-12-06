@@ -59,7 +59,7 @@ pub use sight_cache::{GeometrySnapshot, PerceptionSnapshot};
 mod material;
 pub use material::{
     face_normal, local_face_to_observer, normal_face, observer_face_to_local, FaceOverride,
-    Material, Terrain,
+    Material, RegionStyle, RegionStyles, StyleBox, StyleDecoration, Terrain,
 };
 
 /// Physical scale shared by horizontal and vertical world cells.

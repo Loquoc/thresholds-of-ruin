@@ -245,6 +245,7 @@ fn corridor_halls(halls: u64, size: [i32; 3], populated: bool) -> Result<Vec<Reg
             actors: Vec::new(),
             generate: None,
             areas: Vec::new(),
+            face_overrides: Vec::new(),
         });
     }
     Ok(regions)
@@ -369,6 +370,7 @@ fn dense_scenario(ghosts: usize) -> Result<(Scenario, usize, usize, usize)> {
         actors: material_actors,
         generate: None,
         areas: Vec::new(),
+        face_overrides: Vec::new(),
     };
     let ethereal = RegionDef {
         lit: true,
@@ -392,6 +394,7 @@ fn dense_scenario(ghosts: usize) -> Result<(Scenario, usize, usize, usize)> {
         actors: ghost_actors,
         generate: None,
         areas: Vec::new(),
+        face_overrides: Vec::new(),
     };
 
     let scripts = BTreeMap::from([("scripts/bench.luau".into(), SHIFT_SCRIPT.into())]);
@@ -451,6 +454,7 @@ fn shift_scenario(commands: usize) -> Result<(Scenario, usize, usize, usize)> {
         actors: Vec::new(),
         generate: None,
         areas: Vec::new(),
+        face_overrides: Vec::new(),
     };
     let scripts = BTreeMap::from([("scripts/bench.luau".into(), SHIFT_SCRIPT.into())]);
     let package = Package::from_parts_scripted(
@@ -564,6 +568,7 @@ fn topology_scenario(halls: u64) -> Result<(Scenario, usize, usize, usize)> {
             actors: Vec::new(),
             generate: None,
             areas: Vec::new(),
+            face_overrides: Vec::new(),
         });
     }
     manifest.planes.insert("astral".into(), astral);
@@ -654,6 +659,7 @@ fn detach_scenario(halls: u64) -> Result<(Scenario, usize, usize, usize)> {
             actors,
             generate: None,
             areas: Vec::new(),
+            face_overrides: Vec::new(),
         });
     }
     manifest.planes.insert("ethereal".into(), eth);

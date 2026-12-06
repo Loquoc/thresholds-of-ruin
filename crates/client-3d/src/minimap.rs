@@ -89,12 +89,27 @@ impl Ground {
         }
     }
 
-    /// The brighter wall tone the overlay uses against the 3D scene.
-    fn overlay_color(self) -> [f32; 3] {
-        match self {
+    /// The brighter wall tone the overlay uses against the 3D scene,
+    /// optionally harmonized with the cell's disclosed biome surface.
+    fn overlay_color(self, surface: Option<crate::cave::CaveSurface>) -> [f32; 3] {
+        let base = match self {
             Self::Wall => [0.72, 0.68, 0.58],
             other => other.color(),
-        }
+        };
+        let Some(surface) = surface else {
+            return base;
+        };
+        let def = surface.visual_def();
+        let tint = match self {
+            Self::Floor => def.minimap_floor,
+            Self::Wall => def.minimap_wall,
+            _ => return base,
+        };
+        [
+            base[0] * 0.55 + tint[0] * 0.45,
+            base[1] * 0.55 + tint[1] * 0.45,
+            base[2] * 0.55 + tint[2] * 0.45,
+        ]
     }
 }
 
@@ -292,7 +307,18 @@ pub(crate) fn draw(
 
     // What lies in each column of the character's level; seen beats remembered.
     let side = (REACH * 2 + 1) as usize;
-    let mut ground: Vec<Option<(Ground, bool)>> = vec![None; side * side];
+    let mut ground: Vec<Option<(Ground, bool, Option<crate::cave::CaveSurface>)>> =
+        vec![None; side * side];
+    let mut visible_surfaces: std::collections::HashMap<(i32, i32), crate::cave::CaveSurface> =
+        std::collections::HashMap::new();
+    for cell in &view.visible {
+        if (cell.position.z - feet.z).abs() <= 1 {
+            if let Some(atmo) = view.cell_atmosphere(cell) {
+                let surface = crate::cave::CaveStyle::from_atmosphere(Some(atmo)).surface;
+                visible_surfaces.insert((cell.position.x, cell.position.y), surface);
+            }
+        }
+    }
     for cell in view.terrain() {
         let (dx, dy, dz) = (
             cell.position.x - feet.x,
@@ -305,12 +331,18 @@ pub(crate) fn draw(
         let Some(kind) = terrain_kind(&cell, dz) else {
             continue;
         };
+        let surf = visible_surfaces
+            .get(&(cell.position.x, cell.position.y))
+            .copied();
         let slot = &mut ground[(dy + REACH) as usize * side + (dx + REACH) as usize];
-        let entry = slot.get_or_insert((kind, cell.seen));
+        let entry = slot.get_or_insert((kind, cell.seen, surf));
         if kind > entry.0 {
             entry.0 = kind;
         }
         entry.1 |= cell.seen;
+        if entry.2.is_none() {
+            entry.2 = surf;
+        }
     }
 
     let mut canvas = Canvas(data);
@@ -327,7 +359,7 @@ pub(crate) fn draw(
             let found = (cx.abs() <= REACH && cy.abs() <= REACH)
                 .then(|| ground[(cy + REACH) as usize * side + (cx + REACH) as usize])
                 .flatten();
-            let Some((kind, seen)) = found else {
+            let Some((kind, seen, surf)) = found else {
                 canvas.put(x, y, [0.0; 3], 0.0);
                 continue;
             };
@@ -336,7 +368,7 @@ pub(crate) fn draw(
             let shade = if edge { 0.7 } else { 1.0 } * if seen { 1.0 } else { 0.65 };
             let fade = if rim > 0.9 { (1.0 - rim) / 0.1 } else { 1.0 };
             let alpha = kind.opacity() * if seen { 1.0 } else { 0.6 } * fade;
-            canvas.put(x, y, kind.overlay_color().map(|c| c * shade), alpha);
+            canvas.put(x, y, kind.overlay_color(surf).map(|c| c * shade), alpha);
         }
     }
 

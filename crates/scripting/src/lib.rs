@@ -21,8 +21,14 @@
 //!   64 bits and iterate deterministically as table keys.
 
 mod context;
+pub mod dress;
 mod program;
 mod values;
+
+pub use dress::{
+    DressAreaOutput, DressFaceOverrideOutput, DressRegionInput, DressRegionOutput, DressRoomInfo,
+    DressStylePatch,
+};
 
 #[cfg(test)]
 mod tests;
@@ -168,6 +174,36 @@ impl Runtime {
 
     pub fn program(&self) -> &Arc<Program> {
         &self.program
+    }
+
+    /// Invoke a deterministic region-build dressing handler (`dress_region(ctx)`).
+    pub fn invoke_dress_region(
+        &self,
+        handler: HandlerId,
+        input: &DressRegionInput,
+    ) -> Result<DressRegionOutput, String> {
+        let (module, function) = self
+            .program
+            .handler(handler)
+            .ok_or_else(|| "unknown dress_region handler".to_owned())?;
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let result = dress::invoke(
+            &inner.lua,
+            &inner.chunks[module],
+            function,
+            input,
+            &inner.meter,
+        );
+        let exhausted = inner.meter.exhausted.load(Ordering::Relaxed);
+        drop(inner);
+        match result {
+            Ok(out) => Ok(out),
+            Err(_) if exhausted => Err("dress_region work budget exhausted".into()),
+            Err(err) => Err(err.to_string()),
+        }
     }
 }
 

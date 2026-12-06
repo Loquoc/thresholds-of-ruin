@@ -1,5 +1,8 @@
 //! `--gallery`: every prop laid out on a stretch of cave floor, lit as in
 //! play, for reviewing the art without a server.
+
+/// Surfaces showcased side-by-side in the biome gallery row.
+pub const BIOME_SHOWCASE_SURFACES: &[crate::cave::CaveSurface] = &crate::cave::CaveSurface::ALL;
 use crate::{
     capture,
     cave::{CaveExtension, CaveMaterial, CaveParams, CaveWorld, Solid},

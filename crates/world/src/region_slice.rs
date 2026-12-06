@@ -128,6 +128,8 @@ pub struct RegionSlice {
         with = "crate::checkpoint_map"
     )]
     face_overrides: BTreeMap<(Location, u8), crate::FaceOverride>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    region_styles: Option<crate::RegionStyles>,
 }
 
 impl RegionSlice {
@@ -167,6 +169,7 @@ impl RegionSlice {
             }),
             place_hints: BTreeMap::new(),
             face_overrides: BTreeMap::new(),
+            region_styles: None,
         })
     }
 
@@ -591,6 +594,7 @@ impl World {
             chambers,
             place_hints,
             face_overrides,
+            region_styles,
             absent,
             // Structural, like named anchors: overlaps outlive residency.
             planes: _,
@@ -620,6 +624,7 @@ impl World {
             lighting: lighting.remove(&id),
             place_hints: take_region(place_hints, id),
             face_overrides: take_region(face_overrides, id),
+            region_styles: region_styles.remove(&id),
             region,
         };
         if slice.chamber.is_some() {
@@ -709,6 +714,7 @@ impl World {
             lighting,
             place_hints,
             face_overrides,
+            region_styles,
         } = slice;
         self.absent.remove(&id);
         if !named_stairs.is_empty() {
@@ -756,6 +762,11 @@ impl World {
         }
         if !face_overrides.is_empty() {
             self.face_overrides.extend(face_overrides);
+        }
+        if let Some(styles) = region_styles {
+            if !styles.is_empty() {
+                self.region_styles.insert(id, styles);
+            }
         }
         self.sight.region_presence_changed(id);
         Ok(())

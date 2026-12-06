@@ -391,6 +391,10 @@ pub struct World {
         with = "crate::checkpoint_map::shared"
     )]
     face_overrides: Shared<BTreeMap<(Location, u8), crate::FaceOverride>>,
+    /// Authoritative per-region semantic biome/atmosphere styles and spatial
+    /// assignments. Omitted from saves while empty.
+    #[serde(default, skip_serializing_if = "no_region_styles")]
+    region_styles: Shared<BTreeMap<RegionId, crate::RegionStyles>>,
     /// Metadata of detached regions, whose content is held elsewhere as a
     /// [`RegionSlice`]. Omitted from saves while empty.
     #[serde(default, skip_serializing_if = "no_absent_regions")]
@@ -468,6 +472,9 @@ fn no_place_hints(hints: &Shared<BTreeMap<Location, String>>) -> bool {
 }
 fn no_face_overrides(overrides: &Shared<BTreeMap<(Location, u8), crate::FaceOverride>>) -> bool {
     overrides.is_empty()
+}
+fn no_region_styles(styles: &Shared<BTreeMap<RegionId, crate::RegionStyles>>) -> bool {
+    styles.is_empty()
 }
 
 /// A barrier entity, unrelated to portal identity. It is stored at its base
@@ -924,6 +931,7 @@ impl World {
             chambers: Shared::new(BTreeMap::new()),
             place_hints: Shared::new(BTreeMap::new()),
             face_overrides: Shared::new(BTreeMap::new()),
+            region_styles: Shared::new(BTreeMap::new()),
             absent: Shared::default(),
             planes: Shared::default(),
             sight: Default::default(),
@@ -1466,6 +1474,38 @@ impl World {
         if !self.face_overrides.is_empty() {
             self.face_overrides.remove(&(location, local_face));
         }
+    }
+
+    /// Store authoritative semantic biome/atmosphere styles for `region`.
+    pub fn set_region_styles(&mut self, region: RegionId, styles: crate::RegionStyles) {
+        if styles.is_empty() {
+            if !self.region_styles.is_empty() {
+                self.region_styles.remove(&region);
+            }
+        } else {
+            self.region_styles.insert(region, styles);
+        }
+    }
+
+    /// Authoritative styles table for `region`, if populated.
+    pub fn region_styles(&self, region: RegionId) -> Option<&crate::RegionStyles> {
+        self.region_styles.get(&region)
+    }
+
+    /// Resolve the authoritative semantic style at `location`, if `World` owns
+    /// style state for its region.
+    pub fn style_at(&self, location: Location) -> Option<&crate::RegionStyle> {
+        self.region_styles
+            .get(&location.region)?
+            .style_at(location.position)
+    }
+
+    /// Resolve the local style palette index at `location`, if `World` owns
+    /// style state for its region.
+    pub fn style_index_at(&self, location: Location) -> Option<u8> {
+        self.region_styles
+            .get(&location.region)?
+            .style_index_at(location.position)
     }
 
     /// Unnamed spatial anchors, independent of region boundaries and topology.

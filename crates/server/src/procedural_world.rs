@@ -507,6 +507,7 @@ impl WorldFamily {
             openings: vec![],
             places: vec![],
             areas: vec![],
+            face_overrides: vec![],
             portals,
             doors: vec![],
             traps: vec![],

@@ -22,84 +22,27 @@ struct BiomePalette {
 }
 
 fn palette(surface: CaveSurface) -> BiomePalette {
-    match surface {
-        CaveSurface::Sculpted | CaveSurface::Stone => BiomePalette {
-            primary: Vec3::new(0.38, 0.39, 0.43),
-            secondary: Vec3::new(0.25, 0.26, 0.30),
-            highlight: Vec3::new(0.52, 0.53, 0.58),
-            up_accent: Accent::Teal,
-            down_accent: Accent::Abyss,
-        },
-        CaveSurface::Limestone => BiomePalette {
-            primary: Vec3::new(0.75, 0.71, 0.62),
-            secondary: Vec3::new(0.56, 0.52, 0.45),
-            highlight: Vec3::new(0.88, 0.85, 0.77),
-            up_accent: Accent::Teal,
-            down_accent: Accent::Teal,
-        },
-        CaveSurface::Basalt => BiomePalette {
-            primary: Vec3::new(0.21, 0.20, 0.22),
-            secondary: Vec3::new(0.13, 0.12, 0.14),
-            highlight: Vec3::new(0.34, 0.30, 0.29),
-            up_accent: Accent::Ember,
-            down_accent: Accent::Ember,
-        },
-        CaveSurface::Ancient => BiomePalette {
-            primary: Vec3::new(0.54, 0.51, 0.46),
-            secondary: Vec3::new(0.37, 0.35, 0.32),
-            highlight: Vec3::new(0.68, 0.65, 0.58),
-            up_accent: Accent::Teal,
-            down_accent: Accent::Abyss,
-        },
-        CaveSurface::Threshold => BiomePalette {
-            primary: Vec3::new(0.35, 0.34, 0.39),
-            secondary: Vec3::new(0.23, 0.22, 0.27),
-            highlight: Vec3::new(0.50, 0.48, 0.56),
-            up_accent: Accent::Violet,
-            down_accent: Accent::Violet,
-        },
-        CaveSurface::Sandstone => BiomePalette {
-            primary: Vec3::new(0.74, 0.46, 0.31),
-            secondary: Vec3::new(0.54, 0.31, 0.20),
-            highlight: Vec3::new(0.86, 0.67, 0.46),
-            up_accent: Accent::Amber,
-            down_accent: Accent::Amber,
-        },
-        CaveSurface::Granite => BiomePalette {
-            primary: Vec3::new(0.37, 0.39, 0.38),
-            secondary: Vec3::new(0.25, 0.27, 0.26),
-            highlight: Vec3::new(0.24, 0.46, 0.27), // clinging moss
-            up_accent: Accent::Teal,
-            down_accent: Accent::Abyss,
-        },
-        CaveSurface::Ice => BiomePalette {
-            primary: Vec3::new(0.56, 0.79, 0.94),
-            secondary: Vec3::new(0.36, 0.58, 0.78),
-            highlight: Vec3::new(0.84, 0.94, 0.99),
-            up_accent: Accent::Travel,
-            down_accent: Accent::Travel,
-        },
-        CaveSurface::Metal => BiomePalette {
-            primary: Vec3::new(0.28, 0.30, 0.34),
-            secondary: Vec3::new(0.18, 0.19, 0.22),
-            highlight: Vec3::new(0.52, 0.36, 0.26), // rust / bronze patina
-            up_accent: Accent::Amber,
-            down_accent: Accent::Amber,
-        },
-        CaveSurface::Wood => BiomePalette {
-            primary: WOOD,
-            secondary: WOOD_DARK,
-            highlight: Vec3::new(0.58, 0.40, 0.24),
-            up_accent: Accent::Amber,
-            down_accent: Accent::Amber,
-        },
-        CaveSurface::GreyMist => BiomePalette {
-            primary: Vec3::new(0.54, 0.56, 0.59),
-            secondary: Vec3::new(0.38, 0.40, 0.44),
-            highlight: Vec3::new(0.72, 0.74, 0.78),
-            up_accent: Accent::White,
-            down_accent: Accent::Abyss,
-        },
+    let def = surface.visual_def();
+    let (up_accent, down_accent) = match surface {
+        CaveSurface::Sculpted
+        | CaveSurface::Stone
+        | CaveSurface::Ancient
+        | CaveSurface::Granite => (Accent::Teal, Accent::Abyss),
+        CaveSurface::Limestone => (Accent::Teal, Accent::Teal),
+        CaveSurface::Basalt => (Accent::Ember, Accent::Ember),
+        CaveSurface::Threshold => (Accent::Violet, Accent::Violet),
+        CaveSurface::Sandstone | CaveSurface::Metal | CaveSurface::Wood => {
+            (Accent::Amber, Accent::Amber)
+        }
+        CaveSurface::Ice => (Accent::Travel, Accent::Travel),
+        CaveSurface::GreyMist => (Accent::White, Accent::Abyss),
+    };
+    BiomePalette {
+        primary: def.prop_primary,
+        secondary: def.prop_secondary,
+        highlight: def.prop_highlight,
+        up_accent,
+        down_accent,
     }
 }
 
@@ -164,14 +107,7 @@ pub(crate) fn stair_down_light_color(surface: CaveSurface) -> Color {
 
 /// Accent light color for an ordinary doorway sconce in the given biome.
 pub(crate) fn door_light_color(surface: CaveSurface) -> Color {
-    match surface {
-        CaveSurface::Basalt => Accent::Ember.light(),
-        CaveSurface::Ice => Accent::Travel.light(),
-        CaveSurface::Threshold => Accent::Violet.light(),
-        CaveSurface::Granite => Accent::Teal.light(),
-        CaveSurface::GreyMist => Accent::White.light(),
-        _ => Accent::Amber.light(),
-    }
+    door_sconce_accent(surface).light()
 }
 
 fn door_sconce_accent(surface: CaveSurface) -> Accent {
