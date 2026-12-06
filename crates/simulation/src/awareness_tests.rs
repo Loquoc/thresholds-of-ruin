@@ -85,10 +85,12 @@ fn irrelevant_visibility_change_reconciles_without_detaching_unchanged_contacts(
     );
     assert_eq!(game.actors[&OWNER].awareness.contacts, contacts);
     assert_eq!(game.rules_rng, rng);
-    assert!(
-        after.perception_projections > before.perception_projections,
-        "the invalidated witness must really rescan observers"
+    assert_eq!(
+        after.awareness_observers_unaffected - before.awareness_observers_unaffected,
+        1,
+        "the invalidated witness proves the observer unaffected by a remote change"
     );
+    assert_eq!(after.perception_projections, before.perception_projections);
     assert_eq!(after.observations, before.observations);
     assert_eq!(
         after.actor_table_copies - before.actor_table_copies,
@@ -96,6 +98,16 @@ fn irrelevant_visibility_change_reconciles_without_detaching_unchanged_contacts(
         "unchanged contact writes must not detach actor payloads"
     );
     assert!(game.actors.shares_actor_payload(&retained.actors, OWNER));
+}
+
+/// Invalidate the global witness from inside the observer's footprint, so
+/// the next reconciliation must project it again.
+fn move_nearby_bystander(game: &mut Game) {
+    let nearby = game
+        .spawn_actor(at(1, 6, 5), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    game.reconcile_awareness().unwrap();
+    game.actors.get_mut(&nearby).unwrap().location.position.x -= 1;
 }
 
 /// Invalidate the global witness so the next reconciliation rescans.
@@ -153,7 +165,7 @@ fn an_engagement_alone_keeps_its_observer_projecting_and_its_contact() {
         game.actors[&OWNER].engagement_at(clock).is_some(),
         "positive fixture: the engagement is current"
     );
-    move_bystander(&mut game);
+    move_nearby_bystander(&mut game);
     let before = crate::diagnostics::work_counts();
     game.reconcile_awareness().unwrap();
     let after = crate::diagnostics::work_counts();
