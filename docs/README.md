@@ -11,6 +11,7 @@ rather than treating a historical plan as current behavior.
 | --- | --- |
 | Start playing | [Repository README](../README.md), then [text](play/text.md) or [ASCII](play/ascii.md) |
 | Play the Rogue starter slice | [Rogue presets and launch](play/rogue.md), [encounters and survival](play/rogue-mechanics.md) |
+| Track a suspected server defect | [Server bug register](development/server-bugs.md) |
 | Build a Python gameplay bot | [Bot client and Rogue-O-Matic](reference/bot-client.md) |
 | Compare Rogue bot decisions and reproduce campaign trials | [Rogue policy studies](development/rogue-policy-studies.md) |
 | Try the optional 3D prototype | [3D client guide](../crates/client-3d/README.md) |

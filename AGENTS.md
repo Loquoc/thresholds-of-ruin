@@ -18,6 +18,10 @@ and never replaces, [development practices](CONTRIBUTING.md) and the
   checks, and don't hide failures, limitations, or evidence someone would need
   to assess a conclusion.
 
+Record suspected server defects found during development or campaign testing in
+the [server bug register](docs/development/server-bugs.md). Update the existing
+entry when a workaround, reproduction, or verified server fix becomes available.
+
 ## Test output
 
 - **Cover every changed behavior contract.** Add or extend its tests in the same
