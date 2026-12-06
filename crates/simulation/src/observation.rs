@@ -98,6 +98,9 @@ impl CachedScene {
         self.footprint
             .get_or_init(|| {
                 let actor = &self.witness.actor;
+                // The scene already merges eye sight and local awareness, but
+                // the merge keeps one cell per offset, so a sight or local
+                // cell naming another location there must still count.
                 let mut regions: BTreeSet<_> = self
                     .cells
                     .iter()
@@ -492,7 +495,7 @@ impl PartialEq for ActorScenes {
 impl Eq for ActorScenes {}
 
 /// Hearing range in cells, measured from the reference cell.
-const HEARING_RANGE: u8 = 6;
+pub(crate) const HEARING_RANGE: u8 = 6;
 
 /// Manhattan sight range in cells, measured from the eye cell.
 pub(crate) const SIGHT_RANGE: u8 = 16;

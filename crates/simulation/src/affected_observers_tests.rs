@@ -158,3 +158,73 @@ fn a_hallucinating_observer_is_affected_by_its_clock_alone() {
     assert!(later.actors.shares_actor_payload(&game.actors, OWNER));
     assert_eq!(later.affected_observers(&game, &observers), vec![OWNER]);
 }
+
+#[test]
+fn an_observer_seeing_beyond_hearing_is_affected() {
+    use tor_world::{Extent, Passage, Region, World};
+    // One-cell-wide regions let sight cross more portals than hearing and
+    // its linked regions reach.
+    let mut world = World::new(vec![], vec![]).unwrap();
+    let count = 12;
+    for id in 1..=count {
+        world
+            .add_region(Region {
+                id: RegionId(id),
+                name: format!("Slit {id}"),
+                bounds: Extent::new(1, 3, 1).unwrap(),
+            })
+            .unwrap();
+    }
+    let at = |region, y| Location {
+        region: RegionId(region),
+        position: Position { x: 0, y, z: 0 },
+    };
+    for id in 1..count {
+        for (from, direction, to) in [
+            (at(id, 0), Direction::East, at(id + 1, 0)),
+            (at(id + 1, 0), Direction::West, at(id, 0)),
+        ] {
+            world
+                .connect_area(Passage { from, direction, to }, 0, 3, 1)
+                .unwrap();
+        }
+    }
+    let mut game = Game::new(world, 42, crate::test_creatures::content());
+    let watcher = game
+        .spawn_actor(at(1, 1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    crate::test_creatures::configure(
+        &mut game,
+        watcher,
+        "neutral",
+        crate::test_creatures::species(),
+    );
+    let actor = game.actors[&watcher].clone();
+    let mut unseen: BTreeSet<RegionId> = game
+        .world
+        .eye_scene_regions(
+            actor.location,
+            actor.orientation,
+            crate::observation::HEARING_RANGE,
+        )
+        .unwrap()
+        .into_iter()
+        .collect();
+    unseen.extend(
+        game.local_awareness_at(actor.location, actor.orientation, &actor.body)
+            .iter()
+            .map(|cell| cell.location.region),
+    );
+    let sight_only: Vec<_> = scene_regions(&game, watcher)
+        .difference(&unseen)
+        .copied()
+        .collect();
+    let Some(&region) = sight_only.first() else {
+        panic!("sight must reach beyond hearing in this fixture");
+    };
+    note_all(&game, &[watcher]);
+    let mut later = game.clone();
+    let spec = crate::ItemSpec::ordinary("item.test.pebble".parse().unwrap(), "pebble".into());
+    later.place_item_stack(900, at(region.0, 1), None, 1, spec).unwrap();
+    assert_eq!(later.affected_observers(&game, &[watcher]), vec![watcher]);
+}
