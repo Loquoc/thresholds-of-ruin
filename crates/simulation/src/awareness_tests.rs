@@ -301,6 +301,7 @@ fn compact_awareness_reconciliation_matches_cold_contact_order_and_rng() {
                 observer_at: view.location,
                 source_at,
                 detected,
+                lair_adjacent: false,
             });
         }
         contacts.sort_by_key(|c| c.subject);
@@ -335,6 +336,7 @@ fn awareness_reconciliation_projects_actor_rows_without_full_observations() {
             observer_at: game.actors[&OWNER].location,
             source_at: game.actors[&SUBJECT].location,
             detected: true,
+            lair_adjacent: false,
         }]
     );
     assert_eq!(game.rules_rng, rng);
@@ -383,6 +385,7 @@ fn attack_awareness_capture_and_application_do_not_build_full_observations() {
             observer_at: game.actors[&OWNER].location,
             source_at: game.actors[&SUBJECT].location,
             detected: true,
+            lair_adjacent: false,
         }]
     );
     assert_eq!(
@@ -800,6 +803,54 @@ fn attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact(
         1,
         "only the seventh region's listener is proven out of reach"
     );
+}
+
+#[test]
+fn skipped_attack_listener_keeps_natural_rest_and_authoritative_replay_equivalent() {
+    let mut optimized = Game::region_corridor(42, 7, crate::test_creatures::content());
+    let source = corridor_actor(&mut optimized, 1, 3, false);
+    let near = corridor_actor(&mut optimized, 1, 5, true);
+    let target = corridor_actor(&mut optimized, 5, 6, false);
+    let far = corridor_actor(&mut optimized, 7, 6, true);
+    for actor in [near, far] {
+        let anchor = optimized.actors[&actor].location;
+        optimized.actors.get_mut(&actor).unwrap().natural_rest =
+            Some(crate::natural_rest::LairRest::new(anchor, 1, 41));
+    }
+    let check = crate::discovery::FrozenDiscoveryCheck::capture_for(
+        &optimized.creature(near).unwrap(),
+        near,
+    )
+    .unwrap();
+    optimized.rules_rng = (0..512)
+        .find(|&seed| {
+            let mut rng = seed;
+            check.roll(&mut rng, false) < 10 && check.roll(&mut rng, false) >= 10
+        })
+        .unwrap();
+    let far_rest = optimized.actors[&far].natural_rest;
+    let mut uncached = optimized.clone();
+    for audible_wakes in [false, true] {
+        optimized.note_observer_footprints([near, far]).unwrap();
+        uncached.lifecycle.footprints = Default::default();
+        let before = crate::diagnostics::work_counts();
+        let fast = optimized.capture_attack_awareness(source, target).unwrap();
+        let after = crate::diagnostics::work_counts();
+        assert_eq!(
+            after.attack_listeners_unaffected - before.attack_listeners_unaffected,
+            1
+        );
+        let reference = uncached.capture_attack_awareness(source, target).unwrap();
+        optimized.apply_attack_awareness(fast).unwrap();
+        uncached.apply_attack_awareness(reference).unwrap();
+        assert_eq!(optimized.rules_rng, uncached.rules_rng);
+        assert_eq!(optimized.actors[&near], uncached.actors[&near]);
+        assert_eq!(optimized.actors[&far], uncached.actors[&far]);
+        assert_eq!(optimized.actors[&far].natural_rest, far_rest);
+        assert_eq!(optimized.naturally_asleep(near), !audible_wakes);
+        assert_eq!(optimized.next_actor(), uncached.next_actor());
+        assert_eq!(optimized, uncached);
+    }
 }
 
 #[test]

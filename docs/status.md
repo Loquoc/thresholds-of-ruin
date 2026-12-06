@@ -22,9 +22,11 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **83**, save format **82**, scenario format **38**,
+**Current formats:** protocol **83**, save format **83**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 82
+Unsupported identities are rejected rather than migrated. Save format 83
+records naturally sleeping Rogue creatures, their lair anchors, and their rest
+state. It leaves client protocol 83 and Frame Format 8 unchanged. Save format 82
 records ordered batch pickup and drop as single replayable actions. Save format 81
 preserves starting inventory knowledge during replay and records independent
 teleport trap cues alongside private relocation narration. Save format 80

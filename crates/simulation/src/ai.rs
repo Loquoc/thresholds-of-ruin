@@ -148,6 +148,7 @@ pub(crate) struct AiDecision {
     pub behavior: crate::behavior::Behavior,
     pub plan: Option<crate::abilities::Plan>,
     pub numeric_budget_refusal: bool,
+    pub enter_lair_sleep: bool,
 }
 impl AiDecision {
     fn action(action: Action, ai: Ai, behavior: crate::behavior::Behavior) -> Self {
@@ -157,6 +158,7 @@ impl AiDecision {
             behavior,
             plan: None,
             numeric_budget_refusal: false,
+            enter_lair_sleep: false,
         }
     }
     fn ability(plan: crate::abilities::Plan, ai: Ai, behavior: crate::behavior::Behavior) -> Self {
@@ -166,6 +168,7 @@ impl AiDecision {
             behavior,
             plan: Some(plan),
             numeric_budget_refusal: false,
+            enter_lair_sleep: false,
         }
     }
 }
@@ -512,6 +515,33 @@ impl Game {
                     ai,
                     behavior,
                 ));
+            }
+        }
+        // A lair goal is idle work, not a fallback from an unreachable threat.
+        if ai.state == State::Search
+            && threat.is_none()
+            && alert.is_none()
+            && behavior.engagement.is_none()
+            && self.preparation(id).is_none()
+            && self.condition_allows_voluntary_input(id)
+        {
+            if let Some(rest) = self.ready_lair_rest(id) {
+                if self.in_original_lair(view.location, rest) {
+                    ai.exploration_destination = None;
+                    let mut decision = AiDecision::action(Action::Wait, ai, behavior);
+                    decision.enter_lair_sleep = true;
+                    return Some(decision);
+                }
+                if let Some(step) = route(rest.anchor).and_then(|steps| steps.first().copied()) {
+                    if self.actor_translation(id, step.direction).is_some() {
+                        ai.exploration_destination = None;
+                        return Some(AiDecision::action(
+                            Action::Move(step.direction),
+                            ai,
+                            behavior,
+                        ));
+                    }
+                }
             }
         }
         if let Some(action) = self.choose_exploration(

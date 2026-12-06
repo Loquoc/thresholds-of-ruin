@@ -13,6 +13,8 @@ use tor_world::{Location, RegionId, Shared};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ActorRecord {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    natural_rest: Option<crate::natural_rest::LairRest>,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     hallucination: Option<crate::hallucination_clock::HallucinationCadence>,
     guise: crate::perception::GuiseState,
@@ -59,6 +61,8 @@ impl<'de> Deserialize<'de> for ActorRecord {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Fields {
+            #[serde(default)]
+            natural_rest: Option<crate::natural_rest::LairRest>,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             hallucination: Option<crate::hallucination_clock::HallucinationCadence>,
             guise: crate::perception::GuiseState,
@@ -102,6 +106,7 @@ impl<'de> Deserialize<'de> for ActorRecord {
         }
         let fields: Fields = crate::bounded::named_map(deserializer)?;
         Ok(Self {
+            natural_rest: fields.natural_rest,
             hallucination: fields.hallucination,
             guise: fields.guise,
             readied_ambush: fields.readied_ambush,
@@ -145,6 +150,7 @@ struct CombatantRecord {
 impl ActorRecord {
     pub(crate) fn capture(actor: &Actor) -> Self {
         Self {
+            natural_rest: actor.natural_rest,
             hallucination: actor.hallucination.clone(),
             guise: actor.guise.clone(),
             readied_ambush: crate::readied_ambush::ReadiedRecord::capture(&actor.readied_ambush),
@@ -198,6 +204,7 @@ impl ActorRecord {
             })
             .collect::<Result<Vec<_>, crate::checkpoint::PersistError>>()?;
         let state = Actor {
+            natural_rest: self.natural_rest,
             hallucination: self.hallucination.clone(),
             guise: self.guise.clone(),
             readied_ambush: self
@@ -242,7 +249,8 @@ impl ActorRecord {
             public_plan: self.public_plan.clone(),
             asset: self.asset.clone(),
         };
-        if !crate::hallucination_clock::valid_for(&state)
+        if state.natural_rest.is_some_and(|rest| !rest.valid())
+            || !crate::hallucination_clock::valid_for(&state)
             || !state.readied_ambush.valid_for(&state)
             || !state.awareness.valid_for(&state)
             || !state.search_clock.valid_for(&state)

@@ -1335,6 +1335,7 @@ mod tests {
             profiles: BTreeMap::from([(
                 "plain".into(),
                 PopulationProfile {
+                    naturally_resting: Vec::new(),
                     version: 1,
                     stages: vec![],
                 },

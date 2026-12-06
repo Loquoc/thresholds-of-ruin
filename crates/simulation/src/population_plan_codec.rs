@@ -29,6 +29,8 @@ struct PooledCarriedItemPoolRef<'a> {
 #[derive(Serialize)]
 struct PooledProfileRef<'a> {
     version: u32,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    naturally_resting: &'a [String],
     stages: Vec<PooledStageRef<'a>>,
 }
 
@@ -266,6 +268,7 @@ pub(super) fn serialize<S: Serializer>(
                 name.as_str(),
                 PooledProfileRef {
                     version: profile.version,
+                    naturally_resting: &profile.naturally_resting,
                     stages,
                 },
             )
@@ -395,6 +398,8 @@ struct PooledStage {
 #[serde(deny_unknown_fields)]
 struct PooledProfile {
     version: u32,
+    #[serde(default, deserialize_with = "read_naturally_resting")]
+    naturally_resting: Vec<String>,
     #[serde(deserialize_with = "read_pooled_stages")]
     stages: Vec<PooledStage>,
 }
@@ -640,6 +645,7 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
                 name,
                 PopulationProfile {
                     version: profile.version,
+                    naturally_resting: profile.naturally_resting,
                     stages,
                 },
             ))

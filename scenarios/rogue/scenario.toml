@@ -218,6 +218,10 @@ choices = [{ archetype = "rogue.gold", weight = 1, quantity = { kind = "depth_sc
 
 [floor_activation.profiles."rogue.low_depth"]
 version = 1
+naturally_resting = [
+  "rogue.bat", "rogue.centaur", "rogue.ice_monster", "rogue.jabberwock",
+  "rogue.leprechaun", "rogue.nymph", "rogue.phantom", "rogue.wraith", "rogue.yeti",
+]
 
 [[floor_activation.profiles."rogue.low_depth".stages]]
 id = "rogue.room_gold"

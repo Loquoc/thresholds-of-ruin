@@ -48,6 +48,7 @@ fn configure_population(game: &mut Game) {
         profiles: [(
             "empty".into(),
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![],
             },

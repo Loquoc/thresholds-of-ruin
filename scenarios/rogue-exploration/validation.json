@@ -5,7 +5,7 @@
   "ruleset_dependencies": {
     "interactions-v73": "88f4420962d955ad49de5812e186badf7c8e31c2d1f5e12a7feed32314698b62"
   },
-  "content_hash": "c65734bd2af8d1e4689cf846a7ee8bb8f90ca16c6d1fef1bc42a7a57854f3582",
+  "content_hash": "62268e55f8f14a2542ce15b5f9407df4b6b12d56703af372d5f80f8bb68ffdce",
   "files": {
     "catalog/actors.toml": "260a6343ecff2246d80142d01c8edda6628a33958e47a6c004b693be3e0fffb5",
     "catalog/bodies.toml": "bbe18281cf810fcc7bf158de7ca07f153114c980c166cada9a4c83e108f8a16f",
@@ -13,10 +13,10 @@
     "catalog/items.toml": "238a97de3ee9a9eb34eb1539a499f3e9b82b68445f8cdb1bf1645954327922c6",
     "index.json": "9bcdcd8e7340350480abf05c4edbe9b8a8ef04e77258d462167b598589354902",
     "rules.toml": "cf4604c7e31bf448cdf918687398e64736513c820e4083a6eaf36f9fd8077fda",
-    "scenario.toml": "bc3a24269462fd9f0697ad970b8dfc21adef7e17acc20d60cc0b3c21d19cbb28",
+    "scenario.toml": "05a98ad92b79e5b5c975d2ce3469431414abf3733f3c03b41b9f748873d32fae",
     "scripts/outcome.luau": "5225e0891b07a3f30f6c5b7c043de901a73e37d62a2a87c7c173ef3b71f2b664"
   },
   "regions": 0,
-  "model_hash": "9064d9d93d83374988acf67cbdcc96ec9c16f5440b392b778fcc08b12c39e456",
+  "model_hash": "8058108d1cf5c9fe3008e023973302b4f91734a6c91ac72d1c8b5a6c60d10688",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }
