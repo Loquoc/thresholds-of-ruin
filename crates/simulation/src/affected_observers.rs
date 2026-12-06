@@ -199,3 +199,7 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "affected_observers_tests.rs"]
+mod tests;
