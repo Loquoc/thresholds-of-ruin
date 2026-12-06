@@ -2,10 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Extent, Material, Position, Shared, Terrain};
 
+#[path = "cell_index.rs"]
+mod cell_index;
 #[path = "world_checkpoint.rs"]
 pub mod checkpoint;
 #[path = "region_slice.rs"]
 mod region_slice;
+use cell_index::CellLookup;
 pub use region_slice::RegionSlice;
 
 /// Region identity used to scope coordinates and deterministic table ordering.
@@ -402,6 +405,9 @@ pub struct World {
     /// Derived: never saved, and ignored by equality.
     #[serde(skip)]
     pub(crate) sight: crate::sight_cache::SightCache,
+    /// Derived: never saved, and ignored by equality.
+    #[serde(skip)]
+    cells: cell_index::CellIndex,
 }
 
 /// The immutable gravity fields at an observation boundary. Retaining a
@@ -620,6 +626,7 @@ impl World {
             return Err(WorldError::InvalidEndpoint);
         }
         self.named_stairs.insert((from, direction), to);
+        self.cells.forget(from.region);
         self.sight.region_changed(from.region);
         Ok(())
     }
@@ -766,9 +773,22 @@ impl World {
         self.doors.values().map(|door| door.id).max()
     }
 
-    /// The base cell and door occupying `location`, if any. Door cells differ
-    /// only in z, the last key component, so one short range query finds it.
+    /// The base cell and door occupying `location`, if any.
     fn door_entry(&self, location: Location) -> Option<(Location, Door)> {
+        let entry = match self.cell(location) {
+            CellLookup::Summarized(cell) => cell.door_base(location).and_then(|base| {
+                let door = *self.doors.get(&base)?;
+                (location.position.z - base.position.z < i32::from(door.height))
+                    .then_some((base, door))
+            }),
+            CellLookup::NotLoaded | CellLookup::Unsummarized => self.door_entry_by_maps(location),
+        };
+        debug_assert_eq!(entry, self.door_entry_by_maps(location), "cell index");
+        entry
+    }
+    /// [`World::door_entry`] without the cell index. Door cells differ only in
+    /// z, the last key component, so one short range query finds it.
+    fn door_entry_by_maps(&self, location: Location) -> Option<(Location, Door)> {
         let lowest = raised(location, -i32::from(MAX_DOOR_HEIGHT - 1)).unwrap_or(Location {
             position: Position {
                 z: i32::MIN,
@@ -858,6 +878,7 @@ impl World {
             return Err(WorldError::InvalidEndpoint);
         }
         self.doors.insert(location, Door { id, open, height });
+        self.cells.forget(location.region);
         self.sight.region_changed(location.region);
         Ok(())
     }
@@ -881,7 +902,7 @@ impl World {
     }
     /// The perceived adjacent cell, including a closed barrier at the destination.
     pub fn adjacent(&self, from: Location, direction: Direction) -> Option<Location> {
-        if self.named_stairs.contains_key(&(from, direction)) {
+        if self.named_stair(from, direction).is_some() {
             return self
                 .walkable(from)
                 .then(|| self.link_destination(from, direction))
@@ -927,6 +948,7 @@ impl World {
             absent: Shared::default(),
             planes: Shared::default(),
             sight: Default::default(),
+            cells: Default::default(),
         };
         for region in regions {
             if world.regions.insert(region.id, region).is_some() {
@@ -956,7 +978,9 @@ impl World {
         if self.regions.contains_key(&region.id) {
             return Err(WorldError::DuplicateRegion);
         }
-        self.regions.insert(region.id, region);
+        let id = region.id;
+        self.regions.insert(id, region);
+        self.cells.forget(id);
         self.sight.topology_changed();
         Ok(())
     }
@@ -980,6 +1004,7 @@ impl World {
         let id = region.id;
         self.add_region(region)?;
         self.chambers.insert(id, interior);
+        self.cells.forget(id);
         self.sight.topology_changed();
         Ok(())
     }
@@ -1008,7 +1033,17 @@ impl World {
     }
 
     pub fn terrain(&self, location: Location) -> Option<Terrain> {
-        if !self.contains(location) {
+        let terrain = match self.cell(location) {
+            CellLookup::NotLoaded => None,
+            CellLookup::Summarized(cell) => Some(cell.terrain),
+            CellLookup::Unsummarized => self.terrain_by_maps(location),
+        };
+        debug_assert_eq!(terrain, self.terrain_by_maps(location), "cell index");
+        terrain
+    }
+
+    fn terrain_by_maps(&self, location: Location) -> Option<Terrain> {
+        if !self.contains_by_maps(location) {
             return None;
         }
         Some(self.terrain.get(&location).copied().unwrap_or_else(|| {
@@ -1092,6 +1127,7 @@ impl World {
             return Err(WorldError::DuplicateExit);
         }
         self.passages.insert(key, passage);
+        self.cells.forget(key.0.region);
         if solid_boundary {
             self.solid_boundaries.insert(key);
         }
@@ -1220,6 +1256,7 @@ impl World {
                     at.position.x += u;
                     at.position.y += v;
                     candidate.physical_vertical.insert((at, anchor.direction));
+                    candidate.cells.forget(at.region);
                     candidate.sight.topology_changed();
                 }
             }
@@ -1229,7 +1266,7 @@ impl World {
     }
     pub fn physics_neighbor(&self, from: Location, direction: Direction) -> Option<(Location, u8)> {
         if !matches!(direction, Direction::Up | Direction::Down)
-            || self.physical_vertical.contains(&(from, direction))
+            || self.physical_join(from, direction)
         {
             return self.movement_neighbor(from, direction);
         }
@@ -1251,7 +1288,7 @@ impl World {
             return None;
         }
         if !matches!(direction, Direction::Up | Direction::Down)
-            || self.physical_vertical.contains(&(from, direction))
+            || self.physical_join(from, direction)
         {
             return self.geometry_step(from, direction);
         }
@@ -1264,8 +1301,8 @@ impl World {
     pub fn is_stair(&self, from: Location, direction: Direction) -> bool {
         matches!(direction, Direction::Up | Direction::Down)
             && (self.passage(from, direction).is_some()
-                || self.named_stairs.contains_key(&(from, direction)))
-            && !self.physical_vertical.contains(&(from, direction))
+                || self.named_stair(from, direction).is_some())
+            && !self.physical_join(from, direction)
     }
 
     /// Immutable sparse topology only, without destination or navigation lookup.
@@ -1342,7 +1379,7 @@ impl World {
         if let Some(passage) = self.passage(from, direction) {
             return Some(passage.to);
         }
-        let anchor = self.named_stairs.get(&(from, direction))?;
+        let anchor = self.named_stair(from, direction)?;
         Some(Location {
             region: anchor.region,
             position: *self.named_anchors.get(&anchor.region)?.get(&anchor.name)?,
@@ -1388,6 +1425,7 @@ impl World {
                 Terrain::Empty
             },
         );
+        self.cells.forget(location.region);
         if was_wall != wall {
             // Clear any stale overrides attached to the edited cell itself
             // only when solidity actually transitions.
@@ -1517,7 +1555,40 @@ impl World {
     }
 
     pub fn passage(&self, from: Location, direction: Direction) -> Option<&Passage> {
-        self.passages.get(&(from, direction))
+        let passage = match self.cell(from) {
+            CellLookup::Summarized(cell) if !cell.may_link(direction) => None,
+            _ => self.passages.get(&(from, direction)),
+        };
+        debug_assert_eq!(passage, self.passages.get(&(from, direction)), "cell index");
+        passage
+    }
+
+    fn named_stair(&self, from: Location, direction: Direction) -> Option<&NamedAnchor> {
+        let stair = match self.cell(from) {
+            CellLookup::Summarized(cell) if !cell.may_link(direction) => None,
+            _ => self.named_stairs.get(&(from, direction)),
+        };
+        debug_assert_eq!(
+            stair,
+            self.named_stairs.get(&(from, direction)),
+            "cell index"
+        );
+        stair
+    }
+
+    /// Whether a physical vertical join leaves `from` in `direction`.
+    fn physical_join(&self, from: Location, direction: Direction) -> bool {
+        let joined = match self.cell(from) {
+            CellLookup::Summarized(cell) => cell.vertical(direction),
+            CellLookup::NotLoaded | CellLookup::Unsummarized => None,
+        }
+        .unwrap_or_else(|| self.physical_vertical.contains(&(from, direction)));
+        debug_assert_eq!(
+            joined,
+            self.physical_vertical.contains(&(from, direction)),
+            "cell index"
+        );
+        joined
     }
 
     pub(crate) fn sight_step(
@@ -1643,8 +1714,23 @@ impl World {
     /// movement, visibility or actor occupancy; [`World::knows`] also admits
     /// coordinates in known absent regions.
     pub fn contains(&self, location: Location) -> bool {
+        let loaded = !matches!(self.cell(location), CellLookup::NotLoaded);
+        debug_assert_eq!(loaded, self.contains_by_maps(location), "cell index");
+        loaded
+    }
+
+    fn contains_by_maps(&self, location: Location) -> bool {
         self.region(location.region)
             .is_some_and(|region| region.bounds.contains(location.position))
+    }
+
+    /// The cell index's summary of `location`.
+    fn cell(&self, location: Location) -> CellLookup<'_> {
+        self.cells
+            .region(self, location.region)
+            .map_or(CellLookup::NotLoaded, |cells| {
+                cells.lookup(location.position)
+            })
     }
 
     /// Ordinary passages owned by a loaded source region, in source/direction order.
@@ -1692,7 +1778,7 @@ impl World {
         if let Some(passage) = self.passage(from, direction) {
             return Some((passage.to, self.crossing_rotation(from, direction)));
         }
-        if let Some(anchor) = self.named_stairs.get(&(from, direction)) {
+        if let Some(anchor) = self.named_stair(from, direction) {
             let position = *self.named_anchors.get(&anchor.region)?.get(&anchor.name)?;
             return Some((
                 Location {
@@ -1950,6 +2036,8 @@ mod historical_structure_tests {
                 height: 1,
             },
         );
+        // Direct map writes bypass the edit methods, so forget like they do.
+        world.cells.forget(at(0).region);
         assert!(!world.historical_checkpoint_valid());
     }
     #[test]

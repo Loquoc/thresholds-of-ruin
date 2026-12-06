@@ -67,6 +67,36 @@ through to survey the destination room. Physical z-facing portals, authored with
 the abstract stair convention. Stairs are not gravity conduits or continuous
 stair meshes.
 
+### Cell summaries
+
+The authoritative world maps are sparse and keyed by location across every
+loaded region: terrain, doors by base cell, passages and named stairs by source
+cell and direction, and physical vertical joins. Point queries such as
+`contains`, `terrain`, `walkable`, door occupancy and link lookups are among the
+most frequent world reads, and each used to cost several ordered-map searches.
+
+A derived cell index ([`cell_index.rs`](../../crates/world/src/cell_index.rs))
+gives each loaded region a dense array of cell summaries. A summary holds the
+cell's resolved terrain (including a chamber shell's default stone), the offset
+to the highest door base that could occupy it, and one bit per direction for an
+outgoing passage or named stair and for a physical vertical join. Plain cells are
+answered from the array alone; a set bit or door offset still reads the map, so
+door state and link details always come from the authoritative data.
+
+The index is not world content. It is never saved, equality ignores it, and a
+loaded world starts without summaries. A region's summary is built on first use
+from that region's own map entries. Every edit to geometry a region owns (bounds,
+chamber interior, terrain, door placement, passages, named stairs, physical joins,
+detaching and attaching) forgets that region's summary, so clones keep sharing
+summaries until one of them edits the region. Opening or closing a door keeps the
+summary. Restoring checkpoint worlds, whose instances share saved geometry but
+not doors, starts each instance with its own index. Regions larger than 65,536
+cells are not summarized and use the maps.
+
+Debug builds compare every indexed answer with the maps' answer, so the whole
+test suite checks the index. `cell_index.rs` also tests edit sequences, clone
+isolation and restored checkpoints directly.
+
 ### Developer authoring
 
 Scenario packages are the ordinary authoring path; see
@@ -139,7 +169,9 @@ the exact participant placements, orientations, body offsets/mappings and select
 route. Moved or reshaped participants invalidate only displacement; unrelated
 world edits do not veto it. A prior rider cannot make the next rider silently
 select a new contact. The query is bounded by 64 source cells times 26 deltas,
-with at most six component orders of three hops per candidate.
+with at most six component orders of three hops per candidate. Orders that differ
+only in where zero components fall take the same path, so each distinct order is
+walked once: one for a single-axis delta, two for a two-axis delta.
 
 Push size is separate content data: Tiny, Small, Medium, Large, Huge and Colossal
 have ordinals 0 through 5. Both participants require an explicit displacement

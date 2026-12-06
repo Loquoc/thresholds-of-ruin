@@ -45,6 +45,7 @@ fn same_geometry(a: &World, b: &World) -> bool {
         absent,
         planes,
         sight: _,
+        cells: _,
     } = a;
     secret_doors == &b.secret_doors
         && traps == &b.traps
@@ -80,6 +81,7 @@ pub fn serialize<S: Serializer>(worlds: &[World], serializer: S) -> Result<S::Ok
                 .unwrap_or_else(|| {
                     let mut base = world.clone();
                     base.doors.clear();
+                    base.cells.forget_all();
                     base.sight.topology_changed();
                     geometry.push(base);
                     geometry.len() - 1
@@ -121,6 +123,7 @@ pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Wor
             // Instances of one geometry differ in their doors, so each needs
             // its own sight versions.
             world.doors = Shared::new(instance.doors);
+            world.cells.forget_all();
             world.sight.topology_changed();
             Ok(world)
         })
