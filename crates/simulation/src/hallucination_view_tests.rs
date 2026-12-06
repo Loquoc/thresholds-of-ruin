@@ -751,3 +751,48 @@ fn a_projection_recorded_while_hallucinating_lets_no_cell_be_omitted() {
     record(&mut game);
     assert!(game.map_appearance_reuse(OWNER).is_none());
 }
+
+#[test]
+fn map_disclosure_change_reads_clock_and_selection_beyond_a_shared_payload() {
+    // The actor payload holds most map-disclosure inputs, but the
+    // hallucination clock and combat selection live outside it.
+    let mut game = fixture();
+    drink(&mut game);
+    let (scene, _) = game.scene_snapshot(OWNER).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    let cells: Vec<_> = scene
+        .iter()
+        .filter(|cell| seen.insert(cell.location))
+        .map(|cell| MapCellInput {
+            location: cell.location,
+            appearance: blank_map(),
+        })
+        .collect();
+    game.record_explored_projection(OWNER, &cells, &scene)
+        .unwrap();
+    let before = game.clone();
+    let cadence = |game: &Game| {
+        game.projected_hallucination(OWNER)
+            .unwrap()
+            .map(|c| (c.generation(), c.presentation_tick()))
+    };
+    assert!(cadence(&before).is_some());
+    assert!(
+        !game.map_disclosure_changed_since(&before, OWNER),
+        "positive witness: an untouched clone is unchanged"
+    );
+
+    let mut later = game.clone();
+    later.tick += crate::appearance_state::HALLUCINATION_TICK_UNIT;
+    assert!(later.actors.shares_actor_payload(&before.actors, OWNER));
+    assert_ne!(cadence(&later), cadence(&before));
+    assert!(later.map_disclosure_changed_since(&before, OWNER));
+
+    let mut selected = game.clone();
+    selected.combat.selected = match before.combat.selected {
+        Some(id) if id == OWNER => None,
+        _ => Some(OWNER),
+    };
+    assert!(selected.actors.shares_actor_payload(&before.actors, OWNER));
+    assert!(selected.map_disclosure_changed_since(&before, OWNER));
+}
