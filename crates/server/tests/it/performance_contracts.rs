@@ -347,6 +347,8 @@ fn movement_observer_work_remains_complete_without_display_comparisons() {
             .unwrap();
         assert_ne!(center(engine.state(actor).unwrap()), before);
         assert_eq!(profile.action_observer_boundaries, actors);
+        // All performance actors share the mover's region.
+        assert_eq!(profile.action_observers_skipped, 0);
         assert_eq!(profile.action_event_receipts_recorded, actors);
         assert_eq!(profile.action_projection_validated, actors);
         assert_eq!(profile.action_navigation_reviewed, actors);

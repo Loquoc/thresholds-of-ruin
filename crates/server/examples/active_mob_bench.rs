@@ -249,6 +249,8 @@ impl Samples {
             preparation_owner_projections,
             preparation_owner_owned_projections,
             awareness_subject_candidates,
+            awareness_observers_unaffected,
+            attack_listeners_unaffected,
             preparation_residency_proof_hits,
             region_contribution_actor_rebuilds,
             region_contribution_item_rebuilds,
@@ -282,6 +284,7 @@ impl Samples {
                 "action_observer_boundaries",
                 profile.action_observer_boundaries,
             ),
+            ("action_observers_skipped", profile.action_observers_skipped),
             (
                 "action_event_receipts_recorded",
                 profile.action_event_receipts_recorded,
@@ -369,7 +372,7 @@ fn bootstrap(path: &Path) -> Result<()> {
     let state_hash = hex_digest(&evidence(&engine)?);
     println!(
         "{}",
-        json!({"workload":FORMAT,"version":1,"profile_version":3,"observer_work_contract":"causal_facts_demand_display_v1","mode":"bootstrap","seed":fixture::SEED,
+        json!({"workload":FORMAT,"version":1,"profile_version":3,"observer_work_contract":"causal_facts_affected_observers_v1","mode":"bootstrap","seed":fixture::SEED,
         "regions":fixture::REGIONS,"ai":fixture::MOBS,"save":path,"package":package,
         "package_ms":package_ms,"cold_activation_ms":cold_activation_ms,"all_active":true,
         "initial_records":engine.profile_counts().0,"state_sha256":state_hash})
@@ -414,7 +417,7 @@ fn inspect(path: &Path, trace_executions: Option<usize>) -> Result<()> {
     let state_hash = hex_digest(&evidence(&engine)?);
     println!(
         "{}",
-        json!({"workload":FORMAT,"version":1,"profile_version":3,"observer_work_contract":"causal_facts_demand_display_v1","mode":"inspect","seed":fixture::SEED,
+        json!({"workload":FORMAT,"version":1,"profile_version":3,"observer_work_contract":"causal_facts_affected_observers_v1","mode":"inspect","seed":fixture::SEED,
         "regions":fixture::REGIONS,"ai":fixture::MOBS,"all_active":true,"all_alive":true,
         "activity":proof,"records":records.len(),"resume_ms":resume_ms,"actor_ids":engine.actors(),
         "execution_trace_count":trace.count,"execution_trace_available":trace.available,
@@ -568,7 +571,7 @@ fn measure(steps: usize) -> Result<()> {
         resumed.profile_counts().0 == retained_history,
         "replay changed retained history length",
     )?;
-    let mut report = json!({"workload":FORMAT,"version":1,"profile_version":3,"observer_work_contract":"causal_facts_demand_display_v1","mode":"direct","seed":fixture::SEED,
+    let mut report = json!({"workload":FORMAT,"version":1,"profile_version":3,"observer_work_contract":"causal_facts_affected_observers_v1","mode":"direct","seed":fixture::SEED,
         "regions":fixture::REGIONS,"ai":fixture::MOBS,"steps":steps,"initial_history":initial_history,
         "retained_history":retained_history,"checkpoint_interval":1024,"all_active":true,"all_alive":true,
         "activity_complete":activity_complete,

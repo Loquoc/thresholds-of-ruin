@@ -73,7 +73,7 @@ def validate(row):
     work = samples.get("work")
     require(isinstance(work, dict) and all(type(v) is int and v >= 0 for v in work.values()), "invalid work counts")
     if observer_profile_version(row) == 3:
-        validate_demand_observer_work(work, positive=True)
+        validate_demand_observer_work(work, positive=True, contract=row.get("observer_work_contract"))
     else:
         require(not any(field in work for field in ACTION_OBSERVER_COUNTS), "Unmarked causal observer accounting")
     require(positive_int(work.get("route_searches")) and positive_int(work.get("strike_resolutions")),

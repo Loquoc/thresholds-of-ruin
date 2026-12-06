@@ -7,6 +7,7 @@ own implemented behavior. Preserve useful rationale and label future work explic
 | Document | Role / current reading rule |
 | --- | --- |
 | [Hosted CI reduction](hosted-ci-reduction.md) | Workflow audit, local ownership/admission/proof reuse/shared compilation and planned selection reductions |
+| [Affected-observer index](affected-observers.md) | Per-action observer filtering for the 5 Hz goal: evidence, invariants, staging and measured results; Stages A, B and C implemented |
 | [Shared requirements](requirements.md) | Unfinished reusable capabilities and their acceptance boundaries |
 | [Action compositor](action-compositor.md) | Accepted beat/timeline plan and disclosure amendments; not yet implemented |
 | [Rogue adaptation](rogue.md) | Accepted adaptation decisions and remaining full-run/calibration work |

@@ -528,7 +528,10 @@ mod scheduler_tests {
         let advance = 100;
         game.tick = advance;
         let region = game.actors[&actor].location.region;
+        assert!(game.actors[&actor].ready_at < advance);
         game.freeze_region_for_body_return_test(region).unwrap();
+        assert!(game.lifecycle_state_valid());
+        assert_eq!(game.actors[&actor].ready_at, advance);
         assert_eq!(
             game.actors[&actor].natural_rest.unwrap().phase.next_wake(),
             Some(delay - advance)
@@ -541,5 +544,15 @@ mod scheduler_tests {
             Some(delay - advance)
         );
         assert_eq!(game.next_scheduled_actor(), None);
+
+        let now = game.tick;
+        game.thaw_region_for_test(region).unwrap();
+        assert!(game.lifecycle_state_valid());
+        assert_eq!(game.actors[&actor].ready_at, now);
+        assert_eq!(game.next_scheduled_actor(), None);
+        assert_eq!(game.next_creature_event_tick(), Some(now + delay - advance));
+        game.advance_to_next_decision().unwrap();
+        assert_eq!(game.tick, now + delay - advance);
+        assert_eq!(game.next_scheduled_actor(), Some(actor));
     }
 }

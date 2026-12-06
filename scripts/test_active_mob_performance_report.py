@@ -116,26 +116,36 @@ class ActiveMobReportTests(unittest.TestCase):
 
 class DemandDrivenActiveMobReportTests(unittest.TestCase):
     def row(self):
-        from performance_report import ACTION_OBSERVER_COUNTS, EAGER_DISPLAY_COUNTS, OBSERVER_WORK_CONTRACT
+        from performance_report import (ACTION_OBSERVER_COUNTS, EAGER_DISPLAY_COUNTS, OBSERVER_WORK_CONTRACT,
+                                        SKIPPED_OBSERVERS)
         row = complete_row()
         row.update(profile_version=3, observer_work_contract=OBSERVER_WORK_CONTRACT)
         row["work"].update(actors_observed=0,
-                           **{field: 20800 for field in ACTION_OBSERVER_COUNTS},
+                           **{field: 2800 for field in ACTION_OBSERVER_COUNTS[1:]},
+                           **{ACTION_OBSERVER_COUNTS[0]: 20800, SKIPPED_OBSERVERS: 18000},
                            **{field: 0 for field in EAGER_DISPLAY_COUNTS})
         return row
+
+    def test_demand_display_rows_remain_valid(self):
+        from performance_report import ACTION_OBSERVER_COUNTS, DEMAND_DISPLAY_CONTRACT, SKIPPED_OBSERVERS
+        row = self.row()
+        row["observer_work_contract"] = DEMAND_DISPLAY_CONTRACT
+        del row["work"][SKIPPED_OBSERVERS]
+        row["work"].update({field: 20800 for field in ACTION_OBSERVER_COUNTS})
+        report.validate(row)
 
     def test_current_and_historical_contracts_are_explicit_and_both_valid(self):
         report.validate(complete_row())
         report.validate(self.row())
 
     def test_partial_or_mixed_ownership_never_qualifies_as_legacy(self):
-        from performance_report import ACTION_OBSERVER_COUNTS, EAGER_DISPLAY_COUNTS
+        from performance_report import ACTION_OBSERVER_COUNTS, EAGER_DISPLAY_COUNTS, SKIPPED_OBSERVERS
         for field in ("profile_version", "observer_work_contract"):
             row = self.row()
             del row[field]
             with self.subTest(missing=field), self.assertRaises(ValueError):
                 report.validate(row)
-        for field in (*ACTION_OBSERVER_COUNTS, *EAGER_DISPLAY_COUNTS):
+        for field in (*ACTION_OBSERVER_COUNTS, SKIPPED_OBSERVERS, *EAGER_DISPLAY_COUNTS):
             row = self.row()
             del row["work"][field]
             with self.subTest(missing=field), self.assertRaises(ValueError):
@@ -145,7 +155,7 @@ class DemandDrivenActiveMobReportTests(unittest.TestCase):
             with self.subTest(mismatch=field), self.assertRaises(ValueError):
                 report.validate(row)
         row = self.row()
-        row["work"].update({field: 0 for field in ACTION_OBSERVER_COUNTS})
+        row["work"].update({field: 0 for field in ACTION_OBSERVER_COUNTS}, **{SKIPPED_OBSERVERS: 0})
         with self.assertRaises(ValueError):
             report.validate(row)
         # New accounting never weakens the independent workload/replay contract.

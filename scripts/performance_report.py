@@ -12,7 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = json.loads((ROOT/"crates/server/fixtures/performance-v2.json").read_text())
 
 
-OBSERVER_WORK_CONTRACT = "causal_facts_demand_display_v1"
+OBSERVER_WORK_CONTRACT = "causal_facts_affected_observers_v1"
+# Earlier samples completed every selected observer's duties and record no skips.
+DEMAND_DISPLAY_CONTRACT = "causal_facts_demand_display_v1"
+OBSERVER_WORK_CONTRACTS = (DEMAND_DISPLAY_CONTRACT, OBSERVER_WORK_CONTRACT)
+SKIPPED_OBSERVERS = "action_observers_skipped"
 ACTION_OBSERVER_COUNTS = ("action_observer_boundaries", "action_event_receipts_recorded",
                           "action_projection_validated", "action_navigation_reviewed")
 EAGER_DISPLAY_COUNTS = ("revision_comparisons", "observation_changes_proven",
@@ -24,21 +28,27 @@ def observer_profile_version(metadata):
     require(type(version) is int and version in (1, 2, 3), "Unknown work profile version")
     marker = metadata.get("observer_work_contract")
     if version == 3:
-        require(marker == OBSERVER_WORK_CONTRACT, "Missing or unknown observer work contract")
+        require(marker in OBSERVER_WORK_CONTRACTS, "Missing or unknown observer work contract")
     else:
         require("observer_work_contract" not in metadata, "Mixed legacy and demand-driven work contract")
     return version
 
 
-def validate_demand_observer_work(profile, cohort=None, *, positive=False):
-    nonnegative_counts(profile, (*ACTION_OBSERVER_COUNTS, *EAGER_DISPLAY_COUNTS, "actors_observed"))
-    actual = profile[ACTION_OBSERVER_COUNTS[0]]
-    require(all(profile[field] == actual for field in ACTION_OBSERVER_COUNTS),
-            "Every selected observer must complete event, projection and navigation work")
+def validate_demand_observer_work(profile, cohort=None, *, positive=False, contract=OBSERVER_WORK_CONTRACT):
+    affected = contract == OBSERVER_WORK_CONTRACT
+    if not affected:
+        require(SKIPPED_OBSERVERS not in profile, "Skipped observers require the affected-observer contract")
+    skipped_counts = (SKIPPED_OBSERVERS,) if affected else ()
+    nonnegative_counts(profile, (*ACTION_OBSERVER_COUNTS, *skipped_counts, *EAGER_DISPLAY_COUNTS, "actors_observed"))
+    selected = profile[ACTION_OBSERVER_COUNTS[0]]
+    skipped = profile[SKIPPED_OBSERVERS] if affected else 0
+    require(skipped <= selected, "Only selected observers can be proven unaffected")
+    require(all(profile[field] == selected - skipped for field in ACTION_OBSERVER_COUNTS[1:]),
+            "Every selected observer must complete event, projection and navigation work or be proven unaffected")
     if cohort is not None:
-        require(actual == cohort, "Causal observer coverage differs from the fixed workload")
+        require(selected == cohort, "Causal observer coverage differs from the fixed workload")
     if positive:
-        require(actual > 0, "Active workload requires positive causal observer coverage")
+        require(selected - skipped > 0, "Active workload requires positive causal observer coverage")
     require(all(profile[field] == 0 for field in EAGER_DISPLAY_COUNTS),
             "Demand-driven rules commits must not perform eager display comparisons")
     require(profile["actors_observed"] == 0, "Rules commits must not materialize presentation views")
@@ -290,7 +300,7 @@ def validate_stream(rows, case):
         history += 1
         profile = sample["profile"]
         if profile_version == 3:
-            validate_demand_observer_work(profile)
+            validate_demand_observer_work(profile, contract=meta.get("observer_work_contract"))
         else:
             require(not any(field in profile for field in ACTION_OBSERVER_COUNTS), "Unmarked causal observer accounting")
         validate_region_acquisition(profile, 'region_acquisition_version' in meta)
@@ -557,7 +567,7 @@ def validate_work(profile, action, actors, *, profile_version=2, observer_work_c
     nonnegative_counts(profile, ("actors_observed", "scene_calls", "perception_calls", "candidate_captures", "rollback_snapshots"))
     if profile_version == 3:
         stationary = action["type"] == "wait"
-        validate_demand_observer_work(profile, 0 if stationary else actors)
+        validate_demand_observer_work(profile, 0 if stationary else actors, contract=observer_work_contract)
         if stationary:
             nonnegative_counts(profile, ("navigation_refreshes",))
             require((profile["perception_calls"], profile["scene_calls"], profile["navigation_refreshes"]) == (0, 0, 0),

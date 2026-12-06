@@ -228,6 +228,7 @@ bands = [{ depth = { kind = "open", minimum = 3 }, choices = [{ archetype = "mar
 
 
 OMISSION_ROUTE_POLICY = {"id": "omission_public_search", "version": 1}
+OMISSION_RETRY_ROUTE_POLICY = {**OMISSION_ROUTE_POLICY, "version": 2}
 
 
 def omission_route_action(controller, sweep, current):
@@ -330,7 +331,8 @@ def restart_omission_transport(test, controller, sweep, server, player, fallback
                      "Transport rollover reset controller state or cumulative action budget")
     test.assertEqual(sweep.dump(), sweep_before, "Transport rollover reset public Search coverage")
     (test.directory / f"transport-{len(test.processes):03}-equality.json").write_text(
-        json.dumps({"wrapper_policy": OMISSION_ROUTE_POLICY,
+        json.dumps({"wrapper_policy": (OMISSION_RETRY_ROUTE_POLICY if sweep.opaque_retries
+                                       else OMISSION_ROUTE_POLICY),
                     "controller_commands": controller.commands,
                     "controller": controller_before, "search_sweep": sweep_before,
                     "tick": before["cursor"]["tick"], "branch": before["branch"],
@@ -388,7 +390,10 @@ class OmittedRoomTopologyProcess(ProcessTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         server = self.server("--checkpoint-interval", 1, scenario=package, seed=seed)
         player, current = self.client(omit_memory=True)
-        sweep = DisclosedSearchSweep()
+        # Rest wake contests change the later check stream. The forced dark
+        # maze may require more than one roll near a still-opaque boundary.
+        # Preserve the same overall 2,500-action and capture budgets.
+        sweep = DisclosedSearchSweep(opaque_retries=2 if mazes else 0)
         sweep.observe(current["state"]["observation"])
         # An actual paid Search, not repeated snapshot polling or oracle navigation.
         before_tick = int(current["state"]["observation"]["tick"])
@@ -740,6 +745,20 @@ class OmissionSearchCallerTests(unittest.TestCase):
 
     def test_all_disclosed_cells_searched_is_explicit_finite_failure(self):
         controller, sweep, current = self.fixture()
+        sweep.searched.add("visited-east")
+        with self.assertRaisesRegex(AssertionError, "Search sweep exhausted"):
+            omission_exhausted_action(controller, sweep, current)
+
+    def test_bounded_retry_prefers_same_public_opaque_edge_and_exhausts_finitely(self):
+        controller, sweep, current = self.fixture()
+        sweep.opaque_retries = 1
+        sweep.searched.add("visited-east")
+        sweep.scanned_boundaries.add("public-opaque-edge")
+        self.assertEqual(omission_exhausted_action(controller, sweep, current),
+                         {"type": "move", "direction": "east"})
+        self.assertEqual(sweep.dump()["opaque_retries_used"], 1)
+        self.assertEqual(sweep.searched, {"visited-here"})
+        self.assertFalse(sweep.scanned_boundaries)
         sweep.searched.add("visited-east")
         with self.assertRaisesRegex(AssertionError, "Search sweep exhausted"):
             omission_exhausted_action(controller, sweep, current)

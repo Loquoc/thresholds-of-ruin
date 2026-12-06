@@ -632,6 +632,8 @@ pub(crate) struct Lifecycle {
     #[serde(skip)]
     pub(crate) projections: crate::explored_map::ProjectionCache,
     #[serde(skip)]
+    pub(crate) footprints: crate::affected_observers::ObserverFootprints,
+    #[serde(skip)]
     pub(crate) recovery_contexts: crate::recovery_context::RecoveryContexts,
     #[serde(skip)]
     pub(crate) discovery_contexts: crate::discovery::DiscoveryContexts,
@@ -667,6 +669,7 @@ impl Default for Lifecycle {
         Self {
             scenes: crate::observation::ActorScenes::default(),
             projections: crate::explored_map::ProjectionCache::default(),
+            footprints: Default::default(),
             recovery_contexts: crate::recovery_context::RecoveryContexts::default(),
             discovery_contexts: crate::discovery::DiscoveryContexts::default(),
             awareness_contexts: Default::default(),
@@ -910,11 +913,7 @@ impl Game {
             self.lifecycle.frozen.contains(&region),
             self.lifecycle.stamps.contains_key(&id),
         ) {
-            (true, false) => {
-                self.settle_actor_time(id)?;
-                self.lifecycle.stamps.insert(id, self.tick);
-                self.actors.set_timer_active(id, false);
-            }
+            (true, false) => self.freeze_actor_clock(id)?,
             (false, true) => self.thaw_actor(id)?,
             _ => {}
         }
@@ -935,11 +934,30 @@ impl Game {
         self.freeze_region(region)
     }
 
+    #[cfg(test)]
+    pub(crate) fn thaw_region_for_test(&mut self, region: RegionId) -> Result<(), GameError> {
+        self.thaw_region(region)
+    }
+
+    fn freeze_actor_clock(&mut self, id: ActorId) -> Result<(), GameError> {
+        if self.lifecycle.stamps.contains_key(&id) {
+            return Ok(());
+        }
+        self.settle_actor_time(id)?;
+        // A natural sleeper can be overdue for an ordinary decision, but its
+        // wake clock, not ready_at, is what has kept it out of the schedule.
+        // Freeze with a nonnegative ordinary delay, just as waking would.
+        if self.naturally_asleep(id) && self.actors[&id].ready_at < self.tick {
+            self.actors.get_mut(&id).expect("live sleeper").ready_at = self.tick;
+        }
+        self.lifecycle.stamps.insert(id, self.tick);
+        self.actors.set_timer_active(id, false);
+        Ok(())
+    }
+
     fn freeze_region(&mut self, region: RegionId) -> Result<(), GameError> {
         for id in self.actors_in(region) {
-            self.settle_actor_time(id)?;
-            self.lifecycle.stamps.entry(id).or_insert(self.tick);
-            self.actors.set_timer_active(id, false);
+            self.freeze_actor_clock(id)?;
         }
         self.lifecycle.frozen.insert(region);
         self.shift_script_timers(region, true);

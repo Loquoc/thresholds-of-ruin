@@ -84,6 +84,17 @@ its current roster independently and retain the older diagnostic's exact
 awake-only output rather than teaching the source matcher to ignore unknown
 fields.
 
+The seed-47 bot run also caught a freeze invariant that the short live witnesses
+missed: a sleeper's ordinary turn can be overdue while its wake timer is still
+valid. Freezing now stores a nonnegative ordinary readiness delay without
+advancing the wake timer. Keep the far-from-lair streaming and return-after-save
+checks; merely checking the client's disconnect misses the server failure.
+
+The forced dark-maze route's first-pass sweep exhausted after wake rolls
+changed the check stream. A missed Search does not prove an opaque boundary
+contains nothing. The diagnostic can retry observed, reachable boundaries
+within its existing action budget, without consulting secret terrain.
+
 ## Foreground walls and linked biome rooms
 
 In the north-facing pillar fixture the player can see a creature past a pillar.
