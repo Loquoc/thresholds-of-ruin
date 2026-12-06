@@ -67,14 +67,14 @@ pub(super) fn derive_intention_changes(
     if !same_branch {
         return changes;
     }
-    // An intention can change only through an actor whose payload changed,
-    // apart from the entry's own. Every other row's owners keep the same
-    // preparation, which yields neither a suspension nor an end.
+    // A scanned owner whose payload is unchanged keeps the same preparation in
+    // `after`, which yields neither a suspension nor an end. Only intentions
+    // some changed actor held can produce either; the entry's own row is
+    // seeded with its actor below.
     let relevant: Option<BTreeSet<_>> = after.actors_changed_since(before).map(|changed| {
         changed
             .into_iter()
             .filter_map(|actor| before.preparation(actor)?.intention)
-            .chain(entry_intention(&entry.content))
             .collect()
     });
     // Keep independent owners for the two rules: even malformed/reused IDs must

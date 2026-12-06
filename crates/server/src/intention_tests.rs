@@ -273,6 +273,78 @@ mod intention_admission_tests {
     }
 
     #[test]
+    fn intention_derivation_reads_only_preparations_of_changed_actors() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/dungeon-loop");
+        let mut engine =
+            Engine::memory(crate::scenario_package::load(&source, 42, None, false).unwrap())
+                .unwrap();
+        let actor = ActorId(1);
+        engine
+            .command(
+                "p",
+                "test",
+                actor,
+                "attack",
+                &engine.branch().clone(),
+                Command::AdmitIntention {
+                    expected_boundary: engine.causal_boundary(actor).unwrap(),
+                    action: Action::UseAbility {
+                        id: tor_simulation::content_ids::AbilityId::new("basic_melee").unwrap(),
+                        invocation: crate::actions::AbilityInvocation {
+                            aim: crate::actions::AbilityAim::ActorTarget {
+                                target: SimActor(2),
+                            },
+                            weapon: crate::actions::WeaponSelection::Default,
+                        },
+                        supplies: Default::default(),
+                    },
+                },
+            )
+            .unwrap();
+        engine.execute_next_intention().unwrap().unwrap();
+        let before = engine.game.clone();
+        let held = before.preparation(SimActor(1)).unwrap();
+        assert!(held.active);
+        let intention = held.intention.unwrap();
+        // An entry naming other work, from another actor.
+        let unrelated = tor_simulation::IntentionId(intention.0 + 1000);
+        let entry = JournalEntry {
+            intention_suspensions: Vec::new(),
+            intention_ends: Vec::new(),
+            id: new_id(),
+            branch: BranchId(uuid::Uuid::new_v4().to_string()),
+            actor: ActorId(2),
+            tick: before.tick(),
+            author: Author::Backend {
+                component: "scheduler".into(),
+            },
+            audience: Audience::Actor,
+            content: JournalContent::IntentionChanged {
+                admission: new_id(),
+                intention: unrelated,
+                change: crate::journal::IntentionChange::Cancelled,
+            },
+        };
+        let derive = |after: &Game| {
+            super::super::intention::derive_intention_changes(&before, after, &entry, true)
+        };
+        // An unchanged holder's preparation is not read.
+        let unchanged = derive(&before.clone());
+        assert_eq!(unchanged.actor_visits, 0);
+        assert!(unchanged.suspensions.is_empty());
+        // A changed holder's preparation is read, and its pause is found.
+        let mut paused = before.clone();
+        paused.pause_preparation(SimActor(1)).unwrap();
+        let changed = derive(&paused);
+        assert_eq!(changed.actor_visits, 1);
+        assert_eq!(
+            changed.suspensions,
+            vec![crate::journal::IntentionSuspension { actor, intention }]
+        );
+    }
+
+    #[test]
     fn unloaded_travel_work_has_terminal_facts_for_cancellation() {
         let mut before = Game::region_corridor(42, 2, crate::engine::diagnostic_content().unwrap());
         let actor = before
