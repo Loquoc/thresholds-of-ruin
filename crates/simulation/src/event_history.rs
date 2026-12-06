@@ -9,7 +9,7 @@ use crate::content_ids::{AbilityId, ConditionId};
 use crate::perception::ActorReferenceKind;
 use crate::{ActorId, Game, GameError, Observation};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tor_world::Shared;
 
 type Reference = Option<ActorReferenceKind>;
@@ -639,6 +639,12 @@ pub struct EventObservation {
     observer: Option<ActorId>,
     witness: Option<EventObservationWitness>,
     entries: Vec<EventReceipt>,
+}
+impl EventObservation {
+    /// No receipt: recording this proof adds no historical authority.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 impl PartialEq for EventObservation {
     fn eq(&self, _: &Self) -> bool {
@@ -1580,6 +1586,46 @@ impl Game {
         }
         self.scene_snapshot_shared(observer)
             .map(|scene| scene.shared_cells())
+    }
+
+    /// Actors that receipts for the open event suffix can reference, and the
+    /// owners of its spatial effect witnesses. `None` when the suffix is too
+    /// long to localize: projection capacity validation then inspects every
+    /// observer's facts.
+    pub(crate) fn event_extension_subjects(
+        &self,
+    ) -> Option<(BTreeSet<ActorId>, BTreeSet<ActorId>)> {
+        let mut subjects = BTreeSet::new();
+        let mut owners = BTreeSet::new();
+        if !self.event_origins.open {
+            return Some((subjects, owners));
+        }
+        let start = self.event_origins.extension_start;
+        if self.event_log.len().saturating_sub(start) > crate::limits::EVENT_RECEIPTS {
+            return None;
+        }
+        for (index, event) in self.event_log.iter().enumerate().skip(start) {
+            let key = EventKey::capture(event);
+            subjects.extend([key.actor, key.target]);
+            if let Some(origin) = self.event_origins.entries.get(index).and_then(Option::as_ref) {
+                subjects.extend([origin.actor, origin.target]);
+                if let Some(spatial) = &origin.spatial {
+                    owners.extend(spatial.keys().copied());
+                }
+            }
+        }
+        Some((subjects, owners))
+    }
+
+    /// Bind participant receipts for events appended after the action's seal.
+    /// Recording any observer's commit facts does this first; a caller that
+    /// records no observer calls it so binding never depends on which
+    /// observers were recorded.
+    pub fn seal_appended_participant_events(&mut self) -> Result<(), GameError> {
+        if self.event_origins.open && self.event_receipts.sealed != self.event_log.len() {
+            self.seal_participant_events()?;
+        }
+        Ok(())
     }
 
     /// Pure capture; only record_commit_event_facts can extend historical receipts.

@@ -38,6 +38,7 @@ pub(crate) struct CachedScene {
     projection: OnceLock<ProjectionIndexes>,
     hearing: OnceLock<BTreeSet<Location>>,
     streaming: OnceLock<(BTreeSet<RegionId>, Vec<RegionId>)>,
+    footprint: OnceLock<Option<Arc<BTreeSet<RegionId>>>>,
     contact: std::sync::Mutex<Option<SourceContactGeometry>>,
     classifications: std::sync::Mutex<Option<ClassifiedActors>>,
     raw_world: std::sync::Mutex<Option<Arc<RawWorldFacts>>>,
@@ -83,10 +84,36 @@ impl CachedScene {
             projection: OnceLock::new(),
             hearing: OnceLock::new(),
             streaming: OnceLock::new(),
+            footprint: OnceLock::new(),
             contact: std::sync::Mutex::new(None),
             classifications: std::sync::Mutex::new(None),
             raw_world: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Every region whose cells this scene's observer can see, sense by local
+    /// awareness (which bounds physical contact), or hear. `None` when the
+    /// hearing geometry cannot be resolved; the observer then has no footprint.
+    pub(crate) fn footprint_regions(&self, game: &Game) -> Option<Arc<BTreeSet<RegionId>>> {
+        self.footprint
+            .get_or_init(|| {
+                let actor = &self.witness.actor;
+                let mut regions: BTreeSet<_> = self
+                    .cells
+                    .iter()
+                    .chain(self.sight.iter())
+                    .chain(&game.local_awareness_at(actor.location, actor.orientation, &actor.body))
+                    .map(|cell| cell.location.region)
+                    .collect();
+                // Hearing uses the reference cell and frame; see hearing_locations.
+                regions.extend(game.world.eye_scene_regions(
+                    actor.location,
+                    actor.orientation,
+                    HEARING_RANGE,
+                )?);
+                Some(Arc::new(regions))
+            })
+            .clone()
     }
 
     /// The caller checks living combat presence before consulting geometry.
@@ -238,7 +265,9 @@ impl CachedScene {
         self.hearing.get_or_init(|| {
             let actor = &self.witness.actor;
             // Sound uses the reference position and frame, not the body's eye.
-            let scene = game.world.eye_scene(actor.location, actor.orientation, 6);
+            let scene = game
+                .world
+                .eye_scene(actor.location, actor.orientation, HEARING_RANGE);
             crate::diagnostics::hearing_scene(scene.len());
             scene
                 .into_iter()
@@ -461,6 +490,9 @@ impl PartialEq for ActorScenes {
     }
 }
 impl Eq for ActorScenes {}
+
+/// Hearing range in cells, measured from the reference cell.
+const HEARING_RANGE: u8 = 6;
 
 /// Manhattan sight range in cells, measured from the eye cell.
 pub(crate) const SIGHT_RANGE: u8 = 16;

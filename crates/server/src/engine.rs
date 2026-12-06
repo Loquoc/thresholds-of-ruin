@@ -1767,6 +1767,11 @@ pub struct CommandProfile {
     pub revision_comparisons: usize,
     /// Surviving action-selected observers, including stationary capability changes.
     pub action_observer_boundaries: usize,
+    /// Selected observers proven unaffected by the transition: their boundary
+    /// duties would bind no receipt and change no scene, validation or
+    /// navigation input, so they are skipped. The other three action counters
+    /// plus this one equal `action_observer_boundaries`.
+    pub action_observers_skipped: usize,
     pub action_event_receipts_recorded: usize,
     pub action_projection_validated: usize,
     pub action_navigation_reviewed: usize,
@@ -2317,6 +2322,38 @@ impl Candidate {
         }
         Ok(())
     }
+}
+
+/// Debug shadow of the affected-observer filter: a skipped observer's boundary
+/// duties must bind no receipt and change no scene, validation or navigation
+/// input.
+#[cfg(debug_assertions)]
+fn assert_observer_unaffected(before: &Game, candidate: &Game, observer: SimActor) {
+    let old_scene = before
+        .capture_observation_scene_shared(observer)
+        .expect("skipped observer's previous scene");
+    let current = candidate
+        .capture_commit_event_facts(observer)
+        .expect("skipped observer's commit facts");
+    assert!(
+        current.proof().is_empty(),
+        "skipped observer {observer:?} would bind event receipts"
+    );
+    assert_eq!(
+        *old_scene,
+        **current.scene(),
+        "skipped observer {observer:?} has a changed scene"
+    );
+    assert!(
+        before.validate_observer_projection(observer).is_ok()
+            && candidate.validate_observer_projection(observer).is_ok(),
+        "skipped observer {observer:?} would fail projection validation"
+    );
+    assert_eq!(
+        before.actor_locomotion(observer),
+        candidate.actor_locomotion(observer),
+        "skipped observer {observer:?} has changed locomotion"
+    );
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4753,15 +4790,41 @@ impl Engine {
         // Phase 3b: bind all selected event receipts before dependency validation.
         // Capture event-time authority synchronously, without making presentation
         // DTOs. All receipts bind before the immutable dependency comparison.
-        let mut scenes = Vec::with_capacity(observers.len());
+        // Only observers whose footprint meets this transition's changes can
+        // acquire receipts or change scene, validation or navigation inputs;
+        // see `Game::affected_observers`. Changed geometry refreshes everyone.
+        let present: Vec<_> = observers
+            .iter()
+            .map(|observer| SimActor(observer.0))
+            .filter(|observer| candidate.game.has_actor(*observer))
+            .collect();
+        let affected = if navigation_changed {
+            present.clone()
+        } else {
+            candidate.game.affected_observers(&self.game, &present)
+        };
+        if !present.is_empty() {
+            // The first recorded receipt would bind these; skipped observers
+            // must not decide whether that happens.
+            candidate
+                .game
+                .seal_appended_participant_events()
+                .map_err(|_| invalid_archive())?;
+        }
+        #[cfg(debug_assertions)]
+        for observer in &present {
+            if !affected.contains(observer) {
+                assert_observer_unaffected(&self.game, &candidate.game, *observer);
+            }
+        }
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.action_observer_boundaries += present.len();
+            profile.action_observers_skipped += present.len() - affected.len();
+        }
+        let mut scenes = Vec::with_capacity(affected.len());
         let perception_started = Instant::now();
-        for observer in observers {
-            if !candidate.game.has_actor(SimActor(observer.0)) {
-                continue;
-            }
-            if let Some(profile) = profile.as_deref_mut() {
-                profile.action_observer_boundaries += 1;
-            }
+        for observer in affected {
+            let observer = ActorId(observer.0);
             let old_scene = self
                 .game
                 .capture_observation_scene_shared(SimActor(observer.0))
@@ -4816,6 +4879,10 @@ impl Engine {
             if let Some(profile) = profile.as_deref_mut() {
                 profile.action_navigation_reviewed += 1;
             }
+            candidate
+                .game
+                .note_observer_footprint(SimActor(observer.0))
+                .map_err(|_| invalid_archive())?;
         }
         if navigation_refreshed {
             if let Some(profile) = profile.as_deref_mut() {
