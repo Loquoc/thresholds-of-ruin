@@ -37,6 +37,7 @@ pub(crate) struct CachedScene {
     locations: OnceLock<BTreeSet<Location>>,
     projection: OnceLock<ProjectionIndexes>,
     hearing: OnceLock<BTreeSet<Location>>,
+    nearby_projectile_sight: OnceLock<BTreeSet<Location>>,
     streaming: OnceLock<(BTreeSet<RegionId>, Vec<RegionId>)>,
     footprint: OnceLock<Option<Arc<BTreeSet<RegionId>>>>,
     contact: std::sync::Mutex<Option<SourceContactGeometry>>,
@@ -83,6 +84,7 @@ impl CachedScene {
             locations: OnceLock::new(),
             projection: OnceLock::new(),
             hearing: OnceLock::new(),
+            nearby_projectile_sight: OnceLock::new(),
             streaming: OnceLock::new(),
             footprint: OnceLock::new(),
             contact: std::sync::Mutex::new(None),
@@ -258,6 +260,27 @@ impl CachedScene {
 
     pub(crate) fn projection_cells(&self) -> &BTreeSet<Location> {
         &self.projection().cells
+    }
+
+    /// Optical cells within three steps of the eye. Use projected offsets so
+    /// the distance remains meaningful across physical region joins.
+    pub(crate) fn nearby_projectile_sight(&self) -> &BTreeSet<Location> {
+        const FLYBY_RANGE: u32 = 3;
+        self.nearby_projectile_sight.get_or_init(|| {
+            self.sight
+                .iter()
+                .filter(|cell| {
+                    let p = cell.offset;
+                    cell.physical
+                        && p.x
+                            .unsigned_abs()
+                            .max(p.y.unsigned_abs())
+                            .max(p.z.unsigned_abs())
+                            <= FLYBY_RANGE
+                })
+                .map(|cell| cell.location)
+                .collect()
+        })
     }
 
     pub(crate) fn shared_cells(&self) -> Arc<Vec<tor_world::SightCell>> {

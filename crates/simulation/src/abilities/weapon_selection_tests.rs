@@ -5873,3 +5873,115 @@ fn fresh_launcher_ai_recovers_disclosed_upper_target_cell_without_numeric_captur
         "aim selection cannot spend ammunition or draw combat RNG"
     );
 }
+
+#[test]
+fn visible_projectile_near_miss_investigates_without_revealing_the_shooter() {
+    let (mut game, ability, selection, _, _) = projectile_launch_fixture();
+    let shooter = ActorId(1);
+    let watcher = ActorId(2);
+    let region = tor_world::RegionId(903);
+    let at = |x, y, z| tor_world::Location {
+        region,
+        position: tor_world::Position { x, y, z },
+    };
+    game.add_region(tor_world::Region {
+        id: region,
+        name: "Projectile flyby".into(),
+        bounds: tor_world::Extent::new(10, 4, 3).unwrap(),
+    })
+    .unwrap();
+    game.set_gravity(region, [0, 0, 0]).unwrap();
+    game.set_region_light(region, true).unwrap();
+    game.teleport(shooter, at(1, 1, 0)).unwrap();
+    game.teleport(watcher, at(5, 2, 1)).unwrap();
+    game.configure_ai(watcher, crate::ai::AiProfile::general())
+        .unwrap();
+    // An unrelated external body holds the preparation boundary even when
+    // the watcher is asleep and cannot supply its own ready decision.
+    game.spawn_actor(at(9, 3, 1), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    let mut outcome = game.actor_outcome(shooter).unwrap();
+    let combat = outcome.state.combat.as_mut().unwrap();
+    let mut creature = combat.creature().clone();
+    creature
+        .apply_condition(
+            &crate::content_ids::ConditionId::new("fixture_invisible").unwrap(),
+            shooter,
+            1000,
+        )
+        .unwrap();
+    *combat = crate::actor_creatures::CombatState::from_creature(combat.identity(), creature);
+    game.apply_outcome(outcome).unwrap();
+    game.refresh_navigation();
+    let mut dark = game.clone();
+    dark.set_region_light(region, false).unwrap();
+
+    let mut farther_shooter = game.clone();
+    farther_shooter.teleport(shooter, at(0, 1, 0)).unwrap();
+
+    let mut sleeping = game.clone();
+    let lair = crate::natural_rest::LairRest::new(at(5, 2, 1), 1, 42);
+    sleeping.actors.get_mut(&watcher).unwrap().natural_rest = Some(lair);
+    let mut sleeping_dark = sleeping.clone();
+    sleeping_dark.set_region_light(region, false).unwrap();
+    let mut sleeping_rules_rngs = Vec::new();
+
+    for (mut candidate, expected_cue, is_sleeping) in [
+        (game, Some(at(2, 1, 0)), false),
+        (farther_shooter, Some(at(2, 1, 0)), false),
+        (dark, None, false),
+        (sleeping, None, true),
+        (sleeping_dark, None, true),
+    ] {
+        assert!(!candidate
+            .observe(watcher)
+            .unwrap()
+            .visible_actors
+            .iter()
+            .any(|actor| actor.id == shooter));
+        let plan = candidate
+            .ability_plan_with_supplies(
+                shooter,
+                &ability,
+                AbilityInvocation::directional_projectile(StepDirection::East, selection),
+                Default::default(),
+            )
+            .unwrap();
+        start_plan(&mut candidate, &plan);
+        finish_fixture_preparation(&mut candidate);
+        assert!(
+            candidate.combat_events().iter().any(|event| {
+                matches!(event, crate::combat::CombatEvent::Effect { effect }
+                if effect.actor == shooter
+                    && effect.target.is_none()
+                    && effect.delivery == crate::combat::EffectDelivery::Projectile
+                    && effect.segments.iter().any(|run| run.contains(&at(5, 1, 0))))
+            }),
+            "ordinary projectile crossed below the watcher without a collision"
+        );
+        let state = &candidate.actors[&watcher];
+        assert_eq!(state.location, at(5, 2, 1));
+        assert!(!state.awareness.detected(shooter));
+        let destination = state.awareness.alert_at(candidate.actor_clock(watcher));
+        assert_eq!(
+            destination, expected_cue,
+            "use only the local optical path (naturally sleeping: {is_sleeping})"
+        );
+        assert_ne!(destination, Some(candidate.actors[&shooter].location));
+        if is_sleeping {
+            let rest = state.natural_rest.unwrap();
+            assert!(
+                rest.phase.sleeping(),
+                "no impact or sound wakes this creature"
+            );
+            assert_eq!(rest.rng, lair.rng);
+            sleeping_rules_rngs.push(candidate.rules_rng);
+            assert!(candidate.wake_from_natural_rest(watcher).unwrap());
+            assert!(candidate.actors[&watcher]
+                .awareness
+                .alert_at(candidate.actor_clock(watcher))
+                .is_none());
+        }
+    }
+    assert_eq!(sleeping_rules_rngs[0], sleeping_rules_rngs[1]);
+}

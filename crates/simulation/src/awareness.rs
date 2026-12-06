@@ -784,6 +784,37 @@ impl Game {
         }
         Ok(())
     }
+    pub(crate) fn can_investigate_projectile(&self, observer: ActorId) -> bool {
+        // General awareness deliberately admits natural sleepers for wake
+        // contests. An optical flyby is not one of those wake triggers.
+        self.combat.ai.contains_key(&observer)
+            && self.awareness_eligible(observer)
+            && !self.naturally_asleep(observer)
+            && self.actors[&observer]
+                .behavior_policy()
+                .is_some_and(|policy| {
+                    policy.disposition == crate::behavior::Disposition::Mean
+                        && policy.memory_ticks > 0
+                })
+    }
+
+    pub(crate) fn investigate_projectile(
+        &mut self,
+        observer: ActorId,
+        location: Location,
+    ) -> Result<(), GameError> {
+        if self.can_investigate_projectile(observer)
+            && self.actors[&observer].location != location
+            && self.actors[&observer]
+                .awareness
+                .alert_at(self.actor_clock(observer))
+                .is_none()
+        {
+            self.install_location_alert(observer, location)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn capture_attack_awareness(
         &self,
         source: ActorId,

@@ -183,6 +183,7 @@ struct SpatialWitness {
 #[derive(Clone, Debug)]
 pub(crate) struct SpatialEffectOrigin {
     origin: EventOrigin,
+    projectile_observers: Vec<(ActorId, std::sync::Arc<crate::observation::CachedScene>)>,
 }
 
 pub(crate) fn read_effect_object_observers<'de, D: serde::Deserializer<'de>>(
@@ -384,15 +385,37 @@ impl Game {
         &self,
         actor: ActorId,
     ) -> Result<SpatialEffectOrigin, GameError> {
+        self.capture_delivery_origin(actor, false)
+    }
+
+    pub(crate) fn capture_projectile_effect_origin(
+        &self,
+        actor: ActorId,
+    ) -> Result<SpatialEffectOrigin, GameError> {
+        self.capture_delivery_origin(actor, true)
+    }
+
+    fn capture_delivery_origin(
+        &self,
+        actor: ActorId,
+        capture_projectile: bool,
+    ) -> Result<SpatialEffectOrigin, GameError> {
         if !self.actors.contains_key(&actor) {
             return Err(GameError::UnknownActor);
         }
         let mut witnesses = BTreeMap::new();
+        let mut projectile_observers = Vec::new();
         for (observer, state) in self.actors.iter() {
             if !state.alive() || self.actor_frozen(*observer) {
                 continue;
             }
             let snapshot = self.scene_snapshot_shared(*observer)?;
+            if capture_projectile
+                && *observer != actor
+                && self.can_investigate_projectile(*observer)
+            {
+                projectile_observers.push((*observer, snapshot.clone()));
+            }
             let view = self.observe_actor_references_in_snapshot(*observer, &snapshot)?;
             let source = if *observer == actor {
                 Some(ActorReferenceKind::Creature)
@@ -429,7 +452,33 @@ impl Game {
         }
         let mut origin = self.capture_event_origin(actor, actor);
         origin.spatial = Some(std::sync::Arc::new(witnesses));
-        Ok(SpatialEffectOrigin { origin })
+        Ok(SpatialEffectOrigin {
+            origin,
+            projectile_observers,
+        })
+    }
+
+    pub(crate) fn investigate_visible_flight(
+        &mut self,
+        origin: &SpatialEffectOrigin,
+        segments: &[Vec<tor_world::Location>],
+    ) -> Result<(), GameError> {
+        // Restrict inference to one consecutive local pair; a solitary glimpse,
+        // the launch location, and two cells separated by an unseen gap do not
+        // establish an incoming direction.
+        for (observer, scene) in &origin.projectile_observers {
+            let visible = scene.nearby_projectile_sight();
+            let destination = segments
+                .iter()
+                .enumerate()
+                .flat_map(|(index, segment)| segment.windows(2).skip(usize::from(index == 0)))
+                .find(|pair| pair[0] != pair[1] && pair.iter().all(|loc| visible.contains(loc)))
+                .map(|pair| pair[0]);
+            if let Some(location) = destination {
+                self.investigate_projectile(*observer, location)?;
+            }
+        }
+        Ok(())
     }
 
     /// Capture only public physical appearance, before the unit can be consumed.
@@ -556,7 +605,10 @@ impl Game {
         }
         let mut origin = self.capture_event_origin(actor, actor);
         origin.spatial = Some(std::sync::Arc::new(witnesses));
-        Some(SpatialEffectOrigin { origin })
+        Some(SpatialEffectOrigin {
+            origin,
+            projectile_observers: Vec::new(),
+        })
     }
 
     pub(crate) fn publish_teleport_point(
