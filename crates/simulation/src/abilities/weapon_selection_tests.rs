@@ -5943,7 +5943,7 @@ fn visible_projectile_near_miss_investigates_without_revealing_the_shooter() {
             .ability_plan_with_supplies(
                 shooter,
                 &ability,
-                AbilityInvocation::directional_projectile(StepDirection::East, selection.clone()),
+                AbilityInvocation::directional_projectile(StepDirection::East, selection),
                 Default::default(),
             )
             .unwrap();
