@@ -445,8 +445,8 @@ impl Game {
         ];
         let mut moving = [0; 3];
         let mut count = 0;
-        for axis in 0..3 {
-            if delta[axis] != 0 {
+        for (axis, component) in delta.iter().enumerate() {
+            if *component != 0 {
                 moving[count] = axis;
                 count += 1;
             }
