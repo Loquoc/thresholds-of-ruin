@@ -810,6 +810,9 @@ fn an_observer_thawed_without_a_payload_change_is_reconciled() {
     // without it.
     game.actors.get_mut(&SUBJECT).unwrap().location.position.x += 1;
     game.reconcile_awareness().unwrap();
+    // Footprints are a cache any caller may record; one recorded now must
+    // not stand in for the reconciliation the frozen observer missed.
+    game.note_observer_footprints([OWNER]).unwrap();
     let frozen = game.clone();
     game.thaw_region_for_test(tor_world::RegionId(1)).unwrap();
     assert!(

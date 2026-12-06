@@ -461,12 +461,13 @@ impl Game {
             .iter()
             .zip(personal)
             .filter(|(observer, witness)| {
-                old.eligible.binary_search(observer).is_ok()
-                    && old
-                        .personal
+                // Personal witnesses exist only for observers that were
+                // eligible then, so a newly eligible observer is reconciled.
+                old.personal
                         .binary_search_by_key(*observer, |old| old.observer)
                         .is_ok_and(|index| old.personal[index] == **witness)
-                    && !scope.observers.contains(observer)
+                    // A changed observer, carrier or selection fails the
+                    // footprint's own stamp, body region or selection check.
                     && view.excludes(**observer, &scope.regions)
             })
             .map(|(observer, _)| *observer)
