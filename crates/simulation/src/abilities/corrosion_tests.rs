@@ -298,7 +298,8 @@ fn rust_floor_exemptions_and_replay_preserve_exact_items() {
         let mut outcome = candidate.settled_actor_outcome(ActorId(2)).unwrap();
         let applied = candidate
             .corrode_armor_in_outcome(&mut outcome, &EquipmentSlot::new("body_armor").unwrap(), 1)
-            .unwrap();
+            .unwrap()
+            .map_or(0, |applied| applied.amount);
         assert_eq!(
             applied,
             u32::from(game.items[&ItemId(20)].condition.corrosion < 2)
@@ -307,6 +308,56 @@ fn rust_floor_exemptions_and_replay_preserve_exact_items() {
         game = candidate;
         assert_eq!(game.items[&ItemId(20)].condition.corrosion, expected);
         assert_eq!(round_trip(&game), game);
+    }
+}
+
+#[test]
+fn corrosion_narrates_only_a_real_change_to_its_owner() {
+    use crate::scripting::{Audience, MessageSegment, MessageStyle};
+
+    for (lit, concealed, rustproof, expected) in [
+        (true, false, false, Some("Your mail rusts.")),
+        (false, false, false, Some("Your armor deteriorates.")),
+        (true, true, false, Some("Your armor deteriorates.")),
+        (true, false, true, None),
+    ] {
+        let mut game = fixture(
+            Some(ArmorSpec {
+                rustproof,
+                ..armor()
+            }),
+            1,
+        );
+        let owner = ActorId(2);
+        game.set_region_light(game.actors[&owner].location.region, lit)
+            .unwrap();
+        if concealed {
+            game.items
+                .edit(ItemId(20), |gear| {
+                    let mut spec = (*gear.spec).clone();
+                    spec.concealed = true;
+                    spec.appearance = "dull armor".into();
+                    gear.spec = tor_world::Shared::new(spec);
+                })
+                .unwrap();
+        }
+        game.take_script_report();
+        game.tick = 10;
+        game.resolve_preparations().unwrap();
+        assert_eq!(
+            game.items[&ItemId(20)].condition.corrosion,
+            u32::from(!rustproof)
+        );
+        let report = game.take_script_report();
+        let expected = expected
+            .into_iter()
+            .map(|text| MessageSegment::Text(text.into()));
+        for (message, text) in report.gameplay_narration.iter().zip(expected.clone()) {
+            assert_eq!(message.audience, Audience::Actor(owner));
+            assert_eq!(message.style, MessageStyle::Narration);
+            assert_eq!(message.segments, vec![text]);
+        }
+        assert_eq!(report.gameplay_narration.len(), expected.count());
     }
 }
 
@@ -499,7 +550,8 @@ fn worn_armor_protection_prevents_new_corrosion_without_repair_and_removal_resto
         let mut outcome = game.settled_actor_outcome(owner).unwrap();
         let applied = game
             .corrode_armor_in_outcome(&mut outcome, &body, 1)
-            .unwrap();
+            .unwrap()
+            .map_or(0, |applied| applied.amount);
         game.apply_outcome(outcome).unwrap();
         applied
     };

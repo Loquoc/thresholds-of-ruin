@@ -928,11 +928,13 @@ impl Game {
                 continue;
             }
             if let ResolvedEffect::CorrodeArmor { slot, amount } = effect {
-                let applied = self.corrode_armor_in_outcome(&mut transition, slot, *amount)?;
-                if applied != 0 {
+                if let Some(applied) =
+                    self.corrode_armor_in_outcome(&mut transition, slot, *amount)?
+                {
+                    self.narrate_armor_corrosion(&transition, applied.item, placement);
                     outcome.effects[applied_count] = ResolvedEffect::CorrodeArmor {
                         slot: slot.clone(),
-                        amount: applied,
+                        amount: applied.amount,
                     };
                     applied_count += 1;
                 }

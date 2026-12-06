@@ -450,9 +450,23 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
                       if actor["name"] == "Warrior")
         seen = {2}
         floor_contacts = 0
+        previous = 2
+        cue = "Your ring mail rusts."
+        confirmed_history = set()
+
+        def rust_notices(client, start):
+            for frame in disclosed_frames(client, start):
+                message = frame.get("message") or {}
+                body = message.get("update", {}).get("body", {})
+                if body.get("type") == "outcome":
+                    yield from (fact for fact in body["facts"]["facts"]
+                                if fact["kind"] == "user_message"
+                                and fact["segments"] == [{"text": cue}])
+
         for _ in range(32):
             before = self.snapshot(foe)
             start = len(foe.transcript)
+            wearer_start = len(player.transcript)
             accepted = self.command(foe, {"type": "act", "action": {
                 "type": "use_ability", "id": "rogue.corrode",
                 "invocation": {"aim": {"kind": "actor_target", "target": target}, "weapon": {"kind": "default"}},
@@ -466,6 +480,29 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
             self.assertIn(reductions, ([2, 2], [1, 1], []))
             remaining = reductions[0] if reductions else 0
             seen.add(remaining)
+            notices = list(rust_notices(player, wearer_start))
+            self.assertEqual(len(notices), int(remaining < previous))
+            self.assertTrue(all(fact["style"] == "narration" for fact in notices))
+            self.assertEqual(list(rust_notices(foe, start)), [])
+            if remaining < previous:
+                # This cue belongs to the wearer, not the other actor's command.
+                player.write(json.dumps({"type": "request", "request": {
+                    "type": "history", "before": None, "limit": 100}}))
+                response = self.frame(player, lambda frame: (frame.get("message") or {}).get("type") == "history")
+                self.frame(player, lambda frame: frame["type"] == "ready")
+                entries = response["message"]["page"]["entries"]
+                row, = [e for e in entries
+                        if cue in e.get("narration", []) and e["id"] not in confirmed_history]
+                self.assertEqual(row["narration"], [cue])
+                self.assertEqual(row["actor"], "1")
+                # The scheduler may settle the foe's contact during our own
+                # paid wait. History can keep that wait, never the foe's aim.
+                if row["content"]["type"] == "action":
+                    self.assertEqual(row["content"]["action"], {"type": "wait"})
+                else:
+                    self.assertEqual(row["content"], {"type": "narration"})
+                confirmed_history.add(row["id"])
+            previous = remaining
             events = list(resolved_events(disclosed_frames(foe, start), before,
                                           "rogue.corrode", target))
             self.assertTrue(events, "The actual completed contact must be disclosed")
@@ -478,6 +515,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         else:
             self.fail("Fixed-seed production contacts did not reach and retain the armor floor")
         self.assertEqual(seen, {0, 1, 2})
+        self.assertEqual(len(confirmed_history), 2)
         self.reopen_without_source(package, server, clients)
 
 

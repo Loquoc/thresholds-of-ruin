@@ -2556,3 +2556,18 @@ shard reached both assertions against the new workflow; each still expected
 75 minutes for the job and 70 for the verifier. Both rejected the change in a
 focused local reproduction. They now require exactly 90 and 80 while retaining
 the complete profile matrix, setup and evidence headroom, and no-skip checks.
+
+### Projectile flyby replay and corrosion cues
+
+- An ordinary paid arrow concealed its shooter in matched lit and dark
+  Rogue fixtures. The earlier build reopened both journal-only saves. The
+  investigation change rejected the lit save without modifying it and
+  reopened the dark control. Newly recorded games reopen with the expected
+  investigation decision and no disclosure of the hidden shooter.
+- A paid corrosion test reproduced a real armor condition change with no
+  narration. The acceptance test now requires one delivered line and one
+  History entry for each actual degradation, no line to the attacker, no
+  duplicate at the wear floor, and unchanged History after source-free reopen.
+  Simulation controls cover dark and unidentified armor, and no change for
+  protected armor. The capture corrections concerned which History shape
+  and paid transaction contained the cue, not production failures.
