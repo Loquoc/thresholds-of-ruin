@@ -735,3 +735,95 @@ fn frozen_alert_shifts_exactly_without_live_tracking() {
     assert_eq!(state.alert_at(3999), Some(at(1, 3, 2)));
     assert_eq!(state.alert_at(4000), None);
 }
+
+fn corridor_actor(game: &mut Game, region: u64, x: i32, listener: bool) -> ActorId {
+    let actor = game
+        .spawn_actor(
+            Location {
+                region: tor_world::RegionId(region),
+                position: tor_world::Position { x, y: 1, z: 0 },
+            },
+            std::num::NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    crate::test_creatures::configure(game, actor, "neutral", crate::test_creatures::species());
+    if listener {
+        game.configure_ai(
+            actor,
+            crate::ai::AiProfile {
+                idle: crate::behavior::IdleBehavior::Wait,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    actor
+}
+
+#[test]
+fn attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact() {
+    // Seven 12-cell regions in a row: the attacker in the first, its target
+    // in the fifth, a listener beside each and one more in the seventh.
+    let mut game = Game::region_corridor(42, 7, crate::test_creatures::content());
+    let source = corridor_actor(&mut game, 1, 3, false);
+    let near_source = corridor_actor(&mut game, 1, 5, true);
+    let target = corridor_actor(&mut game, 5, 6, false);
+    let near_target = corridor_actor(&mut game, 5, 8, true);
+    let distant = corridor_actor(&mut game, 7, 6, true);
+    game.note_observer_footprints([near_source, near_target, distant])
+        .unwrap();
+    let (source_at, target_at) = (game.actors[&source].location, game.actors[&target].location);
+    let before = crate::diagnostics::work_counts();
+    let witness = game.capture_attack_awareness(source, target).unwrap();
+    let after = crate::diagnostics::work_counts();
+    let heard: Vec<_> = witness
+        .cues
+        .iter()
+        .map(|cue| (cue.listener, cue.alert))
+        .collect();
+    assert_eq!(
+        heard,
+        vec![
+            (near_source, Some(source_at)),
+            (near_target, Some(target_at))
+        ],
+        "the attacker's neighbor hears it and the target's neighbor hears the impact"
+    );
+    assert_eq!(
+        after.attack_listeners_unaffected - before.attack_listeners_unaffected,
+        1,
+        "only the seventh region's listener is proven out of reach"
+    );
+}
+
+#[test]
+fn an_observer_thawed_without_a_payload_change_is_reconciled() {
+    let mut game = encounter(false);
+    assert!(
+        game.actors[&OWNER].awareness.detected(SUBJECT),
+        "positive fixture"
+    );
+    game.freeze_region_for_body_return_test(tor_world::RegionId(1))
+        .unwrap();
+    game.reconcile_awareness().unwrap();
+    // The frozen observer is ineligible, so this movement is reconciled
+    // without it.
+    game.actors.get_mut(&SUBJECT).unwrap().location.position.x += 1;
+    game.reconcile_awareness().unwrap();
+    let frozen = game.clone();
+    game.thaw_region_for_test(tor_world::RegionId(1)).unwrap();
+    assert!(
+        game.actors.shares_actor_payload(&frozen.actors, OWNER)
+            && game.actors.shares_actor_payload(&frozen.actors, SUBJECT),
+        "fixture: thawing publishes neither actor"
+    );
+    game.reconcile_awareness().unwrap();
+    let contact = game.actors[&OWNER]
+        .awareness
+        .contacts
+        .iter()
+        .find(|contact| contact.subject == SUBJECT)
+        .copied()
+        .expect("the subject is still a contact");
+    assert_eq!(contact.source_at, game.actors[&SUBJECT].location);
+}

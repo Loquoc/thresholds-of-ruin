@@ -938,6 +938,11 @@ impl Game {
         self.freeze_region(region)
     }
 
+    #[cfg(test)]
+    pub(crate) fn thaw_region_for_test(&mut self, region: RegionId) -> Result<(), GameError> {
+        self.thaw_region(region)
+    }
+
     fn freeze_region(&mut self, region: RegionId) -> Result<(), GameError> {
         for id in self.actors_in(region) {
             self.settle_actor_time(id)?;
