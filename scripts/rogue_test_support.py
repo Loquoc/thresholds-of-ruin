@@ -443,10 +443,12 @@ def walkthrough_search_targets(graph, searched, boundaries, scanned_boundaries):
 
 class DisclosedSearchSweep:
     """Public-only paid Search coverage retained across transport sessions."""
-    def __init__(self):
+    def __init__(self, *, opaque_retries=0):
         self.searched = set()
         self.boundaries = {}
         self.scanned_boundaries = set()
+        self.opaque_retries = opaque_retries
+        self.opaque_retries_used = 0
 
     def observe(self, view):
         observe_walkthrough_boundaries(view, self.boundaries)
@@ -455,7 +457,10 @@ class DisclosedSearchSweep:
         return {"searched": sorted(self.searched),
                 "boundaries": {key: dict(sorted(edges.items()))
                                for key, edges in sorted(self.boundaries.items())},
-                "scanned_boundaries": sorted(self.scanned_boundaries)}
+                "scanned_boundaries": sorted(self.scanned_boundaries),
+                **({"opaque_retries": self.opaque_retries,
+                    "opaque_retries_used": self.opaque_retries_used}
+                   if self.opaque_retries else {})}
 
     def record_search(self, state):
         view = state["observation"]
@@ -474,6 +479,17 @@ class DisclosedSearchSweep:
         route = graph.route_to_any(here, targets)
         if route is None and targets != remaining:
             route = graph.route_to_any(here, remaining)
+        if route is None and self.opaque_retries_used < self.opaque_retries:
+            # A failed, random check is not proof that a visible opaque edge
+            # contains nothing. Revisit only previously searched floor cells
+            # with still-observed opaque boundaries and a disclosed route.
+            opaque = {key for key in graph.edges.keys() & self.searched
+                      if self.boundaries.get(key)}
+            route = graph.route_to_any(here, opaque)
+            if route is not None:
+                self.opaque_retries_used += 1
+                self.searched.difference_update(opaque)
+                self.scanned_boundaries.clear()
         if route is None:
             raise AssertionError("Search sweep exhausted its disclosed reachable cells")
         if route:

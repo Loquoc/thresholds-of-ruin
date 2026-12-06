@@ -331,6 +331,17 @@ impl Game {
         let clock = self.actor_clock(id);
         let elapsed = clock.saturating_sub(state.active_since);
         if elapsed > 0 {
+            if let Some(rest) = state
+                .natural_rest
+                .as_mut()
+                .filter(|_| state.combat.is_some())
+            {
+                let asleep = rest.phase.sleeping();
+                rest.phase.advance(elapsed, &mut rest.rng);
+                if asleep && !rest.phase.sleeping() {
+                    state.ready_at = state.ready_at.max(clock);
+                }
+            }
             // Only the old generation owns this elapsed interval. Conditions
             // advance below; final candidate reconciliation happens afterwards.
             if let Some((_, remaining)) = crate::hallucination_clock::hallucination_instance(state)

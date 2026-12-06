@@ -441,6 +441,20 @@ bands = [{ depth = { kind = "open", minimum = 1 }, choices = [{ archetype = "rog
 quantity = 2
 ```
 
+A population profile may list its ordinary actor recipe IDs in
+`naturally_resting`. A listed actor can be placed only in a generated room,
+which becomes its lair. Natural rest does not apply to wizard births or periodic
+wanderers, and is separate from magical sleep. Both Rogue variants enroll bats,
+centaurs, ice monsters, jabberwocks, leprechauns, nymphs, phantoms, wraiths, and
+yetis. Orc behavior and the xeroc's hidden ambush are unchanged.
+
+A naturally sleeping creature wakes on expiry, a successful perception check
+against a hostile, a successful check when hearing combat, or a direct attack
+even if it misses. Each sleep lasts 4,500–9,000 ticks; each wake starts a minimum
+awake interval of 1,200–2,400 ticks. After that interval, an idle creature may
+return to its original room and sleep again. Saves retain its lair, state, and
+remaining time.
+
 The selected-character selector resolves to the concrete declared character for
 the saved run, including an alternate preset. A numeric protagonist is available
 for fixtures but must agree with that selection. `families` maps existing

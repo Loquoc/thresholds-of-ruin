@@ -29,6 +29,7 @@ pub(super) fn retrieval_game() -> Game {
         profiles: BTreeMap::from([(
             "plain".into(),
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![],
             },
@@ -1115,6 +1116,7 @@ fn host_teleport_preserves_an_entry_from_cancel_released_preload_continuation() 
         profiles: BTreeMap::from([(
             "plain".into(),
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![],
             },

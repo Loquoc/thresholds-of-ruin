@@ -920,6 +920,12 @@ fn next_timer(actor: &Actor) -> Option<u64> {
     creature
         .into_iter()
         .chain(
+            actor
+                .natural_rest
+                .filter(|_| actor.alive())
+                .and_then(|rest| actor.active_since.checked_add(rest.phase.next_wake()?)),
+        )
+        .chain(
             crate::hallucination_clock::next_in(actor)
                 .and_then(|interval| actor.active_since.checked_add(interval)),
         )

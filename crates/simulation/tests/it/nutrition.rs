@@ -1063,6 +1063,7 @@ fn population_game(requirement: tor_simulation::nutrition::NutritionRequirement)
         profiles: BTreeMap::from([(
             "birth".into(),
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![PopulationStage {
                     id: "newborn".into(),
@@ -1677,6 +1678,7 @@ fn pooled_population_item_recipes_retain_distinct_declared_meal_operands() {
             profiles: BTreeMap::from([(
                 "food".into(),
                 PopulationProfile {
+                    naturally_resting: Vec::new(),
                     version: 1,
                     stages: vec![PopulationStage {
                         id: "meal".into(),

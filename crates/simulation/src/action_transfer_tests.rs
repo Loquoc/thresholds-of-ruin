@@ -49,7 +49,7 @@ fn batch_pickup_merges_both_sources_and_charges_once() {
         .prepare_action(actor, initial, None, ActionEntry::Fresh)
         .unwrap();
     let (outcome, rest) = game
-        .commit_action_with_transfers(plan, None, &[(second, None)])
+        .commit_action_with_transfers(plan, None, false, &[(second, None)])
         .unwrap();
 
     assert_eq!(outcome, single_outcome);
@@ -106,7 +106,7 @@ fn invalid_later_pickup_preserves_entire_state() {
             )
             .unwrap();
         assert_eq!(
-            game.commit_action_with_transfers(plan, None, &additional),
+            game.commit_action_with_transfers(plan, None, false, &additional),
             Err(error)
         );
         assert_eq!(
@@ -141,7 +141,7 @@ fn partial_drops_allocate_consecutive_result_ids() {
         )
         .unwrap();
     let (action, rest) = game
-        .commit_action_with_transfers(plan, None, &[(second, Some(2))])
+        .commit_action_with_transfers(plan, None, false, &[(second, Some(2))])
         .unwrap();
 
     assert_eq!(
@@ -243,7 +243,7 @@ fn batch_transfer_hooks_observe_all_committed_rows_once_in_action_order() {
             .prepare_action(actor, action.clone(), None, ActionEntry::Fresh)
             .unwrap();
         assert!(game
-            .commit_action_with_transfers(plan, None, &[(second, Some(4))])
+            .commit_action_with_transfers(plan, None, false, &[(second, Some(4))])
             .is_err());
         assert!(host.0.lock().unwrap().is_empty());
         assert!(game.take_script_report().dispatches.is_empty());
@@ -252,7 +252,7 @@ fn batch_transfer_hooks_observe_all_committed_rows_once_in_action_order() {
             .prepare_action(actor, action, None, ActionEntry::Fresh)
             .unwrap();
         let (outcome, _) = game
-            .commit_action_with_transfers(plan, None, &[(second, None)])
+            .commit_action_with_transfers(plan, None, false, &[(second, None)])
             .unwrap();
         let calls = host.0.lock().unwrap();
         let [(tick, facts)] = calls.as_slice() else {

@@ -103,6 +103,7 @@ mod lifecycle;
 pub mod linked_hold;
 mod mapping_chart;
 mod mapping_history;
+mod natural_rest;
 mod preparation_facts;
 mod preparation_validity;
 pub mod projectile_profiles;
@@ -632,6 +633,7 @@ pub struct ActionOutcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Actor {
+    natural_rest: Option<natural_rest::LairRest>,
     hallucination: Option<hallucination_clock::HallucinationCadence>,
     guise: perception::GuiseState,
     readied_ambush: readied_ambush::ReadiedAmbush,
@@ -1058,6 +1060,7 @@ impl Game {
         self.actors.insert(
             id,
             Actor {
+                natural_rest: None,
                 hallucination: None,
                 guise: perception::GuiseState::default(),
                 readied_ambush: readied_ambush::ReadiedAmbush::default(),
@@ -1492,6 +1495,10 @@ impl Game {
                 .get(id)
                 .is_some_and(|a| a.alive() && a.ready_at <= self.tick)
                 && !self.actor_frozen(**id)
+                && self.actors[id]
+                    .natural_rest
+                    .as_ref()
+                    .is_none_or(|rest| !rest.phase.sleeping())
                 && self.condition_allows_voluntary_input(**id)
         }) {
             return Some(*id);
@@ -1502,6 +1509,9 @@ impl Game {
                 a.alive()
                     && a.pending.as_ref().is_none_or(|p| !p.active)
                     && !self.actor_frozen(**id)
+                    && a.natural_rest
+                        .as_ref()
+                        .is_none_or(|rest| !rest.phase.sleeping())
                     && self.condition_allows_voluntary_input(**id)
             })
             .min_by_key(|(id, actor)| (actor.ready_at, **id))

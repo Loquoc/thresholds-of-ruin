@@ -9,7 +9,7 @@ from pathlib import Path
 import tomllib
 import unittest
 
-from rogue_activation_oracle import reviewed_birth_inventory_activation, reviewed_birth_item_pool
+from rogue_activation_oracle import reviewed_natural_rest_activation, reviewed_birth_item_pool
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "scenarios/rogue-exploration"
@@ -39,10 +39,37 @@ def choices_at(bands, depth):
 
 
 class RoguePopulationContent(unittest.TestCase):
+    def test_both_rogue_packages_enroll_only_the_intended_ordinary_births(self):
+        expected = {
+            "rogue.bat", "rogue.centaur", "rogue.ice_monster", "rogue.jabberwock",
+            "rogue.leprechaun", "rogue.nymph", "rogue.phantom", "rogue.wraith",
+            "rogue.yeti",
+        }
+        for package in ("rogue", "rogue-exploration"):
+            with self.subTest(package=package):
+                path = ROOT / "scenarios" / package / "scenario.toml"
+                with path.open("rb") as source:
+                    profiles = tomllib.load(source)["floor_activation"]["profiles"]
+                ordinary_births = set()
+                enrolled_births = set()
+                for profile in profiles.values():
+                    ordinary = {
+                        choice["archetype"]
+                        for stage in profile["stages"] if stage["kind"] == "actors"
+                        for band in stage["bands"]
+                        for choice in band["choices"]
+                    }
+                    enrolled = profile.get("naturally_resting", [])
+                    self.assertCountEqual(enrolled, ordinary & expected)
+                    ordinary_births.update(ordinary)
+                    enrolled_births.update(enrolled)
+                self.assertEqual(enrolled_births, expected)
+                self.assertTrue({"rogue.orc", "rogue.xeroc"} <= ordinary_births)
+
     def test_full_policy_matches_separate_oracle_and_preserves_other_stage_streams(self):
         activation = source("scenario.toml")["floor_activation"]
         # Independent policy covers all fifteen stages, including unchanged legacy streams.
-        self.assertEqual(activation, reviewed_birth_inventory_activation())
+        self.assertEqual(activation, reviewed_natural_rest_activation())
         stages = activation["profiles"]["rogue.low_depth"]["stages"]
         self.assertEqual([row["id"] for row in stages], ["rogue.eight_species_foes",
             "rogue.bandages", "rogue.rations", "rogue.restore_strength", "rogue.room_gold", "rogue.magic_potions", "rogue.magic_scrolls",

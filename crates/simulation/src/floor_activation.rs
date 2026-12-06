@@ -31,6 +31,11 @@ pub const MAX_PROFILES: usize = 32;
 pub const MAX_STAGES: usize = 32;
 pub const MAX_DEPTH_BANDS: usize = 32;
 pub const MAX_CHOICES: usize = 64;
+pub const MAX_NATURAL_REST_RECIPES: usize = 64;
+
+fn read_naturally_resting<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(crate::bounded::Bounded::<String, MAX_NATURAL_REST_RECIPES>::deserialize(d)?.0)
+}
 pub const MAX_ITEM_CHOICES: usize = 128;
 pub const MAX_ATTEMPTS: u16 = 256;
 pub const MAX_SCOPE_MEMBERS: usize = 64;
@@ -112,6 +117,9 @@ impl<'de> Deserialize<'de> for PopulationPlan {
 #[serde(deny_unknown_fields)]
 pub struct PopulationProfile {
     pub version: u32,
+    /// Actor recipes that rest at ordinary floor birth, never at wandering or wizard birth.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub naturally_resting: Vec<String>,
     #[serde(deserialize_with = "read_stages")]
     pub stages: Vec<PopulationStage>,
 }
@@ -540,12 +548,15 @@ impl<'de> Deserialize<'de> for PopulationProfile {
         #[serde(deny_unknown_fields)]
         struct Fields {
             version: u32,
+            #[serde(default, deserialize_with = "read_naturally_resting")]
+            naturally_resting: Vec<String>,
             #[serde(deserialize_with = "read_stages")]
             stages: Vec<PopulationStage>,
         }
         let fields: Fields = crate::bounded::named_map(deserializer)?;
         Ok(Self {
             version: fields.version,
+            naturally_resting: fields.naturally_resting,
             stages: fields.stages,
         })
     }
@@ -1042,6 +1053,21 @@ impl PopulationPlan {
                 let mut names = BTreeSet::new();
                 label(id)
                     && profile.version == 1
+                    && profile.naturally_resting.len() <= MAX_NATURAL_REST_RECIPES
+                    && profile
+                        .naturally_resting
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1])
+                    && profile.naturally_resting.iter().all(|recipe| {
+                        label(recipe)
+                            && profile
+                                .stages
+                                .iter()
+                                .filter_map(|stage| stage.population.actor_bands())
+                                .flatten()
+                                .flat_map(|band| &band.choices)
+                                .any(|choice| &choice.content == recipe)
+                    })
                     && profile.stages.len() <= MAX_STAGES
                     && profile
                         .stages
@@ -1241,6 +1267,12 @@ impl PopulationProfile {
     }
 }
 impl PreparedScope {
+    pub(crate) fn room_containing(&self, location: Location) -> Option<&PreparedRoomGroup> {
+        self.rooms
+            .iter()
+            .find(|room| room.cells.binary_search(&location).is_ok())
+    }
+
     fn valid(&self) -> bool {
         let mut room_cells = BTreeSet::new();
         label(&self.scope)
@@ -2190,6 +2222,10 @@ impl Game {
                     let choices = &eligible_band(bands, scope.depth).unwrap().choices;
                     let choice = weighted_choice(&mut choice_rng, choices, |c| c.weight);
                     let body = choice.actor.body.clone().unwrap_or_default();
+                    let rests = profile
+                        .naturally_resting
+                        .binary_search(&choice.content)
+                        .is_ok();
                     let seen: BTreeSet<_> = if *avoid_protagonist_sight {
                         self.scene(id)?
                             .into_iter()
@@ -2201,6 +2237,7 @@ impl Game {
                     let at = cells.into_iter().find(|at| {
                         !occupied(self, *at)
                             && !seen.contains(at)
+                            && (!rests || scope.room_containing(*at).is_some())
                             && (!restrict_room
                                 || room_cluster::local_body_inside(
                                     placement_cells,
@@ -2264,6 +2301,23 @@ impl Game {
                             build,
                             stock.map(|stock| (stock.quantity, stock.spec)),
                         )?;
+                        if rests {
+                            let room = scope.room_containing(location).ok_or_else(invalid)?;
+                            let rng = stream(
+                                self.seed,
+                                &scope.scope,
+                                &scope.profile,
+                                profile,
+                                stage,
+                                u64::from(attempt),
+                                "natural-rest",
+                            );
+                            self.actors
+                                .get_mut(&actor)
+                                .ok_or_else(invalid)?
+                                .natural_rest =
+                                Some(crate::natural_rest::LairRest::new(location, room.id, rng));
+                        }
                         let carried_loot = choice.carried_loot.as_ref().map(|_| match stock {
                             Some(stock) => CarriedLootDecision::Carried {
                                 content: stock.content.to_owned(),
@@ -2986,7 +3040,11 @@ mod tests {
             carried_item_pools: BTreeMap::new(),
             profiles: BTreeMap::from([(
                 "baseline".into(),
-                PopulationProfile { version: 1, stages },
+                PopulationProfile {
+                    version: 1,
+                    naturally_resting: Vec::new(),
+                    stages,
+                },
             )]),
         }
     }

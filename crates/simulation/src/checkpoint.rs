@@ -1621,6 +1621,20 @@ impl Game {
                 .iter()
                 .all(|identity| !identity.is_unknown() && identity.as_str().split('.').count() >= 3)
             && crate::hallucination_clock::valid_for(actor)
+            && actor.natural_rest.is_none_or(|rest| {
+                rest.valid()
+                    && self.is_ai(id)
+                    && self
+                        .activation_scope_at(rest.anchor.region)
+                        .and_then(|scope| scope.room_containing(rest.anchor))
+                        .is_some_and(|room| room.id == rest.room)
+                    && rest.phase.next_wake().is_none_or(|left| {
+                        actor
+                            .active_since
+                            .checked_add(left)
+                            .is_some_and(|end| !actor.alive() || end > self.actor_clock(id))
+                    })
+            })
             && actor.periodic_relocations.valid_for(actor, &self.items)
             && actor
                 .guise
@@ -1784,6 +1798,7 @@ impl Game {
             && actor.orientation < 24
             && (!actor.alive()
                 || actor.ready_at >= self.actor_clock(id)
+                || actor.natural_rest.is_some_and(|rest| rest.phase.sleeping())
                 || self
                     .condition_restricts(id, crate::rules::ConditionRestriction::VoluntaryActions))
             && self.world.contains(actor.location)

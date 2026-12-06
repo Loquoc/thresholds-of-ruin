@@ -28,7 +28,7 @@ from arena_matrix import toml_source
 from ruleset_sources import resolve_with_dependencies
 from rogue_activation_oracle import (reviewed_twenty_four_activation, reviewed_twenty_one_activation,
                                      reviewed_twenty_six_activation, reviewed_live_activation,
-                                     reviewed_birth_inventory_activation)
+                                     reviewed_birth_inventory_activation, reviewed_natural_rest_activation)
 
 
 REFERENCE = "c7c119f893bd2f8255f2ad78d58a32664ddb9a97"
@@ -168,7 +168,7 @@ def population_shape(source):
     if exact(activation) == exact(reviewed_twenty_four_activation()):
         return "reviewed_twenty_four_species_input"
     if exact(activation) in (exact(reviewed_twenty_six_activation()), exact(reviewed_live_activation()),
-                             exact(reviewed_birth_inventory_activation())):
+                             exact(reviewed_birth_inventory_activation()), exact(reviewed_natural_rest_activation())):
         return "reviewed_twenty_six_species_input"
     raise ValueError("Review changed population profile or carried-item pool before generating a candidate")
 
@@ -202,7 +202,9 @@ def candidate_manifest(source, *, start_depth=1):
     # qualifying current production's wandering policy with a reduced roster.
     activation.pop("wandering", None)
     activation["carried_item_pools"] = {VAMPIRE_STOCK["pool"]: copy.deepcopy(VAMPIRE_POOL)}
-    activation["profiles"]["rogue.low_depth"]["stages"] = [canonical_actor_stage(), *supply_stages()]
+    profile = activation["profiles"]["rogue.low_depth"]
+    profile.pop("naturally_resting", None)
+    profile["stages"] = [canonical_actor_stage(), *supply_stages()]
     if start_depth != 1:
         for character in manifest["characters"]:
             character["anchor"] = f"dungeon/{start_depth}/up"

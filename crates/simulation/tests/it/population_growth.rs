@@ -138,6 +138,7 @@ fn configured(depth: u32, base: usize, destination: u64) -> (Game, CreatureBuild
         profiles: BTreeMap::from([(
             "growth".into(),
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![item, actor],
             },
