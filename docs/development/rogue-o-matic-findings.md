@@ -2813,3 +2813,17 @@ those studies. An ineligible tick produces an empty pair list. The
 $runRoot = (New-Item -ItemType Directory -Force .local).FullName
 python scripts/rogue_position_study.py search-pairs 71013 --at-tick 707895 --budget 7000 --horizon 1000 --server target/debug/tor-server.exe --output "$runRoot/search-71013"
 ```
+
+### Searching for an exit after a stairless arrival
+
+A paired navigation study used seeds 1–24, a 20-action budget, and the
+production discovery rules. The fixture starts the player in a pocket with
+one concealed door (DC 15) and places the downstairs beyond it. The
+baseline at `7ea3bfea` descended on 19 seeds. Allowing the bounded wall
+retry without a known entrance stair and exploring a newly disclosed
+doorway before searching again raised that count to 21. On the 19 shared
+successes, the median number of actions through descent fell from 11 to 5.
+
+On seeds 17 and 20 the baseline stopped after three unsuccessful searches.
+The revised policy descended in eight actions on both. The process
+regression plays seed 20 from a fresh start through the normal bot CLI.
