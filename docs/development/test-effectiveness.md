@@ -2547,3 +2547,12 @@ the dressing adapter looked for “maze” in a generated region name. The
 real-package regression checks the carved classification, then inspects the
 production region record for packed clay and loose rubble. A normal room on
 the same floor remains distinct. This fixes one production root cause.
+
+### December 6 Windows release timeout contract expectations
+
+The approved Windows release Rust budget increase in PR #175 exposed two
+stale numeric expectations, not an application failure. The Linux debug Python
+shard reached both assertions against the new workflow; each still expected
+75 minutes for the job and 70 for the verifier. Both rejected the change in a
+focused local reproduction. They now require exactly 90 and 80 while retaining
+the complete profile matrix, setup and evidence headroom, and no-skip checks.
