@@ -5,7 +5,7 @@ use tor_world::{Direction, Location, Position};
 
 /// A five-region corridor with neutral actors at `(region, x)`, each with a
 /// footprint noted, so later transitions start from a current index.
-fn corridor(places: &[(u64, u16)]) -> (Game, Vec<ActorId>) {
+fn corridor(places: &[(u64, i32)]) -> (Game, Vec<ActorId>) {
     let mut game = Game::region_corridor(42, 5, crate::test_creatures::content());
     let mut actors = Vec::new();
     for &(region, x) in places {
@@ -36,11 +36,10 @@ fn note_all(game: &Game, observers: &[ActorId]) {
 }
 
 fn scene_regions(game: &Game, observer: ActorId) -> BTreeSet<RegionId> {
-    let scene = game.scene_snapshot_shared(observer).unwrap();
-    scene
-        .cells
+    let (cells, sight) = game.scene_snapshot(observer).unwrap();
+    cells
         .iter()
-        .chain(scene.sight.iter())
+        .chain(&sight)
         .map(|cell| cell.location.region)
         .collect()
 }
