@@ -2206,6 +2206,33 @@ Every deterministic count matched. Both sides ran slower than the
 fingerprint, so compare only within one run. The player cycle remains above
 the 200 ms a 5Hz move allows.
 
+### Dense cell summaries (rejected) and melee component orders
+
+A derived per-region array of cell summaries answered `contains`, `terrain`,
+door, passage, named-stair and physical-join lookups without the world's
+location-keyed B-trees. In callgrind it cut active-mob AI-loop instructions by
+only 2.6%: the world's own lookups were about 7% of the loop, and most remaining
+location-keyed searches belong to simulation maps such as travel's known edges.
+Wall time got worse, likely from allocating and touching fresh summary arrays,
+including one set per restored rewind world. It was removed. Measured with
+`scripts/perf_compare.py origin/main --case active-mobs --rounds 5 --order balanced`
+(`main` `2c9b76b`, `r20-ai100-s64`, December 6, 2026, Linux cloud container):
+
+| Change | Metric | `main` p50 / p95 | change p50 / p95 |
+| --- | --- | ---: | ---: |
+| Cell summaries | AI command | 1.029 / 1.755 ms | 1.038 / 1.878 ms (+0.9% / +7.0%) |
+| Cell summaries | Player cycle | 252.3 / 307.1 ms | 259.6 / 319.6 ms (+2.9% / +4.1%) |
+| Cell summaries | Resume | 1,133.6 ms | 1,326.4 ms (+17.0%) |
+| Melee orders only | AI command | 1.023 / 1.758 ms | 1.029 / 1.770 ms (+0.6% / +0.7%) |
+| Melee orders only | Player cycle | 254.2 / 302.8 ms | 255.6 / 303.6 ms (+0.6% / +0.3%) |
+| Melee orders only | Resume | 1,124.3 ms | 1,093.9 ms (−2.7%) |
+
+`melee_neighbor_frame` now walks each distinct order of a delta's nonzero
+components once instead of all six orders; its results match the six-order walk
+(see [canonical melee contact](../architecture/geometry.md#canonical-melee-contact)).
+That change is within noise on this workload. Every deterministic count matched
+in both comparisons.
+
 ### Population checkpoint size regression
 
 The deterministic
