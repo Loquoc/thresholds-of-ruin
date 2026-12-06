@@ -223,34 +223,63 @@ fn framed_camera(
     Transform::from_translation(eye + shift).looking_at(focus + shift, Vec3::Y)
 }
 
-/// Tell every surface material where the player and camera are, for the cutaway.
+/// Tell every surface material where the player and camera are, for the cutaway,
+/// and harmonize biome-level orthogonal haze, finish roughness, and distance fog.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_cave_params(
     rig: Res<CameraRig>,
     palette: Res<Palette>,
     mut materials: ResMut<Assets<CaveMaterial>>,
-    camera: Query<(&Transform, Option<&Projection>), crate::portrait::ExplorationCamera>,
+    mut camera: Query<
+        (&Transform, Option<&Projection>, Option<&mut DistanceFog>),
+        crate::portrait::ExplorationCamera,
+    >,
     game: Option<Res<Game>>,
     bodies: Query<(&ActorBody, &Transform)>,
     mut cutaway: Local<cutaway::Cutaway>,
 ) {
-    let Ok((eye, projection)) = camera.single() else {
+    let Ok((eye, projection, fog)) = camera.single_mut() else {
         return;
     };
     let cut = game
         .as_deref()
         .map(|game| cutaway.update(game, eye, projection, &bodies));
+    let obs_style = game
+        .as_deref()
+        .and_then(|g| g.view.as_ref())
+        .and_then(|v| v.atmosphere.as_ref())
+        .map(|a| crate::cave::CaveStyle::from_atmosphere(Some(a)));
+    if let (Some(mut fog), Some(style)) = (fog, obs_style) {
+        let tint = style.surface.visual_def().fog_tint;
+        let haze = style.effect.haze_strength();
+        let target_color = Color::srgb(
+            tint[0] + haze * 0.08,
+            tint[1] + haze * 0.09,
+            tint[2] + haze * 0.11,
+        );
+        fog.color = target_color;
+    }
+    let obs_haze = obs_style.map_or(0.0, |s| s.effect.haze_strength());
+    let obs_rough_delta = obs_style.map_or(0.0, |s| s.finish.roughness_delta());
     let floor = rig.focus.y - 0.65;
     let player = (rig.focus + Vec3::Y * 0.1).extend(floor);
     let camera = eye.translation.extend(1.55);
-    for handle in &palette.surface_mats {
+    for (idx, handle) in palette.surface_mats.iter().enumerate() {
         let Some(material) = materials.get(handle) else {
             continue;
         };
+        let surface_haze = crate::cave::CaveSurface::ALL[idx]
+            .visual_def()
+            .wall_a
+            .w
+            .max(obs_haze);
         // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
         // causing the renderer to recreate this material's GPU bind group.
         let params = &material.extension.params;
         if params.player == player
             && params.camera == camera
+            && (params.wall_a.w - surface_haze).abs() < 1e-4
+            && (params.floor_a.w - obs_rough_delta).abs() < 1e-4
             && cut.is_none_or(|(origin, words)| {
                 params.cut_origin == origin && &params.cut_columns == words
             })
@@ -260,6 +289,8 @@ pub(super) fn update_cave_params(
         if let Some(material) = materials.get_mut(handle) {
             material.extension.params.player = player;
             material.extension.params.camera = camera;
+            material.extension.params.wall_a.w = surface_haze;
+            material.extension.params.floor_a.w = obs_rough_delta;
             if let Some((origin, words)) = cut {
                 material.extension.params.cut_origin = origin;
                 material.extension.params.cut_columns = *words;

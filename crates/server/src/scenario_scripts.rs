@@ -35,6 +35,9 @@ pub struct ScriptingManifest {
     /// Initial bindings. Scripts can add and remove bindings while playing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hooks: Vec<HookDecl>,
+    /// Optional deterministic build-time region dressing handler (`module.function`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dress_region: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +242,12 @@ pub(crate) fn compile(
         scripting.hooks.len() <= MAX_BINDINGS,
         "Too many script hooks",
     )?;
+    if let Some(dress) = &scripting.dress_region {
+        require(
+            program.handler_id(dress).is_some(),
+            format!("Script dress_region ({dress}): unknown handler"),
+        )?;
+    }
     for (index, hook) in scripting.hooks.iter().enumerate() {
         let place = || format!("Script hook {} ({})", index + 1, hook.handler);
         require(
@@ -404,6 +413,28 @@ impl Package {
             .unwrap_or_else(|poison| poison.into_inner());
         cache.runtime = Some((seed, runtime.clone()));
         Ok(runtime)
+    }
+
+    /// Return the compiled runtime and handler ID for `[scripting].dress_region`,
+    /// if configured.
+    pub(crate) fn dress_region_handler(
+        &self,
+        seed: u64,
+    ) -> Result<Option<(Arc<Runtime>, tor_simulation::scripting::HandlerId)>, Failure> {
+        let Some(scripting) = &self.manifest.scripting else {
+            return Ok(None);
+        };
+        let Some(name) = &scripting.dress_region else {
+            return Ok(None);
+        };
+        let Some(program) = self.script_program()? else {
+            return Ok(None);
+        };
+        let handler = program
+            .handler_id(name)
+            .ok_or_else(|| fail(format!("Unknown dress_region handler '{name}'")))?;
+        let runtime = self.script_runtime(&program, seed)?;
+        Ok(Some((runtime, handler)))
     }
 
     /// Give a newly built game its initial script state and runtime.

@@ -468,6 +468,21 @@ pub enum ScriptEffect {
     ClearGoal {
         audience: Audience,
     },
+    /// Mutate authoritative semantic biome/atmosphere styles for a region,
+    /// named area box, or single cell.
+    SetRegionStyle {
+        region: RegionId,
+        area_id: Option<String>,
+        min: Option<[i32; 3]>,
+        max: Option<[i32; 3]>,
+        style: tor_world::RegionStyle,
+    },
+    /// Set or clear a sparse per-face override on a solid cell.
+    SetFaceOverride {
+        location: Location,
+        face: u8,
+        override_: Option<tor_world::FaceOverride>,
+    },
 }
 
 /// A character's current goal, declared by scripts.
@@ -500,7 +515,9 @@ impl ScriptEffect {
             | Self::RevealPlane { .. }
             | Self::OpenGlimpse { .. }
             | Self::EndRun { .. }
-            | Self::StopArena { .. } => true,
+            | Self::StopArena { .. }
+            | Self::SetRegionStyle { .. }
+            | Self::SetFaceOverride { .. } => true,
         }
     }
 }

@@ -571,7 +571,8 @@ dungeon = [
 ]
 
 [scripting]
-scripts = ["scripts/outcome.luau"]
+scripts = ["scripts/outcome.luau", "scripts/biomes.luau"]
+dress_region = "biomes.dress_region"
 
 [[scripting.hooks]]
 on = "run_started"

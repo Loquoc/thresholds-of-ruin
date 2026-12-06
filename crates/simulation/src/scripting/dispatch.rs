@@ -842,6 +842,67 @@ impl Game {
                     self.script_mut().clear_goal(actor);
                 }
             }
+            ScriptEffect::SetRegionStyle {
+                region,
+                area_id,
+                min,
+                max,
+                style,
+            } => {
+                let mut styles = self
+                    .world
+                    .region_styles(*region)
+                    .cloned()
+                    .unwrap_or_default();
+                let idx = styles
+                    .intern(style.clone())
+                    .ok_or("region style palette full")?;
+                match (area_id, min, max) {
+                    (Some(id), Some(lo), Some(hi)) => {
+                        if let Some(existing) = styles.boxes.iter_mut().find(|b| b.id == *id) {
+                            existing.min = *lo;
+                            existing.max = *hi;
+                            existing.style = idx;
+                        } else {
+                            styles.boxes.push(tor_world::StyleBox {
+                                id: id.clone(),
+                                min: *lo,
+                                max: *hi,
+                                style: idx,
+                            });
+                        }
+                    }
+                    (Some(id), None, None) => {
+                        let existing = styles
+                            .boxes
+                            .iter_mut()
+                            .find(|b| b.id == *id)
+                            .ok_or("unknown area id")?;
+                        existing.style = idx;
+                    }
+                    (None, Some(lo), Some(hi)) if lo == hi => {
+                        styles.cell_overrides.insert(*lo, idx);
+                    }
+                    (None, None, None) => {
+                        styles.default_style = Some(idx);
+                    }
+                    _ => return Err("invalid region style target"),
+                }
+                self.world.set_region_styles(*region, styles);
+            }
+            ScriptEffect::SetFaceOverride {
+                location,
+                face,
+                override_,
+            } => {
+                if let Some(ov) = override_ {
+                    self.world
+                        .set_face_override(*location, *face, ov.clone())
+                        .map_err(|_| "invalid face override target")?;
+                } else {
+                    self.world.clear_face_override(*location, *face);
+                }
+            }
         }
         Ok(())
     }

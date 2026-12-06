@@ -618,6 +618,67 @@ fn register_effects<'scope>(
         };
         b.effect(ScriptEffect::ClearGoal { audience })
     });
+    method!(ctx, scope, "set_face_override", |_lua, a| {
+        let location = values::parse_cell(&arg(&a, 0))?;
+        let face_str = values::text(&arg(&a, 1), "face")?;
+        let face = crate::dress::parse_face_dir(&face_str)
+            .ok_or_else(|| mlua::Error::runtime("face must be -x, +x, -y, +y, -z, or +z"))?;
+        let override_ = match arg(&a, 2) {
+            LuaValue::Nil => None,
+            LuaValue::Table(tbl) => Some(crate::dress::parse_face_override_table(&tbl)?),
+            _ => return Err(mlua::Error::runtime("face override must be a table or nil")),
+        };
+        b.effect(ScriptEffect::SetFaceOverride {
+            location,
+            face,
+            override_,
+        })
+    });
+    method!(ctx, scope, "clear_face_override", |_lua, a| {
+        let location = values::parse_cell(&arg(&a, 0))?;
+        let face_str = values::text(&arg(&a, 1), "face")?;
+        let face = crate::dress::parse_face_dir(&face_str)
+            .ok_or_else(|| mlua::Error::runtime("face must be -x, +x, -y, +y, -z, or +z"))?;
+        b.effect(ScriptEffect::SetFaceOverride {
+            location,
+            face,
+            override_: None,
+        })
+    });
+    method!(ctx, scope, "set_region_style", |_lua, a| {
+        let region = values::region(&arg(&a, 0))?;
+        let LuaValue::Table(style_tbl) = arg(&a, 1) else {
+            return Err(mlua::Error::runtime("style must be a table"));
+        };
+        let style = crate::dress::parse_region_style_table(&style_tbl)?;
+        let (area_id, min, max) = match arg(&a, 2) {
+            LuaValue::Nil => (None, None, None),
+            LuaValue::Table(opts) => {
+                let area_id = opts.get::<Option<String>>("area")?;
+                let min = opts
+                    .get::<Option<Table>>("min")?
+                    .map(|t| crate::dress::parse_vec3_i32(&t))
+                    .transpose()?;
+                let max = opts
+                    .get::<Option<Table>>("max")?
+                    .map(|t| crate::dress::parse_vec3_i32(&t))
+                    .transpose()?;
+                (area_id, min, max)
+            }
+            _ => {
+                return Err(mlua::Error::runtime(
+                    "set_region_style options must be a table",
+                ))
+            }
+        };
+        b.effect(ScriptEffect::SetRegionStyle {
+            region,
+            area_id,
+            min,
+            max,
+            style,
+        })
+    });
     Ok(())
 }
 

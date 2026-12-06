@@ -119,6 +119,7 @@ impl RoofLip {
             out,
             &grid,
             &[[1.0; (N + 1) as usize]; (N + 1) as usize],
+            &[[Vec3::ONE; (N + 1) as usize]; (N + 1) as usize],
             Vec3::ONE,
             Vec3::NEG_Y,
             Vec2::NEG_Y,

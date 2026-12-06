@@ -868,9 +868,10 @@ fn fragment(
     }
 
     var color = mix(wall, ground, floor_w);
-    // Subtle universal ground-contact occlusion at wall-floor junctions so
-    // every biome's walls sit firmly grounded into the floor cove.
-    let ground_contact = smoothstep(cave.player.w + 0.36, cave.player.w - 0.04, wp.y) * (1.0 - floor_w);
+    // Per-cell ground-contact occlusion at wall-floor junctions so pits,
+    // balconies, and multi-level rooms ground cleanly independent of player elevation.
+    let local_floor_y = floor(wp.y + 0.5) - 0.5;
+    let ground_contact = smoothstep(local_floor_y + 0.36, local_floor_y - 0.04, wp.y) * (1.0 - floor_w);
     color *= 1.0 - 0.18 * ground_contact;
 #ifdef VERTEX_UVS_A
     let cap_tag = in.uv.x - floor(in.uv.x + 0.015625);
@@ -888,10 +889,11 @@ fn fragment(
         reflectance_override = 0.28;
     }
 #endif
-    if (mode == 5) {
-        // Ethereal pale grey mist with subtle swirling wisps softens outlines without hiding geometry.
+    let haze_strength = select(cave.wall_a.w, max(cave.wall_a.w, 0.45), mode == 5);
+    if (haze_strength > 0.01) {
+        // Orthogonal mist overlay softens outlines without erasing underlying material identity.
         let wisp = fbm(wp * 0.9 + vec3(3.0, 1.5, 6.0));
-        let mist = 0.24 + 0.16 * smoothstep(cave.player.w, cave.player.w + 1.6, wp.y) + 0.08 * wisp;
+        let mist = haze_strength * (0.55 + 0.35 * smoothstep(cave.player.w, cave.player.w + 1.6, wp.y) + 0.18 * wisp);
         color = mix(color, vec3(0.58, 0.62, 0.69), clamp(mist, 0.0, 0.58));
     }
     // Tops of walls cut off above the body read as matte biome-harmonized dark cross-sections.
@@ -923,20 +925,28 @@ fn fragment(
     // to the same lamp. Wet patches still use the cave's existing specular response.
     let base_dry = select(0.88, pbr_input.material.perceptual_roughness,
                           mode == 3 || mode == 4 || mode >= 6);
-    let dry_roughness = select(base_dry, roughness_override, roughness_override >= 0.0);
+    let dry_roughness = clamp(
+        select(base_dry, roughness_override, roughness_override >= 0.0) + cave.floor_a.w,
+        0.14,
+        0.98,
+    );
     pbr_input.material.perceptual_roughness = mix(dry_roughness, 0.20, wet * floor_w);
     let base_refl = select(0.3, reflectance_override, reflectance_override >= 0.0);
     pbr_input.material.reflectance = vec3(mix(base_refl, 0.62, wet * floor_w));
     let glow = cave.moss.rgb * cave.moss.w * moss * floor_w
         + cave.accent.rgb * fleck * 0.25 * (1.0 - floor_w);
-    let room = color * shade * mix(vec3(0.64, 0.76, 0.95), vec3(1.0, 0.9, 0.78), lit) * cave.light.x;
+    // Maintain a subtle luminance floor so dark biomes (Basalt, Metal, Threshold)
+    // stay readable in shadow without crushing into pure black.
+    let legible_color = max(color, vec3(0.055));
+    let room = legible_color * shade * mix(vec3(0.64, 0.76, 0.95), vec3(1.0, 0.9, 0.78), lit) * cave.light.x;
     pbr_input.material.emissive = vec4((glow * shade * lit + room) * (1.0 - cut_top), 1.0);
 
     if (coverage < 0.25) {
         // Map memory has texture and shape, but cannot pick up a moving
         // torch, cast a colorful reflection or masquerade as current sight.
-        let gray = dot(color * shade, vec3(0.2126, 0.7152, 0.0722));
-        let value = gray * (0.16 + 0.17 * floor_w);
+        // Floor the luminance so dark biomes remain clearly legible in memory.
+        let gray = max(dot(color * shade, vec3(0.2126, 0.7152, 0.0722)), 0.24);
+        let value = gray * (0.20 + 0.20 * floor_w);
         var remembered: FragmentOutput;
         remembered.color = main_pass_post_lighting_processing(pbr_input, vec4(vec3(value), 1.0));
         return remembered;
@@ -950,7 +960,7 @@ fn fragment(
         // The baked slope is per unit of noise; the grain is four times finer.
         let slope = textureSampleLevel(cave_sums, cave_noise_sampler, wp * 0.25, 0.0).gba;
         grad = (slope * 2.0 - 1.0) * 12.0;
-    } else {
+    } else if (lit > 0.5 && length(wp - cave.camera.xyz) <= 14.0) {
         let e = 0.03;
         let h0 = fbm(wp * 4.0);
         grad = vec3(fbm((wp + vec3(e, 0.0, 0.0)) * 4.0) - h0,

@@ -182,6 +182,260 @@ pub enum CaveSurface {
     Metal,
 }
 
+/// Single data-driven visual definition for a [`CaveSurface`], shared by
+/// terrain shading (`cave.wgsl`), inter-biome seam feathering, architectural
+/// props (`props_architecture.rs`), biome-aware fog, and the minimap.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceVisualDef {
+    pub wall_a: Vec4,
+    pub wall_b: Vec4,
+    pub floor_a: Vec4,
+    pub floor_b: Vec4,
+    pub moss: Vec4,
+    pub accent: Vec4,
+    pub roughness: f32,
+    pub organic_rock: bool,
+    pub shader_mode: f32,
+    pub boundary_albedo: Vec3,
+    pub prop_primary: Vec3,
+    pub prop_secondary: Vec3,
+    pub prop_highlight: Vec3,
+    pub fog_tint: [f32; 3],
+    pub minimap_floor: [f32; 3],
+    pub minimap_wall: [f32; 3],
+}
+
+const VISUAL_DEFS: [SurfaceVisualDef; CaveSurface::COUNT] = [
+    // 0: Sculpted
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.20, 0.19, 0.26, 0.0),
+        wall_b: Vec4::new(0.34, 0.30, 0.36, 1.0),
+        floor_a: Vec4::new(0.30, 0.23, 0.17, 0.0),
+        floor_b: Vec4::new(0.42, 0.34, 0.25, 1.0),
+        moss: Vec4::new(0.16, 0.34, 0.27, 0.22),
+        accent: Vec4::new(0.45, 0.95, 0.90, 1.0),
+        roughness: 0.88,
+        organic_rock: true,
+        shader_mode: 0.0,
+        boundary_albedo: Vec3::new(0.30, 0.32, 0.38),
+        prop_primary: Vec3::new(0.38, 0.39, 0.43),
+        prop_secondary: Vec3::new(0.25, 0.26, 0.30),
+        prop_highlight: Vec3::new(0.52, 0.53, 0.58),
+        fog_tint: [0.020, 0.022, 0.035],
+        minimap_floor: [0.58, 0.50, 0.40],
+        minimap_wall: [0.30, 0.32, 0.40],
+    },
+    // 1: Stone
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.14, 0.15, 0.18, 0.0),
+        wall_b: Vec4::new(0.32, 0.33, 0.37, 1.0),
+        floor_a: Vec4::new(0.12, 0.13, 0.15, 0.0),
+        floor_b: Vec4::new(0.25, 0.26, 0.29, 1.0),
+        moss: Vec4::new(0.12, 0.15, 0.12, 0.0),
+        accent: Vec4::new(0.44, 0.46, 0.50, 1.0),
+        roughness: 0.84,
+        organic_rock: false,
+        shader_mode: 1.0,
+        boundary_albedo: Vec3::new(0.44, 0.43, 0.45),
+        prop_primary: Vec3::new(0.38, 0.39, 0.43),
+        prop_secondary: Vec3::new(0.25, 0.26, 0.30),
+        prop_highlight: Vec3::new(0.52, 0.53, 0.58),
+        fog_tint: [0.022, 0.024, 0.032],
+        minimap_floor: [0.56, 0.55, 0.54],
+        minimap_wall: [0.34, 0.35, 0.39],
+    },
+    // 2: Wood
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.14, 0.07, 0.028, 0.0),
+        wall_b: Vec4::new(0.34, 0.19, 0.075, 1.0),
+        floor_a: Vec4::new(0.13, 0.068, 0.026, 0.0),
+        floor_b: Vec4::new(0.30, 0.165, 0.062, 1.0),
+        moss: Vec4::new(0.12, 0.07, 0.03, 0.0),
+        accent: Vec4::new(0.45, 0.28, 0.12, 1.0),
+        roughness: 0.68,
+        organic_rock: false,
+        shader_mode: 2.0,
+        boundary_albedo: Vec3::new(0.46, 0.30, 0.17),
+        prop_primary: Vec3::new(0.42, 0.27, 0.14),
+        prop_secondary: Vec3::new(0.26, 0.16, 0.08),
+        prop_highlight: Vec3::new(0.58, 0.40, 0.24),
+        fog_tint: [0.028, 0.021, 0.016],
+        minimap_floor: [0.64, 0.44, 0.25],
+        minimap_wall: [0.40, 0.26, 0.15],
+    },
+    // 3: Limestone
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.26, 0.25, 0.22, 0.0),
+        wall_b: Vec4::new(0.50, 0.46, 0.38, 1.0),
+        floor_a: Vec4::new(0.20, 0.19, 0.16, 0.0),
+        floor_b: Vec4::new(0.37, 0.34, 0.28, 1.0),
+        moss: Vec4::new(0.18, 0.24, 0.20, 0.0),
+        accent: Vec4::new(0.68, 0.63, 0.52, 1.0),
+        roughness: 0.52,
+        organic_rock: true,
+        shader_mode: 3.0,
+        boundary_albedo: Vec3::new(0.72, 0.68, 0.59),
+        prop_primary: Vec3::new(0.75, 0.71, 0.62),
+        prop_secondary: Vec3::new(0.56, 0.52, 0.45),
+        prop_highlight: Vec3::new(0.88, 0.85, 0.77),
+        fog_tint: [0.026, 0.026, 0.024],
+        minimap_floor: [0.74, 0.69, 0.56],
+        minimap_wall: [0.48, 0.45, 0.39],
+    },
+    // 4: Basalt
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.055, 0.058, 0.075, 0.0),
+        wall_b: Vec4::new(0.155, 0.155, 0.182, 1.0),
+        floor_a: Vec4::new(0.050, 0.052, 0.068, 0.0),
+        floor_b: Vec4::new(0.135, 0.138, 0.158, 1.0),
+        moss: Vec4::new(0.06, 0.06, 0.08, 0.0),
+        accent: Vec4::new(0.52, 0.20, 0.075, 1.0),
+        roughness: 0.94,
+        organic_rock: true,
+        shader_mode: 4.0,
+        boundary_albedo: Vec3::new(0.22, 0.21, 0.23),
+        prop_primary: Vec3::new(0.21, 0.20, 0.22),
+        prop_secondary: Vec3::new(0.13, 0.12, 0.14),
+        prop_highlight: Vec3::new(0.34, 0.30, 0.29),
+        fog_tint: [0.028, 0.018, 0.022],
+        minimap_floor: [0.40, 0.36, 0.38],
+        minimap_wall: [0.24, 0.22, 0.26],
+    },
+    // 5: GreyMist
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.26, 0.28, 0.32, 0.45),
+        wall_b: Vec4::new(0.40, 0.42, 0.46, 1.0),
+        floor_a: Vec4::new(0.22, 0.24, 0.28, 0.0),
+        floor_b: Vec4::new(0.34, 0.36, 0.40, 1.0),
+        moss: Vec4::new(0.32, 0.34, 0.38, 0.0),
+        accent: Vec4::new(0.56, 0.58, 0.62, 1.0),
+        roughness: 0.90,
+        organic_rock: false,
+        shader_mode: 5.0,
+        boundary_albedo: Vec3::new(0.55, 0.57, 0.62),
+        prop_primary: Vec3::new(0.54, 0.56, 0.59),
+        prop_secondary: Vec3::new(0.38, 0.40, 0.44),
+        prop_highlight: Vec3::new(0.72, 0.74, 0.78),
+        fog_tint: [0.065, 0.072, 0.088],
+        minimap_floor: [0.60, 0.62, 0.68],
+        minimap_wall: [0.42, 0.44, 0.50],
+    },
+    // 6: Ancient
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.16, 0.12, 0.078, 0.0),
+        wall_b: Vec4::new(0.44, 0.35, 0.23, 1.0),
+        floor_a: Vec4::new(0.15, 0.125, 0.095, 0.0),
+        floor_b: Vec4::new(0.35, 0.29, 0.205, 1.0),
+        moss: Vec4::new(0.12, 0.18, 0.13, 0.0),
+        accent: Vec4::new(0.54, 0.42, 0.25, 1.0),
+        roughness: 0.89,
+        organic_rock: false,
+        shader_mode: 6.0,
+        boundary_albedo: Vec3::new(0.56, 0.52, 0.45),
+        prop_primary: Vec3::new(0.54, 0.51, 0.46),
+        prop_secondary: Vec3::new(0.37, 0.35, 0.32),
+        prop_highlight: Vec3::new(0.68, 0.65, 0.58),
+        fog_tint: [0.025, 0.022, 0.020],
+        minimap_floor: [0.66, 0.57, 0.42],
+        minimap_wall: [0.42, 0.37, 0.30],
+    },
+    // 7: Threshold
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.095, 0.090, 0.125, 0.0),
+        wall_b: Vec4::new(0.26, 0.23, 0.25, 1.0),
+        floor_a: Vec4::new(0.085, 0.080, 0.108, 0.0),
+        floor_b: Vec4::new(0.23, 0.205, 0.215, 1.0),
+        moss: Vec4::new(0.18, 0.14, 0.26, 0.0),
+        accent: Vec4::new(0.62, 0.42, 0.92, 1.0),
+        roughness: 0.86,
+        organic_rock: false,
+        shader_mode: 7.0,
+        boundary_albedo: Vec3::new(0.39, 0.37, 0.44),
+        prop_primary: Vec3::new(0.35, 0.34, 0.39),
+        prop_secondary: Vec3::new(0.23, 0.22, 0.27),
+        prop_highlight: Vec3::new(0.50, 0.48, 0.56),
+        fog_tint: [0.026, 0.020, 0.042],
+        minimap_floor: [0.48, 0.44, 0.56],
+        minimap_wall: [0.30, 0.28, 0.38],
+    },
+    // 8: Ice
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.07, 0.20, 0.34, 0.0),
+        wall_b: Vec4::new(0.48, 0.72, 0.86, 1.0),
+        floor_a: Vec4::new(0.10, 0.22, 0.34, 0.0),
+        floor_b: Vec4::new(0.52, 0.68, 0.78, 1.0),
+        moss: Vec4::new(0.76, 0.86, 0.94, 0.0),
+        accent: Vec4::new(0.78, 0.96, 1.0, 1.0),
+        roughness: 0.24,
+        organic_rock: true,
+        shader_mode: 8.0,
+        boundary_albedo: Vec3::new(0.56, 0.78, 0.94),
+        prop_primary: Vec3::new(0.56, 0.79, 0.94),
+        prop_secondary: Vec3::new(0.36, 0.58, 0.78),
+        prop_highlight: Vec3::new(0.84, 0.94, 0.99),
+        fog_tint: [0.022, 0.042, 0.062],
+        minimap_floor: [0.58, 0.78, 0.92],
+        minimap_wall: [0.34, 0.54, 0.72],
+    },
+    // 9: Sandstone
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.28, 0.11, 0.06, 0.0),
+        wall_b: Vec4::new(0.58, 0.34, 0.17, 1.0),
+        floor_a: Vec4::new(0.24, 0.12, 0.07, 0.0),
+        floor_b: Vec4::new(0.56, 0.39, 0.22, 1.0),
+        moss: Vec4::new(0.68, 0.56, 0.38, 0.0),
+        accent: Vec4::new(0.42, 0.14, 0.06, 1.0),
+        roughness: 0.92,
+        organic_rock: true,
+        shader_mode: 9.0,
+        boundary_albedo: Vec3::new(0.76, 0.47, 0.30),
+        prop_primary: Vec3::new(0.74, 0.46, 0.31),
+        prop_secondary: Vec3::new(0.54, 0.31, 0.20),
+        prop_highlight: Vec3::new(0.86, 0.67, 0.46),
+        fog_tint: [0.036, 0.022, 0.016],
+        minimap_floor: [0.76, 0.52, 0.34],
+        minimap_wall: [0.52, 0.30, 0.18],
+    },
+    // 10: Granite
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.13, 0.15, 0.15, 0.0),
+        wall_b: Vec4::new(0.32, 0.34, 0.33, 1.0),
+        floor_a: Vec4::new(0.11, 0.13, 0.12, 0.0),
+        floor_b: Vec4::new(0.28, 0.30, 0.28, 1.0),
+        moss: Vec4::new(0.11, 0.28, 0.11, 0.0),
+        accent: Vec4::new(0.66, 0.68, 0.64, 1.0),
+        roughness: 0.84,
+        organic_rock: false,
+        shader_mode: 10.0,
+        boundary_albedo: Vec3::new(0.40, 0.46, 0.38),
+        prop_primary: Vec3::new(0.37, 0.39, 0.38),
+        prop_secondary: Vec3::new(0.25, 0.27, 0.26),
+        prop_highlight: Vec3::new(0.24, 0.46, 0.27),
+        fog_tint: [0.018, 0.028, 0.024],
+        minimap_floor: [0.46, 0.54, 0.45],
+        minimap_wall: [0.28, 0.34, 0.30],
+    },
+    // 11: Metal
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.09, 0.10, 0.12, 0.0),
+        wall_b: Vec4::new(0.25, 0.26, 0.29, 1.0),
+        floor_a: Vec4::new(0.065, 0.075, 0.088, 0.0),
+        floor_b: Vec4::new(0.21, 0.22, 0.24, 1.0),
+        moss: Vec4::new(0.16, 0.34, 0.28, 0.0),
+        accent: Vec4::new(0.44, 0.18, 0.08, 1.0),
+        roughness: 0.42,
+        organic_rock: false,
+        shader_mode: 11.0,
+        boundary_albedo: Vec3::new(0.36, 0.38, 0.42),
+        prop_primary: Vec3::new(0.28, 0.30, 0.34),
+        prop_secondary: Vec3::new(0.18, 0.19, 0.22),
+        prop_highlight: Vec3::new(0.52, 0.36, 0.26),
+        fog_tint: [0.026, 0.022, 0.024],
+        minimap_floor: [0.46, 0.48, 0.52],
+        minimap_wall: [0.28, 0.30, 0.36],
+    },
+];
+
 impl CaveSurface {
     pub const COUNT: usize = 12;
     pub const ALL: [Self; Self::COUNT] = [
@@ -216,170 +470,36 @@ impl CaveSurface {
         }
     }
 
+    pub const fn visual_def(self) -> &'static SurfaceVisualDef {
+        &VISUAL_DEFS[self.index()]
+    }
+
     pub const fn roughness(self) -> f32 {
-        match self {
-            Self::Sculpted => 0.88,
-            Self::Stone => 0.84,
-            Self::Wood => 0.68,
-            Self::Limestone => 0.52,
-            Self::Basalt => 0.94,
-            Self::GreyMist => 0.90,
-            Self::Ancient => 0.89,
-            Self::Threshold => 0.86,
-            Self::Ice => 0.24,
-            Self::Sandstone => 0.92,
-            Self::Granite => 0.84,
-            Self::Metal => 0.42,
-        }
+        self.visual_def().roughness
     }
 
     pub const fn is_organic_rock(self) -> bool {
-        matches!(
-            self,
-            Self::Sculpted | Self::Limestone | Self::Basalt | Self::Ice | Self::Sandstone
-        )
+        self.visual_def().organic_rock
     }
 
     /// Representative mid-tone albedo used for soft per-vertex color feathering
     /// across inter-biome floor and wall seams.
     pub const fn boundary_albedo(self) -> Vec3 {
-        match self {
-            Self::Sculpted => Vec3::new(0.30, 0.32, 0.38),
-            Self::Stone => Vec3::new(0.44, 0.43, 0.45),
-            Self::Wood => Vec3::new(0.46, 0.30, 0.17),
-            Self::Limestone => Vec3::new(0.72, 0.68, 0.59),
-            Self::Basalt => Vec3::new(0.22, 0.21, 0.23),
-            Self::GreyMist => Vec3::new(0.55, 0.57, 0.62),
-            Self::Ancient => Vec3::new(0.56, 0.52, 0.45),
-            Self::Threshold => Vec3::new(0.39, 0.37, 0.44),
-            Self::Ice => Vec3::new(0.56, 0.78, 0.94),
-            Self::Sandstone => Vec3::new(0.76, 0.47, 0.30),
-            Self::Granite => Vec3::new(0.40, 0.46, 0.38),
-            Self::Metal => Vec3::new(0.36, 0.38, 0.42),
-        }
+        self.visual_def().boundary_albedo
     }
 
     /// Shader uniform `CaveParams` for this surface material.
     /// `light.w` encodes the procedural shader mode.
     pub fn cave_params(self) -> CaveParams {
+        let def = self.visual_def();
         let mut params = CaveParams::default();
-        let (wall_a, wall_b, floor_a, floor_b, moss, accent, mode) = match self {
-            Self::Sculpted => (
-                params.wall_a,
-                params.wall_b,
-                params.floor_a,
-                params.floor_b,
-                params.moss,
-                params.accent,
-                0.0,
-            ),
-            Self::Stone => (
-                Vec4::new(0.14, 0.15, 0.18, 1.0),
-                Vec4::new(0.32, 0.33, 0.37, 1.0),
-                Vec4::new(0.12, 0.13, 0.15, 1.0),
-                Vec4::new(0.25, 0.26, 0.29, 1.0),
-                Vec4::new(0.12, 0.15, 0.12, 0.0),
-                Vec4::new(0.44, 0.46, 0.50, 1.0),
-                1.0,
-            ),
-            Self::Wood => (
-                Vec4::new(0.14, 0.07, 0.028, 1.0),
-                Vec4::new(0.34, 0.19, 0.075, 1.0),
-                Vec4::new(0.13, 0.068, 0.026, 1.0),
-                Vec4::new(0.30, 0.165, 0.062, 1.0),
-                Vec4::new(0.12, 0.07, 0.03, 0.0),
-                Vec4::new(0.45, 0.28, 0.12, 1.0),
-                2.0,
-            ),
-            Self::Limestone => (
-                Vec4::new(0.26, 0.25, 0.22, 1.0),
-                Vec4::new(0.50, 0.46, 0.38, 1.0),
-                Vec4::new(0.20, 0.19, 0.16, 1.0),
-                Vec4::new(0.37, 0.34, 0.28, 1.0),
-                Vec4::new(0.18, 0.24, 0.20, 0.0),
-                Vec4::new(0.68, 0.63, 0.52, 1.0),
-                3.0,
-            ),
-            Self::Basalt => (
-                Vec4::new(0.045, 0.05, 0.068, 1.0),
-                Vec4::new(0.135, 0.138, 0.165, 1.0),
-                Vec4::new(0.04, 0.044, 0.058, 1.0),
-                Vec4::new(0.12, 0.122, 0.142, 1.0),
-                Vec4::new(0.06, 0.06, 0.08, 0.0),
-                Vec4::new(0.52, 0.20, 0.075, 1.0),
-                4.0,
-            ),
-            Self::GreyMist => (
-                Vec4::new(0.26, 0.28, 0.32, 1.0),
-                Vec4::new(0.40, 0.42, 0.46, 1.0),
-                Vec4::new(0.22, 0.24, 0.28, 1.0),
-                Vec4::new(0.34, 0.36, 0.40, 1.0),
-                Vec4::new(0.32, 0.34, 0.38, 0.0),
-                Vec4::new(0.56, 0.58, 0.62, 1.0),
-                5.0,
-            ),
-            Self::Ancient => (
-                Vec4::new(0.16, 0.12, 0.078, 1.0),
-                Vec4::new(0.44, 0.35, 0.23, 1.0),
-                Vec4::new(0.15, 0.125, 0.095, 1.0),
-                Vec4::new(0.35, 0.29, 0.205, 1.0),
-                Vec4::new(0.12, 0.18, 0.13, 0.0),
-                Vec4::new(0.54, 0.42, 0.25, 1.0),
-                6.0,
-            ),
-            Self::Threshold => (
-                Vec4::new(0.085, 0.082, 0.115, 1.0),
-                Vec4::new(0.25, 0.22, 0.24, 1.0),
-                Vec4::new(0.075, 0.072, 0.098, 1.0),
-                Vec4::new(0.22, 0.195, 0.205, 1.0),
-                Vec4::new(0.18, 0.14, 0.26, 0.0),
-                Vec4::new(0.62, 0.42, 0.92, 1.0),
-                7.0,
-            ),
-            Self::Ice => (
-                Vec4::new(0.07, 0.20, 0.34, 1.0),
-                Vec4::new(0.48, 0.72, 0.86, 1.0),
-                Vec4::new(0.10, 0.22, 0.34, 1.0),
-                Vec4::new(0.52, 0.68, 0.78, 1.0),
-                Vec4::new(0.76, 0.86, 0.94, 0.0),
-                Vec4::new(0.78, 0.96, 1.0, 1.0),
-                8.0,
-            ),
-            Self::Sandstone => (
-                Vec4::new(0.28, 0.11, 0.06, 1.0),
-                Vec4::new(0.58, 0.34, 0.17, 1.0),
-                Vec4::new(0.24, 0.12, 0.07, 1.0),
-                Vec4::new(0.56, 0.39, 0.22, 1.0),
-                Vec4::new(0.68, 0.56, 0.38, 0.0),
-                Vec4::new(0.42, 0.14, 0.06, 1.0),
-                9.0,
-            ),
-            Self::Granite => (
-                Vec4::new(0.13, 0.15, 0.15, 1.0),
-                Vec4::new(0.32, 0.34, 0.33, 1.0),
-                Vec4::new(0.11, 0.13, 0.12, 1.0),
-                Vec4::new(0.28, 0.30, 0.28, 1.0),
-                Vec4::new(0.11, 0.28, 0.11, 0.0),
-                Vec4::new(0.66, 0.68, 0.64, 1.0),
-                10.0,
-            ),
-            Self::Metal => (
-                Vec4::new(0.08, 0.09, 0.11, 1.0),
-                Vec4::new(0.24, 0.25, 0.28, 1.0),
-                Vec4::new(0.05, 0.06, 0.07, 1.0),
-                Vec4::new(0.20, 0.21, 0.23, 1.0),
-                Vec4::new(0.16, 0.34, 0.28, 0.0),
-                Vec4::new(0.44, 0.18, 0.08, 1.0),
-                11.0,
-            ),
-        };
-        params.wall_a = wall_a;
-        params.wall_b = wall_b;
-        params.floor_a = floor_a;
-        params.floor_b = floor_b;
-        params.moss = moss;
-        params.accent = accent;
-        params.light.w = mode;
+        params.wall_a = def.wall_a;
+        params.wall_b = def.wall_b;
+        params.floor_a = def.floor_a;
+        params.floor_b = def.floor_b;
+        params.moss = def.moss;
+        params.accent = def.accent;
+        params.light.w = def.shader_mode;
         params
     }
 }
@@ -428,12 +548,126 @@ impl CaveTone {
     }
 }
 
+/// Orthogonal surface finish modifier derived from `AtmosphereView::finish`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CaveFinish {
+    #[default]
+    Default,
+    Matte,
+    Damp,
+    Worn,
+    Painted,
+    Frosted,
+}
+
+impl CaveFinish {
+    fn from_atmosphere(finish: Option<&str>) -> Self {
+        match finish {
+            Some(f) if f.starts_with("finish.matte") => Self::Matte,
+            Some(f) if f.starts_with("finish.damp") => Self::Damp,
+            Some(f) if f.starts_with("finish.worn") => Self::Worn,
+            Some(f) if f.starts_with("finish.painted") => Self::Painted,
+            Some(f) if f.starts_with("finish.frosted") => Self::Frosted,
+            _ => Self::Default,
+        }
+    }
+
+    pub const fn roughness_delta(self) -> f32 {
+        match self {
+            Self::Default | Self::Worn => 0.0,
+            Self::Matte => 0.08,
+            Self::Damp => -0.22,
+            Self::Painted => -0.10,
+            Self::Frosted => -0.26,
+        }
+    }
+
+    pub const fn tint(self) -> Vec3 {
+        match self {
+            Self::Damp => Vec3::new(0.92, 0.94, 0.97),
+            Self::Frosted => Vec3::new(0.94, 1.00, 1.06),
+            _ => Vec3::ONE,
+        }
+    }
+}
+
+/// Orthogonal environmental overlay derived from `AtmosphereView::effect`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CaveEffect {
+    #[default]
+    None,
+    Haze,
+    Dust,
+    Embers,
+    Chill,
+}
+
+impl CaveEffect {
+    fn from_atmosphere(effect: Option<&str>) -> Self {
+        match effect {
+            Some(e) if e.starts_with("effect.haze") => Self::Haze,
+            Some(e) if e.starts_with("effect.dust") => Self::Dust,
+            Some(e) if e.starts_with("effect.embers") => Self::Embers,
+            Some(e) if e.starts_with("effect.chill") => Self::Chill,
+            _ => Self::None,
+        }
+    }
+
+    pub const fn haze_strength(self) -> f32 {
+        match self {
+            Self::Haze => 0.42,
+            Self::Dust => 0.16,
+            Self::Chill => 0.14,
+            Self::None | Self::Embers => 0.0,
+        }
+    }
+
+    pub const fn tint(self) -> Vec3 {
+        match self {
+            Self::Embers => Vec3::new(1.06, 0.96, 0.90),
+            Self::Chill => Vec3::new(0.92, 0.98, 1.06),
+            Self::Dust => Vec3::new(1.02, 1.00, 0.95),
+            Self::None | Self::Haze => Vec3::ONE,
+        }
+    }
+}
+
+/// Orthogonal exposure/ambient fill derived from `AtmosphereView::exposure`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CaveExposure {
+    #[default]
+    Enclosed,
+    Sheltered,
+    Open,
+}
+
+impl CaveExposure {
+    fn from_atmosphere(exposure: Option<&str>) -> Self {
+        match exposure {
+            Some(e) if e.starts_with("exposure.open") => Self::Open,
+            Some(e) if e.starts_with("exposure.sheltered") => Self::Sheltered,
+            _ => Self::Enclosed,
+        }
+    }
+
+    pub const fn lift(self) -> f32 {
+        match self {
+            Self::Enclosed => 1.0,
+            Self::Sheltered => 1.05,
+            Self::Open => 1.12,
+        }
+    }
+}
+
 /// Area-level cave rendering style derived from `AtmosphereView`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaveStyle {
     pub form: CaveForm,
     pub surface: CaveSurface,
     pub tone: CaveTone,
+    pub finish: CaveFinish,
+    pub effect: CaveEffect,
+    pub exposure: CaveExposure,
     /// Whether cell-seeded crystal/spire/rubble formations grow on support faces.
     pub formations: bool,
     /// Outward support face normal in Bevy coordinates (`+Y` for standard `[0,0,-1]` gravity).
@@ -446,6 +680,9 @@ impl Default for CaveStyle {
             form: CaveForm::Sculpted,
             surface: CaveSurface::Sculpted,
             tone: CaveTone::Neutral,
+            finish: CaveFinish::Default,
+            effect: CaveEffect::None,
+            exposure: CaveExposure::Enclosed,
             formations: true,
             support_dir: IVec3::Y,
         }
@@ -464,20 +701,23 @@ impl CaveStyle {
             Some(f) if f.starts_with("shell.packed") => CaveForm::Packed,
             _ => CaveForm::Sculpted,
         };
-        let surface = if atmo
-            .effect
-            .as_deref()
-            .is_some_and(|e| e.starts_with("effect.haze"))
-            || atmo.tone.as_deref() == Some("grey")
-        {
+        let effect = CaveEffect::from_atmosphere(atmo.effect.as_deref());
+        let finish = CaveFinish::from_atmosphere(atmo.finish.as_deref());
+        let exposure = CaveExposure::from_atmosphere(atmo.exposure.as_deref());
+        let generic_grey_mist = (effect == CaveEffect::Haze
+            || atmo.tone.as_deref() == Some("grey"))
+            && matches!(atmo.surface.as_deref(), None | Some("stone"));
+        let surface = if generic_grey_mist {
             CaveSurface::GreyMist
         } else {
             match atmo.surface.as_deref() {
-                Some("stone.ashlar") => CaveSurface::Ancient,
+                Some(s) if s == "stone.ashlar" || s.starts_with("stone.ashlar.") => {
+                    CaveSurface::Ancient
+                }
                 Some(s) if s.starts_with("stone.ruin_slate") => CaveSurface::Threshold,
                 Some(s) if s.starts_with("stone.limestone") => CaveSurface::Limestone,
                 Some(s) if s.starts_with("stone.basalt") => CaveSurface::Basalt,
-                Some(s) if s.starts_with("stone.sandstone") || s.starts_with("earth.sand") => {
+                Some(s) if s.starts_with("stone.sandstone") || s.starts_with("earth") => {
                     CaveSurface::Sandstone
                 }
                 Some(s) if s.starts_with("stone.granite") => CaveSurface::Granite,
@@ -491,12 +731,10 @@ impl CaveStyle {
             }
         };
         let tone = CaveTone::from_atmosphere(atmo.tone.as_deref(), surface);
-        let formations = atmo.decorations.iter().any(|r| {
-            matches!(
-                r.pattern.as_str(),
-                "formation.crystal" | "formation.spire" | "formation.rubble"
-            )
-        });
+        let formations = atmo
+            .decorations
+            .iter()
+            .any(|r| matches!(r.pattern.as_str(), "formation.crystal" | "formation.spire"));
         // Convert observer-frame TOR gravity `(x, south, up)` to Bevy support normal `(x, up, south)`.
         let support_dir = match atmo.gravity {
             Some([0, 0, 0]) => IVec3::ZERO,
@@ -507,24 +745,25 @@ impl CaveStyle {
             form,
             surface,
             tone,
+            finish,
+            effect,
+            exposure,
             formations,
             support_dir,
         }
     }
 
     pub fn tint(self) -> Vec3 {
-        self.tone.tint()
+        self.tone.tint() * self.finish.tint() * self.effect.tint() * self.exposure.lift()
     }
 }
 
-/// Sparse per-cell face flags for procedural relief (`relief.ribs`,
-/// `relief.incised`), flat-cut faces (`shell.cut`), and server-assigned
-/// per-face biome styles on shared dividing walls, indexed by TOR observer
-/// face bit (`0..6`).
+/// Sparse per-cell face flags for procedural relief (`relief.ribs`), flat-cut
+/// faces (`shell.cut`), surface marks, and server-assigned per-face biome
+/// styles on shared dividing walls, indexed by TOR observer face bit (`0..6`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FaceStyle {
     pub relief_faces: u8,
-    pub incised_faces: u8,
     pub cut_faces: u8,
     marks: [FaceMarks; 6],
     /// Optional per-face biome style overriding the cell's owning style.
@@ -537,11 +776,15 @@ impl FaceStyle {
         face: u8,
         resolved: &tor_client_common::atmosphere::ResolvedFace<'_>,
     ) {
+        self.set_resolved_parts(face, resolved.form, &resolved.marks);
+    }
+
+    pub fn set_resolved_parts(&mut self, face: u8, form: Option<&str>, marks: &[&str]) {
         let bit = 1 << face;
-        if resolved.form == Some("shell.cut") {
+        if form == Some("shell.cut") {
             self.cut_faces |= bit;
         }
-        for &mark in &resolved.marks {
+        for &mark in marks {
             if mark == "relief.ribs" || mark.starts_with("relief.ribs.") {
                 self.relief_faces |= bit;
             } else {
@@ -583,6 +826,8 @@ pub struct CaveWorld {
     pub face_styles: HashMap<IVec3, FaceStyle>,
     cut_level: Option<i32>,
     pub roof_lips: HashMap<IVec3, RoofLip>,
+    /// Solids grouped by chunk coordinate so `build(chunk)` is O(chunk_solids).
+    chunk_solids: HashMap<IVec3, Vec<(IVec3, Solid)>>,
     displacement: HashMap<IVec3, Vec3>,
 }
 
@@ -638,9 +883,24 @@ impl CaveWorld {
         for cell in blocked.symmetric_difference(&self.blocked) {
             touch(*cell);
         }
+        let solids_changed = solids.len() != self.solids.len() || !dirty.is_empty();
         self.solids = solids;
         self.open = open;
         self.blocked = blocked;
+        if solids_changed {
+            self.chunk_solids.clear();
+            for (&cell, &solid) in &self.solids {
+                self.chunk_solids
+                    .entry(chunk_of(cell))
+                    .or_default()
+                    .push((cell, solid));
+            }
+        }
+        // Keep the lattice displacement cache bounded across level changes.
+        let max_disp = self.solids.len().saturating_mul(32).max(4096);
+        if self.displacement.len() > max_disp {
+            self.displacement.clear();
+        }
         dirty
     }
 
@@ -839,7 +1099,7 @@ impl CaveWorld {
     /// stairs). Depending solely on `lattice` guarantees both adjoining biomes
     /// share the exact displaced vertex with zero cracks, breaking up straight
     /// grid-aligned floor transitions.
-    fn floor_biome_wobble(&self, lattice: IVec3) -> Vec3 {
+    fn floor_biome_wobble(&self, lattice: IVec3, pin: f32) -> Vec3 {
         let s = 2 * N;
         if (lattice.y + N).rem_euclid(s) != 0 {
             return Vec3::ZERO;
@@ -850,7 +1110,7 @@ impl CaveWorld {
         if !on_x && !on_z {
             return Vec3::ZERO;
         }
-        if self.floor_undulation_scale(lattice) < 0.99 {
+        if pin < 0.99 {
             return Vec3::ZERO;
         }
         let fy = (lattice.y - N).div_euclid(s);
@@ -982,9 +1242,7 @@ impl CaveWorld {
     /// shared by terrain meshing, actors, and ground items.
     pub fn floor_y_offset(&self, world_x: f32, world_z: f32, floor_cell: IVec3) -> f32 {
         let style = self
-            .cell_styles
-            .get(&floor_cell)
-            .copied()
+            .effective_face_style(floor_cell, IVec3::Y)
             .unwrap_or_default();
         let amount = style.form.displacement();
         if amount <= 0.0 {
@@ -1015,21 +1273,30 @@ impl CaveWorld {
     }
 
     pub fn build(&mut self, chunk: IVec3) -> ChunkMeshes {
-        let cells: Vec<(IVec3, Solid)> = self
-            .solids
-            .iter()
-            .filter(|(c, _)| chunk_of(**c) == chunk)
-            .map(|(c, s)| (*c, *s))
-            .collect();
+        let cells: Vec<(IVec3, Solid)> = self.chunk_solids.get(&chunk).cloned().unwrap_or_default();
+        // Fast-path check: if no blocked cell lies within 2 cells of this chunk,
+        // `floor_undulation_scale` is guaranteed to be 1.0 everywhere in the chunk.
+        let chunk_min = chunk * CHUNK - IVec3::splat(2);
+        let chunk_max = (chunk + IVec3::ONE) * CHUNK + IVec3::splat(2);
+        let chunk_has_nearby_blocked = !self.blocked.is_empty()
+            && self.blocked.iter().any(|b| {
+                b.x >= chunk_min.x
+                    && b.x <= chunk_max.x
+                    && b.y >= chunk_min.y
+                    && b.y <= chunk_max.y
+                    && b.z >= chunk_min.z
+                    && b.z <= chunk_max.z
+            });
         let mut builders =
             std::array::from_fn::<Builder, { CaveSurface::COUNT }, _>(|_| Builder::default());
         let mut crystals = [Builder::default(), Builder::default()];
         let mut lights = Vec::new();
+        let mut cap_edges = Vec::new();
         for (cell, solid) in cells {
             let cell_style = self.cell_styles.get(&cell).copied().unwrap_or_default();
             let tint = cell_style.tint();
             let appearance = Appearance::terrain(solid.seen, solid.lit);
-            let mut cap_edges = Vec::new();
+            cap_edges.clear();
             let level = self.cut_level;
             for d in DIRS {
                 let buried = self.solid(cell + d);
@@ -1051,7 +1318,14 @@ impl CaveWorld {
                 // wall also takes that face's chart state where available.
                 face_rock.coverage = self.open.get(&(cell + d)).copied().unwrap_or(appearance);
                 let first = face_rock.positions.len();
-                self.face(face_rock, cell, d, effective_style.tint(), effective_style);
+                self.face_with_blocked(
+                    face_rock,
+                    cell,
+                    d,
+                    effective_style.tint(),
+                    effective_style,
+                    chunk_has_nearby_blocked,
+                );
                 if level == Some(cell.y) && d.y == 0 {
                     cutaway::slice_edges(
                         &face_rock.positions[first..],
@@ -1131,16 +1405,10 @@ impl CaveWorld {
         }
         let mut finished: [Option<Mesh>; CaveSurface::COUNT] = std::array::from_fn(|i| {
             let surface = CaveSurface::ALL[i];
-            let smooth = matches!(
-                surface,
-                CaveSurface::Sculpted
-                    | CaveSurface::Limestone
-                    | CaveSurface::Basalt
-                    | CaveSurface::Ice
-                    | CaveSurface::Sandstone
-            );
             let builder = std::mem::take(&mut builders[i]);
-            if smooth {
+            if builder.positions.is_empty() {
+                None
+            } else if surface.is_organic_rock() {
                 builder.finish_smoothed(0.62)
             } else {
                 builder.finish()
@@ -1164,7 +1432,21 @@ impl CaveWorld {
         }
     }
 
+    #[cfg(test)]
     fn face(&mut self, out: &mut Builder, cell: IVec3, d: IVec3, dim: Vec3, style: CaveStyle) {
+        let has_blocked = !self.blocked.is_empty();
+        self.face_with_blocked(out, cell, d, dim, style, has_blocked);
+    }
+
+    fn face_with_blocked(
+        &mut self,
+        out: &mut Builder,
+        cell: IVec3,
+        d: IVec3,
+        dim: Vec3,
+        style: CaveStyle,
+        chunk_has_nearby_blocked: bool,
+    ) {
         let u = if d.y != 0 { IVec3::X } else { IVec3::Y };
         let v = d.cross(u);
         // Lattice units are 1/(2N) of a cell, so cell edges land on integers.
@@ -1187,7 +1469,6 @@ impl CaveWorld {
         let face = bevy_dir_to_tor_face(d).expect("cardinal cave face");
         let face_bit = 1u8 << face;
         let has_ribs = (face_style.relief_faces & face_bit) != 0;
-        let has_incised = (face_style.incised_faces & face_bit) != 0;
         let is_cut = (face_style.cut_faces & face_bit) != 0;
         let normal = d.as_vec3();
         let mut form_disp = style.form.displacement();
@@ -1205,20 +1486,24 @@ impl CaveWorld {
                 } else {
                     self.edge_displacement(cell, lattice, form_disp)
                 };
+                let on_floor_plane = (lattice.y + N).rem_euclid(2 * N) == 0;
+                let pin = if on_floor_plane && chunk_has_nearby_blocked {
+                    self.floor_undulation_scale(lattice)
+                } else {
+                    1.0
+                };
                 let mut pos = if amount > 0.0 {
                     let mut organic = self.displaced(lattice) + self.organic_blend(lattice);
                     // Smoothly pin vertical floor undulation around doors/stairs
                     // using a lattice-only falloff so adjacent cells stay watertight.
-                    let pin = self.floor_undulation_scale(lattice);
-                    if pin < 1.0 && (lattice.y + N).rem_euclid(2 * N) == 0 {
+                    if pin < 1.0 && on_floor_plane {
                         organic.y = flat.y + (organic.y - flat.y) * pin;
                     }
                     flat.lerp(organic, amount)
                 } else {
                     flat
                 };
-                pos += self.floor_biome_wobble(lattice);
-                let mut extra_shade = 1.0f32;
+                pos += self.floor_biome_wobble(lattice, pin);
                 if interior {
                     if is_cut {
                         let organic = self.displaced(lattice);
@@ -1226,10 +1511,6 @@ impl CaveWorld {
                     } else if has_ribs {
                         let phase = (i as f32 / N as f32) * std::f32::consts::TAU;
                         pos += normal * (0.06 * phase.sin());
-                    } else if has_incised {
-                        // Crisp recessed floor border inlay (`relief.incised`).
-                        pos -= normal * 0.032;
-                        extra_shade = 0.78;
                     }
                 }
                 grid[i as usize][j as usize] = pos;
@@ -1242,7 +1523,7 @@ impl CaveWorld {
                 let occ = f32::from(u8::from(self.solid(front + su))) * wu
                     + f32::from(u8::from(self.solid(front + sv))) * wv
                     + f32::from(u8::from(self.solid(front + su + sv))) * wu * wv * 0.6;
-                shade[i as usize][j as usize] = ((1.0 - 0.42 * occ).max(0.35)) * extra_shade;
+                shade[i as usize][j as usize] = (1.0 - 0.42 * occ).max(0.35);
                 if !buried {
                     edge_tint[i as usize][j as usize] =
                         self.boundary_vertex_tint(cell, d, u, v, lu, lv, style.surface);
@@ -1275,7 +1556,9 @@ impl CaveWorld {
             let vertical = footwall.unwrap_or(style.support_dir);
             let up_uv = Vec2::new(u.dot(vertical) as f32, v.dot(vertical) as f32);
             let up_uv = if up_uv == Vec2::ZERO { Vec2::Y } else { up_uv };
-            marks.mesh(out, &grid, &shade, dim, normal, up_uv, seed, clearance);
+            marks.mesh(
+                out, &grid, &shade, &edge_tint, dim, normal, up_uv, seed, clearance,
+            );
             return;
         }
         for i in 0..N as usize {
@@ -1490,7 +1773,9 @@ impl CaveWorld {
             .map(|lvl| lvl as f32 - 0.15);
         for (d_idx, d) in SIDES.into_iter().enumerate() {
             let front = cell + d;
-            if self.solid(front) {
+            // Suppress protruding boundary quoins in 1-cell corridors or blocked
+            // doorway/stair/item cells so narrow passages stay uncluttered.
+            if self.solid(front) || self.solid(front + d) || self.blocked.contains(&front) {
                 continue;
             }
             let Some(&cov) = self.open.get(&front) else {

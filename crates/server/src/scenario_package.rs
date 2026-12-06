@@ -537,10 +537,14 @@ pub struct RegionDef {
     pub openings: Vec<[i32; 3]>,
     #[serde(default)]
     pub places: Vec<PlaceDef>,
-    /// Optional sub-region atmospheric areas overriding the region's biome
-    /// within non-overlapping `[min, max]` boxes.
+    /// Optional ordered sub-region atmospheric areas overriding the region's
+    /// biome within `[min, max]` boxes. Overlapping areas layer in declaration order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub areas: Vec<AreaDef>,
+    /// Optional sparse per-face scenery overrides authored directly on solid
+    /// cells in this region.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub face_overrides: Vec<RegionFaceOverrideDef>,
     #[serde(default)]
     pub portals: Vec<Portal>,
     #[serde(default)]
@@ -592,14 +596,51 @@ impl AreaDef {
             && p.z >= self.min[2]
             && p.z <= self.max[2]
     }
+}
 
-    fn overlaps(&self, other: &Self) -> bool {
-        self.min[0] <= other.max[0]
-            && other.min[0] <= self.max[0]
-            && self.min[1] <= other.max[1]
-            && other.min[1] <= self.max[1]
-            && self.min[2] <= other.max[2]
-            && other.min[2] <= self.max[2]
+/// Authored sparse per-face override in region TOML (`[[face_overrides]]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionFaceOverrideDef {
+    pub at: [i32; 3],
+    /// Local outward cardinal face: `"-x"`, `"+x"`, `"-y"`, `"+y"`, `"-z"`, or `"+z"`.
+    pub face: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suppress_procedural: bool,
+}
+
+impl RegionFaceOverrideDef {
+    pub fn face_index(&self) -> Option<u8> {
+        match self.face.as_str() {
+            "-x" => Some(0),
+            "+x" => Some(1),
+            "-y" => Some(2),
+            "+y" => Some(3),
+            "-z" => Some(4),
+            "+z" => Some(5),
+            _ => None,
+        }
+    }
+
+    pub fn to_world_override(&self) -> tor_world::FaceOverride {
+        tor_world::FaceOverride {
+            form: self.form.clone(),
+            surface: self.surface.clone(),
+            finish: self.finish.clone(),
+            tone: self.tone.clone(),
+            marks: self.marks.clone(),
+            suppress_procedural: self.suppress_procedural,
+        }
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1997,6 +2038,9 @@ impl Package {
             self.add_stairs(&mut game, r.id, index, &anchors)?;
         }
         self.add_entities(&mut game, seed, index, &members)?;
+        for r in &members {
+            self.apply_region_dressing(&mut game, r, seed)?;
+        }
         let records = group
             .members
             .iter()
@@ -2872,34 +2916,79 @@ impl Package {
         region: u64,
         observer_gravity: Option<[i8; 3]>,
     ) -> Option<tor_protocol::AtmosphereView> {
-        self.resolve_area_atmosphere(region, None, observer_gravity)
+        self.resolve_areas_atmosphere(region, &[], observer_gravity)
     }
 
-    /// Index of the sub-region atmospheric area containing `location`, if any.
-    pub fn location_area_index(&self, location: tor_world::Location) -> Option<usize> {
-        let areas = &self.index.region(location.region.0)?.areas;
-        if areas.is_empty() {
-            return None;
+    /// Bake a region's static `world -> zone -> [[areas]]` atmosphere into an
+    /// authoritative [`tor_world::RegionStyles`] table.
+    pub fn build_region_styles(&self, r: &RegionDef) -> tor_world::RegionStyles {
+        let mut styles = tor_world::RegionStyles::default();
+        if let Some(base) = self.resolve_areas_atmosphere(r.id, &[], None) {
+            styles.default_style =
+                styles.intern(crate::atmosphere::atmosphere_to_world_style(&base));
         }
-        areas
-            .iter()
-            .position(|area| area.contains(location.position))
+        for (idx, area) in r.areas.iter().enumerate() {
+            // For layered areas, resolve the cumulative stack up to `idx` for boxes
+            // that share this box's footprint; single-box areas resolve directly.
+            let matching: Vec<usize> = r.areas[..=idx]
+                .iter()
+                .enumerate()
+                .filter_map(|(i, prior)| {
+                    let overlaps = prior.min[0] <= area.max[0]
+                        && area.min[0] <= prior.max[0]
+                        && prior.min[1] <= area.max[1]
+                        && area.min[1] <= prior.max[1]
+                        && prior.min[2] <= area.max[2]
+                        && area.min[2] <= prior.max[2];
+                    overlaps.then_some(i)
+                })
+                .collect();
+            if let Some(atmo) = self.resolve_areas_atmosphere(r.id, &matching, None) {
+                if let Some(style_idx) =
+                    styles.intern(crate::atmosphere::atmosphere_to_world_style(&atmo))
+                {
+                    styles.boxes.push(tor_world::StyleBox {
+                        id: area.id.clone(),
+                        min: area.min,
+                        max: area.max,
+                        style: style_idx,
+                    });
+                }
+            }
+        }
+        styles
     }
 
-    /// Resolve a specific location's effective atmosphere (`world -> zone -> area`).
+    /// Indices of all ordered sub-region atmospheric areas containing `location`.
+    pub fn location_area_indices(&self, location: tor_world::Location) -> Vec<usize> {
+        let Some(region) = self.index.region(location.region.0) else {
+            return Vec::new();
+        };
+        if region.areas.is_empty() {
+            return Vec::new();
+        }
+        region
+            .areas
+            .iter()
+            .enumerate()
+            .filter_map(|(i, area)| area.contains(location.position).then_some(i))
+            .collect()
+    }
+
+    /// Resolve a specific location's effective atmosphere (`world -> zone -> area...`).
     pub fn location_atmosphere(
         &self,
         location: tor_world::Location,
         observer_gravity: Option<[i8; 3]>,
     ) -> Option<tor_protocol::AtmosphereView> {
-        let area_idx = self.location_area_index(location);
-        self.resolve_area_atmosphere(location.region.0, area_idx, observer_gravity)
+        let area_indices = self.location_area_indices(location);
+        self.resolve_areas_atmosphere(location.region.0, &area_indices, observer_gravity)
     }
 
-    fn resolve_area_atmosphere(
+    fn resolve_areas_atmosphere(
         &self,
         region: u64,
-        area_idx: Option<usize>,
+        area_indices: &[usize],
         observer_gravity: Option<[i8; 3]>,
     ) -> Option<tor_protocol::AtmosphereView> {
         let indexed = self.index.region(region);
@@ -2908,18 +2997,24 @@ impl Package {
                 .and_then(|(_, f)| f.zone.as_deref())
         });
         let zone = zone_name.and_then(|z| self.manifest.zones.get(z));
-        let area = area_idx.and_then(|i| indexed?.areas.get(i));
         let empty_overrides = BTreeMap::new();
-        crate::atmosphere::resolve_atmosphere_with_area(
+        let layers: Vec<crate::atmosphere::AreaLayer<'_>> = area_indices
+            .iter()
+            .filter_map(|&i| indexed?.areas.get(i))
+            .map(|a| crate::atmosphere::AreaLayer {
+                biome: a.biome.as_deref(),
+                atmosphere: a.atmosphere.as_ref(),
+                decoration_overrides: &a.decoration_overrides,
+            })
+            .collect();
+        crate::atmosphere::resolve_atmosphere_layers(
             &self.manifest.biomes,
             self.manifest.biome.as_deref(),
             self.manifest.atmosphere.as_ref(),
             zone.and_then(|z| z.biome.as_deref()),
             zone.and_then(|z| z.atmosphere.as_ref()),
             zone.map_or(&empty_overrides, |z| &z.decoration_overrides),
-            area.and_then(|a| a.biome.as_deref()),
-            area.and_then(|a| a.atmosphere.as_ref()),
-            area.map(|a| &a.decoration_overrides),
+            &layers,
             observer_gravity,
         )
         .ok()
@@ -3229,6 +3324,7 @@ impl Package {
         )?;
         for (name, decl) in &self.manifest.biomes {
             crate::atmosphere::validate_biome_decl(name, decl).map_err(fail)?;
+            crate::atmosphere::resolve_biome_decl(&self.manifest.biomes, name).map_err(fail)?;
         }
         if let Some(ov) = &self.manifest.atmosphere {
             crate::atmosphere::validate_atmosphere_override("world", ov).map_err(fail)?;
@@ -3422,7 +3518,7 @@ impl Package {
                 let mut area_ids = BTreeSet::new();
                 let zone = r.zone.as_deref().and_then(|z| self.manifest.zones.get(z));
                 let empty_overrides = BTreeMap::new();
-                for (idx, area) in r.areas.iter().enumerate() {
+                for area in &r.areas {
                     require(
                         tor_protocol::valid_token(&area.id) && area_ids.insert(area.id.as_str()),
                         "Duplicate or invalid sub-region area ID",
@@ -3433,12 +3529,6 @@ impl Package {
                                 && area.min[axis] <= area.max[axis]
                                 && area.max[axis] < r.size[axis],
                             "Sub-region area bounds must lie within the region",
-                        )?;
-                    }
-                    for prior in &r.areas[..idx] {
-                        require(
-                            !area.overlaps(prior),
-                            "Overlapping sub-region atmospheric areas are not allowed",
                         )?;
                     }
                     if let Some(ov) = &area.atmosphere {
@@ -4140,6 +4230,9 @@ impl Package {
             self.install_spatial_scope(&mut game, scope.clone())?;
         }
         self.add_entities(&mut game, seed, &index, &all)?;
+        for r in &all {
+            self.apply_region_dressing(&mut game, r, seed)?;
+        }
         self.configure_population(&mut game, &index)?;
         let scope_owners: BTreeSet<_> = all
             .iter()
@@ -4704,6 +4797,7 @@ impl Package {
             )?;
         }
         self.add_entities(&mut game, seed, index, &[&r])?;
+        self.apply_region_dressing(&mut game, &r, seed)?;
         let record = game
             .into_region_record(RegionId(region))
             .map_err(|e| fail(format!("Region {region}: {e:?}")))?;
@@ -4950,6 +5044,67 @@ impl Package {
             }
             .map_err(|e| fail(format!("Region {} place: {e:?}", r.id)))?;
         }
+        let mut seen_faces = BTreeSet::new();
+        for ov in &r.face_overrides {
+            for axis in 0..3 {
+                require(
+                    ov.at[axis] >= 0 && ov.at[axis] < r.size[axis],
+                    "Face override coordinates must lie within the region",
+                )?;
+            }
+            let face = ov.face_index().ok_or_else(|| {
+                fail(format!(
+                    "Region {} invalid face override direction '{}'",
+                    r.id, ov.face
+                ))
+            })?;
+            require(
+                seen_faces.insert((ov.at, face)),
+                "Duplicate face override on the same cell and face",
+            )?;
+            crate::atmosphere::validate_axis_token(
+                "face_overrides.form",
+                ov.form.as_deref(),
+                tor_protocol::VocabularyAxis::Form,
+            )
+            .map_err(fail)?;
+            crate::atmosphere::validate_axis_token(
+                "face_overrides.surface",
+                ov.surface.as_deref(),
+                tor_protocol::VocabularyAxis::Surface,
+            )
+            .map_err(fail)?;
+            crate::atmosphere::validate_axis_token(
+                "face_overrides.finish",
+                ov.finish.as_deref(),
+                tor_protocol::VocabularyAxis::Finish,
+            )
+            .map_err(fail)?;
+            crate::atmosphere::validate_axis_token(
+                "face_overrides.tone",
+                ov.tone.as_deref(),
+                tor_protocol::VocabularyAxis::Tone,
+            )
+            .map_err(fail)?;
+            require(
+                ov.marks.len() <= tor_protocol::MAX_FACE_MARKS,
+                "Face override exceeds maximum mark count",
+            )?;
+            for mark in &ov.marks {
+                crate::atmosphere::validate_axis_token(
+                    "face_overrides.marks",
+                    Some(mark.as_str()),
+                    tor_protocol::VocabularyAxis::Pattern,
+                )
+                .map_err(fail)?;
+            }
+            game.set_face_override(loc(r.id, ov.at), face, ov.to_world_override())
+                .map_err(|e| fail(format!("Region {} face_override: {e:?}", r.id)))?;
+        }
+        let region_styles = self.build_region_styles(r);
+        if !region_styles.is_empty() {
+            game.set_region_styles(RegionId(r.id), region_styles);
+        }
         let mut gravity_cells = BTreeSet::new();
         for g in &r.gravity_overrides {
             require(
@@ -4962,6 +5117,168 @@ impl Package {
                 game.authored_cell_valid(loc(r.id, g.at)),
                 "Gravity override outside traversable geometry",
             )?;
+        }
+        Ok(())
+    }
+
+    /// Invoke optional `[scripting].dress_region` Luau handler for `r` after
+    /// geometry and initial population, validating returned semantic tokens and
+    /// baking the resulting styles and face overrides into `game`.
+    fn apply_region_dressing(
+        &self,
+        game: &mut Game,
+        r: &RegionDef,
+        seed: u64,
+    ) -> Result<(), Failure> {
+        let Some((runtime, handler)) = self.dress_region_handler(seed)? else {
+            return Ok(());
+        };
+        let (family_name, depth, slot) = if let Some((name, fam)) = self.procedural_family(r.id) {
+            let (d, s) = fam.address(r.id).unwrap_or((0, 0));
+            (Some(name.to_owned()), d, s)
+        } else {
+            (None, 0, 0)
+        };
+        let creatures: Vec<String> = r
+            .actors
+            .iter()
+            .filter_map(|a| a.archetype.clone())
+            .collect();
+        let is_maze = r.name.to_ascii_lowercase().contains("maze");
+        let room = tor_scripting::DressRoomInfo {
+            id: slot as u32,
+            min: [0, 0, 0],
+            max: [
+                r.size[0].saturating_sub(1),
+                r.size[1].saturating_sub(1),
+                r.size[2].saturating_sub(1),
+            ],
+            kind: if is_maze {
+                "maze".into()
+            } else {
+                "normal".into()
+            },
+            lit: r.lit,
+            has_stairs_up: r.anchors.contains_key("up"),
+            has_stairs_down: r.anchors.contains_key("down"),
+            creatures,
+        };
+        let input = tor_scripting::DressRegionInput {
+            region_id: r.id,
+            depth,
+            family: family_name,
+            size: r.size,
+            seed,
+            parent_biome: None,
+            rooms: vec![room],
+        };
+        let output = runtime
+            .invoke_dress_region(handler, &input)
+            .map_err(|e| fail(format!("Region {} dress_region: {e}", r.id)))?;
+
+        let resolve_patch = |patch: &tor_scripting::DressStylePatch|
+         -> Result<Option<tor_world::RegionStyle>, Failure> {
+            let ov = crate::atmosphere::AtmosphereOverride {
+                form: patch.form.clone(),
+                surface: patch.surface.clone(),
+                finish: patch.finish.clone(),
+                tone: patch.tone.clone(),
+                sound: patch.sound.clone(),
+                scent: patch.scent.clone(),
+                air: patch.air.clone(),
+                exposure: patch.exposure.clone(),
+                effect: patch.effect.clone(),
+            };
+            crate::atmosphere::validate_atmosphere_override("dress_region", &ov).map_err(fail)?;
+            let empty = BTreeMap::new();
+            let resolved = crate::atmosphere::resolve_atmosphere(
+                &self.manifest.biomes,
+                patch.biome.as_deref(),
+                Some(&ov),
+                None,
+                None,
+                &empty,
+                None,
+            )
+            .map_err(fail)?;
+            Ok(resolved.map(|v| crate::atmosphere::atmosphere_to_world_style(&v)))
+        };
+
+        let mut styles = game
+            .region_styles(RegionId(r.id))
+            .cloned()
+            .unwrap_or_default();
+        if let Some(patch) = &output.default_style {
+            if let Some(ws) = resolve_patch(patch)? {
+                styles.default_style = styles.intern(ws);
+            }
+        }
+        for area in &output.areas {
+            for axis in 0..3 {
+                require(
+                    area.min[axis] >= 0
+                        && area.min[axis] <= area.max[axis]
+                        && area.max[axis] < r.size[axis],
+                    format!(
+                        "Region {} dress_region area '{}' out of bounds",
+                        r.id, area.id
+                    ),
+                )?;
+            }
+            if let Some(ws) = resolve_patch(&area.style)? {
+                if let Some(idx) = styles.intern(ws) {
+                    styles.boxes.push(tor_world::StyleBox {
+                        id: area.id.clone(),
+                        min: area.min,
+                        max: area.max,
+                        style: idx,
+                    });
+                }
+            }
+        }
+        if !styles.is_empty() {
+            game.set_region_styles(RegionId(r.id), styles);
+        }
+        for ov in &output.face_overrides {
+            for axis in 0..3 {
+                require(
+                    ov.at[axis] >= 0 && ov.at[axis] < r.size[axis],
+                    format!("Region {} dress_region face_override out of bounds", r.id),
+                )?;
+            }
+            crate::atmosphere::validate_axis_token(
+                "dress_region.face_override.form",
+                ov.override_.form.as_deref(),
+                tor_protocol::VocabularyAxis::Form,
+            )
+            .map_err(fail)?;
+            crate::atmosphere::validate_axis_token(
+                "dress_region.face_override.surface",
+                ov.override_.surface.as_deref(),
+                tor_protocol::VocabularyAxis::Surface,
+            )
+            .map_err(fail)?;
+            crate::atmosphere::validate_axis_token(
+                "dress_region.face_override.finish",
+                ov.override_.finish.as_deref(),
+                tor_protocol::VocabularyAxis::Finish,
+            )
+            .map_err(fail)?;
+            crate::atmosphere::validate_axis_token(
+                "dress_region.face_override.tone",
+                ov.override_.tone.as_deref(),
+                tor_protocol::VocabularyAxis::Tone,
+            )
+            .map_err(fail)?;
+            for mark in &ov.override_.marks {
+                crate::atmosphere::validate_axis_token(
+                    "dress_region.face_override.marks",
+                    Some(mark.as_str()),
+                    tor_protocol::VocabularyAxis::Pattern,
+                )
+                .map_err(fail)?;
+            }
+            let _ = game.set_face_override(loc(r.id, ov.at), ov.face, ov.override_.clone());
         }
         Ok(())
     }

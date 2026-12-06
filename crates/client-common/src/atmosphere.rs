@@ -26,9 +26,11 @@ const SURFACES: &[(&str, &str)] = &[
     ("stone.ashlar", "dressed stone blocks"),
     ("stone.ruin_slate", "weathered slate ashlar"),
     ("stone", "stone"),
-    ("earth.clay", "clay"),
+    ("earth.clay", "packed clay"),
     ("earth.sand", "packed sand"),
+    ("earth.packed", "packed earth"),
     ("earth", "earth"),
+    ("wood.timber", "rough-hewn timber"),
     ("wood", "wood"),
     ("metal.iron", "riveted dark iron"),
     ("metal", "dull metal"),
@@ -70,11 +72,13 @@ const MARKS: &[(&str, &str)] = &[
     ("relief.roots", "creeping gnarled roots"),
     ("relief.rivets", "riveted iron plates"),
     ("relief.grate", "recessed iron grating"),
+    ("relief.beams", "heavy timber shoring"),
     ("relief", "carved relief"),
     ("mark.band", "thin mineral banding"),
     ("mark.stain", "mineral staining"),
     ("mark.wear", "worn patches"),
     ("mark.tool", "shallow tool nicks"),
+    ("mark.scorch", "blackened scorch marks"),
     ("mark", "surface markings"),
     ("cover.scatter", "scattered grit"),
     ("cover.growth", "clinging moss"),
@@ -131,6 +135,15 @@ const AIR: &[(&str, &str)] = &[
 
 const EFFECTS: &[(&str, &str)] = &[
     ("effect.haze", "Outlines nearby fade into a pale haze."),
+    (
+        "effect.dust",
+        "Fine motes of dust hang motionless in the air.",
+    ),
+    (
+        "effect.embers",
+        "Faint embers drift lazily through the warm air.",
+    ),
+    ("effect.chill", "A biting chill hangs in the air."),
     ("effect", "The air softens distant outlines."),
 ];
 
@@ -195,6 +208,27 @@ fn coverage_threshold(coverage: DecorationCoverage) -> u64 {
     }
 }
 
+/// Iterator over deterministic procedural decoration rules that apply to `face`
+/// (`0..6`, observer frame) on a solid cell with `cell_key`.
+pub fn procedural_face_marks_iter<'a, 'k>(
+    cell_key: &'k str,
+    face: u8,
+    gravity: Option<[i8; 3]>,
+    rules: &'a [DecorationRuleView],
+) -> impl Iterator<Item = &'a DecorationRuleView> + 'k
+where
+    'a: 'k,
+{
+    let normal = face_normal(face);
+    rules.iter().filter(move |rule| {
+        let Some(normal) = normal else {
+            return false;
+        };
+        rule.on.matches_face(normal, gravity)
+            && (procedural_hash(cell_key, face, &rule.id) % 100) < coverage_threshold(rule.coverage)
+    })
+}
+
 /// Deterministically select procedural decoration rules that apply to `face`
 /// (`0..6`, observer frame) on a solid cell with `cell_key`.
 pub fn procedural_face_marks<'a>(
@@ -203,17 +237,7 @@ pub fn procedural_face_marks<'a>(
     gravity: Option<[i8; 3]>,
     rules: &'a [DecorationRuleView],
 ) -> Vec<&'a DecorationRuleView> {
-    let Some(normal) = face_normal(face) else {
-        return Vec::new();
-    };
-    rules
-        .iter()
-        .filter(|rule| {
-            rule.on.matches_face(normal, gravity)
-                && (procedural_hash(cell_key, face, &rule.id) % 100)
-                    < coverage_threshold(rule.coverage)
-        })
-        .collect()
+    procedural_face_marks_iter(cell_key, face, gravity, rules).collect()
 }
 
 /// Effective resolved appearance of one visible exposed face on a solid cell.
@@ -281,6 +305,36 @@ pub fn resolve_face<'a>(
     face: u8,
     atmosphere: Option<&'a AtmosphereView>,
 ) -> ResolvedFace<'a> {
+    let mut marks = Vec::new();
+    let (form, surface, finish, tone, overridden) =
+        resolve_face_into(cell, face, atmosphere, &mut marks);
+    ResolvedFace {
+        face,
+        form,
+        surface,
+        finish,
+        tone,
+        marks,
+        overridden,
+    }
+}
+
+/// Zero-allocation variant of [`resolve_face`] that populates a caller-provided
+/// `marks` buffer (clearing it first) and returns `(form, surface, finish, tone, overridden)`.
+#[allow(clippy::type_complexity)]
+pub fn resolve_face_into<'a>(
+    cell: &'a CellView,
+    face: u8,
+    atmosphere: Option<&'a AtmosphereView>,
+    marks: &mut Vec<&'a str>,
+) -> (
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    bool,
+) {
+    marks.clear();
     let ov: Option<&FaceOverrideView> = cell.face_overrides.iter().find(|o| o.face == face);
     let form = ov
         .and_then(|o| o.form.as_deref())
@@ -295,11 +349,11 @@ pub fn resolve_face<'a>(
         .and_then(|o| o.tone.as_deref())
         .or_else(|| atmosphere.and_then(|a| a.tone.as_deref()));
 
-    let mut marks = Vec::new();
     let suppress = ov.is_some_and(|o| o.suppress_procedural);
     if !suppress {
         if let Some(atmo) = atmosphere {
-            for rule in procedural_face_marks(&cell.key, face, atmo.gravity, &atmo.decorations) {
+            for rule in procedural_face_marks_iter(&cell.key, face, atmo.gravity, &atmo.decorations)
+            {
                 marks.push(rule.pattern.as_str());
             }
         }
@@ -311,16 +365,7 @@ pub fn resolve_face<'a>(
             }
         }
     }
-
-    ResolvedFace {
-        face,
-        form,
-        surface,
-        finish,
-        tone,
-        marks,
-        overridden: ov.is_some(),
-    }
+    (form, surface, finish, tone, ov.is_some())
 }
 
 /// Detailed appearance is observable only on a disclosed, lit face of a solid.
@@ -616,5 +661,47 @@ mod tests {
             look.contains("shallow tool nicks"),
             "expected far-room mark: {look}"
         );
+    }
+
+    #[test]
+    fn resolve_face_into_reuses_buffer_and_matches_resolve_face() {
+        let atmo = AtmosphereView {
+            form: Some("shell.sculpted".into()),
+            surface: Some("stone.limestone".into()),
+            finish: Some("finish.damp".into()),
+            gravity: Some([0, 0, -1]),
+            decorations: vec![DecorationRuleView {
+                id: "wall_folds".into(),
+                pattern: "relief.ribs".into(),
+                on: FaceSelector::Lateral,
+                coverage: DecorationCoverage::Dense,
+                tone: None,
+            }],
+            ..Default::default()
+        };
+        let cell_a = solid_cell("cell-1", 1 << 0, vec![]);
+        let cell_b = solid_cell(
+            "cell-2",
+            1 << 0,
+            vec![FaceOverrideView {
+                face: 0,
+                form: Some("shell.cut".into()),
+                marks: vec!["mark.tool".into()],
+                suppress_procedural: true,
+                ..Default::default()
+            }],
+        );
+        let mut scratch = Vec::new();
+        for cell in [&cell_a, &cell_b, &cell_a] {
+            let expected = resolve_face(cell, 0, Some(&atmo));
+            let (form, surface, finish, tone, overridden) =
+                resolve_face_into(cell, 0, Some(&atmo), &mut scratch);
+            assert_eq!(form, expected.form);
+            assert_eq!(surface, expected.surface);
+            assert_eq!(finish, expected.finish);
+            assert_eq!(tone, expected.tone);
+            assert_eq!(overridden, expected.overridden);
+            assert_eq!(scratch, expected.marks);
+        }
     }
 }
