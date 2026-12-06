@@ -2487,6 +2487,12 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_cli_collects_reachable_treasure_and_searches_a_dead_end_six_times(self):
+        self.check_dead_end_decisions(has_exit=False)
+
+    def test_cli_leaves_a_dead_end_for_a_disclosed_stair(self):
+        self.check_dead_end_decisions(has_exit=True)
+
+    def check_dead_end_decisions(self, *, has_exit):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -2496,20 +2502,34 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         region.update(anchors={"start": [3, 2, 0]}, actors=[], items=[
             {"id": 15, "archetype": "rogue.gold", "at": [3, 2, 0]}],
             walls=[[x, y, z] for x, y in ((3, 1), (3, 3), (4, 2)) for z in range(2)])
+        if has_exit:
+            region["anchors"]["down"] = [1, 2, 0]
+            contents["regions"].append({"id": 2, "name": "Below", "size": [5, 5, 2],
+                                        "chamber": True, "anchors": {"up": [2, 2, 0]}})
+            contents["manifest"]["stair_pairs"] = {"exit": {"upper": "1/down", "lower": "2/up"}}
         self.server(scenario=write_package(self, contents, "treasure-at-corridor-end"))
+        actions, terminal = self.play_to_budget(4 if has_exit else 8)
+        reasons = [action["reason"] for action in actions]
+        self.assertEqual(actions[0]["reachable_pickups"][0]["category"], "coin")
+        if has_exit:
+            self.assertEqual(reasons, ["take", "seek_stairs", "seek_stairs", "descend"])
+            self.assertEqual(terminal["max_depth"], 2)
+        else:
+            self.assertEqual(reasons, ["take", *(["search"] * 6), "explore"])
+            self.assertEqual({a["cell"] for a in actions[:7]}, {actions[0]["cell"]})
+            self.assertEqual({a["action"].get("id") for a in actions[1:7]}, {"rogue.search"})
+        self.assertTrue(all(a["previous_intention_phase"] == "resolved" for a in actions[1:]))
+
+    def play_to_budget(self, budget):
         self.install_bot_extension()
         run = subprocess.run([sys.executable, str(ROOT / "scripts/rogue_o_matic.py"), "--connect", self.address,
-                              "--budget", "8"], cwd=self.directory,
+                              "--budget", str(budget)], cwd=self.directory,
                              env={**os.environ, "PYTHONPATH": str(self.directory), "TOR_SERVER_TOKEN": TOKEN},
                              capture_output=True, text=True, timeout=55)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         *actions, terminal = map(json.loads, run.stdout.splitlines())
-        self.assertEqual([a["reason"] for a in actions], ["take", *(["search"] * 6), "explore"])
-        self.assertEqual(actions[0]["reachable_pickups"][0]["category"], "coin")
-        self.assertEqual({a["cell"] for a in actions[:7]}, {actions[0]["cell"]})
-        self.assertEqual({a["action"].get("id") for a in actions[1:7]}, {"rogue.search"})
-        self.assertTrue(all(a["previous_intention_phase"] == "resolved" for a in actions[1:]))
         self.assertEqual(terminal["terminal"], "action_budget")
+        return actions, terminal
 
     def test_fall_study_recognizes_the_trapdoor_from_the_admitted_step(self):
         from utility_potions_package import fixture
@@ -4934,6 +4954,23 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         )
         server.stop(save=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_cli_opens_a_late_discovered_door_and_reaches_the_next_floor(self):
+        from discovery_package import fixture, write_package
+
+        contents = fixture(dc=15)
+        region, = contents["regions"]
+        region.update(anchors={"start": [2, 2, 0], "down": [4, 2, 0]}, traps=[])
+        region["walls"].extend([x, y, z] for x, y in ((1, 2), (2, 1), (2, 3)) for z in range(2))
+        contents["regions"].append({"id": 2, "name": "Landing", "size": [3, 3, 2],
+                                    "chamber": True, "anchors": {"up": [1, 1, 0]}})
+        contents["manifest"]["stair_pairs"] = {"exit": {"upper": "1/down", "lower": "2/up"}}
+        # From this enclosed start, the fourth search reveals the only exit.
+        self.server(scenario=write_package(self, contents, "late-discovered-exit"), seed=20)
+        actions, terminal = self.play_to_budget(8)
+        self.assertEqual([a["action"]["type"] for a in actions[:5]], ["use_ability"] * 4 + ["set_door"])
+        self.assertTrue(all(a["action"]["id"] == "rogue.search" for a in actions[:4]))
+        self.assertEqual(terminal["max_depth"], 2)
 
     def test_bot_checks_a_possible_connection_to_the_remembered_up_stair(self):
         self.check_remembered_stair_connection(returning=True)

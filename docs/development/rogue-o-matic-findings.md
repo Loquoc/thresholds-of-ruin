@@ -3032,3 +3032,17 @@ A separate pair of checks used the later bot policy (`0155b6c6`) on
 server main `fc77f1c3`. At 1,200 actions, both arms were on floor 5 on
 4107 and floor 6 on independent seed 4110. On those starts the change
 gave no measurable advantage. Victory rate remains unmeasured.
+
+### Searching for an exit after a stairless arrival
+
+A paired navigation study used seeds 1–24, a 20-action budget, and the
+production discovery rules. The fixture starts the player in a pocket with
+one concealed door (DC 15) and places the downstairs beyond it. The
+baseline at `7ea3bfea` descended on 19 seeds. Allowing the bounded wall
+retry without a known entrance stair and exploring a newly disclosed
+doorway before searching again raised that count to 21. On the 19 shared
+successes, the median number of actions through descent fell from 11 to 5.
+
+On seeds 17 and 20 the baseline stopped after three unsuccessful searches.
+The revised policy descended in eight actions on both. The process
+regression plays seed 20 from a fresh start through the normal bot CLI.

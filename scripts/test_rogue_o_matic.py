@@ -5462,6 +5462,47 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             player.admitted(turn, action)
         self.assertEqual(player.choose(turn), (None, "no_disclosed_route"))
 
+    def test_explores_a_new_doorway_before_searching_the_end_again(self):
+        from tor_client_bot import OpenDoor
+
+        for opened in (False, True):
+            with self.subTest(opened=opened):
+                doorway = {**cell("exit", 1), "door": {"id": "gate", "open": opened, "reachable": True}}
+                turn = search_turn([cell("end"), doorway, cell("west", -1, wall=True),
+                                    cell("north", y=-1, wall=True), cell("south", y=1, wall=True)])
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+                step = Move(Direction.EAST) if opened else OpenDoor(turn.cell_at((1, 0, 0)).door)
+                self.assertEqual(choose(player, turn), (step, "explore"))
+                player.maps[1].visited.add("exit")
+                self.assertEqual(player.choose(turn), (UseAbility(turn.abilities[0]), "search"))
+
+    def test_leaves_a_dead_end_when_the_route_to_the_downstairs_is_known(self):
+        turn = search_turn([cell("end"), cell("hall", -1), cell("stairs", -2, down=True),
+                            cell("east", 1, wall=True), cell("north", y=-1, wall=True), cell("south", y=1, wall=True)])
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        self.assertEqual(choose(player, turn), (Move(Direction.WEST), "seek_stairs"))
+
+    def test_exhausted_search_retries_walls_on_return_and_after_a_stairless_arrival(self):
+        amulet = {"id": "relic", "identity": DEFAULT_OBJECTIVE_IDENTITY, "name": AMULET,
+                  "class": "amulet", "quantity": 1, "identified": True}
+        for returning in (True, False):
+            with self.subTest(returning=returning):
+                turn = search_turn([cell("here", down=returning), cell("wall", 1, wall=True), cell("west", -1),
+                                    cell("north", y=-1), cell("south", y=1)], inventory=[amulet] if returning else [])
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=4)
+                player.observe(turn)
+                memory = player.maps[4]
+                memory.visited.update(memory.cells)
+                history = player.search_history
+                history.admissions.update(dict.fromkeys(memory.cells, 6))
+                history.admissions["here"] = 3
+                history.wall_searches["wall"] = 3
+                for _ in range(3):
+                    action, reason = player.choose(turn)
+                    self.assertEqual((action, reason), (UseAbility(turn.abilities[0]), "search"))
+                    player.admitted(turn, action)
+                self.assertEqual(player.choose(turn), (None, "no_disclosed_route"))
+
     def test_missing_descent_allows_extra_searches_with_a_foe_outside_contact(self):
         cells = [cell("here", up=True), cell("wall", 1, wall=True), cell("west", -1),
                  cell("north", y=-1), cell("south", y=1), cell("far", -2)]

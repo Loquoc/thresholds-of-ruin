@@ -888,6 +888,12 @@ class Adventurer:
         here = turn.cell
         if here is None or turn.hostiles or not self.search_history.remaining_dead_end_searches(here, memory):
             return None
+        # A newly disclosed doorway can be the only passage out of this square.
+        for direction in (Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST):
+            exit_cell = turn.cell_at(direction.offset)
+            if (exit_cell and exit_cell.door and not exit_cell.trap and exit_cell.key not in memory.visited
+                    and turn.step(direction) is not None):
+                return None
         return self.ready_search(turn)
 
     def step_toward_objective(self, turn: Turn, memory: FloorMap) -> Action | None:
@@ -1116,10 +1122,8 @@ class Adventurer:
             return decision
         if scroll is not None:
             return scroll
-        # A fall can leave either leg of the journey without its next staircase.
-        retry_walls = returning or self.depth > 1 or memory.stairs(Direction.UP)
-        if retry_walls and not memory.stairs(exit_direction) and not any(turn.in_contact(foe) for foe in turn.hostiles):
-            # A failed Search leaves concealed doors looking like ordinary walls.
+        # A stairless arrival can leave the player on either leg without a known exit.
+        if not memory.stairs(exit_direction) and not any(turn.in_contact(foe) for foe in turn.hostiles):
             if decision := self.search(turn, memory, returning, allow_unseen=False, wall_limit=6):
                 return decision
             # A neighboring search can credit this wall without ever testing its face directly.
@@ -1177,9 +1181,6 @@ class Adventurer:
             return self.respond_to_bear_trap(turn)
         if self.search_history.pending_search is not None:
             return Wait(), "await_search_result"
-        if not returning and not any(g.item.identity == self.objective for g in ground_items):
-            if search := self.search_dead_end(turn, memory):
-                return search, "search"
         loot = self.loot_goals(turn, ground_items, returning)
         if decision := route_to_loot(turn, memory, loot, self.danger_until.keys(),
                                      guarded=self.supplies_guarded_until.keys(), recovery=self.arrow_recovery):
@@ -1191,6 +1192,9 @@ class Adventurer:
         if decision := self.follow_stairs(turn, memory, returning=returning):
             return decision
 
+        if not returning and not any(g.item.identity == self.objective for g in ground_items):
+            if search := self.search_dead_end(turn, memory):
+                return search, "search"
         return self.explore(turn, memory, returning=returning)
 
 
