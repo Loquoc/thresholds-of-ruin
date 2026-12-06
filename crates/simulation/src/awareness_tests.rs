@@ -85,10 +85,12 @@ fn irrelevant_visibility_change_reconciles_without_detaching_unchanged_contacts(
     );
     assert_eq!(game.actors[&OWNER].awareness.contacts, contacts);
     assert_eq!(game.rules_rng, rng);
-    assert!(
-        after.perception_projections > before.perception_projections,
-        "the invalidated witness must really rescan observers"
+    assert_eq!(
+        after.awareness_observers_unaffected - before.awareness_observers_unaffected,
+        1,
+        "the invalidated witness proves the observer unaffected by a remote change"
     );
+    assert_eq!(after.perception_projections, before.perception_projections);
     assert_eq!(after.observations, before.observations);
     assert_eq!(
         after.actor_table_copies - before.actor_table_copies,
@@ -96,6 +98,16 @@ fn irrelevant_visibility_change_reconciles_without_detaching_unchanged_contacts(
         "unchanged contact writes must not detach actor payloads"
     );
     assert!(game.actors.shares_actor_payload(&retained.actors, OWNER));
+}
+
+/// Invalidate the global witness from inside the observer's footprint, so
+/// the next reconciliation must project it again.
+fn move_nearby_bystander(game: &mut Game) {
+    let nearby = game
+        .spawn_actor(at(1, 6, 5), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    game.reconcile_awareness().unwrap();
+    game.actors.get_mut(&nearby).unwrap().location.position.x -= 1;
 }
 
 /// Invalidate the global witness so the next reconciliation rescans.
@@ -153,7 +165,7 @@ fn an_engagement_alone_keeps_its_observer_projecting_and_its_contact() {
         game.actors[&OWNER].engagement_at(clock).is_some(),
         "positive fixture: the engagement is current"
     );
-    move_bystander(&mut game);
+    move_nearby_bystander(&mut game);
     let before = crate::diagnostics::work_counts();
     game.reconcile_awareness().unwrap();
     let after = crate::diagnostics::work_counts();
@@ -388,6 +400,12 @@ fn attack_awareness_capture_and_application_do_not_build_full_observations() {
         after.observations, before.observations,
         "capture and revalidation must not construct unrelated full disclosure"
     );
+    // The listener's contacts changed outside reconciliation while no
+    // visibility input did, so the next reconciliation must reconsider it.
+    let before = crate::diagnostics::work_counts();
+    game.reconcile_awareness().unwrap();
+    let after = crate::diagnostics::work_counts();
+    assert!(after.awareness_subject_candidates > before.awareness_subject_candidates);
 }
 
 #[test]
@@ -722,4 +740,99 @@ fn frozen_alert_shifts_exactly_without_live_tracking() {
     state.shift(3000).unwrap();
     assert_eq!(state.alert_at(3999), Some(at(1, 3, 2)));
     assert_eq!(state.alert_at(4000), None);
+}
+
+fn corridor_actor(game: &mut Game, region: u64, x: i32, listener: bool) -> ActorId {
+    let actor = game
+        .spawn_actor(
+            Location {
+                region: tor_world::RegionId(region),
+                position: tor_world::Position { x, y: 1, z: 0 },
+            },
+            std::num::NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    crate::test_creatures::configure(game, actor, "neutral", crate::test_creatures::species());
+    if listener {
+        game.configure_ai(
+            actor,
+            crate::ai::AiProfile {
+                idle: crate::behavior::IdleBehavior::Wait,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    actor
+}
+
+#[test]
+fn attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact() {
+    // Seven 12-cell regions in a row: the attacker in the first, its target
+    // in the fifth, a listener beside each and one more in the seventh.
+    let mut game = Game::region_corridor(42, 7, crate::test_creatures::content());
+    let source = corridor_actor(&mut game, 1, 3, false);
+    let near_source = corridor_actor(&mut game, 1, 5, true);
+    let target = corridor_actor(&mut game, 5, 6, false);
+    let near_target = corridor_actor(&mut game, 5, 8, true);
+    let distant = corridor_actor(&mut game, 7, 6, true);
+    game.note_observer_footprints([near_source, near_target, distant])
+        .unwrap();
+    let (source_at, target_at) = (game.actors[&source].location, game.actors[&target].location);
+    let before = crate::diagnostics::work_counts();
+    let witness = game.capture_attack_awareness(source, target).unwrap();
+    let after = crate::diagnostics::work_counts();
+    let heard: Vec<_> = witness
+        .cues
+        .iter()
+        .map(|cue| (cue.listener, cue.alert))
+        .collect();
+    assert_eq!(
+        heard,
+        vec![
+            (near_source, Some(source_at)),
+            (near_target, Some(target_at))
+        ],
+        "the attacker's neighbor hears it and the target's neighbor hears the impact"
+    );
+    assert_eq!(
+        after.attack_listeners_unaffected - before.attack_listeners_unaffected,
+        1,
+        "only the seventh region's listener is proven out of reach"
+    );
+}
+
+#[test]
+fn an_observer_thawed_without_a_payload_change_is_reconciled() {
+    let mut game = encounter(false);
+    assert!(
+        game.actors[&OWNER].awareness.detected(SUBJECT),
+        "positive fixture"
+    );
+    game.freeze_region_for_body_return_test(tor_world::RegionId(1))
+        .unwrap();
+    game.reconcile_awareness().unwrap();
+    // The frozen observer is ineligible, so this movement is reconciled
+    // without it.
+    game.actors.get_mut(&SUBJECT).unwrap().location.position.x += 1;
+    game.reconcile_awareness().unwrap();
+    // Footprints are a cache any caller may record; one recorded now must
+    // not stand in for the reconciliation the frozen observer missed.
+    game.note_observer_footprints([OWNER]).unwrap();
+    let frozen = game.clone();
+    game.thaw_region_for_test(tor_world::RegionId(1)).unwrap();
+    assert!(
+        game.actors.shares_actor_payload(&frozen.actors, OWNER)
+            && game.actors.shares_actor_payload(&frozen.actors, SUBJECT),
+        "fixture: thawing publishes neither actor"
+    );
+    game.reconcile_awareness().unwrap();
+    let contact = game.actors[&OWNER]
+        .awareness
+        .contacts
+        .iter()
+        .find(|contact| contact.subject == SUBJECT)
+        .copied()
+        .expect("the subject is still a contact");
+    assert_eq!(contact.source_at, game.actors[&SUBJECT].location);
 }

@@ -65,6 +65,10 @@ class PerformanceProcesses(ProcessTestCase):
         self.assertEqual(version, 1)
         self.assertEqual(set(timings), {'r20-ai100-s8'})
         self.assertEqual(counts['r20-ai100-s8']['player_moves'], 8)
+        # Distant regions' observers are proven unaffected by most actions.
+        work = counts['r20-ai100-s8']
+        self.assertGreater(work['action_observers_skipped'], 0)
+        self.assertLess(work['action_observers_skipped'], work['action_observer_boundaries'])
         with self.assertRaises(ValueError):
             extract([])
 

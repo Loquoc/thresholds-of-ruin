@@ -637,3 +637,36 @@ fn channel_queries_filter_by_target_plane_and_avoid_duplicate_observation_passes
     );
     assert_eq!(game.cross_plane_perceived_actors(ghost), vec![victim]);
 }
+
+#[test]
+fn a_glimpse_affects_its_observer_without_publishing_actors() {
+    let (mut game, ghost) = game(Some(0));
+    creature(&mut game, ghost);
+    game.shift_actor(ghost, ShiftRequest::to(ETHEREAL)).unwrap();
+    let victim = game
+        .spawn_actor(cell(1, 2, 1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    crate::test_creatures::configure(
+        &mut game,
+        victim,
+        "villagers",
+        crate::test_creatures::species(),
+    );
+    game.note_observer_footprints([victim]).unwrap();
+    let before = game.clone();
+    assert!(game.open_glimpse(victim, ghost));
+    assert!(
+        game.actors.shares_actor_payload(&before.actors, victim)
+            && game.actors.shares_actor_payload(&before.actors, ghost),
+        "the glimpse lives outside actor payloads"
+    );
+    assert!(game
+        .observe(victim)
+        .unwrap()
+        .visible_actors
+        .iter()
+        .any(|row| row.id == ghost));
+    // Cross-plane perception reaches beyond footprints, so planes prove
+    // nothing unaffected.
+    assert_eq!(game.affected_observers(&before, &[victim]), vec![victim]);
+}

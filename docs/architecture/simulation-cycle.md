@@ -178,6 +178,17 @@ The ordinary `commit_action` order is:
    and periodic search; seal participant events; publish the inner candidate only
    if all of this succeeded.
 
+Awareness reconciliation measures actor and item changes since the publication
+it last reconciled in. It skips an AI observer that was eligible then, keeps the
+same personal engagement, and whose footprint (see Phase 3 of the action
+transition) no change reaches. Attack awareness skips a listener whose footprint
+holds neither the attacker's body nor the impact point. Neither skip applies with
+planes installed, to a hallucinating observer, or without a current footprint.
+Debug builds recompute every skipped observer and assert equal contacts, no
+contest roll, and no heard or seen attack. Applying attack awareness clears only
+the global "settled" proof; the listeners it writes publish their actors, so the
+next reconciliation still reconsiders them.
+
 The deadline walk chooses the minimum of the next actor's readiness, active
 preparation completion, indexed creature timer and run deadline. Physics can stop
 earlier at another exact boundary. After a changed tick, the caller resolves
@@ -257,10 +268,21 @@ The phases are ordered, rather than independent operations to rearrange:
    The ordinary cohort captures old/current scenes and binds all current event
    receipts before later projection/dependency comparisons. Removed actors are
    skipped. These receipts cannot be reconstructed from later visibility.
+   Unless geometry changed, only *affected* observers do this work:
+   `Game::affected_observers` leaves out an observer when nothing in its
+   footprint changed. The footprint is every region its scene, local awareness
+   or hearing reaches. Planes, a hallucinating observer and a stale or missing
+   footprint prove nothing unaffected. A skipped observer would bind no receipt and keep its
+   scene, validation result and navigation inputs. Debug builds still run every
+   skipped observer's duties and assert exactly that. Participant receipts for
+   appended events are sealed first, so binding never depends on which
+   observers were recorded.
 4. **Validate and refresh.** Validate old and candidate projections for the
-   ordinary cohort, then refresh navigation only for changed geometry,
-   locomotion or navigation scene. Count reviewed observers separately from
-   actual refreshes; do not turn profiling into gameplay state or extra RNG.
+   affected cohort, then refresh navigation only for changed geometry,
+   locomotion or navigation scene, and record each processed observer's
+   footprint for later transitions. Count reviewed observers separately from
+   actual refreshes, and skipped observers separately from both; do not turn
+   profiling into gameplay state or extra RNG.
 5. **Reconcile membership.** Reconcile candidate actors against the authoritative
    game last, then return the outcome. Journal content, knowledge sealing,
    admission, input generations and publication still belong to the callers and
@@ -275,7 +297,8 @@ transaction and storage contracts govern that work.
 Existing independent witnesses include
 `frozen_presentation_survives_actions_without_durable_display_counters` in
 [engine.rs](../../crates/server/src/engine.rs), which distinguishes zero affected
-observers on a stationary wait from one completed duty per observer on a move,
+observers on a stationary wait from a move, where every selected observer
+completes its duties or is proven unaffected,
 and `mixed_trace_schedules_actors_changes_los_and_replays_identical_disclosure`
 in [performance workloads](../../crates/server/tests/it/performance_workloads.rs).
 The [contract map below](#source-and-validation-map) retains the intention, disclosure,

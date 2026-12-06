@@ -1153,18 +1153,29 @@ impl Game {
         let (Some(a), Some(b)) = (self.actors.get(&id), before.actors.get(&id)) else {
             return true;
         };
-        self.projected_hallucination(id)
+        // Hallucination reads the actor clock and selection reads combat
+        // state, so neither follows from the actor payload alone.
+        if self
+            .projected_hallucination(id)
             .map(|c| c.map(|c| (c.generation(), c.presentation_tick())))
             != before
                 .projected_hallucination(id)
                 .map(|c| c.map(|c| (c.generation(), c.presentation_tick())))
-            || self.actor_scene_witness(id) != before.actor_scene_witness(id)
+            || (self.combat.selected == Some(id)) != (before.combat.selected == Some(id))
+        {
+            return true;
+        }
+        // Every remaining input is a field of the actor payload. A shared
+        // payload proves them all unchanged without building two witnesses.
+        if self.actors.shares_actor_payload(&before.actors, id) {
+            return false;
+        }
+        self.actor_scene_witness(id) != before.actor_scene_witness(id)
             || a.location != b.location
             || a.orientation != b.orientation
             || !a.body.shares_storage(&b.body)
             || a.alive() != b.alive()
             || !a.knowledge.shares_storage(&b.knowledge)
-            || (self.combat.selected == Some(id)) != (before.combat.selected == Some(id))
     }
 
     fn map_items_equal_except_burning_fuel(&self, before: &Game) -> bool {

@@ -562,11 +562,12 @@ class RogueEvidenceValidation(unittest.TestCase):
 
 
 class DemandDrivenObserverWorkTests(unittest.TestCase):
-    def profile(self, cohort=8):
-        from performance_report import ACTION_OBSERVER_COUNTS, EAGER_DISPLAY_COUNTS
+    def profile(self, cohort=8, skipped=0):
+        from performance_report import ACTION_OBSERVER_COUNTS, EAGER_DISPLAY_COUNTS, SKIPPED_OBSERVERS
         return dict(actors_observed=0, perception_calls=0, scene_calls=0,
                     navigation_refreshes=0, candidate_captures=1, rollback_snapshots=1,
-                    **{field: cohort for field in ACTION_OBSERVER_COUNTS},
+                    **{field: cohort - skipped for field in ACTION_OBSERVER_COUNTS[1:]},
+                    **{ACTION_OBSERVER_COUNTS[0]: cohort, SKIPPED_OBSERVERS: skipped},
                     **{field: 0 for field in EAGER_DISPLAY_COUNTS})
 
     def validate(self, profile, action="move", **metadata):
@@ -580,6 +581,29 @@ class DemandDrivenObserverWorkTests(unittest.TestCase):
         self.validate(self.profile(), "set_door")
         self.validate(self.profile(0), "wait")
 
+    def test_selected_observers_complete_duties_or_are_proven_unaffected(self):
+        from performance_report import ACTION_OBSERVER_COUNTS, SKIPPED_OBSERVERS
+        self.validate(self.profile(8, 5))
+        self.validate(self.profile(8, 8))
+        for skipped in (9, -1, True):
+            with self.subTest(skipped=skipped), self.assertRaises(InvalidWorkload):
+                self.validate({**self.profile(8), SKIPPED_OBSERVERS: skipped})
+        for field in ACTION_OBSERVER_COUNTS[1:]:
+            with self.subTest(field=field), self.assertRaises(InvalidWorkload):
+                self.validate({**self.profile(8, 5), field: 8})
+        with self.assertRaises(InvalidWorkload):
+            self.validate(self.profile(7, 2))
+
+    def test_demand_display_samples_remain_valid_without_skips(self):
+        from performance_report import DEMAND_DISPLAY_CONTRACT, SKIPPED_OBSERVERS
+        legacy = self.profile()
+        del legacy[SKIPPED_OBSERVERS]
+        self.validate(legacy, observer_work_contract=DEMAND_DISPLAY_CONTRACT)
+        with self.assertRaises(InvalidWorkload):
+            self.validate(self.profile(), observer_work_contract=DEMAND_DISPLAY_CONTRACT)
+        with self.assertRaises(InvalidWorkload):
+            self.validate(legacy)
+
     def test_marker_and_version_cannot_be_missing_unknown_or_mixed(self):
         for metadata in ({"observer_work_contract": None}, {"observer_work_contract": "unknown"},
                          {"profile_version": 2}, {"profile_version": 4}, {"profile_version": True}):
@@ -589,13 +613,15 @@ class DemandDrivenObserverWorkTests(unittest.TestCase):
             validate_work(self.profile(), {"type": "move"}, 8)
 
     def test_every_stage_is_required_exactly_once_and_eager_work_stays_zero(self):
-        from performance_report import ACTION_OBSERVER_COUNTS, EAGER_DISPLAY_COUNTS
-        for field in (*ACTION_OBSERVER_COUNTS, *EAGER_DISPLAY_COUNTS):
+        from performance_report import ACTION_OBSERVER_COUNTS, EAGER_DISPLAY_COUNTS, SKIPPED_OBSERVERS
+        for field in (*ACTION_OBSERVER_COUNTS, SKIPPED_OBSERVERS, *EAGER_DISPLAY_COUNTS):
             missing = self.profile()
             del missing[field]
             with self.subTest(missing=field), self.assertRaises(InvalidWorkload):
                 self.validate(missing)
             for value in (True, -1, 1.5, 7 if field in ACTION_OBSERVER_COUNTS else 1):
+                if field == SKIPPED_OBSERVERS and value == 1:
+                    continue
                 with self.subTest(field=field, value=value), self.assertRaises(InvalidWorkload):
                     self.validate({**self.profile(), field: value})
         with self.assertRaises(InvalidWorkload):

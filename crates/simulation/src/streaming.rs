@@ -632,6 +632,8 @@ pub(crate) struct Lifecycle {
     #[serde(skip)]
     pub(crate) projections: crate::explored_map::ProjectionCache,
     #[serde(skip)]
+    pub(crate) footprints: crate::affected_observers::ObserverFootprints,
+    #[serde(skip)]
     pub(crate) recovery_contexts: crate::recovery_context::RecoveryContexts,
     #[serde(skip)]
     pub(crate) discovery_contexts: crate::discovery::DiscoveryContexts,
@@ -667,6 +669,7 @@ impl Default for Lifecycle {
         Self {
             scenes: crate::observation::ActorScenes::default(),
             projections: crate::explored_map::ProjectionCache::default(),
+            footprints: Default::default(),
             recovery_contexts: crate::recovery_context::RecoveryContexts::default(),
             discovery_contexts: crate::discovery::DiscoveryContexts::default(),
             awareness_contexts: Default::default(),
@@ -933,6 +936,11 @@ impl Game {
         region: RegionId,
     ) -> Result<(), GameError> {
         self.freeze_region(region)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thaw_region_for_test(&mut self, region: RegionId) -> Result<(), GameError> {
+        self.thaw_region(region)
     }
 
     fn freeze_region(&mut self, region: RegionId) -> Result<(), GameError> {
