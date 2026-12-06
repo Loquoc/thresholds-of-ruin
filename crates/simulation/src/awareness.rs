@@ -225,6 +225,9 @@ struct AwarenessWitness {
     eligible: Vec<ActorId>,
     hostility: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     personal: Vec<PersonalContactWitness>,
+    /// False once contacts may have changed outside reconciliation, so the
+    /// global comparison above can no longer prove everything settled.
+    settled: bool,
     /// The publication these contacts were reconciled in, so the next
     /// reconciliation can skip observers nothing has reached since.
     base: crate::affected_observers::ChangeBase,
@@ -392,7 +395,8 @@ impl Game {
             .0
             .as_ref()
             .is_some_and(|old| {
-                old.world == world
+                old.settled
+                    && old.world == world
                     && old.actors == actors
                     && old.eligible == observers
                     && old.personal == personal
@@ -436,6 +440,7 @@ impl Game {
             eligible: observers,
             personal,
             hostility: self.combat.hostility.clone(),
+            settled: true,
             base: self.change_base(),
         };
         self.lifecycle.awareness_contexts.0 = tor_world::Shared::new(Some(witness));
@@ -957,7 +962,11 @@ impl Game {
                 }
             }
         }
-        self.lifecycle.awareness_contexts = Default::default();
+        // Listener writes publish their actors, so the base still localizes
+        // them; only the global settled proof is lost.
+        if let Some(witness) = self.lifecycle.awareness_contexts.0.as_mut() {
+            witness.settled = false;
+        }
         Ok(())
     }
 }

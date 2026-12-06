@@ -400,6 +400,12 @@ fn attack_awareness_capture_and_application_do_not_build_full_observations() {
         after.observations, before.observations,
         "capture and revalidation must not construct unrelated full disclosure"
     );
+    // The listener's contacts changed outside reconciliation while no
+    // visibility input did, so the next reconciliation must reconsider it.
+    let before = crate::diagnostics::work_counts();
+    game.reconcile_awareness().unwrap();
+    let after = crate::diagnostics::work_counts();
+    assert!(after.awareness_subject_candidates > before.awareness_subject_candidates);
 }
 
 #[test]
