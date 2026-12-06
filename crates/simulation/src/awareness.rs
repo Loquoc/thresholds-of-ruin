@@ -2,6 +2,7 @@
 //! Location alerts are snapshots, never actor references or identification.
 use crate::{ActorId, Game, GameError};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use tor_world::Location;
 
 const MAX_CONTACTS: usize = 4096;
@@ -217,13 +218,16 @@ struct PersonalContactWitness {
     observer: ActorId,
     contact: Option<(ActorId, crate::perception::ActorReferenceKind)>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 struct AwarenessWitness {
     world: tor_world::PerceptionSnapshot,
     actors: u64,
     eligible: Vec<ActorId>,
     hostility: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     personal: Vec<PersonalContactWitness>,
+    /// The publication these contacts were reconciled in, so the next
+    /// reconciliation can skip observers nothing has reached since.
+    base: crate::affected_observers::ChangeBase,
 }
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AwarenessContexts(tor_world::Shared<Option<AwarenessWitness>>);
@@ -397,67 +401,19 @@ impl Game {
         {
             return Ok(());
         }
-        let witness = AwarenessWitness {
-            world,
-            actors,
-            eligible: observers.clone(),
-            personal,
-            hostility: self.combat.hostility.clone(),
-        };
-        for observer in observers {
+        let unaffected = self.awareness_unaffected(&observers, &personal);
+        let mut reviewed = Vec::with_capacity(observers.len());
+        for &observer in &observers {
             if !self.awareness_eligible(observer) {
                 continue;
             }
-            // Contacts hold only perceived-hostile subjects. An observer with
-            // no engagement and no faction enemy present can perceive none,
-            // whatever it sees, so its view need not be projected at all.
-            if !self.may_perceive_hostility(observer) {
-                crate::diagnostics::awareness_observers_without_hostility();
-                if !self.actors[&observer].awareness.contacts.is_empty() {
-                    self.actors
-                        .get_mut(&observer)
-                        .expect("observer")
-                        .awareness
-                        .contacts = Vec::new();
-                }
+            if unaffected.contains(&observer) {
+                #[cfg(debug_assertions)]
+                self.assert_awareness_unaffected(observer);
+                crate::diagnostics::awareness_observers_unaffected();
                 continue;
             }
-            let (observer_at, subjects) = self.awareness_subjects(observer)?;
-            let mut contacts = Vec::new();
-            for candidate in subjects {
-                let subject = candidate.subject;
-                if !self.perceived_hostile(observer, subject, candidate.disclosure) {
-                    continue;
-                }
-                if contacts.len() == MAX_CONTACTS {
-                    return Err(GameError::InvalidLocation);
-                }
-                // Public projection rows are occupied body cells, not distinct
-                // actors. A visible head still identifies one canonical anchor.
-                let source_at = self.actors[&subject].location;
-                let previous = candidate.previous;
-                let unchanged = previous
-                    .is_some_and(|c| c.observer_at == observer_at && c.source_at == source_at);
-                let unhidden = self.actors[&subject]
-                    .perception()
-                    .continual_stealth
-                    .is_none();
-                let detected = if unhidden || previous.is_some_and(|c| c.detected) {
-                    true
-                } else if unchanged {
-                    previous.expect("receipt").detected
-                } else {
-                    self.resolve_awareness_contest(observer, subject)?
-                };
-                contacts.push(Contact {
-                    subject,
-                    observer_at,
-                    source_at,
-                    detected,
-                });
-            }
-            // Candidates are distinct and in canonical ActorId order; filtering
-            // preserves the strictly ordered persisted contact invariant.
+            let (contacts, projected) = self.reconciled_contacts(observer)?;
             // Reclassification is causal even when its result is unchanged.
             // Avoid publishing a no-op actor write: it would detach snapshots
             // and falsely invalidate independent observer dependencies.
@@ -468,9 +424,120 @@ impl Game {
                     .awareness
                     .contacts = contacts;
             }
+            if projected {
+                reviewed.push(observer);
+            }
         }
+        // Only projected observers have a scene to take a footprint from.
+        self.note_observer_footprints(reviewed)?;
+        let witness = AwarenessWitness {
+            world,
+            actors,
+            eligible: observers,
+            personal,
+            hostility: self.combat.hostility.clone(),
+            base: self.change_base(),
+        };
         self.lifecycle.awareness_contexts.0 = tor_world::Shared::new(Some(witness));
         Ok(())
+    }
+    /// AI observers whose contacts are proven unchanged since the last
+    /// reconciliation: still eligible, with the same personal engagement, and
+    /// with a footprint that no actor or item change since then reaches.
+    /// Reconciling them would roll no contest and write nothing.
+    fn awareness_unaffected(
+        &self,
+        observers: &[ActorId],
+        personal: &[PersonalContactWitness],
+    ) -> BTreeSet<ActorId> {
+        let Some(old) = self.lifecycle.awareness_contexts.0.as_ref() else {
+            return BTreeSet::new();
+        };
+        let Some(scope) = self.changes_since_base(&old.base, []) else {
+            return BTreeSet::new();
+        };
+        let view = self.footprint_view();
+        observers
+            .iter()
+            .zip(personal)
+            .filter(|(observer, witness)| {
+                old.eligible.binary_search(observer).is_ok()
+                    && old
+                        .personal
+                        .binary_search_by_key(*observer, |old| old.observer)
+                        .is_ok_and(|index| old.personal[index] == **witness)
+                    && !scope.observers.contains(observer)
+                    && view.excludes(**observer, &scope.regions)
+            })
+            .map(|(observer, _)| *observer)
+            .collect()
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_awareness_unaffected(&self, observer: ActorId) {
+        let mut shadow = self.clone();
+        let (contacts, _) = crate::diagnostics::uncounted(|| shadow.reconciled_contacts(observer))
+            .expect("shadow awareness reconciliation");
+        assert_eq!(
+            contacts, self.actors[&observer].awareness.contacts,
+            "an observer skipped by awareness reconciliation would change its contacts"
+        );
+        assert_eq!(
+            shadow.rules_rng, self.rules_rng,
+            "an observer skipped by awareness reconciliation would roll a contest"
+        );
+    }
+
+    /// One eligible observer's contacts as reconciliation would set them,
+    /// and whether its view was projected to find them.
+    fn reconciled_contacts(
+        &mut self,
+        observer: ActorId,
+    ) -> Result<(Vec<Contact>, bool), GameError> {
+        // Contacts hold only perceived-hostile subjects. An observer with
+        // no engagement and no faction enemy present can perceive none,
+        // whatever it sees, so its view need not be projected at all.
+        if !self.may_perceive_hostility(observer) {
+            crate::diagnostics::awareness_observers_without_hostility();
+            return Ok((Vec::new(), false));
+        }
+        let (observer_at, subjects) = self.awareness_subjects(observer)?;
+        let mut contacts = Vec::new();
+        for candidate in subjects {
+            let subject = candidate.subject;
+            if !self.perceived_hostile(observer, subject, candidate.disclosure) {
+                continue;
+            }
+            if contacts.len() == MAX_CONTACTS {
+                return Err(GameError::InvalidLocation);
+            }
+            // Public projection rows are occupied body cells, not distinct
+            // actors. A visible head still identifies one canonical anchor.
+            let source_at = self.actors[&subject].location;
+            let previous = candidate.previous;
+            let unchanged =
+                previous.is_some_and(|c| c.observer_at == observer_at && c.source_at == source_at);
+            let unhidden = self.actors[&subject]
+                .perception()
+                .continual_stealth
+                .is_none();
+            let detected = if unhidden || previous.is_some_and(|c| c.detected) {
+                true
+            } else if unchanged {
+                previous.expect("receipt").detected
+            } else {
+                self.resolve_awareness_contest(observer, subject)?
+            };
+            contacts.push(Contact {
+                subject,
+                observer_at,
+                source_at,
+                detected,
+            });
+        }
+        // Candidates are distinct and in canonical ActorId order; filtering
+        // preserves the strictly ordered persisted contact invariant.
+        Ok((contacts, true))
     }
     /// Whether `perceived_hostile` could hold for this observer and any
     /// subject: it needs an engagement, or a faction enemy among the actors.
@@ -677,9 +744,39 @@ impl Game {
         let impact_at = impact
             .then(|| self.actors.get(&target).map(|actor| actor.location))
             .flatten();
+        // A listener hears only within its hearing scene and references only
+        // actors whose bodies it sees, both inside its footprint.
+        let mut reached = BTreeSet::new();
+        self.extend_body_regions(&self.actors, source, &mut reached);
+        reached.extend(impact_at.map(|at| at.region));
+        let unreached: BTreeSet<_> = {
+            let view = self.footprint_view();
+            self.combat
+                .ai
+                .keys()
+                .copied()
+                .filter(|listener| view.excludes(*listener, &reached))
+                .collect()
+        };
         let mut cues = Vec::new();
         for listener in self.combat.ai.keys().copied() {
             if listener == source || !self.awareness_eligible(listener) {
+                continue;
+            }
+            if unreached.contains(&listener) {
+                #[cfg(debug_assertions)]
+                crate::diagnostics::uncounted(|| {
+                    let alert = self.attack_sound_alert(listener, source_at, impact_at);
+                    let view = self.observe_actor_references(listener);
+                    assert!(
+                        matches!(alert, Ok(None))
+                            && view.is_ok_and(|view| {
+                                view.visible_actors.iter().all(|actor| actor.id != source)
+                            }),
+                        "an attack listener outside the footprint would hear or see the attack"
+                    );
+                });
+                crate::diagnostics::attack_listeners_unaffected();
                 continue;
             }
             // Prefer the heard source point; an impact-only witness learns just

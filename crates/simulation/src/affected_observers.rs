@@ -57,13 +57,52 @@ struct Footprint {
     regions: Arc<BTreeSet<RegionId>>,
 }
 
-/// What one transition changed, localized to regions where possible.
+/// What changed since a base, localized to regions where possible.
 #[derive(Debug, Default)]
-struct ChangeScope {
+pub(crate) struct ChangeScope {
     /// Observers affected whatever their footprint.
-    observers: BTreeSet<ActorId>,
+    pub(crate) observers: BTreeSet<ActorId>,
     /// Regions where something an observer can perceive changed.
-    regions: BTreeSet<RegionId>,
+    pub(crate) regions: BTreeSet<RegionId>,
+}
+
+/// An earlier publication that later changes are measured from. Holding it
+/// keeps only shared storage alive; it is a derived witness, never state.
+#[derive(Clone, Debug)]
+pub(crate) struct ChangeBase {
+    generation: Generation,
+    hostility: BTreeMap<String, BTreeSet<String>>,
+    content: Arc<crate::creatures::Content>,
+    selected: Option<ActorId>,
+    actors: crate::actor_store::ActorStore,
+    items: crate::item_store::ItemStore,
+}
+
+/// Footprint lookups for one game under one lock and generation check. Do
+/// not record footprints while a view is held.
+pub(crate) struct FootprintView<'a> {
+    game: &'a Game,
+    index: std::sync::MutexGuard<'a, FootprintIndex>,
+    current: bool,
+}
+
+impl FootprintView<'_> {
+    /// Whether `observer`'s recorded footprint proves that nothing in
+    /// `regions` can reach its perception. False whenever that is unproven:
+    /// without a current entry, for a hallucinating observer, whose
+    /// projection follows its clock, and across planes, whose perception
+    /// reaches actors outside footprints.
+    pub(crate) fn excludes(&self, observer: ActorId, regions: &BTreeSet<RegionId>) -> bool {
+        self.current
+            && self.index.entries.get(&observer).is_some_and(|entry| {
+                Some(entry.stamp) == self.game.actors.mutation_stamp(&observer)
+                    && entry.selected == (self.game.combat.selected == Some(observer))
+                    && entry.regions.is_disjoint(regions)
+            })
+            && self.game.actors.get(&observer).is_some_and(|actor| {
+                crate::hallucination_clock::hallucination_instance(actor).is_none()
+            })
+    }
 }
 
 impl Game {
@@ -72,56 +111,66 @@ impl Game {
     /// out only when its footprint proves nothing it can perceive changed.
     pub fn affected_observers(&self, before: &Game, observers: &[ActorId]) -> Vec<ActorId> {
         let _span = crate::diagnostics::spans::span("affected_observers");
-        let generation = self.footprint_generation();
-        let Some(scope) = self.change_scope(before, &generation) else {
+        let Some(scope) = self.change_scope(before) else {
             return observers.to_vec();
         };
-        let index = self.lifecycle.footprints.lock();
-        let current = index.generation.as_ref() == Some(&generation);
+        let view = self.footprint_view();
         observers
             .iter()
             .copied()
-            .filter(|id| {
-                if !current || scope.observers.contains(id) {
-                    return true;
-                }
-                let Some(entry) = index.entries.get(id) else {
-                    return true;
-                };
-                Some(entry.stamp) != self.actors.mutation_stamp(id)
-                    || entry.selected != (self.combat.selected == Some(*id))
-                    || !entry.regions.is_disjoint(&scope.regions)
-            })
+            .filter(|id| scope.observers.contains(id) || !view.excludes(*id, &scope.regions))
             .collect()
     }
 
-    /// Record `observer`'s footprint from its current ordinary scene. Call it
-    /// for observers that were fully processed, so the next transition can
-    /// skip them when nothing in their footprint changes.
-    pub fn note_observer_footprint(&self, observer: ActorId) -> Result<(), crate::GameError> {
-        let Some(stamp) = self.actors.mutation_stamp(&observer) else {
-            return Ok(());
-        };
-        let scene = self.scene_snapshot_shared(observer)?;
+    /// Record the footprints of `observers` from their current ordinary
+    /// scenes. Call it for observers that were fully processed, so later
+    /// transitions can skip them while nothing in their footprint changes.
+    pub fn note_observer_footprints(
+        &self,
+        observers: impl IntoIterator<Item = ActorId>,
+    ) -> Result<(), crate::GameError> {
         let generation = self.footprint_generation();
+        let mut noted = Vec::new();
+        for observer in observers {
+            let Some(stamp) = self.actors.mutation_stamp(&observer) else {
+                continue;
+            };
+            let regions = self
+                .scene_snapshot_shared(observer)?
+                .footprint_regions(self);
+            noted.push((observer, stamp, regions));
+        }
         let mut index = self.lifecycle.footprints.lock();
         if index.generation.as_ref() != Some(&generation) {
             index.entries.clear();
             index.generation = Some(generation);
         }
-        let Some(regions) = scene.footprint_regions(self) else {
-            index.entries.remove(&observer);
-            return Ok(());
-        };
-        index.entries.insert(
-            observer,
-            Footprint {
-                stamp,
-                selected: self.combat.selected == Some(observer),
-                regions,
-            },
-        );
+        for (observer, stamp, regions) in noted {
+            let Some(regions) = regions else {
+                index.entries.remove(&observer);
+                continue;
+            };
+            index.entries.insert(
+                observer,
+                Footprint {
+                    stamp,
+                    selected: self.combat.selected == Some(observer),
+                    regions,
+                },
+            );
+        }
         Ok(())
+    }
+
+    pub(crate) fn footprint_view(&self) -> FootprintView<'_> {
+        let generation = self.footprint_generation();
+        let index = self.lifecycle.footprints.lock();
+        let current = self.planes.is_none() && index.generation.as_ref() == Some(&generation);
+        FootprintView {
+            game: self,
+            index,
+            current,
+        }
     }
 
     fn footprint_generation(&self) -> Generation {
@@ -131,30 +180,58 @@ impl Game {
         }
     }
 
+    /// This publication as a base for [`Game::changes_since_base`].
+    pub(crate) fn change_base(&self) -> ChangeBase {
+        ChangeBase {
+            generation: self.footprint_generation(),
+            hostility: self.combat.hostility.clone(),
+            content: self.content.clone(),
+            selected: self.combat.selected,
+            actors: self.actors.clone(),
+            items: self.items.clone(),
+        }
+    }
+
     /// `None` when the transition changed something this module does not
     /// localize, so every observer is affected.
-    fn change_scope(&self, before: &Game, generation: &Generation) -> Option<ChangeScope> {
-        if generation.world != before.world.perception_snapshot()
-            || generation.emitters != before.emitter_signature()
-            || self.combat.hostility != before.combat.hostility
-            || !Arc::ptr_eq(&self.content, &before.content)
+    fn change_scope(&self, before: &Game) -> Option<ChangeScope> {
+        let (participants, spatial_owners) = self.event_extension_subjects()?;
+        let mut scope = self.changes_since_base(&before.change_base(), participants)?;
+        scope.observers.extend(spatial_owners);
+        Some(scope)
+    }
+
+    /// Actor, item and selection changes since `base`, localized to the
+    /// regions changed bodies and ground items occupied before and after;
+    /// `extra` names further changed actors. `None` when World perception,
+    /// emitters, hostility or content changed, or when the ledgers cannot
+    /// connect `base` to this game.
+    pub(crate) fn changes_since_base(
+        &self,
+        base: &ChangeBase,
+        extra: impl IntoIterator<Item = ActorId>,
+    ) -> Option<ChangeScope> {
+        if self.footprint_generation() != base.generation
+            || self.combat.hostility != base.hostility
+            || !Arc::ptr_eq(&self.content, &base.content)
         {
             return None;
         }
         let mut scope = ChangeScope::default();
         // Selection is a scene input outside the actor payload.
-        if self.combat.selected != before.combat.selected {
+        if self.combat.selected != base.selected {
             scope.observers.extend(self.combat.selected);
-            scope.observers.extend(before.combat.selected);
+            scope.observers.extend(base.selected);
         }
         let mut subjects: BTreeSet<ActorId> = self
             .actors
-            .changes_since(&before.actors.mutation_cursor())?
+            .changes_since(&base.actors.mutation_cursor())?
             .into_keys()
             .collect();
+        subjects.extend(extra);
         for change in self
             .items
-            .changes_since(&before.items.mutation_cursor())?
+            .changes_since(&base.items.mutation_cursor())?
             .into_values()
         {
             for location in [change.before, change.after].into_iter().flatten() {
@@ -168,35 +245,25 @@ impl Game {
                 }
             }
         }
-        let (participants, spatial_owners) = self.event_extension_subjects()?;
-        subjects.extend(participants);
-        scope.observers.extend(spatial_owners);
-        // A hallucinating observer's projection follows its clock, which
-        // moves without publishing its payload.
-        for (id, actor) in self.actors.iter() {
-            if crate::hallucination_clock::hallucination_instance(actor).is_some()
-                || before
-                    .actors
-                    .get(id)
-                    .and_then(crate::hallucination_clock::hallucination_instance)
-                    .is_some()
-            {
-                scope.observers.insert(*id);
-            }
-        }
         for id in subjects {
             scope.observers.insert(id);
-            for game in [self, before] {
-                game.extend_body_regions(id, &mut scope.regions);
+            for actors in [&self.actors, &base.actors] {
+                self.extend_body_regions(actors, id, &mut scope.regions);
             }
         }
         Some(scope)
     }
 
-    /// Regions of every cell `id`'s body occupies, or of its reference cell
-    /// when the body does not resolve.
-    fn extend_body_regions(&self, id: ActorId, regions: &mut BTreeSet<RegionId>) {
-        let Some(actor) = self.actors.get(&id) else {
+    /// Regions of every cell `id`'s body occupies in `actors`, which must
+    /// share this game's World, or of its reference cell when the body does
+    /// not resolve.
+    pub(crate) fn extend_body_regions(
+        &self,
+        actors: &crate::actor_store::ActorStore,
+        id: ActorId,
+        regions: &mut BTreeSet<RegionId>,
+    ) {
+        let Some(actor) = actors.get(&id) else {
             return;
         };
         regions.insert(actor.location.region);

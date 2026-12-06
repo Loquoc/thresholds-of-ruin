@@ -4849,6 +4849,7 @@ impl Engine {
             profile.perception += perception_started.elapsed();
         }
         // Phase 4: validate projections, then refresh changed navigation inputs.
+        let mut reviewed = Vec::with_capacity(scenes.len());
         for (observer, old_scene, current_scene) in scenes {
             self.game
                 .validate_observer_projection(SimActor(observer.0))
@@ -4879,11 +4880,12 @@ impl Engine {
             if let Some(profile) = profile.as_deref_mut() {
                 profile.action_navigation_reviewed += 1;
             }
-            candidate
-                .game
-                .note_observer_footprint(SimActor(observer.0))
-                .map_err(|_| invalid_archive())?;
+            reviewed.push(SimActor(observer.0));
         }
+        candidate
+            .game
+            .note_observer_footprints(reviewed)
+            .map_err(|_| invalid_archive())?;
         if navigation_refreshed {
             if let Some(profile) = profile.as_deref_mut() {
                 profile.navigation_refreshes += 1;

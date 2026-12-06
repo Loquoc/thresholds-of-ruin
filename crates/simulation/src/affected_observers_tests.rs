@@ -30,9 +30,8 @@ fn corridor(places: &[(u64, i32)]) -> (Game, Vec<ActorId>) {
 }
 
 fn note_all(game: &Game, observers: &[ActorId]) {
-    for observer in observers {
-        game.note_observer_footprint(*observer).unwrap();
-    }
+    game.note_observer_footprints(observers.iter().copied())
+        .unwrap();
 }
 
 fn scene_regions(game: &Game, observer: ActorId) -> BTreeSet<RegionId> {

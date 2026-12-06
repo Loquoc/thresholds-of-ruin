@@ -249,6 +249,8 @@ impl Samples {
             preparation_owner_projections,
             preparation_owner_owned_projections,
             awareness_subject_candidates,
+            awareness_observers_unaffected,
+            attack_listeners_unaffected,
             preparation_residency_proof_hits,
             region_contribution_actor_rebuilds,
             region_contribution_item_rebuilds,
