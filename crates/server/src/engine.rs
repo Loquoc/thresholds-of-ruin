@@ -7060,6 +7060,8 @@ mod presentation_boundary_tests {
             [actor_count; 4],
             "each selected observer completes the same causal boundary duties"
         );
+        // Every observer shares the mover's region, so none is skipped.
+        assert_eq!(profile.action_observers_skipped, 0);
     }
 
     #[test]
