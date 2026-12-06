@@ -1537,6 +1537,7 @@ fn paid_cross_region_entry_then_teleport_trap_preserves_both_real_entries() {
         profiles: BTreeMap::from([(
             "empty".into(),
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![],
             },

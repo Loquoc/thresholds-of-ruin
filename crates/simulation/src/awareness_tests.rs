@@ -289,6 +289,7 @@ fn compact_awareness_reconciliation_matches_cold_contact_order_and_rng() {
                 observer_at: view.location,
                 source_at,
                 detected,
+                lair_adjacent: false,
             });
         }
         contacts.sort_by_key(|c| c.subject);
@@ -323,6 +324,7 @@ fn awareness_reconciliation_projects_actor_rows_without_full_observations() {
             observer_at: game.actors[&OWNER].location,
             source_at: game.actors[&SUBJECT].location,
             detected: true,
+            lair_adjacent: false,
         }]
     );
     assert_eq!(game.rules_rng, rng);
@@ -371,6 +373,7 @@ fn attack_awareness_capture_and_application_do_not_build_full_observations() {
             observer_at: game.actors[&OWNER].location,
             source_at: game.actors[&SUBJECT].location,
             detected: true,
+            lair_adjacent: false,
         }]
     );
     assert_eq!(

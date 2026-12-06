@@ -2,6 +2,7 @@
 
 A marker-only fixture isolates population receipts from combat tuning.
 """
+import json
 import shutil
 import sqlite3
 import subprocess
@@ -9,11 +10,93 @@ import tomllib
 import unittest
 from contextlib import closing
 
-from process_harness import ProcessTestCase, ROOT, SUFFIX, explore_to_stairs, inspect_save, underfoot
+from checkpoint_payload import authoritative_floor_activation, read_checkpoint
+from process_harness import (
+    ProcessTestCase, ROOT, SUFFIX, explore_to_stairs, inspect_save,
+    settle_rogue_action, underfoot,
+)
+from scalar_wire import u64
+from status_condition_package import checkpoint
 from rogue_roster_package import unrelated_fallback
 
 
 class FloorActivationProcess(ProcessTestCase):
+    def test_rogue_quiet_wait_keeps_the_bat_asleep_in_a_styled_dungeon(self):
+        self.check_quiet_wait_and_reload("rogue", seed=1, awake="rogue.emu")
+
+    def test_exploration_quiet_wait_keeps_the_bat_asleep_in_its_birth_room(self):
+        self.check_quiet_wait_and_reload("rogue-exploration", seed=3, awake="rogue.hobgoblin")
+
+    def check_quiet_wait_and_reload(self, scenario_id, *, seed, awake):
+        package = self.directory / scenario_id
+        shutil.copytree(ROOT / "scenarios" / scenario_id, package,
+                        ignore=shutil.ignore_patterns(".compiled"))
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=seed)
+        player, initial = self.client(omit_memory=True)
+        self.assertFalse(initial["state"]["wizard_game"])
+        receipt, = self.private_receipts()
+        self.assertEqual((receipt["scope"], receipt["cause"]), ("dungeon/1", "initial"))
+        population, = [stage["result"] for stage in receipt["decisions"]
+                       if stage["id"] == "rogue.eight_species_foes"]
+        births = [row for row in population["attempts"] if row["kind"] == "placed"]
+        paid = settle_rogue_action(self, player, self.act(player, {"type": "wait"}))
+        before, after = (frame["state"]["observation"] for frame in (initial, paid))
+        self.assertEqual(u64(after["tick"]) - u64(before["tick"]), 100)
+        self.assertEqual(before["combat"]["hp"], after["combat"]["hp"])
+        self.assertEqual(underfoot(initial["state"])["key"], underfoot(paid["state"])["key"])
+        saved = checkpoint(self, player)
+
+        def actor_id(birth):
+            return str(birth["entity"]["id"])
+
+        active = [birth for birth in births if actor_id(birth) in saved["actors"]
+                  and actor_id(birth) not in saved["frozen_at"]]
+        bat, = [birth for birth in active if birth["content"] == "rogue.bat"]
+        control, = [birth for birth in active if birth["content"] == awake]
+        self.assertNotEqual(saved["actors"][actor_id(control)]["location"], control["location"],
+                            "The distinct awake control must actually take its ordinary turn.")
+        current = saved["actors"][actor_id(bat)]
+        self.assertFalse(current["awareness"]["contacts"], "Fixture must not initiate a hostile encounter.")
+        self.assertIsNone(current["awareness"]["alert"], "Fixture must not produce a combat-noise alert.")
+        self.assertIsNone(current["pending"])
+        with closing(sqlite3.connect(self.save.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            _, serialized = read_checkpoint(db)
+        if scenario_id == "rogue":
+            self.assertIn(b'"region_styles"', serialized,
+                          "The production Rogue witness must save its Luau biome dressing.")
+        document = json.loads(serialized)
+        floor = authoritative_floor_activation(document["game"]["floor_activation"], document["shared"])
+        room, = [room for room in floor["scopes"][receipt["scope"]]["rooms"]
+                 if bat["location"] in room["cells"]]
+        self.assertGreater(room["id"], 0)
+        self.assertEqual(current["location"], bat["location"],
+                         "An active, naturally sleeping floor birth must not roam during a quiet wait.")
+
+        self.assertNotIn("natural_rest", saved["actors"][actor_id(control)])
+        rest = current["natural_rest"]
+        self.assertEqual((rest["anchor"], rest["room"], rest["phase"]["phase"]),
+                         (bat["location"], room["id"], "sleeping"))
+
+        def remaining(record, clock):
+            return record["natural_rest"]["phase"]["remaining"] - (clock - record["active_since"])
+
+        left = remaining(current, saved["tick"])
+        self.assertTrue(4400 <= left <= 8900, left)
+        player.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        player, reopened = self.client(omit_memory=True)
+        self.assertDisclosedStateEqual(reopened["state"], paid["state"])
+        persisted = checkpoint(self, player)
+        self.assertEqual(persisted["actors"][actor_id(bat)]["natural_rest"], rest)
+        self.assertEqual(remaining(persisted["actors"][actor_id(bat)], persisted["tick"]), left)
+        self.assertIsNone(settle_rogue_action(self, player, self.act(player, {"type": "wait"}))["error"])
+        continued = checkpoint(self, player)
+        after_second = continued["actors"][actor_id(bat)]
+        self.assertEqual(after_second["location"], bat["location"])
+        self.assertEqual(remaining(after_second, continued["tick"]), left - 100)
+
     def fixture(self):
         package = self.directory / "activation-package"
         shutil.copytree(ROOT / "scenarios/rogue-exploration", package,

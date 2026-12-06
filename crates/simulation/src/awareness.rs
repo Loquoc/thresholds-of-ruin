@@ -20,6 +20,10 @@ struct Contact {
     observer_at: Location,
     source_at: Location,
     detected: bool,
+    // A receipt describes reach when the contact was observed, not reach
+    // to its old location through the bodies occupying the current frame.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    lair_adjacent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -40,6 +44,8 @@ impl<'de> Deserialize<'de> for Contact {
             #[serde(deserialize_with = "crate::public_plan::read_location")]
             source_at: Location,
             detected: bool,
+            #[serde(default)]
+            lair_adjacent: bool,
         }
         let f: Fields = crate::bounded::named_map(d)?;
         if f.subject.0 == 0 || f.subject.0 == u64::MAX {
@@ -50,6 +56,7 @@ impl<'de> Deserialize<'de> for Contact {
             observer_at: f.observer_at,
             source_at: f.source_at,
             detected: f.detected,
+            lair_adjacent: f.lair_adjacent,
         })
     }
 }
@@ -240,6 +247,7 @@ impl Eq for AwarenessContexts {}
 pub(crate) struct AttackAwarenessWitness {
     source: ActorId,
     target: ActorId,
+    reached_target: bool,
     cues: Vec<AttackAwarenessCue>,
 }
 #[derive(Debug)]
@@ -442,7 +450,24 @@ impl Game {
                     .perception()
                     .continual_stealth
                     .is_none();
-                let detected = if unhidden || previous.is_some_and(|c| c.detected) {
+                let lair_adjacent = self.observed_lair_adjacency(observer, observer_at, source_at);
+                let detected = if self.naturally_asleep(observer) {
+                    let entered_adjacent = lair_adjacent
+                        && previous
+                            .is_some_and(|old| source_at != old.source_at && !old.lair_adjacent);
+                    if (previous.is_none() || entered_adjacent)
+                        && self.resolve_awareness_contest_with_edge(
+                            observer,
+                            subject,
+                            i64::from(lair_adjacent),
+                        )?
+                    {
+                        self.wake_from_natural_rest(observer)?;
+                        true
+                    } else {
+                        false
+                    }
+                } else if unhidden || previous.is_some_and(|c| c.detected) {
                     true
                 } else if unchanged {
                     previous.expect("receipt").detected
@@ -454,6 +479,7 @@ impl Game {
                     observer_at,
                     source_at,
                     detected,
+                    lair_adjacent,
                 });
             }
             // Candidates are distinct and in canonical ActorId order; filtering
@@ -497,10 +523,38 @@ impl Game {
                     .is_some_and(|combat| enemies.contains(&combat.identity.faction))
         })
     }
+    fn observed_lair_adjacency(
+        &self,
+        observer: ActorId,
+        observer_at: Location,
+        subject_at: Location,
+    ) -> bool {
+        self.actors[&observer].natural_rest.is_some()
+            && self.natural_wake_adjacent(observer_at, subject_at)
+    }
+
+    fn natural_wake_adjacent(&self, observer: Location, subject: Location) -> bool {
+        // Original Rogue's neighboring floor squares, followed through the
+        // world's ordinary planar reach rather than raw region coordinates.
+        tor_world::Direction::HORIZONTAL.into_iter().any(|dir| {
+            self.reach(observer, dir)
+                .is_some_and(|(at, _)| at == subject)
+        })
+    }
+
     fn resolve_awareness_contest(
         &mut self,
         observer: ActorId,
         subject: ActorId,
+    ) -> Result<bool, GameError> {
+        self.resolve_awareness_contest_with_edge(observer, subject, 0)
+    }
+
+    fn resolve_awareness_contest_with_edge(
+        &mut self,
+        observer: ActorId,
+        subject: ActorId,
+        perception_edge: i64,
     ) -> Result<bool, GameError> {
         use crate::attributes::{Skill, SkillCheck};
         use crate::rules::{CheckActor, OutgoingEdgePolicy};
@@ -543,7 +597,12 @@ impl Game {
                     &[],
                 )
                 .map_err(|_| GameError::Rule(crate::abilities::RuleError::InvalidDefinition))?
-                + actor.derived().perception.skill_edge(skill);
+                + actor.derived().perception.skill_edge(skill)
+                + if role == CheckActor::Target {
+                    perception_edge
+                } else {
+                    0
+                };
             let bonus = SkillCheck {
                 skill,
                 binding: actor.derived().binding(),
@@ -739,6 +798,7 @@ impl Game {
         Ok(AttackAwarenessWitness {
             source,
             target,
+            reached_target: impact_at.is_some(),
             cues,
         })
     }
@@ -759,6 +819,11 @@ impl Game {
                 .is_some_and(|a| a.interaction == crate::rules::Interaction::HostileToTarget)
         {
             return Ok(());
+        }
+        // Only an actual recipient wakes unconditionally. A missed roll still
+        // reached that recipient; an unavailable aim supplied source noise only.
+        if witness.reached_target {
+            self.wake_from_natural_rest(witness.target)?;
         }
         self.apply_attack_awareness(witness)
     }
@@ -795,6 +860,8 @@ impl Game {
         } else {
             self.resolve_awareness_contest(observer, contact.subject)?
         };
+        let lair_adjacent =
+            self.observed_lair_adjacency(observer, contact.observer_at, contact.source_at);
         let mut actor = self.actors.get_mut(&observer).expect("eligible observer");
         let contacts = &mut actor.awareness.contacts;
         let receipt = Contact {
@@ -802,6 +869,7 @@ impl Game {
             observer_at: contact.observer_at,
             source_at: contact.source_at,
             detected,
+            lair_adjacent,
         };
         match contacts.binary_search_by_key(&contact.subject, |entry| entry.subject) {
             Ok(index) => contacts[index] = receipt,
@@ -820,6 +888,25 @@ impl Game {
             if !self.awareness_eligible(cue.listener) {
                 continue;
             }
+            if self.naturally_asleep(cue.listener) {
+                // One independent hearing trial per committed attack, even a
+                // miss. A visible body alone is not an audible attack.
+                if let Some(location) = cue.alert {
+                    let creature = self.creature(cue.listener).ok_or(GameError::UnknownActor)?;
+                    let check = crate::discovery::FrozenDiscoveryCheck::capture_for(
+                        &creature,
+                        cue.listener,
+                    )?;
+                    if check.roll(&mut self.rules_rng, false) >= 10
+                        && self.wake_from_natural_rest(cue.listener)?
+                    {
+                        self.install_location_alert(cue.listener, location)?;
+                    }
+                }
+                // A heard point is not proof of an attacker's identity.
+                // Normal perception can classify combatants after waking.
+                continue;
+            }
             if let Some(location) = cue.alert {
                 self.install_location_alert(cue.listener, location)?;
             }
@@ -836,6 +923,8 @@ impl Game {
                 continue;
             }
             let source_at = self.actors[&witness.source].location;
+            let lair_adjacent =
+                self.observed_lair_adjacency(cue.listener, view.location, source_at);
             let mut actor = self
                 .actors
                 .get_mut(&cue.listener)
@@ -854,6 +943,7 @@ impl Game {
                             observer_at: view.location,
                             source_at,
                             detected: true,
+                            lair_adjacent,
                         },
                     );
                 }
@@ -923,6 +1013,113 @@ mod event_tests {
             );
         }
         assert_eq!(outcomes, [false, true].into());
+    }
+
+    #[test]
+    fn natural_rest_first_contact_and_adjacent_entry_are_distinct_trials() {
+        let mut game = pair();
+        game.teleport(SUBJECT, at(2, 4, 2)).unwrap();
+        let anchor = game.actors[&OWNER].location;
+        let rest = crate::natural_rest::LairRest::new(anchor, 1, 42);
+        game.actors.get_mut(&OWNER).unwrap().natural_rest = Some(rest);
+        let (seed, after_first, after_adjacent) = (0..256)
+            .find_map(|seed| {
+                let mut expected = game.clone();
+                expected.rules_rng = seed;
+                if expected.resolve_awareness_contest(OWNER, SUBJECT).unwrap() {
+                    return None;
+                }
+                let after_first = expected.rules_rng;
+                let mut without_advantage = expected.clone();
+                if without_advantage
+                    .resolve_awareness_contest(OWNER, SUBJECT)
+                    .unwrap()
+                {
+                    return None;
+                }
+                expected
+                    .resolve_awareness_contest_with_edge(OWNER, SUBJECT, 1)
+                    .unwrap()
+                    .then_some((seed, after_first, expected.rules_rng))
+            })
+            .expect("one seed fails the first contest and succeeds at adjacency");
+        game.rules_rng = seed;
+        game.teleport(SUBJECT, at(1, 4, 2)).unwrap();
+        assert!(game.naturally_asleep(OWNER));
+        assert!(!game.actors[&OWNER].awareness.detected(SUBJECT));
+        assert_eq!(game.rules_rng, after_first);
+        game.lifecycle.awareness_contexts = Default::default();
+        game.reconcile_awareness().unwrap();
+        assert_eq!(
+            game.rules_rng, after_first,
+            "no duplicate first-contact trial"
+        );
+        game.teleport(SUBJECT, at(1, 5, 2)).unwrap();
+        assert_eq!(
+            game.rules_rng, after_first,
+            "more movement at range is not entry"
+        );
+        game.teleport(SUBJECT, at(1, 3, 2)).unwrap();
+        assert!(!game.naturally_asleep(OWNER));
+        assert!(game.actors[&OWNER].awareness.detected(SUBJECT));
+        assert_eq!(game.rules_rng, after_adjacent);
+    }
+
+    #[test]
+    fn natural_rest_adjacent_hostile_does_not_reroll_when_its_body_blocks_old_diagonal() {
+        let mut game = pair();
+        let anchor = at(1, 2, 2);
+        let diagonal = at(1, 3, 3);
+        let cardinal = at(1, 3, 2);
+        game.teleport(SUBJECT, at(2, 4, 2)).unwrap();
+        game.set_wall(at(1, 2, 3), true).unwrap();
+        game.actors.get_mut(&OWNER).unwrap().natural_rest =
+            Some(crate::natural_rest::LairRest::new(anchor, 1, 42));
+        assert!(game.actors[&OWNER].awareness.contacts.is_empty());
+        assert!(game.natural_wake_adjacent(anchor, diagonal));
+        let (seed, rolled_rng) = (0..256)
+            .find_map(|seed| {
+                let mut expected = game.clone();
+                expected.rules_rng = seed;
+                (!expected
+                    .resolve_awareness_contest_with_edge(OWNER, SUBJECT, 1)
+                    .unwrap())
+                .then_some((seed, expected.rules_rng))
+            })
+            .expect("one seed fails the first advantaged contest");
+        game.rules_rng = seed;
+        game.teleport(SUBJECT, diagonal).unwrap();
+        assert_eq!(game.rules_rng, rolled_rng);
+        assert!(game.naturally_asleep(OWNER));
+        assert_eq!(
+            game.actors[&OWNER].awareness.contacts[0].source_at,
+            diagonal
+        );
+
+        let bytes = serde_json::to_vec(&game.actors[&OWNER].awareness).unwrap();
+        let restored: Awareness = serde_json::from_slice(&bytes).unwrap();
+        assert!(restored.contacts[0].lair_adjacent);
+        let mut restored_game = game.clone();
+        restored_game.actors.get_mut(&OWNER).unwrap().awareness = restored;
+        restored_game.lifecycle.awareness_contexts = Default::default();
+        for (mode, mut game) in [("live", game), ("restored contact", restored_game)] {
+            game.teleport(SUBJECT, cardinal).unwrap();
+            assert!(game.natural_wake_adjacent(anchor, cardinal));
+            assert!(
+                !game.natural_wake_adjacent(anchor, diagonal),
+                "the subject now blocks the only route to its former square"
+            );
+            assert_eq!(game.actors[&OWNER].awareness.contacts[0].subject, SUBJECT);
+            assert_eq!(
+                game.actors[&OWNER].awareness.contacts[0].source_at,
+                cardinal
+            );
+            assert_eq!(
+                game.rules_rng, rolled_rng,
+                "continuous adjacency must not get an extra trial"
+            );
+            assert!(game.naturally_asleep(OWNER), "{mode}");
+        }
     }
 
     #[test]
@@ -1131,6 +1328,75 @@ mod attack_witness_tests {
         game.configure_ai(OWNER, crate::ai::AiProfile::default())
             .unwrap();
         game
+    }
+
+    #[test]
+    fn sleeper_checks_two_separate_audible_attacks_and_keeps_only_the_heard_point() {
+        let mut game = encounter();
+        let target = spawn(&mut game, "fixture_perception_subject", at(2, 2, 2));
+        let anchor = game.actors[&OWNER].location;
+        game.actors.get_mut(&OWNER).unwrap().natural_rest =
+            Some(crate::natural_rest::LairRest::new(anchor, 1, 42));
+        let creature = game.creature(OWNER).unwrap();
+        let check = crate::discovery::FrozenDiscoveryCheck::capture_for(&creature, OWNER).unwrap();
+        let seed = (0..512)
+            .find(|&seed| {
+                let mut rng = seed;
+                check.roll(&mut rng, false) < 10 && check.roll(&mut rng, false) >= 10
+            })
+            .expect("fixture needs one failure then one success");
+        game.rules_rng = seed;
+        let mut oracle_rng = seed;
+        for expect_awake in [false, true] {
+            let witness = game.capture_attack_awareness(SUBJECT, target).unwrap();
+            let point = game.actors[&SUBJECT].location;
+            assert!(
+                witness
+                    .cues
+                    .iter()
+                    .any(|cue| cue.listener == OWNER && cue.alert == Some(point)),
+                "the committed source sound must genuinely reach the listener"
+            );
+            assert_eq!(check.roll(&mut oracle_rng, false) >= 10, expect_awake);
+            game.apply_attack_awareness(witness).unwrap();
+            assert_eq!(
+                game.rules_rng, oracle_rng,
+                "one fresh hearing roll per attack"
+            );
+            assert_eq!(
+                game.actors[&OWNER].natural_rest.unwrap().phase.sleeping(),
+                !expect_awake
+            );
+            assert_eq!(
+                game.actors[&OWNER].awareness.alert_at(game.tick),
+                expect_awake.then_some(point)
+            );
+            assert!(!game.actors[&OWNER].awareness.detected(SUBJECT));
+        }
+    }
+
+    #[test]
+    fn a_visible_but_inaudible_attack_does_not_roll_a_natural_wake_check() {
+        let mut game = encounter();
+        game.teleport(OWNER, at(1, 0, 2)).unwrap();
+        game.teleport(SUBJECT, at(1, 8, 2)).unwrap();
+        let target = spawn(&mut game, "fixture_perception_subject", at(2, 2, 2));
+        let anchor = game.actors[&OWNER].location;
+        game.actors.get_mut(&OWNER).unwrap().natural_rest =
+            Some(crate::natural_rest::LairRest::new(anchor, 1, 42));
+        let witness = game.capture_attack_awareness(SUBJECT, target).unwrap();
+        assert!(
+            witness
+                .cues
+                .iter()
+                .any(|cue| cue.listener == OWNER && cue.alert.is_none() && cue.reference.is_some()),
+            "must be observable but inaudible"
+        );
+        let before = game.rules_rng;
+        game.apply_attack_awareness(witness).unwrap();
+        assert_eq!(game.rules_rng, before);
+        assert!(game.actors[&OWNER].natural_rest.unwrap().phase.sleeping());
+        assert!(game.actors[&OWNER].awareness.alert.is_none());
     }
 
     #[test]

@@ -2079,11 +2079,15 @@ fn projectile_miss_consumes_incoming_and_conditional_tokens_with_self_return_gro
 }
 
 fn paid_throw_fixture(cursed: bool) -> (Game, Plan, ItemId) {
+    paid_throw_fixture_with_enchantment(cursed, 1000)
+}
+
+fn paid_throw_fixture_with_enchantment(cursed: bool, hit_enchantment: i32) -> (Game, Plan, ItemId) {
     let (mut game, captured) = projectile_throw_fixture(None);
     let item = captured.source.item().unwrap();
     game.items
         .edit(item, |item| {
-            item.condition.hit_enchantment = 1000;
+            item.condition.hit_enchantment = hit_enchantment;
             item.condition.cursed = cursed;
         })
         .unwrap();
@@ -2102,6 +2106,64 @@ fn paid_throw_fixture(cursed: bool) -> (Game, Plan, ItemId) {
         )
         .unwrap();
     (game, plan, item)
+}
+
+#[test]
+fn natural_sleep_distinguishes_a_real_missed_projectile_from_the_vacated_aim() {
+    use crate::combat::CombatEvent;
+    use crate::natural_rest::{LairRest, NaturalRest};
+
+    let target = ActorId(2);
+    let (mut game, plan, _) = paid_throw_fixture_with_enchantment(false, -1000);
+    start_plan(&mut game, &plan);
+    game.configure_ai(target, crate::ai::AiProfile::default())
+        .unwrap();
+    let at = game.actors[&target].location;
+    game.actors.get_mut(&target).unwrap().natural_rest = Some(LairRest::new(at, 1, 42));
+    let health = game.creature(target).unwrap().health();
+    let mut vacated = game.clone();
+    // The already paid aim is unchanged. Move the actor off the flight path,
+    // into an ordinary walkable cell in the separate room.
+    let away = tor_world::Location {
+        region: tor_world::RegionId(2),
+        position: tor_world::Position { x: 4, y: 2, z: 0 },
+    };
+    vacated.teleport(target, away).unwrap();
+    finish_fixture_preparation(&mut vacated);
+    assert!(
+        vacated.combat_events().iter().any(|event| matches!(event,
+            CombatEvent::Effect { effect } if effect.target.is_none()
+                && effect.delivery == crate::combat::EffectDelivery::Projectile
+        )),
+        "the empty arm must still release a visible flight"
+    );
+    assert!(
+        vacated.actors[&target]
+            .natural_rest
+            .unwrap()
+            .phase
+            .sleeping(),
+        "the old aim is not a direct target"
+    );
+
+    finish_fixture_preparation(&mut game);
+    assert!(
+        game.combat_events().iter().any(|event| matches!(event,
+            CombatEvent::Resolved { outcome, .. } if outcome.target == target
+                && outcome.result == OutcomeStatus::Miss && outcome.check.is_some()
+        )),
+        "the other arm must resolve a real attack-roll miss"
+    );
+    assert_eq!(game.creature(target).unwrap().health(), health);
+    assert!(
+        matches!(
+            game.actors[&target].natural_rest.unwrap().phase,
+            NaturalRest::Awake {
+                remaining: 1_200..=2_400
+            }
+        ),
+        "a miss wakes its actual recipient"
+    );
 }
 
 #[test]

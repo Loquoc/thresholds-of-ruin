@@ -127,6 +127,7 @@ fn configured_with_content(
         profiles: BTreeMap::from([(
             "baseline".into(),
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![PopulationStage {
                     id: "foes".into(),
@@ -365,12 +366,13 @@ fn tall_wanderer_uses_ground_anchor_and_keeps_only_finite_spawn_location_lead() 
     let mut game = configured();
     let state = game.floor_activation.as_mut().unwrap();
     let mut plan = (*state.plan).clone();
-    let PopulationContent::Actors { bands, .. } =
-        &mut plan.profiles.get_mut("baseline").unwrap().stages[0].population
-    else {
+    let profile = plan.profiles.get_mut("baseline").unwrap();
+    let PopulationContent::Actors { bands, .. } = &mut profile.stages[0].population else {
         unreachable!()
     };
-    let definition = &mut bands[0].choices[0].actor;
+    let choice = &mut bands[0].choices[0];
+    profile.naturally_resting.push(choice.content.clone());
+    let definition = &mut choice.actor;
     definition.build = Some(crate::creatures::record::BuildRecord::capture(
         &crate::test_creatures::build(crate::test_creatures::species()),
     ));
@@ -391,6 +393,10 @@ fn tall_wanderer_uses_ground_anchor_and_keeps_only_finite_spawn_location_lead() 
         .unwrap()
         .unwrap();
     assert_eq!(game.actors[&id].location.position.z, 0);
+    assert!(
+        game.actors[&id].natural_rest.is_none(),
+        "the same enrolled recipe must spawn awake when chosen by the wandering clock"
+    );
     let alert = game.actors[&id].awareness.alert.unwrap();
     assert_eq!(alert.location, at(1, 1));
     assert_eq!(alert.expires, 1000);
@@ -399,6 +405,10 @@ fn tall_wanderer_uses_ground_anchor_and_keeps_only_finite_spawn_location_lead() 
     assert_eq!(game.actors[&id].awareness.alert_at(1000), None);
     let created = game.create_population_monster(ActorId(1)).unwrap().unwrap();
     assert!(game.actors[&created].awareness.alert.is_none());
+    assert!(
+        game.actors[&created].natural_rest.is_none(),
+        "a spell-created copy of an enrolled recipe must spawn awake"
+    );
 }
 fn wanderer_fixture(
     disposition: crate::behavior::Disposition,

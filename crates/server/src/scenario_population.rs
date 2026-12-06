@@ -140,6 +140,8 @@ fn read_carried_item_pools<'de, D: serde::Deserializer<'de>>(
 #[serde(deny_unknown_fields)]
 pub struct PopulationProfile {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub naturally_resting: Vec<String>,
     pub stages: Vec<PopulationStage>,
 }
 
@@ -802,6 +804,8 @@ impl Package {
             require(
                 label(name)
                     && profile.version == 1
+                    && profile.naturally_resting.len() <= runtime::MAX_NATURAL_REST_RECIPES
+                    && profile.naturally_resting.iter().all(|recipe| label(recipe))
                     && profile.stages.len() <= MAX_STAGES
                     && profile
                         .stages
@@ -1090,10 +1094,13 @@ impl Package {
                         })
                     })
                     .collect::<Result<_, Failure>>()?;
+                let mut naturally_resting = profile.naturally_resting.clone();
+                naturally_resting.sort_unstable();
                 Ok((
                     name.clone(),
                     runtime::PopulationProfile {
                         version: profile.version,
+                        naturally_resting,
                         stages,
                     },
                 ))

@@ -174,13 +174,15 @@ impl Game {
         {
             return Err(GameError::Rule(crate::abilities::RuleError::InvalidPlan));
         }
-        let (ai, plan, numeric_budget_refusal) = decision.map_or((None, None, false), |decision| {
-            (
-                Some((decision.ai, decision.behavior)),
-                decision.plan,
-                decision.numeric_budget_refusal,
-            )
-        });
+        let (ai, plan, numeric_budget_refusal, enter_lair_sleep) =
+            decision.map_or((None, None, false, false), |decision| {
+                (
+                    Some((decision.ai, decision.behavior)),
+                    decision.plan,
+                    decision.numeric_budget_refusal,
+                    decision.enter_lair_sleep,
+                )
+            });
         if self.chosen_ai_escape(id, &action, ai.as_ref().map(|(ai, _)| ai)) {
             if self.next_actor() != Some(id) {
                 return Err(GameError::NotActorsTurn);
@@ -209,7 +211,7 @@ impl Game {
         }
         prepared.validate_movement_context(&self.actors[&id], movement_context)?;
         self.bind_preparation_owner(&mut prepared, intention)?;
-        let outcome = self.commit_action(prepared, ai)?;
+        let outcome = self.commit_action(prepared, ai, enter_lair_sleep)?;
         self.record_projectile_numeric_refusal(id, numeric_budget_refusal);
         Ok(outcome)
     }
@@ -232,6 +234,7 @@ impl Game {
             behavior,
             plan,
             numeric_budget_refusal,
+            enter_lair_sleep,
         } = self
             .choose_executable_ai(id)?
             .ok_or(GameError::Rule(crate::abilities::RuleError::InvalidPlan))?;
@@ -256,7 +259,7 @@ impl Game {
         crate::diagnostics::ai_precommit_ordinary_scenes(
             crate::diagnostics::work_counts().ordinary_scenes - ordinary_scenes,
         );
-        let outcome = self.commit_action(prepared, Some((ai, behavior)))?;
+        let outcome = self.commit_action(prepared, Some((ai, behavior)), enter_lair_sleep)?;
         self.record_projectile_numeric_refusal(id, numeric_budget_refusal);
         Ok((action, outcome))
     }
@@ -276,6 +279,7 @@ impl Game {
         if self.condition_blocks_action(actor, &decision.action) {
             decision.action = Action::Wait;
             decision.plan = None;
+            decision.enter_lair_sleep = false;
             return Ok(Some(decision));
         }
         if decision.plan.is_none() {
@@ -324,6 +328,7 @@ impl Game {
         if unavailable {
             decision.action = Action::Wait;
             decision.plan = None;
+            decision.enter_lair_sleep = false;
         }
         Ok(Some(decision))
     }
@@ -357,9 +362,11 @@ impl Game {
         &mut self,
         mut prepared: PreparedAction,
         ai: Option<(crate::ai::Ai, crate::behavior::Behavior)>,
+        enter_lair_sleep: bool,
     ) -> Result<ActionOutcome, GameError> {
         let tail = std::mem::take(&mut prepared.transfer_tail);
-        let (mut action, additional) = self.commit_action_with_transfers(prepared, ai, &tail)?;
+        let (mut action, additional) =
+            self.commit_action_with_transfers(prepared, ai, enter_lair_sleep, &tail)?;
         action.additional_transfers = additional;
         Ok(action)
     }
@@ -370,6 +377,7 @@ impl Game {
         &mut self,
         mut prepared: PreparedAction,
         ai: Option<(crate::ai::Ai, crate::behavior::Behavior)>,
+        enter_lair_sleep: bool,
         additional: &[(ItemId, Option<u64>)],
     ) -> Result<(ActionOutcome, Vec<OutcomeKind>), GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("commit_action");
@@ -392,6 +400,9 @@ impl Game {
             candidate.combat.ai.insert(id, ai);
             candidate.install_behavior(id, behavior)?;
             candidate.reconcile_recovery_contexts()?;
+        }
+        if enter_lair_sleep {
+            candidate.commit_lair_sleep(id)?;
         }
         candidate.sync_actor_lifecycle(id)?;
         let outcome = candidate.finish_action(prepared, &additional_outcomes)?;
@@ -858,7 +869,7 @@ impl Game {
         let mut stair_landings = Vec::new();
         let (kind, duration) = match action.clone() {
             Action::TransferBatch(batch) => {
-                return self.prepare_transfer_batch(id, actor, &batch, entry)
+                return self.prepare_transfer_batch(id, actor, &batch, entry);
             }
             Action::ExamineTrap { trap } => {
                 let location = self

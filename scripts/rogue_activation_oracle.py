@@ -272,3 +272,14 @@ def reviewed_birth_inventory_activation():
                     if row["archetype"] == "rogue.dagger":
                         row["quantity"] = {"kind": "uniform", "minimum": 2, "maximum": 5}
     return activation
+
+
+def reviewed_natural_rest_activation():
+    """Current authored rest roster without revising prior exact oracles."""
+    activation = reviewed_birth_inventory_activation()
+    activation["profiles"]["rogue.low_depth"]["naturally_resting"] = [
+        "rogue.bat", "rogue.centaur", "rogue.ice_monster", "rogue.jabberwock",
+        "rogue.leprechaun", "rogue.nymph", "rogue.phantom", "rogue.wraith",
+        "rogue.yeti",
+    ]
+    return activation

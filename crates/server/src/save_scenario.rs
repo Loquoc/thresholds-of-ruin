@@ -496,6 +496,12 @@ struct FloorActivation {
 struct PopulationProfile {
     version: u32,
     #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "bounded_stored::<_, String, { tor_simulation::floor_activation::MAX_NATURAL_REST_RECIPES }>"
+    )]
+    naturally_resting: Vec<String>,
+    #[serde(
         serialize_with = "mapped::serialize",
         deserialize_with = "bounded_stored::<_, source::PopulationStage, 32>"
     )]

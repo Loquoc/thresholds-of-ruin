@@ -70,6 +70,20 @@ caught a zero face mask on the door. The world regression exercises both sight
 implementations. Text and ASCII inspect the marks on currently illuminated
 faces.
 
+## Rogue birth sleep and save recovery
+
+The first quiet turn in the real Rogue package let a selected bat roam before
+hostile contact. Keep the paid wait and an awake control in the same witness so
+the test cannot pass merely because no creatures were scheduled. Assert the
+bat still occupies its recorded lair, and that the remaining sleep is unchanged
+by a source-free reopen but decreases on a subsequent paid wait. Exercise both
+Rogue variants; the styled variant also checks that biome dressing is present.
+
+The new scenario field also changes the exact population-source contract. Pin
+its current roster independently and retain the older diagnostic's exact
+awake-only output rather than teaching the source matcher to ignore unknown
+fields.
+
 ## Foreground walls and linked biome rooms
 
 In the north-facing pillar fixture the player can see a creature past a pillar.

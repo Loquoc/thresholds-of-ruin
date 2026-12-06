@@ -231,6 +231,7 @@ mod tests {
                 .unwrap();
         let game = Game::region_corridor(42, 2, content);
         let profile = PopulationProfile {
+            naturally_resting: Vec::new(),
             version: 1,
             stages: vec![stage(true)],
         };
@@ -306,12 +307,14 @@ mod tests {
         // The prior profile calls only fruit food and uses a different threshold.
         // Neither classification nor threshold is inherited by the current policy.
         let current = PopulationProfile {
+            naturally_resting: Vec::new(),
             version: 1,
             stages: vec![policy_stage("current", "ration", 2)],
         };
         for before_increment in [false, true] {
             for receipt_content in ["ration", "fruit"] {
                 let prior = PopulationProfile {
+                    naturally_resting: Vec::new(),
                     version: 1,
                     stages: vec![stage(true), policy_stage("prior-food", "fruit", 9)],
                 };
@@ -373,12 +376,14 @@ mod tests {
     fn identical_food_policies_share_clock_but_conflicting_policies_do_not() {
         let game = history_game(
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![],
             },
             vec![],
         );
         let identical = PopulationProfile {
+            naturally_resting: Vec::new(),
             version: 1,
             stages: vec![
                 policy_stage("a", "ration", 2),
