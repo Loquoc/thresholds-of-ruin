@@ -2864,6 +2864,11 @@ end. Dead-end searches now yield to an unexplored closed doorway. The bot
 opened the door on its next action and left the landing. A door it has
 already passed through still permits the usual corridor-end search.
 
+The return leg had a separate early stop. An Amulet carrier on the same
+sealed landing gave up after three failed searches while its upstairs was
+still hidden. The retry now checks for the staircase needed for the current
+leg. With the upstairs behind the door, the carrier found it and ascended.
+
 ## Preparing an identified scroll of monster confusion
 
 In a seed 4105 stair-retreat trial, the bot carried an identified scroll of

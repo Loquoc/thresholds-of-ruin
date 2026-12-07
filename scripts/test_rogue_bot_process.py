@@ -2610,7 +2610,11 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         reveal = self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18, seed=50, floor=17)
         self.assertEqual(reveal, 4)
 
-    def check_discovered_door(self, *, start_x, walls, dc, seed=42, floor=1):
+    def test_amulet_carrier_searches_for_a_missing_upstairs_behind_a_door(self):
+        self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18,
+                                   seed=50, floor=17, carrying=True)
+
+    def check_discovered_door(self, *, start_x, walls, dc, seed=42, floor=1, carrying=False):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -2622,10 +2626,16 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
                       walls=[[x, y, z] for x, y in walls for z in range(2)],
                       doors=[{"id": 1, "at": [start_x + 1, 2, 0], "height": 2, "open": False,
                               "concealment": {"dc": dc}}])
+        if carrying:
+            contents["manifest"]["characters"][0]["loadout"] = [{"archetype": "rogue.amulet_of_yendor", "quantity": 1}]
+            region["anchors"]["up"] = [start_x + 2, 2, 0]
+            contents["regions"].append({"id": 2, "name": "Upper landing", "size": [3, 3, 2],
+                                        "chamber": True, "anchors": {"down": [1, 1, 0]}})
+            contents["manifest"]["stair_pairs"] = {"exit": {"upper": "2/down", "lower": "1/up"}}
         self.server(scenario=write_package(self, contents, "discover-corridor-door"), seed=seed)
         self.install_bot_extension()
         run = subprocess.run([sys.executable, str(ROOT / "scripts/rogue_o_matic.py"), "--connect", self.address,
-                              "--budget", "7", "--record-decisions"], cwd=self.directory,
+                              "--budget", "12", "--record-decisions"], cwd=self.directory,
                              env={**os.environ, "PYTHONPATH": str(self.directory), "TOR_SERVER_TOKEN": TOKEN},
                              capture_output=True, text=True, timeout=55)
         self.assertEqual(run.returncode, 1, run.stderr)
@@ -2647,6 +2657,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.assertEqual(opened["action"]["type"], "set_door", opened["reason"])
         self.assertEqual(rows[reveal + 1]["previous_intention_phase"], "resolved")
         self.assertTrue(any(d["id"] == opened["action"]["door"] and d["open"] for d in doors(rows[reveal + 1])))
+        if carrying:
+            self.assertTrue(any(row.get("reason") == "ascend" for row in rows), [row.get("reason") for row in rows])
         return reveal
 
     def test_bot_frees_a_cursed_finger_to_wear_a_better_ring(self):

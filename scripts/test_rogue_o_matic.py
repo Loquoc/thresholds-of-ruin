@@ -2407,8 +2407,10 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         player.depth = 17
         player.observe(turn)
         player.search_history.admissions["here"] = 4
-        self.assertEqual(player.explore(turn, player.maps[17], returning=False),
-                         (UseAbility(turn.abilities[0]), "search"))
+        for returning in (False, True):
+            with self.subTest(returning=returning):
+                self.assertEqual(player.explore(turn, player.maps[17], returning=returning),
+                                 (UseAbility(turn.abilities[0]), "search"))
 
     def test_equivalent_wall_searches_prefer_a_route_outside_recent_danger(self):
         ability = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
