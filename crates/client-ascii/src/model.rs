@@ -4422,6 +4422,9 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
                     .into(),
                 );
             }
+            parts.extend(
+                tor_client_common::items::disclosed_wear(item.knowledge).map(str::to_owned),
+            );
             let stats = (!parts.is_empty()).then(|| parts.join(", "));
             let appearance = crate::map::item(&app.palette, item);
             InventoryEntry {
@@ -4430,7 +4433,7 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
                 letter: app.letters.get(&item.id).copied().unwrap_or('?'),
                 glyph: appearance.glyph,
                 color: appearance.color,
-                name: tor_client_common::items::display_item_name(item, None).into_owned(),
+                name: item.name.clone(),
                 quantity: item.quantity,
                 equipped,
                 stats,

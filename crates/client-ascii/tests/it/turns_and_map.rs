@@ -2986,7 +2986,8 @@ fn disclosed_inventory_and_pickup_names_do_not_change_the_selected_instance() {
     app.ready();
     let entries =
         tor_client_ascii::inventory_entries(&app, &app.state.as_ref().unwrap().state().observation);
-    assert_eq!(entries[1].short(), "b - a rusted mail");
+    assert_eq!(entries[1].short(), "b - a mail");
+    assert!(entries[1].long().contains("rusted"));
     assert_eq!(app.input(Input::Key { key: Key::Pickup }), Effect::None);
     assert!(app
         .item_rows()

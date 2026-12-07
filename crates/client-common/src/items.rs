@@ -398,6 +398,24 @@ pub fn display_ground_name(ground: &tor_protocol::GroundItemView) -> Cow<'_, str
     }
 }
 
+/// Surface wear that was actually disclosed for this item.
+pub fn disclosed_wear(knowledge: ItemKnowledge) -> impl Iterator<Item = &'static str> {
+    [
+        knowledge
+            .condition
+            .corrosion
+            .filter(|&value| value > 0)
+            .map(|_| "rusted"),
+        knowledge
+            .condition
+            .armor_deterioration
+            .filter(|&value| value > 0)
+            .map(|_| "worn"),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 fn disclosed_name(name: &str, knowledge: ItemKnowledge, charges: Option<u16>) -> Cow<'_, str> {
     let mut label = String::new();
     match knowledge.buc {
@@ -405,15 +423,9 @@ fn disclosed_name(name: &str, knowledge: ItemKnowledge, charges: Option<u16>) ->
         BucStatus::Uncursed => label.push_str("uncursed "),
         BucStatus::Cursed => label.push_str("cursed "),
     }
-    if knowledge.condition.corrosion.is_some_and(|value| value > 0) {
-        label.push_str("rusted ");
-    }
-    if knowledge
-        .condition
-        .armor_deterioration
-        .is_some_and(|value| value > 0)
-    {
-        label.push_str("worn ");
+    for wear in disclosed_wear(knowledge) {
+        label.push_str(wear);
+        label.push(' ');
     }
     if knowledge.condition.protected == Some(true) {
         label.push_str("rust-protected ");
