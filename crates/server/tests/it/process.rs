@@ -38,12 +38,25 @@ impl Drop for ChildGuard {
 }
 
 fn launch(path: &Path) -> (ChildGuard, String) {
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/two-room");
+    launch_with_scenario(path, Some(&scenario), &[])
+}
+
+fn launch_with_scenario(
+    path: &Path,
+    scenario: Option<&Path>,
+    options: &[&str],
+) -> (ChildGuard, String) {
+    let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_tor-server"));
+    command
+        .args(["--listen", "127.0.0.1:0", "--seed", "42", "--save"])
+        .arg(path)
+        .args(options);
+    if let Some(scenario) = scenario {
+        command.arg("--scenario").arg(scenario);
+    }
     let mut child = ChildGuard(
-        ProcessCommand::new(env!("CARGO_BIN_EXE_tor-server"))
-            .args(["--listen", "127.0.0.1:0", "--seed", "42", "--save"])
-            .arg(path)
-            .arg("--scenario")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/two-room"))
+        command
             .env_remove("TOR_SPECTATOR_TOKEN")
             .env("TOR_SERVER_TOKEN", "process-test-token-not-a-real-secret")
             .stdout(Stdio::piped())
@@ -825,4 +838,154 @@ async fn actual_server_malformed_requests_do_not_publish_or_persist_actions() {
     drop(child);
     let reopened = tor_server::Engine::open(&path, tor_server::Scenario::two_room(42)).unwrap();
     assert_picture_payload(&reopened.state(ActorId(1)).unwrap(), &before);
+}
+
+#[tokio::test]
+async fn actual_server_rogue_quit_ack_survives_a_hard_stop_without_saving_again() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("rogue-quit.db");
+    fn copy_tree(from: &Path, to: &Path) {
+        std::fs::create_dir(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let dest = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &dest);
+            } else {
+                std::fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+    }
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue");
+    let rogue = scratch.path().join("rogue-fixture-source");
+    copy_tree(&source, &rogue);
+    let slow = [
+        "--checkpoint-interval",
+        "0",
+        "--save-target-ms",
+        "30000",
+        "--save-max-ms",
+        "60000",
+    ];
+    let (child, address) = launch_with_scenario(&path, Some(&rogue), &slow);
+
+    async fn attach(address: &str) -> (WireClient, Box<Snapshot>) {
+        let (socket, _) = timeout(Duration::from_secs(5), connect_async(address))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut socket = WireClient::new(socket);
+        let hello = ClientMessage::Hello {
+            protocol: PROTOCOL_VERSION,
+            token: "process-test-token-not-a-real-secret".into(),
+            frontend: "rogue-quit-process".into(),
+        };
+        socket
+            .send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
+            .await
+            .unwrap();
+        assert!(matches!(
+            next_message(&mut socket).await,
+            ServerMessage::Welcome { .. }
+        ));
+        socket
+            .request("attach", Request::Attach { actor: ActorId(1) })
+            .await;
+        let ServerMessage::Snapshot { snapshot, .. } = next_message(&mut socket).await else {
+            panic!("attachment did not publish a snapshot");
+        };
+        (socket, snapshot)
+    }
+
+    async fn ack(socket: &mut WireClient, id: &str) -> RequestReceipt {
+        timeout(Duration::from_secs(6), async {
+            loop {
+                match next_message(socket).await {
+                    ServerMessage::Ack {
+                        request_id,
+                        receipt,
+                        ..
+                    } if request_id == id => break receipt,
+                    ServerMessage::Error {
+                        request_id: Some(request_id),
+                        code,
+                        message,
+                        ..
+                    } if request_id == id => panic!("request failed: {code:?}: {message}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("reply deadline")
+    }
+
+    let (mut client, initial) = attach(&address).await;
+    client.acquire_control("control").await;
+    let quit = Request::Command {
+        context: client.input_context(),
+        branch: initial.branch.clone(),
+        command: Command::ConfirmRogueQuit {},
+    };
+    client.request("quit", quit.clone()).await;
+    let recorded = ack(&mut client, "quit").await;
+    assert!(recorded.entry_id().is_some());
+    // Kill the server immediately, while the client is still connected. No
+    // Save request, socket close, or graceful shutdown may rescue this record.
+    drop(child);
+    drop(client);
+
+    // No original source at its loaded path, and no scenario argument.
+    std::fs::rename(&rogue, scratch.path().join("unavailable-source")).unwrap();
+    let (_reopened, address) = launch_with_scenario(&path, None, &slow);
+    let (mut client, current) = attach(&address).await;
+    assert_eq!(
+        current.state.observation.tick,
+        initial.state.observation.tick
+    );
+    assert!(current
+        .state
+        .observation
+        .combat
+        .as_ref()
+        .is_some_and(|combat| combat.terminal));
+    client.request("quit", quit).await; // stale original input is legal only for the exact retry
+    assert_eq!(ack(&mut client, "quit").await, recorded);
+    client
+        .request(
+            "report",
+            Request::RogueReport {
+                stream: current.context.clone(),
+                branch: current.branch.clone(),
+                query: RogueReportSection::Summary {},
+            },
+        )
+        .await;
+    let header = timeout(Duration::from_secs(6), async {
+        loop {
+            match next_message(&mut client).await {
+                ServerMessage::RogueReport {
+                    request_id,
+                    payload,
+                    ..
+                } if request_id == "report" => match *payload {
+                    RogueReportPayload::Summary { header } => break header,
+                    _ => panic!("finished report summary missing"),
+                },
+                ServerMessage::Error {
+                    request_id: Some(id),
+                    code,
+                    message,
+                    ..
+                } if id == "report" => panic!("report failed: {code:?}: {message}"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("report deadline");
+    assert_eq!(header.ending, RogueReportEnding::Quit);
+    assert_eq!(header.deepest_floor.unwrap().get(), 1);
+    assert_eq!(header.death_tax, Some(0));
+    assert_eq!(header.final_score, header.gold);
 }

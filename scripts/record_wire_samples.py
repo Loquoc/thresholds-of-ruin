@@ -486,6 +486,49 @@ def user_message_outcomes(lines):
     return found
 
 
+class RogueScoringRecordingCase(ProcessTestCase):
+    """Capture the scored run's authorized welcome, durable quit, and report."""
+
+    def runTest(self):
+        self.server(scenario="rogue", spectator=False)
+        captures = []
+
+        def capture(message):
+            if message["type"] in ("welcome", "ack", "rogue_report"):
+                captures.append(message)
+
+        relay = StreamRelay(self.address, on_server_message=capture)
+        self.addCleanup(relay.close)
+        player = self.launch("tor-client-headless", ["--connect", relay.address])
+        initial = self.frame(player, lambda frame: frame["type"] == "ready")
+        self.assertTrue(initial["has_control"])
+        welcome, = [message for message in captures if message["type"] == "welcome"]
+        self.assertIs(welcome["capabilities"]["rogue_scoring"], True)
+
+        quit_request = {
+            "type": "command", "context": initial["input_context"], "branch": initial["branch"],
+            "command": {"type": "confirm_rogue_quit"},
+        }
+        start = len(captures)
+        quit_frame = self.request(player, quit_request)
+        self.assertIsNone(quit_frame["error"])
+        ack, = [message for message in captures[start:] if message["type"] == "ack"]
+
+        report_request = {
+            "type": "rogue_report", "stream": initial["input_context"]["stream"],
+            "branch": initial["branch"], "query": {"section": "summary"},
+        }
+        player.write(json.dumps({"type": "request", "request": report_request}))
+        report = self.frame(player, lambda frame: (frame.get("message") or {}).get("type") == "rogue_report")["message"]
+        self.assertEqual(report["payload"]["section"], "summary")
+        self.assertEqual(report["payload"]["header"]["ending"], "quit")
+        self.samples = (
+            [{"type": "request", "request_id": reply["request_id"], "request": request}
+             for request, reply in [(quit_request, ack), (report_request, report)]],
+            {"zz.rogue_scoring_welcome": welcome, "zz.rogue_quit_ack": ack, "rogue_report": report},
+        )
+
+
 class TutorialRecordingCase(ProcessTestCase):
     """The scripted tutorial's opening lessons and one lesson caused by play."""
     def runTest(self):
@@ -1340,6 +1383,9 @@ class Recorder(ProcessTestCase):
         self.record_personal_conditions(server_samples)
         self.record_persistent_conditions(server_samples)
         self.record_amulet_escape(server_samples)
+        rogue_clients, rogue_server = run_recording_case(RogueScoringRecordingCase(), "samples")
+        self.recorded_client_samples.extend(rogue_clients)
+        server_samples.update(rogue_server)
         self.record_discovery(server_samples)
         from test_growth_failure_process import GrowthFailureProcesses
         rollback = GrowthFailureProcesses("test_rolled_back_growth_preserves_world_and_stays_retired_after_restart")

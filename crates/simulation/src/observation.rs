@@ -1065,15 +1065,12 @@ impl Game {
         eyes: &BTreeSet<Location>,
     ) -> (bool, bool, &'a str, Option<SupplyView>) {
         let actor = &self.actors[&id];
-        let identified = if item.corpse.is_some() {
-            actor.knowledge.contains(&item.spec.identity)
-                || match item.location {
-                    ItemLocation::Carried(owner) => owner == id,
-                    ItemLocation::Ground(location) => eyes.contains(&location),
-                }
-        } else {
-            !item.spec.concealed || actor.knowledge.contains(&item.spec.identity)
-        };
+        let corpse_disclosed = item.corpse.is_some()
+            && match item.location {
+                ItemLocation::Carried(owner) => owner == id,
+                ItemLocation::Ground(location) => eyes.contains(&location),
+            };
+        let identified = item_identity_known(actor, item, corpse_disclosed);
         let anonymous_corpse = item.corpse.is_some() && !identified;
         let name = if identified {
             &item.spec.name
@@ -2126,3 +2123,18 @@ mod awareness_tests;
 #[cfg(test)]
 #[path = "observation_body_tests.rs"]
 mod body_tests;
+
+/// Shared identity disclosure rule. The caller determines whether the
+/// observer owns or can see a corpse at the relevant instant.
+pub(crate) fn item_identity_known(
+    actor: &crate::Actor,
+    item: &crate::Item,
+    corpse_disclosed: bool,
+) -> bool {
+    actor.knowledge.contains(&item.spec.identity)
+        || if item.corpse.is_some() {
+            corpse_disclosed
+        } else {
+            !item.spec.concealed
+        }
+}

@@ -3093,3 +3093,213 @@ fn command_receipt_lookup_is_read_only_and_bound_to_the_original_caller() {
         }
     ));
 }
+
+#[test]
+fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue");
+    let stock = crate::scenario_package::load(&root, 42, None, false).unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let path = storage.path().join("rogue-quit.db");
+    let policy = crate::SavePolicy {
+        checkpoint_interval: 0,
+        target_interval: Duration::from_secs(30),
+        max_unsaved_age: Duration::from_secs(60),
+        ..Default::default()
+    };
+    let actor = ActorId(1);
+    let mut service = Service::new(Engine::open_with_policy(&path, stock, policy).unwrap());
+    let attach = |service: &mut Service, role| {
+        let mut connection = service
+            .connect(
+                &Account {
+                    role,
+                    user: "same-user".into(),
+                    token: "test".into(),
+                    actors: BTreeSet::from([actor]),
+                },
+                "same-frontend".into(),
+            )
+            .unwrap();
+        service.handle(connection.id, "attach".into(), Request::Attach { actor });
+        while connection.messages.try_recv_frame().is_ok() {}
+        connection
+    };
+    let drain = |connection: &mut Connection| {
+        std::iter::from_fn(|| connection.messages.try_recv_frame().ok())
+            .map(|frame| tor_protocol::decode_response(&frame.text).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut owner = attach(&mut service, AccessRole::Player);
+    let mut spectator = attach(&mut service, AccessRole::Spectator);
+    let mut wizard = attach(&mut service, AccessRole::Wizard);
+    service.handle(owner.id, "control".into(), Request::AcquireControl);
+    drain(&mut owner);
+    let input = service.input_context(owner.id).unwrap();
+    let branch = service.engine.branch().clone();
+    let request = Request::Command {
+        context: input.clone(),
+        branch: branch.clone(),
+        command: Command::ConfirmRogueQuit {},
+    };
+    let send = |service: &mut Service, connection: &Connection, request: &Request| {
+        let text = serde_json::to_string(&tor_protocol::ClientMessage::Request {
+            request_id: "quit".into(),
+            request: Box::new(request.clone()),
+        })
+        .unwrap();
+        let tor_protocol::ClientMessage::Request {
+            request_id,
+            request,
+        } = tor_protocol::decode_request(&text).unwrap()
+        else {
+            panic!("expected request")
+        };
+        service.handle(connection.id, request_id, *request);
+    };
+    let is_quit_ack = |m: &ServerMessage| matches!(m, ServerMessage::Ack { request_id, .. } if request_id == "quit");
+    let is_quit_error = |m: &ServerMessage, expected| {
+        matches!(m, ServerMessage::Error { request_id: Some(id), code, .. }
+            if id == "quit" && *code == expected)
+    };
+    let before = service.engine.causal_boundary(actor).unwrap();
+    let mut stale = input.clone();
+    stale.stream.epoch += 1;
+    send(
+        &mut service,
+        &owner,
+        &Request::Command {
+            context: stale,
+            branch,
+            command: Command::ConfirmRogueQuit {},
+        },
+    );
+    assert!(drain(&mut owner)
+        .iter()
+        .any(|m| is_quit_error(m, ErrorCode::StaleContext)));
+    for peer in [&mut spectator, &mut wizard] {
+        send(&mut service, peer, &request);
+        assert!(drain(peer)
+            .iter()
+            .any(|m| is_quit_error(m, ErrorCode::Unauthorized)));
+    }
+    assert_eq!(service.engine.causal_boundary(actor).unwrap(), before);
+
+    // A held SQLite writer reservation makes a false early ACK reproducible.
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    send(&mut service, &owner, &request);
+    assert_eq!(service.engine.causal_boundary(actor).unwrap(), before + 1);
+    assert!(service.engine.rogue_run_report(actor).is_some());
+    let target = service.engine.save_status().accepted_sequence;
+    assert!(target > service.engine.save_status().durable_sequence);
+    assert!(!drain(&mut owner).iter().any(is_quit_ack));
+    // Keep the lock until the write times out. The accepted quit must not
+    // turn a storage failure into an acknowledgment.
+    let blocked = Instant::now();
+    while service.engine.save_status().error.is_none() {
+        assert!(
+            blocked.elapsed() < Duration::from_secs(5),
+            "writer never reported its blocked write"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    service.poll_saves();
+    let blocked = drain(&mut owner);
+    assert!(!blocked.iter().any(is_quit_ack));
+    assert!(blocked
+        .iter()
+        .any(|m| is_quit_error(m, ErrorCode::StorageFailure)));
+    for peer in [&mut spectator, &mut wizard] {
+        send(&mut service, peer, &request);
+        let messages = drain(peer);
+        assert!(messages
+            .iter()
+            .any(|m| is_quit_error(m, ErrorCode::Unauthorized)));
+        assert!(!messages.iter().any(is_quit_ack));
+    }
+    assert_eq!(service.engine.causal_boundary(actor).unwrap(), before + 1);
+    // A fresh owner connection without the original request must not read
+    // a completed report merely because the terminal picture is visible.
+    let mut reader = attach(&mut service, AccessRole::Player);
+    let report = Request::RogueReport {
+        stream: service.input_context(reader.id).unwrap().stream,
+        branch: service.engine.branch().clone(),
+        query: tor_protocol::RogueReportSection::Summary {},
+    };
+    service.handle(reader.id, "pending-report".into(), report.clone());
+    let pending = drain(&mut reader);
+    assert!(
+        pending.iter().any(|m| matches!(m, ServerMessage::Error {
+        request_id: Some(id), code: ErrorCode::SaveBehind, ..
+    } if id == "pending-report")),
+        "{pending:?}"
+    );
+    assert!(!pending
+        .iter()
+        .any(|m| matches!(m, ServerMessage::RogueReport { .. })));
+    writer.execute_batch("COMMIT").unwrap();
+    drop(writer);
+    send(&mut service, &owner, &request); // exact retry, not another quit
+    let started = Instant::now();
+    let receipt = loop {
+        service.poll_saves();
+        let messages = drain(&mut owner);
+        if let Some(receipt) = messages.into_iter().find_map(|m| match m {
+            ServerMessage::Ack {
+                request_id,
+                receipt,
+                ..
+            } if request_id == "quit" => Some(receipt),
+            ServerMessage::Error {
+                request_id: Some(id),
+                code,
+                message,
+                ..
+            } if id == "quit" => {
+                panic!("quit failed: {code:?} {message}");
+            }
+            _ => None,
+        }) {
+            break receipt;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "no durable reply"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(service.engine.save_status().durable_sequence >= target);
+    service.handle(reader.id, "durable-report".into(), report);
+    let messages = drain(&mut reader);
+    assert!(
+        messages
+            .iter()
+            .any(|m| matches!(m, ServerMessage::RogueReport {
+                request_id, payload, ..
+            } if request_id == "durable-report" && matches!(
+                payload.as_ref(), tor_protocol::RogueReportPayload::Summary { header }
+                    if header.ending == tor_protocol::RogueReportEnding::Quit
+            ))),
+        "{messages:?}"
+    );
+    assert!(receipt.entry_id().is_some());
+    assert!(!drain(&mut owner).iter().any(is_quit_ack));
+    assert!(service.pending_saves.is_empty());
+    drop(service);
+
+    let mut reopened = Service::new(Engine::open(&path, Scenario::two_room(0)).unwrap());
+    let mut owner = attach(&mut reopened, AccessRole::Player);
+    // Retry carries the prior attachment/context, without gaining control again.
+    send(&mut reopened, &owner, &request);
+    assert!(drain(&mut owner).iter().any(|m| matches!(m,
+        ServerMessage::Ack { request_id, receipt: saved, .. }
+        if request_id == "quit" && saved == &receipt)));
+    assert_eq!(reopened.engine.causal_boundary(actor).unwrap(), before + 1);
+    assert_eq!(
+        reopened.engine.rogue_run_report(actor).unwrap().ending,
+        tor_simulation::run_policy::RogueEnding::Quit
+    );
+}

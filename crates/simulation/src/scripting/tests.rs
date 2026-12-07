@@ -841,3 +841,401 @@ fn adventure_effects_are_rejected_in_arenas_and_arena_effects_in_adventures() {
     assert!(!game.run_outcome().terminal);
     assert_eq!(game.take_script_report().failures.len(), 1);
 }
+
+#[test]
+fn rogue_accounting_freezes_only_the_first_accepted_terminal_victory() {
+    use crate::{CurrencyKind, ItemClass, ItemSpec};
+    let replies = std::sync::Mutex::new(vec![
+        vec![end_run(RunEnd::Victory, false)],
+        vec![
+            end_run(RunEnd::Victory, true),
+            // Fail the whole root after tentatively ending the run.
+            set_count(4),
+            ScriptEffect::RemoveItem {
+                item: crate::ItemId(999),
+            },
+        ],
+        vec![
+            end_run(RunEnd::Victory, true),
+            end_run(RunEnd::Defeat, true),
+        ],
+    ]);
+    let fake = host(move |_, _| Ok(replies.lock().unwrap().remove(0)));
+    let (mut game, actor) = scripted(vec![bind(HookKind::Moved, FilterKey::Any, 0)], Some(fake));
+    game.configure_rogue_accounting(actor, crate::run_policy::test_dungeon_span())
+        .unwrap();
+    let mut coins = ItemSpec::ordinary("item.coin.gold".parse().unwrap(), "gold coin".into());
+    coins.class = ItemClass::Coin;
+    coins.currency = Some(CurrencyKind::Gold);
+    coins.stackable = true;
+    game.place_item_stack(51, at(1), Some(actor), 19, coins.clone())
+        .unwrap();
+
+    game.act(actor, Action::Move(Direction::East)).unwrap();
+    assert_eq!(game.run_outcome().victor, Some(actor));
+    assert!(!game.run_outcome().terminal);
+    assert!(matches!(
+        game.rogue_accounting().unwrap().phase,
+        crate::run_policy::RogueAccountingPhase::Playing
+    ));
+
+    game.act(actor, Action::Move(Direction::East)).unwrap();
+    assert!(!game.run_outcome().terminal);
+    assert_eq!(game.take_script_report().failures.len(), 1);
+    assert!(matches!(
+        game.rogue_accounting().unwrap().phase,
+        crate::run_policy::RogueAccountingPhase::Playing
+    ));
+
+    game.place_item_stack(52, at(3), Some(actor), 23, coins)
+        .unwrap();
+    game.act(actor, Action::Move(Direction::West)).unwrap();
+    assert!(game.run_outcome().terminal);
+    let crate::run_policy::RogueAccountingPhase::Finished {
+        ending: crate::run_policy::RogueEnding::Victory,
+        inventory: Some(frozen),
+        deepest_floor,
+        payout: Some(payout),
+    } = &game.rogue_accounting().unwrap().phase
+    else {
+        panic!("expected terminal victory input")
+    };
+    assert_eq!(frozen.gold, 42);
+    assert_eq!((payout.death_tax, payout.final_score), (0, 42));
+    assert!(payout.carried_sales.is_empty());
+    assert_eq!(deepest_floor.map(std::num::NonZeroU32::get), Some(1));
+}
+
+#[test]
+fn rogue_accounting_is_explicit_and_unavailable_appraisal_does_not_block_victory() {
+    use crate::{CurrencyKind, ItemClass, ItemSpec};
+    let (mut game, actor) = scripted(
+        vec![bind(HookKind::Moved, FilterKey::Any, 0)],
+        Some(host(|_, _| Ok(vec![end_run(RunEnd::Victory, true)]))),
+    );
+    assert!(game.rogue_accounting().is_none());
+    let old = serde_json::json!({"kind":"adventure","state":{"outcome":{
+        "victor":null,"deceased":null,"terminal":false
+    }}});
+    assert_eq!(serde_json::to_value(&game.combat.run).unwrap(), old);
+    assert_eq!(
+        serde_json::from_value::<crate::run_policy::RunMode>(old).unwrap(),
+        game.combat.run
+    );
+    assert!(game
+        .configure_rogue_accounting(ActorId(99), crate::run_policy::test_dungeon_span())
+        .is_err());
+    assert!(game.rogue_accounting().is_none());
+    game.configure_rogue_accounting(actor, crate::run_policy::test_dungeon_span())
+        .unwrap();
+    assert!(game
+        .configure_rogue_accounting(actor, crate::run_policy::test_dungeon_span())
+        .is_err());
+    let configured = game.clone();
+    assert!(game
+        .configure_run(actor, BTreeSet::from([actor]), BTreeMap::new())
+        .is_err());
+    assert_eq!(game, configured);
+
+    let mut coins = ItemSpec::ordinary("item.coin.gold".parse().unwrap(), "gold coin".into());
+    coins.class = ItemClass::Coin;
+    coins.currency = Some(CurrencyKind::Gold);
+    coins.stackable = true;
+    game.place_item_stack(51, at(1), Some(actor), u64::MAX, coins.clone())
+        .unwrap();
+    game.place_item_stack(52, at(1), Some(actor), 1, coins)
+        .unwrap();
+    game.act(actor, Action::Move(Direction::East)).unwrap();
+    assert_eq!(game.run_outcome().victor, Some(actor));
+    assert!(game.run_outcome().terminal);
+    assert!(matches!(
+        game.rogue_accounting().unwrap().phase,
+        crate::run_policy::RogueAccountingPhase::Finished {
+            ending: crate::run_policy::RogueEnding::Victory,
+            inventory: None,
+            payout: None,
+            ..
+        },
+    ));
+
+    let mut shared = SharedState::default();
+    let saved = game.checkpoint(&mut shared);
+    let mut json = serde_json::to_value(&saved).unwrap();
+    let restored: Snapshot = serde_json::from_value(json.clone()).unwrap();
+    let restored = Game::restore_checkpoint(restored, &shared, game.content().clone()).unwrap();
+    assert_eq!(restored.rogue_accounting(), game.rogue_accounting());
+    assert_eq!(restored.run_outcome(), game.run_outcome());
+
+    let accounting = &mut json["combat"]["run"]["state"]["scoring"];
+    assert!(accounting.is_object());
+    accounting["owner"] = serde_json::json!(99);
+    let forged: Snapshot = serde_json::from_value(json).unwrap();
+    assert!(Game::restore_checkpoint(forged, &shared, game.content().clone()).is_err());
+}
+
+#[test]
+fn rogue_scoring_depth_freezes_actual_player_visits_after_returning_to_floor_one() {
+    use tor_world::{Extent, Passage, ProceduralRegionSpan, Region, World};
+
+    let at = |region, y| Location {
+        region: RegionId(region),
+        position: Position { x: 0, y, z: 0 },
+    };
+    let rooms = [1, 2, 3, 4, 5, 6, 99].map(|id| Region {
+        id: RegionId(id),
+        name: format!("Room {id}"),
+        bounds: Extent::new(1, 3, 1).unwrap(),
+    });
+    let mut world = World::new(rooms.into(), vec![]).unwrap();
+    for (left, right) in [(99, 1), (1, 2), (2, 3), (3, 4)] {
+        for (from, to, direction) in [
+            (left, right, Direction::East),
+            (right, left, Direction::West),
+        ] {
+            world
+                .connect(
+                    Passage {
+                        from: at(from, 1),
+                        direction,
+                        to: at(to, 1),
+                    },
+                    0,
+                )
+                .unwrap();
+        }
+    }
+    let mut game = Game::new(world, 42, crate::test_creatures::content());
+    let owner = game
+        .spawn_actor(at(1, 1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    let other = game
+        .spawn_actor(at(5, 1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    game.actors.get_mut(&other).unwrap().ready_at = 10_000;
+    game.configure_run(owner, BTreeSet::from([owner]), BTreeMap::new())
+        .unwrap();
+    let dungeon = ProceduralRegionSpan::new(RegionId(1), 2, 3).unwrap();
+    game.configure_rogue_accounting(owner, dungeon).unwrap();
+    game.install_scripts(ScriptSetup {
+        handlers: 1,
+        schema: schema(),
+        bindings: vec![bind(HookKind::Moved, FilterKey::Cell(at(1, 2)), 0)],
+        defaults: vec![],
+    })
+    .unwrap();
+    let hook = host(|_, _| Ok(vec![end_run(RunEnd::Victory, true)]));
+    game.set_hook_host(HookPort::new(hook.clone()));
+
+    for (direction, expected) in [
+        (Direction::West, 99),
+        (Direction::East, 1),
+        (Direction::East, 2),
+        (Direction::East, 3),
+        (Direction::East, 4),
+    ] {
+        game.act(owner, Action::Move(direction)).unwrap();
+        assert_eq!(game.actors[&owner].location.region, RegionId(expected));
+    }
+    let roundtrip = |game: &Game| {
+        let mut shared = SharedState::default();
+        let bytes = serde_json::to_vec(&(game.checkpoint(&mut shared), shared)).unwrap();
+        let (snapshot, shared) = serde_json::from_slice(&bytes).unwrap();
+        Game::restore_checkpoint(snapshot, &shared, game.content().clone()).unwrap()
+    };
+    let mut game = roundtrip(&game);
+    assert_eq!(
+        game.actors[&owner].visited,
+        [1, 2, 3, 4, 99].map(RegionId).into()
+    );
+    assert_eq!(game.actors[&other].visited, BTreeSet::from([RegionId(5)]));
+    game.set_hook_host(HookPort::new(hook));
+    for expected in [3, 2, 1] {
+        game.act(owner, Action::Move(Direction::West)).unwrap();
+        assert_eq!(game.actors[&owner].location.region, RegionId(expected));
+    }
+    game.act(owner, Action::Move(Direction::South)).unwrap();
+    let restored = roundtrip(&game);
+    for state in [&game, &restored] {
+        assert!(state.run_outcome().terminal);
+        assert!(matches!(
+            &state.rogue_accounting().unwrap().phase,
+            crate::run_policy::RogueAccountingPhase::Finished { deepest_floor: Some(depth), .. }
+                if depth.get() == 2
+        ));
+    }
+}
+
+#[test]
+fn rogue_victory_keeps_frozen_inventory_when_appraisal_is_unavailable() {
+    use crate::{CurrencyKind, ItemClass, ItemSpec};
+
+    for (gold_on_hand, identity) in [
+        (u64::MAX, "item.amulet.amulet-of-yendor"),
+        (19, "item.test.unpriced-custom-item"),
+    ] {
+        let (mut game, actor) = scripted(
+            vec![bind(HookKind::Moved, FilterKey::Any, 0)],
+            Some(host(|_, _| Ok(vec![end_run(RunEnd::Victory, true)]))),
+        );
+        game.configure_rogue_accounting(actor, crate::run_policy::test_dungeon_span())
+            .unwrap();
+        let mut coins = ItemSpec::ordinary("item.coin.gold".parse().unwrap(), "gold coin".into());
+        coins.class = ItemClass::Coin;
+        coins.currency = Some(CurrencyKind::Gold);
+        coins.stackable = true;
+        game.place_item_stack(51, at(1), Some(actor), gold_on_hand, coins)
+            .unwrap();
+        let loot = ItemSpec::ordinary(identity.parse().unwrap(), "loot".into());
+        game.place_item_stack(52, at(1), Some(actor), 1, loot)
+            .unwrap();
+
+        game.act(actor, Action::Move(Direction::East)).unwrap();
+        assert!(game.run_outcome().terminal);
+        let crate::run_policy::RogueAccountingPhase::Finished {
+            ending: crate::run_policy::RogueEnding::Victory,
+            inventory: Some(input),
+            payout: None,
+            ..
+        } = &game.rogue_accounting().unwrap().phase
+        else {
+            panic!("victory should retain report facts without fabricating a score");
+        };
+        assert_eq!(input.gold, gold_on_hand);
+        assert_eq!(input.items[0].identity.as_str(), identity);
+        let report = game.rogue_run_report(actor).unwrap();
+        assert_eq!(report.gold(), Some(gold_on_hand));
+        assert_eq!(report.final_score(), None);
+        assert_eq!(report.items().unwrap().next().unwrap().sale_value, None);
+
+        let mut shared = SharedState::default();
+        let bytes = serde_json::to_vec(&game.checkpoint(&mut shared)).unwrap();
+        let reopened = Game::restore_checkpoint(
+            serde_json::from_slice(&bytes).unwrap(),
+            &shared,
+            game.content().clone(),
+        )
+        .unwrap();
+        assert_eq!(reopened.rogue_accounting(), game.rogue_accounting());
+    }
+}
+
+#[test]
+fn rogue_confirmed_quit_is_an_owner_only_terminal_result_not_a_save() {
+    use crate::run_policy::{RogueAccountingPhase, RogueEnding, RunError};
+    use crate::{CurrencyKind, GameError, IntentionOrigin, ItemClass, ItemSpec};
+
+    for authored in [RunEnd::Victory, RunEnd::Defeat] {
+        assert_eq!(
+            serde_json::to_value(RogueEnding::from(authored)).unwrap(),
+            serde_json::to_value(authored).unwrap()
+        );
+    }
+    assert!(serde_json::from_value::<RunEnd>(serde_json::json!("quit")).is_err());
+
+    let (mut game, player) = scripted(vec![], None);
+    let not_enabled = game.clone();
+    assert_eq!(
+        game.confirm_rogue_quit(player),
+        Err(GameError::Run(RunError::InvalidControl))
+    );
+    assert_eq!(game, not_enabled);
+    game.configure_rogue_accounting(player, crate::run_policy::test_dungeon_span())
+        .unwrap();
+    let mut coins = ItemSpec::ordinary("item.coin.gold".parse().unwrap(), "gold coin".into());
+    coins.class = ItemClass::Coin;
+    coins.currency = Some(CurrencyKind::Gold);
+    coins.stackable = true;
+    game.place_item_stack(51, at(1), Some(player), 19, coins)
+        .unwrap();
+    let amulet = ItemSpec::ordinary(
+        "item.amulet.amulet-of-yendor".parse().unwrap(),
+        "Amulet of Yendor".into(),
+    );
+    let amulet = game
+        .place_item_stack(52, at(1), Some(player), 1, amulet)
+        .unwrap();
+
+    let reopen = |game: &Game| {
+        let mut shared = SharedState::default();
+        let saved = serde_json::to_vec(&game.checkpoint(&mut shared)).unwrap();
+        Game::restore_checkpoint(
+            serde_json::from_slice(&saved).unwrap(),
+            &shared,
+            game.content().clone(),
+        )
+        .unwrap()
+    };
+    game = reopen(&game);
+    assert!(!game.run_outcome().terminal);
+    assert!(matches!(
+        game.rogue_accounting().unwrap().phase,
+        RogueAccountingPhase::Playing
+    ));
+
+    let before = game.clone();
+    assert_eq!(
+        game.confirm_rogue_quit(ActorId(99)),
+        Err(GameError::Run(RunError::InvalidControl))
+    );
+    assert_eq!(game, before);
+
+    game.admit_intention(player, Action::Wait, IntentionOrigin::Human)
+        .unwrap();
+    let queued = game.clone();
+    assert_eq!(
+        game.confirm_rogue_quit(player),
+        Err(GameError::Run(RunError::InvalidControl))
+    );
+    assert_eq!(game, queued);
+    game.execute_next_intention().unwrap().outcome.unwrap();
+    let before_quit = game.clone();
+
+    game.confirm_rogue_quit(player).unwrap();
+    assert!(game.run_outcome().terminal);
+    assert_eq!(game.run_outcome().deceased, None);
+    assert_eq!(game.run_outcome().victor, None);
+    assert_eq!(game.next_actor(), None);
+    assert!(game.execute_next_intention().is_none());
+    let report = game.rogue_run_report(player).unwrap();
+    assert_eq!(report.ending, RogueEnding::Quit);
+    assert_eq!(report.final_score(), Some(19));
+    assert_eq!(report.items().unwrap().next().unwrap().sale_value, None);
+
+    let RogueAccountingPhase::Finished {
+        ending: RogueEnding::Quit,
+        inventory: Some(input),
+        payout: Some(paid),
+        deepest_floor: Some(depth),
+    } = &game.rogue_accounting().unwrap().phase
+    else {
+        panic!("expected a terminal quit with payout");
+    };
+    assert_eq!(depth.get(), 1);
+    assert_eq!(input.gold, 19);
+    assert_eq!(input.items[0].item, amulet);
+    assert_eq!((paid.death_tax, paid.final_score), (0, 19));
+    assert!(paid.carried_sales.is_empty());
+    let mut without_terminal = game.clone();
+    without_terminal.combat.run = before_quit.combat.run.clone();
+    assert_eq!(
+        without_terminal, before_quit,
+        "only terminal accounting may change"
+    );
+
+    let mut reopened = reopen(&game);
+    assert_eq!(reopened.rogue_accounting(), game.rogue_accounting());
+    assert_eq!(reopened.run_outcome(), game.run_outcome());
+    assert_eq!(
+        reopened.confirm_rogue_quit(player),
+        Err(GameError::Run(RunError::Finished))
+    );
+    assert_eq!(
+        reopened.admit_intention(player, Action::Wait, IntentionOrigin::Human),
+        Err(GameError::Run(RunError::Finished))
+    );
+    assert_eq!(
+        reopened.act(player, Action::Wait),
+        Err(GameError::NotActorsTurn)
+    );
+    assert_eq!(reopened, reopen(&game));
+}

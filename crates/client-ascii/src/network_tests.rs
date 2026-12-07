@@ -1093,3 +1093,154 @@ async fn silent_chart_continuation_timeout_notifies_ui_without_disconnecting_or_
     worker.await.unwrap();
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn rogue_quit_ignores_interim_picture_and_retries_after_storage_failure() {
+    let mut initial = timeout_chart_snapshot();
+    initial.has_control = true;
+    initial.readiness.admission = true;
+    let actor = initial.actor;
+    let branch = initial.branch.clone();
+    let mut terminal = initial.clone();
+    terminal.context = terminal.context.next_reset().unwrap();
+    terminal.has_control = false;
+    terminal.readiness.admission = false;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        assert!(matches!(
+            receive(&mut socket).await,
+            ClientMessage::Hello { .. }
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Welcome {
+                protocol: PROTOCOL_VERSION,
+                capabilities: ServerCapabilities::new(MAX_RESPONSE_BYTES as u32, 16),
+                user: "test".into(),
+                actors: vec![actor],
+                role: AccessRole::Player,
+            },
+        )
+        .await;
+        assert!(
+            matches!(receive(&mut socket).await, ClientMessage::Request { request, .. }
+            if matches!(*request, Request::Attach { .. }))
+        );
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id: "attach".into(),
+                snapshot: Box::new(initial),
+            },
+        )
+        .await;
+        let first = receive(&mut socket).await;
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = &first
+        else {
+            panic!("expected quit request");
+        };
+        assert!(matches!(
+            &**request,
+            Request::Command {
+                command: tor_protocol::Command::ConfirmRogueQuit {},
+                ..
+            }
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id: "terminal-picture".into(),
+                snapshot: Box::new(terminal.clone()),
+            },
+        )
+        .await;
+        let receipt = |entry_id| RequestReceipt::Immediate {
+            actor,
+            branch: terminal.branch.clone(),
+            entry_id,
+        };
+        // Neither another command's commit nor ordinary Save's entry-less
+        // confirmation can complete a quit.
+        for (id, entry) in [
+            ("other", Some(EntryId("2".into()))),
+            (request_id.as_str(), None),
+        ] {
+            send(
+                &mut socket,
+                ServerMessage::Ack {
+                    context: terminal.reply_context(),
+                    request_id: id.into(),
+                    receipt: receipt(entry),
+                },
+            )
+            .await;
+        }
+        send(
+            &mut socket,
+            ServerMessage::Error {
+                scope: ErrorScope::Attached {
+                    context: terminal.reply_context(),
+                },
+                request_id: Some(request_id.clone()),
+                code: ErrorCode::StorageFailure,
+                message: "writer blocked".into(),
+            },
+        )
+        .await;
+        assert_eq!(receive(&mut socket).await, first);
+        send(
+            &mut socket,
+            ServerMessage::Ack {
+                context: terminal.reply_context(),
+                request_id: request_id.clone(),
+                receipt: receipt(Some(EntryId("3".into()))),
+            },
+        )
+        .await;
+    });
+    let mut connection = Connection::connect(address, "token".into(), actor, "test")
+        .await
+        .unwrap();
+    let (tx, events) = mpsc::sync_channel(32);
+    let mut palette = (None, false);
+    let mut pending = None;
+    let input = connection.state.input_context();
+    let reply = confirm_rogue_quit(
+        &mut connection,
+        &mut palette,
+        &mut pending,
+        &input,
+        &branch,
+        &tx,
+    )
+    .await;
+    assert_eq!(reply, RogueQuitReply::Retry("writer blocked".into()));
+    assert!(pending.is_some());
+    assert!(!connection.state.has_control());
+    assert!(events
+        .try_iter()
+        .any(|event| matches!(event, Event::Snapshot(_))));
+    let current = connection.state.input_context();
+    assert_ne!(input, current);
+    assert_eq!(
+        confirm_rogue_quit(
+            &mut connection,
+            &mut palette,
+            &mut pending,
+            &current,
+            &branch,
+            &tx
+        )
+        .await,
+        RogueQuitReply::Confirmed,
+    );
+    assert!(pending.is_none());
+    server.await.unwrap();
+}

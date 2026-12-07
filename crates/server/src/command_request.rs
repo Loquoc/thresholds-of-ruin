@@ -114,6 +114,9 @@ impl Command {
             | Command::Act {
                 expected_boundary, ..
             } => Some((*expected_boundary, "Refresh the observation before acting")),
+            Command::ConfirmRogueQuit { expected_boundary } => {
+                Some((*expected_boundary, "Refresh before abandoning the run"))
+            }
             Command::Travel {
                 expected_boundary, ..
             } => Some((*expected_boundary, "Refresh before travelling")),

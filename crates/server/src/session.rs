@@ -13,6 +13,11 @@ mod chart_pages;
 mod commands;
 #[path = "map_page_session.rs"]
 mod map_pages;
+#[path = "rogue_report_session.rs"]
+mod rogue_report_session;
+pub use rogue_report_session::{
+    RogueReportPage, RogueReportRows, RogueReportSection, RogueReportSummary,
+};
 #[path = "presentation_history.rs"]
 mod presentation_history;
 use presentation_history::{IssuedPresentation, PresentationHistory};
@@ -168,6 +173,7 @@ enum RequestReply {
     Receipt(RequestReceipt),
     CommandReceipt(Option<RequestReceipt>),
     History(HistoryPage),
+    RogueReport(Box<tor_protocol::RogueReportPayload>),
     Discoveries(Vec<tor_protocol::ItemDiscoveryView>),
     Palette(PaletteUpdate),
     CreatureInspection(Box<CreatureInspectionView>),
@@ -205,6 +211,11 @@ impl RequestReply {
                 context,
                 request_id,
                 rows,
+            },
+            Self::RogueReport(payload) => ServerMessage::RogueReport {
+                context,
+                request_id,
+                payload,
             },
             Self::History(page) => ServerMessage::History {
                 context,
@@ -259,6 +270,16 @@ enum ProcessedRequest {
     Published,
     /// Persistence owns completion; poll it at the common publication boundary.
     SaveQueued,
+    /// Unlike ordinary acceptance, quit replies only after durable storage.
+    QuitQueued(RequestReceipt),
+}
+
+struct PendingSave {
+    client: u64,
+    request_id: String,
+    target: u64,
+    queued: std::time::Instant,
+    quit_receipt: Option<RequestReceipt>,
 }
 
 /// One ephemeral read capability, discarded on reset/disconnect or replacement.
@@ -397,7 +418,10 @@ pub struct Service {
     broadcasting_travel: bool,
     engine: Engine,
     /// Client, request, target sequence and when it was queued.
-    pending_saves: Vec<(u64, String, u64, std::time::Instant)>,
+    pending_saves: Vec<PendingSave>,
+    // Freshly committed quit endings may be visible in the ordinary terminal
+    // picture before storage finishes. Reports must not imply durability.
+    rogue_quit_report_fences: BTreeMap<ActorId, (BranchId, u64)>,
     save_warning: Option<String>,
     /// How long an explicit save waits for durability before `SaveBehind`.
     save_reply_wait: std::time::Duration,
@@ -476,6 +500,7 @@ impl Service {
             broadcasting_travel: false,
             engine,
             pending_saves: Vec::new(),
+            rogue_quit_report_fences: BTreeMap::new(),
             save_reply_wait: SAVE_REPLY_WAIT,
             save_warning,
             clients: BTreeMap::new(),
@@ -562,11 +587,16 @@ impl Service {
                 reported_execution_failure: None,
             },
         );
+        let mut capabilities = self.outbound.capabilities();
+        capabilities.rogue_scoring = account.role == AccessRole::Player
+            && actors
+                .iter()
+                .any(|&actor| self.engine.has_rogue_accounting(actor));
         self.send(
             id,
             ServerMessage::Welcome {
                 protocol: PROTOCOL_VERSION,
-                capabilities: self.outbound.capabilities(),
+                capabilities,
                 user: account.user.clone(),
                 actors,
                 role: account.role,
@@ -630,6 +660,9 @@ impl Service {
             }
             Ok(ProcessedRequest::Published) => {}
             Ok(ProcessedRequest::SaveQueued) => unreachable!("handled by persistence"),
+            Ok(ProcessedRequest::QuitQueued(receipt)) => {
+                self.queue_quit_reply(id, request_id, receipt);
+            }
             Err(error) => self.send(
                 id,
                 ServerMessage::Error {
@@ -725,6 +758,15 @@ impl Service {
                 .engine
                 .lookup_command_receipt(&user, &frontend, actor, &command_request_id)
                 .map(|receipt| ProcessedRequest::Reply(RequestReply::CommandReceipt(receipt))),
+            Request::RogueReport {
+                stream,
+                branch,
+                query,
+            } => self
+                .rogue_report_payload(id, &stream, &branch, query)
+                .map(|payload| {
+                    ProcessedRequest::Reply(RequestReply::RogueReport(Box::new(payload)))
+                }),
             Request::Chart { query } => self
                 .prepare_chart_page(id, query)
                 .map(|transfer| ProcessedRequest::Chart(Box::new(transfer))),
@@ -745,15 +787,20 @@ impl Service {
                     .unwrap_or(ProcessedRequest::Published))
             }
             Request::Save => {
-                if self.pending_saves.iter().any(|(client, ..)| *client == id) {
+                if self.pending_saves.iter().any(|save| save.client == id) {
                     return Err(Failure::new(
                         ErrorCode::InvalidRequest,
                         "A save is already pending",
                     ));
                 }
                 let target = self.engine.request_save();
-                self.pending_saves
-                    .push((id, request_id.into(), target, std::time::Instant::now()));
+                self.pending_saves.push(PendingSave {
+                    client: id,
+                    request_id: request_id.into(),
+                    target,
+                    queued: std::time::Instant::now(),
+                    quit_receipt: None,
+                });
                 Ok(ProcessedRequest::SaveQueued)
             }
             Request::AcquireControl => {
@@ -2153,7 +2200,24 @@ impl Service {
 
     fn publish_reply(&mut self, id: u64, request_id: String, reply: RequestReply) {
         if let Some(context) = self.reply_context(id) {
-            self.send(id, reply.message(request_id, context));
+            let message = reply.message(request_id, context);
+            if let ServerMessage::RogueReport { request_id, .. } = &message {
+                let limit = tor_protocol::response_limit(&message)
+                    .min(self.outbound.capabilities().max_response_bytes as usize);
+                if !tor_protocol::encoded_length(&message, limit).is_ok_and(|size| size.is_some()) {
+                    self.send(
+                        id,
+                        ServerMessage::Error {
+                            scope: self.error_scope(id),
+                            request_id: Some(request_id.clone()),
+                            code: ErrorCode::ResourceLimit,
+                            message: "Rogue report page exceeds response limit".into(),
+                        },
+                    );
+                    return;
+                }
+            }
+            self.send(id, message);
         }
     }
 
@@ -2267,11 +2331,41 @@ impl Service {
         self.engine.save_status().overdue
     }
 
+    fn queue_quit_reply(&mut self, id: u64, request_id: String, receipt: RequestReceipt) {
+        if let Some(waiting) = self.pending_saves.iter().find(|save| save.client == id) {
+            if waiting.request_id != request_id || waiting.quit_receipt.as_ref() != Some(&receipt) {
+                self.send(
+                    id,
+                    ServerMessage::Error {
+                        scope: self.error_scope(id),
+                        request_id: Some(request_id),
+                        code: ErrorCode::InvalidRequest,
+                        message: "A save is already pending".into(),
+                    },
+                );
+            }
+            return;
+        }
+        // Include the complete prefix currently accepted by the writer. It
+        // contains this quit even when recovering a previously accepted reply.
+        let target = self.engine.request_save();
+        self.pending_saves.push(PendingSave {
+            client: id,
+            request_id,
+            target,
+            queued: std::time::Instant::now(),
+            quit_receipt: Some(receipt),
+        });
+        self.poll_saves();
+    }
+
     pub(crate) fn poll_saves(&mut self) {
         self.settled_views = None;
         self.expire_attachments();
         let clients_before_warnings = self.clients.len();
         let status = self.engine.save_status();
+        self.rogue_quit_report_fences
+            .retain(|_, (_, sequence)| *sequence > status.durable_sequence);
         let warning = status.error.clone().or_else(|| {
             status.overdue.then(|| {
                 "Saving is behind schedule; recent play may be lost if the server stops.".into()
@@ -2315,14 +2409,21 @@ impl Service {
         }
         self.refresh_readiness();
         let clients = self.clients.len();
-        for (id, request_id, target, queued) in pending {
+        for save in pending {
+            let PendingSave {
+                client: id,
+                request_id,
+                target,
+                queued,
+                quit_receipt,
+            } = save;
             if !self.clients.contains_key(&id) {
                 continue;
             }
             match save_reply(&status, target, queued.elapsed(), self.save_reply_wait) {
                 SaveReply::Durable => {
                     self.engine.survival_save_barrier(status.durable_sequence);
-                    if let Some(receipt) = self.session_receipt(id) {
+                    if let Some(receipt) = quit_receipt.or_else(|| self.session_receipt(id)) {
                         self.publish_reply(id, request_id, RequestReply::Receipt(receipt));
                     }
                 }
@@ -2347,7 +2448,9 @@ impl Service {
                         ),
                     },
                 ),
-                SaveReply::Wait => self.pending_saves.push((id, request_id, target, queued)),
+                SaveReply::Wait => self.pending_saves.push(PendingSave {
+                    client: id, request_id, target, queued, quit_receipt,
+                }),
             }
         }
         if self.clients.len() != clients {

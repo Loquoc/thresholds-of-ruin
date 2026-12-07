@@ -1,7 +1,7 @@
 //! Connection envelopes, requests, stream updates and server replies.
 use super::*;
 
-/// Static limits of this authenticated server. Available capacity is not
+/// Static limits and enabled features of this authenticated server. Available capacity is not
 /// advertised: it can change between welcome and the next request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -12,6 +12,8 @@ pub struct ServerCapabilities {
     pub max_snapshot_bytes: u32,
     pub max_connections: u32,
     pub max_history_page_entries: u32,
+    /// This player account can attach to the owner of a scored Rogue run.
+    pub rogue_scoring: bool,
 }
 
 impl ServerCapabilities {
@@ -24,6 +26,7 @@ impl ServerCapabilities {
             max_snapshot_bytes: crate::MAX_SNAPSHOT_BYTES as u32,
             max_connections,
             max_history_page_entries: MAX_HISTORY_PAGE as u32,
+            rogue_scoring: false,
         }
     }
 
@@ -140,6 +143,12 @@ pub enum Request {
     /// Find an accepted command by its original request ID in this caller's namespace.
     CommandReceipt {
         command_request_id: String,
+    },
+    /// Read one immutable report section for this player's current terminal run.
+    RogueReport {
+        stream: StreamContext,
+        branch: BranchId,
+        query: RogueReportSection,
     },
     /// Read-only appearance mappings learned by the attached actor.
     Discoveries,
@@ -378,6 +387,11 @@ pub enum ServerMessage {
         request_id: String,
         page: Box<crate::chart_pages::ChartPage>,
     },
+    RogueReport {
+        context: ReplyContext,
+        request_id: String,
+        payload: Box<RogueReportPayload>,
+    },
     /// No receipt is disclosed for an unknown or out-of-scope command.
     CommandReceipt {
         context: ReplyContext,
@@ -495,6 +509,7 @@ impl ServerMessage {
             | Self::AbilityWeaponPreview { context, .. }
             | Self::MapPage { context, .. }
             | Self::ChartPage { context, .. }
+            | Self::RogueReport { context, .. }
             | Self::CommandReceipt { context, .. }
             | Self::Discoveries { context, .. }
             | Self::CreatureCatalog { context, .. }
