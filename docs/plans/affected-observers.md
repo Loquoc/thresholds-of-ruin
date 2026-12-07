@@ -293,4 +293,9 @@ These are the next candidates after this work, each needing its own evidence:
   skips unchanged owners, but each remaining visit still costs the same;
 - boundary retention drops, now 2.1%: a retired rewind boundary is the last
   owner of every table its later states replaced;
-- the server's per-command intention lifecycle map copy, 1.8%.
+- the server's intention lifecycle map copy, 1.8%. Done: the copy was not
+  per command but in journal indexing on open and restore, where every
+  record's rewind snapshot copied each actor's phases. Phases are now shared
+  per actor, so a record copies only the actor it changes. On the 16-step
+  active-mob bench, `index_journal` fell from 0.41B to 0.09B instructions
+  and the run from 18.41B to 18.13B.
