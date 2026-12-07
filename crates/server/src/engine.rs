@@ -1779,15 +1779,13 @@ mod phase_timer_tests {
             "only the selected phase changes"
         );
 
-        let mut absent: Option<&mut CommandProfile> = None;
+        let absent: Option<&mut CommandProfile> = None;
         let timer = PhaseTimer::start(&absent);
         assert!(
             timer.0.is_none(),
             "an unprofiled phase never reads the clock"
         );
-        assert!(timer
-            .stop(absent.as_deref_mut(), |p| &mut p.input_generation)
-            .is_none());
+        assert!(timer.stop(absent, |p| &mut p.input_generation).is_none());
     }
 }
 
