@@ -2941,3 +2941,24 @@ at a reported distance of 19. Replaying that decision with a wait instead
 of a weapon change gave the same death tick in both branches with newly
 initialized map memory. That comparison provides no survival advantage
 for suppressing the switch.
+
+### A visible body can block a route to supplies
+
+On seed 4105, the bot repeatedly walked between two adjacent squares on
+floor 15 for 3,300 ticks. Restoring the public observations at ticks
+694,086, 694,186 and 694,286 reproduced the west, east, west supply
+decisions. Each observation placed an unnamed body on the scroll of
+identify scroll. The simulation discloses an invisible creature as an
+anonymous contact when the observer senses its position. The router
+checked bodies on its first step but then searched through the occupied
+square when considering a longer route.
+
+The route search now uses disclosed bodies throughout the current route,
+including diagonal corners. Replaying those three observations switched
+all three decisions to exploration. A live two-client check moved a guard
+off a pile, then verified that the bot could immediately route to the pile
+and step onto it. The floor map retains no occupancy after the current turn.
+
+The original campaign reached floor 21 and stopped after 10,608 actions
+with a client observation error. Its final trace includes a retreat upstairs
+at tick 1,107,793. This run provides no terminal gameplay outcome.

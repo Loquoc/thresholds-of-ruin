@@ -146,12 +146,14 @@ class FloorMap:
             return False
         return sum(self.cells[neighbor].wall for neighbor in sides.values()) == 3
 
-    def _passages_from(self, key: str) -> Iterator[str]:
+    def _passages_from(self, key: str, occupied: Set[str] = frozenset()) -> Iterator[str]:
         """Use current terrain for both the destination and any diagonal corners."""
         for link in self._links.get(key, {}).values():
             if self.cells[link.destination].wall:
                 continue
-            if link.corners and any(self.cells[k].wall or self.cells[k].closed_door for k in link.corners):
+            if link.corners and any(
+                self.cells[k].wall or self.cells[k].closed_door or k in occupied for k in link.corners
+            ):
                 continue
             yield link.destination
 
@@ -206,7 +208,11 @@ class FloorMap:
         here = turn.cell
         if here is None or here.key in goals or not goals or (max_steps is not None and max_steps < 1):
             return None
-        seen = {here.key, *excluded}
+        # A visible body blocks later steps just as it blocks the immediate move.
+        occupied = {cell.key for actor in turn.creatures for cell in turn.cells_of(actor)}
+        if goals <= occupied:
+            return None
+        seen = {here.key, *excluded, *occupied}
         queue: deque[tuple[str, Move | OpenDoor, int]] = deque()
         # The first action and its destination must come from the same view of the actor.
         for direction in ROUTE_DIRECTIONS:
@@ -223,7 +229,7 @@ class FloorMap:
                 return first, key
             if max_steps is not None and distance >= max_steps:
                 continue
-            for neighbor in self._passages_from(key):
+            for neighbor in self._passages_from(key, occupied):
                 if neighbor not in seen:
                     seen.add(neighbor)
                     queue.append((neighbor, first, distance + 1))

@@ -2336,6 +2336,36 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert not player.loot_goals(turn, turn.ground_items, returning=True).wanted
 """)
 
+    def test_route_to_a_pile_resumes_when_its_occupant_steps_off(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        room, = contents["regions"]
+        room["actors"][0].update(archetype="rogue.hobgoblin", at=[2, 2, 0], turn_ticks=1000000)
+        room["items"] = [{"id": 9, "archetype": "rogue.arrow", "at": [2, 2, 0]}]
+        self.check_policy_scenario(contents, "occupied-pile", """
+import os
+from tor_client_bot import Direction, FloorMap, Move, Outcome, Session, Wait
+
+address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
+with Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as guard:
+    memory = FloorMap()
+    turn = game.wait_for_decision()
+    memory.observe(turn)
+    pile, = turn.ground_items
+    goal = {pile.cell.key}
+    assert pile.cell in turn.cells_of(turn.hostiles[0])
+    assert memory.toward_avoiding_traps(turn, goal, max_steps=2) is None
+    assert turn.submit(Wait()).status is Outcome.CONFIRMED
+    assert guard.wait_for_decision().submit(Move(Direction.EAST)).status is Outcome.CONFIRMED
+    turn = game.wait_for_decision()
+    memory.observe(turn)
+    step = memory.toward_avoiding_traps(turn, goal, max_steps=2)
+    assert step == Move(Direction.EAST), step
+    assert turn.submit(step).status is Outcome.CONFIRMED
+    assert game.wait_for_decision().cell.key in goal
+""")
+
     def test_arrow_trip_stays_interrupted_after_the_guard_leaves_view(self):
         from utility_potions_package import fixture
 
