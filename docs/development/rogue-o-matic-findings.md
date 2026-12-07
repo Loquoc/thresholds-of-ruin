@@ -2869,6 +2869,28 @@ sealed landing gave up after three failed searches while its upstairs was
 still hidden. The retry now checks for the staircase needed for the current
 leg. With the upstairs behind the door, the carrier found it and ascended.
 
+## Keeping distance while exploring under pursuit
+
+At tick 791,061 on floor 17 of seed 5101, the bot had 14 of 67 HP. A troll
+was two squares away and neither staircase was known. The bot moved southeast
+to explore beyond a corner. South was also open and kept the troll two squares
+away. Its previous attacks had already shown it could deal lethal damage.
+
+A replay restored the journal immediately before the southeast move and
+matched the original player observation, including disclosed charts. Each
+branch changed just that first action and then followed the same policy with
+memory initialized at the restored turn. Each had a 60-action budget.
+
+| First action | Outcome | Final tick | HP |
+| --- | --- | ---: | ---: |
+| Southeast | Died after one action | 791,193 | 0 |
+| South | Survived 60 actions | 797,103 | 22 |
+| Wait | Survived 60 actions | 797,145 | 9 |
+
+The southeast branch reproduced the original death tick. The comparison
+measures the immediate encounter. The alternatives still need full campaigns
+to measure their effect on reaching the Amulet and escaping.
+
 ## Preparing an identified scroll of monster confusion
 
 In a seed 4105 stair-retreat trial, the bot carried an identified scroll of

@@ -1045,20 +1045,46 @@ class Adventurer:
                 return Zap(device, None)
         return None
 
+    def can_lose_half_health(self, turn: Turn, foe: Creature) -> bool:
+        health = turn.health
+        return health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current
+
     def explore_frontier(self, turn: Turn, memory: FloorMap) -> Action | None:
         avoid = self.danger_until.keys()
         step = memory.toward_unexplored(turn, avoid=avoid)
         if step is None and avoid:
             # Cross a recent threat only when it blocks every remaining route.
-            return memory.toward_unexplored(turn)
-        if isinstance(step, Move) and self.last_exploration_origin is not None:
+            step = memory.toward_unexplored(turn)
+        elif isinstance(step, Move) and self.last_exploration_origin is not None:
             destination = turn.cell_at(step.direction.offset)
             if destination and destination.key == self.last_exploration_origin:
                 # Only avoid doubling back when the whole detour is clear.
                 blocked = avoid | {destination.key}
                 detour = memory.toward_avoiding_traps(turn, memory.frontier, avoid=blocked, max_steps=3)
-                return detour or step
+                step = detour or step
+        if isinstance(step, Move) and turn.hostiles:
+            return self.explore_around_pursuers(turn, memory, step)
         return step
+
+    def explore_around_pursuers(self, turn: Turn, memory: FloorMap, step: Move) -> Move:
+        threats = [foe for foe in turn.hostiles
+                   if turn.distance_to(foe) == 2 and self.can_lose_half_health(turn, foe)]
+
+        def closes_distance(direction: Direction) -> bool:
+            return any(turn.distance_to(foe, from_offset=direction.offset) < 2 for foe in threats)
+
+        if not closes_distance(step.direction):
+            return step
+
+        # Exclude every unsafe first step before looking for another frontier.
+        avoid = set(self.danger_until)
+        for direction in turn.walkable_directions:
+            cell = turn.cell_at(direction.offset)
+            if (cell.trap or closes_distance(direction)
+                    or any(turn.in_contact(foe, from_offset=direction.offset) for foe in turn.hostiles)):
+                avoid.add(cell.key)
+        detour = memory.toward_unexplored(turn, avoid=avoid)
+        return detour if isinstance(detour, Move) else step
 
     def explore(self, turn: Turn, memory: FloorMap, *, returning: bool) -> tuple[Action | None, str]:
         """Find a route when remembered stairs and supplies offer no next step."""

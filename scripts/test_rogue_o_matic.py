@@ -1391,6 +1391,33 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         player.observe(after)
         self.assertIsNone(player.prepare(after))
 
+    def test_exploration_preserves_clearance_from_a_measured_threat(self):
+        cells = [cell(str(x), x) for x in range(-2, 3)]
+        foe = {"id": "foe", "name": "heavy hitter", "position": cells[-1]["position"]}
+        turn = player_turn(cells, actors=[foe], hostiles=["foe"], combat={"hp": 20, "max_hp": 20})
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        memory = player.maps[player.depth]
+        memory.visited.update({"-1", "2"})
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.EAST))
+        player.opponents.damage_by_target["foe"] = 10
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.WEST))
+        memory.visited.add("-2")
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.EAST))
+
+    def test_exploration_routes_past_two_guarded_frontiers_to_an_open_one(self):
+        cells = [tile(x, 0) for x in range(-3, 3)] + [tile(0, y) for y in range(1, 5)]
+        foes = [{"id": name, "name": name, "position": tile(x, 0)["position"]}
+                for name, x in (("brute", 2), ("guard", -2))]
+        turn = player_turn(cells, actors=foes, hostiles=["brute", "guard"], combat={"hp": 20, "max_hp": 20})
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        memory = player.maps[player.depth]
+        memory.visited.update(memory.cells.keys() - {"1,0", "-3,0", "0,4"})
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.EAST))
+        player.opponents.damage_by_target["brute"] = 10
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.SOUTH))
+
     def test_exploration_continues_to_a_nearby_frontier_before_doubling_back(self):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
         west = player_turn([cell("west"), cell("here", 1)])

@@ -1215,6 +1215,48 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert player.choose(turn)[1] == "explore"
 """)
 
+    def test_bot_explores_away_from_a_measured_threat_when_another_frontier_is_open(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        region, = contents["regions"]
+        region["size"] = [7, 7, 2]
+        region["anchors"]["start"] = [3, 2, 0]
+        region["walls"] = [[x, y, z] for x in range(7) for y in range(7) for z in range(2)
+                           if y != 2 and (x != 3 or y < 2)]
+        region["actors"] = [{"archetype": "rogue.troll", "id": actor, "controller": "external",
+                             "at": [x, 2, 0], "turn_ticks": 1000000} for actor, x in ((3, 5), (4, 1))]
+        contents["manifest"]["characters"][0]["loadout"] = []
+        self.check_policy_scenario(contents, "explore-around-threat", """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Direction, Move, Outcome, Session, Wait
+
+address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
+with (Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as east_guard,
+      Session.connect(address, token, 4) as west_guard):
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    turn = game.wait_for_decision()
+    player.observe(turn)
+    foe = next(foe for foe in turn.hostiles if (2, 0, 0) in foe.cells)
+    memory = player.maps[player.depth]
+    east = turn.cell_at((1, 0, 0)).key
+    west = turn.cell_at((-3, 0, 0)).key
+    south = turn.cell_at((0, 4, 0)).key
+    memory.visited.update(memory.cells.keys() - {east, west, south})
+    assert player.choose(turn) == (Move(Direction.EAST), "explore")
+    player.opponents.damage_by_target[foe.target] = (turn.health.current + 1) // 2
+    move, reason = player.choose(turn)
+    assert (move, reason) == (Move(Direction.SOUTH), "explore"), (move, reason)
+    receipt = turn.submit(move)
+    assert receipt.status is Outcome.CONFIRMED
+    player.admitted(turn, move, receipt, reason=reason)
+    for guard in (east_guard, west_guard):
+        assert guard.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
+    arrived = game.wait_for_decision()
+    assert arrived.cell.key == turn.cell_at(move.direction.offset).key
+""")
+
     def test_stair_approach_breaks_contact_with_a_dangerous_attacker(self):
         self.check_safe_stair_route("guarded")
 
