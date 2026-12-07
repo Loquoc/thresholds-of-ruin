@@ -11,7 +11,7 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ### Seed 4104 stops with no activity and admission open
 
-**Reproduced on main revision `7b71fad1`. Cause unknown.** In the bundled
+**Reproduced a scheduler livelock on main revision `7b71fad1`.** In the bundled
 Rogue scenario on the Windows release server, the last westward move resolved.
 After 9,996 actions the bot was alive on reported floor 24 with 79/79 HP.
 Its next decision never arrived. The baseline and two weapon-choice trials
@@ -26,31 +26,77 @@ Three subsequent observations one second apart still showed it queued at
 the same tick. The expected next observation is a later decision, a terminal
 state, or a disclosed reason the simulation is waiting.
 
-The campaign comparison excluded this timed-out pair and used a replacement
-seed. Trace the scheduler’s next actor or event at the stopped
-tick and identify what prevents the queued Wait from starting. The save-lag
-warning alone does not identify the cause. [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
+A direct engine replay from durable sequence 48,656 selected autonomous
+actor 205. Each of six successive scheduler turns admitted a fresh AI
+decision and recorded `IntentionFailed { cause: Simulation }`. Their
+intention IDs ran from 24,296 to 24,301. All six left the clock at
+1,064,861 and actor 205 next in line. The engine therefore keeps recording
+failed work while the player waits. This also happens without a queued
+player Wait or a connected client.
+
+An instrumented replay located the refusal. Actor 205 chooses Move South
+from (17, 5, 0) to (17, 6, 0) in region 227. Move preparation succeeds.
+During commit, the protagonist enters a scope governed by the Amulet
+retrieval policy. The placement search returns no candidates and
+`retrieval_entry` returns `GameError::InvalidLocation`. That search starts
+at the protagonist's arrival cell and returns an empty list if the cell is
+outside the set of supported ground at z = 0. The AI move is rolled back,
+and the scheduler selects the same actor again.
+
+The matching save verifies the failure on revision `7b71fad1`. Main
+revision `76226570` retains the same placement check. A server fix should
+cover this entry case and verify that the scheduler reaches the player's
+next decision while preserving the Amulet's identity and placement rules.
+[Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
+[Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
+
+## Investigated reports
+
+### Seed 43 close deadline with six entries pending
+
+**The requested entries reached disk in both original seed-43 runs.** A
+read-only reopen of the default-deadline database found contiguous journal
+sequences 0 through 6. The 45-second server-deadline trial contained 0
+through 8. Both databases passed SQLite integrity checking. The historical
+server reopened a private copy of each.
+
+On the retained historical binary and stair-blocker fixture, stop the
+seed-43 run after checking that Dislocating Strike moved the opponent.
+A fresh run closed successfully with sequence 6 visible by 0.19 seconds.
+Arming the server's test writer barrier before the first action reproduced
+the original close error (saved through 0, needs 6). Holding the barrier
+for 12 seconds, then releasing it, made sequence 6 visible in a new SQLite
+connection within 80 ms. These are single-run timings.
+
+The server's default explicit-save reply budget is five seconds. Expiry
+reports the backlog and leaves the save queued. The native bot client
+allows ten seconds for close, explaining why a 45-second server budget can
+surface a client timeout first. The historical databases settle the
+durability question. The original runs lack writer-stage timings, so the
+specific reason for their delay under build load remains unknown.
+[Original close observations](rogue-o-matic-findings.md#save-lag-at-close)
+
+## Verified historical fixes
 
 ### Seed 49 queues an ordinary move on the amulet return
 
-**Reproduced on a historical save. Cause unknown.** On reported floor 6,
-the eastward move was still queued at tick 1,168,384 with the actor ready,
-admission closed and no preparation running. Cancelling and immediately
-resubmitting the move reproduced the stall. On a save copy, cancelling,
-waiting, and then moving east changed the player’s cell. The bot can use
-that recovery. A matching engine trace for the walking stall is still
-missing. [Campaign observations](rogue-o-matic-findings.md#current-main-reconciliation)
+**The eastward move reproduced the duplicate event receipt defect.**
+On a copy of the floor-6 return save at revision `b28c8e90`, the engine
+selected player 1 at tick 1,168,384 and durable sequence 68,873. The
+simulation completed Move East. Before publication, the server tried to
+seal participant receipts and found that receipt index 0 for player 1
+already existed. It returned `InvalidArchive` and left the move queued.
+Cancelling and immediately resubmitting reproduced the error. Waiting
+before moving changed the outcome, as reported in the original campaign.
 
-### Client close reports a save durability deadline under load
-
-**Observed on seed 43. Cause unknown.** Dislocating Strike resolved during
-a concurrent Windows build, but close reported zero of six journal entries
-durable. A repeat with a 45-second server save deadline reached the native
-client’s close deadline. Capture the requested sequence, writer batch and
-commit times, then reopen the save and compare its durable sequence. Whether
-the entries became durable later remains unknown. [Save-lag investigation](rogue-o-matic-findings.md#save-lag-at-close)
-
-## Verified historical fixes
+Applying the receipt-order fix to the matching historical engine allowed
+the original admission (intention 34,420) to commit on a fresh save copy.
+The character crossed the region boundary from (25, 3, 0) in region 52
+to (0, 3, 0) in region 53. After flushing and reopening the copy,
+the player observation matched and the durable sequence was 68,874 at
+tick 1,168,800. Main already seals participant receipts before adding
+observer receipts on this path.
+[Campaign observations](rogue-o-matic-findings.md#current-main-reconciliation)
 
 ### Duplicate event receipts stalled a wand, descent and scroll read
 
@@ -59,6 +105,6 @@ the entries became durable later remains unknown. [Save-lag investigation](rogue
 three superficially different stalls to the same event-history check.
 Sealing participant receipts before recording the observer event allowed
 the original actions to resolve. Reopening the scroll save confirmed a
-single execution of the original admission. These replays cover those three
-positions. The floor-6 walking stall above still needs its own engine trace.
+single execution of the original admission. The independent floor-6 replay
+above confirms the same defect on an ordinary region-crossing move.
 [Replay evidence and regression coverage](rogue-o-matic-findings.md#replaying-the-stalled-campaigns)

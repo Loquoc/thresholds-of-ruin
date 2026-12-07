@@ -527,6 +527,8 @@ To distinguish those cases, record the requested sequence, the writer's
 batch start and commit times, and the durable sequence after reopening.
 Keep any earlier action error and receipt with the report. The Python
 session preserves that error when closing during exception unwinding.
+The [seed-43 follow-up](server-bugs.md#seed-43-close-deadline-with-six-entries-pending)
+records the durable sequences recovered from both original databases.
 
 ## A visible stair can be unusable while hovering
 
@@ -858,8 +860,8 @@ queued, with the actor ready and no preparation running. Wait
 advanced the clock and disclosed a Fainted event, with no condition
 still active at the resulting ready boundary. This rules out an
 already active, disclosed Fainted condition as the explanation for
-that queued stall. A failure during candidate execution or
-publication remains possible.
+that queued stall. A later [engine replay](server-bugs.md#seed-49-queues-an-ordinary-move-on-the-amulet-return)
+traced the walking failure to a duplicate event receipt during publication.
 
 On base `b28c8e90`, the pinned seed-49 policy retrieved the Amulet on
 floor 26 and returned to floor 2 in bundled `rogue`. It died of
