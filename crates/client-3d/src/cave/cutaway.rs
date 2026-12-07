@@ -18,6 +18,14 @@ pub(super) fn owner(cell: IVec3, neighbour: Option<IVec3>) -> [f32; 2] {
     }
 }
 
+/// Tag an exposed exterior face whose adjacent cell has never been observed
+/// (`!open.contains_key(&(cell + d))`), such as the outer vertical skirt below
+/// a floor slab. Keeps `tag.x == 0.0` for cutaway clipping while `tag.y == 0.5`
+/// tells `cave.wgsl` to shade it as neutral cross-section rock.
+pub(super) fn inferred_owner(cell: IVec3) -> [f32; 2] {
+    [cell.x as f32, cell.z as f32 + 0.5]
+}
+
 /// Intersect the actual sculpted triangles (including attached relief) with
 /// the cut plane. This closes the irregular edge without overlapping the skin.
 pub(super) fn slice_edges(positions: &[[f32; 3]], height: f32, edges: &mut Vec<[Vec3; 2]>) {
@@ -42,11 +50,11 @@ pub(super) fn slice_edges(positions: &[[f32; 3]], height: f32, edges: &mut Vec<[
     }
 }
 
-pub(super) fn cap(rock: &mut Builder, cell: IVec3, edges: &[[Vec3; 2]]) {
+pub(super) fn cap(rock: &mut Builder, cell: IVec3, edges: &[[Vec3; 2]], tint: Vec3) {
     rock.owner = [cell.x as f32 + 0.25, cell.z as f32];
     let center = cell.as_vec3() - Vec3::Y * 0.15;
     for &[a, b] in edges {
-        rock.tri_out([center, a, b], center - Vec3::Y, Vec3::splat(0.64));
+        rock.tri_out([center, a, b], center - Vec3::Y, tint);
     }
 }
 
@@ -88,6 +96,7 @@ impl RoofLip {
                     | "formation.lava_drip"
                     | "formation.icicle"
                     | "relief.coffer"
+                    | "relief.beams"
             ) {
                 marks.add(token);
             }

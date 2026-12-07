@@ -341,6 +341,11 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             sound: Some("ambient.quiet".into()),
             air: Some("still".into()),
             exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("weathered_panels", "relief.panel", Lateral, Sparse, None),
+                decoration("damp_streaks", "mark.stain", Lateral, Sparse, Some("ochre")),
+                decoration("fallen_stones", "formation.rubble", Support, Sparse, None),
+            ],
             ..Default::default()
         }),
         "hall.archway" => Some(BiomeDecl {
@@ -349,6 +354,11 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             finish: Some("finish.worn".into()),
             sound: Some("ambient.wind".into()),
             exposure: Some("exposure.sheltered".into()),
+            decorations: vec![
+                decoration("arch_niches", "relief.niche", Lateral, Sparse, None),
+                decoration("vault_coffers", "relief.coffer", Overhead, Moderate, None),
+                decoration("runner_slabs", "relief.incised", Support, Sparse, None),
+            ],
             ..Default::default()
         }),
         "hall.stone" => Some(BiomeDecl {
@@ -358,13 +368,16 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             sound: Some("ambient.echo".into()),
             air: Some("cool".into()),
             exposure: Some("exposure.enclosed".into()),
-            decorations: vec![DecorationRuleDecl {
-                id: "floor_border".into(),
-                pattern: "relief.incised".into(),
-                on: FaceSelector::Support,
-                coverage: DecorationCoverage::Sparse,
-                tone: None,
-            }],
+            decorations: vec![
+                DecorationRuleDecl {
+                    id: "floor_border".into(),
+                    pattern: "relief.incised".into(),
+                    on: FaceSelector::Support,
+                    coverage: DecorationCoverage::Moderate,
+                    tone: None,
+                },
+                decoration("wall_panels", "relief.panel", Lateral, Sparse, None),
+            ],
             ..Default::default()
         }),
         "room.timber" => Some(BiomeDecl {
@@ -375,6 +388,11 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             scent: Some("scent.wax".into()),
             air: Some("still".into()),
             exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("wainscot_framing", "relief.beams", Lateral, Moderate, None),
+                decoration("ceiling_coffers", "relief.coffer", Overhead, Moderate, None),
+                decoration("floor_shavings", "cover.scatter", Support, Sparse, None),
+            ],
             ..Default::default()
         }),
         "hall.misty" => Some(BiomeDecl {
@@ -386,6 +404,11 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             air: Some("still".into()),
             exposure: Some("exposure.enclosed".into()),
             effect: Some("effect.haze".into()),
+            decorations: vec![
+                decoration("faded_panels", "relief.panel", Lateral, Sparse, None),
+                decoration("pale_dust", "cover.ash", Support, Sparse, None),
+                decoration("worn_slabs", "relief.incised", Support, Sparse, None),
+            ],
             ..Default::default()
         }),
         "mine.timber" => Some(BiomeDecl {

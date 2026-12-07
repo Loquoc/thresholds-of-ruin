@@ -631,6 +631,16 @@ fn incised_floor_borders_use_carved_relief_on_stone_and_ashlar() {
         );
     }
 
+    let mine_cut = tor_protocol::AtmosphereView {
+        form: Some("shell.cut".into()),
+        surface: Some("stone".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        CaveStyle::from_atmosphere(Some(&mine_cut)).surface,
+        CaveSurface::MineRock
+    );
+
     for surface in CaveSurface::ALL {
         let r = surface.roughness();
         assert!((0.0..=1.0).contains(&r), "{surface:?} roughness {r}");
@@ -1417,7 +1427,27 @@ fn stone_ashlar_subtoken_and_earth_surfaces_map_cleanly() {
     };
     assert_eq!(
         CaveStyle::from_atmosphere(Some(&clay_warren)).surface,
-        CaveSurface::Sandstone
+        CaveSurface::Earth
+    );
+
+    let catacomb = tor_protocol::AtmosphereView {
+        form: Some("shell.coursed".into()),
+        surface: Some("stone.limestone".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        CaveStyle::from_atmosphere(Some(&catacomb)).surface,
+        CaveSurface::Catacomb
+    );
+
+    let mine_cut = tor_protocol::AtmosphereView {
+        form: Some("shell.cut".into()),
+        surface: Some("stone".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        CaveStyle::from_atmosphere(Some(&mine_cut)).surface,
+        CaveSurface::MineRock
     );
 
     for surface in CaveSurface::ALL {
@@ -1426,4 +1456,274 @@ fn stone_ashlar_subtoken_and_earth_surfaces_map_cleanly() {
         assert_eq!(surface.is_organic_rock(), def.organic_rock);
         assert_eq!(surface.boundary_albedo(), def.boundary_albedo);
     }
+}
+
+#[test]
+fn architectural_bevel_chamfers_coursed_corners_and_pins_blocked_or_mixed_seams() {
+    let mut world = CaveWorld::default();
+    let solid = Solid {
+        seen: true,
+        lit: true,
+        key: 99,
+    };
+    let pillar = IVec3::new(2, 1, 2);
+    let floor = IVec3::new(2, 0, 2);
+    let mut solids = HashMap::from([(pillar, solid), (floor, solid)]);
+    let mut open = HashMap::new();
+    for dx in -1..=1 {
+        for dz in -1..=1 {
+            let f = IVec3::new(2 + dx, 0, 2 + dz);
+            solids.insert(f, solid);
+            if dx != 0 || dz != 0 {
+                open.insert(IVec3::new(2 + dx, 1, 2 + dz), Appearance::Lit);
+            }
+        }
+    }
+    let coursed = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Stone,
+        formations: false,
+        ..Default::default()
+    };
+    world.update(solids.clone(), open.clone(), HashSet::new());
+    world.update_styles(
+        solids.keys().map(|&c| (c, coursed)).collect(),
+        HashMap::new(),
+    );
+
+    // Convex vertical corner lattice point of the coursed pillar should be chamfered inward.
+    let s = 2 * N;
+    let corner_lattice = pillar * s + IVec3::new(N, 0, N);
+    let bevel = world.architectural_bevel(corner_lattice);
+    assert!(
+        bevel.x < -0.02 && bevel.z < -0.02,
+        "expected coursed convex corner chamfer inward, got {bevel:?}"
+    );
+    assert_eq!(bevel.y, 0.0, "chamfer must not shift floor/wall elevation");
+
+    // Blocking an adjacent open cell (door/stair) must pin architectural_bevel to zero.
+    world.update(
+        solids.clone(),
+        open.clone(),
+        HashSet::from([IVec3::new(3, 1, 2)]),
+    );
+    assert_eq!(
+        world.architectural_bevel(corner_lattice),
+        Vec3::ZERO,
+        "architectural_bevel must pin to zero next to blocked cells"
+    );
+
+    // Mixing a sculpted neighbor must also pin architectural_bevel to zero.
+    world.update(solids.clone(), open, HashSet::new());
+    let mut mixed_styles: HashMap<IVec3, CaveStyle> =
+        solids.keys().map(|&c| (c, coursed)).collect();
+    mixed_styles.insert(
+        IVec3::new(3, 0, 2),
+        CaveStyle {
+            form: CaveForm::Sculpted,
+            surface: CaveSurface::Sculpted,
+            ..Default::default()
+        },
+    );
+    world.update_styles(mixed_styles, HashMap::new());
+    let base_corner = IVec3::new(pillar.x * s + N, floor.y * s + N, pillar.z * s + N);
+    assert_eq!(
+        world.architectural_bevel(base_corner),
+        Vec3::ZERO,
+        "architectural_bevel must pin to zero at mixed-form boundaries"
+    );
+}
+
+#[test]
+fn biome_wall_features_emit_geometry_in_open_rooms_and_suppress_in_narrow_corridors() {
+    let build_room = |narrow: bool, surface: CaveSurface, form: CaveForm| -> usize {
+        let mut world = CaveWorld::default();
+        let solid_a = Solid {
+            seen: true,
+            lit: true,
+            key: 7, // Chosen so rand(key, 401) < 0.62 triggers primary feature.
+        };
+        let mut solids = HashMap::from([
+            (IVec3::new(0, 0, 0), solid_a),
+            (IVec3::new(1, 0, 0), solid_a),
+            (IVec3::new(1, 1, 0), solid_a), // East wall next to open cell (0,1,0)
+        ]);
+        if narrow {
+            solids.insert(IVec3::new(-1, 0, 0), solid_a);
+            solids.insert(IVec3::new(-1, 1, 0), solid_a); // Opposite west wall -> 1-cell throat
+        }
+        let open = HashMap::from([(IVec3::new(0, 1, 0), Appearance::Lit)]);
+        let style = CaveStyle {
+            form,
+            surface,
+            formations: false,
+            support_dir: IVec3::Y,
+            ..Default::default()
+        };
+        world.update(solids.clone(), open, HashSet::new());
+        world.update_styles(solids.keys().map(|&c| (c, style)).collect(), HashMap::new());
+        let mut builder = Builder::default();
+        // Test multiple keys to guarantee at least one hits primary feature roll < 0.62.
+        for k in 1u64..12 {
+            let s = Solid {
+                seen: true,
+                lit: true,
+                key: k,
+            };
+            world.decorate_biome_wall_features(&mut builder, IVec3::new(0, 0, 0), s, style);
+        }
+        builder.positions.len()
+    };
+
+    for (surface, form) in [
+        (CaveSurface::Basalt, CaveForm::Sculpted),
+        (CaveSurface::Metal, CaveForm::Coursed),
+        (CaveSurface::Wood, CaveForm::Planked),
+        (CaveSurface::Granite, CaveForm::Coursed),
+        (CaveSurface::MineRock, CaveForm::Cut),
+    ] {
+        let open_verts = build_room(false, surface, form);
+        let narrow_verts = build_room(true, surface, form);
+        assert!(
+            open_verts > narrow_verts,
+            "expected {surface:?}/{form:?} to emit primary 3D wall features in open rooms ({open_verts}) > narrow corridors ({narrow_verts})"
+        );
+    }
+}
+
+#[test]
+fn upgraded_relief_variants_produce_distinct_deterministic_profiles() {
+    use tor_client_common::atmosphere::ResolvedFace;
+
+    let mesh_for = |mark: &str, key: u64| -> Vec<[f32; 3]> {
+        let mut world = CaveWorld::default();
+        let solid = Solid {
+            seen: true,
+            lit: true,
+            key,
+        };
+        let style = CaveStyle {
+            form: CaveForm::Coursed,
+            surface: CaveSurface::Stone,
+            formations: false,
+            ..Default::default()
+        };
+        world.update(
+            HashMap::from([(IVec3::ZERO, solid)]),
+            HashMap::from([(IVec3::Y, Appearance::Lit)]),
+            HashSet::new(),
+        );
+        let face = bevy_dir_to_tor_face(IVec3::Y).unwrap();
+        let mut faces = FaceStyle::default();
+        faces.set_resolved(
+            face,
+            &ResolvedFace {
+                marks: vec![mark],
+                ..Default::default()
+            },
+        );
+        world.update_styles(
+            HashMap::from([(IVec3::ZERO, style)]),
+            HashMap::from([(IVec3::ZERO, faces)]),
+        );
+        let mut builder = Builder::default();
+        world.face(&mut builder, IVec3::ZERO, IVec3::Y, Vec3::ONE, style);
+        builder.positions
+    };
+
+    for mark in [
+        "relief.incised",
+        "cover.growth",
+        "relief.ropy",
+        "relief.grate",
+    ] {
+        let first = mesh_for(mark, 101);
+        let mut saw_distinct = false;
+        for seed in 102u64..125 {
+            if mesh_for(mark, seed) != first {
+                saw_distinct = true;
+                break;
+            }
+        }
+        assert!(
+            saw_distinct,
+            "{mark} should vary deterministically across cell seeds"
+        );
+    }
+}
+
+#[test]
+fn unobserved_inferred_faces_tag_neutrally_and_suppress_reliefs() {
+    use tor_client_common::atmosphere::ResolvedFace;
+
+    let mut world = CaveWorld::default();
+    let floor = IVec3::new(0, 0, 0);
+    let solid = Solid {
+        seen: true,
+        lit: true,
+        key: 42,
+    };
+    let catacomb = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Catacomb,
+        formations: false,
+        ..Default::default()
+    };
+    // Only the top face (+Y) is observed open; all 4 side skirts and bottom are inferred.
+    world.update(
+        HashMap::from([(floor, solid)]),
+        HashMap::from([(floor + IVec3::Y, Appearance::Lit)]),
+        HashSet::new(),
+    );
+    let mut faces = FaceStyle::default();
+    // Attach a relief mark to the unobserved +Z side skirt.
+    faces.set_resolved(
+        bevy_dir_to_tor_face(IVec3::Z).unwrap(),
+        &ResolvedFace {
+            marks: vec!["relief.niche"],
+            ..Default::default()
+        },
+    );
+    world.update_styles(
+        HashMap::from([(floor, catacomb)]),
+        HashMap::from([(floor, faces)]),
+    );
+
+    let built = world.build(chunk_of(floor));
+    let (_, mesh) = built
+        .styled_rock
+        .iter()
+        .find(|(s, _)| *s == CaveSurface::Catacomb)
+        .expect("catacomb mesh");
+    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+        panic!("expected UV_0 owner attribute");
+    };
+    let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+    else {
+        panic!("expected normals");
+    };
+    let mut observed_top = 0usize;
+    let mut inferred_sides = 0usize;
+    for (uv, n) in uvs.iter().zip(normals.iter()) {
+        let tag_y = uv[1] - (uv[1] + 0.015625).floor();
+        if n[1] > 0.9 {
+            observed_top += 1;
+            assert!(
+                tag_y.abs() < 0.05,
+                "observed top face should keep tag.y == 0.0, got {tag_y}"
+            );
+        } else if n[2] > 0.9 {
+            inferred_sides += 1;
+            assert!(
+                (tag_y - 0.5).abs() < 0.05,
+                "unobserved side skirt should carry inferred tag.y == 0.5, got {tag_y}"
+            );
+        }
+    }
+    assert!(observed_top > 0 && inferred_sides > 0);
+    // An unobserved side face must not subdivide into a 12x12 relief mesh (plain 3x3 face = 54 verts).
+    assert_eq!(
+        inferred_sides, 54,
+        "unobserved side face should suppress relief subdivision"
+    );
 }

@@ -343,8 +343,34 @@ impl FaceMarks {
                 let outer_lip = (1.0 - (edge - 0.375).abs() / 0.035).max(0.0);
                 let inner_step = (1.0 - (edge - 0.21).abs() / 0.035).max(0.0);
                 if has(INCISED) {
-                    height += 0.008 * outer_lip - 0.030 * border;
-                    color *= (1.0 + 0.10 * outer_lip) * (1.0 - border * 0.46);
+                    // Four seed-selected carved floor slab motifs so adjacent tiles
+                    // never stamp-repeat one identical square border.
+                    let incised_variant = (rand(seed, 23) * 4.0) as u32;
+                    if incised_variant == 1 {
+                        // Axis-aligned recessed cross-inlay / corner-medallion slab
+                        // (purely orthogonal strokes so the 12-sample grid stays crisp).
+                        let arm_x = (p.x.abs() - 0.14).max(p.y.abs() - 0.34);
+                        let arm_y = (p.y.abs() - 0.14).max(p.x.abs() - 0.34);
+                        let cross_d = arm_x.min(arm_y);
+                        let groove = (1.0 - cross_d.abs() / 0.052).max(0.0);
+                        let lip = (1.0 - (cross_d - 0.062).abs() / 0.036).max(0.0);
+                        height += 0.008 * lip - 0.026 * groove;
+                        color *= (1.0 + 0.11 * lip) * (1.0 - groove * 0.42);
+                    } else if incised_variant == 2 {
+                        // Double-framed border with subtle inner step.
+                        let dbl = border.max(inner_step * 0.85);
+                        height += 0.009 * outer_lip - 0.028 * dbl;
+                        color *= (1.0 + 0.10 * outer_lip) * (1.0 - dbl * 0.42);
+                    } else if incised_variant == 3 {
+                        // Subtle weathered slab with corner-notched outer groove.
+                        let corner_mask = (p.x.abs().min(p.y.abs()) * 6.0).clamp(0.0, 1.0);
+                        let g = border * (0.45 + 0.55 * corner_mask);
+                        height += 0.006 * outer_lip - 0.022 * g;
+                        color *= (1.0 + 0.08 * outer_lip) * (1.0 - g * 0.36);
+                    } else {
+                        height += 0.008 * outer_lip - 0.030 * border;
+                        color *= (1.0 + 0.10 * outer_lip) * (1.0 - border * 0.46);
+                    }
                 } else {
                     let recess = ((0.33 - edge) * 12.0).clamp(0.0, 1.0);
                     let inner_recess = ((0.22 - edge) * 14.0).clamp(0.0, 1.0);
@@ -374,12 +400,18 @@ impl FaceMarks {
             color *= (0.56 + 0.48 * bevel) * col_tone;
         }
         if has(ROPY) {
-            let freq = 18.0 + rand(seed, 20) * 7.0;
-            let bend = 2.8 + rand(seed, 21) * 1.4;
-            let curl = (p.y * freq + bend * (p.x * 3.6 + phase).sin()).cos();
-            let ridge = (0.5 + 0.5 * curl).powf(1.6);
+            // Organic domain-warped pahoehoe lava folds with per-cell flow
+            // direction so volcanic floors swirl rather than stripe uniformly.
+            let ang = rand(seed, 19) * std::f32::consts::TAU;
+            let (s, c) = ang.sin_cos();
+            let rp = Vec2::new(p.x * c - p.y * s, p.x * s + p.y * c);
+            let freq = 14.0 + rand(seed, 20) * 7.0;
+            let bend = 2.4 + rand(seed, 21) * 1.6;
+            let curl_a = (rp.y * freq + bend * (rp.x * 3.8 + phase).sin()).cos();
+            let curl_b = (rp.y * (freq * 0.62) - 1.9 * (rp.x * 5.2 - phase * 1.3).cos()).sin();
+            let ridge = (0.5 + 0.5 * (curl_a * 0.68 + curl_b * 0.32)).powf(1.45);
             height += 0.019 * ridge;
-            color *= 0.80 + 0.28 * ridge;
+            color *= 0.84 + 0.24 * ridge;
         }
         if has(STAIN) {
             // Multi-streak oxidized iron-sienna mineral drip trails.
@@ -485,35 +517,57 @@ impl FaceMarks {
             color *= Vec3::ONE.lerp(Vec3::new(0.68, 0.54, 0.38), tendril);
         }
         if has(RIVETS) {
-            // Recessed forged-iron wall plate with beveled frame and 4 corner rivet bosses.
+            // Two industrial forged-iron wall plate variants: beveled 4-rivet
+            // armor plate or bolted horizontal louver vent panel.
             let edge = p.abs().max_element();
             let frame = (1.0 - (edge - 0.33).abs() / 0.055).clamp(0.0, 1.0);
             let recess = ((0.30 - edge) * 10.0).clamp(0.0, 1.0);
             let corner = (p.abs() - Vec2::splat(0.24)).length();
             let boss = (1.0 - corner / 0.075).clamp(0.0, 1.0);
-            height += 0.022 * frame + 0.042 * boss - 0.036 * recess;
-            color *= (1.0 + 0.14 * frame + 0.24 * boss) * (1.0 - 0.16 * recess);
+            if rand(seed, 35) > 0.55 {
+                let slat = ((p.y * 22.0).sin() * 0.5 + 0.5).powf(1.5) * recess;
+                height += 0.022 * frame + 0.036 * boss - 0.042 * recess + 0.024 * slat;
+                color *= (1.0 + 0.14 * frame + 0.22 * boss) * (0.80 + 0.26 * slat);
+            } else {
+                height += 0.022 * frame + 0.042 * boss - 0.036 * recess;
+                color *= (1.0 + 0.14 * frame + 0.24 * boss) * (1.0 - 0.16 * recess);
+            }
         }
         if has(GRATE) {
-            // Recessed cross-hatched iron floor grating (shallow walkable relief).
+            // Two forged-iron floor grating variants: cross-hatched or slotted trench.
             let edge = p.abs().max_element();
+            let frame = (1.0 - (edge - 0.36).abs() / 0.045).clamp(0.0, 1.0);
             let inside = ((0.34 - edge) * 12.0).clamp(0.0, 1.0);
-            let bar_x = ((p.x * 16.0).cos()).abs();
-            let bar_y = ((p.y * 16.0).cos()).abs();
-            let slot = (1.0 - bar_x.max(bar_y)).clamp(0.0, 1.0) * inside;
-            height -= 0.018 * slot;
-            color *= 1.0 - 0.58 * slot;
+            let slot = if rand(seed, 36) > 0.5 {
+                let bars = ((p.x * 20.0).cos()).abs();
+                (1.0 - bars).clamp(0.0, 1.0) * inside
+            } else {
+                let bar_x = ((p.x * 16.0).cos()).abs();
+                let bar_y = ((p.y * 16.0).cos()).abs();
+                (1.0 - bar_x.max(bar_y)).clamp(0.0, 1.0) * inside
+            };
+            height += 0.008 * frame - 0.019 * slot;
+            color *= (1.0 + 0.12 * frame) * (1.0 - 0.64 * slot);
         }
         if has(GROWTH) {
-            // Raised lush mossy turf/lichen pads creeping unevenly across stone.
-            let pad = ((0.34
-                - (p - Vec2::new((rand(seed, 28) - 0.5) * 0.18, (rand(seed, 29) - 0.5) * 0.18))
-                    .length()
-                + 0.07 * (p.x * 9.0 + phase).sin() * (p.y * 9.0 - phase).cos())
-                * 6.0)
-                .clamp(0.0, 1.0);
-            height += 0.016 * pad;
-            color *= Vec3::ONE.lerp(Vec3::new(0.42, 0.88, 0.40), pad * 0.82);
+            // Organic multi-lobe creeping moss & lichen mats hugging edges and
+            // joints rather than stamping a centered green polka-dot circle.
+            let mut mat = 0.0f32;
+            for k in 0..3u32 {
+                let cx = (rand(seed, 28 + k * 2) - 0.5) * 0.58;
+                let cy = (rand(seed, 29 + k * 2) - 0.5) * 0.58;
+                let rad = 0.15 + rand(seed, 37 + k) * 0.13;
+                let d = (p - Vec2::new(cx, cy)).length();
+                let warp = 0.055
+                    * (p.x * 11.0 + phase + k as f32).sin()
+                    * (p.y * 10.0 - phase * 0.7).cos();
+                let lobe = ((rad - d + warp) * 7.5).clamp(0.0, 1.0);
+                mat = mat.max(lobe);
+            }
+            let hue_t = rand(seed, 41);
+            let moss_tint = Vec3::new(0.46, 0.76, 0.36).lerp(Vec3::new(0.32, 0.64, 0.34), hue_t);
+            height += 0.015 * mat;
+            color *= Vec3::ONE.lerp(moss_tint, mat * 0.74);
         }
         if has(FROST) {
             let drift =
