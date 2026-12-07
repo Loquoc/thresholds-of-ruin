@@ -2995,3 +2995,21 @@ fresh map memory. The old policy stayed on floor 15 for all 100 actions.
 Searching the junction revealed and opened the door, but the bot walked
 west and also stayed on floor 15 for 100 actions. Searching and following
 through the doorway led to the descent on action 19, at tick 352,937.
+
+### Griffin encounter on the seed 4104 rerun
+
+A fresh run with the frozen stair-retreat and exploration policy reached
+floor 25 and died after 10,214 actions at tick 1,085,449. The earlier
+12,532-action victory used a different server build. At tick 1,084,949
+the only walkable directions were east and west, each toward a griffin
+two cells away. In separate restores, the original west move, going east,
+waiting and drinking the unidentified potion all led to death within
+six ordinary turns. At the earlier quiet recovery turn at tick 1,082,949,
+trying the carried chain mail also produced the same death tick as keeping
+the leather armor. Neither experiment supports changing armor selection or
+making a last-turn potion gamble on this evidence.
+
+On held-out seed 4107, the remote-main control died on floor 2 after 298
+actions, and the committed candidate reached floor 9 and died after 4,475
+actions. Both used the same server. The candidate spent 350 first-floor
+actions moving toward remembered arrows and collected none on that floor.
