@@ -2546,10 +2546,10 @@ class Native3DProcesses(ProcessTestCase):
         self.captured(window, lambda frame: frame['has_control'] and frame['foot_cell'])
         native = self.native_keys(window)
         try:
-            native('a', True)
-            self.captured(window, lambda frame: 'KeyA' in frame['keys'])
+            native('h', True)
+            self.captured(window, lambda frame: 'KeyH' in frame['keys'])
         finally:
-            native('a', False)
+            native('h', False)
         self.escape_window(window, native)
 
     def launch_observing(self, captures, *, distance=None):
@@ -2815,34 +2815,34 @@ class Native3DProcesses(ProcessTestCase):
         door_id = next(door["id"] for door in initial["doors"] if door["open"] and door["reachable"])
         previous_revision = int(initial["revision"])
         native = self.native_keys(window)
-        for open_state in (False, True):
+        for open_state, key_name, key_code in ((False, "c", "KeyC"), (True, "o", "KeyO")):
             try:
-                native("x", True)
-                changed = self.captured(window, lambda frame: "KeyX" in frame["keys"] and any(
+                native(key_name, True)
+                changed = self.captured(window, lambda frame: key_code in frame["keys"] and any(
                     door["id"] == door_id and door["open"] == open_state for door in frame["doors"]))
             finally:
-                native("x", False)
+                native(key_name, False)
             self.assertGreater(int(changed["revision"]), previous_revision)
             previous_revision = int(changed["revision"])
-            self.captured(window, lambda frame: "KeyX" not in frame["keys"] and
+            self.captured(window, lambda frame: key_code not in frame["keys"] and
                           not frame["busy"] and frame["can_act"])
         def displaced(frame):
             return frame["foot_cell"] != initial["foot_cell"] and any(
                 actor["is_self"] and max(abs(a-b) for a,b in zip(actor["world"], initial_body)) > 0.01
                 for actor in frame["actors"])
         try:
-            native("a", True)
+            native("h", True)
             # Held movement repeats. On a slow renderer every captured frame
             # can already contain the next request; idle belongs after release.
-            self.captured(window, lambda frame: "KeyA" in frame["keys"] and displaced(frame))
+            self.captured(window, lambda frame: "KeyH" in frame["keys"] and displaced(frame))
         finally:
-            native("a", False)
-        moved = self.captured(window, lambda frame: "KeyA" not in frame["keys"] and
+            native("h", False)
+        moved = self.captured(window, lambda frame: "KeyH" not in frame["keys"] and
                               not frame["busy"] and frame["can_act"] and displaced(frame))
         self.assertNotEqual(moved["world_feet"], initial["world_feet"], "presented scene must move too")
         previous = None
         for _ in range(12):
-            settled = self.captured(window, lambda frame: "KeyA" not in frame["keys"] and not frame["busy"])
+            settled = self.captured(window, lambda frame: "KeyH" not in frame["keys"] and not frame["busy"])
             item = next(item for item in settled["ground_items"] if item["cell_key"] != settled["foot_cell"]
                         and "token" in item["name"])
             if previous is not None and max(abs(a-b) for a,b in zip(previous, item["screen"])) < 0.0005:
