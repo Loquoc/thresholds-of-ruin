@@ -31,9 +31,12 @@ fn palette(surface: CaveSurface) -> BiomePalette {
         CaveSurface::Limestone => (Accent::Teal, Accent::Teal),
         CaveSurface::Basalt => (Accent::Ember, Accent::Ember),
         CaveSurface::Threshold => (Accent::Violet, Accent::Violet),
-        CaveSurface::Sandstone | CaveSurface::Metal | CaveSurface::Wood => {
-            (Accent::Amber, Accent::Amber)
-        }
+        CaveSurface::Sandstone
+        | CaveSurface::Metal
+        | CaveSurface::Wood
+        | CaveSurface::MineRock
+        | CaveSurface::Earth
+        | CaveSurface::Catacomb => (Accent::Amber, Accent::Amber),
         CaveSurface::Ice => (Accent::Travel, Accent::Travel),
         CaveSurface::GreyMist => (Accent::White, Accent::Abyss),
     };
@@ -62,7 +65,7 @@ pub(super) fn add_trap_plate(p: &mut Parts, surface: CaveSurface) {
                     .blob(Vec3::new(x, 0.024, z), Vec3::splat(0.014), 0, 0.0, IRON);
             }
         }
-        CaveSurface::Wood => {
+        CaveSurface::Wood | CaveSurface::MineRock | CaveSurface::Earth => {
             p.wood.cuboid(
                 Vec3::Y * 0.012,
                 Vec3::new(0.30, 0.012, 0.30),
@@ -166,7 +169,7 @@ pub(super) fn door_frame(surface: CaveSurface) -> Parts {
                 pal.secondary,
             );
         }
-        CaveSurface::Wood => {
+        CaveSurface::Wood | CaveSurface::MineRock | CaveSurface::Earth => {
             // Carpentered heavy timber doorway with molded lintel & corner brackets.
             for side in [-1.0f32, 1.0] {
                 p.wood.cuboid(
@@ -482,7 +485,7 @@ pub(super) fn secret_door_frame(surface: CaveSurface) -> Parts {
                 pal.secondary,
             );
         }
-        CaveSurface::Wood => {
+        CaveSurface::Wood | CaveSurface::MineRock | CaveSurface::Earth => {
             // Flush paneled timber casing.
             for side in [-1.0f32, 1.0] {
                 p.wood.cuboid(
@@ -509,7 +512,8 @@ pub(super) fn secret_door_frame(surface: CaveSurface) -> Parts {
         | CaveSurface::Ancient
         | CaveSurface::Threshold
         | CaveSurface::Granite
-        | CaveSurface::GreyMist => {
+        | CaveSurface::GreyMist
+        | CaveSurface::Catacomb => {
             // Flush coursed ashlar reveal.
             for side in [-1.0f32, 1.0] {
                 for k in 0..5 {
@@ -660,7 +664,7 @@ pub(super) fn secret_door_leaf(surface: CaveSurface) -> Parts {
                 );
             }
         }
-        CaveSurface::Wood => {
+        CaveSurface::Wood | CaveSurface::MineRock | CaveSurface::Earth => {
             // Flush dark oak wainscoting panel with concealed brass catch.
             p.wood.cuboid(
                 Vec3::new(0.41, 0.96, 0.0),
@@ -689,7 +693,8 @@ pub(super) fn secret_door_leaf(surface: CaveSurface) -> Parts {
         | CaveSurface::Ancient
         | CaveSurface::Threshold
         | CaveSurface::Granite
-        | CaveSurface::GreyMist => {
+        | CaveSurface::GreyMist
+        | CaveSurface::Catacomb => {
             // Pivoting coursed masonry wall-panel (5 courses of staggered blocks).
             for row in 0..5 {
                 let y = 0.20 + row as f32 * 0.375;
@@ -811,12 +816,15 @@ pub(super) fn stairs_up(surface: CaveSurface) -> Parts {
 
     match surface {
         CaveSurface::Metal => build_stairs_up_metal(&mut p, pal),
-        CaveSurface::Wood => build_stairs_up_wood(&mut p, pal),
+        CaveSurface::Wood | CaveSurface::MineRock | CaveSurface::Earth => {
+            build_stairs_up_wood(&mut p, pal)
+        }
         CaveSurface::Stone
         | CaveSurface::Ancient
         | CaveSurface::Threshold
         | CaveSurface::Granite
-        | CaveSurface::GreyMist => build_stairs_up_masonry(&mut p, surface, pal),
+        | CaveSurface::GreyMist
+        | CaveSurface::Catacomb => build_stairs_up_masonry(&mut p, surface, pal),
         CaveSurface::Basalt => build_stairs_up_basalt(&mut p, pal),
         CaveSurface::Ice => build_stairs_up_ice(&mut p, pal),
         CaveSurface::Limestone | CaveSurface::Sandstone | CaveSurface::Sculpted => {
@@ -838,14 +846,17 @@ pub(super) fn stairs_down(surface: CaveSurface) -> Parts {
 
     match surface {
         CaveSurface::Metal => build_stairs_down_metal(&mut p, pal),
-        CaveSurface::Wood => build_stairs_down_wood(&mut p, pal),
+        CaveSurface::Wood | CaveSurface::MineRock | CaveSurface::Earth => {
+            build_stairs_down_wood(&mut p, pal)
+        }
         CaveSurface::Basalt => build_stairs_down_basalt(&mut p, pal),
         CaveSurface::Ice => build_stairs_down_ice(&mut p, pal),
         CaveSurface::Stone
         | CaveSurface::Ancient
         | CaveSurface::Threshold
         | CaveSurface::Granite
-        | CaveSurface::GreyMist => build_stairs_down_masonry(&mut p, surface, pal),
+        | CaveSurface::GreyMist
+        | CaveSurface::Catacomb => build_stairs_down_masonry(&mut p, surface, pal),
         CaveSurface::Limestone | CaveSurface::Sandstone | CaveSurface::Sculpted => {
             build_stairs_down_natural(&mut p, surface, pal)
         }
