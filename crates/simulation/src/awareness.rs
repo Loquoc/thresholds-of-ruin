@@ -230,7 +230,7 @@ struct AwarenessWitness {
     world: tor_world::PerceptionSnapshot,
     actors: u64,
     eligible: Vec<ActorId>,
-    hostility: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    hostility: crate::combat::Hostility,
     personal: Vec<PersonalContactWitness>,
     /// False once contacts may have changed outside reconciliation, so the
     /// global comparison above can no longer prove everything settled.
@@ -846,7 +846,7 @@ impl Game {
         // A listener hears only within its hearing scene and references only
         // actors whose bodies it sees, both inside its footprint.
         let mut reached = BTreeSet::new();
-        self.extend_body_regions(&self.actors, source, &mut reached);
+        self.extend_body_regions(source, &mut reached);
         reached.extend(impact_at.map(|at| at.region));
         let unreached: BTreeSet<_> = {
             let view = self.footprint_view();

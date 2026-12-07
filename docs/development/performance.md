@@ -306,7 +306,10 @@ claim about Rogue balance, successful earned-HD routes or release latency.
 - **State sharing.** Command candidates own only decision state, revisions, the
   current branch, and the union of 128 selectable rewind states and 128 raw audit
   states (at most 256 shared boundaries). World collections,
-  items, and navigation use copy-on-write ownership. Waits construct no scenes;
+  items, and navigation use copy-on-write ownership. The per-actor tables (AI
+  state, navigation and explored maps) and faction hostility are shared whole as
+  well as per entry, so copying a game does not visit every actor; a write
+  detaches only the table it changes. Waits construct no scenes;
   other actions build one scene per observation and reuse it. Region-keyed maps
   split each region into 16-column chunks, so editing a shared map copies one
   chunk and the region's chunk handles rather than the whole region.
@@ -2232,6 +2235,25 @@ components once instead of all six orders; its results match the six-order walk
 (see [canonical melee contact](../architecture/geometry.md#canonical-melee-contact)).
 That change is within noise on this workload. Every deterministic count matched
 in both comparisons.
+
+### Change-driven detection, preparation skips and shared tables
+
+Three follow-ups to the
+[affected-observer index](../plans/affected-observers.md#follow-up-change-driven-detection-preparation-skips-and-shared-tables)
+together were compared with
+`scripts/perf_compare.py 7ea3bfea --case active-mobs --rounds 5 --order balanced`
+on December 7, 2026 in a Linux cloud container (head `21027705`, `r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| Player cycle | 320 | 218.1 / 265.1 ms | 179.4 / 226.7 ms (−17.7% / −14.5%) |
+| AI command | 63,500 | 0.898 / 1.502 ms | 0.714 / 1.328 ms (−20.6% / −11.6%) |
+| Workload | 5 | 14,115 / 14,349 ms | 11,475 / 12,735 ms (−18.7% / −11.2%) |
+
+Gameplay outcome counts (moves, strikes, saved bytes) matched; the work counters
+that changed are the ones the follow-ups skip. The median player cycle is now
+under the 200 ms a 5 Hz move allows; the p95 is not. These results are not in
+the [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
 ### Population checkpoint size regression
 

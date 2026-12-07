@@ -17,12 +17,34 @@ type Occupants = Shared<BTreeMap<ActorId, u8>>;
 pub(crate) type BodyCells = Shared<Vec<(Location, u8)>>;
 type PerceivedBodies = Vec<(ActorId, BodyCells)>;
 
-/// A touched identity is sufficient for region-contribution refresh. No actor
-/// or body payload is retained by mutation history.
+/// A touched identity, and where its body stood before the first change in a
+/// ledger interval: enough to localize the change. No actor payload is
+/// retained by mutation history; the body shape is a shared handle.
 #[derive(Clone, Debug)]
-pub(crate) struct ActorMutation;
+pub(crate) struct ActorMutation {
+    /// `None` when the actor did not exist before.
+    pub(crate) before: Option<BodyPlacement>,
+}
 impl MutationChange for ActorMutation {
+    /// The earliest placement is the interval's start.
     fn append(&mut self, _later: &Self) {}
+}
+
+/// Where an actor's body stands.
+#[derive(Clone, Debug)]
+pub(crate) struct BodyPlacement {
+    pub(crate) location: Location,
+    pub(crate) orientation: u8,
+    pub(crate) body: Shared<BodySpec>,
+}
+impl BodyPlacement {
+    pub(crate) fn of(actor: &Actor) -> Self {
+        Self {
+            location: actor.location,
+            orientation: actor.orientation,
+            body: actor.body.clone(),
+        }
+    }
 }
 
 // Like World perception versions, this is only a branch-safe derived cache
@@ -236,6 +258,9 @@ pub(crate) struct ActorStore {
     pending_relocations: Shared<BTreeSet<ActorId>>,
     pending_aggravation: Shared<BTreeSet<ActorId>>,
     guised_owners: Shared<BTreeSet<ActorId>>,
+    /// Actors carrying a hallucination clock. Their projections can change
+    /// with time alone, without a new actor publication.
+    hallucination_clocks: Shared<BTreeSet<ActorId>>,
     perception_revision: u64,
     visibility_epoch: u64,
     /// Each actor's own visibility revision, renewed exactly when its
@@ -263,6 +288,7 @@ impl Clone for ActorStore {
             pending_relocations: self.pending_relocations.clone(),
             pending_aggravation: self.pending_aggravation.clone(),
             guised_owners: self.guised_owners.clone(),
+            hallucination_clocks: self.hallucination_clocks.clone(),
             perception_revision: self.perception_revision,
             visibility_epoch: self.visibility_epoch,
             visibility_versions: self.visibility_versions.clone(),
@@ -380,11 +406,15 @@ impl ActorStore {
         let mut pending_relocations = BTreeSet::new();
         let mut pending_aggravation = BTreeSet::new();
         let mut guised_owners = BTreeSet::new();
+        let mut hallucination_clocks = BTreeSet::new();
         for (&id, actor) in &entries {
-            mutations.publish(id, ActorMutation, true);
+            mutations.publish(id, ActorMutation { before: None }, true);
             add_member(&mut regions, actor.location.region, id);
             if actor.guise.appearance().is_some() {
                 guised_owners.insert(id);
+            }
+            if actor.hallucination.is_some() {
+                hallucination_clocks.insert(id);
             }
             if actor.awareness.pending() {
                 pending_aggravation.insert(id);
@@ -430,6 +460,7 @@ impl ActorStore {
             pending_relocations: Shared::new(pending_relocations),
             pending_aggravation: Shared::new(pending_aggravation),
             guised_owners: Shared::new(guised_owners),
+            hallucination_clocks: Shared::new(hallucination_clocks),
             perception_revision: fresh_perception_revision(),
             visibility_epoch: fresh_perception_revision(),
             visibility_versions: Shared::new(visibility_versions),
@@ -587,6 +618,11 @@ impl ActorStore {
         !self.guised_owners.is_empty()
     }
 
+    /// Actors carrying a hallucination clock, in identity order.
+    pub(crate) fn hallucination_clock_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        self.hallucination_clocks.iter().copied()
+    }
+
     /// Detach only the ordered table of handles. Payloads remain shared until
     /// an individual actor is edited or returned as an owned value.
     fn entries_for_write(
@@ -626,6 +662,11 @@ impl ActorStore {
             &mut self.guised_owners,
             id,
             actor.guise.appearance().is_some(),
+        );
+        update_pending_search(
+            &mut self.hallucination_clocks,
+            id,
+            actor.hallucination.is_some(),
         );
         update_pending_search(&mut self.suspended_hunger, id, hunger_suspended(&actor));
         update_pending_search(&mut self.pending_searches, id, actor.search_clock.pending());
@@ -695,7 +736,8 @@ impl ActorStore {
             .unwrap_or_else(|e| e.into_inner())
             .dirty
             .insert(id);
-        self.mutations.publish(id, ActorMutation, true);
+        let before = old.as_ref().map(BodyPlacement::of);
+        self.mutations.publish(id, ActorMutation { before }, true);
         old
     }
 
@@ -714,6 +756,7 @@ impl ActorStore {
         self.pending_relocations.remove(id);
         self.pending_aggravation.remove(id);
         self.guised_owners.remove(id);
+        self.hallucination_clocks.remove(id);
         if let Some(interval) = next_timer(&old) {
             self.timer_deadlines.remove(&(interval, *id));
         }
@@ -726,7 +769,8 @@ impl ActorStore {
             .unwrap_or_else(|e| e.into_inner())
             .dirty
             .insert(*id);
-        self.mutations.publish(*id, ActorMutation, false);
+        let before = Some(BodyPlacement::of(&old));
+        self.mutations.publish(*id, ActorMutation { before }, false);
         Some(old)
     }
 
@@ -769,6 +813,7 @@ impl ActorStore {
             pending_relocations: &mut self.pending_relocations,
             pending_aggravation: &mut self.pending_aggravation,
             guised_owners: &mut self.guised_owners,
+            hallucination_clocks: &mut self.hallucination_clocks,
         })
     }
 }
@@ -796,6 +841,7 @@ pub(crate) struct ActorEdit<'a> {
     pending_relocations: &'a mut Shared<BTreeSet<ActorId>>,
     pending_aggravation: &'a mut Shared<BTreeSet<ActorId>>,
     guised_owners: &'a mut Shared<BTreeSet<ActorId>>,
+    hallucination_clocks: &'a mut Shared<BTreeSet<ActorId>>,
 }
 impl Deref for ActorEdit<'_> {
     type Target = Actor;
@@ -815,6 +861,11 @@ impl Drop for ActorEdit<'_> {
             self.guised_owners,
             self.id,
             self.actor.guise.appearance().is_some(),
+        );
+        update_pending_search(
+            self.hallucination_clocks,
+            self.id,
+            self.actor.hallucination.is_some(),
         );
         update_pending_search(
             self.pending_searches,
@@ -837,7 +888,13 @@ impl Drop for ActorEdit<'_> {
             self.visibility_versions
                 .insert(self.id, fresh_perception_revision());
         }
-        self.mutations.publish(self.id, ActorMutation, true);
+        let before = Some(BodyPlacement {
+            location: self.before_visibility.location,
+            orientation: self.before_visibility.orientation,
+            body: self.before_visibility.body.clone(),
+        });
+        self.mutations
+            .publish(self.id, ActorMutation { before }, true);
         let changed = self.before_perception.as_ref().map_or_else(
             || watches_recovery(self.actor),
             |before| !before.matches(self.actor),
@@ -1001,6 +1058,84 @@ mod tests {
         game.spawn_actor(at(1, 15), NonZeroU64::new(100).unwrap())
             .unwrap();
         game
+    }
+
+    #[test]
+    fn hallucination_clock_owners_follow_every_write_and_restore() {
+        let mut game = game();
+        let first = ActorId(1);
+        let second = game
+            .spawn_actor(at(2, 4), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        let owners = |actors: &ActorStore| actors.hallucination_clock_owners().collect::<Vec<_>>();
+        let clock =
+            crate::hallucination_clock::HallucinationCadence::new(1, NonZeroU64::new(3).unwrap());
+        assert_eq!(owners(&game.actors), []);
+        // An edit gains and loses the clock.
+        game.actors.get_mut(&second).unwrap().hallucination = Some(clock.clone());
+        assert_eq!(owners(&game.actors), [second]);
+        let mut cleared = game.actors.clone();
+        cleared.get_mut(&second).unwrap().hallucination = None;
+        assert_eq!(owners(&cleared), []);
+        assert_eq!(
+            owners(&game.actors),
+            [second],
+            "clones keep their own index"
+        );
+        // Insertion replaces the previous payload's membership.
+        let mut actor = game.actors[&first].clone();
+        actor.hallucination = Some(clock.clone());
+        game.actors.insert(first, actor);
+        assert_eq!(owners(&game.actors), [first, second]);
+        let mut actor = game.actors[&first].clone();
+        actor.hallucination = None;
+        game.actors.insert(first, actor);
+        assert_eq!(owners(&game.actors), [second]);
+        // Restore rebuilds the index from payloads.
+        let entries = game
+            .actors
+            .checkpoint_sources()
+            .map(|(id, actor)| (*id, actor.clone()))
+            .collect();
+        assert_eq!(owners(&ActorStore::from_shared_entries(entries)), [second]);
+        game.actors.remove(&second);
+        assert_eq!(owners(&game.actors), []);
+    }
+
+    #[test]
+    fn mutation_history_keeps_where_each_changed_body_stood_first() {
+        let mut game = game();
+        let (stays, moves, leaves, replaced) = (ActorId(1), ActorId(2), ActorId(3), ActorId(4));
+        for (id, x) in [(moves, 4), (leaves, 6), (replaced, 10)] {
+            assert_eq!(
+                game.spawn_actor(at(2, x), NonZeroU64::new(100).unwrap())
+                    .unwrap(),
+                id
+            );
+        }
+        let cursor = game.actors.mutation_cursor();
+        // Two edits: the interval starts where the first one found the body.
+        game.actors.get_mut(&moves).unwrap().location = at(2, 8);
+        game.actors.get_mut(&moves).unwrap().location = at(1, 8);
+        game.actors.remove(&leaves);
+        let mut replacement = game.actors[&replaced].clone();
+        replacement.location = at(1, 12);
+        game.actors.insert(replaced, replacement);
+        let arrives = game
+            .spawn_actor(at(1, 10), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        let changes = game.actors.changes_since(&cursor).unwrap();
+        let before = |id: ActorId| {
+            changes[&id]
+                .before
+                .as_ref()
+                .map(|placement| placement.location)
+        };
+        assert!(!changes.contains_key(&stays));
+        assert_eq!(before(moves), Some(at(2, 4)));
+        assert_eq!(before(leaves), Some(at(2, 6)));
+        assert_eq!(before(replaced), Some(at(2, 10)));
+        assert_eq!(before(arrives), None, "it did not exist at the cursor");
     }
 
     #[test]

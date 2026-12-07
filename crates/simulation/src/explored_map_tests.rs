@@ -1219,3 +1219,46 @@ fn explored_map_codec_rejects_noncanonical_neighbor_rows() {
     assert!(serde_json::from_value::<Neighbors>(at_edge(0b1000)).is_ok());
     assert!(serde_json::from_value::<Neighbors>(at_edge(0b10)).is_err());
 }
+
+#[test]
+fn map_disclosure_changes_examine_only_actors_that_can_have_changed() {
+    let (mut game, first) = game();
+    let actors: Vec<_> = [first]
+        .into_iter()
+        .chain([20, 40, 60].map(|x| {
+            game.spawn_actor(at(1, x), NonZeroU64::new(100).unwrap())
+                .unwrap()
+        }))
+        .collect();
+    let unmapped = actors[3];
+    for &actor in &actors[..3] {
+        let (_, scene) = game.observe_scene(actor).unwrap();
+        record(&mut game, actor, &scene);
+    }
+    let examined = |game: &Game, before: &Game| {
+        let start = crate::diagnostics::work_counts().map_disclosure_examinations;
+        let changed = game.map_disclosure_changes_since(before);
+        let count = crate::diagnostics::work_counts().map_disclosure_examinations - start;
+        (changed, count)
+    };
+    // Positive witness: nothing changed, and only the actor without an
+    // explored map is examined and reported.
+    assert_eq!(examined(&game, &game.clone()), (vec![unmapped], 1));
+    // A moved actor is examined and reported; the others are not visited.
+    let before = game.clone();
+    let mover = actors[1];
+    game.teleport(mover, at(1, 21)).unwrap();
+    assert_eq!(examined(&game, &before), (vec![mover, unmapped], 2));
+    // A published but optically irrelevant edit is examined, not reported.
+    let mut timed = before.clone();
+    timed.actors.get_mut(&actors[2]).unwrap().ready_at += 1;
+    assert_eq!(examined(&timed, &before), (vec![unmapped], 2));
+    // Selecting an otherwise unchanged actor changes its disclosure.
+    let mut selected = before.clone();
+    selected.combat.selected = Some(actors[2]);
+    assert_eq!(examined(&selected, &before), (vec![actors[2], unmapped], 2));
+    // Changed shared optics examine every loaded actor.
+    let mut dark = before.clone();
+    dark.world.set_region_light(RegionId(1), false).unwrap();
+    assert_eq!(examined(&dark, &before).1, actors.len());
+}

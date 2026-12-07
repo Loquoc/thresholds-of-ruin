@@ -56,6 +56,14 @@ pub(crate) struct MutationCursor<K, D> {
     node: Arc<Node<K, D>>,
 }
 
+impl<K, D> std::fmt::Debug for MutationCursor<K, D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MutationCursor")
+            .field("depth", &self.node.depth)
+            .finish()
+    }
+}
+
 impl<K, D> Clone for MutationCursor<K, D> {
     fn clone(&self) -> Self {
         Self {

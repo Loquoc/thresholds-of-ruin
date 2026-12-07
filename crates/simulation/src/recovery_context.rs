@@ -3,13 +3,12 @@
 //! is recorded, so its denominator remains meaningful while an actor is frozen.
 use crate::health_recovery::RecoveryContext;
 use crate::{ActorId, Game, GameError};
-use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
 struct RecoveryWitness {
     actors: u64,
     world: tor_world::PerceptionSnapshot,
-    hostility: BTreeMap<String, BTreeSet<String>>,
+    hostility: crate::combat::Hostility,
 }
 impl RecoveryWitness {
     fn matches(&self, game: &Game) -> bool {

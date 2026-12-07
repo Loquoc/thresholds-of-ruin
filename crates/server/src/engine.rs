@@ -2020,10 +2020,7 @@ impl Candidate {
         terrain: adapt::Terrain<'_>,
         profile: Option<&mut CommandProfile>,
     ) -> Result<(), Failure> {
-        let changed = self.game.map_disclosure_changed_actors_since(
-            before,
-            self.actors().into_iter().map(|actor| SimActor(actor.0)),
-        );
+        let changed = self.game.map_disclosure_changes_since(before);
         self.record_explored_for_actors(changed, terrain, profile)
     }
 

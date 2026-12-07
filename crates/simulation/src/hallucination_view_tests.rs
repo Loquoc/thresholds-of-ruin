@@ -787,6 +787,9 @@ fn map_disclosure_change_reads_clock_and_selection_beyond_a_shared_payload() {
     assert!(later.actors.shares_actor_payload(&before.actors, OWNER));
     assert_ne!(cadence(&later), cadence(&before));
     assert!(later.map_disclosure_changed_since(&before, OWNER));
+    // The all-actor query finds the clock owner without a publication.
+    assert!(later.actors_changed_since(&before).unwrap().is_empty());
+    assert!(later.map_disclosure_changes_since(&before).contains(&OWNER));
 
     let mut selected = game.clone();
     selected.combat.selected = match before.combat.selected {
@@ -795,4 +798,7 @@ fn map_disclosure_change_reads_clock_and_selection_beyond_a_shared_payload() {
     };
     assert!(selected.actors.shares_actor_payload(&before.actors, OWNER));
     assert!(selected.map_disclosure_changed_since(&before, OWNER));
+    assert!(selected
+        .map_disclosure_changes_since(&before)
+        .contains(&OWNER));
 }
