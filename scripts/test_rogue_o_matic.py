@@ -2928,6 +2928,26 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             self.assertIsNone(player.ranged_combat(turn, []))
             query.assert_not_called()
 
+    def test_ranged_queries_reach_the_equipped_launchers_short_range(self):
+        slot = {"id": "weapon", "name": "Weapon"}
+        bow = {"id": "bow", "name": "bow", "identity": "item.weapon.shortbow", "class": "weapon",
+               "identified": True, "quantity": 1}
+        arrow = {"id": "arrow", "name": "arrow", "identity": "item.weapon.arrow", "class": "weapon",
+                 "identified": True, "quantity": 3}
+        aim = {"id": "shoot", "name": "shoot", "target_kind": "directional_projectile", "reach": {"kind": "projectile"},
+               "basic_attack": False, "cooldown_remaining": "0", "cost": None}
+        for distance, queried in ((16, True), (17, False)):
+            with self.subTest(distance=distance):
+                far = cell("target", distance)
+                foe = {"id": "foe", "name": "foe", "position": far["position"]}
+                turn = player_turn([cell("here"), far], inventory=[bow, arrow], actors=[foe], hostiles=["foe"],
+                                   abilities=[aim], interactions={"slots": [slot], "inventory": [
+                                       {"item": "bow", "slot": slot, "equipped_slot": 0}]},
+                                   known_item_uses=[{"item": "bow", "launch_range": {"short_cells": 16, "long_cells": 64}}])
+                with patch.object(turn, "_projectile_pages", return_value=()) as query:
+                    self.assertIsNone(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY).ranged_combat(turn, []))
+                    self.assertEqual(query.called, queried)
+
     def test_projectile_selection_orders_delivery_then_range_and_preserves_ties(self):
         from dataclasses import replace
         from itertools import combinations

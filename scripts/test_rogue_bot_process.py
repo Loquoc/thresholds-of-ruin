@@ -4531,6 +4531,12 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_bot_launches_at_a_dangerous_enemy_from_a_clear_distance(self):
+        self.check_archer_opening(distance=4)
+
+    def test_bot_launches_from_the_outer_half_of_a_shortbows_short_range(self):
+        self.check_archer_opening(distance=12)
+
+    def check_archer_opening(self, distance):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -4541,8 +4547,9 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
                                 {"archetype": "rogue.arrow", "quantity": 3}]
         character["known_identities"].extend(("item.weapon.shortbow", "item.weapon.arrow"))
         region, = contents["regions"]
+        region["size"][0] = max(region["size"][0], distance + 3)
         region["actors"] = [{"archetype": "rogue.wraith", "id": 3, "controller": "external",
-                             "at": [5, 2, 0], "turn_ticks": 1000000}]
+                             "at": [1 + distance, 2, 0], "turn_ticks": 1000000}]
         server = self.server(scenario=write_package(self, contents, "rogue-bot-ranged-opening"))
         self.install_bot_extension()
         code = """

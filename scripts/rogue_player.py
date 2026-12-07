@@ -61,7 +61,7 @@ from rogue_food import (
 )
 from rogue_gear import (
     can_wield_shortbow, choose_armor, choose_growth_or_identification, choose_ring, improve_worn_gear,
-    identification_target, offered_item_use, ready_weapon, ready_weapon_for_range, reveal_unseen_attacker,
+    identification_target, offered_item_use, primary_weapon_slot, ready_weapon, ready_weapon_for_range, reveal_unseen_attacker,
 )
 
 
@@ -554,14 +554,18 @@ class Adventurer:
         if trial := self.try_unknown_wand(turn):
             return trial, MemoryReason.TEST_UNKNOWN_DEVICE
 
+        aim_distance = 8
         if self.has_arrows(turn):
             nearest = min(turn.distance_to(foe) for foe in turn.hostiles)
             if weapon := ready_weapon_for_range(turn, nearest):
                 return weapon
+            slot = primary_weapon_slot(turn)
+            if slot and slot.occupant and slot.occupant.launch_range:
+                aim_distance = max(aim_distance, slot.occupant.launch_range.short_cells)
 
         if self.last_shot_tick is not None and turn.tick <= self.last_shot_tick:
             return None
-        shot = choose_projectile(turn.ranged_attacks(max_distance=8, hostile_only=True))
+        shot = choose_projectile(turn.ranged_attacks(max_distance=aim_distance, hostile_only=True))
         if shot is None:
             return None
         if shot.launcher is not None:

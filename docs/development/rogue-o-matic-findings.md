@@ -2910,3 +2910,20 @@ route to the upstairs. In a separate replay from later in the fight,
 cancelling the interrupted attack at 12 HP and resuming it both ended
 in death within 12 actions. These comparisons motivated preparing a known
 scroll during quiet turns. A second read would replace the first charge.
+
+## Bow range during exploration
+
+The bundled shortbow discloses a short range of 16 cells. The bot limited
+its projectile queries to eight cells even with that bow equipped and arrows
+in inventory. In a clear 12-cell server encounter it moved toward a wraith
+with its bow already drawn. Using the equipped launcher's disclosed short
+range let it fire from its starting square. The server admitted the shot
+and consumed one arrow. The policy retains its existing query limit when
+there is no disclosed launcher range and its four-cell limit for throws.
+
+A distant sighting can also trigger a weapon change. On seed 5101 at tick
+624,413 the bot put away a mace after seeing a troll below the landing
+at a reported distance of 19. Replaying that decision with a wait instead
+of a weapon change gave the same death tick in both branches with newly
+initialized map memory. That comparison provides no survival advantage
+for suppressing the switch.
