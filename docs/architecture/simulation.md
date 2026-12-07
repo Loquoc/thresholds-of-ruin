@@ -628,6 +628,19 @@ debug test run is also a differential test. A bounded
 protocol across clones, commits, rewinds, detaching, freezing and World
 reallocation; it assumes the read set itself is complete.
 
+A tick can run several preparation passes, and most owners are waiting on work
+that nothing has touched since the previous pass. At the end of a pass the game
+records the tick, the World allocation, a mutation-cursor change base and the
+owners whose visits changed nothing after the pass's last change. The next pass
+at the same tick and World skips such an owner when its target and both
+footprints are outside everything changed since that base, neither party has
+contextual health recovery, the owner is not displaced and the target is not
+frozen. The record holds cursors only, never the actor table, and is dropped at
+the next pass start, so it never makes a later write copy actors. Debug builds
+replay every skipped visit on a copy and assert that it changes nothing. In the
+`active-mobs` benchmark this skips 69% of owner visits and cuts the preparation
+pass's instructions by 16%.
+
 Awareness stages compact, identity-ordered subjects rather than body-cell rows.
 It retains a copied previous contact per subject, then performs live hostility,
 location, stealth, capacity and contest checks in their original order. This

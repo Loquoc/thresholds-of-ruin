@@ -306,7 +306,10 @@ claim about Rogue balance, successful earned-HD routes or release latency.
 - **State sharing.** Command candidates own only decision state, revisions, the
   current branch, and the union of 128 selectable rewind states and 128 raw audit
   states (at most 256 shared boundaries). World collections,
-  items, and navigation use copy-on-write ownership. Waits construct no scenes;
+  items, and navigation use copy-on-write ownership. The per-actor tables (AI
+  state, navigation and explored maps) and faction hostility are shared whole as
+  well as per entry, so copying a game does not visit every actor; a write
+  detaches only the table it changes. Waits construct no scenes;
   other actions build one scene per observation and reuse it. Region-keyed maps
   split each region into 16-column chunks, so editing a shared map copies one
   chunk and the region's chunk handles rather than the whole region.
