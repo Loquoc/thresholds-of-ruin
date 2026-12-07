@@ -11,6 +11,7 @@ from tor_client_bot import (
     Action,
     ActivityChoice,
     ActivityPhase,
+    AbilityOutcome,
     CombatReport,
     Cell,
     Device,
@@ -47,7 +48,7 @@ from rogue_loot import (
     remembered_item_destinations, route_to_loot,
 )
 from rogue_training import purchase_training
-from rogue_trials import PotionTrials, ScrollTrials, WandTrials
+from rogue_trials import PotionTrials, ScrollTrials, WandTrials, stack_was_reduced
 from rogue_retreat import (
     assess_adjacent_retreat_stairs, stair_retreat_step,
     choose_retreat_step, converging_pursuers, evade_unseen_attacker,
@@ -172,6 +173,7 @@ class Adventurer:
     attempted_cancellation: set[str] = field(default_factory=set)
     attempted_slow: set[str] = field(default_factory=set)
     polymorph: PolymorphHistory = field(default_factory=PolymorphHistory)
+    confusion_read: tuple[Item, Result] | None = None
     attempted_room_light: set[int] = field(default_factory=set)
     previous_losses: RestorableLosses | None = None
     danger_until: dict[str, int] = field(default_factory=dict)
@@ -270,6 +272,14 @@ class Adventurer:
         lasting_injury = losses is not None and previous is not None and losses.increased_since(previous)
         outgoing = report.outgoing
         self.polymorph.observe(outgoing)
+        if self.confusion_read is not None:
+            scroll, receipt = self.confusion_read
+            interrupted = turn.outcome_of(receipt) in (ActivityPhase.FAILED, ActivityPhase.CANCELLED)
+            hit = any(event.outcome is AbilityOutcome.APPLIED and event.strike is not None
+                      and event.ability in {"basic_melee", "rogue.throw", "rogue.launch"}
+                      and event.target != turn.self_target for event in outgoing)
+            if hit or (interrupted and not stack_was_reduced(turn, scroll)):
+                self.confusion_read = None
         attributable_loss = 0 if includes_self_damage(outgoing, turn.self_target) else loss
         incoming = report.incoming
         self.opponents.record_injury(turn.hostiles, incoming, attributable_loss, lasting_injury=lasting_injury)
@@ -349,6 +359,10 @@ class Adventurer:
 
     def remember_item_use(self, turn: Turn, action: UseItem, receipt: Result | None, reason: str | None) -> None:
         item = action.item
+        # An unidentified read can arm the same single charge as a known scroll.
+        if (action.use is ItemUse.READ and receipt is not None and self.confusion_read is None
+                and item.identity in (None, "item.scroll.monster-confusion")):
+            self.confusion_read = item, receipt
         if action.use is ItemUse.DRINK and item.identity is None:
             self.potion_trials.admitted(turn, item, receipt)
         elif action.use is ItemUse.READ and item.identity is None:
@@ -819,6 +833,9 @@ class Adventurer:
             return action
         if consumable := choose_growth_or_identification(turn):
             return consumable
+        if self.confusion_read is None:
+            if scroll := offered_item_use(turn, "item.scroll.monster-confusion", ItemUse.READ):
+                return scroll, "arm_confusion"
         if improvement := improve_worn_gear(turn):
             return improvement
         if weapon := ready_weapon(turn, bow=False):

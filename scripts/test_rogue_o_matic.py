@@ -1356,6 +1356,41 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             turn = player_turn([here, nearby], inventory=pack, ground=[{**nearby, "item": armor, "reachable": False}])
             self.assertEqual(choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn), decision)
 
+    def test_confusion_scroll_preparation_waits_for_a_successful_physical_hit(self):
+        from tor_client_bot import CombatReport, ItemUse, Result, UseItem
+
+        scroll = {"id": "scroll", "name": "monster confusion", "identity": "item.scroll.monster-confusion",
+                  "class": "scroll", "identified": True, "quantity": 2}
+        turn = player_turn([cell("here")], inventory=[scroll],
+                           interactions={"inventory": [{"item": "scroll", "readable": True}]})
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        use = UseItem(turn.inventory[0], ItemUse.READ)
+        expected = (use, "arm_confusion")
+        self.assertEqual(player.prepare(turn), expected)
+        receipt = Result.from_reply({"status": "confirmed", "receipt": read_activity()})
+        player.admitted(turn, use, receipt, reason="arm_confusion")
+        for ability, outcome, rearm in (("basic_melee", "miss", False), ("rogue.search", "applied", False),
+                                        ("basic_melee", "applied", True)):
+            events = ({"type": "ability", "caster": "player", "target": "foe", "ability": {"id": ability},
+                       "strike": 0, "outcome": outcome},)
+            player.observe(turn, CombatReport("player", events))
+            self.assertEqual(player.prepare(turn), expected if rearm else None)
+
+        for phase in ("cancelled", "failed"):
+            with self.subTest(phase=phase):
+                player.admitted(turn, use, receipt, reason="arm_confusion")
+                after = Turn({**json.loads(turn.recording()), "finished_intentions": [read_activity(phase)]})
+                player.observe(after)
+                self.assertEqual(player.prepare(after), expected)
+
+        player.admitted(turn, use, receipt, reason="arm_confusion")
+        used = player_turn([cell("here")], inventory=[{**scroll, "quantity": 1}],
+                           interactions={"inventory": [{"item": "scroll", "readable": True}]})
+        after = Turn({**json.loads(used.recording()), "finished_intentions": [read_activity("cancelled")]})
+        player.observe(after)
+        self.assertIsNone(player.prepare(after))
+
     def test_exploration_continues_to_a_nearby_frontier_before_doubling_back(self):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
         west = player_turn([cell("west"), cell("here", 1)])

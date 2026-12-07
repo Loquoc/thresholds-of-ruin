@@ -1185,6 +1185,36 @@ with Session.connect(sys.argv[1], token, 1) as game, Session.connect(sys.argv[1]
                                 text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_bot_arms_one_identified_confusion_scroll_before_exploring(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        character, = contents["manifest"]["characters"]
+        character.update(loadout=[{"archetype": "rogue.monster_confusion", "quantity": 2}],
+                         known_identities=["item.scroll.monster-confusion"])
+        contents["regions"][0]["actors"] = []
+        self.check_policy_scenario(contents, "arm-confusion", """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import ItemUse, Outcome, Session, UseItem
+
+with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    start = game.wait_for_decision()
+    player.observe(start)
+    scroll, = start.inventory
+    assert scroll.quantity == 2
+    action, reason = player.choose(start)
+    assert (action, reason) == (UseItem(scroll, ItemUse.READ), "arm_confusion"), (action, reason)
+    receipt = start.submit(action)
+    assert receipt.status is Outcome.CONFIRMED
+    player.admitted(start, action, receipt, reason=reason)
+    turn = game.wait_for_decision()
+    player.observe(turn)
+    assert turn.inventory[0].quantity == 1
+    assert player.choose(turn)[1] == "explore"
+""")
+
     def test_stair_approach_breaks_contact_with_a_dangerous_attacker(self):
         self.check_safe_stair_route("guarded")
 

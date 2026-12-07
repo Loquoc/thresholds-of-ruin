@@ -2855,3 +2855,23 @@ without discovering a stair. The ordinary search budget still applies to
 a starting floor with no stairs. In a sealed four-wall process fixture on
 floor 17, the bot increased its search attempts from three to six and then
 stopped. The fixture checks that retries stay bounded even when no exit exists.
+
+## Preparing an identified scroll of monster confusion
+
+In a seed 4105 stair-retreat trial, the bot carried an identified scroll of
+monster confusion throughout its final encounter with a black unicorn on
+floor 19. A replay compared three actions at tick 591,357, while the bot
+still had 55 of 55 HP and no visible hostile. Each branch restored the
+same public observation and used the same policy initialized at that turn.
+
+| First action | Outcome within 40 actions | Final tick | HP |
+| --- | --- | ---: | ---: |
+| Move northeast as in the campaign | Died after 10 actions | 592,169 | 0 |
+| Wait | Died after 12 actions | 592,201 | 0 |
+| Read the known scroll | Survived 40 actions | 594,917 | 8 |
+
+The original full campaign died at tick 592,483. Its bot remembered a
+route to the upstairs. In a separate replay from later in the fight,
+cancelling the interrupted attack at 12 HP and resuming it both ended
+in death within 12 actions. These comparisons motivated preparing a known
+scroll during quiet turns. A second read would replace the first charge.
