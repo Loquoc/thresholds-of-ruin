@@ -422,6 +422,27 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
                              capture_output=True, text=True, timeout=45)
         self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_bot_starts_on_the_disclosed_retrieval_floor(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        contents["manifest"]["levels"] = {
+            "names": {"vault": "Dungeon Level 27"}, "regions": {"1": "vault"},
+        }
+        self.check_policy_scenario(contents, "numbered-vault", """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Session
+
+with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    turn = game.wait_for_decision()
+    player.observe(turn)
+    assert player.depth == 27, player.depth
+    assert turn.cell.key in player.maps[27].cells
+    assert player.objective_stair_direction(returning=False) is None
+""")
+
     def test_player_api_interprets_real_observation_and_submits_wait(self):
         self.server(scenario=ROOT / "scenarios/rogue")
         self.install_bot_extension()
@@ -431,6 +452,7 @@ from tor_client_bot import ActivityPhase, Outcome, Session, Unequip, Wait
 
 with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
     turn = game.observe()
+    assert turn.level_name == "Dungeon Level 1", turn.level_name
     assert turn.can_act and turn.cell.offset == (0, 0, 0)
     assert 0 < turn.health.current <= turn.health.maximum
     assert any(item.quantity > 1 for item in turn.inventory)

@@ -2815,3 +2815,28 @@ those studies. An ineligible tick produces an empty pair list. The
 $runRoot = (New-Item -ItemType Directory -Force .local).FullName
 python scripts/rogue_position_study.py search-pairs 71013 --at-tick 707895 --budget 7000 --horizon 1000 --server target/debug/tor-server.exe --output "$runRoot/search-71013"
 ```
+
+## Tracking the dungeon floor after a trapdoor fall
+
+The bundled Rogue scenario discloses the current floor as `Dungeon Level N`.
+Counting only stair crossings lost a floor on every trapdoor fall. That put
+observations from different floors into the same map and could hide a
+remembered route on the way back. The bot now reads the displayed number
+before updating its map. Scenarios with other level names keep the existing
+stair-based estimate.
+
+Fresh Windows campaigns used a 50,000-action budget, the same server with
+the airborne Amulet placement fix, and the same native bot binding. Both
+policies took the Amulet on seed 4104 on action 10,012. At tick 1,149,535,
+the original policy explored west and fell through a trapdoor. The revised
+policy recognized its map of floor 26 and moved north toward the upstairs.
+It escaped on action 12,532 at tick 1,333,485. A fresh player connection
+confirmed victory with the Amulet in inventory.
+The original bot kept climbing the same stair and falling back to the same
+landing. The comparison stopped on its twentieth visit to that landing,
+after 13,858 actions. It still held the Amulet and estimated its floor as −5.
+
+On seed 4105 the first missed floor change was on action 2,640. On seed
+5101 it was on action 3,841. Both policies died in melee on each seed, at
+the same tick (423,502 and 791,193 respectively). The corrected deepest
+floors were 14 and 17. Both policies followed the same path on those two seeds.

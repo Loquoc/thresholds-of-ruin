@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Set
 from dataclasses import dataclass, field
 from enum import StrEnum
+import re
 
 from tor_client_bot import (
     Action,
@@ -227,12 +228,26 @@ class Adventurer:
         self.observe_stair(turn)
         if self.pending_stair:
             return
+        self.observe_level(turn)
         self.food_scouts.observe(self.depth, turn)
         if self.depth not in self.maps:
             self.maps[self.depth] = FloorMap()
         self.maps[self.depth].observe(turn)
         if here and here.lit:
             self.attempted_room_light.discard(self.depth)
+
+    def observe_level(self, turn: Turn) -> None:
+        """A trapdoor or a restored session can bypass witnessed stair crossings."""
+        label = re.fullmatch(r"Dungeon Level ([1-9][0-9]*)", turn.level_name or "")
+        if label is None:
+            return
+        depth = int(label[1])
+        if depth != self.depth:
+            self.food_scouts.finish(self.depth)
+            self.depth = depth
+            self.travel_times.entered_at = turn.tick
+            self.recovering_from_pursuit = False
+            self.recovery_landing = None
 
     def expire_danger_warnings(self, tick: int) -> None:
         for warnings in (self.danger_until, self.supplies_guarded_until, self.unsafe_stairs):

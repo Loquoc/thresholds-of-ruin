@@ -1415,6 +1415,26 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             connect.assert_called_once()
             process.return_value.stop.assert_called_once_with(save=False)
 
+    def test_disclosed_depth_keeps_trapdoor_landings_on_their_own_map(self):
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+
+        def observe(key, label, tick):
+            picture = state([cell(key)])
+            picture["observation"].update(level_name=label, tick=str(tick))
+            player.observe(Turn({"state": picture, "readiness": {"admission": True}}))
+
+        observe("upper", "Dungeon Level 25", 100)
+        observe("below", "Dungeon Level 27", 300)
+        self.assertEqual(player.depth, 27)
+        self.assertIsNone(player.objective_stair_direction(returning=False))
+        self.assertEqual(set(player.maps[25].cells), {"upper"})
+        self.assertEqual(set(player.maps[27].cells), {"below"})
+        self.assertEqual(player.travel_times.entered_at, 300)
+        observe("unlabelled", None, 400)
+        observe("named", "Lower Vault", 500)
+        self.assertEqual(player.depth, 27)
+        self.assertEqual(player.travel_times.entered_at, 300)
+
     def test_fall_study_remembers_the_step_destination_and_routes_the_amulet_around_it(self):
         from rogue_fall_study import FallExplorer
 

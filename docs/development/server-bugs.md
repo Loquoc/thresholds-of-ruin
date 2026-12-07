@@ -58,6 +58,8 @@ With the fix applied to the matching format-83 server, the original save
 reopened. A queued Wait returned a decision at tick 1,065,001. Three more
 Wait actions reached 1,065,301. The ten new durable journal records include
 the relocation of item 224 to (11, 2, 0) in region 237 at tick 1,064,892.
+A [fresh seed 4104 campaign](rogue-o-matic-findings.md#tracking-the-dungeon-floor-after-a-trapdoor-fall)
+subsequently escaped with the Amulet.
 
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
