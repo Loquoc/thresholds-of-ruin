@@ -66,6 +66,24 @@ subsequently escaped with the Amulet.
 
 ## Investigated reports
 
+### Concurrent Rogue campaigns lost their local connections
+
+On Windows on December 7, 2026, local bot clients on several independent
+seeds reported `UnknownOutcome` while refreshing an observation. Subsequent
+server starts exceeded the cohort runner's 15-second listener deadline.
+One new process began loading its scenario at 08:40:10 local time and
+finished that stage 905 seconds later. Windows recorded entry into Modern
+Standby at 08:40:11 and exit at 08:55:12, followed immediately by another
+standby interval lasting an hour. The first interval accounts for the
+startup timing gap. The client errors alone cannot identify the state of
+each interrupted campaign.
+
+These runs are excluded from victory and defeat counts. On the same host
+after waking, a fresh seed 5101 server reached its listener in 13.8 seconds
+and accepted ordinary actions. For the repeat study, the campaigns run
+serially with a temporary Windows system-awake request scoped to the jobs.
+An endpoint that still stalls while the host is awake needs its own trace.
+
 ### Seed 43 close deadline with six entries pending
 
 **The requested entries reached disk in both original seed-43 runs.** A
