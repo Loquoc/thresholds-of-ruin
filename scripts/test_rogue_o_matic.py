@@ -5485,6 +5485,17 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 self.assertEqual(choose(player, turn)[1], "explore")
                 self.assertEqual(player.search_history.wall_searches["east"], 6)
 
+    def test_dead_end_search_yields_to_an_unvisited_door(self):
+        door = {**cell("door", 1), "door": {"open": False, "reachable": True, "id": "exit"}}
+        turn = search_turn([cell("landing"), door, tile(-1, 0, wall=True),
+                            tile(0, -1, wall=True), tile(0, 1, wall=True)])
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        memory = player.maps[player.depth]
+        self.assertIsNone(player.search_dead_end(turn, memory))
+        memory.visited.add("door")
+        self.assertEqual(player.search_dead_end(turn, memory), UseAbility(turn.abilities[0]))
+
     def test_searches_closed_corridor_end_six_times_before_exploring_elsewhere(self):
         import json
         from tor_client_bot import Result

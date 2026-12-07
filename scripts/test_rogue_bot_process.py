@@ -2604,17 +2604,25 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
 """)
 
     def test_cli_opens_a_concealed_corridor_door_after_the_search_that_reveals_it(self):
+        self.check_discovered_door(start_x=3, walls=[(3, 1), (3, 3)], dc=10)
+
+    def test_cli_opens_the_only_way_out_as_soon_as_search_reveals_it(self):
+        reveal = self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18, seed=50, floor=17)
+        self.assertEqual(reveal, 4)
+
+    def check_discovered_door(self, *, start_x, walls, dc, seed=42, floor=1):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
         contents = fixture()
         contents["manifest"]["characters"][0]["loadout"] = []
+        contents["manifest"]["levels"] = {"names": {"level": f"Dungeon Level {floor}"}, "regions": {"1": "level"}}
         region, = contents["regions"]
-        region.update(anchors={"start": [3, 2, 0]}, actors=[],
-                      walls=[[3, y, z] for y in (1, 3) for z in range(2)],
-                      doors=[{"id": 1, "at": [4, 2, 0], "height": 2, "open": False,
-                              "concealment": {"dc": 10}}])
-        self.server(scenario=write_package(self, contents, "discover-corridor-door"))
+        region.update(anchors={"start": [start_x, 2, 0]}, actors=[],
+                      walls=[[x, y, z] for x, y in walls for z in range(2)],
+                      doors=[{"id": 1, "at": [start_x + 1, 2, 0], "height": 2, "open": False,
+                              "concealment": {"dc": dc}}])
+        self.server(scenario=write_package(self, contents, "discover-corridor-door"), seed=seed)
         self.install_bot_extension()
         run = subprocess.run([sys.executable, str(ROOT / "scripts/rogue_o_matic.py"), "--connect", self.address,
                               "--budget", "7", "--record-decisions"], cwd=self.directory,
@@ -2639,6 +2647,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.assertEqual(opened["action"]["type"], "set_door", opened["reason"])
         self.assertEqual(rows[reveal + 1]["previous_intention_phase"], "resolved")
         self.assertTrue(any(d["id"] == opened["action"]["door"] and d["open"] for d in doors(rows[reveal + 1])))
+        return reveal
 
     def test_bot_frees_a_cursed_finger_to_wear_a_better_ring(self):
         from utility_potions_package import fixture

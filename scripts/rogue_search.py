@@ -33,7 +33,10 @@ class SearchCoverage(NamedTuple):
 
 
 def is_searchable_dead_end(site: Cell | RememberedCell, memory: FloorMap) -> bool:
-    return not (site.stairs_up or site.stairs_down) and memory.is_dead_end(site.key)
+    if site.stairs_up or site.stairs_down or not memory.is_dead_end(site.key):
+        return False
+    # Revealing the only exit leaves three walls, just like the end of a corridor.
+    return not any(cell.closed_door and cell.key not in memory.visited for cell in memory.adjacent(site.key))
 
 
 def squares_across_stair_walls(memory: FloorMap, origin: str, stairs: set[str]) -> set[RememberedCell]:

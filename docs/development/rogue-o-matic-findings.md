@@ -2856,6 +2856,14 @@ a starting floor with no stairs. In a sealed four-wall process fixture on
 floor 17, the bot increased its search attempts from three to six and then
 stopped. The fixture checks that retries stay bounded even when no exit exists.
 
+A separate server fixture puts a concealed door in one of the four walls.
+On fixture seed 50, the original bot stopped after three searches. With the
+deep-floor retry it revealed the door on search four, then spent six more
+turns searching because three walls and a doorway looked like a corridor
+end. Dead-end searches now yield to an unexplored closed doorway. The bot
+opened the door on its next action and left the landing. A door it has
+already passed through still permits the usual corridor-end search.
+
 ## Preparing an identified scroll of monster confusion
 
 In a seed 4105 stair-retreat trial, the bot carried an identified scroll of
