@@ -98,6 +98,24 @@ accounted for 775 ms across 21 calls in the 835 ms simulation step.
 This localizes the bulk of that step. It does not measure exactly how the
 unoptimized binary spent its 13.56 seconds.
 
+An ordinary northward portal crossing on seed 4105 entered the same
+destination region (174) from region 177 at tick 909,411. Using the same
+unoptimized binary, the client saw the destination after 0.34 seconds
+and was ready after 0.56 seconds. The stair replay entered region 174
+from 186 at another tick. Both movements were revisits. These samples
+control for the destination, but the surrounding active regions and
+actors differ.
+
+The synchronous dependency-planning call exists before the October 28
+commit `f28a0502`, which introduced the region contribution index.
+Holding the optimized diagnostic build and stair save fixed, using the
+older scanning path in place of the index reduced time to the first
+destination observation from 0.88 seconds to 0.47 seconds. In the indexed
+run, computing actors' sight-region dependencies took 670 ms across 230
+calls. This identifies a cost of the indexed path on that save. The
+original measurement predates [PR #183](https://github.com/Loquoc/thresholds-of-ruin/pull/183),
+which removes two causes of cold index rebuilds.
+
 ## Investigated reports
 
 ### Concurrent Rogue campaigns lost their local connections
