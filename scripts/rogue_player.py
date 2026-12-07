@@ -25,6 +25,7 @@ from tor_client_bot import (
     Item,
     ItemUse,
     Move,
+    OpenDoor,
     Pickup,
     RestorableLosses,
     Result,
@@ -54,7 +55,7 @@ from rogue_retreat import (
     choose_retreat_step, converging_pursuers, evade_unseen_attacker,
     recovery_stair_step, route_around_danger, route_to_recovery_shelter, take_corridor,
 )
-from rogue_search import ORDINARY_WALL_SEARCHES, SearchHistory
+from rogue_search import ORDINARY_WALL_SEARCHES, SearchHistory, junction_wall
 from rogue_food import (
     MEAL_HUNGER, URGENT_HUNGER, FoodScoutHistory, MealHistory, choose_meal, edible_items, estimate_carried_food,
     FloorTravelTimes,
@@ -151,6 +152,7 @@ class Adventurer:
     depth: int = 1
     maps: dict[int, FloorMap] = field(default_factory=dict)
     last_exploration_origin: str | None = None
+    opened_exploration_door: str | None = None
     corridor_stand: tuple[str, int] | None = None
     last_shot_tick: int | None = None
     search_history: SearchHistory = field(default_factory=SearchHistory)
@@ -330,6 +332,9 @@ class Adventurer:
                  *, reason: str | None = None) -> None:
         """Record the policy decision and the admitted action, which can both change memory."""
         self.arrow_recovery.admitted(reason)
+        self.opened_exploration_door = (
+            action.door.target if reason == MemoryReason.EXPLORE and isinstance(action, OpenDoor) else None
+        )
         match reason:
             case MemoryReason.SCOUT_FOR_FOOD:
                 self.food_scouts.start_if_new(self.depth, turn)
@@ -1055,6 +1060,11 @@ class Adventurer:
 
     def explore_frontier(self, turn: Turn, memory: FloorMap) -> Action | None:
         avoid = self.danger_until.keys()
+        if self.opened_exploration_door and not turn.hostiles:
+            doorway = {cell.key for cell in turn.visible_cells if cell.door and cell.door.open
+                       and cell.door.target == self.opened_exploration_door and cell.key not in memory.visited}
+            if step := memory.toward_avoiding_traps(turn, doorway, avoid=avoid, max_steps=1):
+                return step
         step = memory.toward_unexplored(turn, avoid=avoid)
         if step is None and avoid:
             # Cross a recent threat only when it blocks every remaining route.
@@ -1094,6 +1104,11 @@ class Adventurer:
         """Find a route when remembered stairs and supplies offer no next step."""
         if light := self.light_dark_room(turn):
             return light, MemoryReason.LIGHT_ROOM
+        exit_direction = Direction.UP if returning else Direction.DOWN
+        wall = junction_wall(turn)
+        if (wall and self.search_history.direct_wall_searches[wall.key] < ORDINARY_WALL_SEARCHES
+                and not memory.stairs(exit_direction) and (ability := self.ready_search(turn))):
+            return ability, "search"
         if action := self.explore_frontier(turn, memory):
             return action, MemoryReason.EXPLORE
         scroll = self.route_scroll(turn, memory, returning)
@@ -1102,7 +1117,6 @@ class Adventurer:
         if scroll is not None:
             return scroll
         # A fall can leave either leg of the journey without its next staircase.
-        exit_direction = Direction.UP if returning else Direction.DOWN
         retry_walls = returning or self.depth > 1 or memory.stairs(Direction.UP)
         if retry_walls and not memory.stairs(exit_direction) and not any(turn.in_contact(foe) for foe in turn.hostiles):
             # A failed Search leaves concealed doors looking like ordinary walls.

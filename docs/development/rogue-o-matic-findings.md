@@ -2980,3 +2980,18 @@ exploration. It opened the door on the next decision, found the exit and
 arrived on floor 16 with a nutrition reserve of -510. This run used the
 earlier frozen policy. It provides a case for comparing how different
 search policies distribute their attempts before food runs out.
+
+Restoring the first visit at tick 350,870 showed three open corridor
+branches and a wall to the east, with walls in all four diagonal cells.
+Three searches revealed the same door at tick 351,170. The exploring bot
+now spends up to the ordinary wall-search allowance at this geometry when
+it lacks the desired stair. After opening a door to explore, it gives the
+unvisited doorway priority on its next exploration decision if the step
+is clear of known traps, danger and visible hostiles.
+
+A second native replay compared three policies at tick 350,970, after the
+first search. Each started with the same save, one recorded search and
+fresh map memory. The old policy stayed on floor 15 for all 100 actions.
+Searching the junction revealed and opened the door, but the bot walked
+west and also stayed on floor 15 for 100 actions. Searching and following
+through the doorway led to the descent on action 19, at tick 352,937.

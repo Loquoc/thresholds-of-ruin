@@ -2675,6 +2675,9 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert arrived.cell.key == end and player.search_dead_end(arrived, player.maps[player.depth])
 """)
 
+    def test_cli_discovers_the_closed_branch_before_leaving_a_corridor_junction(self):
+        self.check_discovered_door(start_x=3, walls=[(2, 1), (2, 3), (4, 1), (4, 3)], dc=10, enter=True)
+
     def test_cli_opens_a_concealed_corridor_door_after_the_search_that_reveals_it(self):
         self.check_discovered_door(start_x=3, walls=[(3, 1), (3, 3)], dc=10)
 
@@ -2686,7 +2689,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18,
                                    seed=50, floor=17, carrying=True)
 
-    def check_discovered_door(self, *, start_x, walls, dc, seed=42, floor=1, carrying=False):
+    def check_discovered_door(self, *, start_x, walls, dc, seed=42, floor=1, carrying=False, enter=False):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -2729,6 +2732,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.assertEqual(opened["action"]["type"], "set_door", opened["reason"])
         self.assertEqual(rows[reveal + 1]["previous_intention_phase"], "resolved")
         self.assertTrue(any(d["id"] == opened["action"]["door"] and d["open"] for d in doors(rows[reveal + 1])))
+        if enter:
+            self.assertEqual(rows[reveal + 2]["cell"], entrance["key"])
         if carrying:
             self.assertTrue(any(row.get("reason") == "ascend" for row in rows), [row.get("reason") for row in rows])
         return reveal

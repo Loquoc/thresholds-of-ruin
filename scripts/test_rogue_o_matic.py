@@ -5534,6 +5534,39 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 self.assertEqual(choose(player, turn)[1], "explore")
                 self.assertEqual(player.search_history.wall_searches["east"], 6)
 
+    def test_exploration_tests_the_closed_branch_of_a_corridor_junction(self):
+        room = [tile(x, y, wall=bool(x and y) or (x, y) == (1, 0))
+                for x in range(-1, 2) for y in range(-1, 2)]
+        turn = search_turn(room)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        for _ in range(3):
+            action, reason = choose(player, turn)
+            self.assertEqual((action, reason), (UseAbility(turn.abilities[0]), "search"))
+            player.admitted(turn, action, reason=reason)
+        self.assertEqual(choose(player, turn)[1], "explore")
+
+        # An open corner indicates room space rather than three narrow branches.
+        room[0] = tile(-1, -1)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        self.assertEqual(choose(player, search_turn(room))[1], "explore")
+
+    def test_explorer_steps_through_the_door_it_opened_before_an_equal_frontier(self):
+        from tor_client_bot import OpenDoor
+
+        room = [tile(x, y, wall=bool(x and y)) for x in range(-1, 2) for y in range(-1, 2)]
+        entrance = next(cell for cell in room if cell["key"] == "1,0")
+        entrance["door"] = {"id": "entrance", "reachable": True, "open": False}
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        turn = search_turn(room)
+        player.observe(turn)
+        player.admitted(turn, OpenDoor(turn.cell_at((1, 0, 0)).door), reason="explore")
+        entrance["door"]["open"] = True
+        opened = search_turn(room)
+        player.observe(opened)
+        self.assertEqual(player.explore_frontier(opened, player.maps[player.depth]), Move(Direction.EAST))
+        player.maps[player.depth].visited.add("1,0")
+        self.assertNotEqual(player.explore_frontier(opened, player.maps[player.depth]), Move(Direction.EAST))
+
     def test_dead_end_search_yields_to_an_unvisited_door(self):
         door = {**cell("door", 1), "door": {"open": False, "reachable": True, "id": "exit"}}
         turn = search_turn([cell("landing"), door, tile(-1, 0, wall=True),

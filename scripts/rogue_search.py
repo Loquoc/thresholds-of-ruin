@@ -32,6 +32,21 @@ class SearchCoverage(NamedTuple):
         return cls(frozenset(nearby), frozenset(direct))
 
 
+def junction_wall(turn: Turn) -> Cell | None:
+    """The closed fourth branch of an otherwise open three-way corridor junction."""
+    if not turn.cell or turn.cell.stairs_up or turn.cell.stairs_down or turn.hostiles:
+        return None
+    sides = [turn.cell_at(at) for at in ((0, -1, 0), (0, 1, 0), (-1, 0, 0), (1, 0, 0))]
+    if any(cell is None or cell.door for cell in sides):
+        return None
+    walls = [cell for cell in sides if cell.wall]
+    if len(walls) != 1:
+        return None
+    if all((corner := turn.cell_at((x, y, 0))) and corner.wall for x in (-1, 1) for y in (-1, 1)):
+        return walls[0]
+    return None
+
+
 def is_searchable_dead_end(site: Cell | RememberedCell, memory: FloorMap) -> bool:
     if site.stairs_up or site.stairs_down or not memory.is_dead_end(site.key):
         return False
