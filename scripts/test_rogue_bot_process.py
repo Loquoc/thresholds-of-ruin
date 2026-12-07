@@ -2377,7 +2377,8 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
                     walls=[[x, 1, z] for x in range(17) if x != 7 for z in range(2)],
                     actors=[{"id": 3, "archetype": "rogue.hobgoblin", "at": [7, 0, 0],
                              "controller": "external", "turn_ticks": 1000000}],
-                    items=[{"id": 9, "archetype": "rogue.arrow", "at": [14, 2, 0]}])
+                    items=[{"id": 9, "archetype": "rogue.arrow", "at": [14, 2, 0]},
+                           {"id": 10, "archetype": "rogue.arrow", "at": [15, 2, 0]}])
         self.check_policy_scenario(contents, "arrow-trip-across-a-guarded-opening", """
 import os
 from rogue_player import Adventurer

@@ -3013,3 +3013,22 @@ On held-out seed 4107, the remote-main control died on floor 2 after 298
 actions, and the committed candidate reached floor 9 and died after 4,475
 actions. Both used the same server. The candidate spent 350 first-floor
 actions moving toward remembered arrows and collected none on that floor.
+
+### Recovering spent arrows after a guard interrupts
+
+On seed 4107 a shortbow user with no ammunition walked toward three
+different remembered piles. The same bat came back into view at ticks
+15,560, 17,560 and 20,460. Each encounter interrupted a trip. Remembering
+only the last guarded pile allowed another long trip to the same fight.
+While a guarded arrow pile is still remembered on the floor, ordinary
+arrow recovery now considers alternatives within six route steps. A
+quiet close sighting of the pile or the guard's death can clear the warning.
+
+In a 1,200-action replay of the original format-83 campaign and frozen
+policy, changing the recovery rule took first-floor recovery moves from
+350 to 29 and food reserve on departure from 408 to 1,008. At the action
+limit the original policy was on floor 3 and the revised policy on floor 6.
+A separate pair of checks used the later bot policy (`0155b6c6`) on
+server main `fc77f1c3`. At 1,200 actions, both arms were on floor 5 on
+4107 and floor 6 on independent seed 4110. On those starts the change
+gave no measurable advantage. Victory rate remains unmeasured.

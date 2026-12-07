@@ -2781,7 +2781,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         bow = {"id": "bow", "identity": "item.weapon.shortbow", "name": "bow", "class": "weapon",
                "quantity": 1, "identified": True}
         arrow = {**bow, "id": "spent", "identity": "item.weapon.arrow"}
-        ground = [{**hall[-1], "item": arrow, "reachable": False}]
+        ground = [{**tile, "item": arrow, "reachable": False} for tile in hall[-2:]]
         quiet = player_turn(hall, inventory=[bow], ground=ground)
         action, reason = choose(player, quiet)
         self.assertEqual((action, reason), (Move(Direction.EAST), "recover_arrows"))
@@ -2791,7 +2791,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(choose(player, quiet), (Move(Direction.DOWN), "descend"))
         # Seeing the same pile nearby with no foe in view clears the warning.
         close = [cell(str(i), i - 7) for i in range(6, 10)]
-        sighting = player_turn(close, inventory=[bow], ground=[{**close[-1], "item": arrow, "reachable": False}])
+        sighting = player_turn(close, inventory=[bow], ground=[{**close[-2], "item": arrow, "reachable": False}])
         self.assertEqual(choose(player, sighting), (Move(Direction.EAST), "recover_arrows"))
 
     def test_returning_archer_remembers_which_of_two_piles_was_interrupted(self):
