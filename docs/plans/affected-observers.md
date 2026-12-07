@@ -1,8 +1,9 @@
 # Affected-observer index: design note
 
-Status: **Stages A, B and C implemented.** It targets the 5 Hz
-goal of an active-mob player cycle under 200 ms, about 255 ms p50 on `88aea98`.
-See [Measured results](#measured-results).
+Status: **Stages A, B and C and three follow-ups implemented.** It targets the
+5 Hz goal of an active-mob player cycle under 200 ms, about 255 ms p50 on
+`88aea98`. The median now meets it; the p95 does not. See
+[Measured results](#measured-results).
 
 ## Problem and evidence
 
@@ -205,9 +206,41 @@ settled proof raised reconciliation skips to 268K. Mutation checks also showed
 that two Stage C conditions were implied by others, and that planes need their
 own guard: a glimpse changes perception without publishing any actor.
 
-The 5 Hz goal is not yet met. The remaining large AI-loop costs from the
-evidence table — region pin settlement, preparation witnesses and Game clone and
-drop — are outside this index.
+After these stages the player cycle was still over 200 ms. The remaining large
+AI-loop costs from the evidence table were region pin settlement, preparation
+witnesses and Game clone and drop, which are outside this index.
+
+### Follow-up: change-driven detection, preparation skips and shared tables
+
+Three follow-ups reuse the change footprint and mutation ledgers, each measured
+as above:
+
+1. **Change-driven map disclosure and intention detection.** Only actors the
+   mutation ledger reports as changed since the last commit are examined.
+   Intention derivation visits fell from 2.57M to 55K.
+2. **Preparation pass skips.** A later preparation pass at the same tick skips
+   owners whose waiting work nothing has reached since the previous pass (see
+   [witnessed preparation availability](../architecture/simulation.md#witnessed-preparation-availability)).
+   69% of owner visits are skipped, and the pass's instructions fall by 16%.
+3. **Shared per-actor tables.** The AI, navigation and explored-map tables and
+   faction hostility are shared whole across game copies, so a copy no longer
+   visits every actor. Game clone instructions fell from 0.44B to 0.08B and drop
+   instructions from 0.98B to 0.54B. No work counter changed.
+
+| Change | Base | AI command p50 | Player cycle p50 | Player cycle p95 | Whole-run instructions |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `7ea3bfea` | −12.0% | 253.4 → 226.6 ms (−10.6%) | −6.8% | — |
+| 2 | `e05dc056` | +3.1% (noise) | +2.9% (noise) | +9.6% (noise) | −2.7% |
+| 3 | `4ab25f00` | −10.5% | 198.1 → 181.2 ms (−8.5%) | −4.7% | −6.8% |
+| 1 + 2 + 3 | `7ea3bfea` | −20.6% | 218.1 → 179.4 ms (−17.7%) | 265.1 → 226.7 ms (−14.5%) | — |
+
+Change 2 is kept for its instruction reduction although its wall time is within
+noise. The whole-run instruction counts come from `callgrind` on
+`active_mob_bench --steps 16`. Gameplay outcomes (moves, strikes, saved bytes)
+were identical in every comparison.
+
+The median player cycle now meets the 5 Hz goal on this machine; the p95 does
+not.
 
 ## Verification
 
@@ -255,6 +288,9 @@ drop — are outside this index.
 
 These are the next candidates after this work, each needing its own evidence:
 - region pin settling in `Game::settle`, 12% inclusive (`settle_pins` 8.9%);
-- preparation re-validation after witness misses, 6.4%;
-- `Game` clone and drop per candidate, about 7%;
-- boundary retention drops, 3.5%.
+- preparation re-validation after witness misses, 6.4%. The
+  [follow-up](#follow-up-change-driven-detection-preparation-skips-and-shared-tables)
+  skips unchanged owners, but each remaining visit still costs the same;
+- boundary retention drops, now 2.1%: a retired rewind boundary is the last
+  owner of every table its later states replaced;
+- the server's per-command intention lifecycle map copy, 1.8%.
