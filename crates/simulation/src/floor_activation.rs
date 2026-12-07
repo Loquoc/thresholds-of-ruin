@@ -1430,11 +1430,14 @@ impl Game {
         self.execute_next_intention_for_host_with_stair_fallback(true)
     }
 
-    /// Replay a recorded failure with the original occupied-stair behavior.
+    /// Verify a recorded failure using the original stair and retrieval entry rules.
     pub fn replay_failed_intention_for_host(
         &mut self,
     ) -> Option<CandidateStep<crate::IntentionExecution>> {
-        self.execute_next_intention_for_host_with_stair_fallback(false)
+        self.replaying_intention_failure = true;
+        let result = self.execute_next_intention_for_host_with_stair_fallback(false);
+        self.replaying_intention_failure = false;
+        result
     }
 
     fn execute_next_intention_for_host_with_stair_fallback(

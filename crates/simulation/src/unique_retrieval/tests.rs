@@ -310,6 +310,47 @@ fn current_ground_includes_newly_opened_cells_and_blocks_unsupported_bridges() {
     );
 }
 #[test]
+fn airborne_arrival_reaches_only_ground_below_an_open_descent() {
+    let mut game = retrieval_game();
+    let ground = at(5, 0, 0);
+    game.world
+        .add_region(tor_world::Region {
+            id: ground.region,
+            name: "Trapdoor landing".into(),
+            bounds: tor_world::Extent::new(2, 1, 3).unwrap(),
+        })
+        .unwrap();
+    let scope = PreparedScope {
+        rooms: vec![],
+        scope: "dungeon/28".into(),
+        depth: 28,
+        profile: "plain".into(),
+        members: BTreeSet::from([ground.region]),
+        cells: vec![ground],
+        protected: BTreeSet::new(),
+    };
+    let mut arrival = ground;
+    arrival.position.z = 2;
+    let mut below = ground;
+    below.position.z = 1;
+    game.world.set_wall(below, true).unwrap();
+    assert!(game
+        .retrieval_ground_candidates(&scope, arrival)
+        .unwrap()
+        .is_empty());
+    game.world.set_wall(below, false).unwrap();
+    game.replaying_intention_failure = true;
+    assert!(game
+        .retrieval_ground_candidates(&scope, arrival)
+        .unwrap()
+        .is_empty());
+    game.replaying_intention_failure = false;
+    assert_eq!(
+        game.retrieval_ground_candidates(&scope, arrival).unwrap(),
+        [ground, at(5, 1, 0)]
+    );
+}
+#[test]
 fn counter_or_batch_exhaustion_discards_the_whole_entry() {
     let mut game = retrieval_game();
     game.teleport(ActorId(1), at(2, 0, 1)).unwrap();

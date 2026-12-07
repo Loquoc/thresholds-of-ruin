@@ -7,11 +7,11 @@ fix when available. A workaround belongs in the same entry. Keep the entry
 open until a server-side explanation or fix has been checked against the
 reproduction. If the cause proves to be elsewhere, record that finding here.
 
-## Open investigations
+## Server fixes
 
 ### Seed 4104 stops with no activity and admission open
 
-**Reproduced a scheduler livelock on main revision `7b71fad1`.** In the bundled
+**Fixed a trapdoor-entry livelock reproduced on revision `7b71fad1`.** In the bundled
 Rogue scenario on the Windows release server, the last westward move resolved.
 After 9,996 actions the bot was alive on reported floor 24 with 79/79 HP.
 Its next decision never arrived. The baseline and two weapon-choice trials
@@ -43,10 +43,22 @@ at the protagonist's arrival cell and returns an empty list if the cell is
 outside the set of supported ground at z = 0. The AI move is rolled back,
 and the scheduler selects the same actor again.
 
-The matching save verifies the failure on revision `7b71fad1`. Main
-revision `76226570` retains the same placement check. A server fix should
-cover this entry case and verify that the scheduler reaches the player's
-next decision while preserving the Amulet's identity and placement rules.
+The original save has the player falling through an open trapdoor from
+region 228 into region 237 at (18, 3, 1). The destination is one cell above
+ground. Retrieval now follows the open downward path within the arrival
+region before searching its connected, supported ground. A wall in that
+column still blocks placement. Ground-level entries keep the same candidate
+set and seeded choice.
+
+The saved journal contains 264 failed moves after its last checkpoint.
+Both checkpoint validation and journal replay use the historical entry
+rule when verifying a recorded failure. Live actions use the new rule.
+
+With the fix applied to the matching format-83 server, the original save
+reopened. A queued Wait returned a decision at tick 1,065,001. Three more
+Wait actions reached 1,065,301. The ten new durable journal records include
+the relocation of item 224 to (11, 2, 0) in region 237 at tick 1,064,892.
+
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
