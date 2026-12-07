@@ -2962,3 +2962,9 @@ and step onto it. The floor map retains no occupancy after the current turn.
 The original campaign reached floor 21 and stopped after 10,608 actions
 with a client observation error. Its final trace includes a retreat upstairs
 at tick 1,107,793. This run provides no terminal gameplay outcome.
+
+A paired native replay started both bots at tick 694,286 with the same
+save and fresh policy memory. Across the next 40 actions the prior router
+visited 8 distinct squares and spent 34 actions seeking supplies. The
+revised router visited 36 distinct squares and spent 3 actions seeking
+supplies. Both made two pickups and ended at 54/54 HP.
