@@ -157,8 +157,8 @@ impl CaveForm {
     fn displacement(self) -> f32 {
         match self {
             Self::Sculpted => 1.0,
-            Self::Packed => 0.35,
-            Self::Cut => 0.2,
+            Self::Packed => 0.58,
+            Self::Cut => 0.50,
             Self::Coursed | Self::Planked => 0.0,
         }
     }
@@ -180,6 +180,9 @@ pub enum CaveSurface {
     Sandstone,
     Granite,
     Metal,
+    MineRock,
+    Earth,
+    Catacomb,
 }
 
 /// Single data-driven visual definition for a [`CaveSurface`], shared by
@@ -434,10 +437,67 @@ const VISUAL_DEFS: [SurfaceVisualDef; CaveSurface::COUNT] = [
         minimap_floor: [0.46, 0.48, 0.52],
         minimap_wall: [0.28, 0.30, 0.36],
     },
+    // 12: MineRock (dark excavated rough-hewn bedrock, metallic ore veins, compacted mine earth/gravel)
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.085, 0.075, 0.070, 0.0),
+        wall_b: Vec4::new(0.24, 0.19, 0.145, 1.0),
+        floor_a: Vec4::new(0.11, 0.088, 0.070, 0.0),
+        floor_b: Vec4::new(0.26, 0.21, 0.16, 1.0),
+        moss: Vec4::new(0.32, 0.20, 0.10, 0.0),
+        accent: Vec4::new(0.92, 0.66, 0.24, 1.0),
+        roughness: 0.90,
+        organic_rock: true,
+        shader_mode: 12.0,
+        boundary_albedo: Vec3::new(0.28, 0.23, 0.18),
+        prop_primary: Vec3::new(0.42, 0.27, 0.15),
+        prop_secondary: Vec3::new(0.28, 0.17, 0.09),
+        prop_highlight: Vec3::new(0.58, 0.40, 0.22),
+        fog_tint: [0.024, 0.020, 0.017],
+        minimap_floor: [0.46, 0.38, 0.30],
+        minimap_wall: [0.26, 0.22, 0.18],
+    },
+    // 13: Earth (burrowed dark-loam & packed-clay warren with embedded cobbles & roots)
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.12, 0.082, 0.052, 0.0),
+        wall_b: Vec4::new(0.27, 0.19, 0.12, 1.0),
+        floor_a: Vec4::new(0.11, 0.078, 0.050, 0.0),
+        floor_b: Vec4::new(0.24, 0.175, 0.115, 1.0),
+        moss: Vec4::new(0.20, 0.24, 0.11, 0.0),
+        accent: Vec4::new(0.36, 0.33, 0.29, 1.0),
+        roughness: 0.94,
+        organic_rock: true,
+        shader_mode: 13.0,
+        boundary_albedo: Vec3::new(0.28, 0.20, 0.13),
+        prop_primary: Vec3::new(0.36, 0.24, 0.14),
+        prop_secondary: Vec3::new(0.22, 0.15, 0.09),
+        prop_highlight: Vec3::new(0.48, 0.34, 0.20),
+        fog_tint: [0.028, 0.022, 0.016],
+        minimap_floor: [0.48, 0.36, 0.24],
+        minimap_wall: [0.30, 0.22, 0.15],
+    },
+    // 14: Catacomb (dry bone-chalk tufa walls with tiered ossuary loculi & memorial ledger flagstones)
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.22, 0.20, 0.175, 0.0),
+        wall_b: Vec4::new(0.44, 0.41, 0.36, 1.0),
+        floor_a: Vec4::new(0.18, 0.17, 0.15, 0.0),
+        floor_b: Vec4::new(0.36, 0.34, 0.30, 1.0),
+        moss: Vec4::new(0.62, 0.58, 0.49, 0.0),
+        accent: Vec4::new(0.76, 0.72, 0.62, 1.0),
+        roughness: 0.90,
+        organic_rock: false,
+        shader_mode: 14.0,
+        boundary_albedo: Vec3::new(0.46, 0.43, 0.38),
+        prop_primary: Vec3::new(0.50, 0.47, 0.41),
+        prop_secondary: Vec3::new(0.32, 0.30, 0.26),
+        prop_highlight: Vec3::new(0.66, 0.62, 0.54),
+        fog_tint: [0.026, 0.025, 0.024],
+        minimap_floor: [0.60, 0.57, 0.51],
+        minimap_wall: [0.40, 0.38, 0.34],
+    },
 ];
 
 impl CaveSurface {
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 15;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Sculpted,
         Self::Stone,
@@ -451,6 +511,9 @@ impl CaveSurface {
         Self::Sandstone,
         Self::Granite,
         Self::Metal,
+        Self::MineRock,
+        Self::Earth,
+        Self::Catacomb,
     ];
 
     pub const fn index(self) -> usize {
@@ -467,6 +530,9 @@ impl CaveSurface {
             Self::Sandstone => 9,
             Self::Granite => 10,
             Self::Metal => 11,
+            Self::MineRock => 12,
+            Self::Earth => 13,
+            Self::Catacomb => 14,
         }
     }
 
@@ -715,15 +781,18 @@ impl CaveStyle {
                     CaveSurface::Ancient
                 }
                 Some(s) if s.starts_with("stone.ruin_slate") => CaveSurface::Threshold,
+                Some(s) if s.starts_with("stone.limestone") && form == CaveForm::Coursed => {
+                    CaveSurface::Catacomb
+                }
                 Some(s) if s.starts_with("stone.limestone") => CaveSurface::Limestone,
                 Some(s) if s.starts_with("stone.basalt") => CaveSurface::Basalt,
-                Some(s) if s.starts_with("stone.sandstone") || s.starts_with("earth") => {
-                    CaveSurface::Sandstone
-                }
+                Some(s) if s.starts_with("stone.sandstone") => CaveSurface::Sandstone,
+                Some(s) if s.starts_with("earth") => CaveSurface::Earth,
                 Some(s) if s.starts_with("stone.granite") => CaveSurface::Granite,
                 Some(s) if s.starts_with("ice") => CaveSurface::Ice,
                 Some(s) if s.starts_with("metal") => CaveSurface::Metal,
                 Some(s) if s.starts_with("wood") => CaveSurface::Wood,
+                Some(s) if s.starts_with("stone") && form == CaveForm::Cut => CaveSurface::MineRock,
                 Some(s) if s.starts_with("stone") && form != CaveForm::Sculpted => {
                     CaveSurface::Stone
                 }
@@ -1016,30 +1085,163 @@ impl CaveWorld {
         let lat_pos = lattice.as_vec3() / (s as f32);
         let mut offset = Vec3::ZERO;
         // 1. Vertical edge / corner (touches 4 horizontal cells): round convex
-        //    90-degree rock corners inward and curve concave room corners outward.
+        //    90-degree rock corners inward with natural height-varied taper and
+        //    curve concave room corners outward.
         if x0 != x1 && z0 != z1 {
-            let y_ref = y1;
-            let mut solid_n = 0u32;
-            let mut open_dir = Vec3::ZERO;
+            // Evaluate horizontal occupancy at y0 and y1; when both layers are
+            // identical (mid-wall) or one layer is the floor/wall transition,
+            // use the layer that actually has a vertical wall corner so corners
+            // round smoothly without creating overhanging ledges at top edges.
+            let corner_at = |y_layer: i32| -> (u32, Vec3) {
+                let mut n = 0u32;
+                let mut open = Vec3::ZERO;
+                for x in x0..=x1 {
+                    for z in z0..=z1 {
+                        let c = IVec3::new(x, y_layer, z);
+                        if self.solid(c) {
+                            n += 1;
+                        } else {
+                            open += Vec3::new(x as f32 - lat_pos.x, 0.0, z as f32 - lat_pos.z);
+                        }
+                    }
+                }
+                (n, open.normalize_or_zero())
+            };
+            let (solid_n, dir, multi_story) = {
+                let (n1, d1) = corner_at(y1);
+                let (n0, d0) = if y0 != y1 { corner_at(y0) } else { (n1, d1) };
+                if y0 != y1 && (n1 == 0 || n1 == 4) {
+                    (n0, d0, false)
+                } else {
+                    (n1, d1, n0 == n1)
+                }
+            };
+            let h_wave = if multi_story {
+                (lat_pos.y * 2.4 + (x0 as f32 * 1.7 + z0 as f32 * 2.3)).sin()
+            } else {
+                0.0
+            };
+            if solid_n == 1 {
+                // Strong convex bevel + gentle vertical undulation on full walls
+                // so pillars and wall spurs read as sculpted rock rather than cubes.
+                offset -= dir * (0.165 + 0.025 * h_wave);
+            } else if solid_n == 3 {
+                offset += dir * (0.145 + 0.020 * h_wave);
+            }
+        }
+        // 2. Concave wall-floor and wall-ceiling junctions: cove the base edge
+        //    outward so cavern walls flow out of the floor, and arch overhead
+        //    wall-ceiling junctions gently inward.
+        if y0 != y1 && ((x0 != x1) ^ (z0 != z1)) {
+            let mut lower_solid = 0u32;
+            let mut upper_solid = 0u32;
+            let mut open_horiz = Vec3::ZERO;
+            let mut upper_open_horiz = Vec3::ZERO;
             for x in x0..=x1 {
                 for z in z0..=z1 {
-                    let c = IVec3::new(x, y_ref, z);
-                    if self.solid(c) {
-                        solid_n += 1;
+                    if self.solid(IVec3::new(x, y0, z)) {
+                        lower_solid += 1;
                     } else {
-                        open_dir += Vec3::new(x as f32 - lat_pos.x, 0.0, z as f32 - lat_pos.z);
+                        upper_open_horiz +=
+                            Vec3::new(x as f32 - lat_pos.x, 0.0, z as f32 - lat_pos.z);
+                    }
+                    if self.solid(IVec3::new(x, y1, z)) {
+                        upper_solid += 1;
+                    } else {
+                        open_horiz += Vec3::new(x as f32 - lat_pos.x, 0.0, z as f32 - lat_pos.z);
                     }
                 }
             }
-            let dir = open_dir.normalize_or_zero();
-            if solid_n == 1 {
-                offset -= dir * 0.13;
-            } else if solid_n == 3 {
-                offset += dir * 0.10;
+            if lower_solid == 2 && upper_solid == 1 {
+                offset += open_horiz.normalize_or_zero() * 0.115 + Vec3::Y * 0.048;
+            } else if lower_solid == 1 && upper_solid == 2 {
+                offset += upper_open_horiz.normalize_or_zero() * 0.095 - Vec3::Y * 0.040;
             }
         }
-        // 2. Concave wall-floor junction (solid below, solid beside, open in front):
-        //    gently cove the base edge so sculpted cavern walls flow out of the floor.
+        offset
+    }
+
+    /// Watertight architectural corner chamfer and subtle wall-base plinth flare
+    /// for worked masonry/planked forms (`displacement == 0.0`), breaking up
+    /// razor-sharp 90-degree cube silhouettes without disturbing doors, stairs,
+    /// or mixed-form boundaries.
+    fn architectural_bevel(&self, lattice: IVec3) -> Vec3 {
+        let s = 2 * N;
+        let axis_cells = |v: i32| -> (i32, i32) {
+            let shifted = v + N;
+            if shifted.rem_euclid(s) == 0 {
+                let hi = shifted.div_euclid(s);
+                (hi - 1, hi)
+            } else {
+                let c = shifted.div_euclid(s);
+                (c, c)
+            }
+        };
+        let (x0, x1) = axis_cells(lattice.x);
+        let (y0, y1) = axis_cells(lattice.y);
+        let (z0, z1) = axis_cells(lattice.z);
+        // Keep doors/stairs/portals and mixed-form boundaries exact.
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                for z in z0..=z1 {
+                    let c = IVec3::new(x, y, z);
+                    if !self.solid(c) {
+                        if self.blocked.contains(&c) {
+                            return Vec3::ZERO;
+                        }
+                    } else {
+                        if let Some(st) = self.cell_styles.get(&c) {
+                            if st.form.displacement() > 0.0 {
+                                return Vec3::ZERO;
+                            }
+                        }
+                        if let Some(fs) = self.face_styles.get(&c) {
+                            if fs
+                                .face_styles
+                                .iter()
+                                .flatten()
+                                .any(|st| st.form.displacement() > 0.0)
+                            {
+                                return Vec3::ZERO;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let lat_pos = lattice.as_vec3() / (s as f32);
+        let mut offset = Vec3::ZERO;
+        // 1. Chamfer exposed convex vertical corners of pillars, spurs, and walls.
+        if x0 != x1 && z0 != z1 {
+            let corner_at = |y_layer: i32| -> (u32, Vec3) {
+                let mut n = 0u32;
+                let mut open = Vec3::ZERO;
+                for x in x0..=x1 {
+                    for z in z0..=z1 {
+                        let c = IVec3::new(x, y_layer, z);
+                        if self.solid(c) {
+                            n += 1;
+                        } else {
+                            open += Vec3::new(x as f32 - lat_pos.x, 0.0, z as f32 - lat_pos.z);
+                        }
+                    }
+                }
+                (n, open.normalize_or_zero())
+            };
+            let (solid_n, dir) = {
+                let (n1, d1) = corner_at(y1);
+                if y0 != y1 && (n1 == 0 || n1 == 4) {
+                    corner_at(y0)
+                } else {
+                    (n1, d1)
+                }
+            };
+            if solid_n == 1 {
+                offset -= dir * 0.068;
+            }
+        }
+        // 2. Subtle outward plinth flare at wall-floor junctions (purely horizontal
+        //    so floor elevation stays exact).
         if y0 != y1 && ((x0 != x1) ^ (z0 != z1)) {
             let mut lower_solid = 0u32;
             let mut upper_solid = 0u32;
@@ -1057,7 +1259,7 @@ impl CaveWorld {
                 }
             }
             if lower_solid == 2 && upper_solid == 1 {
-                offset += open_horiz.normalize_or_zero() * 0.075 + Vec3::Y * 0.035;
+                offset += open_horiz.normalize_or_zero() * 0.036;
             }
         }
         offset
@@ -1313,7 +1515,14 @@ impl CaveWorld {
                     });
                 let effective_style = face_override_style.unwrap_or(cell_style);
                 let face_rock = &mut builders[effective_style.surface.index()];
-                face_rock.owner = cutaway::owner(cell, if buried { Some(d) } else { None });
+                let observed = self.open.contains_key(&(cell + d));
+                face_rock.owner = if buried {
+                    cutaway::owner(cell, Some(d))
+                } else if observed {
+                    cutaway::owner(cell, None)
+                } else {
+                    cutaway::inferred_owner(cell)
+                };
                 // A floor is seen from the open square it supports. A known
                 // wall also takes that face's chart state where available.
                 face_rock.coverage = self.open.get(&(cell + d)).copied().unwrap_or(appearance);
@@ -1336,7 +1545,7 @@ impl CaveWorld {
             }
             let rock = &mut builders[cell_style.surface.index()];
             rock.coverage = appearance;
-            cutaway::cap(rock, cell, &cap_edges);
+            cutaway::cap(rock, cell, &cap_edges, tint * 0.56);
             rock.owner = cutaway::owner(cell, None);
             if cell_style.formations && cell_style.support_dir != IVec3::ZERO {
                 let above = cell + cell_style.support_dir;
@@ -1392,7 +1601,7 @@ impl CaveWorld {
                     let rock = &mut builders[floor_style.surface.index()];
                     rock.coverage = open;
                     rock.owner = cutaway::owner(cell, None);
-                    self.decorate_biome_wall_scatter(rock, cell, solid, floor_style.tint());
+                    self.decorate_biome_wall_features(rock, cell, solid, floor_style);
                 }
             }
         }
@@ -1501,7 +1710,7 @@ impl CaveWorld {
                     }
                     flat.lerp(organic, amount)
                 } else {
-                    flat
+                    flat + self.architectural_bevel(lattice)
                 };
                 pos += self.floor_biome_wobble(lattice, pin);
                 if interior {
@@ -1531,7 +1740,7 @@ impl CaveWorld {
             }
         }
         let marks = face_style.marks[usize::from(face)];
-        if marks.has_surface_marks() {
+        if marks.has_surface_marks() && self.open.contains_key(&front) {
             let seed = self.solids[&cell].key ^ (u64::from(face) << 56);
             // Seat larger calcite deposits against a real wall. A one-cell
             // throat bounded on both sides gets the shallow floor treatment.
@@ -1655,6 +1864,20 @@ impl CaveWorld {
                     0.13 + r(7) * 0.1,
                     solid.key,
                     dim,
+                );
+            } else if roll < 0.52 && !self.solid(cell + IVec3::Y - side) {
+                let base = surface(top + toward * 0.34 + across * (r(6) - 0.5) * 0.42);
+                let rx = 0.14 + r(5) * 0.10;
+                let ry = 0.10 + r(7) * 0.10;
+                let rz = 0.12 + r(11) * 0.08;
+                angular_boulder(
+                    rock,
+                    base - Vec3::Y * 0.02,
+                    rx,
+                    ry,
+                    rz,
+                    solid.key.wrapping_add(19),
+                    dim * 0.92,
                 );
             }
         }
@@ -1835,18 +2058,17 @@ impl CaveWorld {
         let _ = appearance;
     }
 
-    /// Tasteful wall-hugging floor micro-scatter (small pebbles/stone chips)
-    /// for styled biomes so rooms feel lived-in while keeping walkable centers clear.
-    fn decorate_biome_wall_scatter(
+    /// Biome-specific 3D wall-hugging formations, architectural trim, and
+    /// tasteful micro-scatter so every styled biome has distinct physical depth
+    /// while keeping walkable room centers and 1-cell corridors clear.
+    fn decorate_biome_wall_features(
         &self,
         rock: &mut Builder,
         cell: IVec3,
         solid: Solid,
-        dim: Vec3,
+        style: CaveStyle,
     ) {
-        if rand(solid.key, 401) >= 0.38 {
-            return;
-        }
+        let dim = style.tint();
         let walls: Vec<IVec3> = SIDES
             .into_iter()
             .filter(|s| self.solid(cell + IVec3::Y + *s))
@@ -1857,20 +2079,639 @@ impl CaveWorld {
         let toward = side.as_vec3();
         let across = Vec3::new(toward.z, 0.0, -toward.x);
         let top = cell.as_vec3() + Vec3::Y * 0.5;
-        let count = 2 + (rand(solid.key, 403) * 2.0) as u32;
-        for k in 0..count {
-            let mut at = top
-                + toward * (0.28 + rand(solid.key, 410 + k) * 0.16)
-                + across * ((rand(solid.key, 420 + k) - 0.5) * 0.68);
-            at.y = cell.y as f32 + 0.5 + self.floor_y_offset(at.x, at.z, cell);
-            let size = 0.028 + rand(solid.key, 430 + k).powi(2) * 0.042;
-            pebble(
-                rock,
-                at,
-                size,
-                solid.key.wrapping_add(440 + u64::from(k)),
-                dim,
-            );
+        let max_h = self
+            .cut_level
+            .map(|lvl| (lvl as f32 - 0.18 - top.y).clamp(0.14, 0.72))
+            .unwrap_or(0.72);
+        let narrow_corridor = self.solid(cell + IVec3::Y - side);
+        let roll = rand(solid.key, 401);
+        let floor_at = |pos: Vec3| -> Vec3 {
+            Vec3::new(
+                pos.x,
+                cell.y as f32 + 0.5 + self.floor_y_offset(pos.x, pos.z, cell),
+                pos.z,
+            )
+        };
+
+        // 1. Primary biome-tailored 3D wall-foot feature (suppressed in 1-cell throats).
+        if !narrow_corridor && roll < 0.62 {
+            let along = (rand(solid.key, 450) - 0.5) * 0.44;
+            let anchor = floor_at(top + toward * 0.36 + across * along);
+            match (style.surface, style.form) {
+                (CaveSurface::Limestone, CaveForm::Sculpted) => {
+                    if roll < 0.34 {
+                        // Fluted calcite stalagmite pair hugging the wall.
+                        let h = (0.26 + rand(solid.key, 451) * 0.34).min(max_h);
+                        stalagmite(
+                            rock,
+                            anchor - Vec3::Y * 0.02,
+                            h,
+                            0.10 + rand(solid.key, 452) * 0.06,
+                            solid.key.wrapping_add(501),
+                            dim * Vec3::new(1.06, 1.04, 0.98),
+                        );
+                        if rand(solid.key, 453) < 0.6 {
+                            let side_at = floor_at(
+                                top + toward * 0.39
+                                    + across
+                                        * (along + 0.16 * (if along < 0.0 { 1.0 } else { -1.0 })),
+                            );
+                            stalagmite(
+                                rock,
+                                side_at - Vec3::Y * 0.02,
+                                (h * 0.62).min(max_h),
+                                0.075,
+                                solid.key.wrapping_add(502),
+                                dim * Vec3::new(1.04, 1.01, 0.96),
+                            );
+                        }
+                    } else {
+                        // Stepped travertine rimstone shelf / flowstone buttress.
+                        boundary_slab(
+                            rock,
+                            anchor + Vec3::Y * 0.01,
+                            toward,
+                            across,
+                            0.14,
+                            0.22,
+                            0.065 + rand(solid.key, 454) * 0.04,
+                            solid.key.wrapping_add(503),
+                            dim * Vec3::new(1.08, 1.05, 0.98),
+                        );
+                    }
+                }
+                (CaveSurface::Basalt, _) => {
+                    if roll < 0.42 {
+                        // Clustered 3D hexagonal stepped basalt columns.
+                        let count = 3 + (rand(solid.key, 455) * 2.0) as u32;
+                        for k in 0..count {
+                            let off_a = (k as f32 - (count as f32 - 1.0) * 0.5) * 0.14
+                                + (rand(solid.key, 460 + k) - 0.5) * 0.04;
+                            let off_t = 0.34 + rand(solid.key, 470 + k) * 0.11;
+                            let pos =
+                                floor_at(top + toward * off_t + across * (along * 0.5 + off_a));
+                            let h = (0.16 + rand(solid.key, 480 + k) * 0.36).min(max_h);
+                            let r = 0.068 + rand(solid.key, 490 + k) * 0.026;
+                            let shade = 0.84 + rand(solid.key, 495 + k) * 0.24;
+                            hex_column(rock, pos - Vec3::Y * 0.02, h, r, dim * shade);
+                        }
+                    } else {
+                        // Angular volcanic scoria boulder.
+                        angular_boulder(
+                            rock,
+                            anchor - Vec3::Y * 0.02,
+                            0.15,
+                            0.12,
+                            0.13,
+                            solid.key.wrapping_add(504),
+                            dim * 0.85,
+                        );
+                    }
+                }
+                (CaveSurface::Ice, _) => {
+                    if roll < 0.38 {
+                        // Faceted non-glowing glacial ice shard cluster.
+                        let count = 2 + (rand(solid.key, 455) * 2.0) as u32;
+                        for k in 0..count {
+                            let pos = floor_at(
+                                top + toward * (0.35 + rand(solid.key, 460 + k) * 0.08)
+                                    + across * (along + (k as f32 - 0.5) * 0.12),
+                            );
+                            let lean = (Vec3::Y * 1.5
+                                - toward * (0.28 + rand(solid.key, 470 + k) * 0.45)
+                                + across * (rand(solid.key, 480 + k) - 0.5) * 0.55)
+                                .normalize();
+                            let len = (0.22 + rand(solid.key, 490 + k) * 0.28).min(max_h);
+                            ice_shard(
+                                rock,
+                                pos - Vec3::Y * 0.02,
+                                lean,
+                                len,
+                                0.048 + rand(solid.key, 495 + k) * 0.025,
+                                dim * Vec3::new(1.12, 1.24, 1.34),
+                            );
+                        }
+                    } else {
+                        // Sculpted snowdrift bank nestled along the ice wall.
+                        boundary_slab(
+                            rock,
+                            anchor,
+                            toward,
+                            across,
+                            0.16,
+                            0.28,
+                            0.055 + rand(solid.key, 456) * 0.04,
+                            solid.key.wrapping_add(505),
+                            dim * Vec3::new(1.15, 1.22, 1.30),
+                        );
+                    }
+                }
+                (CaveSurface::Earth, _) => {
+                    // warren.rough: burrowed earthen clod mounds, creeping root tangles,
+                    // and paired rough-hewn wooden brace stakes driven into the soil.
+                    if roll < 0.28 {
+                        root_tendril(
+                            rock,
+                            anchor,
+                            toward,
+                            across,
+                            (0.46 + rand(solid.key, 457) * 0.24).min(max_h),
+                            0.036,
+                            solid.key.wrapping_add(506),
+                            dim * Vec3::new(0.68, 0.50, 0.30),
+                        );
+                        if rand(solid.key, 458) < 0.6 {
+                            let anchor2 = floor_at(
+                                top + toward * 0.38
+                                    + across * (along + if along < 0.0 { 0.16 } else { -0.16 }),
+                            );
+                            root_tendril(
+                                rock,
+                                anchor2,
+                                toward,
+                                across,
+                                (0.34 + rand(solid.key, 459) * 0.20).min(max_h),
+                                0.026,
+                                solid.key.wrapping_add(511),
+                                dim * Vec3::new(0.62, 0.44, 0.26),
+                            );
+                        }
+                    } else if roll < 0.46 {
+                        let h = (0.38 + rand(solid.key, 458) * 0.24).min(max_h);
+                        let stake_pos = floor_at(top + toward * 0.40 + across * along);
+                        oriented_box(
+                            rock,
+                            stake_pos + Vec3::Y * (h * 0.5 - 0.02),
+                            toward,
+                            across,
+                            0.044,
+                            0.048,
+                            h * 0.5,
+                            dim * Vec3::new(0.86, 0.60, 0.34),
+                        );
+                        if rand(solid.key, 459) < 0.6 {
+                            let companion = floor_at(
+                                top + toward * 0.41
+                                    + across * (along + if along < 0.0 { 0.13 } else { -0.13 }),
+                            );
+                            let h2 = (h * 0.68).min(max_h);
+                            oriented_box(
+                                rock,
+                                companion + Vec3::Y * (h2 * 0.5 - 0.02),
+                                toward,
+                                across,
+                                0.036,
+                                0.038,
+                                h2 * 0.5,
+                                dim * Vec3::new(0.76, 0.52, 0.28),
+                            );
+                        }
+                    } else {
+                        // Burrowed clay clod & cobble mound.
+                        angular_boulder(
+                            rock,
+                            anchor - Vec3::Y * 0.02,
+                            0.18,
+                            0.11,
+                            0.16,
+                            solid.key.wrapping_add(507),
+                            dim * Vec3::new(0.92, 0.78, 0.64),
+                        );
+                    }
+                }
+                (CaveSurface::Sandstone, _) => {
+                    // cave.sandstone: stratified flat-topped canyon rock slabs & wind banks.
+                    if roll < 0.36 {
+                        boundary_slab(
+                            rock,
+                            anchor,
+                            toward,
+                            across,
+                            0.16,
+                            0.26,
+                            0.085 + rand(solid.key, 459) * 0.055,
+                            solid.key.wrapping_add(508),
+                            dim * Vec3::new(1.04, 0.94, 0.84),
+                        );
+                        if rand(solid.key, 460) < 0.55 {
+                            boundary_slab(
+                                rock,
+                                anchor + Vec3::Y * 0.08 + toward * 0.04,
+                                toward,
+                                across,
+                                0.11,
+                                0.17,
+                                0.055,
+                                solid.key.wrapping_add(509),
+                                dim * Vec3::new(1.10, 0.98, 0.86),
+                            );
+                        }
+                    } else {
+                        angular_boulder(
+                            rock,
+                            anchor - Vec3::Y * 0.02,
+                            0.16,
+                            0.12,
+                            0.14,
+                            solid.key.wrapping_add(510),
+                            dim * 0.95,
+                        );
+                    }
+                }
+                (CaveSurface::MineRock, _) => {
+                    // mine.timber: full-height heavy 3D timber shoring bents (owned by the
+                    // backing wall column so tall uncut back walls show full-height beams
+                    // while front cutaway walls clip cleanly at cut_y) + ore rubble heaps.
+                    let wood_tint = Vec3::new(1.55, 1.02, 0.54);
+                    let iron_tint = Vec3::new(0.45, 0.44, 0.48);
+                    let wall_is_tall = self.solid(cell + side + IVec3::Y * 2);
+                    if roll < 0.48 {
+                        let prev_owner = rock.owner;
+                        rock.owner = cutaway::owner(cell + side, None);
+                        let post_h = if wall_is_tall { 1.65 } else { max_h };
+                        let post_at = floor_at(top + toward * 0.40 + across * (along * 0.35));
+                        // Heavy vertical mine shoring timber post.
+                        oriented_box(
+                            rock,
+                            post_at + Vec3::Y * (post_h * 0.5 - 0.02),
+                            toward,
+                            across,
+                            0.082,
+                            0.088,
+                            post_h * 0.5,
+                            wood_tint,
+                        );
+                        // Dark forged-iron strap collar near post mid-height.
+                        oriented_box(
+                            rock,
+                            post_at + Vec3::Y * (post_h * 0.45),
+                            toward,
+                            across,
+                            0.090,
+                            0.096,
+                            0.040,
+                            iron_tint,
+                        );
+                        // Timber base sleeper shoe.
+                        oriented_box(
+                            rock,
+                            post_at + Vec3::Y * 0.038 - toward * 0.038,
+                            toward,
+                            across,
+                            0.115,
+                            0.14,
+                            0.044,
+                            wood_tint * 0.80,
+                        );
+                        // Horizontal wall-lagging rail tie along wall base.
+                        oriented_box(
+                            rock,
+                            floor_at(top + toward * 0.43) + Vec3::Y * 0.11,
+                            toward,
+                            across,
+                            0.042,
+                            0.42,
+                            0.048,
+                            wood_tint * 0.88,
+                        );
+                        // Upper horizontal timber collar beam on tall uncut walls.
+                        if wall_is_tall {
+                            oriented_box(
+                                rock,
+                                floor_at(top + toward * 0.41) + Vec3::Y * 1.48,
+                                toward,
+                                across,
+                                0.088,
+                                0.48,
+                                0.082,
+                                wood_tint * 0.94,
+                            );
+                        }
+                        rock.owner = prev_owner;
+                    } else {
+                        // Excavated ore & broken mine rock heap.
+                        for k in 0..3u32 {
+                            let pos = floor_at(
+                                top + toward * (0.32 + rand(solid.key, 462 + k) * 0.10)
+                                    + across * (along + (k as f32 - 1.0) * 0.13),
+                            );
+                            angular_boulder(
+                                rock,
+                                pos - Vec3::Y * 0.02,
+                                0.11 + rand(solid.key, 470 + k) * 0.05,
+                                0.085 + rand(solid.key, 475 + k) * 0.05,
+                                0.11,
+                                solid.key.wrapping_add(520 + u64::from(k)),
+                                dim * (0.90 + rand(solid.key, 480 + k) * 0.28),
+                            );
+                        }
+                    }
+                }
+                (CaveSurface::Wood, _) => {
+                    // room.timber: 3D vertical timber pilasters & baseboard skirting ledges.
+                    if roll < 0.36 {
+                        let post_h = (0.58 + rand(solid.key, 461) * 0.10).min(max_h);
+                        let post_at = floor_at(top + toward * 0.44 + across * (along * 0.4));
+                        oriented_box(
+                            rock,
+                            post_at + Vec3::Y * (post_h * 0.5 - 0.01),
+                            toward,
+                            across,
+                            0.052,
+                            0.068,
+                            post_h * 0.5,
+                            dim * 0.84,
+                        );
+                        // Moulded timber plinth block at post foot.
+                        oriented_box(
+                            rock,
+                            post_at + Vec3::Y * 0.045 - toward * 0.018,
+                            toward,
+                            across,
+                            0.072,
+                            0.092,
+                            0.05,
+                            dim * 0.76,
+                        );
+                    } else {
+                        // Low wainscot skirting / baseboard ledge along wall.
+                        let base_at = floor_at(top + toward * 0.44 + across * (along * 0.25));
+                        oriented_box(
+                            rock,
+                            base_at + Vec3::Y * 0.042,
+                            toward,
+                            across,
+                            0.055,
+                            0.30,
+                            0.048,
+                            dim * 0.82,
+                        );
+                    }
+                }
+                (CaveSurface::Metal, _) => {
+                    // forge.ironworks: 3D riveted iron stanchion ribs, floor conduits, and slag.
+                    if roll < 0.36 {
+                        let rib_h = (0.56 + rand(solid.key, 461) * 0.10).min(max_h);
+                        let rib_at = floor_at(top + toward * 0.44 + across * (along * 0.4));
+                        oriented_box(
+                            rock,
+                            rib_at + Vec3::Y * (rib_h * 0.5 - 0.01),
+                            toward,
+                            across,
+                            0.055,
+                            0.052,
+                            rib_h * 0.5,
+                            dim * 0.88,
+                        );
+                        // Angled iron foot gusset.
+                        oriented_box(
+                            rock,
+                            rib_at + Vec3::Y * 0.055 - toward * 0.045,
+                            toward,
+                            across,
+                            0.085,
+                            0.075,
+                            0.055,
+                            dim * 0.78,
+                        );
+                    } else {
+                        // Low floor-level iron conduit pipe & bolt flange.
+                        let pipe_at = floor_at(top + toward * 0.42);
+                        oriented_box(
+                            rock,
+                            pipe_at + Vec3::Y * 0.048,
+                            toward,
+                            across,
+                            0.052,
+                            0.38,
+                            0.046,
+                            dim * 0.82,
+                        );
+                        oriented_box(
+                            rock,
+                            pipe_at + Vec3::Y * 0.052 + across * (along * 0.5),
+                            toward,
+                            across,
+                            0.068,
+                            0.045,
+                            0.062,
+                            dim * 1.08,
+                        );
+                    }
+                }
+                (CaveSurface::Granite, _) => {
+                    // crypt.granite: 3D gnarled roots climbing walls + moss-draped fallen plinth blocks.
+                    if roll < 0.38 {
+                        root_tendril(
+                            rock,
+                            anchor,
+                            toward,
+                            across,
+                            (0.46 + rand(solid.key, 462) * 0.22).min(max_h),
+                            0.036,
+                            solid.key.wrapping_add(530),
+                            Vec3::new(0.56, 0.44, 0.28),
+                        );
+                    } else {
+                        let block_at = floor_at(top + toward * 0.40 + across * along);
+                        oriented_box(
+                            rock,
+                            block_at + Vec3::Y * 0.055,
+                            toward,
+                            across,
+                            0.095,
+                            0.18,
+                            0.062,
+                            dim * Vec3::new(0.86, 0.96, 0.84),
+                        );
+                    }
+                }
+                (CaveSurface::Ancient, _) => {
+                    // dungeon.ancient_blocks: stepped carved plinth ledges & broken ashlar blocks.
+                    if roll < 0.34 {
+                        let plinth_at = floor_at(top + toward * 0.43 + across * (along * 0.35));
+                        oriented_box(
+                            rock,
+                            plinth_at + Vec3::Y * 0.048,
+                            toward,
+                            across,
+                            0.078,
+                            0.26,
+                            0.052,
+                            dim * 0.94,
+                        );
+                        oriented_box(
+                            rock,
+                            plinth_at + Vec3::Y * 0.11 + toward * 0.025,
+                            toward,
+                            across,
+                            0.055,
+                            0.18,
+                            0.036,
+                            dim * 1.04,
+                        );
+                    } else {
+                        column_drum(
+                            rock,
+                            anchor - Vec3::Y * 0.01,
+                            0.11 + rand(solid.key, 463) * 0.03,
+                            (0.14 + rand(solid.key, 464) * 0.14).min(max_h),
+                            dim * 0.96,
+                        );
+                    }
+                }
+                (CaveSurface::Threshold, _) => {
+                    // dungeon.threshold_ruin: stepped slate plinths & tapered obelisk stubs.
+                    if roll < 0.34 {
+                        let h = (0.28 + rand(solid.key, 465) * 0.24).min(max_h);
+                        column_drum(
+                            rock,
+                            anchor - Vec3::Y * 0.01,
+                            0.095,
+                            h,
+                            dim * Vec3::new(0.92, 0.94, 1.04),
+                        );
+                    } else {
+                        let plinth_at = floor_at(top + toward * 0.43 + across * (along * 0.35));
+                        oriented_box(
+                            rock,
+                            plinth_at + Vec3::Y * 0.045,
+                            toward,
+                            across,
+                            0.075,
+                            0.24,
+                            0.048,
+                            dim * 0.90,
+                        );
+                    }
+                }
+                (CaveSurface::GreyMist, _) => {
+                    // hall.misty: weathered broken column drums & low stone cairns.
+                    if roll < 0.34 {
+                        column_drum(
+                            rock,
+                            anchor - Vec3::Y * 0.01,
+                            0.105,
+                            (0.16 + rand(solid.key, 466) * 0.18).min(max_h),
+                            dim * 0.94,
+                        );
+                    } else {
+                        angular_boulder(
+                            rock,
+                            anchor - Vec3::Y * 0.015,
+                            0.12,
+                            0.09,
+                            0.11,
+                            solid.key.wrapping_add(540),
+                            dim * 0.92,
+                        );
+                    }
+                }
+                (CaveSurface::Catacomb, _) => {
+                    // catacomb.stone: stone sarcophagus/ossuary bier ledges, reliquary urn
+                    // pedestals, and carved memorial stone steles.
+                    if roll < 0.28 {
+                        let ledge_at = floor_at(top + toward * 0.42 + across * (along * 0.25));
+                        // Stepped burial bier / ossuary plinth.
+                        oriented_box(
+                            rock,
+                            ledge_at + Vec3::Y * 0.065,
+                            toward,
+                            across,
+                            0.095,
+                            0.32,
+                            0.068,
+                            dim * 0.92,
+                        );
+                        oriented_box(
+                            rock,
+                            ledge_at + Vec3::Y * 0.155 + toward * 0.015,
+                            toward,
+                            across,
+                            0.072,
+                            0.26,
+                            0.030,
+                            dim * 1.06,
+                        );
+                    } else if roll < 0.46 {
+                        // Stepped octagonal reliquary urn / ossuary pedestal.
+                        let urn_at = floor_at(top + toward * 0.39 + across * along);
+                        column_drum(rock, urn_at - Vec3::Y * 0.01, 0.095, 0.11, dim * 0.88);
+                        column_drum(rock, urn_at + Vec3::Y * 0.10, 0.068, 0.14, dim * 1.06);
+                    } else {
+                        let stele_h = (0.28 + rand(solid.key, 467) * 0.18).min(max_h);
+                        let stele_at = floor_at(top + toward * 0.42 + across * along);
+                        oriented_box(
+                            rock,
+                            stele_at + Vec3::Y * (stele_h * 0.5),
+                            toward,
+                            across,
+                            0.044,
+                            0.125,
+                            stele_h * 0.5,
+                            dim * 1.04,
+                        );
+                    }
+                }
+                _ => {
+                    // dungeon.stone / hall.archway / hall.stone: buttress pilasters & stepped kerb plinths.
+                    if roll < 0.32 {
+                        let pil_h = (0.54 + rand(solid.key, 468) * 0.12).min(max_h);
+                        let pil_at = floor_at(top + toward * 0.44 + across * (along * 0.35));
+                        oriented_box(
+                            rock,
+                            pil_at + Vec3::Y * (pil_h * 0.5 - 0.01),
+                            toward,
+                            across,
+                            0.058,
+                            0.085,
+                            pil_h * 0.5,
+                            dim * 0.92,
+                        );
+                        oriented_box(
+                            rock,
+                            pil_at + Vec3::Y * 0.048 - toward * 0.02,
+                            toward,
+                            across,
+                            0.082,
+                            0.115,
+                            0.052,
+                            dim * 0.85,
+                        );
+                    } else {
+                        let kerb_at = floor_at(top + toward * 0.43 + across * (along * 0.3));
+                        oriented_box(
+                            rock,
+                            kerb_at + Vec3::Y * 0.042,
+                            toward,
+                            across,
+                            0.072,
+                            0.24,
+                            0.046,
+                            dim * 0.88,
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. Subtle wall-hugging floor micro-scatter (small pebbles/stone chips).
+        if rand(solid.key, 405) < 0.36 {
+            let count = 2 + (rand(solid.key, 403) * 2.0) as u32;
+            for k in 0..count {
+                let at = floor_at(
+                    top + toward * (0.28 + rand(solid.key, 410 + k) * 0.16)
+                        + across * ((rand(solid.key, 420 + k) - 0.5) * 0.68),
+                );
+                let size = 0.026 + rand(solid.key, 430 + k).powi(2) * 0.038;
+                pebble(
+                    rock,
+                    at,
+                    size,
+                    solid.key.wrapping_add(440 + u64::from(k)),
+                    dim,
+                );
+            }
         }
     }
 
@@ -2234,6 +3075,189 @@ fn pebble(out: &mut Builder, at: Vec3, size: f32, key: u64, dim: Vec3) {
     ];
     for (a, b, c) in faces {
         out.tri_out([points[a], points[b], points[c]], center, dim);
+    }
+}
+
+/// Six-sided prismatic basalt column with a slightly beveled flat top.
+fn hex_column(out: &mut Builder, base: Vec3, height: f32, radius: f32, dim: Vec3) {
+    let mut bot = [Vec3::ZERO; 6];
+    let mut mid = [Vec3::ZERO; 6];
+    let mut top = [Vec3::ZERO; 6];
+    for i in 0..6 {
+        let a = i as f32 * std::f32::consts::TAU / 6.0 + 0.26;
+        let dir = Vec3::new(a.cos(), 0.0, a.sin());
+        bot[i] = base + dir * radius;
+        mid[i] = base + dir * (radius * 0.96) + Vec3::Y * (height * 0.88);
+        top[i] = base + dir * (radius * 0.78) + Vec3::Y * height;
+    }
+    let cap = base + Vec3::Y * (height * 1.01);
+    let inside = base + Vec3::Y * (height * 0.45);
+    for i in 0..6 {
+        let n = (i + 1) % 6;
+        out.tri_out([bot[i], bot[n], mid[n]], inside, dim * 0.86);
+        out.tri_out([bot[i], mid[n], mid[i]], inside, dim * 0.86);
+        out.tri_out([mid[i], mid[n], top[n]], inside, dim * 1.02);
+        out.tri_out([mid[i], top[n], top[i]], inside, dim * 1.02);
+        out.tri_out([top[i], top[n], cap], inside, dim * 1.12);
+    }
+}
+
+/// Faceted non-glowing glacial ice shard prism.
+fn ice_shard(out: &mut Builder, base: Vec3, axis: Vec3, length: f32, radius: f32, dim: Vec3) {
+    let (e1, e2) = basis(axis);
+    let ring = |at: f32, r: f32| -> [Vec3; 5] {
+        std::array::from_fn(|k| {
+            let a = k as f32 * std::f32::consts::TAU / 5.0;
+            base + axis * at + (e1 * a.cos() + e2 * a.sin()) * r
+        })
+    };
+    let low = ring(0.0, radius);
+    let high = ring(length * 0.68, radius * 0.82);
+    let tip = base + axis * length;
+    let inside = base + axis * (length * 0.35);
+    for k in 0..5 {
+        let n = (k + 1) % 5;
+        out.tri_out([low[k], low[n], high[n]], inside, dim * 0.90);
+        out.tri_out([low[k], high[n], high[k]], inside, dim * 0.90);
+        out.tri_out([high[k], high[n], tip], inside, dim * 1.08);
+    }
+}
+
+/// Multi-faceted irregular boulder/outcrop seated into the floor.
+fn angular_boulder(out: &mut Builder, base: Vec3, rx: f32, ry: f32, rz: f32, seed: u64, dim: Vec3) {
+    let turn = Quat::from_rotation_y(rand(seed, 0) * std::f32::consts::TAU);
+    let mut ring0 = [Vec3::ZERO; 6];
+    let mut ring1 = [Vec3::ZERO; 6];
+    for i in 0..6 {
+        let a = i as f32 * std::f32::consts::TAU / 6.0 + (rand(seed, 10 + i as u32) - 0.5) * 0.35;
+        let j0 = 0.78 + rand(seed, 20 + i as u32) * 0.40;
+        let j1 = 0.52 + rand(seed, 30 + i as u32) * 0.32;
+        let p0 = Vec3::new(a.cos() * rx * j0, 0.0, a.sin() * rz * j0);
+        let p1 = Vec3::new(
+            a.cos() * rx * j1,
+            ry * (0.68 + rand(seed, 40 + i as u32) * 0.32),
+            a.sin() * rz * j1,
+        );
+        ring0[i] = base + turn * p0;
+        ring1[i] = base + turn * p1;
+    }
+    let crown = base + Vec3::Y * (ry * 1.08);
+    let inside = base + Vec3::Y * (ry * 0.35);
+    for i in 0..6 {
+        let n = (i + 1) % 6;
+        out.tri_out([ring0[i], ring0[n], ring1[n]], inside, dim * 0.85);
+        out.tri_out([ring0[i], ring1[n], ring1[i]], inside, dim * 0.85);
+        out.tri_out([ring1[i], ring1[n], crown], inside, dim * 1.06);
+    }
+}
+
+/// Oriented 3D architectural prism (plinth, pilaster, beam, iron stanchion, conduit).
+#[allow(clippy::too_many_arguments)]
+fn oriented_box(
+    out: &mut Builder,
+    center: Vec3,
+    fwd: Vec3,
+    across: Vec3,
+    half_fwd: f32,
+    half_across: f32,
+    half_y: f32,
+    dim: Vec3,
+) {
+    let f = fwd * half_fwd;
+    let a = across * half_across;
+    let y = Vec3::Y * half_y;
+    let b00 = center - f - a - y;
+    let b10 = center - f + a - y;
+    let b11 = center + f + a - y;
+    let b01 = center + f - a - y;
+    let t00 = center - f - a + y;
+    let t10 = center - f + a + y;
+    let t11 = center + f + a + y;
+    let t01 = center + f - a + y;
+    for (quad, shade) in [
+        ([b00, b10, t10, t00], 1.00),
+        ([b10, b11, t11, t10], 0.90),
+        ([b11, b01, t01, t11], 0.82),
+        ([b01, b00, t00, t01], 0.90),
+        ([t00, t10, t11, t01], 1.08),
+    ] {
+        out.tri_out([quad[0], quad[1], quad[2]], center, dim * shade);
+        out.tri_out([quad[0], quad[2], quad[3]], center, dim * shade);
+    }
+}
+
+/// Octagonal stone column drum or broken pillar stub.
+fn column_drum(out: &mut Builder, base: Vec3, radius: f32, height: f32, dim: Vec3) {
+    let mut bot = [Vec3::ZERO; 8];
+    let mut top = [Vec3::ZERO; 8];
+    for i in 0..8 {
+        let a = (i as f32 + 0.5) * std::f32::consts::TAU / 8.0;
+        let dir = Vec3::new(a.cos(), 0.0, a.sin());
+        bot[i] = base + dir * radius;
+        top[i] = base + dir * (radius * 0.92) + Vec3::Y * height;
+    }
+    let cap = base + Vec3::Y * (height * 1.015);
+    let inside = base + Vec3::Y * (height * 0.45);
+    for i in 0..8 {
+        let n = (i + 1) % 8;
+        out.tri_out([bot[i], bot[n], top[n]], inside, dim * 0.92);
+        out.tri_out([bot[i], top[n], top[i]], inside, dim * 0.92);
+        out.tri_out([top[i], top[n], cap], inside, dim * 1.08);
+    }
+}
+
+/// Three-segment curved gnarled root tendril climbing down a wall onto the floor.
+#[allow(clippy::too_many_arguments)]
+fn root_tendril(
+    out: &mut Builder,
+    base: Vec3,
+    toward: Vec3,
+    across: Vec3,
+    height: f32,
+    radius: f32,
+    seed: u64,
+    dim: Vec3,
+) {
+    let s0 = (rand(seed, 1) - 0.5) * 0.14;
+    let s1 = (rand(seed, 2) - 0.5) * 0.16;
+    let pts = [
+        base + toward * 0.10 + across * s0 + Vec3::Y * height,
+        base + toward * 0.07 + across * s1 + Vec3::Y * (height * 0.52),
+        base + toward * 0.01 - across * (s0 * 0.5) + Vec3::Y * 0.07,
+        base - toward * 0.14 + across * (s1 * 0.8) + Vec3::Y * 0.012,
+    ];
+    let radii = [radius * 0.65, radius, radius * 1.05, radius * 0.45];
+    let mut rings = [[Vec3::ZERO; 5]; 4];
+    for seg in 0..4 {
+        let dir = if seg == 0 {
+            (pts[1] - pts[0]).normalize_or_zero()
+        } else if seg == 3 {
+            (pts[3] - pts[2]).normalize_or_zero()
+        } else {
+            (pts[seg + 1] - pts[seg - 1]).normalize_or_zero()
+        };
+        let (e1, e2) = basis(if dir == Vec3::ZERO { Vec3::Y } else { dir });
+        for k in 0..5 {
+            let a = k as f32 * std::f32::consts::TAU / 5.0;
+            rings[seg][k] = pts[seg] + (e1 * a.cos() + e2 * a.sin()) * radii[seg];
+        }
+    }
+    for seg in 0..3 {
+        let inside = (pts[seg] + pts[seg + 1]) * 0.5;
+        let shade = 0.82 + seg as f32 * 0.08;
+        for k in 0..5 {
+            let n = (k + 1) % 5;
+            out.tri_out(
+                [rings[seg][k], rings[seg][n], rings[seg + 1][n]],
+                inside,
+                dim * shade,
+            );
+            out.tri_out(
+                [rings[seg][k], rings[seg + 1][n], rings[seg + 1][k]],
+                inside,
+                dim * shade,
+            );
+        }
     }
 }
 
