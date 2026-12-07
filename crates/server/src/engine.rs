@@ -1726,6 +1726,69 @@ pub(crate) enum OwnerIntentionFailure {
     Requirement(Failure),
 }
 
+/// The start of one profiled phase. It reads the clock only while a profile
+/// is collecting, so an unprofiled command never does.
+#[derive(Clone, Copy)]
+struct PhaseTimer(Option<Instant>);
+
+impl PhaseTimer {
+    fn start(profile: &Option<&mut CommandProfile>) -> Self {
+        Self(profile.as_ref().map(|_| Instant::now()))
+    }
+
+    /// Adds the time since `start` to the phase `field` selects, and hands the
+    /// profile back for any counts recorded with it.
+    fn stop(
+        self,
+        profile: Option<&mut CommandProfile>,
+        field: impl FnOnce(&mut CommandProfile) -> &mut Duration,
+    ) -> Option<&mut CommandProfile> {
+        let profile = profile?;
+        if let Some(started) = self.0 {
+            *field(profile) += started.elapsed();
+        }
+        Some(profile)
+    }
+}
+
+#[cfg(test)]
+mod phase_timer_tests {
+    use super::{CommandProfile, PhaseTimer};
+    use std::time::Duration;
+
+    #[test]
+    fn a_phase_accumulates_only_into_a_collecting_profile() {
+        let mut collecting = CommandProfile::default();
+        let mut profile = Some(&mut collecting);
+        for _ in 0..2 {
+            let timer = PhaseTimer::start(&profile);
+            std::thread::sleep(Duration::from_millis(2));
+            let returned = timer.stop(profile.as_deref_mut(), |p| &mut p.input_generation);
+            returned
+                .expect("the profile is handed back")
+                .rollback_snapshots += 1;
+        }
+        assert!(
+            collecting.input_generation >= Duration::from_millis(4),
+            "both phases add up"
+        );
+        assert_eq!(collecting.rollback_snapshots, 2);
+        assert_eq!(
+            collecting.publication,
+            Duration::ZERO,
+            "only the selected phase changes"
+        );
+
+        let absent: Option<&mut CommandProfile> = None;
+        let timer = PhaseTimer::start(&absent);
+        assert!(
+            timer.0.is_none(),
+            "an unprofiled phase never reads the clock"
+        );
+        assert!(timer.stop(absent, |p| &mut p.input_generation).is_none());
+    }
+}
+
 /// Diagnostic phase measurements for the checked-in performance harness.
 /// Durations are deliberately not used as correctness thresholds; the counts
 /// and byte totals provide stable regression contracts.
@@ -2098,13 +2161,11 @@ impl Candidate {
                 }
             };
             let _span = tor_simulation::diagnostics::spans::span("map_record_explored");
-            let started = profile.as_ref().map(|_| Instant::now());
+            let timer = PhaseTimer::start(&profile);
             self.game
                 .record_explored_projection(SimActor(actor.0), &inputs, &scene)
                 .map_err(|_| invalid_archive())?;
-            if let Some(profile) = profile.as_deref_mut() {
-                profile.map_recording += started.expect("profile clock").elapsed();
-            }
+            timer.stop(profile.as_deref_mut(), |p| &mut p.map_recording);
         }
         Ok(())
     }
@@ -4573,11 +4634,9 @@ impl Engine {
         mut profile: Option<&mut CommandProfile>,
         annotation: Option<crate::journal::RecordedAnchor>,
     ) -> Result<CommandResult, Failure> {
-        let started = profile.as_ref().map(|_| Instant::now());
+        let timer = PhaseTimer::start(&profile);
         if let Some(result) = self.resolve_receipt(receipt)? {
-            if let Some(profile) = profile.as_deref_mut() {
-                profile.request_validation += started.expect("profile clock").elapsed();
-            }
+            timer.stop(profile, |p| &mut p.request_validation);
             return Ok(result);
         }
         let checked = self.check_request(receipt)?;
@@ -4585,9 +4644,7 @@ impl Engine {
             Some(anchor) => checked.with_annotation_anchor(anchor)?,
             None => checked,
         };
-        if let Some(profile) = profile.as_deref_mut() {
-            profile.request_validation += started.expect("profile clock").elapsed();
-        }
+        timer.stop(profile.as_deref_mut(), |p| &mut p.request_validation);
         self.execute_checked_command(checked, recorded_id, profile)
     }
 
@@ -5202,15 +5259,14 @@ impl Engine {
         candidate
             .game
             .set_combat_diagnostics(self.combat_diagnostics_enabled);
-        let started = profile.as_ref().map(|_| Instant::now());
+        let timer = PhaseTimer::start(&profile);
         let changes = intention::derive_intention_changes(
             &self.game,
             &candidate.game,
             &entry,
             candidate.branch() == self.branch(),
         );
-        if let Some(profile) = profile.as_deref_mut() {
-            profile.intention_derivation += started.expect("profile clock").elapsed();
+        if let Some(profile) = timer.stop(profile.as_deref_mut(), |p| &mut p.intention_derivation) {
             profile.intention_actor_visits += changes.actor_visits;
             profile.intention_candidate_visits += changes.candidate_visits;
             profile.intention_event_visits += changes.event_visits;
@@ -5222,7 +5278,7 @@ impl Engine {
         if candidate.game.activation_count() != self.game.activation_count() {
             candidate.reconcile_actors(&self.game, profile.as_deref_mut())?;
         }
-        let metadata_started = profile.as_ref().map(|_| Instant::now());
+        let metadata = PhaseTimer::start(&profile);
         // Rewind restores a previous ledger. That restoration is not an entry
         // and must never look like a fresh activation in the new branch.
         let activations = if candidate.branch() == self.branch() {
@@ -5261,9 +5317,7 @@ impl Engine {
         if entry.content.admission().is_some() {
             candidate.observations = self.observations.snapshot();
         }
-        if let Some(profile) = profile.as_deref_mut() {
-            profile.commit_metadata += metadata_started.expect("profile clock").elapsed();
-        }
+        metadata.stop(profile.as_deref_mut(), |p| &mut p.commit_metadata);
         if !matches!(entry.content, JournalContent::Annotation { .. }) {
             let terrain = |region: tor_world::RegionId| {
                 self.archive
@@ -5277,25 +5331,23 @@ impl Engine {
             };
             candidate.record_explored_knowledge(&self.game, &terrain, profile.as_deref_mut())?;
             candidate.record_observation_knowledge(profile.as_deref_mut())?;
-            let started = Instant::now();
+            let timer = PhaseTimer::start(&profile);
             candidate.boundaries.push_back(Arc::new(Boundary {
                 id: Some(entry.id.clone()),
                 selectable: entry.content.rewindable(),
                 game: candidate.game.clone(),
             }));
             retain_boundaries(&mut candidate.boundaries, |b| b.selectable);
-            if let Some(profile) = profile.as_deref_mut() {
-                profile.rollback_snapshot += started.elapsed();
+            let timed = timer.stop(profile.as_deref_mut(), |p| &mut p.rollback_snapshot);
+            if let Some(profile) = timed {
                 profile.rollback_snapshots += 1;
             }
         }
-        let started = profile.as_ref().map(|_| Instant::now());
+        let timer = PhaseTimer::start(&profile);
         let input_generations = self.prepare_input_generations(&candidate, &entry);
-        if let Some(profile) = profile.as_deref_mut() {
-            profile.input_generation += started.expect("profile clock").elapsed();
-        }
+        timer.stop(profile.as_deref_mut(), |p| &mut p.input_generation);
         let copied = self.admit(&record, &candidate, profile.as_deref_mut())?;
-        let started = Instant::now();
+        let publication = PhaseTimer::start(&profile);
         let preload = candidate.publish(self);
         self.mark_saved(copied);
         if let (Some(profile), Some(preload)) = (profile.as_deref_mut(), preload) {
@@ -5312,9 +5364,7 @@ impl Engine {
                 "flows":survival.unwrap_or_default(),
             }));
         }
-        if let Some(profile) = profile {
-            profile.publication += started.elapsed();
-        }
+        publication.stop(profile, |p| &mut p.publication);
         Ok(CommandResult {
             entry,
             duplicate: false,

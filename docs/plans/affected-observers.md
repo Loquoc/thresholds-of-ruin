@@ -287,10 +287,49 @@ not.
 ## Out of scope
 
 These are the next candidates after this work, each needing its own evidence:
-- region pin settling in `Game::settle`, 12% inclusive (`settle_pins` 8.9%);
+- region pin settling in `Game::settle`, 12% inclusive (`settle_pins` 8.9%).
+  Investigated; see [Pin settling findings](#pin-settling-findings);
 - preparation re-validation after witness misses, 6.4%. The
   [follow-up](#follow-up-change-driven-detection-preparation-skips-and-shared-tables)
   skips unchanged owners, but each remaining visit still costs the same;
 - boundary retention drops, now 2.1%: a retired rewind boundary is the last
   owner of every table its later states replaced;
-- the server's per-command intention lifecycle map copy, 1.8%.
+- the server's intention lifecycle map copy, 1.8%. Done: the copy was not
+  per command but in journal indexing on open and restore, where every
+  record's rewind snapshot copied each actor's phases. Phases are now shared
+  per actor, so a record copies only the actor it changes. On the 16-step
+  active-mob bench, `index_journal` fell from 0.41B to 0.09B instructions
+  and the run from 18.41B to 18.13B.
+
+### Pin settling findings
+
+On the 16-step active-mob bench (3,116 commands), `Game::settle` was 2.22B of
+18.13B instructions. Temporary instrumentation (not committed) split it:
+
+- **Setup, not per command.** 0.59B were 400 streaming-geometry computations
+  at cold open, for actors whose scene was not yet built. In steady state every
+  geometry lookup hit an actor's cached scene.
+- **Cold contribution rebuilds.** 213 of the 3,116 per-command index refreshes
+  were cold, each rebuilding all 101 actors: 21,513 of the 27,713 actor rebuilds. 111
+  came from reuse requiring an unchanged tick, although no contribution reads
+  the clock; 101 came from the mutation ledger starting an unrelated root every
+  32 shared publications. Both are fixed: time no longer invalidates rows, and
+  the ledger keeps 256 publications. Test builds compare every reused index
+  with a cold rebuild. Settle fell to 2.11B and the run to 17.84B. Because
+  every mutation-frame consumer now stays warm, other work fell too: intention
+  actor visits from 13,023 to 6,752, map-disclosure examinations from 24,704
+  to 16,181 and observer receipts from 63,598 to 56,310.
+
+Remaining per-command costs, not changed here:
+
+- linked-region closures, 0.25B: each settle recomputes about 20 regions' links
+  from the world, cached only within one settle. A cache keyed by world identity,
+  with the preparation policy applied afterwards, would remove most of it;
+- the relocation closure, about 0.21B, visits every actor in an active region
+  each settle. Its preparation regions trace rays through other actors' bodies,
+  so an incremental form needs a witness covering those bodies;
+- the contribution index's bucket walk, 0.21B over three requirement passes per
+  settle;
+- duplicate cold-open geometry: each actor's streaming regions were computed
+  twice per witness during setup. A geometry cache that does not need a scene
+  would halve that open-time cost.

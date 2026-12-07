@@ -245,7 +245,7 @@ pub use observation::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use tor_world::{Direction, Location, Passage, Position, Region, RegionId, Shared, World};
+use tor_world::{Derived, Direction, Location, Passage, Position, Region, RegionId, Shared, World};
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -758,8 +758,8 @@ pub struct Game {
     navigation: Shared<BTreeMap<ActorId, Shared<travel::Navigation>>>,
     explored_maps: Shared<BTreeMap<ActorId, Shared<explored_map::ExploredMap>>>,
     chart_history: Shared<BTreeMap<ActorId, chart_history::Owner>>,
-    map_validation: explored_map::MapValidationCache,
-    map_scenes: explored_map::MapSceneMemo,
+    map_validation: Derived<explored_map::MapValidationCache>,
+    map_scenes: Derived<explored_map::MapSceneMemo>,
     spatial_registry: Shared<spatial_scope::registry::Registry>,
     world: Shared<World>,
     seed: u64,
@@ -782,10 +782,10 @@ pub struct Game {
     /// client event or a serialized event queue.
     population_entry_boundary: Option<u64>,
     preparation_region_boundary: Option<theft::PreparationRegionBoundary>,
-    /// Candidate-owned derived preparation dependency facts; never serialized.
-    preparation_facts: preparation_facts::PreparationFacts,
-    /// Witnessed ordered-availability results; derived, never serialized.
-    preparation_validity: preparation_validity::PreparationValidity,
+    /// Candidate-owned preparation dependency facts.
+    preparation_facts: Derived<preparation_facts::PreparationFacts>,
+    /// Witnessed ordered-availability results.
+    preparation_validity: Derived<preparation_validity::PreparationValidity>,
     trap_region_boundary: Option<traps::TrapRegionBoundary>,
     light_region_boundary: Option<portable_light::LightRegionBoundary>,
     light_settled_witness: Option<portable_light::LightOpticalWitness>,
@@ -1026,8 +1026,8 @@ impl Game {
             unique_retrieval: None,
             population_entry_boundary: None,
             preparation_region_boundary: None,
-            preparation_facts: preparation_facts::PreparationFacts::default(),
-            preparation_validity: preparation_validity::PreparationValidity::default(),
+            preparation_facts: Default::default(),
+            preparation_validity: Default::default(),
             trap_region_boundary: None,
             light_region_boundary: None,
             light_settled_witness: None,

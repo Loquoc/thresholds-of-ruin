@@ -227,7 +227,7 @@ fn classification_reuse_keeps_health_time_items_and_rejected_branches_fresh() {
     assert!(fresh.ground_items.iter().any(|row| row.id == item));
     let oracle = |game: &Game| {
         let mut uncached = game.clone();
-        uncached.lifecycle.scenes = ActorScenes::default();
+        *uncached.lifecycle.scenes = ActorScenes::default();
         uncached.observe(OWNER).unwrap()
     };
     assert_eq!(fresh, oracle(&game));

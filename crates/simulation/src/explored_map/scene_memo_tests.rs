@@ -91,7 +91,7 @@ fn record_both(
     memo.record_explored_observation(actor, &cells, scene)
         .unwrap();
     let warm = map_work_counts();
-    cold.map_scenes = MapSceneMemo::default();
+    *cold.map_scenes = MapSceneMemo::default();
     reset_map_work_counts();
     cold.record_explored_observation(actor, &cells, scene)
         .unwrap();
@@ -277,7 +277,7 @@ fn projection_recordings_omit_unchanged_cells_and_store_what_full_recording_stor
         };
         let scene = view(eye, 5);
         omitted += record_projection(&mut reuse, actor, &scene);
-        cold.map_scenes = MapSceneMemo::default();
+        *cold.map_scenes = MapSceneMemo::default();
         cold.record_explored_observation(actor, &inputs(&scene), &scene)
             .unwrap();
         assert_eq!(

@@ -518,7 +518,9 @@ events. See the [policy bounds and Rogue mapping](../reference/creature-rules.md
 Actor/item stores publish private process-local mutation stamps and bounded
 chronological change facts at edit completion, insertion and removal. A captured
 cursor certifies ancestry within a branch; unknown, pruned or unrelated ancestry
-falls back to canonical work. These identities do not enter checkpoints, protocol,
+falls back to canonical work. Ancestry is pruned after 256 shared publications
+(about one per committed command), so every consumer goes cold together only
+that rarely. These identities do not enter checkpoints, protocol,
 semantic equality, ordering or RNG. Candidate clones keep independent publications;
 ABA edits never recover a prior stamp. Global dependencies use non-owning identity
 witnesses rather than retaining authoritative payloads.
@@ -532,7 +534,9 @@ Three consumers share those publications:
   complete witness (see [witnessed preparation availability](#witnessed-preparation-availability)).
 - Region contribution rows own counted edges and reverse dependencies. Changed
   owners and their affected dependents refresh before the existing ordered
-  fixed-point computation; unknown/global changes rebuild. Active versus loaded
+  fixed-point computation; unknown/global changes rebuild. No row reads the
+  clock, so time alone keeps every row, and test builds compare each reused
+  index with a cold rebuild. Active versus loaded
   edges, policy-dependent points/links, and transition behavior remain unchanged.
 
 Actor deltas retain touched keys only, not body snapshots. Ordinary observation
@@ -560,6 +564,18 @@ proof. A sealed boundary supplies its canonical shared scene directly; an open
 batch retains the full event-fact fallback. Current-side historical authority is
 still captured and recorded synchronously. Neither projection split changes
 revision numbering, event disclosure, or query purity.
+
+### Derived caches
+
+Caches and witnesses that travel with `Game`, its region lifecycle or the World
+are declared as `tor_world::Derived<T>` fields. Every two values compare equal,
+`Debug` prints only the type, and the owner skips the field when saving, so a
+cache can never distinguish two otherwise equal states. Each cache type keeps its
+own clone behaviour: shared (`Arc`), copy-on-write (`Shared`) or copied. A cache
+filled through a shared reference and private to each clone uses
+`tor_world::CacheCell<T>`. A panic during an update resets that cell to its
+default on the next access instead of trusting a half-written value. A missing or
+reset cache only costs recomputation.
 
 ### Boundary intention and event-reference derivation
 

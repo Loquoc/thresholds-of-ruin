@@ -26,13 +26,6 @@ use crate::{ActorId, Game, ItemLocation};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ObserverFootprints(Arc<Mutex<FootprintIndex>>);
 
-impl PartialEq for ObserverFootprints {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for ObserverFootprints {}
-
 impl ObserverFootprints {
     fn lock(&self) -> std::sync::MutexGuard<'_, FootprintIndex> {
         self.0.lock().expect("observer footprints")

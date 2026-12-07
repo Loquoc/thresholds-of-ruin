@@ -65,36 +65,13 @@ use crate::mutation::MutationStamp;
 use crate::observation::{ActorSceneWitness, SceneWitness};
 use crate::{ActorId, Game, ItemId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, Weak};
-use tor_world::{Shared, SharedIdentity, World};
+use std::sync::{Arc, Weak};
+use tor_world::{CacheCell, Shared, SharedIdentity, World};
 
 const MAX_OWNERS: usize = 512;
 
-#[derive(Default)]
-pub(crate) struct PreparationValidity(Mutex<Shared<BTreeMap<ActorId, Entry>>>);
-impl Clone for PreparationValidity {
-    fn clone(&self) -> Self {
-        Self(Mutex::new(
-            self.0.lock().expect("preparation validity").clone(),
-        ))
-    }
-}
-impl std::fmt::Debug for PreparationValidity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PreparationValidity")
-            .field(
-                "owners",
-                &self.0.lock().expect("preparation validity").len(),
-            )
-            .finish()
-    }
-}
-impl PartialEq for PreparationValidity {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for PreparationValidity {}
+#[derive(Clone, Default)]
+pub(crate) struct PreparationValidity(CacheCell<Shared<BTreeMap<ActorId, Entry>>>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Party {
@@ -145,12 +122,6 @@ struct PreparationPass {
 /// clones, never saved or compared as state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PreparationPasses(Option<Arc<PreparationPass>>);
-impl PartialEq for PreparationPasses {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for PreparationPasses {}
 
 /// Skip proofs for one ordered pass, against the previous pass at this tick.
 pub(crate) struct PreparationSkips {
@@ -202,7 +173,6 @@ impl Game {
             .preparation_validity
             .0
             .lock()
-            .expect("preparation validity")
             .get(&owner)
             .is_some_and(|entry| entry.matches(self, &witness));
         if reused {
@@ -339,7 +309,7 @@ impl Game {
             base: self.change_base(),
             unchanged: skips.unchanged,
         };
-        self.lifecycle.preparation_passes = PreparationPasses(Some(Arc::new(pass)));
+        *self.lifecycle.preparation_passes = PreparationPasses(Some(Arc::new(pass)));
     }
 
     /// Whether visiting `owner` now provably changes nothing; see the module
@@ -393,11 +363,7 @@ impl Game {
     }
 
     fn store_preparation_validity(&self, owner: ActorId, entry: Entry) {
-        let mut rows = self
-            .preparation_validity
-            .0
-            .lock()
-            .expect("preparation validity");
+        let mut rows = self.preparation_validity.0.lock();
         if rows.len() >= MAX_OWNERS && !rows.contains_key(&owner) {
             rows.pop_first();
         }

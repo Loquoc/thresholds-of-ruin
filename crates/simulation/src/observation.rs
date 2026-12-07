@@ -510,13 +510,6 @@ type SceneEntries = std::collections::BTreeMap<ActorId, Arc<CachedScene>>;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ActorScenes(std::sync::Arc<std::sync::Mutex<SceneEntries>>);
 
-impl PartialEq for ActorScenes {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for ActorScenes {}
-
 /// Hearing range in cells, measured from the reference cell.
 pub(crate) const HEARING_RANGE: u8 = 6;
 

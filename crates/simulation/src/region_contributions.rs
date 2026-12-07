@@ -2,8 +2,7 @@
 //! Policy-dependent points/links and fixed-point ordering remain in streaming.
 use crate::{ActorId, EntityMutationIdentity, Game, ItemId, ItemLocation};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
-use tor_world::{RegionId, Shared};
+use tor_world::{CacheCell, RegionId, Shared};
 
 // First-red gate. Enable only after the unchanged-reconstruction test fails.
 pub(crate) const ENABLED: bool = true;
@@ -14,6 +13,7 @@ enum Owner {
     Item(ItemId),
 }
 #[derive(Clone, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Row {
     source: Option<RegionId>,
     has_reach: bool,
@@ -24,6 +24,7 @@ struct Row {
     items: BTreeSet<ItemId>,
 }
 #[derive(Clone, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Edges {
     // Source ownership is independent of whether its current edge set is empty.
     contributors: usize,
@@ -34,6 +35,7 @@ struct Edges {
     active_loaded: BTreeMap<RegionId, usize>,
 }
 #[derive(Clone, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct RegionContributions {
     rows: Shared<BTreeMap<Owner, Shared<Row>>>,
     buckets: Shared<BTreeMap<RegionId, Shared<Edges>>>,
@@ -45,26 +47,8 @@ struct Snapshot {
     identity: EntityMutationIdentity,
     index: RegionContributions,
 }
-#[derive(Default)]
-pub(crate) struct ContributionCache(Mutex<Option<Snapshot>>);
-impl Clone for ContributionCache {
-    fn clone(&self) -> Self {
-        Self(Mutex::new(
-            self.0.lock().expect("region contributions").clone(),
-        ))
-    }
-}
-impl std::fmt::Debug for ContributionCache {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ContributionCache")
-    }
-}
-impl PartialEq for ContributionCache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for ContributionCache {}
+#[derive(Clone, Default)]
+pub(crate) struct ContributionCache(CacheCell<Option<Snapshot>>);
 
 fn change_counts(counts: &mut BTreeMap<RegionId, usize>, members: &BTreeSet<RegionId>, add: bool) {
     for &region in members {
@@ -250,24 +234,24 @@ impl Game {
         row.active = row.loaded.clone();
         Some(row)
     }
+    /// Every actor and claimed item, each of which may own a row.
+    fn contribution_owners(&self) -> BTreeSet<Owner> {
+        let actors = self.actors.keys().copied().map(Owner::Actor);
+        let items = self.items.claimed().map(|(id, _)| Owner::Item(id));
+        actors.chain(items).collect()
+    }
     pub(crate) fn region_contributions(&self) -> RegionContributions {
         // No lock is held while canonical scene/body helpers compute contributions.
-        let prior = self
-            .lifecycle
-            .region_contributions
-            .0
-            .lock()
-            .expect("region contributions")
-            .clone();
+        let prior = self.lifecycle.region_contributions.0.lock().clone();
         let frame = prior
             .as_ref()
             .and_then(|prior| self.mutation_frame_since(&prior.identity));
+        // No contribution reads the clock: time alone never invalidates rows.
         let reusable = frame.as_ref().is_some_and(|frame| {
             let g = &frame.globals;
             !g.world_changed
                 && !g.content_changed
                 && !g.spatial_registry_changed
-                && !g.time_changed
                 && !g.residency_changed
                 && !g.light_changed
         });
@@ -306,18 +290,26 @@ impl Game {
             }
         } else {
             crate::diagnostics::region_contribution_cold_refresh();
-            dirty.extend(self.actors.keys().copied().map(Owner::Actor));
-            dirty.extend(self.items.claimed().map(|(id, _)| Owner::Item(id)));
+            dirty = self.contribution_owners();
         }
         for owner in dirty {
             index.refresh(self, owner);
         }
-        *self
-            .lifecycle
-            .region_contributions
-            .0
-            .lock()
-            .expect("region contributions") = Some(Snapshot {
+        #[cfg(test)]
+        if reusable {
+            let cold = crate::diagnostics::uncounted(|| {
+                let mut cold = RegionContributions::default();
+                for owner in self.contribution_owners() {
+                    cold.refresh(self, owner);
+                }
+                cold
+            });
+            assert_eq!(
+                index, cold,
+                "a refreshed contribution index must equal a cold rebuild"
+            );
+        }
+        *self.lifecycle.region_contributions.0.lock() = Some(Snapshot {
             identity: frame
                 .map(|frame| frame.to)
                 .unwrap_or_else(|| self.mutation_identity()),
@@ -387,6 +379,26 @@ mod tests {
             warm.region_contribution_item_rebuilds
         );
         assert!(after.region_contribution_bucket_visits > warm.region_contribution_bucket_visits);
+    }
+    #[test]
+    fn time_alone_reuses_every_contribution_row() {
+        let (mut game, _, _) = fixture();
+        let wanted = frontier();
+        let settled = game.settle_region_transition(&wanted);
+        game.tick += 1;
+        let before = crate::diagnostics::work_counts();
+        assert_eq!(game.settle_region_transition(&wanted), settled);
+        let after = crate::diagnostics::work_counts();
+        assert_eq!(
+            after.region_contribution_cold_refreshes, before.region_contribution_cold_refreshes,
+            "no contribution reads the clock"
+        );
+        assert_eq!(
+            after.region_contribution_actor_rebuilds,
+            before.region_contribution_actor_rebuilds
+        );
+        assert!(after.region_contribution_bucket_visits > before.region_contribution_bucket_visits);
+        assert_eq!(game.settle_region_transition_cold(&wanted), settled);
     }
     #[test]
     fn contribution_target_only_mutation_and_candidate_rollback_match_cold() {

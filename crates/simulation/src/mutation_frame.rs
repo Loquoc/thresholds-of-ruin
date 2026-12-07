@@ -20,7 +20,6 @@ pub(crate) struct EntityMutationIdentity {
     world: SharedIdentity<World>,
     content: Weak<crate::creatures::Content>,
     spatial_registry: SharedIdentity<crate::spatial_scope::registry::Registry>,
-    tick: u64,
     residency: crate::streaming::ResidencyWitness,
     light: crate::portable_light::EmitterSignature,
 }
@@ -36,7 +35,6 @@ pub(crate) struct MutationGlobals {
     pub world_changed: bool,
     pub content_changed: bool,
     pub spatial_registry_changed: bool,
-    pub time_changed: bool,
     pub residency_changed: bool,
     pub light_changed: bool,
 }
@@ -67,7 +65,6 @@ impl Game {
             world: self.world.weak_identity(),
             content: Arc::downgrade(&self.content),
             spatial_registry: self.spatial_registry.weak_identity(),
-            tick: self.tick,
             residency: self.lifecycle.dependency_witness(),
             light: self.emitter_signature(),
         }
@@ -100,7 +97,6 @@ impl Game {
                 .upgrade()
                 .is_some_and(|content| Arc::ptr_eq(&content, &self.content)),
             spatial_registry_changed: !identity.spatial_registry.matches(&self.spatial_registry),
-            time_changed: self.tick != identity.tick,
             residency_changed: !identity.residency.matches(&self.lifecycle),
             light_changed: to.light != identity.light,
         };

@@ -305,7 +305,7 @@ fn validation_cache_is_derived_and_game_clones_do_not_copy_its_directories() {
     reset_map_work_counts();
     let mut clone = game.clone();
     assert_eq!(map_work_counts(), MapWorkCounts::default());
-    clone.map_validation = MapValidationCache::default();
+    *clone.map_validation = MapValidationCache::default();
     assert_eq!(clone, game);
     let checkpoint = |game: &Game| {
         let mut shared = crate::checkpoint::SharedState::default();

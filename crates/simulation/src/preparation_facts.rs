@@ -7,33 +7,12 @@ use crate::abilities::{Plan, PlannedEffect};
 use crate::mutation::MutationStamp;
 use crate::{ActorId, Game};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
-use tor_world::Shared;
+use tor_world::{CacheCell, Shared};
 
 const MAX_OWNERS: usize = 512;
 
-#[derive(Default)]
-pub(crate) struct PreparationFacts(Mutex<Shared<BTreeMap<ActorId, Facts>>>);
-impl Clone for PreparationFacts {
-    fn clone(&self) -> Self {
-        Self(Mutex::new(
-            self.0.lock().expect("preparation facts").clone(),
-        ))
-    }
-}
-impl std::fmt::Debug for PreparationFacts {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PreparationFacts")
-            .field("owners", &self.0.lock().expect("preparation facts").len())
-            .finish()
-    }
-}
-impl PartialEq for PreparationFacts {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for PreparationFacts {}
+#[derive(Clone, Default)]
+pub(crate) struct PreparationFacts(CacheCell<Shared<BTreeMap<ActorId, Facts>>>);
 
 #[derive(Clone, Copy)]
 struct Facts {
@@ -47,7 +26,6 @@ impl Game {
             .preparation_facts
             .0
             .lock()
-            .expect("preparation facts")
             .get(&actor)
             .filter(|facts| facts.owner == owner)
             .copied()
@@ -63,7 +41,7 @@ impl Game {
         Some(facts)
     }
     fn store_preparation_facts(&self, actor: ActorId, facts: Facts) {
-        let mut rows = self.preparation_facts.0.lock().expect("preparation facts");
+        let mut rows = self.preparation_facts.0.lock();
         if rows.len() >= MAX_OWNERS && !rows.contains_key(&actor) {
             rows.pop_first();
         }

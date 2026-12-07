@@ -2294,7 +2294,7 @@ fn committed_event_knowledge_ignores_noncombat_owners_like_ordinary_views() {
 fn sealed_observation_scene_preserves_geometry_without_actor_classification() {
     let mut game = fixture();
     game.seal_event_observations().unwrap();
-    game.lifecycle.scenes = crate::observation::ActorScenes::default();
+    *game.lifecycle.scenes = crate::observation::ActorScenes::default();
     let observer = ActorId(3);
     let retained = game.clone();
     let before = crate::diagnostics::work_counts();

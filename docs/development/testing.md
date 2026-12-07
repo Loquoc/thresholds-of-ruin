@@ -687,6 +687,13 @@ validation and runtime costs together before claiming an improvement.
 - A failed selected owner blocks its gate. Diagnose the earliest actual contract
   failure and keep the original result; do not normalize it away with deadlines,
   retries, stronger fixture actors, changed seeds or weakened assertions.
+- A failed selected stage prints its failing test IDs and a bounded traceback
+  tail of each in the job log, as the full verifier does, and on GitHub Actions
+  also records each as an error annotation on the check run. The complete stage
+  log stays in the lane's evidence artifact. To retry a selected run, use
+  **Re-run all jobs**: a failed-jobs rerun cannot start the Linux debug Python
+  lane, whose application artifact is named for the producer's attempt, and the
+  aggregate requires every lane's receipt from the same attempt.
 - On a local or hosted full failure, identify the responsible contract and whether the
   earlier selected plan should have included it. Preserve the failing evidence,
   assign the correction, and do not rely on that affected fast-path mapping until

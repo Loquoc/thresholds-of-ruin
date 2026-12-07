@@ -14,10 +14,10 @@
   "scripts/ci_postmerge.py": "834858faed9720191a6fca995ea1d18cfc7088cdf377223775aa9622b5fd856c",
   "scripts/ci_python_shards.py": "e6dc055d797f9f4ee5bff7b2fd7f25cecc93bd5d82ce36ca7fab2641e0eaec48",
   "scripts/ci_scope.py": "e183ebe49603b818077ca0c5b44cb85f11f48dc3001b3c4eac01c247218984bb",
-  "scripts/ci_selected.py": "3eb0d5565df55c6c40b0f12ad5b4914135b09f3845a82db3352853ab5558a542",
+  "scripts/ci_selected.py": "fd221004e4b8ab1e02935673fd28371b1007dfaaeef784bdc12a30df77942268",
   "scripts/ci_test_contracts.py": "2ff5d824134f5976074361aeb66b719d2b513147818f2cfa39d7bb7bd524df49",
   "scripts/ci_test_plan.py": "5e4bb4146f4b35cd50c0ca348bb3121a61637285a88ddb009aaec54297e14950",
   "scripts/ci_usage_review.py": "2844832a48ddee0e84b940cd1ec44735713bb0708c1dc079f0a54e0508f4de04",
   "scripts/test_runner.py": "114ef8b4da80b5297cae808119e6aebc2e129ad8169f9314b723061286526528",
-  "scripts/verify.py": "5922da19f5e720570fe86abb5f6996a789490111dd9a521271ae3c4df4cd855a"
+  "scripts/verify.py": "79f7c6822cf2688110e8e4cb934d2263ad6ae9ab3ee85ecf5404b9a4814be464"
 }

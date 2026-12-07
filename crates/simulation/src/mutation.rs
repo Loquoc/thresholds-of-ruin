@@ -9,7 +9,12 @@ use std::sync::{
 };
 use tor_world::Shared;
 
-const MAX_DEPTH: usize = 32;
+// Each committed command publishes on a fresh node, because its candidate
+// clone shares the last one. Reaching the depth starts a new, unrelated root,
+// so every cursor consumer (such as region contributions) goes cold at once:
+// keep it well above the span between consecutive consumers. A node holds only
+// the keys one publication interval touched, and a walk is bounded by depth.
+const MAX_DEPTH: usize = 256;
 const MAX_NODE_KEYS: usize = 1024;
 static NEXT_STAMP: AtomicU64 = AtomicU64::new(1);
 
@@ -291,6 +296,29 @@ mod tests {
         assert_eq!(
             ledger.changes_since(&ledger.cursor()),
             Some(BTreeMap::new())
+        );
+    }
+
+    #[test]
+    fn ancestry_spans_hundreds_of_shared_publications() {
+        let mut ledger = MutationLedger::<u32, Change>::default();
+        let start = ledger.cursor();
+        for value in 0..200 {
+            // A retained clone shares the node, as a committed game's does.
+            let _retained = ledger.clone();
+            ledger.publish(1, change(value, value + 1), true);
+        }
+        assert!(ledger.certifies_since(&start));
+        assert_eq!(
+            ledger.changes_since(&start),
+            Some(BTreeMap::from([(
+                1,
+                Change {
+                    before: 0,
+                    after: 200,
+                    publications: 200,
+                }
+            )]))
         );
     }
 

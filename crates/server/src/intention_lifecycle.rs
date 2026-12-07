@@ -2,11 +2,14 @@
 //! The simulation remains authoritative for physical action effects.
 use super::*;
 use crate::journal::{IntentionChange, IntentionEndKind, WizardResult};
+use tor_world::Shared;
 
 type Id = tor_simulation::IntentionId;
 // Each actor owns one queue and one preparation. A continuation uses the same
 // identity in both; an independent queued action may coexist with preparation.
-type Phases = BTreeMap<ActorId, ActorPhases>;
+// Every record keeps a rewind snapshot of the map, so entries are shared: a
+// change copies the map's references and the one actor's phases it changes.
+type Phases = BTreeMap<ActorId, Shared<ActorPhases>>;
 
 #[derive(Clone)]
 struct WorkPhase {
@@ -280,6 +283,29 @@ impl<'a> JournalLifecycle<'a> {
         Ok(())
     }
 
+    /// For each actor in the latest rewind snapshot, whether its phases are
+    /// the same allocation as in the snapshot before.
+    #[cfg(test)]
+    pub(super) fn phases_shared_with_previous_snapshot(&self) -> Vec<(ActorId, bool)> {
+        let mut snapshots = self
+            .boundaries
+            .iter()
+            .rev()
+            .map(|boundary| &boundary.phases);
+        let (Some(latest), Some(previous)) = (snapshots.next(), snapshots.next()) else {
+            return Vec::new();
+        };
+        latest
+            .iter()
+            .map(|(actor, owned)| {
+                let shared = previous
+                    .get(actor)
+                    .is_some_and(|old| old.shares_storage(owned));
+                (*actor, shared)
+            })
+            .collect()
+    }
+
     pub(super) fn root(&self, id: Id) -> Option<&'a Record> {
         self.roots.get(&id).copied()
     }
@@ -502,7 +528,7 @@ impl<'a> JournalLifecycle<'a> {
         let mut affected = std::iter::once(entry.actor)
             .chain(entry.intention_suspensions.iter().map(|fact| fact.actor))
             .chain(entry.intention_ends.iter().map(|fact| fact.actor));
-        if !affected.all(|actor| self.phases.get(&actor).is_none_or(ActorPhases::valid)) {
+        if !affected.all(|actor| self.phases.get(&actor).is_none_or(|owned| owned.valid())) {
             return Err(invalid_archive());
         }
         if !matches!(entry.content, JournalContent::Annotation { .. }) {

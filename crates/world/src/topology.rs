@@ -405,7 +405,7 @@ pub struct World {
     pub(crate) planes: Shared<crate::planes::PlaneTopology>,
     /// Derived: never saved, and ignored by equality.
     #[serde(skip)]
-    pub(crate) sight: crate::sight_cache::SightCache,
+    pub(crate) sight: crate::Derived<crate::sight_cache::SightCache>,
 }
 
 /// The immutable gravity fields at an observation boundary. Retaining a

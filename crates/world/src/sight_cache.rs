@@ -123,20 +123,6 @@ impl Default for SightCache {
     }
 }
 
-impl PartialEq for SightCache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for SightCache {}
-
-impl std::fmt::Debug for SightCache {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SightCache")
-    }
-}
-
 impl SightCache {
     fn scene<'a>(&self, scenes: &'a Scenes, key: Key) -> Option<&'a Entry> {
         scenes

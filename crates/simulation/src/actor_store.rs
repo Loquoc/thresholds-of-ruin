@@ -6,11 +6,8 @@ use crate::navigation_map::RegionMap;
 use crate::{Actor, ActorId, BodySpec};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut, Index};
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Mutex,
-};
-use tor_world::{GeometrySnapshot, Location, Position, RegionId, Shared, World};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tor_world::{CacheCell, GeometrySnapshot, Location, Position, RegionId, Shared, World};
 
 type Members = Shared<BTreeMap<RegionId, Shared<BTreeSet<ActorId>>>>;
 type Occupants = Shared<BTreeMap<ActorId, u8>>;
@@ -244,7 +241,7 @@ impl Bodies {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ActorStore {
     entries: Shared<BTreeMap<ActorId, Shared<Actor>>>,
     regions: Members,
@@ -268,38 +265,8 @@ pub(crate) struct ActorStore {
     /// Revisions are globally unique, so equal values on two branches mean
     /// the inputs were inherited unchanged.
     visibility_versions: Shared<BTreeMap<ActorId, u64>>,
-    bodies: Mutex<Bodies>,
+    bodies: CacheCell<Bodies>,
     mutations: MutationLedger<ActorId, ActorMutation>,
-}
-
-impl Clone for ActorStore {
-    fn clone(&self) -> Self {
-        Self {
-            entries: self.entries.clone(),
-            mutations: self.mutations.clone(),
-            regions: self.regions.clone(),
-            held_owners: self.held_owners.clone(),
-            timer_deadlines: self.timer_deadlines.clone(),
-            suspended_timers: self.suspended_timers.clone(),
-            contextual_recovery: self.contextual_recovery.clone(),
-            active_falls: self.active_falls.clone(),
-            suspended_hunger: self.suspended_hunger.clone(),
-            pending_searches: self.pending_searches.clone(),
-            pending_relocations: self.pending_relocations.clone(),
-            pending_aggravation: self.pending_aggravation.clone(),
-            guised_owners: self.guised_owners.clone(),
-            hallucination_clocks: self.hallucination_clocks.clone(),
-            perception_revision: self.perception_revision,
-            visibility_epoch: self.visibility_epoch,
-            visibility_versions: self.visibility_versions.clone(),
-            bodies: Mutex::new(
-                self.bodies
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone(),
-            ),
-        }
-    }
 }
 
 impl std::fmt::Debug for ActorStore {
@@ -464,7 +431,7 @@ impl ActorStore {
             perception_revision: fresh_perception_revision(),
             visibility_epoch: fresh_perception_revision(),
             visibility_versions: Shared::new(visibility_versions),
-            bodies: Mutex::default(),
+            bodies: CacheCell::default(),
             mutations,
         }
     }
@@ -566,7 +533,7 @@ impl ActorStore {
     /// Includes every loaded actor's body, including corpses. Callers apply their
     /// existing life/freeze rules against authoritative entries after lookup.
     pub fn at(&self, world: &World, location: Location) -> Occupants {
-        let mut bodies = self.bodies.lock().unwrap_or_else(|e| e.into_inner());
+        let mut bodies = self.bodies.lock();
         bodies.refresh(&self.entries, world);
         bodies.cells.get(&location).cloned().unwrap_or_default()
     }
@@ -574,7 +541,7 @@ impl ActorStore {
     /// Ordered identities and authored body-cell order. Query only visible
     /// regions, using the smaller of their occupied and visible cell sets.
     pub fn perceived(&self, world: &World, visible: &BTreeSet<Location>) -> PerceivedBodies {
-        let mut bodies = self.bodies.lock().unwrap_or_else(|e| e.into_inner());
+        let mut bodies = self.bodies.lock();
         bodies.refresh(&self.entries, world);
         let mut ids = BTreeSet::new();
         let region_bound = |region, value| Location {
@@ -731,11 +698,7 @@ impl ActorStore {
         if held {
             add_member(&mut self.held_owners, region, id);
         }
-        self.bodies
-            .get_mut()
-            .unwrap_or_else(|e| e.into_inner())
-            .dirty
-            .insert(id);
+        self.bodies.get_mut().dirty.insert(id);
         let before = old.as_ref().map(BodyPlacement::of);
         self.mutations.publish(id, ActorMutation { before }, true);
         old
@@ -764,11 +727,7 @@ impl ActorStore {
         if old.holds.has_links() {
             remove_member(&mut self.held_owners, old.location.region, *id);
         }
-        self.bodies
-            .get_mut()
-            .unwrap_or_else(|e| e.into_inner())
-            .dirty
-            .insert(*id);
+        self.bodies.get_mut().dirty.insert(*id);
         let before = Some(BodyPlacement::of(&old));
         self.mutations.publish(*id, ActorMutation { before }, false);
         Some(old)
@@ -784,11 +743,7 @@ impl ActorStore {
         let actor = Self::actor_for_write(Self::entries_for_write(&mut self.entries).get_mut(id)?);
         let timer_active = !self.suspended_timers.contains(id);
         let before_deadline = timer_active.then(|| next_timer(actor)).flatten();
-        self.bodies
-            .get_mut()
-            .unwrap_or_else(|e| e.into_inner())
-            .dirty
-            .insert(*id);
+        self.bodies.get_mut().dirty.insert(*id);
         Some(ActorEdit {
             mutations: &mut self.mutations,
             id: *id,
