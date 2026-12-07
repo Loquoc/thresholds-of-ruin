@@ -133,6 +133,23 @@ two saves cannot identify a cost specific to stair movement.
 
 ## Investigated reports
 
+### Seed 4108 returned unknown outcomes on ordinary moves
+
+Three native campaign runs against the format-83 development server
+reported an unknown outcome when submitting a move. The candidate's
+first run was retreating east on floor 6 at tick 420,045. Its repeat was
+exploring northeast on floor 1 at tick 35,432. The control was heading
+northeast toward stairs on floor 4 at tick 255,737. All three commands
+were horizontal. No move was resubmitted. The three servers logged delayed saves. The durable journals stopped at
+ticks 420,045, 35,090 and 255,737, respectively, before recording the
+player's final command. This leaves admission in the original sessions
+unknown. On main at `fc77f1c3`, restoring copies of the first and third
+databases reproduced the exact decision ticks. Submitting the original
+move once on each restore reached the destination with the player ready
+in 0.23 and 0.22 seconds, respectively. The second database ended 342
+ticks before the failed move. These interrupted trials give no win or
+loss result.
+
 ### Concurrent Rogue campaigns lost their local connections
 
 On Windows on December 7, 2026, local bot clients on several independent
