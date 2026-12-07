@@ -2,8 +2,7 @@
 //! Policy-dependent points/links and fixed-point ordering remain in streaming.
 use crate::{ActorId, EntityMutationIdentity, Game, ItemId, ItemLocation};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
-use tor_world::{RegionId, Shared};
+use tor_world::{CacheCell, RegionId, Shared};
 
 // First-red gate. Enable only after the unchanged-reconstruction test fails.
 pub(crate) const ENABLED: bool = true;
@@ -45,26 +44,8 @@ struct Snapshot {
     identity: EntityMutationIdentity,
     index: RegionContributions,
 }
-#[derive(Default)]
-pub(crate) struct ContributionCache(Mutex<Option<Snapshot>>);
-impl Clone for ContributionCache {
-    fn clone(&self) -> Self {
-        Self(Mutex::new(
-            self.0.lock().expect("region contributions").clone(),
-        ))
-    }
-}
-impl std::fmt::Debug for ContributionCache {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ContributionCache")
-    }
-}
-impl PartialEq for ContributionCache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for ContributionCache {}
+#[derive(Clone, Default)]
+pub(crate) struct ContributionCache(CacheCell<Option<Snapshot>>);
 
 fn change_counts(counts: &mut BTreeMap<RegionId, usize>, members: &BTreeSet<RegionId>, add: bool) {
     for &region in members {
@@ -252,13 +233,7 @@ impl Game {
     }
     pub(crate) fn region_contributions(&self) -> RegionContributions {
         // No lock is held while canonical scene/body helpers compute contributions.
-        let prior = self
-            .lifecycle
-            .region_contributions
-            .0
-            .lock()
-            .expect("region contributions")
-            .clone();
+        let prior = self.lifecycle.region_contributions.0.lock().clone();
         let frame = prior
             .as_ref()
             .and_then(|prior| self.mutation_frame_since(&prior.identity));
@@ -312,12 +287,7 @@ impl Game {
         for owner in dirty {
             index.refresh(self, owner);
         }
-        *self
-            .lifecycle
-            .region_contributions
-            .0
-            .lock()
-            .expect("region contributions") = Some(Snapshot {
+        *self.lifecycle.region_contributions.0.lock() = Some(Snapshot {
             identity: frame
                 .map(|frame| frame.to)
                 .unwrap_or_else(|| self.mutation_identity()),

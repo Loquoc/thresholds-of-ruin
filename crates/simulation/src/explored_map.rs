@@ -356,12 +356,6 @@ type RootProofs = BTreeMap<ActorId, tor_world::SharedIdentity<ExploredMap>>;
 pub(crate) struct MapSceneMemo {
     scenes: Shared<BTreeMap<ActorId, Shared<SceneMemo>>>,
 }
-impl PartialEq for MapSceneMemo {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for MapSceneMemo {}
 
 #[derive(Debug)]
 struct SceneMemo {
@@ -518,12 +512,6 @@ pub(crate) struct MapValidationCache {
     loaded: Shared<RootProofs>,
     detached: Shared<BTreeMap<crate::RecordId, Shared<RootProofs>>>,
 }
-impl PartialEq for MapValidationCache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for MapValidationCache {}
 impl MapValidationCache {
     fn loaded_mut(&mut self) -> &mut RootProofs {
         if self.loaded.is_shared() {

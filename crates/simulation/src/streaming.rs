@@ -13,7 +13,7 @@ use crate::{Actor, ActorId, Game, GameError, Impact, Item, ItemId, ItemLocation,
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use tor_world::{Direction, Location, Region, RegionId, RegionSlice, Shared};
+use tor_world::{Derived, Direction, Location, Region, RegionId, RegionSlice, Shared};
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -628,21 +628,21 @@ impl RegionRecord {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Lifecycle {
     #[serde(skip)]
-    pub(crate) scenes: crate::observation::ActorScenes,
+    pub(crate) scenes: Derived<crate::observation::ActorScenes>,
     #[serde(skip)]
-    pub(crate) projections: crate::explored_map::ProjectionCache,
+    pub(crate) projections: Derived<crate::explored_map::ProjectionCache>,
     #[serde(skip)]
-    pub(crate) footprints: crate::affected_observers::ObserverFootprints,
+    pub(crate) footprints: Derived<crate::affected_observers::ObserverFootprints>,
     #[serde(skip)]
-    pub(crate) recovery_contexts: crate::recovery_context::RecoveryContexts,
+    pub(crate) recovery_contexts: Derived<crate::recovery_context::RecoveryContexts>,
     #[serde(skip)]
-    pub(crate) discovery_contexts: crate::discovery::DiscoveryContexts,
+    pub(crate) discovery_contexts: Derived<crate::discovery::DiscoveryContexts>,
     #[serde(skip)]
-    pub(crate) awareness_contexts: crate::awareness::AwarenessContexts,
+    pub(crate) awareness_contexts: Derived<crate::awareness::AwarenessContexts>,
     #[serde(skip)]
-    pub(crate) preparation_passes: crate::preparation_validity::PreparationPasses,
+    pub(crate) preparation_passes: Derived<crate::preparation_validity::PreparationPasses>,
     #[serde(skip)]
-    pub(crate) region_contributions: crate::region_contributions::ContributionCache,
+    pub(crate) region_contributions: Derived<crate::region_contributions::ContributionCache>,
     /// Construction-only gate; never persisted into a published game.
     #[serde(skip)]
     pub(crate) initial_awareness_deferred: bool,
@@ -669,11 +669,11 @@ pub(crate) struct Lifecycle {
 impl Default for Lifecycle {
     fn default() -> Self {
         Self {
-            scenes: crate::observation::ActorScenes::default(),
-            projections: crate::explored_map::ProjectionCache::default(),
+            scenes: Default::default(),
+            projections: Default::default(),
             footprints: Default::default(),
-            recovery_contexts: crate::recovery_context::RecoveryContexts::default(),
-            discovery_contexts: crate::discovery::DiscoveryContexts::default(),
+            recovery_contexts: Default::default(),
+            discovery_contexts: Default::default(),
             awareness_contexts: Default::default(),
             preparation_passes: Default::default(),
             region_contributions: Default::default(),

@@ -391,12 +391,6 @@ struct DiscoveryWitness {
 }
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DiscoveryContexts(Shared<Option<DiscoveryWitness>>);
-impl PartialEq for DiscoveryContexts {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for DiscoveryContexts {}
 
 impl Game {
     /// Recognition is observer-owned; it does not spend the subject's guise/ambush.

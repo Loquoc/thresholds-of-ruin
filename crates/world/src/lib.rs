@@ -190,6 +190,8 @@ mod tests {
     }
 }
 
+mod derived;
+pub use derived::{CacheCell, Derived};
 mod shared;
 pub use shared::{Shared, SharedIdentity};
 

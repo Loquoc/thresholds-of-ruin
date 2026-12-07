@@ -241,12 +241,6 @@ struct AwarenessWitness {
 }
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AwarenessContexts(tor_world::Shared<Option<AwarenessWitness>>);
-impl PartialEq for AwarenessContexts {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for AwarenessContexts {}
 
 // A move-only, pre-mutation witness. It is never serialized or reconstructed
 // from current positions; the validated primary publication consumes it once.

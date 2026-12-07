@@ -39,12 +39,6 @@ impl Entry {
 }
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ProjectionCache(Arc<Mutex<Option<Entry>>>);
-impl PartialEq for ProjectionCache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for ProjectionCache {}
 impl ProjectionCache {
     pub(super) fn project(
         &self,

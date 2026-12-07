@@ -22,12 +22,6 @@ impl RecoveryWitness {
 /// Its absence only adds work. Saved clock context never gets authority from it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RecoveryContexts(tor_world::Shared<Option<RecoveryWitness>>);
-impl PartialEq for RecoveryContexts {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for RecoveryContexts {}
 
 impl Game {
     pub(crate) fn senses_hostile(&self, actor: ActorId) -> Result<bool, GameError> {
