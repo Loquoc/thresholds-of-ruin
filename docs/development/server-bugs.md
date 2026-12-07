@@ -64,6 +64,27 @@ subsequently escaped with the Amulet.
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
+## Open investigations
+
+### Seed 4105 times out observing the floor after a confirmed ascent
+
+On the format-83 Windows debug server built from the merged main at
+`6cac6c02`, two independent restores of the same player-ready save
+reproduced a client error. The player stood on the floor 21 upstairs
+at tick 1,022,391, at 50/54 HP with a troll adjacent. The server
+confirmed one upward move. The Python bot's next observation reported
+`Could not refresh observation: UnknownOutcome`. A close attempt also
+reported a visual observation timeout. The expected result is a
+player-ready observation on floor 20 or a disclosed action failure.
+
+On separate copies of the same save, striking the troll or dropping
+a scroll first allowed 35 decisions, including a later ascent in each
+branch. The uninterrupted campaign crossed these stairs many times
+before a similar client error at a different tick. The exact restore
+reproductions establish a diagnostic case. Whether the server stops
+advancing or the bot loses its connection while the server is busy
+remains open.
+
 ## Investigated reports
 
 ### Concurrent Rogue campaigns lost their local connections
