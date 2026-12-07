@@ -1893,27 +1893,61 @@ fn surface(r: &Referent, scene: &Scene) -> String {
 
 /// What the character carries, as a sentence.
 pub fn inventory(scene: &Scene) -> String {
-    // Things alike are counted together: "two copper tokens".
-    let mut kinds: Vec<(&str, &str, u64, Option<&str>)> = Vec::new();
-    for r in scene
-        .referents
+    // Group only items that share both a description and the same known facts.
+    let items: std::collections::HashMap<_, _> = scene
+        .state
+        .observation
+        .inventory
         .iter()
-        .filter(|r| r.is(Kind::Thing) && r.carried)
-    {
-        let how = r.equipped.as_deref();
-        match kinds
-            .iter_mut()
-            .find(|(identity, _, _, h)| *identity == r.identity && *h == how)
-        {
-            Some((_, _, count, _)) => *count += r.quantity,
-            None => kinds.push((&r.identity, &r.name, r.quantity, how)),
+        .map(|item| (item.id, item))
+        .collect();
+    struct CarriedGroup<'a> {
+        identity: &'a str,
+        name: String,
+        count: u64,
+        equipment: Option<&'a str>,
+        charges: Option<u16>,
+    }
+    let mut kinds: Vec<CarriedGroup<'_>> = Vec::new();
+    for r in scene.referents.iter().filter(|r| r.carried) {
+        let Key::Item(id) = r.key else {
+            continue;
+        };
+        let Some(item) = items.get(&id) else {
+            continue;
+        };
+        let name = safe(&tor_client_common::items::display_item_name(item, None));
+        let equipment = r.equipped.as_deref();
+        let charges = tor_client_common::items::charges(&scene.state.observation, id);
+        if let Some(group) = kinds.iter_mut().find(|group| {
+            group.identity == r.identity
+                && group.name == name
+                && group.equipment == equipment
+                && group.charges == charges
+        }) {
+            group.count += r.quantity;
+        } else {
+            kinds.push(CarriedGroup {
+                identity: &r.identity,
+                name,
+                count: r.quantity,
+                equipment,
+                charges,
+            });
         }
     }
     let carried: Vec<String> = kinds
         .iter()
-        .map(|(_, name, count, how)| match how {
-            Some(how) => format!("{} ({how})", prose::counted(*count, name)),
-            None => prose::counted(*count, name),
+        .map(|group| {
+            // Inflect the item name before appending a charge suffix.
+            let mut label = prose::counted(group.count, &group.name);
+            if let Some(charges) = group.charges {
+                label.push_str(&format!(" [charges: {charges}]"));
+            }
+            if let Some(equipment) = group.equipment {
+                label.push_str(&format!(" ({equipment})"));
+            }
+            label
         })
         .collect();
     let mut text = if carried.is_empty() {

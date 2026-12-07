@@ -759,7 +759,7 @@ pub fn describe(state: &StateView) -> String {
         lines.push(format!(
             "You see {} x {} (#{}), at offset ({}, {}, {}).{}",
             item.item.quantity,
-            safe(tor_client_common::items::ground_name(item)),
+            safe(&tor_client_common::items::display_ground_name(item)),
             item.item.id,
             item.position.x,
             item.position.y,
@@ -869,7 +869,7 @@ pub fn inventory(state: &StateView) -> String {
             .map(|i| format!(
                 "{} x {} (#{}){}{}",
                 i.quantity,
-                safe(&i.name),
+                safe(&tor_client_common::items::display_item_name(i, None)),
                 i.id,
                 tor_client_common::items::charges(&state.observation, i.id)
                     .map_or_else(String::new, |charges| format!(" [{charges} charges]")),

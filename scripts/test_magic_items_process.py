@@ -199,6 +199,31 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         return self.snapshot(subject)
 
     @non_graphical
+    def test_adventure_inventory_reports_disclosed_wand_charges(self):
+        server = self.server("--checkpoint-interval", 0, scenario=self.package())
+        player, first = self.client()
+        carried = self.collect(player, first)
+        wand, other = items(carried, "wand")
+        scroll, = items(carried, "scroll")
+        pending_frame = self.act(player, {"type": "read", "item": scroll["id"]})
+        self.assertIsNone(pending_frame["error"])
+        pending = interactions(pending_frame)["identification"]
+        self.assertCountEqual(pending["items"], [wand["id"], other["id"]])
+        learned = self.act(player, {"type": "identify", "choice": pending["choice"], "item": wand["id"]})
+        self.assertIsNone(learned["error"])
+        self.assertEqual(charges(learned, wand["id"]), 3)
+        self.assertIsNone(charges(learned, other["id"]))
+        player.stop(save=False)
+
+        text, _ = self.adventure()
+        report = self.say(text, "inventory")
+        self.assertIn("a wand of embers [charges: 3]", report)
+        self.assertIn("and a wand of embers", report)
+        self.assertEqual(report.count("[charges: 3]"), 1)
+        text.stop(save=False)
+        server.stop(save=False)
+
+    @non_graphical
     def test_text_ordinary_pickup_drink_read_identify_and_zap(self):
         self.server(scenario="magic-items")
         probe, initial = self.client(observe=True)

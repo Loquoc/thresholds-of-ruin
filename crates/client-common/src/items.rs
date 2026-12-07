@@ -1,5 +1,8 @@
 //! Item choices derived solely from the current disclosed inventory and anatomy.
-use tor_protocol::{Action, Direction, EquipmentSlot, ItemTarget, ItemView, Observation};
+use std::borrow::Cow;
+use tor_protocol::{
+    Action, BucStatus, Direction, EquipmentSlot, ItemKnowledge, ItemTarget, ItemView, Observation,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemOperation {
@@ -377,6 +380,127 @@ pub fn ground_name(ground: &tor_protocol::GroundItemView) -> &str {
         .presentation
         .as_ref()
         .map_or(&ground.item.name, object_name)
+}
+
+/// The current label for a disclosed item instance. Keep matching user commands
+/// against the original name/handle, and never derive a historical label here.
+pub fn display_item_name(item: &ItemView, charges: Option<u16>) -> Cow<'_, str> {
+    disclosed_name(&item.name, item.knowledge, charges)
+}
+
+/// Ground observations have instance facts but no charge affordance. An
+/// illusion is rendered on its own terms, never decorated with hidden facts.
+pub fn display_ground_name(ground: &tor_protocol::GroundItemView) -> Cow<'_, str> {
+    if let Some(presentation) = &ground.presentation {
+        Cow::Borrowed(object_name(presentation))
+    } else {
+        display_item_name(&ground.item, None)
+    }
+}
+
+fn disclosed_name(name: &str, knowledge: ItemKnowledge, charges: Option<u16>) -> Cow<'_, str> {
+    let mut label = String::new();
+    match knowledge.buc {
+        BucStatus::Unknown => {}
+        BucStatus::Uncursed => label.push_str("uncursed "),
+        BucStatus::Cursed => label.push_str("cursed "),
+    }
+    if knowledge.condition.corrosion.is_some_and(|value| value > 0) {
+        label.push_str("rusted ");
+    }
+    if knowledge
+        .condition
+        .armor_deterioration
+        .is_some_and(|value| value > 0)
+    {
+        label.push_str("worn ");
+    }
+    if knowledge.condition.protected == Some(true) {
+        label.push_str("rust-protected ");
+    }
+
+    use std::fmt::Write as _;
+    let enchantment = knowledge.enchantments;
+    if let Some(armor) = enchantment.armor {
+        let _ = write!(label, "+{armor} ");
+    }
+    match (enchantment.hit, enchantment.damage) {
+        (Some(hit), Some(damage)) if hit == damage => {
+            let _ = write!(label, "{hit:+} ");
+        }
+        (hit, damage) => {
+            if let Some(hit) = hit {
+                let _ = write!(label, "{hit:+} hit ");
+            }
+            if let Some(damage) = damage {
+                let _ = write!(label, "{damage:+} damage ");
+            }
+        }
+    }
+    if let Some(potency) = enchantment.potency {
+        let _ = write!(label, "{potency:+} potency ");
+    }
+
+    if label.is_empty() && charges.is_none() {
+        return Cow::Borrowed(name);
+    }
+    label.push_str(name);
+    if let Some(charges) = charges {
+        let _ = write!(label, " [charges: {charges}]");
+    }
+    Cow::Owned(label)
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn labels_distinguish_unknown_and_known_zero() {
+        let mut knowledge = ItemKnowledge::default();
+        assert!(matches!(
+            disclosed_name("mace", knowledge, None),
+            Cow::Borrowed("mace")
+        ));
+        knowledge.enchantments.hit = Some(0);
+        knowledge.enchantments.damage = Some(0);
+        assert_eq!(disclosed_name("mace", knowledge, None), "+0 mace");
+        assert_eq!(
+            disclosed_name("staff", ItemKnowledge::default(), Some(0)),
+            "staff [charges: 0]"
+        );
+    }
+
+    #[test]
+    fn names_show_differing_disclosed_values_without_inventing_a_pair() {
+        let mut knowledge = ItemKnowledge::default();
+        knowledge.enchantments.hit = Some(2);
+        assert_eq!(disclosed_name("mace", knowledge, None), "+2 hit mace");
+        knowledge.enchantments.damage = Some(-1);
+        assert_eq!(
+            disclosed_name("mace", knowledge, None),
+            "+2 hit -1 damage mace"
+        );
+    }
+
+    #[test]
+    fn condition_and_curse_precede_signed_armor_bonus() {
+        let mut knowledge = ItemKnowledge {
+            buc: BucStatus::Uncursed,
+            ..ItemKnowledge::default()
+        };
+        knowledge.condition.corrosion = Some(2);
+        knowledge.enchantments.armor = Some(2);
+        assert_eq!(
+            disclosed_name("scale mail", knowledge, None),
+            "uncursed rusted +2 scale mail"
+        );
+        let cursed = ItemKnowledge {
+            buc: BucStatus::Cursed,
+            ..ItemKnowledge::default()
+        };
+        assert_eq!(disclosed_name("ring", cursed, None), "cursed ring");
+    }
 }
 
 pub fn map_item_name(item: &tor_protocol::MapItemAppearance) -> &str {

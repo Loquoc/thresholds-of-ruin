@@ -1306,35 +1306,23 @@ impl App {
 
     /// Item picker rows use only this exact instance's disclosed charge count.
     pub fn item_rows(&self) -> Vec<String> {
+        use std::borrow::Cow;
+        use tor_client_common::items::{charges, display_ground_name, display_item_name};
+
+        let observation = self.state.as_ref().map(|state| &state.state().observation);
+        let picking_up = !self.dropping && self.item_operation.is_none() && !self.applying;
         self.pickup
             .iter()
             .enumerate()
             .map(|(index, item)| {
-                let name = if !self.dropping && self.item_operation.is_none() && !self.applying {
-                    self.state
-                        .as_ref()
-                        .and_then(|state| {
-                            state
-                                .state()
-                                .observation
-                                .ground_items
-                                .iter()
-                                .find(|g| g.item.id == item.id)
-                        })
-                        .map_or(item.name.as_str(), tor_client_common::items::ground_name)
+                let name = if picking_up {
+                    observation
+                        .and_then(|view| view.ground_items.iter().find(|g| g.item.id == item.id))
+                        .map_or_else(|| Cow::Borrowed(item.name.as_str()), display_ground_name)
                 } else {
-                    &item.name
+                    display_item_name(item, observation.and_then(|view| charges(view, item.id)))
                 };
-                let mut label = item_phrase(name, item.quantity);
-                if let Some(charges) = self
-                    .state
-                    .as_ref()
-                    .and_then(|state| state.state().observation.interactions.as_ref())
-                    .and_then(|view| view.inventory.iter().find(|offer| offer.item == item.id))
-                    .and_then(|offer| offer.charges)
-                {
-                    label.push_str(&format!(" [charges: {charges}]"));
-                }
+                let mut label = item_phrase(&name, item.quantity);
                 let mark = self
                     .transfer_marks
                     .rows()
@@ -4442,7 +4430,7 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
                 letter: app.letters.get(&item.id).copied().unwrap_or('?'),
                 glyph: appearance.glyph,
                 color: appearance.color,
-                name: item.name.clone(),
+                name: tor_client_common::items::display_item_name(item, None).into_owned(),
                 quantity: item.quantity,
                 equipped,
                 stats,
@@ -4565,7 +4553,12 @@ pub fn describe(
                     (i.position.x, i.position.y) == (x, y)
                         && (-2..=0).contains(&(i.position.z - o.position.z))
                 })
-                .map(|i| (tor_client_common::items::ground_name(i), i.item.quantity));
+                .map(|i| {
+                    item_phrase(
+                        &tor_client_common::items::display_ground_name(i),
+                        i.item.quantity,
+                    )
+                });
             let remembered = state
                 .map_memory()
                 .filter(|c| {
@@ -4573,11 +4566,8 @@ pub fn describe(
                         && (-2..=0).contains(&(c.position.z - o.position.z))
                 })
                 .find_map(|c| c.items().first())
-                .map(|i| (tor_client_common::items::map_item_name(i), i.quantity));
-            match live.or(remembered) {
-                Some((name, quantity)) => item_phrase(name, quantity),
-                None => "an object".into(),
-            }
+                .map(|i| item_phrase(tor_client_common::items::map_item_name(i), i.quantity));
+            live.or(remembered).unwrap_or_else(|| "an object".into())
         }
         crate::map::Kind::Trap => {
             let current = o

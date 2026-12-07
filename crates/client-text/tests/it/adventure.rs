@@ -2623,3 +2623,94 @@ fn the_place_names_its_plane_and_what_is_glimpsed_of_another() {
         ]
     );
 }
+
+#[test]
+fn disclosed_item_names_do_not_share_facts_or_change_text_transfers() {
+    let mut s = state();
+    let first = &mut s.observation.ground_items[0].item;
+    first.name = "mail".into();
+    first.class = ItemClass::Armor;
+    first.identity = "item.armor.fixture".parse().unwrap();
+    first.knowledge.enchantments.armor = Some(0);
+    assert!(tor_client_text::describe(&s).contains("+0 mail"));
+    assert!(describe(&s).contains("+0 mail"));
+    let known = s.observation.ground_items.remove(0).item;
+    let mut unknown = known.clone();
+    unknown.id = super::item_target(42);
+    unknown.knowledge = ItemKnowledge::default();
+    s.observation.inventory = vec![known, unknown];
+    let shown = tor_client_text::inventory(&s);
+    assert!(
+        shown.contains("1 x +0 mail") && shown.contains("1 x mail"),
+        "{shown}"
+    );
+    let palette = Palette::default();
+    let scene = Scene::new(&s, &palette);
+    let prose = tor_client_text::engine::verbs::inventory(&scene);
+    assert!(
+        prose.contains("+0 mail") && !prose.contains("two"),
+        "{prose}"
+    );
+    let item = s.observation.inventory[1].id;
+    assert!(matches!(
+        tor_client_text::parse(&format!("drop #{item}"), &s),
+        Ok(Input::Command(Command::Act { action: Action::Drop { item: selected, .. } }))
+        if selected == item
+    ));
+}
+
+#[test]
+fn adventure_inventory_separates_known_charge_counts_and_unknown_copies() {
+    let mut s = state();
+    let mut template = s.observation.ground_items.remove(0).item;
+    template.name = "wand".into();
+    template.class = ItemClass::Wand;
+    template.identity = "item.wand.fixture".parse().unwrap();
+    let facts = [(11, Some(0)), (12, Some(3)), (13, None), (14, Some(3))];
+    for (id, _) in facts {
+        let mut copy = template.clone();
+        copy.id = super::item_target(id);
+        s.observation.inventory.push(copy);
+    }
+    s.observation.interactions = Some(InteractionView {
+        slots: vec![],
+        preparation: None,
+        completed: vec![],
+        refused: vec![],
+        curse_blocked: vec![],
+        identification: None,
+        inventory: facts
+            .into_iter()
+            .map(|(id, charges)| ItemInteractionView {
+                item: super::item_target(id),
+                slot: None,
+                equipped_slot: None,
+                known_cursed: None,
+                known_protected: None,
+                known_projectile_bonus: None,
+                known_equipment: None,
+                drinkable: false,
+                edible: false,
+                readable: false,
+                zappable: false,
+                portable_light: None,
+                device_activation: None,
+                charges,
+            })
+            .collect(),
+    });
+    let palette = Palette::default();
+    let scene = Scene::new(&s, &palette);
+    let report = tor_client_text::engine::verbs::inventory(&scene);
+    assert!(
+        report.starts_with(
+            "You are carrying a wand [charges: 0], two wands [charges: 3] and a wand."
+        ),
+        "{report}"
+    );
+
+    // A spectator can see the same base items, never the owner's charge counts.
+    s.observation.interactions = None;
+    let report = tor_client_text::engine::verbs::inventory(&Scene::new(&s, &palette));
+    assert_eq!(report, "You are carrying four wands.");
+}
