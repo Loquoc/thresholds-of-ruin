@@ -64,8 +64,6 @@ subsequently escaped with the Amulet.
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
-## Open investigations
-
 ### Seed 4105 times out observing the floor after a confirmed ascent
 
 On the format-83 Windows debug server built from the merged main at
@@ -131,7 +129,31 @@ could act after 0.20 seconds. These are single real-client runs with a
 0.20-second polling interval. The latency difference remains open. The
 two saves cannot identify a cost specific to stair movement.
 
-## Investigated reports
+Instrumenting the index on the same main revision exposed the difference.
+After submission, the ascent invalidated an existing index four times at
+tick 1,022,391. Each mutation frame marked both world and residency changed.
+The rebuilds visited all 27, 51, 55 and 53 actor rows respectively, for 186
+row refreshes across those four rebuilds. The ordinary portal invalidated
+the index twice, refreshing 31 actor rows each time (62 total). One frame
+marked only residency changed. The other marked both world and residency
+changed. These counts exclude server startup and incremental updates.
+They measure repeated planning work, not disk latency.
+
+**Fixed by computing sight and reach when a source region becomes active.**
+The contribution index groups live actors by source region. Each actor's
+geometry is computed on first use and reused for the certified lifetime of
+its row. Cold rebuilds still reconstruct the inexpensive dependency edges,
+including the load-only edges for falls. A loaded but inactive actor needs
+no sight calculation. The reference planner remains available to check
+active and loaded region sets.
+
+Replaying the two saved positions with the same 20-ms client polling
+interval, the first destination observation on the stairs took 1.50 seconds
+on `fc77f1c3` and 0.49 seconds with the fix. The next decision took 1.55
+and 0.53 seconds respectively. On the ordinary portal it took 0.11 and
+0.09 seconds to reach the next decision. Both builds reached the same
+destination cells and decision ticks (1,022,491 and 909,511). These are
+single Windows development-build comparisons, not release benchmarks.
 
 ### Seed 4108 returned unknown outcomes on ordinary moves
 
@@ -143,12 +165,44 @@ northeast toward stairs on floor 4 at tick 255,737. All three commands
 were horizontal. No move was resubmitted. The three servers logged delayed saves. The durable journals stopped at
 ticks 420,045, 35,090 and 255,737, respectively, before recording the
 player's final command. This leaves admission in the original sessions
-unknown. On main at `fc77f1c3`, restoring copies of the first and third
-databases reproduced the exact decision ticks. Submitting the original
-move once on each restore reached the destination with the player ready
-in 0.23 and 0.22 seconds, respectively. The second database ended 342
-ticks before the failed move. These interrupted trials give no win or
-loss result.
+unknown. All three original request IDs had no receipt after a cold restore.
+Replaying each exact decision on both the historical server and main at
+`fc77f1c3` confirmed all six moves within 16 ms. For the second run, three
+previously confirmed movements reconstructed the missing 342 ticks. The
+player's tick and cell matched the original trace before each submission.
+
+The server's save gate can reproduce the failure at tick 35,432. On a copy
+of that save, arm the test writer barrier, set the save target to 1 ms,
+maximum lag to 1,000 ms and idle delay to zero, and leave the client's
+ordinary ten-second deadline in place. While the writer was blocked but
+within the maximum lag, the northeast move returned promptly and the player
+was ready at tick 35,574 within 0.11 seconds. Once saving was overdue, the
+same request timed out twice. Releasing the barrier with the peer connected
+produced a confirmed receipt and advanced the player to tick 35,574.
+Disconnecting the peer before release left the player at 35,432 with no
+receipt. A read-only journal check found exactly one admission in the first
+case and none in the second. The original runs
+logged save lag but lack the timing needed to attribute each timeout to it.
+The silent hold dates to `9cf02c32`. The later change `bc5b08ae` bounded
+the queue and discarded held requests when their peers disconnected.
+
+**Fixed at command and attachment admission.** The session still answers
+existing receipts and read-only queries. Before a fresh write can commit,
+it checks the writer's existing overdue status. An overdue write receives
+a correlated `SaveBehind` rejection and cannot execute later. The runner
+continues pausing autonomous simulation while saving is overdue. There is
+no separate queue of commands to manage on recovery or disconnection.
+
+On the saved floor-1 position at tick 35,432 the old server returned an
+unknown outcome after ten seconds. The fixed server returned `save_behind`
+within 31 ms in both overdue trials. Keeping the writer blocked beyond the
+client deadline and then waiting for durability left the player at the
+original cell and tick. One fresh northeast move reached tick 35,574. Its
+journal contained exactly one admission and one start for that move.
+Under normal storage conditions all three original seed-4108 moves
+reached their expected next decision on the fixed server.
+
+## Investigated reports
 
 ### Concurrent Rogue campaigns lost their local connections
 

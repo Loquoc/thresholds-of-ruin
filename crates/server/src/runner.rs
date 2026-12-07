@@ -4,7 +4,7 @@
 
 use crate::session::{Account, Connection, Service, Step, HEADROOM};
 use crate::Failure;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{mpsc, oneshot};
@@ -32,11 +32,6 @@ pub(crate) enum Mail {
 /// How often save progress is checked: acknowledgements and the "behind
 /// schedule" warning. It never advances the game.
 const SAVE_POLL: Duration = Duration::from_millis(50);
-
-/// The save backlog is separate from the mailbox, but must be bounded too.
-/// At the limit, abort the submitting stream rather than claim a request was
-/// rejected: its ID may be an exact retry of an already accepted operation.
-const HELD_REQUESTS: usize = 256;
 
 /// A client whose queue stays nearly full this long is disconnected, like a
 /// socket write that times out.
@@ -109,62 +104,6 @@ impl SimulationHandle {
     }
 }
 
-/// Backpressure: while saving is overdue, a player's command waits, and so
-/// does any command behind an earlier held one, keeping arrival order. Other
-/// mail (queries, saves, connections) is handled at once. The separate backlog
-/// has a fixed admission limit; overflow ends the submitting stream.
-fn holds(mail: &Mail, overdue: bool, held: usize) -> bool {
-    matches!(
-        mail,
-        Mail::Request { request, .. }
-            if matches!(request.as_ref(), Request::Command { .. } | Request::CommitAttachment { .. })
-    ) && (overdue || held > 0)
-}
-
-/// Handle or hold one message; false once shut down.
-fn deliver(service: &mut Service, mail: Mail, held: &mut VecDeque<Mail>) -> bool {
-    if holds(&mail, service.saving_overdue(), held.len()) {
-        let Mail::Request { client, .. } = &mail else {
-            unreachable!("only requests are deferred");
-        };
-        if !service.is_connected(*client) {
-            return true;
-        }
-        retain_connected(service, held);
-        if held.len() < HELD_REQUESTS {
-            held.push_back(mail);
-        } else {
-            // No receipt is fabricated and no accepted operation is rolled back.
-            // As with output failure, reconnect and retry the exact request ID
-            // to resolve an uncertain outcome through the ordinary receipt path.
-            service.disconnect(*client);
-            retain_connected(service, held);
-        }
-        return true;
-    }
-    let running = receive(service, mail);
-    retain_connected(service, held);
-    running
-}
-
-fn retain_connected(service: &Service, held: &mut VecDeque<Mail>) {
-    held.retain(
-        |mail| matches!(mail, Mail::Request { client, .. } if service.is_connected(*client)),
-    );
-}
-
-/// At most HELD_REQUESTS can run before polling ordinary mail. Storage may
-/// become overdue again during recovery; leave the remaining FIFO intact.
-fn resume_held(service: &mut Service, held: &mut VecDeque<Mail>) -> bool {
-    while !service.saving_overdue() {
-        let Some(mail) = held.pop_front() else { break };
-        if !receive(service, mail) {
-            return false;
-        }
-    }
-    true
-}
-
 /// Handle one message; false once shut down.
 fn receive(service: &mut Service, mail: Mail) -> bool {
     match mail {
@@ -216,19 +155,13 @@ pub(crate) async fn run(
     let mut saves_polled = Instant::now();
     // When each nearly-full client was first seen nearly full.
     let mut stalled: BTreeMap<u64, Instant> = BTreeMap::new();
-    // Player commands held while saving is overdue, in arrival order.
-    let mut held: VecDeque<Mail> = VecDeque::new();
     loop {
-        retain_connected(&service, &mut held);
-        if !resume_held(&mut service, &mut held) {
-            return service;
-        }
         // Handle every message that could already be queued, but do not let
         // continuously arriving replacements starve saves or the simulation.
         for _ in 0..mailbox.max_capacity() {
             match mailbox.try_recv() {
                 Ok(mail) => {
-                    if !deliver(&mut service, mail, &mut held) {
+                    if !receive(&mut service, mail) {
                         return service;
                     }
                 }
@@ -302,7 +235,7 @@ pub(crate) async fn run(
                     service.shutdown();
                     return service;
                 };
-                if !deliver(&mut service, mail, &mut held) {
+                if !receive(&mut service, mail) {
                     return service;
                 }
             }
@@ -310,45 +243,6 @@ pub(crate) async fn run(
             _ = deadline => {}
             _ = poll => {}
         }
-    }
-}
-
-#[cfg(test)]
-mod backpressure_tests {
-    use super::*;
-
-    fn mail(request: Request) -> Mail {
-        Mail::Request {
-            client: 1,
-            request_id: "r".into(),
-            request: Box::new(request),
-            timing: None,
-        }
-    }
-
-    #[test]
-    fn overdue_saving_holds_commands_in_order_and_nothing_else() {
-        let command: Request = serde_json::from_value(serde_json::json!({
-            "type": "command", "branch": "b",
-            "context": {"stream": {"stream": "s", "epoch": "1"}, "readiness_revision": "1"},
-            "command": {"type": "act", "action": {"type": "wait"}}
-        }))
-        .unwrap();
-        assert!(!holds(&mail(command.clone()), false, 0));
-        assert!(holds(&mail(command.clone()), true, 0));
-        // A later command never overtakes a held one.
-        assert!(holds(&mail(command), false, 1));
-        let capture = Request::CommitAttachment {
-            upload_id: "upload".into(),
-        };
-        assert!(!holds(&mail(capture.clone()), false, 0));
-        assert!(holds(&mail(capture.clone()), true, 0));
-        assert!(holds(&mail(capture), false, 1));
-        for other in [Request::Save, Request::Snapshot] {
-            assert!(!holds(&mail(other.clone()), true, 0));
-            assert!(!holds(&mail(other), true, 3));
-        }
-        assert!(!holds(&Mail::Disconnect(1), true, 3));
     }
 }
 
