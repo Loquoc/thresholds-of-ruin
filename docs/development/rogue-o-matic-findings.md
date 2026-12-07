@@ -2840,3 +2840,18 @@ On seed 4105 the first missed floor change was on action 2,640. On seed
 5101 it was on action 3,841. Both policies died in melee on each seed, at
 the same tick (423,502 and 791,193 respectively). The corrected deepest
 floors were 14 and 17. Both policies followed the same path on those two seeds.
+
+## Searching a deep floor with no known stairs
+
+On seed 5101 an experimental recovery policy stopped at tick 703,189 on
+floor 17 with 65 of 67 HP, 867 nutrition reserve, and no visible hostiles.
+It knew neither stair. It had searched 94 times across the floor, but
+32 of the 72 reachable boundary walls had received just one direct search.
+A failed search leaves a concealed door looking like an ordinary wall.
+
+The bot already retried wall searches after exhausting other routes on a
+landing with known upstairs. It now does the same on deeper floors reached
+without discovering a stair. The ordinary search budget still applies to
+a starting floor with no stairs. In a sealed four-wall process fixture on
+floor 17, the bot increased its search attempts from three to six and then
+stopped. The fixture checks that retries stay bounded even when no exit exists.

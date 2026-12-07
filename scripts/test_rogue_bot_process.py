@@ -828,7 +828,10 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     def test_bot_searches_a_sealed_landing_again_before_reporting_no_route(self):
         self.check_sealed_room(after_descent=True)
 
-    def check_sealed_room(self, *, after_descent):
+    def test_bot_rechecks_walls_on_a_deep_floor_with_no_known_stairs(self):
+        self.check_sealed_room(after_descent=False, starting_floor=17)
+
+    def check_sealed_room(self, *, after_descent, starting_floor=1):
         from discovery_package import write_package
         from rogue_o_matic_cohort import trace_report
         from utility_potions_package import fixture
@@ -836,6 +839,9 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         contents = fixture()
         contents["manifest"]["characters"][0]["loadout"] = []
         region, = contents["regions"]
+        contents["manifest"]["levels"] = {
+            "names": {"start": f"Dungeon Level {starting_floor}"}, "regions": {"1": "start"},
+        }
         region["actors"] = []
         region["walls"] = [[x, y, z] for x, y in ((0, 2), (2, 2), (1, 1), (1, 3)) for z in range(2)]
         if after_descent:
@@ -857,7 +863,7 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         turns = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(turns[-1]["terminal"], "no_disclosed_route")
         navigation = turns[-1]["navigation"]
-        depth = 2 if after_descent else 1
+        depth = 2 if after_descent else starting_floor
         self.assertEqual((navigation["floor"], navigation["visited_cells"]), (depth, 1))
         self.assertEqual(navigation["known_up_stairs"], 1 if after_descent else 0)
         self.assertEqual(navigation["known_down_stairs"], 0)
@@ -869,7 +875,7 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         self.assertEqual(navigation["searches_admitted"], searches)
         self.assertEqual(navigation["boundary_walls_by_direct_searches"], {str(searches): 4})
         self.assertGreater(searches, 0)
-        if after_descent:
+        if depth > 1:
             self.assertEqual(searches, 6)
         trace = self.directory / "trace.jsonl"
         trace.write_text(result.stdout, encoding="utf-8")

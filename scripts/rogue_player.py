@@ -1054,7 +1054,8 @@ class Adventurer:
             return decision
         if scroll is not None:
             return scroll
-        if (not returning and memory.stairs(Direction.UP) and not memory.stairs(Direction.DOWN)
+        # A fall can leave us deep in the dungeon without a known stair in either direction.
+        if (not returning and (self.depth > 1 or memory.stairs(Direction.UP)) and not memory.stairs(Direction.DOWN)
                 and not any(turn.in_contact(foe) for foe in turn.hostiles)):
             # A failed Search leaves concealed doors looking like ordinary walls.
             if decision := self.search(turn, memory, returning, allow_unseen=False, wall_limit=6):

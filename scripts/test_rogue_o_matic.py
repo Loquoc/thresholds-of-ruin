@@ -2364,6 +2364,17 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 player.search_history.admissions["here"] += 1
                 self.assertIsNone(player.search(turn, memory, returning=False, wall_limit=limit))
 
+    def test_deep_floor_without_stairs_retries_wall_search(self):
+        ability = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
+                   "basic_attack": False, "reach": {"kind": "self_only"}, "target_kind": "self_only"}
+        turn = player_turn([cell("here"), cell("wall", 1, wall=True)], abilities=[ability])
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.depth = 17
+        player.observe(turn)
+        player.search_history.admissions["here"] = 4
+        self.assertEqual(player.explore(turn, player.maps[17], returning=False),
+                         (UseAbility(turn.abilities[0]), "search"))
+
     def test_equivalent_wall_searches_prefer_a_route_outside_recent_danger(self):
         ability = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
                    "basic_attack": False, "reach": {"kind": "self_only"}, "target_kind": "self_only"}
