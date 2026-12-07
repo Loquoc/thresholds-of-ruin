@@ -73,7 +73,7 @@ pub(crate) struct ChangeScope {
 #[derive(Clone, Debug)]
 pub(crate) struct ChangeBase {
     generation: Generation,
-    hostility: BTreeMap<String, BTreeSet<String>>,
+    hostility: crate::combat::Hostility,
     content: Arc<crate::creatures::Content>,
     selected: Option<ActorId>,
     actors: MutationCursor<ActorId, ActorMutation>,

@@ -223,7 +223,7 @@ struct AwarenessWitness {
     world: tor_world::PerceptionSnapshot,
     actors: u64,
     eligible: Vec<ActorId>,
-    hostility: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    hostility: crate::combat::Hostility,
     personal: Vec<PersonalContactWitness>,
     /// False once contacts may have changed outside reconciliation, so the
     /// global comparison above can no longer prove everything settled.

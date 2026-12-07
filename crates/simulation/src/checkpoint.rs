@@ -665,7 +665,7 @@ impl SharedState {
                 }
                 actors.insert(index);
             }
-            for (&id, &index) in &snapshot.combat.ai {
+            for (&id, &index) in snapshot.combat.ai.iter() {
                 if id.0 == 0
                     || !directory.contains_key(&id)
                     || self.ai_records.encoded_bytes(index).is_err()
@@ -1437,12 +1437,13 @@ impl Game {
                 .into_iter()
                 .map(|(actor, index)| Some((actor, context.navigation(index, snapshot.world)?)))
                 .collect::<Option<_>>()
+                .map(Shared::new)
                 .ok_or(PersistError::Navigation)?,
-            explored_maps: context.explored_maps(
+            explored_maps: Shared::new(context.explored_maps(
                 snapshot.explored_maps,
                 snapshot.actors,
                 snapshot.world,
-            )?,
+            )?),
             chart_history: context.chart_history(
                 snapshot.chart_history,
                 snapshot.actors,
@@ -1606,7 +1607,7 @@ impl Game {
             return Err(PersistError::Schedule);
         }
         game.remember_recovery_contexts();
-        for (actor, map) in &game.explored_maps {
+        for (actor, map) in game.explored_maps.iter() {
             game.map_validation.accept_loaded(*actor, map);
         }
         Ok(game)

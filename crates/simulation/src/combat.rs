@@ -3,6 +3,7 @@ use crate::{ActorId, Game, GameError};
 pub(crate) mod contact;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use tor_world::Shared;
 
 // Nullable context is explicit for trusted direct rule calls. Requiring the
 // field prevents silently decoding progress from a different saved format.
@@ -86,11 +87,24 @@ pub(crate) struct CombatWorld<A = crate::ai::Ai> {
     pub run: crate::run_policy::RunMode,
     pub selected: Option<ActorId>,
     pub characters: BTreeSet<ActorId>,
-    pub hostility: BTreeMap<String, BTreeSet<String>>,
+    pub hostility: Hostility,
     #[serde(deserialize_with = "read_input_boundaries")]
     pub input_boundaries: BTreeMap<ActorId, InputEligibility>,
-    #[serde(deserialize_with = "crate::checkpoint::read_actor_directory")]
-    pub ai: BTreeMap<ActorId, A>,
+    /// Shared like the other per-actor tables: every command copies the game
+    /// at least twice, and an action changes one actor's entry at most.
+    #[serde(deserialize_with = "read_ai_directory")]
+    pub ai: Shared<BTreeMap<ActorId, A>>,
+}
+
+/// Which factions each faction treats as hostile. Run configuration, so it is
+/// shared by every copy of a game, and witnesses that snapshot it compare by
+/// allocation first.
+pub(crate) type Hostility = Shared<BTreeMap<String, BTreeSet<String>>>;
+
+fn read_ai_directory<'de, A: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Shared<BTreeMap<ActorId, A>>, D::Error> {
+    crate::checkpoint::read_actor_directory(deserializer).map(Shared::new)
 }
 
 impl<A> CombatWorld<A> {
@@ -101,7 +115,7 @@ impl<A> CombatWorld<A> {
             characters: self.characters.clone(),
             hostility: self.hostility.clone(),
             input_boundaries: self.input_boundaries.clone(),
-            ai,
+            ai: Shared::new(ai),
         }
     }
 }
@@ -609,9 +623,9 @@ impl CombatWorld {
             run: crate::run_policy::RunMode::default(),
             selected: None,
             characters: BTreeSet::new(),
-            hostility: BTreeMap::new(),
+            hostility: Hostility::default(),
             input_boundaries: BTreeMap::new(),
-            ai: BTreeMap::new(),
+            ai: Shared::default(),
         }
     }
 }
@@ -802,7 +816,7 @@ impl Game {
             .input_boundaries
             .insert(selected, candidate.actor_input_eligibility(selected));
         candidate.combat.characters = characters;
-        candidate.combat.hostility = hostility;
+        candidate.combat.hostility = Shared::new(hostility);
         candidate.lifecycle.awareness_contexts = Default::default();
         candidate.reconcile_recovery_contexts()?;
         candidate.check_run_policy()?;

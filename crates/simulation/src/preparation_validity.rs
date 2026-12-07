@@ -112,7 +112,7 @@ struct Witness {
     target_scene: ActorSceneWitness,
     selected: Option<ActorId>,
     visibility: u64,
-    recovery: Option<(u64, BTreeMap<String, BTreeSet<String>>)>,
+    recovery: Option<(u64, crate::combat::Hostility)>,
 }
 
 #[derive(Clone)]

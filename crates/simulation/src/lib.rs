@@ -750,8 +750,11 @@ pub struct Game {
     combat_diagnostics: Option<Shared<resolution_diagnostics::CombatDiagnostics>>,
     survival_diagnostics: Option<Shared<survival_diagnostics::SurvivalBatch>>,
     physics: physics::Physics,
-    navigation: BTreeMap<ActorId, Shared<travel::Navigation>>,
-    explored_maps: BTreeMap<ActorId, Shared<explored_map::ExploredMap>>,
+    /// Per-actor tables are shared as a whole as well as per entry: every
+    /// command copies the game more than once, and copying or dropping a map
+    /// of every actor's entry would cost work in proportion to the population.
+    navigation: Shared<BTreeMap<ActorId, Shared<travel::Navigation>>>,
+    explored_maps: Shared<BTreeMap<ActorId, Shared<explored_map::ExploredMap>>>,
     chart_history: Shared<BTreeMap<ActorId, chart_history::Owner>>,
     map_validation: explored_map::MapValidationCache,
     map_scenes: explored_map::MapSceneMemo,
@@ -998,8 +1001,8 @@ impl Game {
             combat_diagnostics: None,
             survival_diagnostics: None,
             physics: physics::Physics::default(),
-            navigation: BTreeMap::new(),
-            explored_maps: BTreeMap::new(),
+            navigation: Shared::default(),
+            explored_maps: Shared::default(),
             chart_history: Shared::new(BTreeMap::new()),
             map_validation: Default::default(),
             map_scenes: Default::default(),
@@ -1558,6 +1561,51 @@ mod sharing_tests {
         assert_eq!(after.observations - counts.observations, 1);
         assert_eq!(combined, observation);
         assert_eq!(projected, scene);
+    }
+
+    /// Every command copies the game more than once. The per-actor tables and
+    /// run configuration must follow those copies without being duplicated,
+    /// and a write must detach only the table it changes.
+    #[test]
+    fn copies_share_per_actor_tables_and_hostility_until_one_is_written() {
+        use crate::perception::contract_fixtures::{fixture, OWNER, SUBJECT};
+        let mut game = fixture(&[], &[]);
+        game.configure_ai(SUBJECT, crate::ai::AiProfile::default())
+            .unwrap();
+        game.configure_run(
+            OWNER,
+            BTreeSet::from([OWNER]),
+            BTreeMap::from([("monsters".into(), BTreeSet::from(["heroes".into()]))]),
+        )
+        .unwrap();
+        game.refresh_navigation();
+        let shared = |a: &Game, b: &Game| {
+            [
+                a.combat.ai.shares_storage(&b.combat.ai),
+                a.combat.hostility.shares_storage(&b.combat.hostility),
+                a.navigation.shares_storage(&b.navigation),
+                a.explored_maps.shares_storage(&b.explored_maps),
+            ]
+        };
+
+        let original = game.clone();
+        assert_eq!(shared(&game, &original), [true; 4]);
+
+        let mut copy = game.clone();
+        copy.act(OWNER, Action::Wait).unwrap();
+        assert!(
+            copy.combat
+                .hostility
+                .shares_storage(&original.combat.hostility),
+            "an ordinary action leaves run configuration shared"
+        );
+
+        let mut copy = game.clone();
+        copy.configure_ai(OWNER, crate::ai::AiProfile::default())
+            .unwrap();
+        assert_eq!(shared(&copy, &original), [false, true, true, true]);
+        assert_eq!(game, original, "the write stays in its own copy");
+        assert_eq!(shared(&game, &original), [true; 4]);
     }
 }
 
