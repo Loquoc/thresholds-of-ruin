@@ -87,8 +87,16 @@ confirmed that the player crossed from region 186 to region 174 at tick
 restore with transport timing showed no server update for 13.56 seconds
 after the observation request. The bot had already expired its 10-second
 deadline. Retrying an observation on that session immediately requested a
-reconnect. The outstanding question is what occupies the server during
-that crossing.
+reconnect.
+
+The timed-out binary was built with development optimization disabled
+for the workspace and dependencies. A diagnostic build from the same
+merge using the repository's normal development optimization completed
+the ascent. The first floor 20 observation returned after 0.84 seconds
+and the player was ready after 1.05 seconds. Region-residency planning
+accounted for 775 ms across 21 calls in the 835 ms simulation step.
+This localizes the bulk of that step. It does not measure exactly how the
+unoptimized binary spent its 13.56 seconds.
 
 ## Investigated reports
 
