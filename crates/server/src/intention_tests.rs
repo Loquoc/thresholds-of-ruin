@@ -273,6 +273,43 @@ mod intention_admission_tests {
     }
 
     #[test]
+    fn journal_phase_snapshots_share_actors_a_record_leaves_unchanged() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/dungeon-loop");
+        let mut engine =
+            Engine::memory(crate::scenario_package::load(&source, 42, None, false).unwrap())
+                .unwrap();
+        let admit = |engine: &mut Engine, actor: ActorId, action: Action| {
+            engine
+                .command(
+                    "p",
+                    "test",
+                    actor,
+                    &format!("admit-{}", actor.0),
+                    &engine.branch().clone(),
+                    Command::AdmitIntention {
+                        expected_boundary: engine.causal_boundary(actor).unwrap(),
+                        action,
+                    },
+                )
+                .unwrap();
+        };
+        admit(&mut engine, ActorId(1), Action::Wait);
+        admit(&mut engine, ActorId(2), Action::Wait);
+        let mut lifecycle =
+            super::super::intention_lifecycle::JournalLifecycle::new(engine.archive.branch.clone());
+        for record in &engine.archive.records {
+            lifecycle.observe(record).unwrap();
+        }
+        // The latest record admitted actor 2's work: only that actor's phases
+        // are new; actor 1's are the previous snapshot's own allocation.
+        assert_eq!(
+            lifecycle.phases_shared_with_previous_snapshot(),
+            vec![(ActorId(1), true), (ActorId(2), false)]
+        );
+    }
+
+    #[test]
     fn intention_derivation_reads_only_preparations_of_changed_actors() {
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../scenarios/tests/dungeon-loop");
