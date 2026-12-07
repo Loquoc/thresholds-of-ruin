@@ -234,10 +234,12 @@ pub(crate) fn toggle(
     if panel.keyboard_captured || (panel.open && panel.search_focused) {
         return;
     }
-    if keys.just_pressed(KeyCode::KeyN) && game.screen.is_none() {
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if !ctrl && !panel.open && keys.just_pressed(KeyCode::Tab) && game.screen.is_none() {
         map.shown = !map.shown;
     }
-    if keys.just_pressed(KeyCode::KeyM)
+    if ((shift && keys.just_pressed(KeyCode::KeyM)) || (!shift && keys.just_pressed(KeyCode::KeyM)))
         && game
             .screen
             .as_ref()

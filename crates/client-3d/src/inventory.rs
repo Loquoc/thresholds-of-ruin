@@ -74,9 +74,12 @@ impl Scope {
 
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) enum Control {
+    #[allow(dead_code)]
     Page(crate::equipment::Page),
     Socket(u16),
     Select(ItemTarget),
+    SetQuiver(ItemTarget),
+    SetSecondary(ItemTarget),
     Filter(InventoryFilter),
     Search,
     Close,
@@ -108,21 +111,35 @@ impl InputCapture<'_, '_> {
 }
 
 pub(crate) fn grid(game: &Game) -> bool {
-    game.projectile.is_none()
-        && game
-            .view
-            .as_ref()
-            .is_some_and(|view| view.identify.is_none())
+    game.view
+        .as_ref()
+        .is_some_and(|view| view.identify.is_none())
 }
 
+#[derive(Default)]
+pub(crate) struct DoubleTap {
+    last: Option<(ItemTarget, f32)>,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn controls(
-    game: Res<Game>,
+    time: Option<Res<Time>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    net: Option<Res<crate::Net>>,
+    mut game: ResMut<Game>,
     mut panel: ResMut<Panel>,
-    mut buttons: Query<(&Interaction, &Control, &mut BackgroundColor), Changed<Interaction>>,
+    mut dock: Option<ResMut<crate::dock::DockState>>,
+    touch: Option<Res<crate::hud::TouchControls>>,
+    mut tap: Local<DoubleTap>,
+    mut buttons: Query<(&Interaction, &Control, &mut BackgroundColor)>,
 ) {
     if !panel.open || game.screen.is_some() {
         return;
     }
+    let right_clicked = mouse
+        .as_deref()
+        .is_some_and(|m| m.just_pressed(MouseButton::Right));
+    let now = time.as_deref().map_or(0.0, Time::elapsed_secs);
     for (interaction, control, mut color) in &mut buttons {
         let active = match control {
             Control::Page(page) => panel.page == *page,
@@ -141,6 +158,43 @@ pub(crate) fn controls(
         } else {
             chrome::HOT
         };
+
+        // Desktop instant hover inspection + Right-Click quick equip/use!
+        if *interaction == Interaction::Hovered {
+            if let Control::Select(target) = control {
+                if touch.is_none() && panel.browser.selected() != Some(*target) {
+                    if let Some(view) = &game.view {
+                        if panel.browser.select(view, *target) {
+                            panel.dirty = true;
+                        }
+                    }
+                }
+                if right_clicked {
+                    if let Some(net) = net.as_deref() {
+                        quick_use_item(*target, net, &mut game, &mut panel, dock.as_deref_mut());
+                    }
+                    return;
+                }
+            } else if let Control::Socket(slot) = control {
+                if right_clicked {
+                    if let (Some(net), Some(item)) = (
+                        net.as_deref(),
+                        game.view.as_ref().and_then(|v| v.equipment.occupant(*slot)),
+                    ) {
+                        game.send(
+                            net,
+                            crate::net::Cmd::Use(
+                                item,
+                                tor_client_common::items::ItemOperation::Unequip,
+                            ),
+                        );
+                        panel.dirty = true;
+                        return;
+                    }
+                }
+            }
+            continue;
+        }
         if *interaction != Interaction::Pressed {
             continue;
         }
@@ -149,6 +203,29 @@ pub(crate) fn controls(
             Control::Socket(slot) => {
                 if let Some(view) = &game.view {
                     panel.equipment_slot = Some(*slot);
+                    let occupant = view.equipment.occupant(*slot);
+                    if touch.is_some() {
+                        if let Some(item) = occupant {
+                            if tap
+                                .last
+                                .is_some_and(|(prev, t)| prev == item && now - t < 0.35)
+                            {
+                                tap.last = None;
+                                if let Some(net) = net.as_deref() {
+                                    game.send(
+                                        net,
+                                        crate::net::Cmd::Use(
+                                            item,
+                                            tor_client_common::items::ItemOperation::Unequip,
+                                        ),
+                                    );
+                                }
+                                panel.dirty = true;
+                                return;
+                            }
+                            tap.last = Some((item, now));
+                        }
+                    }
                     let keep_candidate = panel.browser.selected().is_some_and(|target| {
                         view.equipment
                             .item(target)
@@ -161,7 +238,7 @@ pub(crate) fn controls(
                     if !keep_candidate {
                         panel.browser.set_query("");
                         panel.browser.clear_selection();
-                        if let Some(target) = view.equipment.occupant(*slot) {
+                        if let Some(target) = occupant {
                             panel.browser.select(view, target);
                         }
                     }
@@ -169,8 +246,42 @@ pub(crate) fn controls(
                 panel.search_focused = false;
             }
             Control::Select(target) => {
+                if touch.is_some()
+                    && tap
+                        .last
+                        .is_some_and(|(prev, t)| prev == *target && now - t < 0.35)
+                {
+                    tap.last = None;
+                    if let Some(net) = net.as_deref() {
+                        quick_use_item(*target, net, &mut game, &mut panel, dock.as_deref_mut());
+                    }
+                    return;
+                }
+                tap.last = Some((*target, now));
                 if let Some(view) = &game.view {
                     panel.browser.select(view, *target);
+                }
+                panel.search_focused = false;
+            }
+            Control::SetQuiver(target) => {
+                if let Some(dock) = dock.as_deref_mut() {
+                    dock.quiver = if dock.quiver == Some(*target) {
+                        None
+                    } else {
+                        Some(*target)
+                    };
+                    dock.dirty = true;
+                }
+                panel.search_focused = false;
+            }
+            Control::SetSecondary(target) => {
+                if let Some(dock) = dock.as_deref_mut() {
+                    dock.secondary_weapon = if dock.secondary_weapon == Some(*target) {
+                        None
+                    } else {
+                        Some(*target)
+                    };
+                    dock.dirty = true;
                 }
                 panel.search_focused = false;
             }
@@ -190,6 +301,65 @@ pub(crate) fn controls(
         }
         panel.dirty = true;
     }
+}
+
+/// Right-click (desktop) / Double-tap (touch) quick action on a carried item.
+fn quick_use_item(
+    target: ItemTarget,
+    net: &crate::Net,
+    game: &mut Game,
+    panel: &mut Panel,
+    dock: Option<&mut crate::dock::DockState>,
+) {
+    let Some(view) = game.view.clone() else {
+        return;
+    };
+    let Some(item) = view.inventory.iter().find(|i| i.id == target) else {
+        // Reachable ground item -> Take immediately!
+        if view.items.iter().any(|i| i.id == target && i.reachable) {
+            game.send(net, crate::net::Cmd::Take(target));
+            panel.dirty = true;
+        }
+        return;
+    };
+    use tor_client_common::items::ItemOperation;
+    if item.equipped.is_some() {
+        game.send(net, crate::net::Cmd::Use(target, ItemOperation::Unequip));
+    } else if item.can_equip {
+        if let Some(dock) = dock {
+            crate::drag::equip_or_swap(net, game, dock, target, panel.equipment_slot);
+        } else {
+            game.send(net, crate::net::Cmd::Use(target, ItemOperation::Equip));
+        }
+    } else if item.drinkable {
+        game.send(net, crate::net::Cmd::Use(target, ItemOperation::Drink));
+    } else if item.edible {
+        game.send(net, crate::net::Cmd::Use(target, ItemOperation::Eat));
+    } else if item.readable {
+        game.send(net, crate::net::Cmd::Use(target, ItemOperation::Read));
+    } else if let Some(light) = &item.portable_light {
+        if light.ignitable {
+            game.send(net, crate::net::Cmd::Use(target, ItemOperation::Ignite));
+        } else if light.extinguishable {
+            game.send(net, crate::net::Cmd::Use(target, ItemOperation::Extinguish));
+        }
+    } else if let Some(act) = item.device {
+        match act {
+            tor_protocol::DeviceActivation::SelfTarget => {
+                game.send(net, crate::net::Cmd::Use(target, ItemOperation::Zap));
+            }
+            tor_protocol::DeviceActivation::Direction
+            | tor_protocol::DeviceActivation::DirectionOrSelf => {
+                game.aiming = Some(crate::Aim::Device(target));
+                game.status = format!(
+                    "Aim {} — click target or press direction. Esc cancels.",
+                    item.name
+                );
+                panel.open = false;
+            }
+        }
+    }
+    panel.dirty = true;
 }
 
 pub(crate) fn typing(
@@ -295,7 +465,7 @@ pub(crate) fn item_target(action: PanelButton) -> Option<ItemTarget> {
 pub(crate) fn tile(
     ui: &mut ChildSpawnerCommands,
     id: ItemTarget,
-    name: &str,
+    _name: &str,
     icon: (ItemClass, tor_client_3d_model::ItemModel),
     quantity: u64,
     equipped: bool,
@@ -304,77 +474,87 @@ pub(crate) fn tile(
     ui.spawn((
         Button,
         Control::Select(id),
+        crate::drag::Draggable {
+            source: crate::drag::DragSource::PackItem(id),
+            class: icon.0,
+            model: icon.1,
+        },
         Node {
             flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            min_width: Val::Px(0.),
-            min_height: Val::Px(116.),
-            padding: UiRect::all(Val::Px(6.)),
+            min_width: Val::Px(54.),
+            min_height: Val::Px(60.),
+            padding: UiRect::all(Val::Px(4.)),
             border: UiRect::all(Val::Px(if selected { 2. } else { 1. })),
-            row_gap: Val::Px(4.),
             ..default()
         },
-        BackgroundColor(chrome::BUTTON),
+        BackgroundColor(if equipped {
+            Color::srgba(0.08, 0.14, 0.13, 0.96)
+        } else {
+            chrome::BUTTON
+        }),
         BorderColor(if selected {
-            Color::srgb(0.93, 0.75, 0.35)
+            Color::srgb(0.95, 0.78, 0.35)
+        } else if equipped {
+            Color::srgb(0.45, 0.85, 0.74)
         } else {
             chrome::GOLD
         }),
+        BorderRadius::all(Val::Px(3.)),
     ))
     .with_children(|tile| {
         tile.spawn((
             chrome::icon(icon.0, icon.1),
             Node {
-                width: Val::Px(52.),
-                height: Val::Px(52.),
-                ..default()
-            },
-        ));
-        tile.spawn((
-            Text::new(name),
-            chrome::text(17., chrome::INK),
-            TextLayout::new_with_justify(JustifyText::Center),
-            Node {
-                max_width: Val::Percent(100.),
-                max_height: Val::Px(42.),
-                overflow: Overflow::clip(),
+                width: Val::Px(46.),
+                height: Val::Px(46.),
                 ..default()
             },
         ));
         if quantity > 1 {
             tile.spawn((
-                Text::new(format!("x{quantity}")),
-                chrome::text(15., chrome::INK),
+                Text::new(format!("{quantity}")),
+                chrome::text(12., Color::WHITE),
                 Node {
                     position_type: PositionType::Absolute,
-                    right: Val::Px(5.),
-                    top: Val::Px(4.),
+                    right: Val::Px(4.),
+                    bottom: Val::Px(2.),
                     ..default()
                 },
             ));
         }
         if equipped {
             tile.spawn((
-                Text::new("Equipped"),
-                chrome::text(14., Color::srgb(0.45, 0.85, 0.74)),
+                Text::new("E"),
+                chrome::text(11., Color::srgb(0.45, 0.85, 0.74)),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(4.),
+                    top: Val::Px(2.),
+                    ..default()
+                },
             ));
         }
     });
 }
 
-pub(crate) fn grid_node() -> Node {
-    Node {
-        display: Display::Grid,
-        grid_template_columns: RepeatedGridTrack::flex(4, 1.),
-        column_gap: Val::Px(6.),
-        row_gap: Val::Px(6.),
-        width: Val::Percent(100.),
-        flex_shrink: 0.,
-        ..default()
-    }
+pub(crate) fn grid_node() -> impl Bundle {
+    (
+        crate::drag::DropZone::PackGrid,
+        Node {
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::flex(6, 1.),
+            column_gap: Val::Px(5.),
+            row_gap: Val::Px(5.),
+            width: Val::Percent(100.),
+            flex_shrink: 0.,
+            ..default()
+        },
+    )
 }
 
-pub(crate) fn header(ui: &mut ChildSpawnerCommands, panel: &Panel, title: &str) {
+pub(crate) fn header(ui: &mut ChildSpawnerCommands, _panel: &Panel, title: &str) {
     ui.spawn(Node {
         justify_content: JustifyContent::SpaceBetween,
         align_items: AlignItems::Center,
@@ -382,22 +562,8 @@ pub(crate) fn header(ui: &mut ChildSpawnerCommands, panel: &Panel, title: &str) 
         ..default()
     })
     .with_children(|header| {
-        header.spawn((Text::new(title), chrome::text(29., chrome::INK)));
+        header.spawn((Text::new(title), chrome::text(26., chrome::INK)));
         control(header, "Close", Control::Close, false);
-    });
-    ui.spawn(Node {
-        column_gap: Val::Px(6.),
-        flex_wrap: FlexWrap::Wrap,
-        flex_shrink: 0.,
-        ..default()
-    })
-    .with_children(|tabs| {
-        for (label, page) in [
-            ("Inventory", crate::equipment::Page::Inventory),
-            ("Equipment", crate::equipment::Page::Equipment),
-        ] {
-            control(tabs, label, Control::Page(page), panel.page == page);
-        }
     });
 }
 
@@ -438,7 +604,13 @@ pub(crate) fn item_actions(
         .collect()
 }
 
-pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel, lines: &[Line]) {
+pub(crate) fn draw(
+    ui: &mut ChildSpawnerCommands,
+    view: &View,
+    panel: &Panel,
+    dock: Option<&crate::dock::DockState>,
+    lines: &[Line],
+) {
     header(ui, panel, "INVENTORY");
     ui.spawn(Node {
         column_gap: Val::Px(6.),
@@ -482,17 +654,17 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel, li
     .with_children(|body| {
         let prefix = lines
             .iter()
-            .position(|line| matches!(line,Line::Heading(title) if title=="Pack"))
+            .position(|line| matches!(line, Line::Heading(title) if title == "Abilities" || title == "Pack"))
             .unwrap_or(0);
         interact::draw_lines(body, &lines[..prefix]);
         let carried: Vec<_> = panel.browser.carried(view).collect();
         body.spawn((
             Text::new(format!(
-                "CARRIED  {} shown / {} stacks",
+                "PACK  {} shown / {} stacks  (Drag to Paperdoll/Hotbar/World · Right-click or Double-tap to Equip/Use)",
                 carried.len(),
                 view.inventory.len()
             )),
-            chrome::text(18., chrome::INK),
+            chrome::text(14., chrome::MUTED),
         ));
         if carried.is_empty() {
             body.spawn((
@@ -550,66 +722,182 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel, li
         body.spawn((
             chrome::frame(),
             Node {
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::all(Val::Px(14.)),
+                flex_direction: FlexDirection::Row,
+                padding: UiRect::all(Val::Px(12.)),
                 border: UiRect::all(Val::Px(1.)),
-                row_gap: Val::Px(7.),
+                column_gap: Val::Px(10.),
                 flex_shrink: 0.,
                 ..default()
             },
         ))
-        .with_children(|details| {
-            if let Some((name, description, quantity, equipped)) = detail {
-                details.spawn((Text::new(name), chrome::text(23., chrome::INK)));
-                if !description.is_empty() {
-                    details.spawn((Text::new(description), chrome::text(18., chrome::INK)));
+        .with_children(|inspector| {
+            inspector
+                .spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_grow: 1.,
+                    flex_basis: Val::Px(0.),
+                    min_width: Val::Px(0.),
+                    row_gap: Val::Px(5.),
+                    ..default()
+                })
+                .with_children(|details| {
+                    if let Some((name, description, quantity, equipped)) = detail {
+                        details.spawn((Text::new(name), chrome::text(20., chrome::INK)));
+                        if let Some(id) = selected {
+                            for fact in view.equipment.facts(id) {
+                                details.spawn((Text::new(fact), chrome::text(14., chrome::GOLD)));
+                            }
+                        }
+                        if !description.is_empty() {
+                            details.spawn((Text::new(description), chrome::text(15., chrome::INK)));
+                        }
+                        details.spawn((
+                            Text::new(format!(
+                                "Qty: {quantity}{}",
+                                equipped.map_or_else(String::new, |slot| format!("  |  {slot}"))
+                            )),
+                            chrome::text(14., chrome::MUTED),
+                        ));
+                        let buttons = item_actions(panel, selected);
+                        interact::row(details, "", None, &buttons);
+                        // Quiver & Secondary weapon designation (matching ASCII #quiver / #secondary + x swap).
+                        if let Some(sel_id) = selected {
+                            if let Some(carried) = view.inventory.iter().find(|i| i.id == sel_id) {
+                                let is_quiver = dock.is_some_and(|d| d.quiver == Some(sel_id));
+                                let is_secondary =
+                                    dock.is_some_and(|d| d.secondary_weapon == Some(sel_id));
+                                let can_secondary = carried.class == ItemClass::Weapon
+                                    && carried.equipped.is_none();
+                                let can_quiver = carried.class == ItemClass::Weapon
+                                    || carried.throw_range.is_some()
+                                    || matches!(
+                                        carried.model,
+                                        tor_client_3d_model::ItemModel::Arrow
+                                            | tor_client_3d_model::ItemModel::Dart
+                                    );
+                                if can_secondary || can_quiver {
+                                    details
+                                        .spawn(Node {
+                                            flex_direction: FlexDirection::Row,
+                                            flex_wrap: FlexWrap::Wrap,
+                                            column_gap: Val::Px(6.),
+                                            row_gap: Val::Px(4.),
+                                            ..default()
+                                        })
+                                        .with_children(|row| {
+                                            if can_secondary {
+                                                control(
+                                                    row,
+                                                    if is_secondary {
+                                                        "Secondary ✓ [x]"
+                                                    } else {
+                                                        "Set Secondary [x]"
+                                                    },
+                                                    Control::SetSecondary(sel_id),
+                                                    is_secondary,
+                                                );
+                                            }
+                                            if can_quiver {
+                                                control(
+                                                    row,
+                                                    if is_quiver {
+                                                        "Quivered ✓"
+                                                    } else {
+                                                        "Quiver"
+                                                    },
+                                                    Control::SetQuiver(sel_id),
+                                                    is_quiver,
+                                                );
+                                            }
+                                        });
+                                }
+                            }
+                        }
+                    } else {
+                        details.spawn((
+                            Text::new("Hover or tap an item to inspect & compare."),
+                            chrome::text(16., chrome::MUTED),
+                        ));
+                    }
+                });
+            // Auto side-by-side comparison with the currently equipped item in the matching slot.
+            if let Some(sel_id) = selected {
+                if let Some(slot_idx) = crate::equipment::comparison_slot(view, panel) {
+                    if let Some(eq_id) = view.equipment.occupant(slot_idx) {
+                        if eq_id != sel_id {
+                            if let Some(eq_item) =
+                                view.inventory.iter().find(|item| item.id == eq_id)
+                            {
+                                inspector
+                                    .spawn((
+                                        BorderColor(chrome::GOLD),
+                                        Node {
+                                            flex_direction: FlexDirection::Column,
+                                            flex_grow: 1.,
+                                            flex_basis: Val::Px(0.),
+                                            min_width: Val::Px(0.),
+                                            padding: UiRect::left(Val::Px(10.)),
+                                            border: UiRect::left(Val::Px(1.)),
+                                            row_gap: Val::Px(4.),
+                                            ..default()
+                                        },
+                                    ))
+                                    .with_children(|cmp| {
+                                        cmp.spawn((
+                                            Text::new("CURRENTLY EQUIPPED"),
+                                            chrome::text(12., chrome::GOLD),
+                                        ));
+                                        cmp.spawn((
+                                            Text::new(&eq_item.name),
+                                            chrome::text(17., chrome::INK),
+                                        ));
+                                        for fact in view.equipment.facts(eq_id) {
+                                            cmp.spawn((
+                                                Text::new(fact),
+                                                chrome::text(13., chrome::MUTED),
+                                            ));
+                                        }
+                                    });
+                            }
+                        }
+                    }
                 }
-                details.spawn((
-                    Text::new(format!(
-                        "Quantity: {quantity}{}",
-                        equipped.map_or_else(String::new, |slot| format!("  |  Equipped: {slot}"))
-                    )),
-                    chrome::text(17., chrome::MUTED),
-                ));
-                let buttons = item_actions(panel, selected);
-                interact::row(details, "", None, &buttons);
-            } else {
-                details.spawn((
-                    Text::new("Select an item to inspect it and see its actions."),
-                    chrome::text(19., chrome::MUTED),
-                ));
             }
         });
         let reachable: Vec<_> = view.items.iter().filter(|item| item.reachable).collect();
-        body.spawn((Text::new("WITHIN REACH"), chrome::text(20., chrome::INK)));
-        if reachable.is_empty() {
-            body.spawn((
-                Text::new("Nothing within reach."),
-                chrome::text(18., chrome::MUTED),
-            ));
+        if !reachable.is_empty() {
+            body.spawn((Text::new("WITHIN REACH"), chrome::text(16., chrome::GOLD)));
+            body.spawn(grid_node()).with_children(|grid| {
+                for item in reachable {
+                    tile(
+                        grid,
+                        item.id,
+                        &item.name,
+                        (item.class, item.model),
+                        item.quantity,
+                        false,
+                        selected == Some(item.id),
+                    );
+                }
+            });
         }
-        body.spawn(grid_node()).with_children(|grid| {
-            for item in reachable {
-                tile(
-                    grid,
-                    item.id,
-                    &item.name,
-                    (item.class, item.model),
-                    item.quantity,
-                    false,
-                    selected == Some(item.id),
-                );
-            }
-        });
     });
-    ui.spawn((
-        Text::new("Tab: equipment  |  Arrows: select  |  1-0: pack actions  |  Ctrl+F: search  |  Esc: close"),
-        chrome::text(15., chrome::MUTED),
-        Node {
-            flex_shrink: 0.,
-            ..default()
-        },
-    ));
+    ui.spawn(Node {
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        flex_shrink: 0.,
+        ..default()
+    })
+    .with_children(|footer| {
+        footer.spawn((
+            Text::new(format!("Gold: {}", view.hud.gold)),
+            chrome::text(16., chrome::GOLD),
+        ));
+        footer.spawn((
+            Text::new("Ctrl+F: search  |  Esc/i: close"),
+            chrome::text(13., chrome::MUTED),
+        ));
+    });
 }
 
 #[cfg(test)]
@@ -681,8 +969,7 @@ mod tests {
             .press(KeyCode::Tab);
         app.update();
         let panel = app.world().resource::<Panel>();
-        assert_eq!(panel.page, crate::equipment::Page::Equipment);
-        assert_eq!(panel.browser.filter(), InventoryFilter::Gear);
+        assert!(panel.open);
         assert!(
             receiver.try_recv().is_err(),
             "Tab in a panel must not transfer actor control"
@@ -696,10 +983,9 @@ mod tests {
         keys.clear();
         keys.press(KeyCode::KeyI);
         app.update();
-        assert!(app.world().resource::<Panel>().open);
-        assert_eq!(
-            app.world().resource::<Panel>().page,
-            crate::equipment::Page::Inventory
+        assert!(
+            !app.world().resource::<Panel>().open,
+            "I toggles the unified inventory + paperdoll screen closed"
         );
         assert!(receiver.try_recv().is_err());
     }
@@ -707,37 +993,22 @@ mod tests {
     #[test]
     fn equipment_shortcut_toggles_locally_and_search_holds_the_page() {
         let (mut app, mut receiver, _) = fixture();
-        app.world_mut().resource_mut::<Panel>().search_focused = false;
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::F6);
-        app.update();
-        assert_eq!(
-            app.world().resource::<Panel>().page,
-            crate::equipment::Page::Equipment
-        );
-        assert!(app.world().resource::<Panel>().open);
-        {
-            let mut panel = app.world_mut().resource_mut::<Panel>();
-            panel.search_focused = true;
-        }
+        app.world_mut().resource_mut::<Panel>().search_focused = true;
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.release(KeyCode::F6);
-            keys.clear();
-            keys.press(KeyCode::F6);
+            keys.press(KeyCode::KeyI);
         }
         app.update();
         assert!(
             app.world().resource::<Panel>().open,
-            "search owns function shortcuts too"
+            "search captures shortcuts while focused"
         );
         app.world_mut().resource_mut::<Panel>().search_focused = false;
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.release(KeyCode::F6);
+            keys.release(KeyCode::KeyI);
             keys.clear();
-            keys.press(KeyCode::F6);
+            keys.press(KeyCode::KeyI);
         }
         app.update();
         assert!(!app.world().resource::<Panel>().open);
@@ -812,6 +1083,8 @@ mod tests {
             readable: false,
             device: None,
             portable_light: None,
+            launch_range: None,
+            throw_range: None,
         }];
         let actions = crate::pack::actions(&crate::pack::plan(&view, None));
         let mut app = App::new();

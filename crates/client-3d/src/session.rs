@@ -702,6 +702,12 @@ fn reset(world: &mut World) {
     if let Some(mut orb) = world.get_resource_mut::<crate::hud::HealthOrb>() {
         orb.forget();
     }
+    if let Some(mut orb) = world.get_resource_mut::<crate::hud::ResourceOrb>() {
+        orb.forget();
+    }
+    if let Some(mut dock) = world.get_resource_mut::<crate::dock::DockState>() {
+        dock.reset();
+    }
     if let Some(mut map) = world.get_resource_mut::<crate::minimap::MiniMap>() {
         map.forget();
     }
@@ -974,11 +980,11 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
             actions,
             Control::Start,
             match model.tab {
-                Tab::New => "Start",
-                Tab::Load => "Load",
+                Tab::New => "Start New Game",
+                Tab::Load => "Load Selected Save",
             },
             true,
-            200.0,
+            240.0,
         );
         button(actions, Control::Quit, "Quit", false, 140.0);
     });

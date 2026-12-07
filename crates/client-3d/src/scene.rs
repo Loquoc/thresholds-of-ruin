@@ -109,6 +109,7 @@ pub(super) fn receive(
     assets: SceneAssets,
     mut generics: Option<ResMut<creatures::loading::GenericStandIns>>,
     mut pursuit: Option<ResMut<interact::Pursuit>>,
+    mut panel: Option<ResMut<interact::Panel>>,
     settings: Res<crate::settings::Settings>,
 ) {
     if game.capture.is_some() {
@@ -130,12 +131,17 @@ pub(super) fn receive(
             }
             NetEvent::Charts(lines) => game.charts = lines,
             NetEvent::Projectile(prompt) => {
-                // A chosen delivery waits for its direction like any aim.
+                // A chosen delivery waits for its target cell or direction;
+                // auto-close the inventory panel so the 3D battlefield is clear.
                 let aiming = prompt.as_ref().is_some_and(|p| p.aiming);
+                let range = prompt.as_ref().and_then(|p| p.range);
                 if aiming {
-                    game.aiming = Some(crate::Aim::Projectile);
-                    game.status = "Choose a direction to fire. Esc cancels.".into();
-                } else if game.aiming == Some(crate::Aim::Projectile) {
+                    game.aiming = Some(crate::Aim::Projectile { range });
+                    game.status = "Aim — click a target or press a direction. Esc cancels.".into();
+                    if let Some(panel) = panel.as_deref_mut() {
+                        panel.open = false;
+                    }
+                } else if matches!(game.aiming, Some(crate::Aim::Projectile { .. })) {
                     game.aiming = None;
                 }
                 game.projectile = prompt;
@@ -153,179 +159,182 @@ pub(super) fn receive(
                 game.status = text;
                 game.fatal = true;
             }
-            NetEvent::View(mut view) => {
-                if game.acted
-                    && !game.busy
-                    && (!view.activity.spans.is_empty() || !view.events.is_empty())
-                {
-                    game.late_timeline_views += 1;
+            NetEvent::View(view) => {
+                // Authoritative input state updates immediately; visual scene commits
+                // atomically in strict FIFO order through `presentation_queue`.
+                game.authority.update(&view);
+                game.presentation_queue.push_back(view);
+            }
+        }
+    }
+    while let Some(next) = game.presentation_queue.front() {
+        let own_walking = bodies.iter().any(|b| b.own && b.walk.walking());
+        let commit_now = game.view.is_none()
+            || game.flush_presentation
+            || !next.has_control
+            || !own_walking
+            || next.events.iter().any(|e| matches!(e, Happening::Died(_)));
+        if !commit_now {
+            break;
+        }
+        let mut view = game.presentation_queue.pop_front().unwrap();
+        if game.acted && !game.busy && (!view.activity.spans.is_empty() || !view.events.is_empty())
+        {
+            game.late_timeline_views += 1;
+        }
+        let profile_started = props::profile_builds().then(Instant::now);
+        align(&mut commands, &mut game, &view);
+        if game.snap_camera {
+            for effect in &effects {
+                commands.entity(effect).try_despawn();
+            }
+        }
+        present_narration(&mut game, &mut view);
+        let feet = ivec(view.feet) + game.offset;
+        if !view.has_control {
+            // A coalesced relocation has no disclosed path through the intervening cells.
+            game.snap_camera |= (feet - game.feet_world).abs().max_element() > 1;
+            if game
+                .view
+                .as_ref()
+                .is_some_and(|previous| previous.has_control)
+            {
+                game.playback.skip();
+                for mut body in &mut bodies {
+                    body.walk = Default::default();
                 }
-                let profile_started = props::profile_builds().then(Instant::now);
-                align(&mut commands, &mut game, &view);
-                if game.snap_camera {
-                    for effect in &effects {
-                        commands.entity(effect).try_despawn();
-                    }
-                }
-                present_narration(&mut game, &mut view);
-                let feet = ivec(view.feet) + game.offset;
-                if !view.has_control {
-                    // A coalesced relocation has no disclosed path through the intervening cells.
-                    game.snap_camera |= (feet - game.feet_world).abs().max_element() > 1;
-                    if game
-                        .view
-                        .as_ref()
-                        .is_some_and(|previous| previous.has_control)
-                    {
-                        game.playback.skip();
-                        for mut body in &mut bodies {
-                            body.walk = Default::default();
-                        }
-                    }
-                }
-                game.feet_world = feet;
-                let before = game.view.as_ref().and_then(|v| v.hp).map(|(hp, _)| hp);
-                if let (Some(before), Some((now, _))) = (before, view.hp) {
-                    if now < before {
-                        game.hurt = 0.35;
-                    }
-                }
-                if std::env::var_os("TOR_3D_DEBUG").is_some() {
-                    eprintln!(
-                        "feet {:?} offset {:?} actors {:?}",
-                        view.feet,
-                        game.offset,
-                        view.actors
-                            .iter()
-                            .map(|a| (a.position, a.is_self, a.name.as_str()))
-                            .collect::<Vec<_>>()
-                    );
-                }
-                let cells_started = profile_started.map(|_| Instant::now());
-                build_cells(
-                    &mut commands,
-                    &mut game,
-                    &palette,
-                    &mut library,
-                    &mut meshes,
-                    &view,
-                );
-                let cells_ms = cells_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
-                reconcile_public_effects(
-                    &mut commands,
-                    &mut game,
-                    &mut library,
-                    &mut meshes,
-                    &view.public_effects,
-                );
-                let fresh = game.last_revision != Some(view.revision);
-                game.last_revision = Some(view.revision);
-                // A fetch errand stops for a wound, or for a newcomer the
-                // player's settings say should interrupt.
-                if let Some(before) = &game.view {
-                    let hurt = matches!((before.hp, view.hp), (Some((was, _)), Some((now, _))) if now < was);
-                    let present = crate::settings::in_view(before);
-                    let interrupting = crate::settings::newcomers(&present, &view).any(|actor| {
-                        settings.interrupts(actor.hostile, game.seen.contains(&actor.id))
-                    });
-                    if hurt || interrupting {
-                        if let Some(pursuit) = pursuit.as_deref_mut() {
-                            pursuit.interrupt();
-                        }
-                    }
-                }
-                let offset = game.offset;
-                let mut happened = presentation_events(&view.events, offset);
-                if fresh {
-                    if let Some(before) = &game.view {
-                        let harm = tor_client_3d_model::observed_harm(before, &view);
-                        happened.extend(harm.into_iter().map(Happening::Hurt));
-                    }
-                }
-                // Start each blow early enough that its impact frame lands on
-                // the strike's own tick.
-                let lead = happened
+            }
+        }
+        game.feet_world = feet;
+        if std::env::var_os("TOR_3D_DEBUG").is_some() {
+            eprintln!(
+                "feet {:?} offset {:?} actors {:?}",
+                view.feet,
+                game.offset,
+                view.actors
                     .iter()
-                    .filter_map(|event| match event {
-                        Happening::Ability { id, strike, .. } => {
-                            let action = Move::for_ability(id, *strike);
-                            Some(f64::from(action.duration() * action.impact()))
-                        }
-                        _ => None,
-                    })
-                    .fold(0.0, f64::max);
-                let discontinuous = game.discontinuous_snap;
-                // Ordered spatial facts are injected once by net, not replayed from
-                // retained picture history. They can arrive without a new revision.
-                let timed = if discontinuous {
-                    Vec::new()
-                } else if view.has_control {
-                    game.playback.time_view(&view.activity, happened, lead)
-                } else {
-                    // External controllers do not wait for our playback. Keep bodies
-                    // on the presented picture and release its effects with the view.
-                    game.pending.extend(happened);
-                    Vec::new()
-                };
-                let walking = if discontinuous {
-                    HashMap::new()
-                } else {
-                    crate::playback::walking_from(&view, &game, &bodies)
-                };
-                let died: HashSet<ActorTarget> = view
-                    .events
-                    .iter()
-                    .filter_map(|e| match e {
-                        Happening::Died(id) => Some(*id),
-                        _ => None,
-                    })
-                    .collect();
-                let actors_started = profile_started.map(|_| Instant::now());
-                if let Some(generics) = generics.as_deref_mut() {
-                    generics.set_palette(&view.palette_creatures);
+                    .map(|a| (a.position, a.is_self, a.name.as_str()))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let cells_started = profile_started.map(|_| Instant::now());
+        build_cells(
+            &mut commands,
+            &mut game,
+            &palette,
+            &mut library,
+            &mut meshes,
+            &view,
+        );
+        let cells_ms = cells_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
+        reconcile_public_effects(
+            &mut commands,
+            &mut game,
+            &mut library,
+            &mut meshes,
+            &view.public_effects,
+        );
+        let fresh = game.last_revision != Some(view.revision);
+        game.last_revision = Some(view.revision);
+        // A fetch errand stops for a wound, or for a newcomer the
+        // player's settings say should interrupt.
+        if let Some(before) = &game.view {
+            let hurt =
+                matches!((before.hp, view.hp), (Some((was, _)), Some((now, _))) if now < was);
+            let present = crate::settings::in_view(before);
+            let interrupting = crate::settings::newcomers(&present, &view)
+                .any(|actor| settings.interrupts(actor.hostile, game.seen.contains(&actor.id)));
+            if hurt || interrupting {
+                if let Some(pursuit) = pursuit.as_deref_mut() {
+                    pursuit.interrupt();
                 }
-                build_actors(
-                    &mut commands,
-                    &mut game,
-                    &palette,
-                    &mut library,
-                    &mut meshes,
-                    generics.as_deref_mut(),
-                    &view,
-                    &mut bodies,
-                    &mut actor_states,
-                    &died,
-                );
-                crate::playback::start_walks(
-                    &game,
-                    view.picture_sequence,
-                    timed,
-                    &walking,
-                    &mut bodies,
-                );
-                let actors_ms = actors_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
-                let items_started = profile_started.map(|_| Instant::now());
-                build_items(&mut commands, &mut game, &mut library, &mut meshes, &view);
-                update_held(&mut commands, &mut game, &mut library, &mut meshes, &view);
-                if let (Some(started), Some(cells), Some(actors), Some(items)) =
-                    (profile_started, cells_ms, actors_ms, items_started)
-                {
-                    eprintln!(
+            }
+        }
+        let offset = game.offset;
+        let mut happened = presentation_events(&view.events, offset);
+        if fresh {
+            if let Some(before) = &game.view {
+                let harm = tor_client_3d_model::observed_harm(before, &view);
+                happened.extend(harm.into_iter().map(Happening::Hurt));
+            }
+        }
+        // Start each blow early enough that its impact frame lands on
+        // the strike's own tick.
+        let lead = happened
+            .iter()
+            .filter_map(|event| match event {
+                Happening::Ability { id, strike, .. } => {
+                    let action = Move::for_ability(id, *strike);
+                    Some(f64::from(action.duration() * action.impact()))
+                }
+                _ => None,
+            })
+            .fold(0.0, f64::max);
+        let discontinuous = game.discontinuous_snap;
+        // Ordered spatial facts are injected once by net, not replayed from
+        // retained picture history. They can arrive without a new revision.
+        let timed = if discontinuous {
+            Vec::new()
+        } else if view.has_control {
+            game.playback.time_view(&view.activity, happened, lead)
+        } else {
+            // External controllers do not wait for our playback. Keep bodies
+            // on the presented picture and release its effects with the view.
+            game.pending.extend(happened);
+            Vec::new()
+        };
+        let walking = if discontinuous {
+            HashMap::new()
+        } else {
+            crate::playback::walking_from(&view, &game, &bodies)
+        };
+        let died: HashSet<ActorTarget> = view
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Happening::Died(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let actors_started = profile_started.map(|_| Instant::now());
+        if let Some(generics) = generics.as_deref_mut() {
+            generics.set_palette(&view.palette_creatures);
+        }
+        build_actors(
+            &mut commands,
+            &mut game,
+            &palette,
+            &mut library,
+            &mut meshes,
+            generics.as_deref_mut(),
+            &view,
+            &mut bodies,
+            &mut actor_states,
+            &died,
+        );
+        crate::playback::start_walks(&game, view.picture_sequence, timed, &walking, &mut bodies);
+        let actors_ms = actors_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
+        let items_started = profile_started.map(|_| Instant::now());
+        build_items(&mut commands, &mut game, &mut library, &mut meshes, &view);
+        update_held(&mut commands, &mut game, &mut library, &mut meshes, &view);
+        if let (Some(started), Some(cells), Some(actors), Some(items)) =
+            (profile_started, cells_ms, actors_ms, items_started)
+        {
+            eprintln!(
                         "3d_scene_build view={} actors={} cells_ms={cells:.3} actors_ms={actors:.3} items_ms={:.3} total_ms={:.3}",
                         game.view_serial + 1,
                         view.actors.len(),
                         items.elapsed().as_secs_f64() * 1000.0,
                         started.elapsed().as_secs_f64() * 1000.0,
                     );
-                }
-                // Remembered after this view's decisions: a mob is unseen until now.
-                let sighted = crate::settings::in_view(&view);
-                game.seen.extend(sighted);
-                game.view = Some(*view);
-                game.view_serial += 1;
-            }
         }
+        // Remembered after this view's decisions: a mob is unseen until now.
+        let sighted = crate::settings::in_view(&view);
+        game.seen.extend(sighted);
+        game.view = Some(*view);
+        game.view_serial += 1;
     }
+    game.flush_presentation = false;
 }
 
 /// Spectators read each visual outcome when the corresponding dungeon is available.
@@ -361,6 +370,8 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
         commands.insert_resource(interact::Panel::default());
         commands.insert_resource(interact::Hover::default());
         game.hurt = 0.0;
+        game.pending_hurts.clear();
+        game.flush_presentation = false;
         game.status.clear();
         game.log.clear();
         game.pending_narration.clear();
@@ -1502,8 +1513,11 @@ pub(super) fn react(
                     .copied()
                     .unwrap_or_else(|| game.playback.until_struck(id));
                 if let Some(entity) = find(&game, Some(id)) {
-                    if let Ok((_, mut anim)) = bodies.get_mut(entity) {
+                    if let Ok((body, mut anim)) = bodies.get_mut(entity) {
                         anim.hit(delay);
+                        if body.own {
+                            game.schedule_hurt(delay);
+                        }
                     }
                 }
             }
@@ -1711,18 +1725,19 @@ fn ring_visibility(hostile: bool) -> Visibility {
     }
 }
 
-/// Items are drawn larger than life so they read at play distance.
-const ITEM_SCALE: f32 = 0.72;
+/// Items are drawn larger than life so they read clearly at play distance.
+const ITEM_SCALE: f32 = 1.12;
 
 /// Presentation sizes are per disclosed category, never per rarity or true identity.
-/// Large weapons/armour retain their original scale. Tiny shapes get enough pixels
-/// at the normal 8.5-unit camera distance without filling the whole floor cell.
+/// Tiny shapes (especially arrows, darts, rings, coins) get enough pixels at play
+/// distance to remain unmistakable on the dungeon floor.
 pub(crate) fn ground_item_scale(kind: ItemModel) -> f32 {
     match kind {
-        ItemModel::Coins => 0.85,
-        ItemModel::Ring => 1.05,
-        ItemModel::Scroll => 1.1,
-        ItemModel::Potion | ItemModel::Gem | ItemModel::Amulet => 1.05,
+        ItemModel::Arrow | ItemModel::Dart => 1.55,
+        ItemModel::Coins => 1.22,
+        ItemModel::Ring => 1.35,
+        ItemModel::Scroll => 1.32,
+        ItemModel::Potion | ItemModel::Gem | ItemModel::Amulet => 1.32,
         _ => ITEM_SCALE,
     }
 }
@@ -1759,11 +1774,21 @@ fn build_items(
     }
     for body in &mut game.dying {
         body.holds = false;
-        // An undisclosed fading body is historical presentation, never a
-        // current light source. A disclosed corpse below may restore it.
+        // Keep dying/fallen bodies shaded by their cell's actual visibility instead of
+        // forcing `Undisclosed` (which turns the corpse solid charcoal black). `Snuffed`
+        // still extinguishes any carried point lights.
+        let local_cell = body.cell - game.offset;
+        let lit = lighting::disclosed(
+            view,
+            Position {
+                x: local_cell.x,
+                y: local_cell.y,
+                z: local_cell.z,
+            },
+        );
         commands
             .entity(body.entity)
-            .insert(lighting::Appearance::Undisclosed)
+            .insert(lit)
             .remove::<crate::picking::Pick>();
     }
     // Corpses stay where they lie: keep the ones still seen in place.
