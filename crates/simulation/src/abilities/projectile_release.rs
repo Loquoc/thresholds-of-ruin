@@ -64,7 +64,7 @@ impl Game {
         completion.spent_items = preparation.item_lineage();
         let released = self.extract_reserved_item_unit(&mut preparation)?;
         self.apply_outcome(completion)?;
-        let effect_origin = self.capture_spatial_effect_origin(actor)?;
+        let effect_origin = self.capture_projectile_effect_origin(actor)?;
         let object_origin = self.capture_effect_object(&released, &effect_origin)?;
         let impact = self.trace_projectile_flight(
             actor,
@@ -73,6 +73,9 @@ impl Game {
             &plan.launch_footprint,
             plan.range,
         )?;
+        // Collision awareness still runs later and may replace this cue with
+        // better hearing or ordinary target perception.
+        self.investigate_visible_flight(&effect_origin, &impact.segments)?;
         self.publish_spatial_effect(
             crate::combat::SpatialEffect {
                 actor,

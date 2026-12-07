@@ -2961,3 +2961,41 @@ fn inventory_details_wrap_whole_words_and_scroll_to_the_last_line() {
     assert_eq!(app.state.as_ref().unwrap().state().observation.tick, 100);
     render::Canvas::default().draw(&app);
 }
+
+#[test]
+fn disclosed_inventory_and_pickup_names_do_not_change_the_selected_instance() {
+    let mut snap = snapshot();
+    let view = &mut Arc::make_mut(&mut snap.state).observation;
+    let item = &mut view.ground_items[0].item;
+    let picked_up = item.id;
+    item.knowledge.buc = BucStatus::Uncursed;
+    item.knowledge.enchantments.hit = Some(0);
+    item.knowledge.enchantments.damage = Some(0);
+    let mut other = view.ground_items[0].clone();
+    other.item.id = super::item_target(88);
+    other.item.knowledge = ItemKnowledge::default();
+    view.ground_items.push(other);
+    let carried = &mut view.inventory[1];
+    carried.knowledge.condition.corrosion = Some(2);
+    let state = ClientState::from_snapshot(snap).unwrap();
+    let look = tor_client_ascii::describe(&state, &tor_client_common::Palette::default(), -1, 0);
+    assert!(look.contains("uncursed +0 sword"), "{look}");
+    let mut app = App::new();
+    app.role = AccessRole::Player;
+    app.set_state(state);
+    app.ready();
+    let entries =
+        tor_client_ascii::inventory_entries(&app, &app.state.as_ref().unwrap().state().observation);
+    assert_eq!(entries[1].short(), "b - a mail");
+    assert!(entries[1].long().contains("rusted"));
+    assert_eq!(app.input(Input::Key { key: Key::Pickup }), Effect::None);
+    assert!(app
+        .item_rows()
+        .iter()
+        .any(|row| row.contains("uncursed +0 sword")));
+    assert!(
+        matches!(super::request(app.input(Input::Key { key: Key::Enter })),
+        Some(Request::Command { command: Command::Act { action: Action::Take { item, .. }, .. }, .. })
+        if item == picked_up)
+    );
+}

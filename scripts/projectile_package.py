@@ -14,10 +14,17 @@ from rogue_roster_package import PRODUCTION, encounter
 
 def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed_dagger=False,
                        offhand_mace=False, off_axis_target=False, occupied_landing=False,
-                       miss_kestrel=False, ground_arrows=0, elevated_kestrel=False, unexamined_carried_arrows=False):
-    species_id = "kestrel" if miss_kestrel or elevated_kestrel else "emu"
-    manifest, region = encounter(species_id, height=6 if short_ranges or elevated_kestrel else 2)
-    if elevated_kestrel:
+                       miss_kestrel=False, ground_arrows=0, elevated_kestrel=False, unexamined_carried_arrows=False,
+                       flyby_lit=None):
+    flyby = flyby_lit is not None
+    species_id = "kestrel" if miss_kestrel or elevated_kestrel or flyby else "emu"
+    height = 3 if flyby else 6 if short_ranges or elevated_kestrel else 2
+    manifest, region = encounter(species_id, height=height, autonomous=flyby)
+    if flyby:
+        region.update(size=[10, 5, height], lit=flyby_lit, walls=[[3, 2, z] for z in range(height)])
+        region["anchors"]["start"] = [1, 1, 0]
+        region["actors"][0]["at"] = [5, 3, 1]
+    elif elevated_kestrel:
         region["actors"][0]["at"] = [3, 2, 0]
     elif miss_kestrel:
         region["actors"][0]["at"] = [4, 2, 0]
@@ -49,7 +56,7 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
         region.setdefault("items", []).append(
             {"id": 52, "at": [1, 2, 0], "archetype": "rogue.arrow", "quantity": 6}
         )
-    if elevated_kestrel:
+    if elevated_kestrel or flyby:
         # Equip the launcher at setup so both externally controlled actors
         # begin the elevation witness at the same ordinary action boundary.
         character["loadout"] = [
@@ -73,6 +80,8 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
         {"scope": "always", "op": {"kind": "add", "stat": {"kind": "health"}, "value": 100}},
         {"scope": "always", "op": {"kind": "add", "stat": {"kind": "defense", "defense": "physical"}, "value": 100 if miss_kestrel else -100}},
     ]
+    if flyby:
+        specimen["behavior"]["idle"] = "wait"
     species_path.write_text(toml_source(species), encoding="utf-8", newline="\n")
     items_path = package / "catalog/items.toml"
     items = tomllib.loads(items_path.read_text(encoding="utf-8"))

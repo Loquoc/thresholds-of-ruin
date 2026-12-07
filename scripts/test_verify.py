@@ -1166,7 +1166,7 @@ class CiWorkflowContract(unittest.TestCase):
             return eval(translated, {"__builtins__": {}})
 
         cases = [
-            ("windows-latest", "release", "rust", 75, 70),
+            ("windows-latest", "release", "rust", 90, 80),
             ("windows-latest", "debug", "rust", 60, 60),
             ("ubuntu-latest", "release", "rust", 60, 60),
             ("ubuntu-latest", "debug", "rust", 60, 60),

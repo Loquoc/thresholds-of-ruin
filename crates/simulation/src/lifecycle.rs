@@ -331,6 +331,17 @@ impl Game {
         let clock = self.actor_clock(id);
         let elapsed = clock.saturating_sub(state.active_since);
         if elapsed > 0 {
+            if let Some(rest) = state
+                .natural_rest
+                .as_mut()
+                .filter(|_| state.combat.is_some())
+            {
+                let asleep = rest.phase.sleeping();
+                rest.phase.advance(elapsed, &mut rest.rng);
+                if asleep && !rest.phase.sleeping() {
+                    state.ready_at = state.ready_at.max(clock);
+                }
+            }
             // Only the old generation owns this elapsed interval. Conditions
             // advance below; final candidate reconciliation happens afterwards.
             if let Some((_, remaining)) = crate::hallucination_clock::hallucination_instance(state)
@@ -917,11 +928,13 @@ impl Game {
                 continue;
             }
             if let ResolvedEffect::CorrodeArmor { slot, amount } = effect {
-                let applied = self.corrode_armor_in_outcome(&mut transition, slot, *amount)?;
-                if applied != 0 {
+                if let Some(applied) =
+                    self.corrode_armor_in_outcome(&mut transition, slot, *amount)?
+                {
+                    self.narrate_armor_corrosion(&transition, applied.item, placement);
                     outcome.effects[applied_count] = ResolvedEffect::CorrodeArmor {
                         slot: slot.clone(),
-                        amount: applied,
+                        amount: applied.amount,
                     };
                     applied_count += 1;
                 }

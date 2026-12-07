@@ -10,11 +10,13 @@ import shutil
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import unittest
 from unittest.mock import Mock, patch
 
 from headless_frames import completed_state
-from process_harness import ProcessTestCase, SPECTATOR_TOKEN, non_graphical, resource, hit_die_counts
+from process_harness import (ProcessTestCase, SPECTATOR_TOKEN, hit_die_counts, non_graphical,
+                             resource, settle_rogue_action)
 from projectile_package import projectile_package
 from rogue_roster_package import unrelated_fallback
 from status_condition_package import checkpoint
@@ -310,6 +312,65 @@ class ProjectileProcesses(ProcessTestCase):
                 success, = [field["value"] for field in check["fields"] if field["id"] == "success"]
                 self.assertEqual(success["value"], shot == "hit")
                 self.assertEqual(int(record["target_before"]["health"]) - int(record["target_after"]["health"]), damage)
+
+    @non_graphical
+    def test_unseen_rogue_archer_prompts_investigation_only_for_a_visible_flyby(self):
+        from checkpoint_payload import read_records
+
+        for lit in (True, False):
+            with self.subTest(lit=lit):
+                self.save = self.directory / f"flyby-{lit}.db"
+                package = projectile_package(self, flyby_lit=lit)
+                server = self.server("--checkpoint-interval", 0, scenario=package, seed=42)
+                player, initial = self.client()
+                witness, watched = self.client(token=SPECTATOR_TOKEN, observe=True, actor=3)
+                self.assertFalse(initial["state"]["wizard_game"])
+                self.assertFalse(watched["has_control"])
+                self.assertFalse(view(watched)["visible_actors"], "the pillar conceals the shooter")
+                pos = view(watched)["position"]
+                # The eastbound shot crosses the row two north and one below
+                # the elevated kestrel. Neither the terrain nor shot differs.
+                path = {(pos["x"] + x, pos["y"] - 2, pos["z"] - 1)
+                        for x in range(-3, 4)}
+                known = {(c["position"]["x"], c["position"]["y"], c["position"]["z"])
+                         for c in view(watched)["visible_cells"] if c["lit"] and not c["wall"]}
+                disclosed = path & known
+                self.assertEqual(any((x + 1, y, z) in disclosed for x, y, z in disclosed), lit)
+
+                bow, arrows = item(initial, "shortbow"), item(initial, "arrow")
+                launch = {"kind": "launch", "launcher": {"item": bow["id"], "socket": 0},
+                          "ammunition": arrows["id"]}
+                invocation = {"aim": {"kind": "directional_projectile", "direction": "east",
+                                      "delivery": launch}, "weapon": {"kind": "default"}}
+                shot = self.act(player, {"type": "use_ability", "id": "rogue.launch",
+                                         "invocation": invocation})
+                current = settle_rogue_action(self, player, shot)
+                self.assertEqual(int(item(current, "arrow")["quantity"]), int(arrows["quantity"]) - 1)
+                released = int(view(current)["tick"])
+                for _ in range(3):
+                    settle_rogue_action(self, player, self.act(player, {"type": "wait"}))
+                self.flush_save()
+                before = self.request(witness, {"type": "snapshot"})
+                with closing(sqlite3.connect(self.save)) as db:
+                    entries = [record["entry"] for record in read_records(db)]
+                admissions = {e["id"] for e in entries if int(e["actor"] or 0) == 3
+                              and e["content"]["type"] == "autonomous_intention_admitted"}
+                after_shot = [e["content"]["action"] for e in entries
+                              if e["tick"] >= released and e["content"]["type"] == "intention_started"
+                              and e["content"]["admission"] in admissions]
+                witness.stop()
+                player.stop()
+                server.stop()
+                shutil.rmtree(package)
+                server = self.server("--checkpoint-interval", 0,
+                                     scenario=unrelated_fallback(self), seed=None)
+                witness, restored = self.client(token=SPECTATOR_TOKEN, observe=True, actor=3)
+                self.assertDisclosedStateEqual(restored["state"], before["state"])
+                witness.stop()
+                server.stop()
+                shutil.rmtree(self.directory / "unrelated-fallback")
+                self.assertTrue(after_shot, "check the executed decision, not merely receipt")
+                self.assertEqual(after_shot[0]["type"], "move" if lit else "wait")
 
     @non_graphical
     def test_headless_projectile_payment_recovery_and_source_free_restart(self):

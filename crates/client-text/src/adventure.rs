@@ -193,7 +193,7 @@ fn exits_from(
                     |i| {
                         format!(
                             "the place by the {}",
-                            safe(tor_client_common::items::ground_name(i))
+                            safe(&tor_client_common::items::display_ground_name(i))
                         )
                     },
                 ),
@@ -260,7 +260,7 @@ pub(crate) fn sights(state: &dyn ScenicView) -> Vec<(String, String, String)> {
             format!("item:{}", item.item.id),
             prose::counted(
                 item.item.quantity,
-                &safe(tor_client_common::items::ground_name(item)),
+                &safe(&tor_client_common::items::display_ground_name(item)),
             ),
             whereabouts(item.position),
         ));
@@ -533,7 +533,7 @@ fn things_sentences(state: &dyn ScenicView, place: &Place) -> Vec<String> {
             };
             (
                 place,
-                safe(tor_client_common::items::ground_name(item)),
+                safe(&tor_client_common::items::display_ground_name(item)),
                 item.item.quantity,
             )
         })

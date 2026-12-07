@@ -23,7 +23,7 @@ on main pushes, PR readiness and update events, explicit dispatch and published
 releases. Neither workflow runs on a timer. Both cancel superseded runs and use
 hosted runners with job timeouts. A full plan can admit 14 application jobs:
 seven core profile jobs, two Windows binary producers, four Windows test shards,
-and one 3D smoke job. The longest configured individual timeout is 75 minutes.
+and one 3D smoke job. The longest configured individual timeout is 90 minutes.
 These are limits, not measured usage. Keep the selected plan, bounded fixtures
 and reusable build outputs, and use manual full
 runs when they answer a concrete release or regression question. Hosted timings
@@ -462,3 +462,17 @@ registry those steps already use; it runs only inside the verification tests of
 this repository's saves. No jobs, triggers, permissions, runner types, timeouts,
 caches, artifacts, retention or outbound destinations change. Updated the
 reviewed `ci.yml` hash and added the new requirements file to the review record.
+
+## December 6 Windows release verification budget
+
+PR #175's Windows release Rust verifier hit its 70-minute step limit twice
+on the same head (run 47669009631). The optimized builds took 66m 01s and
+66m 33s, versus 49m 00s on PR #174. The partial logs reached Rust doctests
+and show no failing test before cutoff. They do not qualify either attempt.
+
+With maintainer approval, only the exhaustive Windows release Rust step moves
+from 70 to 80 minutes and its enclosing job from 75 to 90. The separate job
+headroom allows setup, receipt validation, and evidence upload. No changes to
+commands, required checks, runners, triggers, permissions, other budgets,
+caches, artifact sizes or retention. The updated workflow hash covers only those
+two limit changes. The exact new head must still pass full hosted qualification.

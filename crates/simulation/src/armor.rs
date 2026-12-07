@@ -397,6 +397,12 @@ impl Item {
     }
 }
 
+/// Exact recipient-side fact produced only when an armor occurrence changed.
+pub(crate) struct AppliedCorrosion {
+    pub(crate) item: crate::ItemId,
+    pub(crate) amount: u32,
+}
+
 impl crate::Game {
     /// Apply one armor occurrence to the first equipped socket of the authored kind.
     /// Both the exact item witness and compiled actor fold belong to the caller's
@@ -406,7 +412,7 @@ impl crate::Game {
         outcome: &mut crate::lifecycle::ActorOutcome,
         slot: &crate::EquipmentSlot,
         requested: u32,
-    ) -> Result<u32, crate::GameError> {
+    ) -> Result<Option<AppliedCorrosion>, crate::GameError> {
         if requested == 0 || requested > crate::limits::NUMERIC as u32 {
             return Err(crate::GameError::Rule(
                 crate::abilities::RuleError::InvalidPlan,
@@ -419,12 +425,12 @@ impl crate::Game {
                 .as_ref()
                 .is_some_and(|combat| combat.creature().derived().protects_armor)
         {
-            return Ok(0);
+            return Ok(None);
         }
         let Some((_, item_id)) = outcome.state.equipment.iter().find(|(socket, _)| {
             outcome.state.anatomy.slots.get(usize::from(socket.0)) == Some(slot)
         }) else {
-            return Ok(0);
+            return Ok(None);
         };
         let item_id = *item_id;
         let expected = self
@@ -444,7 +450,7 @@ impl crate::Game {
             .and_then(|gear| gear.armor)
             .filter(|armor| armor.rustable())
         else {
-            return Ok(0);
+            return Ok(None);
         };
         let (condition, amount) =
             expected
@@ -454,7 +460,7 @@ impl crate::Game {
                     crate::abilities::RuleError::InvalidPlan,
                 ))?;
         if amount == 0 {
-            return Ok(0);
+            return Ok(None);
         }
         let mut changed = expected.clone();
         changed.condition = condition;
@@ -491,7 +497,50 @@ impl crate::Game {
         self.items
             .edit(item_id, |item| item.condition = changed.condition)
             .ok_or(crate::GameError::ItemUnavailable)?;
-        Ok(amount)
+        Ok(Some(AppliedCorrosion {
+            item: item_id,
+            amount,
+        }))
+    }
+    /// Report only to the wearer; the impact does not disclose equipment or
+    /// a hidden protection source to other observers. The name is event-time.
+    pub(crate) fn narrate_armor_corrosion(
+        &mut self,
+        outcome: &crate::lifecycle::ActorOutcome,
+        item: crate::ItemId,
+        placement: crate::abilities::Placement,
+    ) {
+        const GENERIC: &str = "Your armor deteriorates.";
+        let owner = outcome.id;
+        let named_line = self.items.get(&item).and_then(|item| {
+            if !outcome.state.perception().sight
+                || crate::hallucination_clock::hallucination_instance(&outcome.state).is_some()
+                || (item.spec.concealed && !outcome.state.knowledge.contains(&item.spec.identity))
+            {
+                return None;
+            }
+            let actor = self.actors.get(&owner)?;
+            let visible = if actor.location == placement.location
+                && actor.orientation == placement.orientation
+            {
+                self.scene_snapshot_shared(owner)
+                    .ok()?
+                    .has_illuminated_eye_sight(placement.location)
+            } else {
+                self.scene_snapshot_at_placement(owner, placement)
+                    .ok()?
+                    .1
+                    .iter()
+                    .any(|cell| cell.physical && cell.location == placement.location)
+            };
+            if !visible {
+                return None;
+            }
+            let line = format!("Your {} rusts.", item.spec.name);
+            crate::scripting::valid_message(&[crate::scripting::MessageSegment::Text(line.clone())])
+                .then_some(line)
+        });
+        self.narrate_gameplay(owner, named_line.unwrap_or_else(|| GENERIC.into()));
     }
 }
 

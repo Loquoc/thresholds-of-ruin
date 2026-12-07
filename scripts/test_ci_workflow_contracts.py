@@ -458,8 +458,8 @@ class LinuxDebugShardWorkflow(unittest.TestCase):
                   "matrix.partition == 'python' && ")
         self.assertTrue(expression.startswith('${{ ' + prefix + '60 || '))
         self.assertTrue(verify_expression.startswith('${{ ' + prefix + '55 || '))
-        # Existing Windows Rust and other Python budgets are unchanged.
-        for value, windows in ((expression, 75), (verify_expression, 70)):
+        # Check the reviewed Windows release exception and unchanged fallbacks.
+        for value, windows in ((expression, 90), (verify_expression, 80)):
             self.assertIn("matrix.os == 'windows-latest' && matrix.profile == 'release' && "
                           f"matrix.partition == 'rust' && {windows} || ", value)
             self.assertTrue(value.endswith("matrix.partition == 'python' && 40 || 60 }}"))

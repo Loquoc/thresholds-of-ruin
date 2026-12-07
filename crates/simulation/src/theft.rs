@@ -305,6 +305,7 @@ mod tests {
             profiles: [(
                 "empty".into(),
                 PopulationProfile {
+                    naturally_resting: Vec::new(),
                     version: 1,
                     stages: vec![],
                 },

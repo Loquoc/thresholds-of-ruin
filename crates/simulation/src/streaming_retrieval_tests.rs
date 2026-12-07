@@ -36,6 +36,7 @@ fn retrieval_residency_fixture_with_destination_member(
         profiles: BTreeMap::from([(
             "plain".into(),
             PopulationProfile {
+                naturally_resting: Vec::new(),
                 version: 1,
                 stages: vec![],
             },
