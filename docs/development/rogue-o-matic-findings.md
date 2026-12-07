@@ -2891,6 +2891,20 @@ The southeast branch reproduced the original death tick. The comparison
 measures the immediate encounter. The alternatives still need full campaigns
 to measure their effect on reaching the Amulet and escaping.
 
+Two fresh seed 5101 campaigns used the same updated server and the same
+stair-retreat rule. On action 4,342 the bot without the exploration change
+moved northeast on floor 14, then died there on action 4,361. The revised
+bot moved west on that turn, reached floor 19, and died back on floor 18
+after 6,154 actions at tick 645,866. It never acquired the Amulet or used
+a confusion scroll. This is a depth gain on one seed.
+
+At tick 645,655 its only legal move was south, out of contact with a black
+unicorn. That move exposed a troll. At the following decision the bot had
+16 of 59 HP. Four matched branches tested equipping a mace, striking,
+reading an unknown scroll, and stepping north. All four died within five
+actions. The equipment and strike branches reproduced the campaign death
+tick. These outcomes shifted the investigation to the approach to the corner.
+
 ## Preparing an identified scroll of monster confusion
 
 In a seed 4105 stair-retreat trial, the bot carried an identified scroll of
