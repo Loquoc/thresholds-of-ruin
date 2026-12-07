@@ -425,6 +425,11 @@ impl Game {
 }
 
 #[cfg(test)]
+pub(crate) fn test_dungeon_span() -> ProceduralRegionSpan {
+    ProceduralRegionSpan::new(tor_world::RegionId(1), 1, 9).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::arena::ArenaLimits;
@@ -469,9 +474,4 @@ mod tests {
         tagged["arena"] = serde_json::Value::Null;
         assert!(serde_json::from_value::<RunMode>(tagged).is_err());
     }
-}
-
-#[cfg(test)]
-pub(crate) fn test_dungeon_span() -> ProceduralRegionSpan {
-    ProceduralRegionSpan::new(tor_world::RegionId(1), 1, 9).unwrap()
 }

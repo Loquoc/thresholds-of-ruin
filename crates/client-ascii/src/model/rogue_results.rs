@@ -211,86 +211,6 @@ fn item_lines(item: &RogueReportItemRow, ending: RogueReportEnding) -> Vec<Strin
     lines
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn header(total: Option<u16>) -> RogueReportHeader {
-        RogueReportHeader {
-            ending: RogueReportEnding::Victory,
-            deepest_floor: None,
-            gold: None,
-            death_tax: None,
-            final_score: None,
-            inventory_rows: total,
-            kill_rows: total,
-        }
-    }
-
-    #[test]
-    fn report_pages_require_exact_rows_offsets_and_continuations() {
-        assert!(page_matches(Some(0), 0, None, 0));
-        assert!(page_matches(Some(33), 0, Some(32), 32));
-        assert!(page_matches(Some(33), 32, None, 1));
-        for (total, offset, next, rows) in [
-            (None, 0, None, 0),
-            (Some(0), 32, None, 0),
-            (Some(32), 32, None, 0),
-            (Some(33), 0, Some(32), 31),
-            (Some(33), 0, Some(31), 32),
-            (Some(33), 32, Some(33), 1),
-            (Some(33), 1, None, 32),
-        ] {
-            assert!(!page_matches(total, offset, next, rows));
-        }
-        let mut page = DetailPage::loading(RogueReportSection::Kills { offset: 0 });
-        page.complete(
-            &header(Some(0)),
-            Ok(RogueReportPayload::Kills {
-                offset: 0,
-                next: None,
-                rows: vec![],
-            }),
-        );
-        assert_eq!(page.visible().1, ["No credited kills."]);
-        let mut page = DetailPage::loading(RogueReportSection::Kills { offset: 0 });
-        page.complete(&header(None), Ok(RogueReportPayload::KillsUnavailable {}));
-        assert_eq!(page.visible().1, ["Kill list unavailable."]);
-    }
-
-    #[test]
-    fn exact_item_payout_and_equipment_disclosure_remain_separate_from_summary() {
-        let item = RogueReportItemRow {
-            identity: "item.amulet.amulet-of-yendor".parse().unwrap(),
-            name: "Amulet of Yendor".into(),
-            quantity: 1,
-            equipped_slot: Some(0),
-            charges: Some(0),
-            effective_armor: None,
-            hit_enchantment: 0,
-            damage_enchantment: 0,
-            potency: 0,
-            corrosion: 0,
-            armor_deterioration: 0,
-            armor_enchantment: 0,
-            cursed: false,
-            protected: false,
-            sale_value: Some(1000),
-        };
-        assert_eq!(
-            item_lines(&item, RogueReportEnding::Victory),
-            [
-                "Amulet of Yendor x1",
-                "  Equipped  |  Charges: 0  |  Payout: 1000"
-            ]
-        );
-        assert_eq!(
-            item_lines(&item, RogueReportEnding::Defeat),
-            ["Amulet of Yendor x1", "  Equipped  |  Charges: 0"]
-        );
-    }
-}
-
 impl App {
     pub fn rogue_summary_available(&self) -> bool {
         self.rogue_scoring_available
@@ -416,5 +336,85 @@ impl App {
         };
         self.rogue_detail = Some(DetailPage::loading(query));
         self.request(request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header(total: Option<u16>) -> RogueReportHeader {
+        RogueReportHeader {
+            ending: RogueReportEnding::Victory,
+            deepest_floor: None,
+            gold: None,
+            death_tax: None,
+            final_score: None,
+            inventory_rows: total,
+            kill_rows: total,
+        }
+    }
+
+    #[test]
+    fn report_pages_require_exact_rows_offsets_and_continuations() {
+        assert!(page_matches(Some(0), 0, None, 0));
+        assert!(page_matches(Some(33), 0, Some(32), 32));
+        assert!(page_matches(Some(33), 32, None, 1));
+        for (total, offset, next, rows) in [
+            (None, 0, None, 0),
+            (Some(0), 32, None, 0),
+            (Some(32), 32, None, 0),
+            (Some(33), 0, Some(32), 31),
+            (Some(33), 0, Some(31), 32),
+            (Some(33), 32, Some(33), 1),
+            (Some(33), 1, None, 32),
+        ] {
+            assert!(!page_matches(total, offset, next, rows));
+        }
+        let mut page = DetailPage::loading(RogueReportSection::Kills { offset: 0 });
+        page.complete(
+            &header(Some(0)),
+            Ok(RogueReportPayload::Kills {
+                offset: 0,
+                next: None,
+                rows: vec![],
+            }),
+        );
+        assert_eq!(page.visible().1, ["No credited kills."]);
+        let mut page = DetailPage::loading(RogueReportSection::Kills { offset: 0 });
+        page.complete(&header(None), Ok(RogueReportPayload::KillsUnavailable {}));
+        assert_eq!(page.visible().1, ["Kill list unavailable."]);
+    }
+
+    #[test]
+    fn exact_item_payout_and_equipment_disclosure_remain_separate_from_summary() {
+        let item = RogueReportItemRow {
+            identity: "item.amulet.amulet-of-yendor".parse().unwrap(),
+            name: "Amulet of Yendor".into(),
+            quantity: 1,
+            equipped_slot: Some(0),
+            charges: Some(0),
+            effective_armor: None,
+            hit_enchantment: 0,
+            damage_enchantment: 0,
+            potency: 0,
+            corrosion: 0,
+            armor_deterioration: 0,
+            armor_enchantment: 0,
+            cursed: false,
+            protected: false,
+            sale_value: Some(1000),
+        };
+        assert_eq!(
+            item_lines(&item, RogueReportEnding::Victory),
+            [
+                "Amulet of Yendor x1",
+                "  Equipped  |  Charges: 0  |  Payout: 1000"
+            ]
+        );
+        assert_eq!(
+            item_lines(&item, RogueReportEnding::Defeat),
+            ["Amulet of Yendor x1", "  Equipped  |  Charges: 0"]
+        );
     }
 }

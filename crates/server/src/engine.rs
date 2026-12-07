@@ -7172,7 +7172,7 @@ mod playable_rogue_schema_tests {
             json["combat"]["run"]["state"].get("scoring").cloned()
         };
         let exploration =
-            Engine::open(&directory.path().join("exploration.db"), exploration).unwrap();
+            Engine::open(directory.path().join("exploration.db"), exploration).unwrap();
         assert!(accounting(&exploration).is_none());
         for interval in [0, 1] {
             let path = directory.path().join(format!("score-reopen-{interval}.db"));
