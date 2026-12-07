@@ -94,9 +94,22 @@ def run_consumer(directory):
             result = verify.run_step(name, command, dict(environment), directory, jobs, False)
             if result['code'] != 0 or result['note'].startswith('WAIVED'):
                 print(f"{name} failed; see {result['log']}", file=sys.stderr)
+                report_failure(result, command)
                 return 1
         smoke_records(directory)
     return 0
+
+
+def report_failure(result, command):
+    """Name a failed stage's failing tests and tracebacks in the job log.
+
+    The stage's own log is only an uploaded artifact, so without this a
+    failure reads as nothing more than "FAILED" until the artifact is fetched.
+    """
+    if result["note"]:
+        print(f"  {result['note']}", flush=True)
+    for block in verify.failure_details(result, command):
+        print(block, flush=True)
 
 
 def steps_for(lane, logs, workers, binaries=None):
@@ -288,6 +301,7 @@ def run(plan, lane_id, directory, binary_artifact=None, produce_binaries=None):
             results.append(result)
             print(f"{lane_id}/{name}: {'passed' if result['code'] == 0 else 'FAILED'} ({result['seconds']:.1f}s)", flush=True)
             if result["code"] != 0 or result["note"].startswith("WAIVED"):
+                report_failure(result, command)
                 failure = "a required stage failed"
                 break
     try:

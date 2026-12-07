@@ -358,6 +358,31 @@ def python_failure_excerpts(log, *, tests=FAILURE_DETAIL_TESTS, lines=FAILURE_DE
     return excerpts
 
 
+def failure_details(result, command):
+    """Job-log blocks describing a failed unittest step, or none for any other step.
+
+    Each block is a bounded traceback excerpt. On GitHub Actions each also
+    becomes an error annotation: the check run's annotations are readable
+    through the API and the pull request page without downloading the log.
+    """
+    if result["code"] in (0, None) or result["log"] is None or python_test_prefix(command) is None:
+        return []
+    log = Path(result["log"]).read_text(encoding="utf-8", errors="replace")
+    blocks = []
+    for excerpt in python_failure_excerpts(log):
+        blocks.append(f"--- {result['step']} failure detail ---\n{excerpt}")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            blocks.append(annotation(f"{result['step']} failed", excerpt))
+    return blocks
+
+
+def annotation(title, message):
+    """A GitHub Actions error workflow command, escaped so text cannot end it early."""
+    escape = lambda text: text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    title = escape(title).replace(":", "%3A").replace(",", "%2C")
+    return f"::error title={title}::{escape(message)}"
+
+
 def environment_hint(log):
     return next((hint for text, hint in ENVIRONMENT_HINTS.items() if text in log), None)
 
@@ -1003,12 +1028,8 @@ def main(argv=None):
     (logs / "summary.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(summary)
     for result in results:
-        if result["code"] in (0, None) or result["log"] is None \
-                or python_test_prefix(commands[result["step"]]) is None:
-            continue
-        for excerpt in python_failure_excerpts(
-                Path(result["log"]).read_text(encoding="utf-8", errors="replace")):
-            print(f"--- {result['step']} failure detail ---\n{excerpt}")
+        for block in failure_details(result, commands[result["step"]]):
+            print(block)
     return 1 if failed else 0
 
 

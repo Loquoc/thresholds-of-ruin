@@ -476,3 +476,20 @@ headroom allows setup, receipt validation, and evidence upload. No changes to
 commands, required checks, runners, triggers, permissions, other budgets,
 caches, artifact sizes or retention. The updated workflow hash covers only those
 two limit changes. The exact new head must still pass full hosted qualification.
+
+## December 7 selected-lane failure details
+
+`scripts/ci_selected.py` now prints a failed stage's verifier note and the same
+bounded traceback excerpts that the full verifier prints: at most five failing
+tests, each with its last 40 traceback lines. `scripts/verify.py` moves that
+printing into one shared `failure_details` helper. When `GITHUB_ACTIONS` is
+`true`, each excerpt is also written as one `::error` workflow command, with
+`%`, carriage return and newline escaped so log text cannot start another
+command; this applies to both the selected and the full verifier. Reviewed the change: it reads only the failed stage's log that the same
+run already wrote and writes only to stdout. GitHub records the annotations on
+the existing check run, within its limit of ten error annotations per step. It
+starts no process, reaches no network destination, and adds no artifact, upload,
+cache, runner, trigger, permission or dependency. Receipts keep their schema.
+Updated only the reviewed `ci_selected.py` and `verify.py` hashes after this
+source review.
+

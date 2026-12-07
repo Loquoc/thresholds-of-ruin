@@ -324,6 +324,28 @@ class Reporting(unittest.TestCase):
             self.assertIn("lines omitted", excerpt)
         self.assertEqual(verify.python_failure_excerpts("ok\nRan 3 tests\n\nOK\n"), [])
 
+    def test_failure_annotations_cannot_end_or_inject_workflow_commands(self):
+        command = verify.annotation("python, debug: failed", "50% done\r\n::add-mask::secret\nnext")
+        self.assertEqual(command, "::error title=python%2C debug%3A failed::"
+                                  "50%25 done%0D%0A::add-mask::secret%0Anext")
+        self.assertEqual(len(command.splitlines()), 1, "a message never starts a new workflow command line")
+
+    def test_failure_details_come_only_from_failed_unittest_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "step.log"
+            log.write_text(f"{'=' * 70}\nFAIL: test_a (test_m.C.test_a)\n{'-' * 70}\n"
+                           "AssertionError: a\n\n", encoding="utf-8")
+            unittest_command = ["xvfb-run", "-a", sys.executable, "scripts/test_runner.py", "-v"]
+            failed = {"step": "python-selected", "code": 1, "log": log}
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+                self.assertEqual(verify.failure_details(failed, unittest_command), [
+                    "--- python-selected failure detail ---\nFAIL: test_a (test_m.C.test_a)\nAssertionError: a",
+                    "::error title=python-selected failed::FAIL: test_a (test_m.C.test_a)%0AAssertionError: a"])
+                self.assertEqual(verify.failure_details({**failed, "code": 0}, unittest_command), [])
+                self.assertEqual(verify.failure_details({**failed, "code": None}, unittest_command), [])
+                self.assertEqual(verify.failure_details(failed, ["cargo", "test"]), [],
+                                 "only unittest logs are parsed for tracebacks")
+
     def test_full_disk_is_named_as_a_machine_problem(self):
         hint = verify.environment_hint("OSError: [Errno 28] No space left on device: 'game.db'")
         self.assertIsNotNone(hint)

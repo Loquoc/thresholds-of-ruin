@@ -1,7 +1,8 @@
 """Selected assurance keeps independent test accounting and never claims full."""
 import copy
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -74,6 +75,54 @@ class SelectedTests(unittest.TestCase):
                     self.assertRaises(ReachedCodecStage):
                 selected.run({'mode': 'selected', 'lanes': [lane]}, lane['id'], root / 'logs')
         self.assertEqual(seen, ['build-applications', 'platform-codecs'])
+
+    def test_failed_selected_tests_are_named_with_tracebacks_in_the_job_log(self):
+        lane = {'id': 'windows-debug-python', 'os': 'windows-latest', 'profile': 'debug',
+                'partition': 'python', 'test_ids': ['test_fixture.Case.test_value']}
+        failing = 'FAIL: test_value (test_fixture.Case.test_value)'
+        def execute(name, command, environment, directory, jobs, rerun):
+            log = directory / f'{name}.log'
+            if name != 'python-selected':
+                log.write_text('built\n', encoding='utf-8')
+                return {'step': name, 'code': 0, 'seconds': 0, 'log': log, 'note': ''}
+            log.write_text(f"{'=' * 70}\n{failing}\n{'-' * 70}\nTraceback (most recent call last):\n"
+                           "AssertionError: value drifted\n\n"
+                           f"{'-' * 70}\nRan 1 test in 0.1s\n\nFAILED (failures=1)\n", encoding='utf-8')
+            return {'step': name, 'code': 1, 'seconds': 0, 'log': log,
+                    'note': 'failed: test_fixture.Case.test_value'}
+        import ci_contract_reuse
+        import ci_postmerge
+        for actions in ('true', None):
+            with self.subTest(github_actions=actions), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                output = io.StringIO()
+                environment = {key: value for key, value in os.environ.items() if key != 'GITHUB_ACTIONS'}
+                if actions:
+                    environment['GITHUB_ACTIONS'] = actions
+                with patch.dict(os.environ, environment, clear=True), patch.object(selected, 'ROOT', root), \
+                        patch.object(selected.sys, 'platform', 'win32'), patch.object(selected, 'clean_source'), \
+                        patch.object(selected.verify, 'running_builds', return_value=False), \
+                        patch.object(selected.verify, 'free_memory_gb', return_value=8), \
+                        patch.object(ci_postmerge, 'toolchain', return_value={}), \
+                        patch.object(ci_contract_reuse, 'build_policy', return_value={}), \
+                        patch.object(selected.verify, 'run_step', side_effect=execute), \
+                        redirect_stdout(output), redirect_stderr(io.StringIO()):
+                    self.assertEqual(selected.run({'mode': 'selected', 'lanes': [lane], 'source_sha': 'a' * 40,
+                                                   'source_tree': 'b' * 40}, lane['id'], root / 'logs'), 1)
+                printed = output.getvalue()
+                self.assertIn('windows-debug-python/python-selected: FAILED', printed)
+                self.assertIn('failed: test_fixture.Case.test_value', printed)
+                self.assertIn(f'--- python-selected failure detail ---\n{failing}', printed)
+                self.assertIn('AssertionError: value drifted', printed)
+                annotations = [line for line in printed.splitlines() if line.startswith('::error ')]
+                if actions:
+                    self.assertEqual(annotations, ['::error title=python-selected failed::' + failing
+                                                   + '%0ATraceback (most recent call last):%0AAssertionError: value drifted'])
+                else:
+                    self.assertEqual(annotations, [], 'workflow commands are only for GitHub Actions')
+                receipt = selected.read_json(root / 'logs/receipt.json')
+                self.assertFalse(receipt['passed'])
+                self.assertNotIn('detail', json.dumps(receipt), 'receipts keep their schema')
 
     def test_selected_physics_build_is_an_explicit_pre_worker_prerequisite(self):
         lane = {"id": "linux-debug-python", "profile": "debug", "partition": "python", "test_ids": [
