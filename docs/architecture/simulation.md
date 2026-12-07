@@ -518,7 +518,9 @@ events. See the [policy bounds and Rogue mapping](../reference/creature-rules.md
 Actor/item stores publish private process-local mutation stamps and bounded
 chronological change facts at edit completion, insertion and removal. A captured
 cursor certifies ancestry within a branch; unknown, pruned or unrelated ancestry
-falls back to canonical work. These identities do not enter checkpoints, protocol,
+falls back to canonical work. Ancestry is pruned after 256 shared publications
+(about one per committed command), so every consumer goes cold together only
+that rarely. These identities do not enter checkpoints, protocol,
 semantic equality, ordering or RNG. Candidate clones keep independent publications;
 ABA edits never recover a prior stamp. Global dependencies use non-owning identity
 witnesses rather than retaining authoritative payloads.
@@ -532,7 +534,9 @@ Three consumers share those publications:
   complete witness (see [witnessed preparation availability](#witnessed-preparation-availability)).
 - Region contribution rows own counted edges and reverse dependencies. Changed
   owners and their affected dependents refresh before the existing ordered
-  fixed-point computation; unknown/global changes rebuild. Active versus loaded
+  fixed-point computation; unknown/global changes rebuild. No row reads the
+  clock, so time alone keeps every row, and test builds compare each reused
+  index with a cold rebuild. Active versus loaded
   edges, policy-dependent points/links, and transition behavior remain unchanged.
 
 Actor deltas retain touched keys only, not body snapshots. Ordinary observation
