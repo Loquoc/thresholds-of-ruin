@@ -2682,6 +2682,32 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     def test_cli_opens_a_concealed_corridor_door_after_the_search_that_reveals_it(self):
         self.check_discovered_door(start_x=3, walls=[(3, 1), (3, 3)], dc=10)
 
+    def test_completed_searches_limit_the_second_pass_in_a_sealed_corridor(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        character, = contents["manifest"]["characters"]
+        character["loadout"] = []
+        region, = contents["regions"]
+        region.update(actors=[], walls=[[x, y, z] for x in range(7) for y in range(5) for z in range(2)
+                                       if y != 2 or x not in (1, 2, 3, 4)],
+                      doors=[{"id": 1, "at": [3, 2, 0], "height": 2, "open": False, "concealment": {"dc": 100}}])
+        self.check_policy_scenario(contents, "second-pass-corridor-search", """
+import os
+from collections import Counter
+from rogue_player import Adventurer
+from rogue_runner import play
+from tor_client_bot import Session
+
+player = Adventurer(26, "item.amulet.amulet-of-yendor", depth=10)
+rows = []
+with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
+    report = play(game, player, 100, rows.append)
+assert report["terminal"] == "no_disclosed_route", report
+searches = Counter(row["cell"] for row in rows if (row.get("action") or {}).get("id") == "rogue.search")
+assert sorted(searches.values()) == [12, 12], searches
+""")
+
     def test_cli_opens_the_only_way_out_as_soon_as_search_reveals_it(self):
         reveal = self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18, seed=50, floor=17)
         self.assertEqual(reveal, 4)

@@ -5578,6 +5578,21 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         memory.visited.add("door")
         self.assertEqual(player.search_dead_end(turn, memory), UseAbility(turn.abilities[0]))
 
+    def test_exhausted_corridor_ends_get_a_bounded_second_pass(self):
+        hall = [tile(x, y, wall=(y != 0 or x in (-1, 2))) for x in range(-1, 3) for y in range(-1, 2)]
+        turn = search_turn(hall)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=10)
+        player.observe(turn)
+        memory = player.maps[10]
+        memory.visited.update(memory.cells)
+        for key in (turn.cell.key, turn.cell_at((1, 0, 0)).key):
+            player.search_history.admissions[key] = 12
+            player.search_history.completed_end_searches[key] = 12
+        player.search_history.completed_end_searches[turn.cell.key] = 6
+        self.assertEqual(player.choose(turn), (UseAbility(turn.abilities[0]), "search"))
+        player.search_history.completed_end_searches[turn.cell.key] = 12
+        self.assertEqual(player.choose(turn), (None, "no_disclosed_route"))
+
     def test_searches_closed_corridor_end_six_times_before_exploring_elsewhere(self):
         import json
         from tor_client_bot import Result

@@ -1127,6 +1127,10 @@ class Adventurer:
                 sites = self.search_history.overlooked_boundary_sites(memory, turn.cell.key)
                 if decision := self.search_at_sites(turn, memory, sites, ability):
                     return decision
+                if not turn.hostiles:
+                    ends = self.search_history.retry_dead_end_sites(memory)
+                    if decision := self.search_at_sites(turn, memory, ends, ability):
+                        return decision
         return None, "no_disclosed_route"
 
     def choose(self, turn: Turn) -> tuple[Action | None, str]:

@@ -148,6 +148,12 @@ class SearchHistory:
                 sites.add(site.key)
         return sites
 
+    def retry_dead_end_sites(self, memory: FloorMap) -> set[str]:
+        """Give corridor ends a second pass when all ordinary searches have run out."""
+        return {key for key, count in self.completed_end_searches.items()
+                if DEAD_END_SEARCHES <= count < 2 * DEAD_END_SEARCHES
+                and (site := memory.cells.get(key)) is not None and is_searchable_dead_end(site, memory)}
+
     def stair_connection_sites(self, memory: FloorMap, origin: str, stairs: set[str]) -> set[str]:
         """Prefer searching here, then consider reachable sites across a wall from a stair passage."""
         sites: set[str] = set()
