@@ -80,10 +80,15 @@ player-ready observation on floor 20 or a disclosed action failure.
 On separate copies of the same save, striking the troll or dropping
 a scroll first allowed 35 decisions, including a later ascent in each
 branch. The uninterrupted campaign crossed these stairs many times
-before a similar client error at a different tick. The exact restore
-reproductions establish a diagnostic case. Whether the server stops
-advancing or the bot loses its connection while the server is busy
-remains open.
+before a similar client error at a different tick. A third restore measured a 0.02-second admission and a
+10.02-second observation timeout. Reading the subsequently saved journal
+confirmed that the player crossed from region 186 to region 174 at tick
+1,022,426. The simulation continued through tick 1,022,491. A fourth
+restore with transport timing showed no server update for 13.56 seconds
+after the observation request. The bot had already expired its 10-second
+deadline. Retrying an observation on that session immediately requested a
+reconnect. The outstanding question is what occupies the server during
+that crossing.
 
 ## Investigated reports
 

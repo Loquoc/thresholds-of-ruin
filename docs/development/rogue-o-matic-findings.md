@@ -2968,3 +2968,15 @@ save and fresh policy memory. Across the next 40 actions the prior router
 visited 8 distinct squares and spent 34 actions seeking supplies. The
 revised router visited 36 distinct squares and spent 3 actions seeking
 supplies. Both made two pickups and ended at 54/54 HP.
+
+### Searching for the floor 15 exit on seed 4106
+
+A fresh campaign reached floor 17 in 5,784 actions and died of starvation
+at tick 655,888. Floor 15 alone took 2,562 decisions. The bot mapped 816
+cells by tick 415,039 and saw no additional cell until tick 616,688.
+It submitted 445 searches before searching the square that disclosed the
+door at tick 616,088. It had visited that square three times during early
+exploration. It opened the door on the next decision, found the exit and
+arrived on floor 16 with a nutrition reserve of -510. This run used the
+earlier frozen policy. It provides a case for comparing how different
+search policies distribute their attempts before food runs out.
