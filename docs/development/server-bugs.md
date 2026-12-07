@@ -114,7 +114,22 @@ destination observation from 0.88 seconds to 0.47 seconds. In the indexed
 run, computing actors' sight-region dependencies took 670 ms across 230
 calls. This identifies a cost of the indexed path on that save. The
 original measurement predates [PR #183](https://github.com/Loquoc/thresholds-of-ruin/pull/183),
-which removes two causes of cold index rebuilds.
+which removes two causes of cold index rebuilds. Applying just those two
+changes to the instrumented build reduced sight-region calculations
+from 230 to 181 on the identical ascent. The older scanning path needed
+29. All three runs called the residency planner 21 times. The expensive
+difference was the work inside those calls. The simulation thread settles
+these dependencies before checking whether residency already matches
+the requested regions. The asynchronous preloader prepares region data
+separately.
+
+On current main at `fc77f1c3` (PR #183), the normal development build
+completed both saved crossings. From command submission, the client first
+observed floor 20 after 1.17 seconds on the ascent and could act after
+1.38 seconds. On the ordinary portal replay it observed region 174 and
+could act after 0.20 seconds. These are single real-client runs with a
+0.20-second polling interval. The latency difference remains open. The
+two saves cannot identify a cost specific to stair movement.
 
 ## Investigated reports
 
