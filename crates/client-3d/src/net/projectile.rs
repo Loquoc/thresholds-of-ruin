@@ -12,20 +12,38 @@ pub struct ProjectilePrompt {
     pub title: String,
     /// The current page's choices, or a note while none can be chosen.
     pub rows: Vec<String>,
+    /// Exact item targets matching `rows` when `choosing == true`.
+    pub items: Vec<tor_protocol::ItemTarget>,
     /// Whether `rows` are choices that can be taken.
     pub choosing: bool,
-    /// A delivery is chosen: the next direction fires it.
+    /// Whether the current page is selecting ammunition (vs weapon/throw source).
+    pub choosing_ammo: bool,
+    /// A delivery is chosen: the next direction or cell click fires it.
     pub aiming: bool,
+    /// Owner-disclosed physical range once a delivery is selected.
+    pub range: Option<tor_protocol::ProjectileRangeView>,
     pub next: bool,
     pub previous: bool,
 }
 
-fn prompt(menu: &ProjectileMenu) -> ProjectilePrompt {
+fn prompt(state: &tor_client_common::ClientState, menu: &ProjectileMenu) -> ProjectilePrompt {
+    let choosing = menu.step() == Step::Choices && !menu.choices().is_empty();
+    let choosing_ammo = matches!(
+        menu.query().map(|q| q.phase),
+        Some(tor_protocol::ProjectileChoicePhase::Ammunition { .. })
+    );
     ProjectilePrompt {
         title: menu.title(),
         rows: menu.rows(),
-        choosing: menu.step() == Step::Choices && !menu.choices().is_empty(),
+        items: if choosing {
+            menu.choices().iter().map(|c| c.item()).collect()
+        } else {
+            Vec::new()
+        },
+        choosing,
+        choosing_ammo,
         aiming: menu.step() == Step::Direction,
+        range: menu.range(state),
         next: menu.has_next(),
         previous: menu.has_previous(),
     }
@@ -103,7 +121,7 @@ pub(super) async fn step(
         ProjectileStep::Choose(index) => match menu.as_mut() {
             None => Err("Choose a projectile ability first.".into()),
             Some(m) => match m.choose(state, index) {
-                Ok(None) => return publish(tx, Event::Projectile(Some(prompt(m)))),
+                Ok(None) => return publish(tx, Event::Projectile(Some(prompt(state, m)))),
                 Ok(Some(command)) => Ok(command),
                 Err(reason) => Err(reason),
             },
@@ -179,7 +197,9 @@ async fn query(
         return abandon(menu, reason, tx);
     }
     match menu.as_ref() {
-        Some(m) if m.step() != Step::Waiting => publish(tx, Event::Projectile(Some(prompt(m)))),
+        Some(m) if m.step() != Step::Waiting => {
+            publish(tx, Event::Projectile(Some(prompt(&connection.state, m))))
+        }
         _ => abandon(menu, "The server offered no projectile choices.".into(), tx),
     }
 }

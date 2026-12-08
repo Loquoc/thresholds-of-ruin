@@ -69,6 +69,8 @@ pub struct View {
     /// The shared status rows: attributes and place, then health, pools,
     /// gold, hunger, time, holds and combat state.
     pub status: [String; 2],
+    /// Structured owner-disclosed HUD facts (no string parsing required).
+    pub hud: HudFacts,
     pub hp: Option<(u64, u64)>,
     /// Owner-disclosed attributes; absent when the server withholds own stats.
     pub attributes: Option<AttributeView>,
@@ -95,6 +97,33 @@ pub struct View {
     pub activity: Activity,
     /// The current or most recent journey, as the server reports it.
     pub travel: Option<TravelStatus>,
+}
+
+/// One server-disclosed non-HP resource pool (e.g. Mana, Focus, Stamina).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourcePool {
+    pub id: String,
+    pub name: String,
+    pub balance: u32,
+    pub maximum: u32,
+    pub reserved: u32,
+}
+
+/// Structured owner-disclosed HUD facts derived directly from `Observation`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HudFacts {
+    pub level_name: Option<String>,
+    pub place_name: Option<String>,
+    pub goal: Option<String>,
+    pub gold: u128,
+    pub resources: Vec<ResourcePool>,
+    pub hunger_warning: Option<tor_client_common::status::HungerWarning>,
+    pub sequence: Option<String>,
+    pub attacking: Option<&'static str>,
+    pub travelling: bool,
+    pub dead: bool,
+    pub victorious: bool,
+    pub wizard: bool,
 }
 
 /// One update's contribution to the shared beat timeline, in its view's frame.
@@ -182,6 +211,10 @@ pub struct Carried {
     pub readable: bool,
     /// How a zappable device is aimed, when it can be zapped now.
     pub device: Option<DeviceActivation>,
+    /// Server-disclosed launcher range, when this item is a known projectile launcher.
+    pub launch_range: Option<ProjectileRangeView>,
+    /// Server-disclosed throw range, when this item has a known throw range.
+    pub throw_range: Option<ProjectileRangeView>,
 }
 
 /// How much retained history the history screen shows.
@@ -410,6 +443,16 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
                     device: affordance
                         .filter(|a| a.zappable)
                         .and_then(|a| a.device_activation),
+                    launch_range: o
+                        .known_item_uses
+                        .iter()
+                        .find(|u| u.item == item.id)
+                        .and_then(|u| u.launch_range),
+                    throw_range: o
+                        .known_item_uses
+                        .iter()
+                        .find(|u| u.item == item.id)
+                        .and_then(|u| u.throw_range),
                 }
             })
             .collect(),
@@ -438,6 +481,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
             }),
         narration: Vec::new(),
         status: tor_client_common::status::lines(state, &[]),
+        hud: extract_hud_facts(state),
         hp: o.combat.as_ref().map(|c| (c.hp, c.max_hp)),
         attributes: o
             .combat
@@ -713,6 +757,20 @@ impl View {
         self.cell_atmosphere(cell)
     }
 
+    /// Returns the equipped ranged projectile launcher (by server-disclosed
+    /// `launch_range`), if any is currently equipped and a projectile ability is disclosed.
+    pub fn equipped_ranged_launcher(&self) -> Option<(&Carried, &Ability)> {
+        let ability = self
+            .abilities
+            .iter()
+            .find(|a| a.target == AbilityTargetKind::DirectionalProjectile)?;
+        let weapon = self
+            .inventory
+            .iter()
+            .find(|item| item.equipped.is_some() && item.launch_range.is_some())?;
+        Some((weapon, ability))
+    }
+
     /// Current cell appearances followed by aligned remembered appearances.
     /// Remembered entries are unlit and carry no live door/item/actor targets.
     /// This iterator does not deduplicate repeated disclosed cell identities.
@@ -747,5 +805,101 @@ impl View {
                 seen: false,
                 lit: false,
             }))
+    }
+}
+
+fn extract_hud_facts(state: &ClientState) -> HudFacts {
+    let o = &state.state().observation;
+    let place_name = o
+        .places
+        .iter()
+        .filter_map(|place| {
+            o.visible_cells
+                .iter()
+                .filter(|c| c.key == place.key)
+                .map(|c| {
+                    let d = c.position;
+                    (d.x - o.position.x).pow(2) + (d.y - o.position.y).pow(2)
+                })
+                .min()
+                .map(|distance| (distance, place.name.clone()))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, name)| name);
+    let goal = o
+        .combat
+        .as_ref()
+        .and_then(|c| c.goal.as_ref())
+        .map(|goal| {
+            tor_client_common::narration::goal_text(
+                &goal.segments,
+                &tor_client_common::narration::neutral_control_name,
+            )
+        })
+        .filter(|text| !text.is_empty());
+    let gold: u128 = o
+        .inventory
+        .iter()
+        .filter(|item| item.known_currency == Some(CurrencyKind::Gold))
+        .map(|item| u128::from(item.quantity))
+        .sum();
+    let resources = o
+        .combat
+        .as_ref()
+        .and_then(|c| c.own_stats.as_ref())
+        .map(|stats| {
+            stats
+                .resources
+                .iter()
+                .map(|r| ResourcePool {
+                    id: r.resource.id.clone(),
+                    name: r.resource.name.clone(),
+                    balance: r.balance,
+                    maximum: r.maximum,
+                    reserved: r.reserved,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let sequence = o.combat.as_ref().and_then(|combat| {
+        let seq = combat.sequence.as_ref()?;
+        Some(format!(
+            "{} {}/{}",
+            if combat.preparation_active {
+                "Sequence"
+            } else {
+                "Paused"
+            },
+            seq.completed,
+            seq.total
+        ))
+    });
+    let attacking = o.combat.as_ref().and_then(|combat| {
+        if combat.sequence.is_some() || combat.dead || combat.victory {
+            return None;
+        }
+        combat.preparation_remaining.map(|_| {
+            if combat.preparation_active {
+                "Attacking"
+            } else {
+                "Attack paused"
+            }
+        })
+    });
+    HudFacts {
+        level_name: o.level_name.clone(),
+        place_name,
+        goal,
+        gold,
+        resources,
+        hunger_warning: tor_client_common::status::hunger_warning(o),
+        sequence,
+        attacking,
+        travelling: state
+            .travel()
+            .is_some_and(|t| t.phase == TravelPhase::Active),
+        dead: o.combat.as_ref().is_some_and(|c| c.dead),
+        victorious: o.combat.as_ref().is_some_and(|c| c.victory),
+        wizard: state.state().wizard_game,
     }
 }

@@ -107,25 +107,65 @@ fn shrink(
     }
 }
 
-/// Lets one finger act as the mouse the client already understands: it moves
-/// the pointer to the touch and holds the left button while it stays down.
+/// Multi-touch gesture & pointer bridge for tablet targets:
+/// - Two fingers: pinch-to-zoom and horizontal drag to orbit the camera.
+/// - One finger: acts as the left mouse button while down, keeping cursor
+///   position synced for tap, drag-and-drop, and touch drag-to-aim.
+#[derive(Default)]
+struct MultiTouch {
+    held: Option<u64>,
+    pinch_distance: Option<f32>,
+    orbit_center_x: Option<f32>,
+}
+
 fn touch(
     touches: Res<Touches>,
     profile: Res<RenderProfile>,
     governor: Res<ScaleGovernor>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut rig: Option<ResMut<crate::CameraRig>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut held: Local<Option<u64>>,
+    mut state: Local<MultiTouch>,
 ) {
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
-    // Touches arrive in screen pixels; a shrunken surface has fewer of them.
     let scale = governor.scale(&profile);
-    match *held {
+    let pressed: Vec<_> = touches.iter().collect();
+    if pressed.len() >= 2 {
+        // Cancel any single-finger click when a second finger lands.
+        if state.held.take().is_some() {
+            mouse.release(MouseButton::Left);
+        }
+        let a = pressed[0].position();
+        let b = pressed[1].position();
+        let dist = a.distance(b);
+        let center_x = (a.x + b.x) * 0.5;
+        if let (Some(prev_dist), Some(rig)) = (state.pinch_distance, rig.as_deref_mut()) {
+            let delta = dist - prev_dist;
+            if delta.abs() > 1.5 {
+                rig.distance = (rig.distance - delta * 0.035).clamp(4.0, 32.0);
+            }
+        }
+        if let (Some(prev_x), Some(rig)) = (state.orbit_center_x, rig.as_deref_mut()) {
+            let dx = center_x - prev_x;
+            if dx.abs() > 36.0 {
+                rig.facing += if dx > 0.0 { 1 } else { -1 };
+                state.orbit_center_x = Some(center_x);
+            }
+        } else {
+            state.orbit_center_x = Some(center_x);
+        }
+        state.pinch_distance = Some(dist);
+        return;
+    }
+    state.pinch_distance = None;
+    state.orbit_center_x = None;
+
+    match state.held {
         None => {
             if let Some(finger) = touches.iter_just_pressed().next() {
-                *held = Some(finger.id());
+                state.held = Some(finger.id());
                 window.set_cursor_position(Some(finger.position() * scale));
                 mouse.press(MouseButton::Left);
             }
@@ -134,7 +174,7 @@ fn touch(
             Some(finger) => window.set_cursor_position(Some(finger.position() * scale)),
             None => {
                 mouse.release(MouseButton::Left);
-                *held = None;
+                state.held = None;
             }
         },
     }

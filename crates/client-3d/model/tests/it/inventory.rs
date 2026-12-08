@@ -20,6 +20,8 @@ fn item(n: u8, name: &str, class: ItemClass) -> Carried {
         edible: false,
         readable: false,
         device: None,
+        launch_range: None,
+        throw_range: None,
     }
 }
 fn fixture() -> View {

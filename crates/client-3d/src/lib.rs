@@ -16,6 +16,8 @@ mod chrome;
 mod creatures;
 mod cursor;
 mod diagnostics;
+mod dock;
+mod drag;
 mod embedded;
 pub use embedded::install_scenarios;
 mod equipment;
@@ -89,8 +91,9 @@ use tor_protocol::{ActorId, ActorTarget, Direction, ItemClass, Position};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const HELP: &str = "WASD/arrows: move   Q/E: turn   wheel: zoom   click: act   G: pick up   Alt/F3: loot labels   \
-X: door   I: pack   Space: wait   R/F: up/down   P: return plane   M: map   Tab: control   Esc: close/quit";
+const HELP: &str = "Click/Arrows/Numpad/hjklyubn: move   RMB: bound skill   1-0: hotbar   s: search   f: fire   t: throw   z: zap   \
+i: pack+paperdoll   ,: pick up   o/c: open/close door   </>: stairs   ./Space: wait   Tab: automap   \
+F2/F3/middle-drag: turn   wheel: zoom   Alt/F4: loot labels   Ctrl+X/F10: stats   Ctrl+P: log   F6: control   Esc: close/quit";
 
 pub fn run() -> Result<(), Error> {
     run_with(std::env::args().skip(1).collect())
@@ -467,6 +470,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             setup,
             portrait::setup,
             hud::setup,
+            drag::setup,
             interact::setup,
             screen::setup,
             character::setup,
@@ -504,7 +508,13 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 settings::toggles,
             )
                 .chain(),
-            (pile_picker::update, interact::keys, hud::buttons)
+            (
+                pile_picker::update,
+                interact::keys,
+                hud::buttons,
+                dock::buttons,
+                loot_labels::clicks,
+            )
                 .chain()
                 .run_if(session::has_input),
             (
@@ -530,10 +540,12 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             )
                 .chain(),
             (
+                drag::update,
                 inventory::controls,
                 inventory::typing,
                 portrait::controls,
                 interact::panel,
+                equipment::draw_paperdoll,
                 chrome::skin,
                 chrome::scroll,
             )
@@ -559,6 +571,8 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 lighting::shade,
                 lighting::shade_models,
                 lighting::lamps,
+                dock::reconcile,
+                dock::draw,
                 hud::update,
                 loot_labels::show,
                 pile_picker::draw,
@@ -738,11 +752,37 @@ pub(crate) struct DormantActor {
     pub last_seen: u64,
 }
 
+/// Latest authoritative disclosure from the server, updated immediately on
+/// network arrival and used exclusively for command submission & admission
+/// checks — decoupled from the currently presented 3D scene (`Game::view`).
+#[derive(Clone, Default)]
+pub(crate) struct LiveAuthority {
+    pub shown: Option<tor_protocol::ReplyContext>,
+    pub can_act: bool,
+    pub has_control: bool,
+}
+
+impl LiveAuthority {
+    pub(crate) fn update(&mut self, view: &View) {
+        self.shown = Some(view.shown.clone());
+        self.can_act = view.can_act;
+        self.has_control = view.has_control;
+    }
+}
+
 /// What the window remembers between views.
 #[derive(Resource, Default)]
 struct Game {
     capture: Option<playtest_capture::Pending>,
     capture_serial: u64,
+    /// Authoritative server disclosure (immediate on receipt; never delayed).
+    authority: LiveAuthority,
+    /// Strict FIFO presentation queue of incoming views waiting for the active
+    /// walk leg to finish so `align`, cells, actors, items, HUD, and narration
+    /// commit together as one atomic unit.
+    presentation_queue: VecDeque<Box<View>>,
+    /// Set when explicit player input fast-forwards any queued presentation frames.
+    flush_presentation: bool,
     /// Added to observer-frame positions to give steady world positions.
     offset: IVec3,
     frame: tor_client_3d_model::SceneFrame,
@@ -814,9 +854,19 @@ struct Game {
     since_send: f32,
     /// Seconds of red torchlight left after taking a wound.
     hurt: f32,
+    /// Scheduled impact countdowns (seconds) before triggering `hurt` (`NoHurtBeforeImpact`).
+    pending_hurts: Vec<f32>,
 }
 
 impl Game {
+    /// Schedule the red hit flash to fire at the exact strike impact / flight arrival time.
+    pub(crate) fn schedule_hurt(&mut self, delay: f32) {
+        if delay <= 0.0 {
+            self.hurt = 0.35;
+        } else {
+            self.pending_hurts.push(delay);
+        }
+    }
     /// The state a new game starts from after leaving this one. Serials keep
     /// counting, so caches stamped with an earlier game's serial redraw.
     fn restarted(self) -> Self {
@@ -837,8 +887,9 @@ impl Game {
         }
         // Input waits until what already happened has been shown. Trying to act
         // early fast-forwards it; the next attempt acts on the caught-up scene.
-        if !self.playback.drained() {
+        if !self.playback.drained() || !self.presentation_queue.is_empty() {
             self.playback.skip();
+            self.flush_presentation = true;
             self.status = "Caught up. Act again.".into();
             return false;
         }
@@ -882,10 +933,12 @@ impl Game {
         };
         let started_with = settings::in_view(view);
         let hp = view.hp.map(|(hp, _)| hp);
-        let input = Input {
-            shown: view.shown.clone(),
-            command,
-        };
+        let shown = self
+            .authority
+            .shown
+            .clone()
+            .unwrap_or_else(|| view.shown.clone());
+        let input = Input { shown, command };
         if let Err(reason) = net.0.lock().unwrap().try_command(input) {
             self.status = reason.into();
             return false;
@@ -922,15 +975,17 @@ enum Aim {
         id: String,
         target: tor_protocol::AbilityTargetKind,
     },
-    /// A chosen projectile delivery: the next movement input fires it.
-    Projectile,
+    /// A chosen projectile delivery: the next movement input or cell click fires it.
+    Projectile {
+        range: Option<tor_protocol::ProjectileRangeView>,
+    },
 }
 
 impl Aim {
     fn cell(&self, offset: [i32; 3]) -> Option<Cmd> {
         match self {
             Self::Device(item) => Some(Cmd::ZapCell(*item, offset)),
-            Self::Projectile => Some(Cmd::Projectile(
+            Self::Projectile { .. } => Some(Cmd::Projectile(
                 tor_client_3d_model::ProjectileStep::FireCell(offset),
             )),
             Self::Ability {
@@ -948,9 +1003,9 @@ impl Aim {
         use tor_protocol::AbilityTargetKind as Kind;
         match self {
             Aim::Device(item) => Some(Cmd::Zap(*item, direction)),
-            Aim::Projectile => Some(Cmd::Projectile(tor_client_3d_model::ProjectileStep::Fire(
-                direction,
-            ))),
+            Aim::Projectile { .. } => Some(Cmd::Projectile(
+                tor_client_3d_model::ProjectileStep::Fire(direction),
+            )),
             Aim::Ability {
                 id,
                 target: Kind::SelfStep | Kind::DirectionalRay,
