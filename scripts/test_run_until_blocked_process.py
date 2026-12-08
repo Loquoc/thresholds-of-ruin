@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from stream_relay import PRESSURE_RECEIVE_BYTES, StreamRelay
 
-from process_harness import ProcessTestCase, SPECTATOR_TOKEN, TOKEN
+from process_harness import ProcessTestCase, SAVE_BEHIND_RETRIES, SPECTATOR_TOKEN, TOKEN
 
 # Retain the original gameplay coverage, but do not assume a turn's wire size.
 TURNS = 1500
@@ -245,6 +245,20 @@ class RunUntilBlockedProcesses(ProcessTestCase):
         self.assertEqual(restored["history"], boundary["history"])
         self.assertIsNone(self.act(resumed, {"type": "wait"})["error"])
 
+    def pressure_turn(self, player):
+        for _ in range(SAVE_BEHIND_RETRIES):
+            result = self.act(player, {"type": "wait"})
+            if not (result["error"] or "").startswith("SaveBehind:"):
+                self.assertIsNone(result["error"])
+                return result
+            # This wait was definitively rejected before admission. Drain on the
+            # same socket to preserve the connection budget and count only played turns.
+            saved = self.request(player, {"type": "save"})
+            if saved["error"] is not None:
+                self.assertTrue(saved["error"].startswith("SaveBehind:"), saved["error"])
+            self.assertIsNone(self.request(player, {"type": "observe"})["error"])
+        self.fail("Saving did not catch up during spectator pressure")
+
     def slow_spectator_recovery(self, *server_args):
         server = self.server(*server_args)
         player_relay = StreamRelay(self.address, measure_actor_facts=True)
@@ -269,8 +283,7 @@ class RunUntilBlockedProcesses(ProcessTestCase):
         # slot again. Delivery to the stalled spectator cannot gate these turns.
         final = None
         for turns in range(1, MAX_PRESSURE_TURNS + 1):
-            final = self.act(player, {"type": "wait"})
-            self.assertIsNone(final["error"])
+            final = self.pressure_turn(player)
             observed_bytes, largest_frame = player_relay.traffic()
             # Shared state, event and intention payloads must exceed TCP buffering
             # plus a full host message queue, one in-flight frame and the relay's

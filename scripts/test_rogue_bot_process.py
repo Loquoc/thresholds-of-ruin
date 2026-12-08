@@ -422,6 +422,27 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
                              capture_output=True, text=True, timeout=45)
         self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_bot_starts_on_the_disclosed_retrieval_floor(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        contents["manifest"]["levels"] = {
+            "names": {"vault": "Dungeon Level 27"}, "regions": {"1": "vault"},
+        }
+        self.check_policy_scenario(contents, "numbered-vault", """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Session
+
+with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    turn = game.wait_for_decision()
+    player.observe(turn)
+    assert player.depth == 27, player.depth
+    assert turn.cell.key in player.maps[27].cells
+    assert player.objective_stair_direction(returning=False) is None
+""")
+
     def test_player_api_interprets_real_observation_and_submits_wait(self):
         self.server(scenario=ROOT / "scenarios/rogue")
         self.install_bot_extension()
@@ -431,6 +452,7 @@ from tor_client_bot import ActivityPhase, Outcome, Session, Unequip, Wait
 
 with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
     turn = game.observe()
+    assert turn.level_name == "Dungeon Level 1", turn.level_name
     assert turn.can_act and turn.cell.offset == (0, 0, 0)
     assert 0 < turn.health.current <= turn.health.maximum
     assert any(item.quantity > 1 for item in turn.inventory)
@@ -806,7 +828,10 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     def test_bot_searches_a_sealed_landing_again_before_reporting_no_route(self):
         self.check_sealed_room(after_descent=True)
 
-    def check_sealed_room(self, *, after_descent):
+    def test_bot_rechecks_walls_on_a_deep_floor_with_no_known_stairs(self):
+        self.check_sealed_room(after_descent=False, starting_floor=17)
+
+    def check_sealed_room(self, *, after_descent, starting_floor=1):
         from discovery_package import write_package
         from rogue_o_matic_cohort import trace_report
         from utility_potions_package import fixture
@@ -814,6 +839,9 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         contents = fixture()
         contents["manifest"]["characters"][0]["loadout"] = []
         region, = contents["regions"]
+        contents["manifest"]["levels"] = {
+            "names": {"start": f"Dungeon Level {starting_floor}"}, "regions": {"1": "start"},
+        }
         region["actors"] = []
         region["walls"] = [[x, y, z] for x, y in ((0, 2), (2, 2), (1, 1), (1, 3)) for z in range(2)]
         if after_descent:
@@ -835,7 +863,7 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         turns = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(turns[-1]["terminal"], "no_disclosed_route")
         navigation = turns[-1]["navigation"]
-        depth = 2 if after_descent else 1
+        depth = 2 if after_descent else starting_floor
         self.assertEqual((navigation["floor"], navigation["visited_cells"]), (depth, 1))
         self.assertEqual(navigation["known_up_stairs"], 1 if after_descent else 0)
         self.assertEqual(navigation["known_down_stairs"], 0)
@@ -847,7 +875,7 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         self.assertEqual(navigation["searches_admitted"], searches)
         self.assertEqual(navigation["boundary_walls_by_direct_searches"], {str(searches): 4})
         self.assertGreater(searches, 0)
-        if after_descent:
+        if depth > 1:
             self.assertEqual(searches, 6)
         trace = self.directory / "trace.jsonl"
         trace.write_text(result.stdout, encoding="utf-8")
@@ -1156,6 +1184,78 @@ with Session.connect(sys.argv[1], token, 1) as game, Session.connect(sys.argv[1]
                                 env={**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "TOR_SERVER_TOKEN": TOKEN},
                                 text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_bot_arms_one_identified_confusion_scroll_before_exploring(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        character, = contents["manifest"]["characters"]
+        character.update(loadout=[{"archetype": "rogue.monster_confusion", "quantity": 2}],
+                         known_identities=["item.scroll.monster-confusion"])
+        contents["regions"][0]["actors"] = []
+        self.check_policy_scenario(contents, "arm-confusion", """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import ItemUse, Outcome, Session, UseItem
+
+with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    start = game.wait_for_decision()
+    player.observe(start)
+    scroll, = start.inventory
+    assert scroll.quantity == 2
+    action, reason = player.choose(start)
+    assert (action, reason) == (UseItem(scroll, ItemUse.READ), "arm_confusion"), (action, reason)
+    receipt = start.submit(action)
+    assert receipt.status is Outcome.CONFIRMED
+    player.admitted(start, action, receipt, reason=reason)
+    turn = game.wait_for_decision()
+    player.observe(turn)
+    assert turn.inventory[0].quantity == 1
+    assert player.choose(turn)[1] == "explore"
+""")
+
+    def test_bot_explores_away_from_a_measured_threat_when_another_frontier_is_open(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        region, = contents["regions"]
+        region["size"] = [7, 7, 2]
+        region["anchors"]["start"] = [3, 2, 0]
+        region["walls"] = [[x, y, z] for x in range(7) for y in range(7) for z in range(2)
+                           if y != 2 and (x != 3 or y < 2)]
+        region["actors"] = [{"archetype": "rogue.troll", "id": actor, "controller": "external",
+                             "at": [x, 2, 0], "turn_ticks": 1000000} for actor, x in ((3, 5), (4, 1))]
+        contents["manifest"]["characters"][0]["loadout"] = []
+        self.check_policy_scenario(contents, "explore-around-threat", """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Direction, Move, Outcome, Session, Wait
+
+address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
+with (Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as east_guard,
+      Session.connect(address, token, 4) as west_guard):
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    turn = game.wait_for_decision()
+    player.observe(turn)
+    foe = next(foe for foe in turn.hostiles if (2, 0, 0) in foe.cells)
+    memory = player.maps[player.depth]
+    east = turn.cell_at((1, 0, 0)).key
+    west = turn.cell_at((-3, 0, 0)).key
+    south = turn.cell_at((0, 4, 0)).key
+    memory.visited.update(memory.cells.keys() - {east, west, south})
+    assert player.choose(turn) == (Move(Direction.EAST), "explore")
+    player.opponents.damage_by_target[foe.target] = (turn.health.current + 1) // 2
+    move, reason = player.choose(turn)
+    assert (move, reason) == (Move(Direction.SOUTH), "explore"), (move, reason)
+    receipt = turn.submit(move)
+    assert receipt.status is Outcome.CONFIRMED
+    player.admitted(turn, move, receipt, reason=reason)
+    for guard in (east_guard, west_guard):
+        assert guard.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
+    arrived = game.wait_for_decision()
+    assert arrived.cell.key == turn.cell_at(move.direction.offset).key
+""")
 
     def test_stair_approach_breaks_contact_with_a_dangerous_attacker(self):
         self.check_safe_stair_route("guarded")
@@ -2236,6 +2336,36 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert not player.loot_goals(turn, turn.ground_items, returning=True).wanted
 """)
 
+    def test_route_to_a_pile_resumes_when_its_occupant_steps_off(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        room, = contents["regions"]
+        room["actors"][0].update(archetype="rogue.hobgoblin", at=[2, 2, 0], turn_ticks=1000000)
+        room["items"] = [{"id": 9, "archetype": "rogue.arrow", "at": [2, 2, 0]}]
+        self.check_policy_scenario(contents, "occupied-pile", """
+import os
+from tor_client_bot import Direction, FloorMap, Move, Outcome, Session, Wait
+
+address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
+with Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as guard:
+    memory = FloorMap()
+    turn = game.wait_for_decision()
+    memory.observe(turn)
+    pile, = turn.ground_items
+    goal = {pile.cell.key}
+    assert pile.cell in turn.cells_of(turn.hostiles[0])
+    assert memory.toward_avoiding_traps(turn, goal, max_steps=2) is None
+    assert turn.submit(Wait()).status is Outcome.CONFIRMED
+    assert guard.wait_for_decision().submit(Move(Direction.EAST)).status is Outcome.CONFIRMED
+    turn = game.wait_for_decision()
+    memory.observe(turn)
+    step = memory.toward_avoiding_traps(turn, goal, max_steps=2)
+    assert step == Move(Direction.EAST), step
+    assert turn.submit(step).status is Outcome.CONFIRMED
+    assert game.wait_for_decision().cell.key in goal
+""")
+
     def test_arrow_trip_stays_interrupted_after_the_guard_leaves_view(self):
         from utility_potions_package import fixture
 
@@ -2247,7 +2377,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
                     walls=[[x, 1, z] for x in range(17) if x != 7 for z in range(2)],
                     actors=[{"id": 3, "archetype": "rogue.hobgoblin", "at": [7, 0, 0],
                              "controller": "external", "turn_ticks": 1000000}],
-                    items=[{"id": 9, "archetype": "rogue.arrow", "at": [14, 2, 0]}])
+                    items=[{"id": 9, "archetype": "rogue.arrow", "at": [14, 2, 0]},
+                           {"id": 10, "archetype": "rogue.arrow", "at": [15, 2, 0]}])
         self.check_policy_scenario(contents, "arrow-trip-across-a-guarded-opening", """
 import os
 from rogue_player import Adventurer
@@ -2356,6 +2487,12 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_cli_collects_reachable_treasure_and_searches_a_dead_end_six_times(self):
+        self.check_dead_end_decisions(has_exit=False)
+
+    def test_cli_leaves_a_dead_end_for_a_disclosed_stair(self):
+        self.check_dead_end_decisions(has_exit=True)
+
+    def check_dead_end_decisions(self, *, has_exit):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -2365,20 +2502,34 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         region.update(anchors={"start": [3, 2, 0]}, actors=[], items=[
             {"id": 15, "archetype": "rogue.gold", "at": [3, 2, 0]}],
             walls=[[x, y, z] for x, y in ((3, 1), (3, 3), (4, 2)) for z in range(2)])
+        if has_exit:
+            region["anchors"]["down"] = [1, 2, 0]
+            contents["regions"].append({"id": 2, "name": "Below", "size": [5, 5, 2],
+                                        "chamber": True, "anchors": {"up": [2, 2, 0]}})
+            contents["manifest"]["stair_pairs"] = {"exit": {"upper": "1/down", "lower": "2/up"}}
         self.server(scenario=write_package(self, contents, "treasure-at-corridor-end"))
+        actions, terminal = self.play_to_budget(4 if has_exit else 8)
+        reasons = [action["reason"] for action in actions]
+        self.assertEqual(actions[0]["reachable_pickups"][0]["category"], "coin")
+        if has_exit:
+            self.assertEqual(reasons, ["take", "seek_stairs", "seek_stairs", "descend"])
+            self.assertEqual(terminal["max_depth"], 2)
+        else:
+            self.assertEqual(reasons, ["take", *(["search"] * 6), "explore"])
+            self.assertEqual({a["cell"] for a in actions[:7]}, {actions[0]["cell"]})
+            self.assertEqual({a["action"].get("id") for a in actions[1:7]}, {"rogue.search"})
+        self.assertTrue(all(a["previous_intention_phase"] == "resolved" for a in actions[1:]))
+
+    def play_to_budget(self, budget):
         self.install_bot_extension()
         run = subprocess.run([sys.executable, str(ROOT / "scripts/rogue_o_matic.py"), "--connect", self.address,
-                              "--budget", "8"], cwd=self.directory,
+                              "--budget", str(budget)], cwd=self.directory,
                              env={**os.environ, "PYTHONPATH": str(self.directory), "TOR_SERVER_TOKEN": TOKEN},
                              capture_output=True, text=True, timeout=55)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         *actions, terminal = map(json.loads, run.stdout.splitlines())
-        self.assertEqual([a["reason"] for a in actions], ["take", *(["search"] * 6), "explore"])
-        self.assertEqual(actions[0]["reachable_pickups"][0]["category"], "coin")
-        self.assertEqual({a["cell"] for a in actions[:7]}, {actions[0]["cell"]})
-        self.assertEqual({a["action"].get("id") for a in actions[1:7]}, {"rogue.search"})
-        self.assertTrue(all(a["previous_intention_phase"] == "resolved" for a in actions[1:]))
         self.assertEqual(terminal["terminal"], "action_budget")
+        return actions, terminal
 
     def test_fall_study_recognizes_the_trapdoor_from_the_admitted_step(self):
         from utility_potions_package import fixture
@@ -2545,21 +2696,68 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert arrived.cell.key == end and player.search_dead_end(arrived, player.maps[player.depth])
 """)
 
+    def test_cli_discovers_the_closed_branch_before_leaving_a_corridor_junction(self):
+        self.check_discovered_door(start_x=3, walls=[(2, 1), (2, 3), (4, 1), (4, 3)], dc=10, enter=True)
+
     def test_cli_opens_a_concealed_corridor_door_after_the_search_that_reveals_it(self):
+        self.check_discovered_door(start_x=3, walls=[(3, 1), (3, 3)], dc=10)
+
+    def test_completed_searches_limit_the_second_pass_in_a_sealed_corridor(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        character, = contents["manifest"]["characters"]
+        character["loadout"] = []
+        region, = contents["regions"]
+        region.update(actors=[], walls=[[x, y, z] for x in range(7) for y in range(5) for z in range(2)
+                                       if y != 2 or x not in (1, 2, 3, 4)],
+                      doors=[{"id": 1, "at": [3, 2, 0], "height": 2, "open": False, "concealment": {"dc": 100}}])
+        self.check_policy_scenario(contents, "second-pass-corridor-search", """
+import os
+from collections import Counter
+from rogue_player import Adventurer
+from rogue_runner import play
+from tor_client_bot import Session
+
+player = Adventurer(26, "item.amulet.amulet-of-yendor", depth=10)
+rows = []
+with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
+    report = play(game, player, 100, rows.append)
+assert report["terminal"] == "no_disclosed_route", report
+searches = Counter(row["cell"] for row in rows if (row.get("action") or {}).get("id") == "rogue.search")
+assert sorted(searches.values()) == [12, 12], searches
+""")
+
+    def test_cli_opens_the_only_way_out_as_soon_as_search_reveals_it(self):
+        reveal = self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18, seed=50, floor=17)
+        self.assertEqual(reveal, 4)
+
+    def test_amulet_carrier_searches_for_a_missing_upstairs_behind_a_door(self):
+        self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18,
+                                   seed=50, floor=17, carrying=True)
+
+    def check_discovered_door(self, *, start_x, walls, dc, seed=42, floor=1, carrying=False, enter=False):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
         contents = fixture()
         contents["manifest"]["characters"][0]["loadout"] = []
+        contents["manifest"]["levels"] = {"names": {"level": f"Dungeon Level {floor}"}, "regions": {"1": "level"}}
         region, = contents["regions"]
-        region.update(anchors={"start": [3, 2, 0]}, actors=[],
-                      walls=[[3, y, z] for y in (1, 3) for z in range(2)],
-                      doors=[{"id": 1, "at": [4, 2, 0], "height": 2, "open": False,
-                              "concealment": {"dc": 10}}])
-        self.server(scenario=write_package(self, contents, "discover-corridor-door"))
+        region.update(anchors={"start": [start_x, 2, 0]}, actors=[],
+                      walls=[[x, y, z] for x, y in walls for z in range(2)],
+                      doors=[{"id": 1, "at": [start_x + 1, 2, 0], "height": 2, "open": False,
+                              "concealment": {"dc": dc}}])
+        if carrying:
+            contents["manifest"]["characters"][0]["loadout"] = [{"archetype": "rogue.amulet_of_yendor", "quantity": 1}]
+            region["anchors"]["up"] = [start_x + 2, 2, 0]
+            contents["regions"].append({"id": 2, "name": "Upper landing", "size": [3, 3, 2],
+                                        "chamber": True, "anchors": {"down": [1, 1, 0]}})
+            contents["manifest"]["stair_pairs"] = {"exit": {"upper": "2/down", "lower": "1/up"}}
+        self.server(scenario=write_package(self, contents, "discover-corridor-door"), seed=seed)
         self.install_bot_extension()
         run = subprocess.run([sys.executable, str(ROOT / "scripts/rogue_o_matic.py"), "--connect", self.address,
-                              "--budget", "7", "--record-decisions"], cwd=self.directory,
+                              "--budget", "12", "--record-decisions"], cwd=self.directory,
                              env={**os.environ, "PYTHONPATH": str(self.directory), "TOR_SERVER_TOKEN": TOKEN},
                              capture_output=True, text=True, timeout=55)
         self.assertEqual(run.returncode, 1, run.stderr)
@@ -2581,6 +2779,11 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.assertEqual(opened["action"]["type"], "set_door", opened["reason"])
         self.assertEqual(rows[reveal + 1]["previous_intention_phase"], "resolved")
         self.assertTrue(any(d["id"] == opened["action"]["door"] and d["open"] for d in doors(rows[reveal + 1])))
+        if enter:
+            self.assertEqual(rows[reveal + 2]["cell"], entrance["key"])
+        if carrying:
+            self.assertTrue(any(row.get("reason") == "ascend" for row in rows), [row.get("reason") for row in rows])
+        return reveal
 
     def test_bot_frees_a_cursed_finger_to_wear_a_better_ring(self):
         from utility_potions_package import fixture
@@ -4410,6 +4613,12 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_bot_launches_at_a_dangerous_enemy_from_a_clear_distance(self):
+        self.check_archer_opening(distance=4)
+
+    def test_bot_launches_from_the_outer_half_of_a_shortbows_short_range(self):
+        self.check_archer_opening(distance=12)
+
+    def check_archer_opening(self, distance):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -4420,8 +4629,9 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
                                 {"archetype": "rogue.arrow", "quantity": 3}]
         character["known_identities"].extend(("item.weapon.shortbow", "item.weapon.arrow"))
         region, = contents["regions"]
+        region["size"][0] = max(region["size"][0], distance + 3)
         region["actors"] = [{"archetype": "rogue.wraith", "id": 3, "controller": "external",
-                             "at": [5, 2, 0], "turn_ticks": 1000000}]
+                             "at": [1 + distance, 2, 0], "turn_ticks": 1000000}]
         server = self.server(scenario=write_package(self, contents, "rogue-bot-ranged-opening"))
         self.install_bot_extension()
         code = """
@@ -4488,6 +4698,35 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     piles = {ground.cell.key for ground in turn.ground_items if ground.item.category in {"weapon", "coin"}}
     assert turn.hostiles and len(piles) == 2
     assert piles <= player.supplies_guarded_until.keys(), (piles, player.supplies_guarded_until)
+""")
+
+    def test_bot_readies_its_shortbow_while_the_room_is_clear(self):
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        character, = contents["manifest"]["characters"]
+        names = ("mace", "shortbow", "arrow")
+        character.update(loadout=[{"archetype": f"rogue.{name}", "quantity": 1} for name in names],
+                         known_identities=[f"item.weapon.{name}" for name in names])
+        region, = contents["regions"]
+        region.update(items=[], actors=[])
+        self.check_policy_scenario(contents, "prepare-bow", """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Equip, Outcome, Session
+
+with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
+    turn = game.wait_for_decision()
+    assert not turn.hostiles
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    player.observe(turn)
+    action, reason = player.choose(turn)
+    assert isinstance(action, Equip) and reason == "equip_bow", (action, reason)
+    assert turn.submit(action).status is Outcome.CONFIRMED
+    turn = game.wait_for_decision()
+    assert turn.equipment[action.slot.index].occupant.identity == "item.weapon.shortbow"
+    player.observe(turn)
+    assert player.choose(turn)[1] != "change_weapon"
 """)
 
     def test_bowless_bot_with_arrows_readies_its_mace_at_medium_range(self):
@@ -4744,6 +4983,23 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         )
         server.stop(save=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_cli_opens_a_late_discovered_door_and_reaches_the_next_floor(self):
+        from discovery_package import fixture, write_package
+
+        contents = fixture(dc=15)
+        region, = contents["regions"]
+        region.update(anchors={"start": [2, 2, 0], "down": [4, 2, 0]}, traps=[])
+        region["walls"].extend([x, y, z] for x, y in ((1, 2), (2, 1), (2, 3)) for z in range(2))
+        contents["regions"].append({"id": 2, "name": "Landing", "size": [3, 3, 2],
+                                    "chamber": True, "anchors": {"up": [1, 1, 0]}})
+        contents["manifest"]["stair_pairs"] = {"exit": {"upper": "1/down", "lower": "2/up"}}
+        # From this enclosed start, the fourth search reveals the only exit.
+        self.server(scenario=write_package(self, contents, "late-discovered-exit"), seed=20)
+        actions, terminal = self.play_to_budget(8)
+        self.assertEqual([a["action"]["type"] for a in actions[:5]], ["use_ability"] * 4 + ["set_door"])
+        self.assertTrue(all(a["action"]["id"] == "rogue.search" for a in actions[:4]))
+        self.assertEqual(terminal["max_depth"], 2)
 
     def test_bot_checks_a_possible_connection_to_the_remembered_up_stair(self):
         self.check_remembered_stair_connection(returning=True)

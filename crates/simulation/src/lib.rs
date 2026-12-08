@@ -792,6 +792,8 @@ pub struct Game {
     trap_resolution: Option<traps::TrapResolution>,
     body_return_finalization: polymorph::BodyReturnFinalization,
     host_region_continuation: bool,
+    /// Transient compatibility mode while verifying a recorded intention failure.
+    replaying_intention_failure: bool,
     /// Plane rules and stays; `None` for games that declare no planes.
     planes: Option<planes::PlaneState>,
     /// Persisted scenario script values; `None` for unscripted games.
@@ -847,6 +849,7 @@ impl Clone for Game {
             trap_resolution: self.trap_resolution.clone(),
             body_return_finalization: self.body_return_finalization.clone(),
             host_region_continuation: self.host_region_continuation,
+            replaying_intention_failure: self.replaying_intention_failure,
             planes: self.planes.clone(),
             script: self.script.clone(),
             hook_mask: self.hook_mask,
@@ -1034,6 +1037,7 @@ impl Game {
             trap_resolution: None,
             body_return_finalization: Default::default(),
             host_region_continuation: false,
+            replaying_intention_failure: false,
             planes: None,
             script: None,
             hook_mask: 0,

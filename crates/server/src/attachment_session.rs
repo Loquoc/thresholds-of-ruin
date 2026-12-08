@@ -197,6 +197,7 @@ impl Service {
                         self.engine.request_receipt(&result),
                     )));
                 }
+                self.require_write_capacity()?;
                 let upload = self
                     .attachments
                     .get(&id)

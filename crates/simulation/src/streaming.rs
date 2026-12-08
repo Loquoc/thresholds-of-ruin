@@ -1076,7 +1076,7 @@ impl Game {
             let contributions = cache
                 .contributions
                 .get_or_insert_with(|| self.region_contributions());
-            let indexed = contributions.requirements(active, loaded);
+            let indexed = contributions.requirements(self, active, loaded);
             need.active.extend(indexed.active);
             need.loaded.extend(indexed.loaded);
         } else {

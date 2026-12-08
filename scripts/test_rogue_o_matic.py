@@ -1356,6 +1356,68 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             turn = player_turn([here, nearby], inventory=pack, ground=[{**nearby, "item": armor, "reachable": False}])
             self.assertEqual(choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn), decision)
 
+    def test_confusion_scroll_preparation_waits_for_a_successful_physical_hit(self):
+        from tor_client_bot import CombatReport, ItemUse, Result, UseItem
+
+        scroll = {"id": "scroll", "name": "monster confusion", "identity": "item.scroll.monster-confusion",
+                  "class": "scroll", "identified": True, "quantity": 2}
+        turn = player_turn([cell("here")], inventory=[scroll],
+                           interactions={"inventory": [{"item": "scroll", "readable": True}]})
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        use = UseItem(turn.inventory[0], ItemUse.READ)
+        expected = (use, "arm_confusion")
+        self.assertEqual(player.prepare(turn), expected)
+        receipt = Result.from_reply({"status": "confirmed", "receipt": read_activity()})
+        player.admitted(turn, use, receipt, reason="arm_confusion")
+        for ability, outcome, rearm in (("basic_melee", "miss", False), ("rogue.search", "applied", False),
+                                        ("basic_melee", "applied", True)):
+            events = ({"type": "ability", "caster": "player", "target": "foe", "ability": {"id": ability},
+                       "strike": 0, "outcome": outcome},)
+            player.observe(turn, CombatReport("player", events))
+            self.assertEqual(player.prepare(turn), expected if rearm else None)
+
+        for phase in ("cancelled", "failed"):
+            with self.subTest(phase=phase):
+                player.admitted(turn, use, receipt, reason="arm_confusion")
+                after = Turn({**json.loads(turn.recording()), "finished_intentions": [read_activity(phase)]})
+                player.observe(after)
+                self.assertEqual(player.prepare(after), expected)
+
+        player.admitted(turn, use, receipt, reason="arm_confusion")
+        used = player_turn([cell("here")], inventory=[{**scroll, "quantity": 1}],
+                           interactions={"inventory": [{"item": "scroll", "readable": True}]})
+        after = Turn({**json.loads(used.recording()), "finished_intentions": [read_activity("cancelled")]})
+        player.observe(after)
+        self.assertIsNone(player.prepare(after))
+
+    def test_exploration_preserves_clearance_from_a_measured_threat(self):
+        cells = [cell(str(x), x) for x in range(-2, 3)]
+        foe = {"id": "foe", "name": "heavy hitter", "position": cells[-1]["position"]}
+        turn = player_turn(cells, actors=[foe], hostiles=["foe"], combat={"hp": 20, "max_hp": 20})
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        memory = player.maps[player.depth]
+        memory.visited.update({"-1", "2"})
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.EAST))
+        player.opponents.damage_by_target["foe"] = 10
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.WEST))
+        memory.visited.add("-2")
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.EAST))
+
+    def test_exploration_routes_past_two_guarded_frontiers_to_an_open_one(self):
+        cells = [tile(x, 0) for x in range(-3, 3)] + [tile(0, y) for y in range(1, 5)]
+        foes = [{"id": name, "name": name, "position": tile(x, 0)["position"]}
+                for name, x in (("brute", 2), ("guard", -2))]
+        turn = player_turn(cells, actors=foes, hostiles=["brute", "guard"], combat={"hp": 20, "max_hp": 20})
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        memory = player.maps[player.depth]
+        memory.visited.update(memory.cells.keys() - {"1,0", "-3,0", "0,4"})
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.EAST))
+        player.opponents.damage_by_target["brute"] = 10
+        self.assertEqual(player.explore_frontier(turn, memory), Move(Direction.SOUTH))
+
     def test_exploration_continues_to_a_nearby_frontier_before_doubling_back(self):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
         west = player_turn([cell("west"), cell("here", 1)])
@@ -1414,6 +1476,26 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 self.assertEqual(address, "127.0.0.1:9000")
             connect.assert_called_once()
             process.return_value.stop.assert_called_once_with(save=False)
+
+    def test_disclosed_depth_keeps_trapdoor_landings_on_their_own_map(self):
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+
+        def observe(key, label, tick):
+            picture = state([cell(key)])
+            picture["observation"].update(level_name=label, tick=str(tick))
+            player.observe(Turn({"state": picture, "readiness": {"admission": True}}))
+
+        observe("upper", "Dungeon Level 25", 100)
+        observe("below", "Dungeon Level 27", 300)
+        self.assertEqual(player.depth, 27)
+        self.assertIsNone(player.objective_stair_direction(returning=False))
+        self.assertEqual(set(player.maps[25].cells), {"upper"})
+        self.assertEqual(set(player.maps[27].cells), {"below"})
+        self.assertEqual(player.travel_times.entered_at, 300)
+        observe("unlabelled", None, 400)
+        observe("named", "Lower Vault", 500)
+        self.assertEqual(player.depth, 27)
+        self.assertEqual(player.travel_times.entered_at, 300)
 
     def test_fall_study_remembers_the_step_destination_and_routes_the_amulet_around_it(self):
         from rogue_fall_study import FallExplorer
@@ -2344,6 +2426,19 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 player.search_history.admissions["here"] += 1
                 self.assertIsNone(player.search(turn, memory, returning=False, wall_limit=limit))
 
+    def test_deep_floor_without_stairs_retries_wall_search(self):
+        ability = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
+                   "basic_attack": False, "reach": {"kind": "self_only"}, "target_kind": "self_only"}
+        turn = player_turn([cell("here"), cell("wall", 1, wall=True)], abilities=[ability])
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.depth = 17
+        player.observe(turn)
+        player.search_history.admissions["here"] = 4
+        for returning in (False, True):
+            with self.subTest(returning=returning):
+                self.assertEqual(player.explore(turn, player.maps[17], returning=returning),
+                                 (UseAbility(turn.abilities[0]), "search"))
+
     def test_equivalent_wall_searches_prefer_a_route_outside_recent_danger(self):
         ability = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
                    "basic_attack": False, "reach": {"kind": "self_only"}, "target_kind": "self_only"}
@@ -2686,7 +2781,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         bow = {"id": "bow", "identity": "item.weapon.shortbow", "name": "bow", "class": "weapon",
                "quantity": 1, "identified": True}
         arrow = {**bow, "id": "spent", "identity": "item.weapon.arrow"}
-        ground = [{**hall[-1], "item": arrow, "reachable": False}]
+        ground = [{**tile, "item": arrow, "reachable": False} for tile in hall[-2:]]
         quiet = player_turn(hall, inventory=[bow], ground=ground)
         action, reason = choose(player, quiet)
         self.assertEqual((action, reason), (Move(Direction.EAST), "recover_arrows"))
@@ -2696,7 +2791,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(choose(player, quiet), (Move(Direction.DOWN), "descend"))
         # Seeing the same pile nearby with no foe in view clears the warning.
         close = [cell(str(i), i - 7) for i in range(6, 10)]
-        sighting = player_turn(close, inventory=[bow], ground=[{**close[-1], "item": arrow, "reachable": False}])
+        sighting = player_turn(close, inventory=[bow], ground=[{**close[-2], "item": arrow, "reachable": False}])
         self.assertEqual(choose(player, sighting), (Move(Direction.EAST), "recover_arrows"))
 
     def test_returning_archer_remembers_which_of_two_piles_was_interrupted(self):
@@ -2832,6 +2927,26 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         with patch.object(turn, "_projectile_pages", return_value=()) as query:
             self.assertIsNone(player.ranged_combat(turn, []))
             query.assert_not_called()
+
+    def test_ranged_queries_reach_the_equipped_launchers_short_range(self):
+        slot = {"id": "weapon", "name": "Weapon"}
+        bow = {"id": "bow", "name": "bow", "identity": "item.weapon.shortbow", "class": "weapon",
+               "identified": True, "quantity": 1}
+        arrow = {"id": "arrow", "name": "arrow", "identity": "item.weapon.arrow", "class": "weapon",
+                 "identified": True, "quantity": 3}
+        aim = {"id": "shoot", "name": "shoot", "target_kind": "directional_projectile", "reach": {"kind": "projectile"},
+               "basic_attack": False, "cooldown_remaining": "0", "cost": None}
+        for distance, queried in ((16, True), (17, False)):
+            with self.subTest(distance=distance):
+                far = cell("target", distance)
+                foe = {"id": "foe", "name": "foe", "position": far["position"]}
+                turn = player_turn([cell("here"), far], inventory=[bow, arrow], actors=[foe], hostiles=["foe"],
+                                   abilities=[aim], interactions={"slots": [slot], "inventory": [
+                                       {"item": "bow", "slot": slot, "equipped_slot": 0}]},
+                                   known_item_uses=[{"item": "bow", "launch_range": {"short_cells": 16, "long_cells": 64}}])
+                with patch.object(turn, "_projectile_pages", return_value=()) as query:
+                    self.assertIsNone(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY).ranged_combat(turn, []))
+                    self.assertEqual(query.called, queried)
 
     def test_projectile_selection_orders_delivery_then_range_and_preserves_ties(self):
         from dataclasses import replace
@@ -3002,6 +3117,28 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                     self.assertEqual(decision, (UseItem(turn.inventory[2], ItemUse.READ), "remove_weapon_curse"))
                 else:
                     self.assertNotEqual(decision[1], "remove_weapon_curse")
+
+    def test_quiet_weapon_choice_depends_on_available_arrows(self):
+        slot = {"id": "weapon", "name": "Weapon"}
+        weapons = [{"id": name, "name": name, "identity": f"item.weapon.{name}",
+                    "identified": True, "quantity": 1} for name in ("shortbow", "mace")]
+        offers = [{"item": item["id"], "slot": slot} for item in weapons]
+        arrow = {"id": "arrow", "name": "arrow", "identity": "item.weapon.arrow", "identified": True, "quantity": 1}
+        for ammunition, expected in (([arrow], "shortbow"), ([], "mace")):
+            with self.subTest(expected=expected):
+                turn = player_turn([cell("here", down=True)], inventory=weapons + ammunition,
+                                   interactions={"slots": [slot], "inventory": offers})
+                action, _ = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)
+                self.assertEqual(action.item.target, expected)
+
+        # An equipped weapon stays ready while the player has ammunition for the bow.
+        for worn in weapons:
+            with self.subTest(worn=worn["id"]):
+                equipped = [dict(offer, equipped_slot=0) if offer["item"] == worn["id"] else offer
+                            for offer in offers]
+                turn = player_turn([cell("here", down=True)], inventory=weapons + [arrow],
+                                   interactions={"slots": [slot], "inventory": equipped})
+                self.assertEqual(choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)[1], "descend")
 
     def test_readies_a_melee_weapon_when_a_foe_closes_even_with_arrows_left(self):
         from tor_client_bot import Unequip
@@ -5347,6 +5484,47 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             player.admitted(turn, action)
         self.assertEqual(player.choose(turn), (None, "no_disclosed_route"))
 
+    def test_explores_a_new_doorway_before_searching_the_end_again(self):
+        from tor_client_bot import OpenDoor
+
+        for opened in (False, True):
+            with self.subTest(opened=opened):
+                doorway = {**cell("exit", 1), "door": {"id": "gate", "open": opened, "reachable": True}}
+                turn = search_turn([cell("end"), doorway, cell("west", -1, wall=True),
+                                    cell("north", y=-1, wall=True), cell("south", y=1, wall=True)])
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+                step = Move(Direction.EAST) if opened else OpenDoor(turn.cell_at((1, 0, 0)).door)
+                self.assertEqual(choose(player, turn), (step, "explore"))
+                player.maps[1].visited.add("exit")
+                self.assertEqual(player.choose(turn), (UseAbility(turn.abilities[0]), "search"))
+
+    def test_leaves_a_dead_end_when_the_route_to_the_downstairs_is_known(self):
+        turn = search_turn([cell("end"), cell("hall", -1), cell("stairs", -2, down=True),
+                            cell("east", 1, wall=True), cell("north", y=-1, wall=True), cell("south", y=1, wall=True)])
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        self.assertEqual(choose(player, turn), (Move(Direction.WEST), "seek_stairs"))
+
+    def test_exhausted_search_retries_walls_on_return_and_after_a_stairless_arrival(self):
+        amulet = {"id": "relic", "identity": DEFAULT_OBJECTIVE_IDENTITY, "name": AMULET,
+                  "class": "amulet", "quantity": 1, "identified": True}
+        for returning in (True, False):
+            with self.subTest(returning=returning):
+                turn = search_turn([cell("here", down=returning), cell("wall", 1, wall=True), cell("west", -1),
+                                    cell("north", y=-1), cell("south", y=1)], inventory=[amulet] if returning else [])
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=4)
+                player.observe(turn)
+                memory = player.maps[4]
+                memory.visited.update(memory.cells)
+                history = player.search_history
+                history.admissions.update(dict.fromkeys(memory.cells, 6))
+                history.admissions["here"] = 3
+                history.wall_searches["wall"] = 3
+                for _ in range(3):
+                    action, reason = player.choose(turn)
+                    self.assertEqual((action, reason), (UseAbility(turn.abilities[0]), "search"))
+                    player.admitted(turn, action)
+                self.assertEqual(player.choose(turn), (None, "no_disclosed_route"))
+
     def test_missing_descent_allows_extra_searches_with_a_foe_outside_contact(self):
         cells = [cell("here", up=True), cell("wall", 1, wall=True), cell("west", -1),
                  cell("north", y=-1), cell("south", y=1), cell("far", -2)]
@@ -5418,6 +5596,65 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                     player.admitted(turn, action, receipt, reason=reason)
                 self.assertEqual(choose(player, turn)[1], "explore")
                 self.assertEqual(player.search_history.wall_searches["east"], 6)
+
+    def test_exploration_tests_the_closed_branch_of_a_corridor_junction(self):
+        room = [tile(x, y, wall=bool(x and y) or (x, y) == (1, 0))
+                for x in range(-1, 2) for y in range(-1, 2)]
+        turn = search_turn(room)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        for _ in range(3):
+            action, reason = choose(player, turn)
+            self.assertEqual((action, reason), (UseAbility(turn.abilities[0]), "search"))
+            player.admitted(turn, action, reason=reason)
+        self.assertEqual(choose(player, turn)[1], "explore")
+
+        # An open corner indicates room space rather than three narrow branches.
+        room[0] = tile(-1, -1)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        self.assertEqual(choose(player, search_turn(room))[1], "explore")
+
+    def test_explorer_steps_through_the_door_it_opened_before_an_equal_frontier(self):
+        from tor_client_bot import OpenDoor
+
+        room = [tile(x, y, wall=bool(x and y)) for x in range(-1, 2) for y in range(-1, 2)]
+        entrance = next(cell for cell in room if cell["key"] == "1,0")
+        entrance["door"] = {"id": "entrance", "reachable": True, "open": False}
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        turn = search_turn(room)
+        player.observe(turn)
+        player.admitted(turn, OpenDoor(turn.cell_at((1, 0, 0)).door), reason="explore")
+        entrance["door"]["open"] = True
+        opened = search_turn(room)
+        player.observe(opened)
+        self.assertEqual(player.explore_frontier(opened, player.maps[player.depth]), Move(Direction.EAST))
+        player.maps[player.depth].visited.add("1,0")
+        self.assertNotEqual(player.explore_frontier(opened, player.maps[player.depth]), Move(Direction.EAST))
+
+    def test_dead_end_search_yields_to_an_unvisited_door(self):
+        door = {**cell("door", 1), "door": {"open": False, "reachable": True, "id": "exit"}}
+        turn = search_turn([cell("landing"), door, tile(-1, 0, wall=True),
+                            tile(0, -1, wall=True), tile(0, 1, wall=True)])
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        memory = player.maps[player.depth]
+        self.assertIsNone(player.search_dead_end(turn, memory))
+        memory.visited.add("door")
+        self.assertEqual(player.search_dead_end(turn, memory), UseAbility(turn.abilities[0]))
+
+    def test_exhausted_corridor_ends_get_a_bounded_second_pass(self):
+        hall = [tile(x, y, wall=(y != 0 or x in (-1, 2))) for x in range(-1, 3) for y in range(-1, 2)]
+        turn = search_turn(hall)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=10)
+        player.observe(turn)
+        memory = player.maps[10]
+        memory.visited.update(memory.cells)
+        for key in (turn.cell.key, turn.cell_at((1, 0, 0)).key):
+            player.search_history.admissions[key] = 12
+            player.search_history.completed_end_searches[key] = 12
+        player.search_history.completed_end_searches[turn.cell.key] = 6
+        self.assertEqual(player.choose(turn), (UseAbility(turn.abilities[0]), "search"))
+        player.search_history.completed_end_searches[turn.cell.key] = 12
+        self.assertEqual(player.choose(turn), (None, "no_disclosed_route"))
 
     def test_searches_closed_corridor_end_six_times_before_exploring_elsewhere(self):
         import json

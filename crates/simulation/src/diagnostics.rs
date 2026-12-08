@@ -142,6 +142,7 @@ work_counters! {
     awareness_subject_candidates => awareness_subject_candidates(count),
     /// Derived proof work, separate from logical scheduler/observer coverage.
     preparation_residency_proof_hits => preparation_residency_proof_hit(),
+    streaming_actor_region_queries => streaming_actor_region_query(),
     region_contribution_actor_rebuilds => region_contribution_actor_rebuild(),
     region_contribution_item_rebuilds => region_contribution_item_rebuild(),
     region_contribution_bucket_visits => region_contribution_bucket_visit(),

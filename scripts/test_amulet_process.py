@@ -43,6 +43,7 @@ class AmuletProcesses(ProcessTestCase):
     # Current history is repeated in frames even with map memory omitted. These
     # measured diagnostic allowances retain all work/time bounds and assertions.
     limits = {
+        "test_airborne_entry_relocates_the_same_amulet_on_ground": (64, 2000, 16 * 1024 * 1024, 120),
         "test_unique_identity_revisits_source_free_restore_and_headless_surface_escape":
             (384, 40000, 64 * 1024 * 1024, 240),
         "test_unique_identity_revisits_source_free_restore_and_text_surface_escape":
@@ -123,10 +124,14 @@ class AmuletProcesses(ProcessTestCase):
         self.assertTrue(any(item["identity"] == "item.amulet.fixture-retrieval" for item in rows))
         self.assertSpectatorStateEqual(actual, owner)
 
-    def fixture(self, start_depth=26):
+    def fixture(self, start_depth=26, *, single_cell=False):
         manifest = copy.deepcopy(encounter_sources()["manifest"])
         selected = next(row for row in manifest["characters"] if row["id"] == ACTOR)
         selected["anchor"] = f"dungeon/{start_depth}/up"
+        if single_cell:
+            # A one-cell actor fits at either height in the two-cell-high room.
+            selected["creature"].pop("body_package")
+            selected["body"].update(cells=[[0, 0, 0]], eye=[0, 0, 0])
         selected["creature"]["nutrition"] = {"kind": "exempt"}
         selected["known_identities"].append("item.amulet.fixture-retrieval")
         manifest.update(id="amulet-process", default_character=ACTOR, characters=[selected])
@@ -297,6 +302,24 @@ class AmuletProcesses(ProcessTestCase):
         self.assertTrue(all(event == {"type": "escaped"} for event in escapes))
         self.assertEqual(events[-1], {"type": "escaped"})
         self.assertFalse(escaped["state"]["wizard_game"])
+
+    @non_graphical
+    def test_airborne_entry_relocates_the_same_amulet_on_ground(self):
+        self.server("--checkpoint-interval", 1, scenario=self.fixture(single_cell=True),
+                    character=ACTOR, wizard=True)
+        player, _ = self.client()
+        created, = self.retrieval_receipts(player)
+        self.assertIsNone(self.act(player, {"type": "move", "direction": "up"})["error"])
+
+        # Re-enter a known clear column one cell above the ground, as on a trapdoor fall.
+        ground = created["result"]["at"]
+        pos = ground["position"]
+        self.wizard_command(self.wizard(), f"teleport {ACTOR} {ground['region']} {pos['x']} {pos['y']} 1")
+        returned = self.retrieval_receipts(player)[-1]
+        self.assertEqual(returned["scope"], created["scope"])
+        self.assertEqual(returned["result"]["kind"], "relocated")
+        self.assertEqual(returned["result"]["item"], created["result"]["item"])
+        self.assertEqual(returned["result"]["at"]["position"]["z"], 0)
 
     @non_graphical
     def test_unique_identity_revisits_source_free_restore_and_headless_surface_escape(self):

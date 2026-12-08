@@ -2220,12 +2220,6 @@ impl Service {
         self.disconnect_with(id, DisconnectMode::Drain);
     }
 
-    /// Whether this stream still owns session state. Deferred ingress must not
-    /// retain requests after explicit, output-pressure or lifecycle disconnects.
-    pub(crate) fn is_connected(&self, id: u64) -> bool {
-        self.clients.contains_key(&id)
-    }
-
     pub(crate) fn disconnect(&mut self, id: u64) {
         self.settled_views = None;
         self.disconnect_with(id, DisconnectMode::Abort);
@@ -2265,6 +2259,17 @@ impl Service {
     /// Saving is behind schedule: play is held until the writer catches up.
     pub(crate) fn saving_overdue(&self) -> bool {
         self.engine.save_status().overdue
+    }
+
+    /// Existing receipts and read-only requests can still be served during save lag.
+    fn require_write_capacity(&self) -> Result<(), Failure> {
+        if self.saving_overdue() {
+            return Err(Failure::new(
+                ErrorCode::SaveBehind,
+                "Saving is behind schedule; request was not admitted",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn poll_saves(&mut self) {

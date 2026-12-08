@@ -403,6 +403,8 @@ class CompleteRecordingContracts(unittest.TestCase):
     def test_amulet_limits_preserve_work_bounds_and_fail_at_the_measured_output_ceiling(self):
         case = record_wire_samples.amulet_recording_case()
         expected = {
+            "test_airborne_entry_relocates_the_same_amulet_on_ground":
+                (64, 2000, 16 * 1024 * 1024, 120),
             "test_unique_identity_revisits_source_free_restore_and_text_surface_escape":
                 (384, 40000, 64 * 1024 * 1024, 240),
             "test_unique_identity_revisits_source_free_restore_and_headless_surface_escape":

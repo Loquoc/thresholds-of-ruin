@@ -2,7 +2,8 @@
 //! Policy-dependent points/links and fixed-point ordering remain in streaming.
 use crate::{ActorId, EntityMutationIdentity, Game, ItemId, ItemLocation};
 use std::collections::{BTreeMap, BTreeSet};
-use tor_world::{CacheCell, RegionId, Shared};
+use std::sync::OnceLock;
+use tor_world::{CacheCell, Derived, RegionId, Shared};
 
 // First-red gate. Enable only after the unchanged-reconstruction test fails.
 pub(crate) const ENABLED: bool = true;
@@ -23,13 +24,16 @@ struct Row {
     actors: BTreeSet<ActorId>,
     items: BTreeSet<ItemId>,
 }
+/// Geometry is valid for the same certified lifetime as the actor's row.
+type ActorGeometry = Shared<Derived<OnceLock<(BTreeSet<RegionId>, Vec<RegionId>)>>>;
+
 #[derive(Clone, Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Edges {
     // Source ownership is independent of whether its current edge set is empty.
     contributors: usize,
     actors: usize,
-    reaches: usize,
+    geometry: BTreeMap<ActorId, ActorGeometry>,
     loaded: BTreeMap<RegionId, usize>,
     active: BTreeMap<RegionId, usize>,
     active_loaded: BTreeMap<RegionId, usize>,
@@ -88,9 +92,9 @@ impl RegionContributions {
         if let Some(source) = row.source {
             let edges = self.buckets.get_mut(&source).expect("owned source region");
             edges.contributors -= 1;
-            if matches!(owner, Owner::Actor(_)) {
+            if let Owner::Actor(id) = owner {
                 edges.actors -= 1;
-                edges.reaches -= usize::from(row.has_reach);
+                edges.geometry.remove(&id);
             }
             change_counts(&mut edges.loaded, &row.loaded, false);
             change_counts(&mut edges.active, &row.active, false);
@@ -110,9 +114,11 @@ impl RegionContributions {
         if let Some(source) = row.source {
             let edges = self.buckets.entry(source).or_default();
             edges.contributors += 1;
-            if matches!(owner, Owner::Actor(_)) {
+            if let Owner::Actor(id) = owner {
                 edges.actors += 1;
-                edges.reaches += usize::from(row.has_reach);
+                if row.has_reach {
+                    edges.geometry.insert(id, ActorGeometry::default());
+                }
             }
             change_counts(&mut edges.loaded, &row.loaded, true);
             change_counts(&mut edges.active, &row.active, true);
@@ -143,7 +149,7 @@ impl RegionContributions {
                     actors + edges.actors,
                     reaches
                         + if active.contains(region) {
-                            edges.reaches
+                            edges.geometry.len()
                         } else {
                             0
                         },
@@ -152,6 +158,7 @@ impl RegionContributions {
     }
     pub(crate) fn requirements(
         &self,
+        game: &Game,
         active: &BTreeSet<RegionId>,
         loaded: &BTreeSet<RegionId>,
     ) -> crate::RegionTransition {
@@ -163,6 +170,12 @@ impl RegionContributions {
             crate::diagnostics::region_contribution_bucket_visit();
             need.loaded.extend(edges.loaded.keys().copied());
             if active.contains(source) {
+                for (&actor, geometry) in &edges.geometry {
+                    let (reach, view) =
+                        geometry.get_or_init(|| game.streaming_actor_regions(actor));
+                    need.active.extend(reach);
+                    need.loaded.extend(view);
+                }
                 need.active.extend(edges.active.keys().copied());
                 need.loaded.extend(edges.active_loaded.keys().copied());
             }
@@ -181,12 +194,7 @@ impl Game {
         row.actors.insert(id);
         row.loaded = self.live_regions(id);
         row.active = row.loaded.clone();
-        if actor.alive() {
-            row.has_reach = true;
-            let (reach, view) = self.streaming_actor_regions(id);
-            row.active.extend(reach);
-            row.active_loaded.extend(view);
-        }
+        row.has_reach = actor.alive();
         if let Some(fall) = actor.motion.active_fall {
             row.actors.insert(fall.owner);
             row.active_loaded
@@ -355,6 +363,26 @@ mod tests {
         }
     }
     #[test]
+    fn indexing_inactive_actors_skips_sight_geometry() {
+        let (game, _, _) = fixture();
+        let before = crate::diagnostics::work_counts().streaming_actor_region_queries;
+        let index = game.region_contributions();
+        let loaded = BTreeSet::from([RegionId(1)]);
+        index.requirements(&game, &BTreeSet::new(), &loaded);
+        assert_eq!(
+            crate::diagnostics::work_counts().streaming_actor_region_queries,
+            before
+        );
+        index.requirements(&game, &loaded, &loaded);
+        let warm = crate::diagnostics::work_counts().streaming_actor_region_queries;
+        assert!(warm > before);
+        index.requirements(&game, &loaded, &loaded);
+        assert_eq!(
+            crate::diagnostics::work_counts().streaming_actor_region_queries,
+            warm
+        );
+    }
+    #[test]
     fn contribution_query_matches_cold_before_unchanged_reuse_assertion() {
         let (game, _, _) = fixture();
         let wanted = frontier();
@@ -520,7 +548,8 @@ mod tests {
         assert_eq!(index.rows.len(), 2);
         assert_eq!(index.buckets.len(), 1);
         let loaded = BTreeSet::from([source]);
-        let requirements = index.requirements(&loaded, &loaded);
+        let (game, _, _) = fixture();
+        let requirements = index.requirements(&game, &loaded, &loaded);
         assert!(
             requirements.active.is_empty() && requirements.loaded.is_empty(),
             "positive fixture: source owners exist without destination edges"
@@ -550,10 +579,11 @@ mod tests {
         index.insert(Owner::Actor(ActorId(2)), first);
         index.remove(Owner::Actor(ActorId(1)));
         let loaded = BTreeSet::from([RegionId(1)]);
-        let frozen = index.requirements(&BTreeSet::new(), &loaded);
+        let (game, _, _) = fixture();
+        let frozen = index.requirements(&game, &BTreeSet::new(), &loaded);
         assert_eq!(frozen.loaded, BTreeSet::from([RegionId(2)]));
         assert!(frozen.active.is_empty());
-        let active = index.requirements(&loaded, &loaded);
+        let active = index.requirements(&game, &loaded, &loaded);
         assert_eq!(active.active, BTreeSet::from([RegionId(2)]));
         assert!(active.loaded.contains(&RegionId(3)));
         assert!(

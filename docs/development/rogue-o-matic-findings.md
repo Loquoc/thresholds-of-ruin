@@ -527,6 +527,8 @@ To distinguish those cases, record the requested sequence, the writer's
 batch start and commit times, and the durable sequence after reopening.
 Keep any earlier action error and receipt with the report. The Python
 session preserves that error when closing during exception unwinding.
+The [seed-43 follow-up](server-bugs.md#seed-43-close-deadline-with-six-entries-pending)
+records the durable sequences recovered from both original databases.
 
 ## A visible stair can be unusable while hovering
 
@@ -858,8 +860,8 @@ queued, with the actor ready and no preparation running. Wait
 advanced the clock and disclosed a Fainted event, with no condition
 still active at the resulting ready boundary. This rules out an
 already active, disclosed Fainted condition as the explanation for
-that queued stall. A failure during candidate execution or
-publication remains possible.
+that queued stall. A later [engine replay](server-bugs.md#seed-49-queues-an-ordinary-move-on-the-amulet-return)
+traced the walking failure to a duplicate event receipt during publication.
 
 On base `b28c8e90`, the pinned seed-49 policy retrieved the Amulet on
 floor 26 and returned to floor 2 in bundled `rogue`. It died of
@@ -1516,6 +1518,41 @@ sword. It still prefers a remove-curse scroll when both are usable.
 
 In full reruns on seeds 52, 54, and 56, the new remedy never triggered.
 All three reproduced the reference decisions and terminal depth.
+
+### Weapon choice between encounters
+
+On seed 4102 the bot repeatedly put away its mace when a distant foe appeared,
+then equipped the same mace when it lost sight of the foe. Each change used
+a turn. During quiet exploration the bot now keeps its current weapon type
+when it has arrows, and favors the shortbow when its weapon slot is empty.
+Without arrows it prepares for melee. Visible enemies still trigger the
+existing range-based choices.
+
+Paired full Rogue campaigns used the Windows release server from `7b71fad1`,
+fresh saves, and a 40,000-action budget. The table shows the deepest floor
+reported by the bot. Both arms reached a gameplay outcome on these eight
+seeds. The new policy went deeper on 5 and less far on 3.
+
+| Seed | Main | Revised |
+| ---: | ---: | ---: |
+| 4102 | 3 | 19 |
+| 4103 | 19 | 9 |
+| 4105 | 13 | 18 |
+| 4106 | 15 | 17 |
+| 4107 | 21 | 9 |
+| 5101 | 14 | 9 |
+| 5102 | 8 | 24 |
+| 5103 | 10 | 11 |
+
+Across these runs the number of weapon-change commands per 1,000 actions
+fell from 8.14 to 5.05. The revised bot picked up the amulet on
+seed 5102 and ascended once before dying. Neither policy escaped. Main
+exhausted its routes on 5103. The other completed runs ended in death.
+
+An additional pair on seed 4104 stopped at the same readiness timeout on
+floor 24 after 9,996 actions. A restored save reproduced the stopped tick.
+Seed 4107 supplied the replacement pair. Seeds 5101–5103 were held out
+from development of the quiet-room rule.
 
 ## Recovering arrows after losing sight of a hostile
 
@@ -2813,3 +2850,234 @@ those studies. An ineligible tick produces an empty pair list. The
 $runRoot = (New-Item -ItemType Directory -Force .local).FullName
 python scripts/rogue_position_study.py search-pairs 71013 --at-tick 707895 --budget 7000 --horizon 1000 --server target/debug/tor-server.exe --output "$runRoot/search-71013"
 ```
+
+## Tracking the dungeon floor after a trapdoor fall
+
+The bundled Rogue scenario discloses the current floor as `Dungeon Level N`.
+Counting only stair crossings lost a floor on every trapdoor fall. That put
+observations from different floors into the same map and could hide a
+remembered route on the way back. The bot now reads the displayed number
+before updating its map. Scenarios with other level names keep the existing
+stair-based estimate.
+
+Fresh Windows campaigns used a 50,000-action budget, the same server with
+the airborne Amulet placement fix, and the same native bot binding. Both
+policies took the Amulet on seed 4104 on action 10,012. At tick 1,149,535,
+the original policy explored west and fell through a trapdoor. The revised
+policy recognized its map of floor 26 and moved north toward the upstairs.
+It escaped on action 12,532 at tick 1,333,485. A fresh player connection
+confirmed victory with the Amulet in inventory.
+The original bot kept climbing the same stair and falling back to the same
+landing. The comparison stopped on its twentieth visit to that landing,
+after 13,858 actions. It still held the Amulet and estimated its floor as −5.
+
+On seed 4105 the first missed floor change was on action 2,640. On seed
+5101 it was on action 3,841. Both policies died in melee on each seed, at
+the same tick (423,502 and 791,193 respectively). The corrected deepest
+floors were 14 and 17. Both policies followed the same path on those two seeds.
+
+## Searching a deep floor with no known stairs
+
+On seed 5101 an experimental recovery policy stopped at tick 703,189 on
+floor 17 with 65 of 67 HP, 867 nutrition reserve, and no visible hostiles.
+It knew neither stair. It had searched 94 times across the floor, but
+32 of the 72 reachable boundary walls had received just one direct search.
+A failed search leaves a concealed door looking like an ordinary wall.
+
+The bot already retried wall searches after exhausting other routes on a
+landing with known upstairs. It now does the same on deeper floors reached
+without discovering a stair. The ordinary search budget still applies to
+a starting floor with no stairs. In a sealed four-wall process fixture on
+floor 17, the bot increased its search attempts from three to six and then
+stopped. The fixture checks that retries stay bounded even when no exit exists.
+
+A separate server fixture puts a concealed door in one of the four walls.
+On fixture seed 50, the original bot stopped after three searches. With the
+deep-floor retry it revealed the door on search four, then spent six more
+turns searching because three walls and a doorway looked like a corridor
+end. Dead-end searches now yield to an unexplored closed doorway. The bot
+opened the door on its next action and left the landing. A door it has
+already passed through still permits the usual corridor-end search.
+
+The return leg had a separate early stop. An Amulet carrier on the same
+sealed landing gave up after three failed searches while its upstairs was
+still hidden. The retry now checks for the staircase needed for the current
+leg. With the upstairs behind the door, the carrier found it and ascended.
+
+## Keeping distance while exploring under pursuit
+
+At tick 791,061 on floor 17 of seed 5101, the bot had 14 of 67 HP. A troll
+was two squares away and neither staircase was known. The bot moved southeast
+to explore beyond a corner. South was also open and kept the troll two squares
+away. Its previous attacks had already shown it could deal lethal damage.
+
+A replay restored the journal immediately before the southeast move and
+matched the original player observation, including disclosed charts. Each
+branch changed just that first action and then followed the same policy with
+memory initialized at the restored turn. Each had a 60-action budget.
+
+| First action | Outcome | Final tick | HP |
+| --- | --- | ---: | ---: |
+| Southeast | Died after one action | 791,193 | 0 |
+| South | Survived 60 actions | 797,103 | 22 |
+| Wait | Survived 60 actions | 797,145 | 9 |
+
+The southeast branch reproduced the original death tick. The comparison
+measures the immediate encounter. The alternatives still need full campaigns
+to measure their effect on reaching the Amulet and escaping.
+
+Two fresh seed 5101 campaigns used the same updated server and the same
+stair-retreat rule. On action 4,342 the bot without the exploration change
+moved northeast on floor 14, then died there on action 4,361. The revised
+bot moved west on that turn, reached floor 19, and died back on floor 18
+after 6,154 actions at tick 645,866. It never acquired the Amulet or used
+a confusion scroll. This is a depth gain on one seed.
+
+At tick 645,655 its only legal move was south, out of contact with a black
+unicorn. That move exposed a troll. At the following decision the bot had
+16 of 59 HP. Four matched branches tested equipping a mace, striking,
+reading an unknown scroll, and stepping north. All four died within five
+actions. The equipment and strike branches reproduced the campaign death
+tick. These outcomes shifted the investigation to the approach to the corner.
+
+## Preparing an identified scroll of monster confusion
+
+In a seed 4105 stair-retreat trial, the bot carried an identified scroll of
+monster confusion throughout its final encounter with a black unicorn on
+floor 19. A replay compared three actions at tick 591,357, while the bot
+still had 55 of 55 HP and no visible hostile. Each branch restored the
+same public observation and used the same policy initialized at that turn.
+
+| First action | Outcome within 40 actions | Final tick | HP |
+| --- | --- | ---: | ---: |
+| Move northeast as in the campaign | Died after 10 actions | 592,169 | 0 |
+| Wait | Died after 12 actions | 592,201 | 0 |
+| Read the known scroll | Survived 40 actions | 594,917 | 8 |
+
+The original full campaign died at tick 592,483. Its bot remembered a
+route to the upstairs. In a separate replay from later in the fight,
+cancelling the interrupted attack at 12 HP and resuming it both ended
+in death within 12 actions. These comparisons motivated preparing a known
+scroll during quiet turns. A second read would replace the first charge.
+
+## Bow range during exploration
+
+The bundled shortbow discloses a short range of 16 cells. The bot limited
+its projectile queries to eight cells even with that bow equipped and arrows
+in inventory. In a clear 12-cell server encounter it moved toward a wraith
+with its bow already drawn. Using the equipped launcher's disclosed short
+range let it fire from its starting square. The server admitted the shot
+and consumed one arrow. The policy retains its existing query limit when
+there is no disclosed launcher range and its four-cell limit for throws.
+
+A distant sighting can also trigger a weapon change. On seed 5101 at tick
+624,413 the bot put away a mace after seeing a troll below the landing
+at a reported distance of 19. Replaying that decision with a wait instead
+of a weapon change gave the same death tick in both branches with newly
+initialized map memory. That comparison provides no survival advantage
+for suppressing the switch.
+
+### A visible body can block a route to supplies
+
+On seed 4105, the bot repeatedly walked between two adjacent squares on
+floor 15 for 3,300 ticks. Restoring the public observations at ticks
+694,086, 694,186 and 694,286 reproduced the west, east, west supply
+decisions. Each observation placed an unnamed body on the scroll of
+identify scroll. The simulation discloses an invisible creature as an
+anonymous contact when the observer senses its position. The router
+checked bodies on its first step but then searched through the occupied
+square when considering a longer route.
+
+The route search now uses disclosed bodies throughout the current route,
+including diagonal corners. Replaying those three observations switched
+all three decisions to exploration. A live two-client check moved a guard
+off a pile, then verified that the bot could immediately route to the pile
+and step onto it. The floor map retains no occupancy after the current turn.
+
+The original campaign reached floor 21 and stopped after 10,608 actions
+with a client observation error. Its final trace includes a retreat upstairs
+at tick 1,107,793. This run provides no terminal gameplay outcome.
+
+A paired native replay started both bots at tick 694,286 with the same
+save and fresh policy memory. Across the next 40 actions the prior router
+visited 8 distinct squares and spent 34 actions seeking supplies. The
+revised router visited 36 distinct squares and spent 3 actions seeking
+supplies. Both made two pickups and ended at 54/54 HP.
+
+### Searching for the floor 15 exit on seed 4106
+
+A fresh campaign reached floor 17 in 5,784 actions and died of starvation
+at tick 655,888. Floor 15 alone took 2,562 decisions. The bot mapped 816
+cells by tick 415,039 and saw no additional cell until tick 616,688.
+It submitted 445 searches before searching the square that disclosed the
+door at tick 616,088. It had visited that square three times during early
+exploration. It opened the door on the next decision, found the exit and
+arrived on floor 16 with a nutrition reserve of -510. This run used the
+earlier frozen policy. It provides a case for comparing how different
+search policies distribute their attempts before food runs out.
+
+Restoring the first visit at tick 350,870 showed three open corridor
+branches and a wall to the east, with walls in all four diagonal cells.
+Three searches revealed the same door at tick 351,170. The exploring bot
+now spends up to the ordinary wall-search allowance at this geometry when
+it lacks the desired stair. After opening a door to explore, it gives the
+unvisited doorway priority on its next exploration decision if the step
+is clear of known traps, danger and visible hostiles.
+
+A second native replay compared three policies at tick 350,970, after the
+first search. Each started with the same save, one recorded search and
+fresh map memory. The old policy stayed on floor 15 for all 100 actions.
+Searching the junction revealed and opened the door, but the bot walked
+west and also stayed on floor 15 for 100 actions. Searching and following
+through the doorway led to the descent on action 19, at tick 352,937.
+
+### Griffin encounter on the seed 4104 rerun
+
+A fresh run with the frozen stair-retreat and exploration policy reached
+floor 25 and died after 10,214 actions at tick 1,085,449. The earlier
+12,532-action victory used a different server build. At tick 1,084,949
+the only walkable directions were east and west, each toward a griffin
+two cells away. In separate restores, the original west move, going east,
+waiting and drinking the unidentified potion all led to death within
+six ordinary turns. At the earlier quiet recovery turn at tick 1,082,949,
+trying the carried chain mail also produced the same death tick as keeping
+the leather armor. Neither experiment supports changing armor selection or
+making a last-turn potion gamble on this evidence.
+
+On held-out seed 4107, the remote-main control died on floor 2 after 298
+actions, and the committed candidate reached floor 9 and died after 4,475
+actions. Both used the same server. The candidate spent 350 first-floor
+actions moving toward remembered arrows and collected none on that floor.
+
+### Recovering spent arrows after a guard interrupts
+
+On seed 4107 a shortbow user with no ammunition walked toward three
+different remembered piles. The same bat came back into view at ticks
+15,560, 17,560 and 20,460. Each encounter interrupted a trip. Remembering
+only the last guarded pile allowed another long trip to the same fight.
+While a guarded arrow pile is still remembered on the floor, ordinary
+arrow recovery now considers alternatives within six route steps. A
+quiet close sighting of the pile or the guard's death can clear the warning.
+
+In a 1,200-action replay of the original format-83 campaign and frozen
+policy, changing the recovery rule took first-floor recovery moves from
+350 to 29 and food reserve on departure from 408 to 1,008. At the action
+limit the original policy was on floor 3 and the revised policy on floor 6.
+A separate pair of checks used the later bot policy (`0155b6c6`) on
+server main `fc77f1c3`. At 1,200 actions, both arms were on floor 5 on
+4107 and floor 6 on independent seed 4110. On those starts the change
+gave no measurable advantage. Victory rate remains unmeasured.
+
+### Searching for an exit after a stairless arrival
+
+A paired navigation study used seeds 1–24, a 20-action budget, and the
+production discovery rules. The fixture starts the player in a pocket with
+one concealed door (DC 15) and places the downstairs beyond it. The
+baseline at `7ea3bfea` descended on 19 seeds. Allowing the bounded wall
+retry without a known entrance stair and exploring a newly disclosed
+doorway before searching again raised that count to 21. On the 19 shared
+successes, the median number of actions through descent fell from 11 to 5.
+
+On seeds 17 and 20 the baseline stopped after three unsuccessful searches.
+The revised policy descended in eight actions on both. The process
+regression plays seed 20 from a fresh start through the normal bot CLI.

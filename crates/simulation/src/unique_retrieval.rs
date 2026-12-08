@@ -403,11 +403,26 @@ impl Game {
                 }
             }
         }
-        if !admitted.contains(&arrival) {
+        // A trapdoor can deliver the protagonist above the floor. Start the
+        // ground search at the foot of the open descent in this region.
+        let mut landing = arrival;
+        while !self.replaying_intention_failure
+            && landing.position.z > 0
+            && self.world.walkable(landing)
+        {
+            let Some((below, _)) = self.world.physics_neighbor(landing, Direction::Down) else {
+                break;
+            };
+            if below.region != arrival.region || below.position.z >= landing.position.z {
+                break;
+            }
+            landing = below;
+        }
+        if !admitted.contains(&landing) {
             return Ok(vec![]);
         }
-        let mut reached = BTreeSet::from([arrival]);
-        let mut queue = VecDeque::from([arrival]);
+        let mut reached = BTreeSet::from([landing]);
+        let mut queue = VecDeque::from([landing]);
         while let Some(at) = queue.pop_front() {
             for direction in Direction::HORIZONTAL {
                 // Horizontal movement never follows an abstract stair. The

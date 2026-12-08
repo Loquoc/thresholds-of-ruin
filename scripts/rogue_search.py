@@ -32,8 +32,26 @@ class SearchCoverage(NamedTuple):
         return cls(frozenset(nearby), frozenset(direct))
 
 
+def junction_wall(turn: Turn) -> Cell | None:
+    """The closed fourth branch of an otherwise open three-way corridor junction."""
+    if not turn.cell or turn.cell.stairs_up or turn.cell.stairs_down or turn.hostiles:
+        return None
+    sides = [turn.cell_at(at) for at in ((0, -1, 0), (0, 1, 0), (-1, 0, 0), (1, 0, 0))]
+    if any(cell is None or cell.door for cell in sides):
+        return None
+    walls = [cell for cell in sides if cell.wall]
+    if len(walls) != 1:
+        return None
+    if all((corner := turn.cell_at((x, y, 0))) and corner.wall for x in (-1, 1) for y in (-1, 1)):
+        return walls[0]
+    return None
+
+
 def is_searchable_dead_end(site: Cell | RememberedCell, memory: FloorMap) -> bool:
-    return not (site.stairs_up or site.stairs_down) and memory.is_dead_end(site.key)
+    if site.stairs_up or site.stairs_down or not memory.is_dead_end(site.key):
+        return False
+    # Revealing the only exit leaves three walls, just like the end of a corridor.
+    return not any(cell.closed_door and cell.key not in memory.visited for cell in memory.adjacent(site.key))
 
 
 def squares_across_stair_walls(memory: FloorMap, origin: str, stairs: set[str]) -> set[RememberedCell]:
@@ -129,6 +147,12 @@ class SearchHistory:
             if len(neighbors) < 4 or any(cell.wall for cell in neighbors):
                 sites.add(site.key)
         return sites
+
+    def retry_dead_end_sites(self, memory: FloorMap) -> set[str]:
+        """Give corridor ends a second pass when all ordinary searches have run out."""
+        return {key for key, count in self.completed_end_searches.items()
+                if DEAD_END_SEARCHES <= count < 2 * DEAD_END_SEARCHES
+                and (site := memory.cells.get(key)) is not None and is_searchable_dead_end(site, memory)}
 
     def stair_connection_sites(self, memory: FloorMap, origin: str, stairs: set[str]) -> set[str]:
         """Prefer searching here, then consider reachable sites across a wall from a stair passage."""
