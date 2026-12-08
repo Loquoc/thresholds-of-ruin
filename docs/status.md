@@ -33,9 +33,9 @@ mixed-biome prose in the Text client, height-masked 3D compositing, and
 environmental-storytelling gradients in the Rogue dungeon's `biomes.luau`. Save
 format 86 retains queued wall and door feedback, plus observable Strength
 restoration and polymorph feedback in History. It does not change the network
-protocol. Save format 85 records Rogue scoring and confirmed abandon. Protocol
-84 adds the owner-only Rogue
-report and abandon command; update the client and server together. Save format 84
+protocol. Save format 85 records Rogue scoring and confirmed abandon. The prior protocol
+added the owner-only Rogue report and abandon command; update the client and
+server together. Save format 84
 replays visible projectile investigation and retains equipment corrosion cues
 in History. Its predecessor added naturally sleeping Rogue creatures, their
 lair anchors, and their rest state. Frame Format 8 is unchanged. Save format 82
