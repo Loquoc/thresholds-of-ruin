@@ -1608,31 +1608,38 @@ impl Service {
     /// Tell each attached client what stopped play waits for, once per stop.
     fn announce_waiting(&mut self) {
         let next = self.engine.next_actor();
-        let anyone = self.ai_has_driver();
-        let ids: Vec<u64> = self
-            .clients
-            .iter()
-            .filter(|(_, c)| c.actor.is_some())
-            .map(|(&id, _)| id)
-            .collect();
-        for id in ids {
-            let on = match next {
-                None => Waiting::Stopped,
-                // Adventure AI needs a player; arena AI has its own driver.
-                Some(actor) if self.engine.is_ai(actor) && !anyone => Waiting::Stopped,
-                Some(actor) if self.engine.is_ai(actor) => Waiting::Paused,
-                Some(actor) => match self.controllers.get(&actor) {
-                    Some(&owner) if owner == id => Waiting::You,
-                    Some(_) => Waiting::Others,
-                    None => Waiting::Unclaimed,
-                },
-            };
-            if self.clients[&id].waiting != Some(on) {
-                self.send(id, ServerMessage::Waiting { on });
-                if let Some(client) = self.clients.get_mut(&id) {
-                    client.waiting = Some(on);
+        // A rejected send can disconnect the controller and cascade through
+        // its control-loss broadcast. Recompute recipients and waiting state
+        // for survivors; every retry follows at least one removal.
+        'refresh: loop {
+            let anyone = self.ai_has_driver();
+            let ids: Vec<u64> = self
+                .clients
+                .iter()
+                .filter(|(_, client)| client.actor.is_some())
+                .map(|(&id, _)| id)
+                .collect();
+            for id in ids {
+                let on = match next {
+                    None => Waiting::Stopped,
+                    // Adventure AI needs a player; arena AI has its own driver.
+                    Some(actor) if self.engine.is_ai(actor) && !anyone => Waiting::Stopped,
+                    Some(actor) if self.engine.is_ai(actor) => Waiting::Paused,
+                    Some(actor) => match self.controllers.get(&actor) {
+                        Some(&owner) if owner == id => Waiting::You,
+                        Some(_) => Waiting::Others,
+                        None => Waiting::Unclaimed,
+                    },
+                };
+                if self.clients[&id].waiting == Some(on) {
+                    continue;
                 }
+                if !self.admit_output(id, &ServerMessage::Waiting { on }) {
+                    continue 'refresh;
+                }
+                self.clients.get_mut(&id).expect("admitted client").waiting = Some(on);
             }
+            return;
         }
     }
 

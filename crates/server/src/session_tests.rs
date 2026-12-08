@@ -2248,6 +2248,90 @@ fn action_broadcast_survives_cascaded_backpressure_disconnects() {
 }
 
 #[test]
+fn waiting_announcement_survives_cascaded_backpressure_disconnects() {
+    let mut service = Service::new(Engine::memory(Scenario::two_room(0)).unwrap());
+    let account = Account {
+        role: AccessRole::Player,
+        user: "owner".into(),
+        token: "test-only".into(),
+        actors: BTreeSet::from([ActorId(1)]),
+    };
+    let mut clients: Vec<_> = (0..4)
+        .map(|index| {
+            let mut client = service
+                .connect(&account, format!("reader-{index}"))
+                .unwrap();
+            while client.messages.try_recv().is_ok() {}
+            service.handle(
+                client.id,
+                "attach".into(),
+                Request::Attach { actor: ActorId(1) },
+            );
+            client
+        })
+        .collect();
+    service.handle(clients[1].id, "control".into(), Request::AcquireControl);
+    for client in &mut clients {
+        while client.messages.try_recv().is_ok() {}
+    }
+
+    // The controller drops on the waiting send; its control-loss update
+    // then drops the second client, which was in the same recipient list.
+    for client in &clients[1..3] {
+        for _ in 0..QUEUE {
+            service.send(
+                client.id,
+                ServerMessage::Waiting {
+                    on: Waiting::Paused,
+                },
+            );
+        }
+        service.clients.get_mut(&client.id).unwrap().waiting = None;
+    }
+    service.announce_waiting();
+
+    for client in &clients[1..3] {
+        assert!(client.close.borrow().is_some());
+        assert!(!service.clients.contains_key(&client.id));
+    }
+    assert!(!service.controllers.contains_key(&ActorId(1)));
+    // Both clients keep their streams. One was visited before the controller
+    // dropped; the other had not yet been visited.
+    for index in [0, 3] {
+        let survivor = &mut clients[index];
+        if index == 0 {
+            assert!(matches!(
+                survivor.messages.try_recv().unwrap(),
+                ServerMessage::Waiting {
+                    on: Waiting::Others
+                }
+            ));
+        }
+        let ServerMessage::Update { update } = survivor.messages.try_recv().unwrap() else {
+            panic!("survivor must receive the control loss update");
+        };
+        assert!(matches!(
+            update.body,
+            UpdateBody::Control { has_control: false }
+        ));
+        assert!(matches!(
+            survivor.messages.try_recv().unwrap(),
+            ServerMessage::Waiting {
+                on: Waiting::Unclaimed
+            }
+        ));
+        assert!(survivor.messages.try_recv().is_err());
+    }
+    service.announce_waiting();
+    assert!(clients[0].messages.try_recv().is_err());
+    assert!(clients[3].messages.try_recv().is_err());
+    assert_eq!(
+        service.engine.state(ActorId(1)).unwrap().observation.tick,
+        0
+    );
+}
+
+#[test]
 fn slow_client_is_disconnected_and_releases_control_instead_of_losing_updates() {
     let mut service = Service::new(Engine::memory(Scenario::two_room(0)).unwrap());
     let account = Account {

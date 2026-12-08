@@ -57,6 +57,17 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Waiting broadcasts after a disconnect cascade
+
+A real WebSocket reset/shutdown test in Linux CI exposed a production panic:
+a waiting notification could disconnect a controller, whose control-loss
+update removed another recipient from the same broadcast. A local Service
+test fills both output queues to trigger this cascade without timing. It
+checks control and waiting updates for observers visited before and after
+the removal, no duplicate waiting on another pass, and an unchanged tick.
+This is distinct from an action-result broadcast: exercise both output
+paths rather than using the outcome test as coverage for waiting status.
+
 ## Biome boundaries and disguised doors
 
 A view across a biome boundary can contain a styled cell and an unstyled
