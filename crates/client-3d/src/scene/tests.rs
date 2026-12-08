@@ -1529,6 +1529,8 @@ fn live_sword_swaps_align_handles_and_clear_unequipped_meshes() {
             portable_light: None,
             readable: false,
             device: None,
+            launch_range: None,
+            throw_range: None,
         });
     }
     let mut previous = None;
@@ -2010,6 +2012,8 @@ fn disclosed_equipped_devices_render_for_self_and_clear_when_removed() {
             portable_light: None,
             readable: false,
             device: None,
+            launch_range: None,
+            throw_range: None,
         });
     }
     for kind in [ItemModel::Wand, ItemModel::Staff] {

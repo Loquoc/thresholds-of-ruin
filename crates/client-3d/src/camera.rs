@@ -8,8 +8,12 @@ type ActorLabelFilter = (With<Label>, Without<ActorBody>);
 #[cfg(test)]
 mod tests;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn input(
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    motion_events: Option<Res<Events<MouseMotion>>>,
+    mut motion_cursor: Local<bevy::ecs::event::EventCursor<MouseMotion>>,
     mut wheel: EventReader<MouseWheel>,
     time: Res<Time>,
     net: Res<Net>,
@@ -20,13 +24,32 @@ pub(super) fn input(
     // Typed advancement commands neither turn the camera nor move.
     if game.screen.is_some() || ui.keyboard(&game, &keys) {
         wheel.clear();
+        if let Some(events) = motion_events.as_deref() {
+            let _ = motion_cursor.read(events).count();
+        }
         return;
     }
-    if keys.just_pressed(KeyCode::KeyQ) {
+    // 3D-specific camera rotation on F2/F3 (freeing Q/E for ASCII drink/eat)
+    // plus middle-mouse horizontal drag for smooth orbit.
+    if keys.just_pressed(KeyCode::F2) {
         rig.facing -= 1;
     }
-    if keys.just_pressed(KeyCode::KeyE) {
+    if keys.just_pressed(KeyCode::F3) {
         rig.facing += 1;
+    }
+    if let Some(events) = motion_events.as_deref() {
+        if mouse
+            .as_deref()
+            .is_some_and(|m| m.pressed(MouseButton::Middle))
+            && !ui.pointer()
+        {
+            let dx: f32 = motion_cursor.read(events).map(|e| e.delta.x).sum();
+            if dx.abs() > 14.0 {
+                rig.facing += if dx > 0.0 { 1 } else { -1 };
+            }
+        } else {
+            let _ = motion_cursor.read(events).count();
+        }
     }
     if ui.pointer() {
         wheel.clear();
@@ -40,23 +63,24 @@ pub(super) fn input(
         return;
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     // A key pressed and released within one slow frame is only just pressed,
     // yet it is still the player's tap.
     let down = |code: KeyCode| keys.pressed(code) || keys.just_pressed(code);
     let pressed = |codes: &[KeyCode]| codes.iter().any(|&code| down(code));
     let fresh = |codes: &[KeyCode]| keys.any_just_pressed(codes.iter().copied());
 
-    let (command, tapped_move) = if fresh(&[KeyCode::Tab]) {
+    let (command, tapped_move) = if fresh(&[KeyCode::F6]) || (ctrl && fresh(&[KeyCode::Tab])) {
         (Some(Cmd::Control), false)
-    } else if fresh(&[KeyCode::KeyP]) {
+    } else if !shift && fresh(&[KeyCode::F7]) {
         (Some(Cmd::ReturnPlane), false)
-    } else if fresh(&[KeyCode::KeyR, KeyCode::PageUp]) || (shift && fresh(&[KeyCode::Comma])) {
+    } else if fresh(&[KeyCode::PageUp]) || (shift && fresh(&[KeyCode::Comma])) {
         (Some(Cmd::Move(Direction::Up)), true)
-    } else if fresh(&[KeyCode::KeyF, KeyCode::PageDown]) || (shift && fresh(&[KeyCode::Period])) {
+    } else if fresh(&[KeyCode::PageDown]) || (shift && fresh(&[KeyCode::Period])) {
         (Some(Cmd::Move(Direction::Down)), true)
-    } else {
-        // A screen-relative heading from held keys: up is away from the camera.
-        let numpad = [
+    } else if !ctrl && !shift {
+        // Screen-relative heading from Arrows, Numpad, or ASCII vi-keys (hjklyubn).
+        let direct = [
             (KeyCode::Numpad8, (0, 1)),
             (KeyCode::Numpad9, (1, 1)),
             (KeyCode::Numpad6, (1, 0)),
@@ -65,20 +89,24 @@ pub(super) fn input(
             (KeyCode::Numpad1, (-1, -1)),
             (KeyCode::Numpad4, (-1, 0)),
             (KeyCode::Numpad7, (-1, 1)),
+            (KeyCode::KeyK, (0, 1)),
+            (KeyCode::KeyU, (1, 1)),
+            (KeyCode::KeyL, (1, 0)),
+            (KeyCode::KeyN, (1, -1)),
+            (KeyCode::KeyJ, (0, -1)),
+            (KeyCode::KeyB, (-1, -1)),
+            (KeyCode::KeyH, (-1, 0)),
+            (KeyCode::KeyY, (-1, 1)),
         ];
-        let mut heading = numpad.iter().find(|(k, _)| down(*k)).map(|(_, d)| *d);
+        let mut heading = direct.iter().find(|(k, _)| down(*k)).map(|(_, d)| *d);
         if heading.is_none() {
-            let x = i32::from(pressed(&[KeyCode::KeyD, KeyCode::ArrowRight]))
-                - i32::from(pressed(&[KeyCode::KeyA, KeyCode::ArrowLeft]));
-            let y = i32::from(pressed(&[KeyCode::KeyW, KeyCode::ArrowUp]))
-                - i32::from(pressed(&[KeyCode::KeyS, KeyCode::ArrowDown]));
+            let x = i32::from(pressed(&[KeyCode::ArrowRight]))
+                - i32::from(pressed(&[KeyCode::ArrowLeft]));
+            let y =
+                i32::from(pressed(&[KeyCode::ArrowUp])) - i32::from(pressed(&[KeyCode::ArrowDown]));
             heading = (x, y).ne(&(0, 0)).then_some((x, y));
         }
         let movement_keys = [
-            KeyCode::KeyW,
-            KeyCode::KeyA,
-            KeyCode::KeyS,
-            KeyCode::KeyD,
             KeyCode::ArrowUp,
             KeyCode::ArrowDown,
             KeyCode::ArrowLeft,
@@ -91,9 +119,15 @@ pub(super) fn input(
             KeyCode::Numpad7,
             KeyCode::Numpad8,
             KeyCode::Numpad9,
+            KeyCode::KeyH,
+            KeyCode::KeyJ,
+            KeyCode::KeyK,
+            KeyCode::KeyL,
+            KeyCode::KeyY,
+            KeyCode::KeyU,
+            KeyCode::KeyB,
+            KeyCode::KeyN,
         ];
-        // A tap acts at once; a held key repeats at a walking pace. A short
-        // grace lets two keys pressed together make one diagonal step.
         let tapped = fresh(&movement_keys);
         let repeat = game.since_send > 0.16;
         match heading {
@@ -118,13 +152,13 @@ pub(super) fn input(
                     tapped,
                 )
             }
-            _ if fresh(&[KeyCode::Space, KeyCode::Numpad5])
-                || (!shift && fresh(&[KeyCode::Period])) =>
-            {
+            _ if fresh(&[KeyCode::Space, KeyCode::Numpad5, KeyCode::Period]) => {
                 (Some(Cmd::Wait), false)
             }
             _ => (None, false),
         }
+    } else {
+        (None, false)
     };
     let aimed = match (&command, &game.aiming) {
         (Some(Cmd::Move(direction)), Some(aim)) => aim.along(*direction),
@@ -379,9 +413,22 @@ pub(super) fn torch_flicker(
     mut game: ResMut<Game>,
     mut torch: Query<&mut PointLight, With<Torch>>,
 ) {
+    let dt = time.delta_secs();
     let t = time.elapsed_secs();
-    if game.hurt > 0.0 {
-        game.hurt = (game.hurt - time.delta_secs()).max(0.0);
+    let mut trigger_hurt = false;
+    game.pending_hurts.retain_mut(|remaining| {
+        *remaining -= dt;
+        if *remaining <= 0.0 {
+            trigger_hurt = true;
+            false
+        } else {
+            true
+        }
+    });
+    if trigger_hurt {
+        game.hurt = 0.35;
+    } else if game.hurt > 0.0 {
+        game.hurt = (game.hurt - dt).max(0.0);
     }
     let red = game.hurt / 0.35;
     let flicker = 1.0 + 0.06 * (t * 11.0).sin() + 0.04 * (t * 23.7).sin() + 0.03 * (t * 5.3).cos();

@@ -21,21 +21,28 @@
 //! recipes selected by [`creature_model`] and [`item_model`] are cosmetic, never
 //! a source of creature capabilities, item identity or action permissions.
 mod advancement;
+mod aim;
 mod appearance;
 mod commands;
 mod equipment;
 mod frame;
+mod hotbar;
 mod interaction;
 mod inventory;
 mod map;
 mod observation;
 pub mod playback;
 mod routing;
+mod swap;
 mod wearables;
 pub use wearables::WearableLook;
 
 pub use advancement::{
     catalog_command, AdvancementAction, AdvancementBrowser, AdvancementOption, AdvancementView,
+};
+pub use aim::{
+    aim_ray_cells, chebyshev_distance, classify_range, AimRayCell, ProjectileMemory, RangeBand,
+    StickyLoadout,
 };
 pub use appearance::{
     actor_model, creature_model, effect_object_model, item_model, item_surface, object_model,
@@ -46,6 +53,7 @@ pub use commands::{
 };
 pub use equipment::Equipment;
 pub use frame::{FrameChange, SceneFrame};
+pub use hotbar::{is_search_ability, Hotbar, HotbarEntry, ResolvedSlot, HOTBAR_SLOTS};
 pub use interaction::{
     describe, describe_focus, direction, known_cells, near_actor, Focus, Intent,
 };
@@ -53,7 +61,8 @@ pub use inventory::{InventoryBrowser, InventoryFilter, MAX_INVENTORY_SEARCH};
 pub use map::{map_destinations, MapDestination, MapSelection};
 pub use observation::{
     happenings, observed_harm, outcome_happenings, view, Ability, Activity, Actor, Carried,
-    GroundItem, Happening, Terrain, View,
+    GroundItem, Happening, HudFacts, ResourcePool, Terrain, View,
 };
+pub use swap::{PendingSwap, SwapStep};
 
 pub use routing::{approach_cells, attack_at_hand, step_toward};

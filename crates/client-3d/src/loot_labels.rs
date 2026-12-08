@@ -11,6 +11,14 @@ pub(crate) struct LootLabels {
 }
 
 impl LootLabels {
+    pub(crate) fn toggle_latched(&mut self) {
+        self.latched = !self.latched;
+    }
+
+    pub(crate) fn is_latched(&self) -> bool {
+        self.latched
+    }
+
     fn update(&mut self, toggle: bool, held: bool, blocked: bool, focused: bool) -> bool {
         if focused && !blocked && toggle {
             self.latched = !self.latched;
@@ -21,6 +29,10 @@ impl LootLabels {
 
 #[derive(Component)]
 pub(crate) struct GroundLabel;
+
+/// Clickable ground loot pill anchored to a disclosed cell position.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct GroundLootPill(pub(crate) Position);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LabelGroup {
@@ -129,6 +141,7 @@ pub(crate) fn disclosed_groups<'a>(
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlacedLabel {
+    pub(crate) position: Option<Position>,
     pub(crate) text: String,
     pub(crate) left: f32,
     pub(crate) top: f32,
@@ -189,6 +202,7 @@ pub(crate) fn layout(mut anchors: Vec<(Vec2, LabelGroup)>, viewport: Vec2) -> Ve
             });
         if let Some(top) = candidate {
             placed.push(PlacedLabel {
+                position: Some(group.position),
                 text: group.text,
                 left,
                 top,
@@ -201,6 +215,7 @@ pub(crate) fn layout(mut anchors: Vec<(Vec2, LabelGroup)>, viewport: Vec2) -> Ve
     }
     if overflow > 0 {
         placed.push(PlacedLabel {
+            position: None,
             text: format!("+{overflow} crowded stacks — zoom in"),
             left: 8.0,
             top: viewport.y - 36.0,
@@ -211,33 +226,85 @@ pub(crate) fn layout(mut anchors: Vec<(Vec2, LabelGroup)>, viewport: Vec2) -> Ve
     placed
 }
 
-/// Shared by live exploration and the offscreen review fixture. These nodes
-/// deliberately have neither Interaction nor BlockWorld: clicks pass through.
+/// Shared by live exploration and the offscreen review fixture. Item labels
+/// are clickable pills (Diablo II-style) that pick up or fetch the item.
 pub(crate) fn spawn(commands: &mut Commands, labels: &[PlacedLabel]) {
     for label in labels {
-        commands
-            .spawn((
-                GroundLabel,
-                FocusPolicy::Pass,
-                GlobalZIndex(2),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(label.left),
-                    top: Val::Px(label.top),
-                    width: Val::Px(label.width),
-                    height: Val::Px(label.height),
-                    padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.055, 0.045, 0.035, 0.94)),
-                BorderRadius::all(Val::Px(3.0)),
-            ))
-            .with_child((
-                Text::new(label.text.clone()),
-                crate::chrome::text(14.0, crate::chrome::INK),
-                TextLayout::new_with_linebreak(bevy::text::LineBreak::NoWrap),
-                FocusPolicy::Pass,
-            ));
+        let mut entity = commands.spawn((
+            GroundLabel,
+            GlobalZIndex(2),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(label.left),
+                top: Val::Px(label.top),
+                width: Val::Px(label.width),
+                height: Val::Px(label.height),
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.055, 0.045, 0.035, 0.94)),
+            BorderColor(crate::chrome::GOLD),
+            BorderRadius::all(Val::Px(3.0)),
+        ));
+        if let Some(pos) = label.position {
+            entity.insert((Button, GroundLootPill(pos), crate::chrome::BlockWorld));
+        } else {
+            entity.insert(FocusPolicy::Pass);
+        }
+        entity.with_child((
+            Text::new(label.text.clone()),
+            crate::chrome::text(14.0, crate::chrome::INK),
+            TextLayout::new_with_linebreak(bevy::text::LineBreak::NoWrap),
+            FocusPolicy::Pass,
+        ));
+    }
+}
+
+/// Clicking a ground loot label immediately picks up (if reachable) or fetches
+/// the item at that cell (opening the pile picker for large piles).
+pub(crate) fn clicks(
+    net: Res<crate::Net>,
+    mut game: ResMut<crate::Game>,
+    mut pursuit: ResMut<crate::interact::Pursuit>,
+    mut picker: Option<ResMut<crate::pile_picker::PilePicker>>,
+    mut pills: Query<(&Interaction, &GroundLootPill, &mut BackgroundColor), Changed<Interaction>>,
+) {
+    for (interaction, pill, mut bg) in &mut pills {
+        bg.0 = match interaction {
+            Interaction::Hovered => crate::chrome::HOT,
+            _ => Color::srgba(0.055, 0.045, 0.035, 0.94),
+        };
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        let Some(view) = game.view.clone() else {
+            continue;
+        };
+        if !view.has_control || game.fatal {
+            continue;
+        }
+        if crate::pile_picker::is_pile(&view, pill.0) {
+            if let Some(picker) = picker.as_deref_mut() {
+                if picker.open_at(&view, pill.0) {
+                    *pursuit = crate::interact::Pursuit::default();
+                    continue;
+                }
+            }
+        }
+        if let Some(item) = view
+            .items
+            .iter()
+            .find(|i| i.position == pill.0 && i.model != tor_client_3d_model::ItemModel::Corpse)
+            .or_else(|| view.items.iter().find(|i| i.position == pill.0))
+        {
+            if item.reachable {
+                *pursuit = crate::interact::Pursuit::default();
+                game.send(&net, crate::net::Cmd::Take(item.id));
+            } else {
+                pursuit.fetch(item.id);
+            }
+        }
     }
 }
 
@@ -256,13 +323,18 @@ pub(crate) fn show(
     mut previous: Local<Vec<PlacedLabel>>,
 ) {
     let window = windows.single().ok();
-    let held = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
+    let held = keys.any_pressed([
+        KeyCode::ShiftLeft,
+        KeyCode::ShiftRight,
+        KeyCode::AltLeft,
+        KeyCode::AltRight,
+    ]);
     let blocked = game.fatal
         || game.screen.is_some()
         || panel.open
         || picker.as_ref().is_some_and(|p| p.open());
     let focused = window.is_some_and(|w| w.focused);
-    let names = mode.update(keys.just_pressed(KeyCode::F3), held, blocked, focused);
+    let names = mode.update(keys.just_pressed(KeyCode::F4), held, blocked, focused);
     let mut next = Vec::new();
     if !blocked && focused {
         if let (Some(view), Some(window), Ok((camera, eye))) = (&game.view, window, camera.single())
@@ -633,7 +705,7 @@ mod tests {
         ));
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::F3);
+            .press(KeyCode::F4);
         app.update();
         assert!(app.world().resource::<LootLabels>().latched);
         app.world_mut()
@@ -644,7 +716,7 @@ mod tests {
             .open = true;
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::F3);
+            .press(KeyCode::F4);
         app.update();
         assert!(app.world().resource::<LootLabels>().latched);
         app.world_mut()
@@ -655,7 +727,7 @@ mod tests {
             .open = false;
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::F3);
+            .press(KeyCode::F4);
         app.update();
         assert!(!app.world().resource::<LootLabels>().latched);
         // No Net resource exists: these controls cannot submit a gameplay command.
@@ -791,6 +863,7 @@ mod tests {
             spawn(
                 &mut commands,
                 &[PlacedLabel {
+                    position: None,
                     text: "coin ×1".into(),
                     left: 8.0,
                     top: 8.0,

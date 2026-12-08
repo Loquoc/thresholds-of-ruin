@@ -1,5 +1,5 @@
 //! A live equipment portrait reuses the displayed actor's existing rig and meshes.
-use crate::{chrome, equipment::Page, interact::Panel, ActorBody, Game, HostileRing};
+use crate::{chrome, interact::Panel, ActorBody, Game, HostileRing};
 use bevy::{
     prelude::*,
     render::{
@@ -67,12 +67,16 @@ impl Portrait {
     }
 }
 
+#[derive(Component)]
+pub(crate) struct PaperdollRoot;
+
 fn wanted(game: &Game, panel: &Panel) -> bool {
     match game.screen {
         Some(crate::screen::Screen::Advancement) => {
             game.view.as_ref().is_some_and(|view| view.has_control)
         }
-        None => panel.open && panel.page == Page::Equipment && crate::inventory::grid(game),
+        // Show the live 3D portrait + Paperdoll on the left whenever unified Inventory is open!
+        None => panel.open && crate::inventory::grid(game),
         _ => false,
     }
 }
@@ -166,6 +170,16 @@ pub(crate) fn setup(
                     flex_basis: Val::Px(0.),
                     flex_shrink: 1.,
                     min_height: Val::Px(0.),
+                    ..default()
+                },
+            ));
+            ui.spawn((
+                PaperdollRoot,
+                Node {
+                    width: Val::Percent(100.),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(6.),
+                    flex_shrink: 0.,
                     ..default()
                 },
             ));
@@ -272,6 +286,7 @@ pub(crate) fn controls(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::equipment::Page;
 
     #[test]
     fn character_upgrade_activates_the_shared_portrait_and_preserves_command_keys() {

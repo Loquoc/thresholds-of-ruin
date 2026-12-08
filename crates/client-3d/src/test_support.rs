@@ -43,6 +43,7 @@ pub(crate) fn view(revision: u64) -> View {
         identify: None,
         narration: vec![],
         status: Default::default(),
+        hud: Default::default(),
         hp: None,
         attributes: None,
         has_control: false,

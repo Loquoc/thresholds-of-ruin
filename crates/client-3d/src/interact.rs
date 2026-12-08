@@ -43,6 +43,8 @@ pub struct Hover {
     focus: Option<Focus>,
     over_ui: bool,
     pile: Option<Position>,
+    /// True when explicit aiming is active or hovering a distant foe with a ranged launcher.
+    aiming: bool,
 }
 
 impl Hover {
@@ -50,6 +52,9 @@ impl Hover {
     pub(crate) fn pointer(&self) -> crate::cursor::Pointer {
         if self.over_ui || self.cell.is_none() {
             return crate::cursor::Pointer::Default;
+        }
+        if self.aiming {
+            return crate::cursor::Pointer::Aim;
         }
         if self.pile.is_some() {
             return crate::cursor::Pointer::Grasp;
@@ -137,6 +142,12 @@ pub struct Panel {
 #[derive(Component)]
 pub(crate) struct Selection(Accent);
 
+/// Reusable floor-cell markers along the active 3D aiming ray (teal=short, gold=long, red=out/blocked).
+#[derive(Component)]
+pub(crate) struct AimRayMarker(usize, Accent);
+
+const MAX_RAY_MARKERS: usize = 16;
+
 #[derive(Component)]
 pub(crate) struct Tooltip;
 
@@ -183,6 +194,18 @@ pub fn setup(
         commands
             .spawn((Selection(accent), Transform::default(), Visibility::Hidden))
             .with_children(|parent| model.attach(parent));
+    }
+    for accent in [Accent::Teal, Accent::Gold, Accent::Danger] {
+        for index in 0..MAX_RAY_MARKERS {
+            let model: Model = library.selection(accent, &mut meshes);
+            commands
+                .spawn((
+                    AimRayMarker(index, accent),
+                    Transform::default(),
+                    Visibility::Hidden,
+                ))
+                .with_children(|parent| model.attach(parent));
+        }
     }
     commands
         .spawn((
@@ -320,19 +343,30 @@ pub fn hover(
     hover.focus = Some(focus);
     hover.title = title;
     hover.description = description;
+    let ranged_charge =
+        matches!(intent, Some(Intent::Charge(_))) && view.equipped_ranged_launcher().is_some();
+    hover.aiming = game.aiming.is_some() || ranged_charge;
     hover.intent = intent;
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn show_hover(
     time: Res<Time>,
+    game: Res<Game>,
     hover: Res<Hover>,
+    touch: Option<Res<crate::hud::TouchControls>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut marks: Query<(&Selection, &mut Transform, &mut Visibility)>,
-    mut tooltip: Query<(&mut Node, &mut Visibility), TooltipFilter>,
+    mut marks: Query<(&Selection, &mut Transform, &mut Visibility), Without<AimRayMarker>>,
+    mut ray_marks: Query<(&AimRayMarker, &mut Transform, &mut Visibility), Without<Selection>>,
+    mut tooltip: Query<(&mut Node, &mut Visibility), (TooltipFilter, Without<AimRayMarker>)>,
     mut labels: Query<(&TooltipLine, &mut Text)>,
 ) {
     let shown = hover.cell.filter(|_| !hover.over_ui);
-    let accent = hover.intent.as_ref().map_or(Accent::Teal, Intent::accent);
+    let accent = if hover.aiming {
+        Accent::Danger
+    } else {
+        hover.intent.as_ref().map_or(Accent::Teal, Intent::accent)
+    };
     let pulse = 1.0 + (time.elapsed_secs() * 4.0).sin() * 0.03;
     for (selection, mut transform, mut visibility) in &mut marks {
         match shown {
@@ -344,6 +378,53 @@ pub fn show_hover(
             _ => *visibility = Visibility::Hidden,
         }
     }
+
+    // 3D floor-cell aiming ray + range band preview when aiming or hovering a ranged shot.
+    let active_range = match &game.aiming {
+        Some(crate::Aim::Projectile { range }) => *range,
+        None if hover.aiming => game
+            .view
+            .as_ref()
+            .and_then(|v| v.equipped_ranged_launcher())
+            .and_then(|(w, _)| w.launch_range),
+        _ => None,
+    };
+    let ray_cells = if hover.aiming {
+        if let (Some(view), Some(cell)) = (game.view.as_ref(), shown) {
+            let local = cell - game.offset;
+            tor_client_3d_model::aim_ray_cells(
+                view,
+                Position {
+                    x: local.x,
+                    y: local.y,
+                    z: local.z,
+                },
+                active_range,
+            )
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    for (marker, mut transform, mut visibility) in &mut ray_marks {
+        if let Some(step) = ray_cells.get(marker.0) {
+            let want = match step.band {
+                tor_client_3d_model::RangeBand::Short => Accent::Teal,
+                tor_client_3d_model::RangeBand::Long => Accent::Gold,
+                tor_client_3d_model::RangeBand::OutOfRange => Accent::Danger,
+            };
+            if marker.1 == want {
+                let world_cell = crate::ivec(step.position) + game.offset;
+                transform.translation = stand(world_cell) + Vec3::Y * 0.025;
+                transform.scale = Vec3::new(0.72, 1.0, 0.72);
+                *visibility = Visibility::Visible;
+                continue;
+            }
+        }
+        *visibility = Visibility::Hidden;
+    }
+
     let Ok((mut node, mut visibility)) = tooltip.single_mut() else {
         return;
     };
@@ -352,25 +433,52 @@ pub fn show_hover(
     let size = window.map_or(Vec2::ZERO, |w| w.size());
     match (shown, cursor) {
         (Some(_), Some(cursor)) => {
-            // Keep the tooltip on screen, flipping it to the cursor's other side.
-            let left = if cursor.x + 350.0 > size.x {
-                cursor.x - 340.0
+            if touch.is_some() && game.aiming.is_some() {
+                // On tablet aim mode, pin tooltip near top-center away from the fingertip.
+                node.left = Val::Px((size.x * 0.5 - 140.0).max(8.0));
+                node.top = Val::Px(64.0);
             } else {
-                cursor.x + 18.0
-            };
-            let top = if cursor.y + 120.0 > size.y {
-                cursor.y - 100.0
-            } else {
-                cursor.y + 14.0
-            };
-            node.left = Val::Px(left.max(4.0));
-            node.top = Val::Px(top.max(4.0));
+                let left = if cursor.x + 350.0 > size.x {
+                    cursor.x - 340.0
+                } else {
+                    cursor.x + 18.0
+                };
+                let top = if cursor.y + 120.0 > size.y {
+                    cursor.y - 100.0
+                } else {
+                    cursor.y + 14.0
+                };
+                node.left = Val::Px(left.max(4.0));
+                node.top = Val::Px(top.max(4.0));
+            }
             *visibility = Visibility::Visible;
+            let aim_hint = if let Some(aim) = &game.aiming {
+                let band = ray_cells
+                    .last()
+                    .map(|c| format!(" ({})", c.band.label()))
+                    .unwrap_or_default();
+                let verb = match aim {
+                    crate::Aim::Device(_) => "Click to zap here",
+                    crate::Aim::Projectile { .. } => "Click to fire here",
+                    crate::Aim::Ability { .. } => "Click to cast here",
+                };
+                Some(format!("{verb}{band}"))
+            } else if hover.aiming {
+                let band = ray_cells
+                    .last()
+                    .map(|c| format!(" ({})", c.band.label()))
+                    .unwrap_or_default();
+                Some(format!("Click to shoot{band}"))
+            } else {
+                None
+            };
             for (line, mut text) in &mut labels {
                 match line {
                     TooltipLine::Title => text.0.clone_from(&hover.title),
                     TooltipLine::Hint => {
-                        text.0 = hover.intent.as_ref().map_or("", Intent::hint).into()
+                        text.0 = aim_hint.clone().unwrap_or_else(|| {
+                            hover.intent.as_ref().map_or("", Intent::hint).into()
+                        });
                     }
                     TooltipLine::Body => text.0.clone_from(&hover.description),
                 }
@@ -384,18 +492,71 @@ fn send(net: &Net, game: &mut Game, command: Cmd) {
     game.send(net, command);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn click(
     mouse: Res<ButtonInput<MouseButton>>,
     hover: Res<Hover>,
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut pursuit: ResMut<Pursuit>,
+    mut panel: Option<ResMut<Panel>>,
+    mut dock: Option<ResMut<crate::dock::DockState>>,
+    touch: Option<Res<crate::hud::TouchControls>>,
     mut picker: Option<ResMut<crate::pile_picker::PilePicker>>,
 ) {
     if picker.as_ref().is_some_and(|p| p.captures()) {
         return;
     }
-    if !mouse.just_pressed(MouseButton::Left) || hover.over_ui || game.screen.is_some() {
+    if hover.over_ui || game.screen.is_some() {
+        return;
+    }
+    // Right-Click in the world: cancel explicit aim, or cast the bound RMB skill!
+    if mouse.just_pressed(MouseButton::Right) {
+        if game.aiming.take().is_some() {
+            if game.projectile.is_some() {
+                send(
+                    &net,
+                    &mut game,
+                    Cmd::Projectile(tor_client_3d_model::ProjectileStep::Cancel),
+                );
+            } else {
+                game.status = "You stop aiming.".into();
+            }
+            if let Some(dock) = dock.as_deref_mut() {
+                dock.dirty = true;
+            }
+            return;
+        }
+        if let (Some(dock), Some(panel)) = (dock.as_deref_mut(), panel.as_deref_mut()) {
+            if let Some(entry) = dock.hotbar.rmb.clone() {
+                let target_cell = hover.cell.map(|c| {
+                    let local = c - game.offset;
+                    [local.x, local.y, local.z]
+                });
+                let target_actor = match hover.focus {
+                    Some(Focus::Actor(id)) => Some(id),
+                    _ => None,
+                };
+                crate::dock::activate_entry(
+                    &entry,
+                    target_cell,
+                    target_actor,
+                    &net,
+                    &mut game,
+                    panel,
+                    dock,
+                );
+            }
+        }
+        return;
+    }
+    // Touch drag-to-aim fires on release; desktop fires on press.
+    let aim_trigger = if touch.is_some() && game.aiming.is_some() {
+        mouse.just_released(MouseButton::Left)
+    } else {
+        mouse.just_pressed(MouseButton::Left)
+    };
+    if !aim_trigger {
         return;
     }
     if let (Some(at), Some(view), Some(picker)) = (hover.pile, game.view.as_ref(), picker.as_mut())
@@ -410,6 +571,9 @@ pub fn click(
         if let Some(command) = aim.cell([local.x, local.y, local.z]) {
             game.aiming = None;
             *pursuit = Pursuit::default();
+            if let Some(dock) = dock.as_deref_mut() {
+                dock.dirty = true;
+            }
             send(&net, &mut game, command);
             return;
         }
@@ -418,6 +582,9 @@ pub fn click(
     if let (Some(aim), Some(Focus::Actor(actor))) = (&game.aiming, hover.focus) {
         if let Some(command) = aim.at(actor) {
             game.aiming = None;
+            if let Some(dock) = dock.as_deref_mut() {
+                dock.dirty = true;
+            }
             send(&net, &mut game, command);
             return;
         }
@@ -425,7 +592,32 @@ pub fn click(
     *pursuit = Pursuit::default();
     match &hover.intent {
         Some(Intent::Fetch(item)) => pursuit.goal = Some(Goal::Take(*item)),
-        Some(Intent::Charge(actor)) => pursuit.goal = Some(Goal::Attack(*actor)),
+        Some(Intent::Charge(actor)) => {
+            // Auto-switch LMB to ranged fire when wielding a disclosed ranged launcher!
+            if let (Some(view), Some(cell), Some(dock), Some(panel)) = (
+                game.view.as_ref(),
+                hover.cell,
+                dock.as_deref_mut(),
+                panel.as_deref_mut(),
+            ) {
+                if let Some((launcher, ability)) = view.equipped_ranged_launcher() {
+                    let local = cell - game.offset;
+                    let ability_id = ability.id.clone();
+                    let launcher_id = launcher.id;
+                    crate::dock::start_auto_ranged_fire(
+                        ability_id,
+                        launcher_id,
+                        [local.x, local.y, local.z],
+                        &net,
+                        &mut game,
+                        panel,
+                        dock,
+                    );
+                    return;
+                }
+            }
+            pursuit.goal = Some(Goal::Attack(*actor));
+        }
         Some(intent) => {
             if let Some(command) = intent.command() {
                 if matches!(command, Cmd::Move(_) | Cmd::Travel(_)) {
@@ -597,6 +789,7 @@ pub fn keys(
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut panel: ResMut<Panel>,
+    mut dock: Option<ResMut<crate::dock::DockState>>,
     mut exit: EventWriter<AppExit>,
     picker: Option<Res<crate::pile_picker::PilePicker>>,
     session: Option<ResMut<crate::session::Session>>,
@@ -605,11 +798,10 @@ pub fn keys(
     if panel.keyboard_captured {
         return;
     }
-    if panel.open
-        && crate::inventory::grid(&game)
-        && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
-        && keys.just_pressed(KeyCode::KeyF)
-    {
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+
+    if panel.open && crate::inventory::grid(&game) && ctrl && keys.just_pressed(KeyCode::KeyF) {
         panel.search_focused = true;
         panel.keyboard_captured = true;
         panel.dirty = true;
@@ -623,17 +815,20 @@ pub fn keys(
         }
         return;
     }
-    // A full screen takes the keyboard for its typed line.
+
+    // Secondary screens: ASCII-matching Ctrl shortcuts + Function-key 3D aliases.
     use crate::screen::{toggle, Screen};
-    if keys.just_pressed(KeyCode::F10) {
+    if keys.just_pressed(KeyCode::F10) || (ctrl && keys.just_pressed(KeyCode::KeyX)) {
+        panel.open = false;
         toggle(&net, &mut game, Screen::Advancement);
         return;
     }
-    if keys.just_pressed(KeyCode::F2) {
+    if ctrl && keys.just_pressed(KeyCode::KeyP) {
+        panel.open = false;
         toggle(&net, &mut game, Screen::History);
         return;
     }
-    if keys.just_pressed(KeyCode::F4) {
+    if keys.just_pressed(KeyCode::F5) {
         let snapshot = game.view.as_ref().map(|view| view.shown.snapshot.clone());
         if let Some(snapshot) = snapshot.filter(|_| {
             game.screen.as_ref().is_none_or(|open| {
@@ -655,16 +850,13 @@ pub fn keys(
         }
         return;
     }
-    if keys.just_pressed(KeyCode::F5) {
-        toggle(&net, &mut game, Screen::Places { renaming: None });
-        return;
-    }
-    if keys.just_pressed(KeyCode::KeyC)
+    if keys.just_pressed(KeyCode::F11)
         && game
             .screen
             .as_ref()
             .is_none_or(|open| *open == Screen::Charts)
     {
+        panel.open = false;
         toggle(&net, &mut game, Screen::Charts);
         return;
     }
@@ -675,6 +867,14 @@ pub fn keys(
         return;
     }
     if keys.just_pressed(KeyCode::Escape) {
+        if let Some(dock) = dock.as_deref_mut() {
+            if dock.rmb_picker_open {
+                dock.rmb_picker_open = false;
+                dock.dirty = true;
+                return;
+            }
+            dock.pending_auto_fire = None;
+        }
         if game.projectile.is_some() {
             game.aiming = None;
             send(
@@ -687,30 +887,21 @@ pub fn keys(
         } else if panel.open {
             panel.open = false;
         } else if let Some(mut session) = session {
-            // Standalone play asks before saving and leaving.
             session.ask_to_leave();
         } else {
             exit.write(AppExit::Success);
         }
+        if let Some(dock) = dock.as_deref_mut() {
+            dock.dirty = true;
+        }
         return;
     }
-    if keys.any_just_pressed([KeyCode::KeyI, KeyCode::KeyZ]) {
+
+    // Unified Inventory + Paperdoll on ASCII `i`.
+    if !ctrl && !shift && keys.just_pressed(KeyCode::KeyI) {
         panel.toggle_page(crate::equipment::Page::Inventory);
-    }
-    if keys.just_pressed(KeyCode::F6) {
-        panel.toggle_page(crate::equipment::Page::Equipment);
-    }
-    if panel.open && crate::inventory::grid(&game) && keys.just_pressed(KeyCode::Tab) {
-        let next = if panel.page == crate::equipment::Page::Inventory {
-            crate::equipment::Page::Equipment
-        } else {
-            crate::equipment::Page::Inventory
-        };
-        panel.set_page(next);
-        panel.keyboard_captured = true;
         return;
     }
-    // Paused or ongoing work, as the ASCII client's F8 and F9.
     if keys.just_pressed(KeyCode::F8) {
         send(&net, &mut game, Cmd::Resume);
         return;
@@ -719,31 +910,194 @@ pub fn keys(
         send(&net, &mut game, Cmd::Cancel);
         return;
     }
-    if panel.open {
-        const DIGITS: [KeyCode; crate::pack::HOTKEYS] = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-            KeyCode::Digit7,
-            KeyCode::Digit8,
-            KeyCode::Digit9,
-            KeyCode::Digit0,
-        ];
-        if let Some(position) = DIGITS.iter().position(|key| keys.just_pressed(*key)) {
-            if let Some((_, action)) = panel.actions.get(position).cloned() {
-                activate(action, &net, &mut panel, &mut game);
+
+    // Universal 1-0 MMO Hotbar (works directly in the world!).
+    const DIGITS: [KeyCode; 10] = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+        KeyCode::Digit0,
+    ];
+    if !ctrl && !shift {
+        if let Some(slot) = DIGITS.iter().position(|key| keys.just_pressed(*key)) {
+            if let Some(dock) = dock.as_deref_mut() {
+                if let Some(entry) = dock.hotbar.slots[slot].clone() {
+                    crate::dock::activate_entry(
+                        &entry, None, None, &net, &mut game, &mut panel, dock,
+                    );
+                    return;
+                }
+            }
+            if panel.open {
+                if let Some((_, action)) = panel.actions.get(slot).cloned() {
+                    activate(action, &net, &mut panel, &mut game);
+                }
             }
             return;
         }
     }
-    let Some(view) = &game.view else {
+
+    let Some(view) = game.view.clone() else {
         return;
     };
-    if keys.any_just_pressed([KeyCode::KeyG, KeyCode::Comma]) {
-        // Things underfoot first, then anything else within reach.
+    if ctrl {
+        return;
+    }
+
+    // ASCII `s`: Search ability directly on self.
+    if !shift && keys.just_pressed(KeyCode::KeyS) {
+        if let Some(search) = view
+            .abilities
+            .iter()
+            .find(|a| tor_client_3d_model::is_search_ability(a))
+        {
+            if let Some(dock) = dock.as_deref_mut() {
+                crate::dock::activate_entry(
+                    &tor_client_3d_model::HotbarEntry::Ability(search.id.clone()),
+                    None,
+                    None,
+                    &net,
+                    &mut game,
+                    &mut panel,
+                    dock,
+                );
+            } else if let Some(own) = view.actors.iter().find(|a| a.is_self).map(|a| a.id) {
+                send(
+                    &net,
+                    &mut game,
+                    Cmd::Ability(
+                        search.id.clone(),
+                        tor_client_3d_model::AbilityTarget::Actor(own),
+                    ),
+                );
+            }
+        } else {
+            game.status = "You do not have a Search ability here.".into();
+        }
+        return;
+    }
+
+    // ASCII `f`: Fire with equipped launcher (or first directional projectile ability).
+    if !shift && keys.just_pressed(KeyCode::KeyF) {
+        let proj = view.equipped_ranged_launcher().map(|(_, a)| a).or_else(|| {
+            view.abilities
+                .iter()
+                .find(|a| a.target == tor_protocol::AbilityTargetKind::DirectionalProjectile)
+        });
+        if let Some(ability) = proj {
+            if let Some(dock) = dock.as_deref_mut() {
+                crate::dock::activate_entry(
+                    &tor_client_3d_model::HotbarEntry::Ability(ability.id.clone()),
+                    None,
+                    None,
+                    &net,
+                    &mut game,
+                    &mut panel,
+                    dock,
+                );
+            } else {
+                send(
+                    &net,
+                    &mut game,
+                    Cmd::Projectile(tor_client_3d_model::ProjectileStep::Start(
+                        ability.id.clone(),
+                    )),
+                );
+            }
+        } else {
+            game.status = "You have no ranged firing ability.".into();
+        }
+        return;
+    }
+
+    // ASCII `t`: Throw ability.
+    if !shift && keys.just_pressed(KeyCode::KeyT) {
+        let throw = view
+            .abilities
+            .iter()
+            .find(|a| {
+                a.target == tor_protocol::AbilityTargetKind::DirectionalProjectile
+                    && (a.id.to_ascii_lowercase().contains("throw")
+                        || a.label.to_ascii_lowercase().contains("throw"))
+            })
+            .or_else(|| {
+                view.abilities
+                    .iter()
+                    .find(|a| a.target == tor_protocol::AbilityTargetKind::DirectionalProjectile)
+            });
+        if let Some(ability) = throw {
+            if let Some(dock) = dock.as_deref_mut() {
+                crate::dock::activate_entry(
+                    &tor_client_3d_model::HotbarEntry::Ability(ability.id.clone()),
+                    None,
+                    None,
+                    &net,
+                    &mut game,
+                    &mut panel,
+                    dock,
+                );
+            } else {
+                send(
+                    &net,
+                    &mut game,
+                    Cmd::Projectile(tor_client_3d_model::ProjectileStep::Start(
+                        ability.id.clone(),
+                    )),
+                );
+            }
+        } else {
+            game.status = "You have no throwing ability.".into();
+        }
+        return;
+    }
+
+    // ASCII `Z` (Shift+Z): Abilities / RMB skill picker; `z`: Zap a carried device.
+    if keys.just_pressed(KeyCode::KeyZ) {
+        if shift {
+            if let Some(dock) = dock.as_deref_mut() {
+                dock.rmb_picker_open = !dock.rmb_picker_open;
+                dock.dirty = true;
+            }
+        } else {
+            let wands: Vec<_> = view
+                .inventory
+                .iter()
+                .filter(|i| i.device.is_some())
+                .collect();
+            if wands.len() == 1 {
+                let wand = wands[0];
+                if let Some(dock) = dock.as_deref_mut() {
+                    crate::dock::activate_entry(
+                        &tor_client_3d_model::HotbarEntry::Item(wand.id),
+                        None,
+                        None,
+                        &net,
+                        &mut game,
+                        &mut panel,
+                        dock,
+                    );
+                }
+            } else {
+                panel.open = true;
+                panel.set_page(crate::equipment::Page::Inventory);
+                panel
+                    .browser
+                    .set_filter(tor_client_3d_model::InventoryFilter::Usable);
+                panel.dirty = true;
+            }
+        }
+        return;
+    }
+
+    // ASCII `,` (and `g`): Pick up nearest reachable item.
+    if (!shift && keys.just_pressed(KeyCode::Comma)) || (!shift && keys.just_pressed(KeyCode::KeyG))
+    {
         let feet = view.feet;
         let item = view
             .items
@@ -756,17 +1110,20 @@ pub fn keys(
         }
         return;
     }
-    if keys.just_pressed(KeyCode::KeyX) {
+
+    // ASCII `o` (open door) and `c` (close door).
+    if !shift && keys.any_just_pressed([KeyCode::KeyO, KeyCode::KeyC]) {
+        let want_open = keys.just_pressed(KeyCode::KeyO);
         let hovered = hover
             .intent
             .clone()
-            .filter(|i| matches!(i, Intent::Door(..)));
+            .filter(|i| matches!(i, Intent::Door(_, open) if *open == want_open));
         let adjacent = || {
             view.visible
                 .iter()
                 .filter_map(|cell| cell.door.as_ref())
-                .find(|door| door.reachable)
-                .map(|door| Intent::Door(door.id, !door.open))
+                .find(|door| door.reachable && door.open != want_open)
+                .map(|door| Intent::Door(door.id, want_open))
         };
         match hovered.or_else(adjacent) {
             Some(intent) => {
@@ -774,8 +1131,77 @@ pub fn keys(
                     send(&net, &mut game, command);
                 }
             }
-            None => game.status = "There is no door beside you.".into(),
+            None => {
+                game.status = if want_open {
+                    "There is no closed door beside you."
+                } else {
+                    "There is no open door beside you."
+                }
+                .into();
+            }
         }
+        return;
+    }
+
+    // ASCII `x`: Swap primary wielded weapon and designated secondary weapon
+    // (or stow wielded weapon as secondary if none designated, matching ASCII `x`).
+    if !shift && keys.just_pressed(KeyCode::KeyX) {
+        if let Some(dock) = dock.as_deref_mut() {
+            let primary = view
+                .inventory
+                .iter()
+                .find(|i| i.equipped.is_some() && i.class == tor_protocol::ItemClass::Weapon)
+                .map(|i| i.id);
+            let secondary = dock.secondary_weapon.filter(|id| {
+                view.inventory
+                    .iter()
+                    .any(|i| i.id == *id && i.equipped.is_none())
+            });
+            match (primary, secondary) {
+                (Some(prim), Some(sec)) => {
+                    dock.secondary_weapon = Some(prim);
+                    dock.start_swap(&net, &mut game, prim, sec);
+                    dock.dirty = true;
+                }
+                (None, Some(sec)) => {
+                    dock.secondary_weapon = None;
+                    send(&net, &mut game, Cmd::Use(sec, ItemOperation::Equip));
+                    dock.dirty = true;
+                }
+                (Some(prim), None) => {
+                    dock.secondary_weapon = Some(prim);
+                    send(&net, &mut game, Cmd::Use(prim, ItemOperation::Unequip));
+                    dock.dirty = true;
+                }
+                (None, None) => {
+                    game.status = "No primary or secondary weapon to swap. Select a weapon in Pack (i) to set Secondary.".into();
+                }
+            }
+        }
+        return;
+    }
+
+    // ASCII item-screen shortcuts: `w`/`W`/`P` (gear), `q`/`e`/`r`/`a` (usable), `d` (drop).
+    if keys.any_just_pressed([
+        KeyCode::KeyW,
+        KeyCode::KeyP,
+        KeyCode::KeyQ,
+        KeyCode::KeyE,
+        KeyCode::KeyR,
+        KeyCode::KeyA,
+        KeyCode::KeyD,
+    ]) {
+        let filter = if keys.any_just_pressed([KeyCode::KeyW, KeyCode::KeyP]) {
+            tor_client_3d_model::InventoryFilter::Gear
+        } else if keys.just_pressed(KeyCode::KeyD) {
+            tor_client_3d_model::InventoryFilter::All
+        } else {
+            tor_client_3d_model::InventoryFilter::Usable
+        };
+        panel.open = true;
+        panel.set_page(crate::equipment::Page::Inventory);
+        panel.browser.set_filter(filter);
+        panel.dirty = true;
     }
 }
 
@@ -784,20 +1210,29 @@ pub fn panel(
     mut commands: Commands,
     mut panel: ResMut<Panel>,
     game: Res<Game>,
+    dock: Option<Res<crate::dock::DockState>>,
+    drag: Option<Res<crate::drag::DragState>>,
     mut root: Query<(Entity, &mut Visibility), With<PanelRoot>>,
     scroll: Query<&ScrollPosition, With<crate::inventory::Scroll>>,
 ) {
     let Ok((root, mut visibility)) = root.single_mut() else {
         return;
     };
-    // A waiting identification or projectile choice opens the pack once.
-    let waiting = game.view.as_ref().is_some_and(|v| v.identify.is_some())
-        || game.projectile.as_ref().is_some_and(|p| p.choosing);
+    // Only a pending identification choice auto-opens the pack; projectile choices
+    // render in the compact inline dock popover so firing never jerks the camera.
+    let waiting = game.view.as_ref().is_some_and(|v| v.identify.is_some());
     if waiting && !panel.prompted {
         panel.open = true;
         panel.built_for = u64::MAX;
     }
     panel.prompted = waiting;
+    // Never despawn/rebuild tiles mid-drag (otherwise drag-to-equip loses its source!).
+    if drag
+        .as_deref()
+        .is_some_and(|d| d.pending.is_some() || d.active.is_some())
+    {
+        return;
+    }
     if let Some(view) = &game.view {
         if panel
             .scope
@@ -857,7 +1292,7 @@ pub fn panel(
             if panel.page == crate::equipment::Page::Equipment {
                 crate::equipment::draw(ui, view, &panel);
             } else {
-                crate::inventory::draw(ui, view, &panel, &lines);
+                crate::inventory::draw(ui, view, &panel, dock.as_deref(), &lines);
             }
         } else {
             ui.spawn((
