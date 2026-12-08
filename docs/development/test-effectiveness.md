@@ -141,6 +141,18 @@ observation change, then preserves the selected height only after freshly
 validated rows reproduce the same saved drawing. An actual new survey opens
 at the beginning, with no player mark inferred from either sample.
 
+## Saved-map layouts and undisclosed portals
+
+The historical Mapping acquisition's physical projection could place two
+charted areas on one panel using a portal neither endpoint had disclosed.
+The read-only display now uses matching directed observation evidence, does
+not emit an empty uncharted panel, and leaves the stored acquisition and paid
+terrain effects alone. The native witness reads an ordinary scroll, verifies
+two wire and window panels before approaching the portal, then checks that the
+same acquired marks share a panel after ordinary discovery and source-free
+reopen. A Service regression checks repeat reads of an admitted first page
+reuse its layout without reviving a completed cursor or bypassing a stream reset.
+
 ## Starting loadouts and unexamined found gear
 
 A real first-frame fixture checks a fully known starting wand beside a later

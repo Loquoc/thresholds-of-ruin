@@ -225,117 +225,181 @@ pub(crate) fn prepare_scope_mapping(
         // Presence is one fact at an actual source point, not a count of stair
         // destinations. Wall occurrences retain distinct room/anchor/toward.
         sources.dedup();
-        let mut points = reserve::<Location>(sources.len(), &mut budget)?;
-        points.extend(sources.iter().map(|row| row.location));
-        let (projection, orientations) = crate::scope_projection::project_oriented(
+        project_mapping_rows(world, scope, &sources, budget, ViewProjection::Physical)
+    };
+    build().unwrap_or_else(PreparedMapping::unavailable)
+}
+
+enum ViewProjection<'a> {
+    Physical,
+    Disclosed(Option<&'a crate::explored_map::Neighbors>),
+}
+
+/// Re-lay the already acquired occurrences for display. This does not recreate
+/// the acquisition, walk world features, or rewrite the archive proof.
+pub(crate) fn display_mapping_rows(
+    world: &World,
+    scope: &Scope,
+    sources: &[SourceRow],
+    neighbors: Option<&crate::explored_map::Neighbors>,
+    budget: CensusBudget,
+) -> Result<std::sync::Arc<chart::Chart>, Unavailable> {
+    project_mapping_rows(
+        world,
+        scope,
+        sources,
+        budget,
+        ViewProjection::Disclosed(neighbors),
+    )?
+    .candidate
+    .shared_chart()
+    .cloned()
+    .ok_or(Unavailable::Projection)
+}
+
+fn project_mapping_rows(
+    world: &World,
+    scope: &Scope,
+    sources: &[SourceRow],
+    mut budget: CensusBudget,
+    mode: ViewProjection<'_>,
+) -> Result<PreparedMapping, Unavailable> {
+    let mut points = reserve::<Location>(sources.len(), &mut budget)?;
+    points.extend(sources.iter().map(|row| row.location));
+    let projection_budget = crate::scope_projection::Budget {
+        work: budget.work,
+        allocation_bytes: budget.allocation_bytes,
+        regions: scope.members.len(),
+        directed_constraints: budget.work,
+        samples: points.len(),
+    };
+    let (projection, orientations) = match mode {
+        ViewProjection::Physical => crate::scope_projection::project_oriented(
             world,
             &scope.members,
             &points,
-            crate::scope_projection::Budget {
-                work: budget.work,
-                allocation_bytes: budget.allocation_bytes,
-                regions: scope.members.len(),
-                directed_constraints: budget.work,
-                samples: points.len(),
+            projection_budget,
+        ),
+        ViewProjection::Disclosed(neighbors) => {
+            crate::scope_projection::project_disclosed_oriented(
+                world,
+                &scope.members,
+                &points,
+                projection_budget,
+                neighbors,
+            )
+        }
+    }
+    .map_err(|error| match error {
+        crate::scope_projection::Error::InvalidSource => Unavailable::Projection,
+        _ => Unavailable::Budget,
+    })?;
+    pay(&mut budget.work, projection.usage.work)?;
+    pay(
+        &mut budget.allocation_bytes,
+        projection.usage.allocation_bytes,
+    )?;
+    let mut ordered = reserve::<(Row, SourceRow)>(sources.len(), &mut budget)?;
+    for ((source, projected), orientation) in sources
+        .iter()
+        .copied()
+        .zip(projection.samples)
+        .zip(orientations)
+    {
+        let mut position = projected.position;
+        let mark = match source.mark {
+            SourceMark::WallFace { toward, .. } => {
+                let normal = if let Some(rotation) = orientation {
+                    let (x, y, z) = toward.delta();
+                    let delta = tor_world::rotate_vector(
+                        rotation,
+                        [i64::from(x), i64::from(y), i64::from(z)],
+                    );
+                    let mut target = position.ok_or(Unavailable::Projection)?;
+                    for i in 0..3 {
+                        target[i] = target[i].checked_add(delta[i]).ok_or(Unavailable::Budget)?;
+                    }
+                    position = Some(target);
+                    Some([(-delta[0]) as i8, (-delta[1]) as i8, (-delta[2]) as i8])
+                } else {
+                    None
+                };
+                MappingMark::WallFace { normal }
+            }
+            SourceMark::Passage => MappingMark::Passage,
+            SourceMark::Doorway => MappingMark::Doorway,
+            SourceMark::Stairs => MappingMark::Stairs,
+            SourceMark::SecretDoor => MappingMark::SecretDoor,
+            SourceMark::TrapPresence => MappingMark::TrapPresence,
+        };
+        ordered.push((
+            Row {
+                component: projected.component,
+                position,
+                mark: Mark::Mapping(mark),
             },
-        )
-        .map_err(|error| match error {
-            crate::scope_projection::Error::InvalidSource => Unavailable::Projection,
-            _ => Unavailable::Budget,
-        })?;
-        pay(&mut budget.work, projection.usage.work)?;
-        pay(
-            &mut budget.allocation_bytes,
-            projection.usage.allocation_bytes,
-        )?;
-        let mut ordered = reserve::<(Row, SourceRow)>(sources.len(), &mut budget)?;
-        for ((source, projected), orientation) in sources
-            .into_iter()
-            .zip(projection.samples)
-            .zip(orientations)
-        {
-            let mut position = projected.position;
-            let mark = match source.mark {
-                SourceMark::WallFace { toward, .. } => {
-                    let normal = if let Some(rotation) = orientation {
-                        let (x, y, z) = toward.delta();
-                        let delta = tor_world::rotate_vector(
-                            rotation,
-                            [i64::from(x), i64::from(y), i64::from(z)],
-                        );
-                        let mut target = position.ok_or(Unavailable::Projection)?;
-                        for i in 0..3 {
-                            target[i] =
-                                target[i].checked_add(delta[i]).ok_or(Unavailable::Budget)?;
-                        }
-                        position = Some(target);
-                        Some([(-delta[0]) as i8, (-delta[1]) as i8, (-delta[2]) as i8])
-                    } else {
-                        None
-                    };
-                    MappingMark::WallFace { normal }
-                }
-                SourceMark::Passage => MappingMark::Passage,
-                SourceMark::Doorway => MappingMark::Doorway,
-                SourceMark::Stairs => MappingMark::Stairs,
-                SourceMark::SecretDoor => MappingMark::SecretDoor,
-                SourceMark::TrapPresence => MappingMark::TrapPresence,
-            };
-            ordered.push((
-                Row {
-                    component: projected.component,
-                    position,
-                    mark: Mark::Mapping(mark),
-                },
-                source,
-            ));
-        }
-        sorting(ordered.len(), &mut budget)?;
-        ordered.sort_unstable();
-        let mut rows = reserve::<Row>(ordered.len(), &mut budget)?;
-        let mut source_rows = reserve::<SourceRow>(ordered.len(), &mut budget)?;
-        for (row, source) in ordered {
-            rows.push(row);
-            source_rows.push(source);
-        }
-        let mut components = reserve::<Component>(projection.components.len(), &mut budget)?;
-        components.extend(projection.components.into_iter().map(|c| Component {
+            source,
+        ));
+    }
+    sorting(ordered.len(), &mut budget)?;
+    ordered.sort_unstable();
+    let mut rows = reserve::<Row>(ordered.len(), &mut budget)?;
+    let mut source_rows = reserve::<SourceRow>(ordered.len(), &mut budget)?;
+    let mut components = reserve::<Component>(projection.components.len(), &mut budget)?;
+    let display = matches!(mode, ViewProjection::Disclosed(_));
+    if !display {
+        components.extend(projection.components.iter().map(|c| Component {
             alignment: c.alignment,
         }));
-        pay(
-            &mut budget.work,
-            rows.len().checked_mul(128).ok_or(Unavailable::Budget)?,
-        )?;
-        pay(
-            &mut budget.allocation_bytes,
-            std::mem::size_of::<chart::Chart>() + 2 * std::mem::size_of::<usize>(),
-        )?;
-        let candidate = Candidate::from_complete(
-            Kind::Mapping,
-            components,
-            rows,
-            chart::Budget {
-                components: scope.members.len(),
-                rows: source_rows.len(),
-                json_bytes: budget.delivery_bytes,
-            },
-        )
-        .map_err(|_| Unavailable::Projection)?;
-        let chart = candidate.chart().ok_or(Unavailable::Budget)?;
-        let delivery = chart
-            .delivery_summary(budget.pages)
-            .map_err(|_| Unavailable::Budget)?;
-        if delivery.encoded_bytes_bound > budget.delivery_bytes {
-            return Err(Unavailable::Budget);
+    }
+    let mut previous = None;
+    for (mut row, source) in ordered {
+        if display {
+            // Rows were sorted by old component. Emit a dense ordinal only for
+            // components with an acquired mark; empty panels disclose nothing.
+            if previous != Some(row.component) {
+                previous = Some(row.component);
+                components.push(Component {
+                    alignment: projection.components[row.component].alignment,
+                });
+            }
+            row.component = components.len() - 1;
         }
-        pay(&mut budget.allocation_bytes, scope.id.len())?;
-        Ok(PreparedMapping {
-            candidate,
-            scope: Some(scope.id.clone()),
-            source_rows,
-        })
-    };
-    build().unwrap_or_else(PreparedMapping::unavailable)
+        rows.push(row);
+        source_rows.push(source);
+    }
+    pay(
+        &mut budget.work,
+        rows.len().checked_mul(128).ok_or(Unavailable::Budget)?,
+    )?;
+    pay(
+        &mut budget.allocation_bytes,
+        std::mem::size_of::<chart::Chart>() + 2 * std::mem::size_of::<usize>(),
+    )?;
+    let candidate = Candidate::from_complete(
+        Kind::Mapping,
+        components,
+        rows,
+        chart::Budget {
+            components: scope.members.len(),
+            rows: source_rows.len(),
+            json_bytes: budget.delivery_bytes,
+        },
+    )
+    .map_err(|_| Unavailable::Projection)?;
+    let chart = candidate.chart().ok_or(Unavailable::Budget)?;
+    let delivery = chart
+        .delivery_summary(budget.pages)
+        .map_err(|_| Unavailable::Budget)?;
+    if delivery.encoded_bytes_bound > budget.delivery_bytes {
+        return Err(Unavailable::Budget);
+    }
+    pay(&mut budget.allocation_bytes, scope.id.len())?;
+    Ok(PreparedMapping {
+        candidate,
+        scope: Some(scope.id.clone()),
+        source_rows,
+    })
 }
 impl Game {
     /// Prepare terrain only from an admitted survey. Historical chart coordinates

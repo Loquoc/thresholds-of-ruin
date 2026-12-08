@@ -4,6 +4,7 @@
 //! output component ordinals are local to this projection, not action handles.
 //! Distinct occurrences remain distinct even when projected positions coincide.
 //! Caller provides canonical, validated scope members and lawful sample points.
+use crate::explored_map::{Neighbor, Neighbors};
 use tor_world::{compose_rotation, inverse_rotation, rotate_vector, Location, RegionId, World};
 
 #[derive(Clone, Copy, Debug)]
@@ -180,7 +181,8 @@ pub fn project(
     points: &[Location],
     b: Budget,
 ) -> Result<Projection, Error> {
-    project_inner(world, members, points, b, false).map(|(projection, _)| projection)
+    project_inner(world, members, points, b, false, ChartEdges::Physical)
+        .map(|(projection, _)| projection)
 }
 /// Same exact component frames, ephemeral orientations only. No saved transform graph.
 pub(crate) fn project_oriented(
@@ -189,14 +191,62 @@ pub(crate) fn project_oriented(
     points: &[Location],
     b: Budget,
 ) -> Result<(Projection, Vec<Option<u8>>), Error> {
-    project_inner(world, members, points, b, true)
+    project_inner(world, members, points, b, true, ChartEdges::Physical)
 }
+/// A read-only chart must not treat a hidden physical portal as a known join.
+pub(crate) fn project_disclosed_oriented(
+    world: &World,
+    members: &[RegionId],
+    points: &[Location],
+    b: Budget,
+    neighbors: Option<&Neighbors>,
+) -> Result<(Projection, Vec<Option<u8>>), Error> {
+    project_inner(
+        world,
+        members,
+        points,
+        b,
+        true,
+        ChartEdges::Disclosed(neighbors),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum ChartEdges<'a> {
+    Physical,
+    Disclosed(Option<&'a Neighbors>),
+}
+
+impl ChartEdges<'_> {
+    fn retains(
+        self,
+        passage: &tor_world::Passage,
+        rotation: u8,
+        b: &mut Budget,
+    ) -> Result<bool, Error> {
+        match self {
+            Self::Physical => Ok(true),
+            Self::Disclosed(None) => Ok(false),
+            Self::Disclosed(Some(known)) => {
+                // Region lookup, row lookup, and at most six side entries.
+                charge(&mut b.work, 2 * usize::BITS as usize + 6)?;
+                Ok(known.get(&(passage.from, passage.direction))
+                    == Some(Neighbor::Placed {
+                        target: passage.to,
+                        rotation,
+                    }))
+            }
+        }
+    }
+}
+
 fn project_inner(
     world: &World,
     members: &[RegionId],
     points: &[Location],
     mut b: Budget,
     oriented: bool,
+    edge_policy: ChartEdges<'_>,
 ) -> Result<(Projection, Vec<Option<u8>>), Error> {
     let initial_budget = b;
     if members.len() > b.regions || points.len() > b.samples {
@@ -218,7 +268,10 @@ fn project_inner(
             if rotation >= 24 || p.from.region != *r || !world.contains(p.from) {
                 return Err(Error::InvalidSource);
             }
-            if physical && lookup(members, p.to.region, &mut b)?.is_some() {
+            if physical
+                && lookup(members, p.to.region, &mut b)?.is_some()
+                && edge_policy.retains(p, rotation, &mut b)?
+            {
                 if !world.contains(p.to) {
                     return Err(Error::InvalidSource);
                 }
@@ -240,6 +293,9 @@ fn project_inner(
             let Some(to) = lookup(members, p.to.region, &mut b)? else {
                 continue;
             };
+            if !edge_policy.retains(p, crossing, &mut b)? {
+                continue;
+            }
             // Crossing maps source axes -> destination axes. Thus destination
             // coordinates map back through inverse(crossing), with adjacent
             // source anchor at p.from + direction.delta, NOT at p.from itself.

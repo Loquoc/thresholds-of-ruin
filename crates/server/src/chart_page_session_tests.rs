@@ -26,8 +26,17 @@ fn connect(service: &mut Service) -> Connection {
     client
 }
 fn synthetic(service: &mut Service, id: u64, rows: usize) -> ChartTransfer {
+    synthetic_chart(service, id, rows, chart::Kind::Food, chart::Mark::Food)
+}
+fn synthetic_chart(
+    service: &mut Service,
+    id: u64,
+    rows: usize,
+    kind: chart::Kind,
+    mark: chart::Mark,
+) -> ChartTransfer {
     let candidate = chart::Candidate::from_complete(
-        chart::Kind::Food,
+        kind,
         vec![chart::Component {
             alignment: tor_simulation::scope_projection::Alignment::Aligned,
         }],
@@ -35,7 +44,7 @@ fn synthetic(service: &mut Service, id: u64, rows: usize) -> ChartTransfer {
             chart::Row {
                 component: 0,
                 position: Some([i64::MIN, i64::MAX, 0]),
-                mark: chart::Mark::Food
+                mark,
             };
             rows
         ],
@@ -49,7 +58,7 @@ fn synthetic(service: &mut Service, id: u64, rows: usize) -> ChartTransfer {
     let client = service.clients.get_mut(&id).unwrap();
     let observed = client.last_observation.as_mut().unwrap();
     let summary = ChartSummary {
-        kind: ChartKind::Food,
+        kind: crate::chart_view::wire_kind(kind),
         supported: true,
         mode: ChartMode::Historical,
         status: if rows == 0 {
@@ -90,6 +99,48 @@ fn messages(client: &mut Connection) -> Vec<ServerMessage> {
         .map(|f| decode_response(&f.text).unwrap())
         .collect()
 }
+#[test]
+fn mapping_layout_reuses_one_admitted_initial_read_and_clears_on_snapshot() {
+    let (mut service, mut client) = service();
+    let transfer = synthetic_chart(
+        &mut service,
+        client.id,
+        1,
+        chart::Kind::Mapping,
+        chart::Mark::Mapping(chart::MappingMark::Passage),
+    );
+    let mut start = query(&transfer);
+    start.cursor = None;
+    assert!(service.last_mapping_layout.is_none());
+    service
+        .publish_chart_page(client.id, "mapping-first", transfer.clone())
+        .unwrap();
+    assert!(matches!(
+        messages(&mut client).as_slice(),
+        [ServerMessage::ChartPage { .. }]
+    ));
+    assert!(
+        service.clients[&client.id].chart_transfer.is_none(),
+        "single page complete"
+    );
+    for _ in 0..3 {
+        let reopened = service
+            .prepare_chart_page(client.id, start.clone())
+            .unwrap();
+        assert!(
+            Arc::ptr_eq(&reopened.chart, &transfer.chart),
+            "no repeated projection"
+        );
+        assert_eq!((reopened.next, reopened.bytes), (0, 0));
+    }
+    let mut old_cursor = start.clone();
+    old_cursor.cursor = Some(1);
+    assert!(service.prepare_chart_page(client.id, old_cursor).is_err());
+    service.handle(client.id, "replace-mapping".into(), Request::Snapshot);
+    assert!(service.last_mapping_layout.is_none());
+    assert!(service.prepare_chart_page(client.id, start).is_err());
+}
+
 #[test]
 fn bounded_pages_preserve_every_occurrence_and_complete_correlated_envelope() {
     let (mut service, client) = service();

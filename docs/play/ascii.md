@@ -114,6 +114,10 @@ stair keys do not act on chart marks. Closing restores ordinary controls. Charts
 never add sight, ordinary map coverage, item/actor targets or navigation routes.
 
 Mapping charts draw aligned historical marks using the ordinary map glyphs.
+Areas stay in separate panels until the attached character has evidence of
+how they connect. A later view can align the same saved marks after the
+connection becomes known; opening the chart does not reveal the connection
+or establish that it is passable.
 Use Left/Right to step through views, < and > to jump up and down between
 mapped heights in the current panel, and Shift+Left/Right to switch between
 disconnected panels. Changing height keeps the same part of the drawing if
