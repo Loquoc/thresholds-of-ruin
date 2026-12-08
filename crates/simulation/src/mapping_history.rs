@@ -38,6 +38,20 @@ pub(crate) fn validate_mapping_history(
     Ok(())
 }
 impl Game {
+    /// Read-only layout from the caller's pinned observation boundary and the
+    /// unchanged historical acquisition. Never used by save/replay validation.
+    pub fn mapping_chart_for_display(
+        &self,
+        actor: ActorId,
+    ) -> Result<Option<std::sync::Arc<chart::Chart>>, Unavailable> {
+        let neighbors = self.explored_maps.get(&actor).map(|map| &map.neighbors);
+        self.chart_history
+            .get(&actor)
+            .and_then(|owner| owner.get(chart_history::Kind::Mapping).latest())
+            .map(|root| root.mapping_display(neighbors))
+            .transpose()
+    }
+
     pub(crate) fn mapping_chart(&self, actor: ActorId) -> Result<DetectionView, GameError> {
         if !self.actors.contains_key(&actor) {
             return Err(GameError::UnknownActor);

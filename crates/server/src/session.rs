@@ -428,6 +428,8 @@ pub struct Service {
     clients: BTreeMap<u64, Client>,
     controllers: BTreeMap<ActorId, u64>,
     control_generations: BTreeMap<ActorId, Option<u64>>,
+    // One admitted layout for the entire service, not one per issued picture.
+    last_mapping_layout: Option<(u64, chart_pages::ChartTransfer)>,
     next_client: u64,
 }
 
@@ -506,6 +508,7 @@ impl Service {
             clients: BTreeMap::new(),
             controllers: BTreeMap::new(),
             control_generations: BTreeMap::new(),
+            last_mapping_layout: None,
             next_client: 1,
         })
     }
@@ -1905,6 +1908,7 @@ impl Service {
         let ServerMessage::Snapshot { snapshot, .. } = message else {
             unreachable!()
         };
+        self.forget_mapping_layout(id);
         let client = self.clients.get_mut(&id).expect("admitted client");
         client.context = Some(context);
         client.strike_inspection = None;
@@ -2291,6 +2295,7 @@ impl Service {
 
     fn disconnect_with(&mut self, id: u64, mode: DisconnectMode) {
         self.attachments.remove(&id);
+        self.forget_mapping_layout(id);
         let Some(client) = self.clients.remove(&id) else {
             return;
         };

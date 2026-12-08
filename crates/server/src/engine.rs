@@ -3969,6 +3969,24 @@ impl Engine {
     ) -> Result<Arc<crate::chart_view::PreparedCharts>, Failure> {
         self.prepared_detection_charts_at(&self.presentation_boundary(), actor)
     }
+    pub(crate) fn presented_mapping_chart_at(
+        &self,
+        boundary: &PresentationBoundary,
+        actor: ActorId,
+    ) -> Result<Option<Arc<tor_simulation::chart::Chart>>, Failure> {
+        self.presentation_game(boundary)?
+            .mapping_chart_for_display(SimActor(actor.0))
+            .map_err(|error| match error {
+                tor_simulation::chart::Unavailable::Budget => Failure::new(
+                    ErrorCode::ResourceLimit,
+                    "Map layout exceeds transfer limits",
+                ),
+                tor_simulation::chart::Unavailable::Projection => {
+                    Failure::new(ErrorCode::InvalidArchive, "Invalid historical map layout")
+                }
+            })
+    }
+
     pub(crate) fn prepared_detection_charts_at(
         &self,
         boundary: &PresentationBoundary,

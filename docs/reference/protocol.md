@@ -1010,6 +1010,12 @@ current preparation support, not sample freshness or permission to act. Mapping
 requires a certified current scope; a retained historical sample can remain
 available while `supported=false`. Missing optional source certification is not
 package rejection and does not permit fabricated paid Mapping.
+Mapping lays out the acquired marks using the exact observation base's
+disclosed connections, matched to the acquisition's physical geometry.
+A later base can place those same marks differently after discovery; it does
+not change the acquisition tick or add marks. An issued transfer stays bound
+to its own layout. No geometry of an uncharted panel or claim of portal
+passability is added.
 
 `Request::Chart { query }` has wire type `chart`. Its strict `ChartQuery` requires
 `context { stream, epoch }`, `branch`, exact observation `base { cursor, revision, snapshot }`,

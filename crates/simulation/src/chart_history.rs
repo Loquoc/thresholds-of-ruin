@@ -251,6 +251,28 @@ impl HistoricalChart {
     pub fn chart(&self) -> &chart::Chart {
         &self.chart
     }
+    pub(crate) fn mapping_display(
+        &self,
+        neighbors: Option<&crate::explored_map::Neighbors>,
+    ) -> Result<Arc<chart::Chart>, chart::Unavailable> {
+        let SourceProof::Mapping(rows) = self.source.as_ref() else {
+            return Err(chart::Unavailable::Projection);
+        };
+        let scope = self
+            .authority
+            .registry
+            .scopes()
+            .find(|scope| scope.id == self.scope)
+            .ok_or(chart::Unavailable::Projection)?;
+        crate::mapping_chart::display_mapping_rows(
+            &self.authority.world,
+            scope,
+            rows,
+            neighbors,
+            crate::detection::CensusBudget::canonical(),
+        )
+    }
+
     fn validate_geometry(&self, budget: ValidationBudget) -> Result<(), Error> {
         if self.scope.is_empty()
             || self.scope.chars().any(char::is_control)

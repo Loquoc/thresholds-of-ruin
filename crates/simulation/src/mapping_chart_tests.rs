@@ -209,6 +209,95 @@ fn disconnected_components_keep_independent_coordinates_and_inconsistent_compone
         )));
 }
 #[test]
+fn an_uncharted_rotated_portal_does_not_join_disclosed_map_panels() {
+    let mut world = chamber_world(3, [3, 3, 1]);
+    let left = at(1, 0, 0, 0);
+    let right = at(2, 0, 0, 0);
+    let mouth = at(1, 2, 2, 0);
+    let landing = at(2, 0, 2, 0);
+    world
+        .connect(
+            Passage {
+                from: mouth,
+                direction: Direction::East,
+                to: landing,
+            },
+            1,
+        )
+        .unwrap();
+    let mut scope = source_scope(&world, &[], &[], &[left, right]);
+    let other = crate::spatial_scope::PassageId::new(2).unwrap();
+    scope.primary[1].membership =
+        crate::spatial_scope::Membership::new(PrimarySpace::Passage(other), None).unwrap();
+    scope.members.push(RegionId(3));
+    certify(&world, &mut scope, &[], &[]);
+    let acquisition = prepared(&world, &scope);
+    assert_eq!(
+        acquisition.source_rows,
+        [left, right].map(|location| SourceRow {
+            location,
+            mark: SourceMark::Passage,
+        })
+    );
+    use crate::explored_map::{Neighbor, Neighbors};
+    let original = acquisition.candidate.chart().unwrap();
+    assert_eq!(original.rows().len(), 2);
+    assert_eq!(
+        original.rows()[0].component,
+        original.rows()[1].component,
+        "archived physical acquisition stays compatible"
+    );
+    let render = |known: Option<&Neighbors>| {
+        display_mapping_rows(&world, &scope, &acquisition.source_rows, known, budget()).unwrap()
+    };
+    let unread = render(None);
+    assert_eq!(
+        unread.components().len(),
+        2,
+        "no header for uncharted region"
+    );
+    let rows = unread.rows();
+    assert_eq!(rows.len(), 2, "retain both disclosed marks");
+    assert_ne!(
+        rows[0].component, rows[1].component,
+        "a physical portal without evidence must not join the drawing"
+    );
+    assert_eq!(
+        rows[0].position, rows[1].position,
+        "independent local origins"
+    );
+
+    for ((from, direction), target, rotation) in [
+        ((mouth, Direction::East), landing, 0),  // wrong rotation
+        ((mouth, Direction::East), right, 1),    // wrong destination
+        ((mouth, Direction::North), landing, 1), // wrong direction
+        ((landing, Direction::West), mouth, 1),  // reverse is not authored
+    ] {
+        let mut known = Neighbors::default();
+        known.insert((from, direction), Neighbor::Placed { target, rotation });
+        assert_eq!(render(Some(&known)), unread);
+    }
+
+    let mut known = Neighbors::default();
+    known.insert(
+        (mouth, Direction::East),
+        Neighbor::Placed {
+            target: landing,
+            rotation: 1,
+        },
+    );
+    let joined = render(Some(&known));
+    assert_eq!(joined.components().len(), 1);
+    assert_eq!(joined.rows(), original.rows());
+    assert_eq!(
+        render(None),
+        unread,
+        "later evidence must not update an older pinned view"
+    );
+    assert_eq!(prepared(&world, &scope).candidate.chart(), Some(original));
+}
+
+#[test]
 fn changed_solid_anchor_cannot_dilate_new_wall_faces_and_corridor_solidity_is_current() {
     let mut world = chamber_world(1, [2, 2, 2]);
     let scope = box_scope(&world);

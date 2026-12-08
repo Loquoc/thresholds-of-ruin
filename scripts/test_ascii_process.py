@@ -634,6 +634,84 @@ class DetectionChartAsciiProcesses(ProcessTestCase):
         self.assertEqual(view(repeated)["position"], origin)
         self.assertTrue(native_tile(repeated, target)["remembered"])
 
+    def test_paid_saved_map_joins_panels_only_after_ordinary_portal_discovery(self):
+        import detection_process_package as detection
+        from discovery_package import write_package
+
+        data = detection.fixture(mapping=True)
+        near = data["regions"][0]
+        near["actors"] = []
+        near["items"] = [item for item in near["items"] if item["id"] == 34]
+        near["items"][0].pop("carried_by")
+        near["portals"] = [
+            {"at": [31, 2, 0], "direction": "east", "to": "2/landing",
+             "kind": "portal", "rotation": 0, "height": 2},
+        ]
+        data["regions"].append({
+            "id": 2, "name": "Far fixture chamber", "size": [8, 8, 2],
+            "chamber": True, "lit": True, "gravity": [0, 0, -1],
+            "anchors": {"landing": [0, 2, 0]},
+        })
+        scope = data["manifest"]["spatial_scopes"]["study"]
+        scope["members"].append(2)
+        scope["rooms"]["2"] = [{"region": 2, "min": [0, 0, 0], "max": [7, 7, 1]}]
+        scope["mapping"]["room_frames"].append({"room": 2, "region": 2, "up": "up"})
+        package = write_package(self, data, "unseen-mapping-portal")
+        server = self.server("--checkpoint-interval", 1, scenario=package)
+        owner, initial = self.client(actor=1)
+        scroll, = [row["item"] for row in initial["state"]["observation"]["ground_items"]
+                   if row["item"]["class"] == "scroll"]
+        self.assertFalse(scroll["identified"])
+        self.assertIsNone(self.act(owner, {"type": "take", "item": scroll["id"], "quantity": None})["error"])
+        ready = self.chart_snapshot(owner)
+        inventory, = [item for item in ready["state"]["observation"]["inventory"]
+                      if item["class"] == "scroll"]
+        tick = int(ready["state"]["observation"]["tick"])
+        self.assertIsNone(self.act(owner, {"type": "read", "item": inventory["id"]})["error"])
+        mapped = self.chart_snapshot(owner)
+        self.assertEqual(int(mapped["state"]["observation"]["tick"]) - tick, 100)
+        acquired_at = detection.summary(mapped, "mapping")["acquired_at"]
+
+        def capture_mapping(expected_count, expected_tick):
+            relay = detection.ChartCaptureRelay(self.address)
+            self.addCleanup(relay.close)
+            window = self.launch("tor-client-ascii", [
+                "--connect", relay.address, "--actor", "1", "--automation",
+            ], token=SPECTATOR_TOKEN)
+            initial = self.ascii_frame(window, lambda f: f["state"] and not f["busy"])
+            self.assertEqual(initial["role"], "spectator")
+            self.key(window, "charts")
+            for _ in range(3):
+                self.key(window, "down")
+            shown = self.chart_completed_frame(window, self.key(window, "enter"), "Saved map 1/")
+            self.assertEqual(shown["state"]["observation"]["tick"], expected_tick)
+            self.assertEqual(detection.summary(shown, "mapping")["acquired_at"], acquired_at)
+            self.assertIn("| Panel 1 |", shown["chart_rows"][0])
+            other = self.key(window, "run_right")
+            self.assertIn(f"| Panel {expected_count} |", other["chart_rows"][0])
+            rows = self.chart_wire_pages(relay, "mapping")
+            self.assertEqual(len({row["component"] for row in rows}), expected_count)
+            window.stop(save=False)
+            relay.close()
+            return rows
+
+        split = capture_mapping(2, mapped["state"]["observation"]["tick"])
+        for _ in range(29):
+            step = self.act(owner, {"type": "move", "direction": "east"})
+            self.assertIsNone(step["error"])
+        approached = self.chart_snapshot(owner)
+        self.assertGreater(int(approached["state"]["observation"]["tick"]), tick + 100)
+        before_save = approached["state"]["observation"]["tick"]
+        joined = capture_mapping(1, before_save)
+        self.assertEqual(len(joined), len(split), "ordinary discovery changes layout, not surveyed marks")
+        saved = detection.raw_checkpoint(self, owner)
+        owner.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        self.assertEqual(capture_mapping(1, before_save), joined)
+        self.assertEqual(detection.raw_checkpoint(self), saved, "viewing or reopening must not rewrite the survey")
+
     def test_source_free_food_and_mapping_chart_modal_pages_capture_and_never_submit_actions(self):
         import detection_process_package as detection
         package = detection.prepare(self, paging=True, mapping=True)

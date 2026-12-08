@@ -25,6 +25,16 @@ fn invalid() -> Failure {
 }
 
 impl Service {
+    pub(super) fn forget_mapping_layout(&mut self, id: u64) {
+        if self
+            .last_mapping_layout
+            .as_ref()
+            .is_some_and(|(owner, _)| *owner == id)
+        {
+            self.last_mapping_layout = None;
+        }
+    }
+
     pub(super) fn prepare_chart_page(
         &self,
         id: u64,
@@ -61,15 +71,31 @@ impl Service {
             }
             return Ok(transfer.clone());
         }
-        // A current boundary reuses its prepared chart Arc. An older issued
-        // boundary reconstructs from its frozen Game once for this transfer;
-        // continuations above retain that Arc. Neither path learns, resamples,
-        // advances the clock, or mutates authoritative Game state.
-        let chart = self
-            .engine
-            .prepared_detection_charts_at(&observed.boundary, actor)?
-            .chart(summary.kind)
-            .ok_or_else(stale)?;
+        // Mapping lays out the existing survey only on demand. Reuse the one
+        // admitted layout after the same stream and exact picture are verified;
+        // no ordinary observation builds or owns a derived map.
+        let chart = if summary.kind == ChartKind::Mapping {
+            if let Some((owner, cached)) = &self.last_mapping_layout {
+                if *owner == id
+                    && cached.actor == actor
+                    && cached.context == query.context
+                    && cached.branch == query.branch
+                    && cached.base == query.base
+                    && &cached.summary == summary
+                {
+                    return Ok(cached.clone());
+                }
+            }
+            self.engine
+                .presented_mapping_chart_at(&observed.boundary, actor)?
+        } else {
+            // Current detection charts reuse the existing prepared census;
+            // older issued boundaries reconstruct once for the transfer.
+            self.engine
+                .prepared_detection_charts_at(&observed.boundary, actor)?
+                .chart(summary.kind)
+        }
+        .ok_or_else(stale)?;
         Ok(ChartTransfer {
             context: query.context,
             actor,
@@ -114,6 +140,9 @@ impl Service {
         };
         if !self.admit_output(id, &message) {
             return Ok(());
+        }
+        if transfer.summary.kind == ChartKind::Mapping && transfer.next == 0 {
+            self.last_mapping_layout = Some((id, transfer.clone()));
         }
         if let Some(client) = self.clients.get_mut(&id) {
             client.waiting = None;
