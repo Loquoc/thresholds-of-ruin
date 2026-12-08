@@ -1727,3 +1727,242 @@ fn unobserved_inferred_faces_tag_neutrally_and_suppress_reliefs() {
         "unobserved side face should suppress relief subdivision"
     );
 }
+
+#[test]
+fn biome_mix_canonical_ordering_is_symmetric_and_preserves_overburden() {
+    use super::mix::ResolvedMixStyle;
+    let (k1, w1) = MixKey::canonical(
+        CaveSurface::Stone,
+        CaveForm::Coursed,
+        CaveSurface::Earth,
+        CaveForm::Packed,
+        0.70,
+        MixStyle::Auto,
+    )
+    .expect("distinct surfaces produce a canonical MixKey");
+    let (k2, w2) = MixKey::canonical(
+        CaveSurface::Earth,
+        CaveForm::Packed,
+        CaveSurface::Stone,
+        CaveForm::Coursed,
+        0.30,
+        MixStyle::Auto,
+    )
+    .expect("reversed order produces the same canonical MixKey");
+    assert_eq!(k1, k2);
+    assert!((w1 - w2).abs() < 1e-5, "weights should match: {w1} vs {w2}");
+    assert_eq!(k1.hero, HeroPair::StoneEarth);
+    assert_eq!(k1.resolved_style, ResolvedMixStyle::Ruined);
+    assert!(
+        k1.overburden_is_secondary,
+        "Earth (> Stone in enum order) must remain the overburden"
+    );
+    // Identical surfaces collapse to None.
+    assert!(MixKey::canonical(
+        CaveSurface::Stone,
+        CaveForm::Coursed,
+        CaveSurface::Stone,
+        CaveForm::Coursed,
+        0.5,
+        MixStyle::Auto
+    )
+    .is_none());
+}
+
+#[test]
+fn biome_mix_three_tier_resolution_covers_heroes_hints_and_traits() {
+    use super::mix::ResolvedMixStyle;
+    // 1. Hero pairs
+    let (basalt_ice, _) = MixKey::canonical(
+        CaveSurface::Basalt,
+        CaveForm::Sculpted,
+        CaveSurface::Ice,
+        CaveForm::Sculpted,
+        0.5,
+        MixStyle::Auto,
+    )
+    .unwrap();
+    assert_eq!(basalt_ice.hero, HeroPair::BasaltIce);
+    assert_eq!(basalt_ice.resolved_style, ResolvedMixStyle::Encrusted);
+
+    let (wood_earth, _) = MixKey::canonical(
+        CaveSurface::Wood,
+        CaveForm::Planked,
+        CaveSurface::Earth,
+        CaveForm::Packed,
+        0.6,
+        MixStyle::Auto,
+    )
+    .unwrap();
+    assert_eq!(wood_earth.hero, HeroPair::WoodEarth);
+    assert_eq!(wood_earth.resolved_style, ResolvedMixStyle::Ruined);
+
+    let (ancient_sand, _) = MixKey::canonical(
+        CaveSurface::Ancient,
+        CaveForm::Coursed,
+        CaveSurface::Sandstone,
+        CaveForm::Packed,
+        0.55,
+        MixStyle::Auto,
+    )
+    .unwrap();
+    assert_eq!(ancient_sand.hero, HeroPair::AncientSand);
+    assert_eq!(ancient_sand.resolved_style, ResolvedMixStyle::Ruined);
+
+    let (lime_basalt, _) = MixKey::canonical(
+        CaveSurface::Limestone,
+        CaveForm::Sculpted,
+        CaveSurface::Basalt,
+        CaveForm::Sculpted,
+        0.5,
+        MixStyle::Auto,
+    )
+    .unwrap();
+    assert_eq!(lime_basalt.hero, HeroPair::LimestoneBasalt);
+    assert_eq!(lime_basalt.resolved_style, ResolvedMixStyle::Veined);
+
+    let (metal_ice, _) = MixKey::canonical(
+        CaveSurface::Metal,
+        CaveForm::Coursed,
+        CaveSurface::Ice,
+        CaveForm::Sculpted,
+        0.4,
+        MixStyle::Auto,
+    )
+    .unwrap();
+    assert_eq!(metal_ice.hero, HeroPair::MetalIce);
+    assert_eq!(metal_ice.resolved_style, ResolvedMixStyle::Encrusted);
+
+    // 2. Explicit hint overrides default hero/trait style while preserving hero identity
+    let (hinted, _) = MixKey::canonical(
+        CaveSurface::Stone,
+        CaveForm::Coursed,
+        CaveSurface::Earth,
+        CaveForm::Packed,
+        0.5,
+        MixStyle::Veined,
+    )
+    .unwrap();
+    assert_eq!(hinted.hero, HeroPair::StoneEarth);
+    assert_eq!(hinted.resolved_style, ResolvedMixStyle::Veined);
+
+    // 3. Automatic trait-driven rules for non-hero pairs
+    let (natural_pair, _) = MixKey::canonical(
+        CaveSurface::Limestone,
+        CaveForm::Sculpted,
+        CaveSurface::Granite,
+        CaveForm::Sculpted,
+        0.5,
+        MixStyle::Auto,
+    )
+    .unwrap();
+    assert_eq!(natural_pair.hero, HeroPair::None);
+    assert_eq!(natural_pair.resolved_style, ResolvedMixStyle::Veined);
+
+    let (constructed_pair, _) = MixKey::canonical(
+        CaveSurface::Stone,
+        CaveForm::Coursed,
+        CaveSurface::Metal,
+        CaveForm::Coursed,
+        0.5,
+        MixStyle::Auto,
+    )
+    .unwrap();
+    assert_eq!(constructed_pair.resolved_style, ResolvedMixStyle::Layered);
+}
+
+#[test]
+fn biome_mix_emits_mixed_bucket_with_interpolated_uv1_and_leaves_unmixed_untouched() {
+    use bevy::render::mesh::VertexAttributeValues;
+
+    let mut cave = CaveWorld::default();
+    let solid = |key| Solid {
+        key,
+        seen: true,
+        lit: true,
+    };
+    let c0 = IVec3::new(0, 0, 0);
+    let c1 = IVec3::new(1, 0, 0);
+    let c2 = IVec3::new(2, 0, 0);
+    cave.update(
+        HashMap::from([(c0, solid(1)), (c1, solid(2)), (c2, solid(3))]),
+        HashMap::from([
+            (c0 + IVec3::Y, Appearance::Lit),
+            (c1 + IVec3::Y, Appearance::Lit),
+            (c2 + IVec3::Y, Appearance::Lit),
+        ]),
+        HashSet::new(),
+    );
+
+    // Unmixed baseline: mixed_rock must be empty and UV_1 absent.
+    let pure_stone = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Stone,
+        formations: false,
+        ..Default::default()
+    };
+    cave.update_styles(
+        HashMap::from([(c0, pure_stone), (c1, pure_stone), (c2, pure_stone)]),
+        HashMap::new(),
+    );
+    let unmixed = cave.build(chunk_of(c0));
+    assert!(unmixed.mixed_rock.is_empty());
+    let (_, stone_mesh) = unmixed
+        .styled_rock
+        .iter()
+        .find(|(s, _)| *s == CaveSurface::Stone)
+        .expect("pure stone mesh");
+    assert!(stone_mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_none());
+
+    // Now build a 0% -> 50% -> 100% gradient across c0, c1, c2.
+    let mid_mix = pure_stone.with_mix(BiomeMix::new(CaveSurface::Earth, CaveForm::Packed, 0.50));
+    let pure_earth = CaveStyle {
+        form: CaveForm::Packed,
+        surface: CaveSurface::Earth,
+        formations: false,
+        ..Default::default()
+    };
+    cave.update_styles(
+        HashMap::from([(c0, pure_stone), (c1, mid_mix), (c2, pure_earth)]),
+        HashMap::new(),
+    );
+    let built = cave.build(chunk_of(c1));
+    assert_eq!(built.mixed_rock.len(), 1);
+    let (key, mixed_mesh) = &built.mixed_rock[0];
+    assert_eq!(key.hero, HeroPair::StoneEarth);
+    let Some(VertexAttributeValues::Float32x2(uv1)) = mixed_mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+    else {
+        panic!("mixed mesh must carry ATTRIBUTE_UV_1 blend weights");
+    };
+    let min_w = uv1.iter().map(|u| u[0]).fold(f32::INFINITY, f32::min);
+    let max_w = uv1.iter().map(|u| u[0]).fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        min_w < 0.35 && max_w > 0.65,
+        "corner weight interpolation across 0.0 -> 0.5 -> 1.0 should span below 0.35 and above 0.65, got [{min_w}, {max_w}]"
+    );
+    // Smooth gradient suppresses hard-seam boundary slabs between c0 and c1.
+    assert!(cave.shares_smooth_mix_gradient(c0, c1, IVec3::Y));
+    assert!(cave.shares_smooth_mix_gradient(c1, c2, IVec3::Y));
+}
+
+#[test]
+fn biome_mix_blends_fog_and_minimap_tints_and_picks_dominant_surface() {
+    let base = CaveStyle {
+        form: CaveForm::Coursed,
+        surface: CaveSurface::Stone,
+        formations: false,
+        ..Default::default()
+    };
+    let mixed = base.with_mix(BiomeMix::new(CaveSurface::Earth, CaveForm::Packed, 0.70));
+    assert_eq!(mixed.dominant_surface(), CaveSurface::Earth);
+
+    let stone_def = CaveSurface::Stone.visual_def();
+    let earth_def = CaveSurface::Earth.visual_def();
+    let fog = mixed.blended_fog_tint();
+    let expected_fog0 = stone_def.fog_tint[0] * 0.30 + earth_def.fog_tint[0] * 0.70;
+    assert!((fog[0] - expected_fog0).abs() < 1e-5);
+
+    let mm_floor = mixed.blended_minimap_floor();
+    let expected_mm0 = stone_def.minimap_floor[0] * 0.30 + earth_def.minimap_floor[0] * 0.70;
+    assert!((mm_floor[0] - expected_mm0).abs() < 1e-5);
+}

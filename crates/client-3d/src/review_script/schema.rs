@@ -23,6 +23,8 @@ pub(super) struct Script {
     #[serde(default)]
     pub dungeon: bool,
     #[serde(default)]
+    pub biome_mix_study: Option<String>,
+    #[serde(default)]
     pub pile_picker: bool,
     pub cameras: Vec<CameraSpec>,
     pub events: Vec<Event>,

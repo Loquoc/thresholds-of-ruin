@@ -111,6 +111,29 @@ impl Ground {
             base[2] * 0.55 + tint[2] * 0.45,
         ]
     }
+
+    /// Overlay color harmonized with a full `CaveStyle`, linearly blending
+    /// minimap floor/wall tints when a pairwise biome mix is active.
+    #[allow(dead_code)]
+    pub(crate) fn overlay_color_style(self, style: Option<crate::cave::CaveStyle>) -> [f32; 3] {
+        let base = match self {
+            Self::Wall => [0.72, 0.68, 0.58],
+            other => other.color(),
+        };
+        let Some(style) = style else {
+            return base;
+        };
+        let tint = match self {
+            Self::Floor => style.blended_minimap_floor(),
+            Self::Wall => style.blended_minimap_wall(),
+            _ => return base,
+        };
+        [
+            base[0] * 0.55 + tint[0] * 0.45,
+            base[1] * 0.55 + tint[1] * 0.45,
+            base[2] * 0.55 + tint[2] * 0.45,
+        ]
+    }
 }
 
 pub(crate) fn terrain_kind(cell: &tor_client_3d_model::Terrain<'_>, dz: i32) -> Option<Ground> {

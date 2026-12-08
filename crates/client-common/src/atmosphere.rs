@@ -2,7 +2,8 @@
 //! decoration placement for Text, ASCII, headless, and 3D clients.
 
 use tor_protocol::{
-    face_normal, AtmosphereView, CellView, DecorationCoverage, DecorationRuleView, FaceOverrideView,
+    face_normal, AtmosphereMixView, AtmosphereView, CellView, DecorationCoverage,
+    DecorationRuleView, FaceOverrideView,
 };
 
 /// Resolve a dotted semantic token by progressively falling back to parent
@@ -398,6 +399,203 @@ pub fn inspect_faces<'a>(faces: impl Iterator<Item = ResolvedFace<'a>>) -> Vec<S
     descriptions
 }
 
+/// Describe a pairwise mixed-biome atmosphere in rich, weight-aware English prose.
+pub fn describe_atmosphere_mix(atmosphere: &AtmosphereView, mix: &AtmosphereMixView) -> String {
+    let primary_tok = atmosphere.surface.as_deref().unwrap_or("stone");
+    let secondary_tok = mix.secondary_surface.as_str();
+    let primary_name = describe_surface(primary_tok);
+    let secondary_name = describe_surface(secondary_tok);
+    let w = mix.weight.clamp(1, 99);
+
+    let is_masonry = |s: &str| {
+        s == "stone"
+            || s.starts_with("stone.ashlar")
+            || s.starts_with("stone.ruin_slate")
+            || (s.starts_with("stone.limestone")
+                && atmosphere.form.as_deref() == Some("shell.coursed"))
+    };
+    let is_earth = |s: &str| s.starts_with("earth");
+    let is_wood = |s: &str| s.starts_with("wood");
+    let is_basalt = |s: &str| s.starts_with("stone.basalt");
+    let is_ice = |s: &str| s.starts_with("ice");
+    let is_sandstone = |s: &str| s.starts_with("stone.sandstone");
+    let is_limestone = |s: &str| s.starts_with("stone.limestone");
+    let is_metal = |s: &str| s.starts_with("metal");
+
+    // Helper: normalize hero pair to (base_name, over_name, over_weight).
+    if is_masonry(primary_tok) && is_earth(secondary_tok) {
+        return describe_stone_earth(primary_name, secondary_name, w);
+    }
+    if is_earth(primary_tok) && is_masonry(secondary_tok) {
+        return describe_stone_earth(secondary_name, primary_name, 100 - w);
+    }
+    if is_wood(primary_tok) && is_earth(secondary_tok) {
+        return describe_wood_earth(primary_name, secondary_name, w);
+    }
+    if is_earth(primary_tok) && is_wood(secondary_tok) {
+        return describe_wood_earth(secondary_name, primary_name, 100 - w);
+    }
+    if is_basalt(primary_tok) && is_ice(secondary_tok) {
+        return describe_basalt_ice(primary_name, secondary_name, w);
+    }
+    if is_ice(primary_tok) && is_basalt(secondary_tok) {
+        return describe_basalt_ice(secondary_name, primary_name, 100 - w);
+    }
+    if is_masonry(primary_tok) && is_sandstone(secondary_tok) {
+        return describe_ancient_sand(primary_name, secondary_name, w);
+    }
+    if is_sandstone(primary_tok) && is_masonry(secondary_tok) {
+        return describe_ancient_sand(secondary_name, primary_name, 100 - w);
+    }
+    if is_limestone(primary_tok) && is_basalt(secondary_tok) {
+        return describe_limestone_basalt(primary_name, secondary_name, w);
+    }
+    if is_basalt(primary_tok) && is_limestone(secondary_tok) {
+        return describe_limestone_basalt(secondary_name, primary_name, 100 - w);
+    }
+    if is_metal(primary_tok) && is_ice(secondary_tok) {
+        return describe_metal_ice(primary_name, secondary_name, w);
+    }
+    if is_ice(primary_tok) && is_metal(secondary_tok) {
+        return describe_metal_ice(secondary_name, primary_name, 100 - w);
+    }
+
+    // General trait/style-driven description for arbitrary pairs.
+    let style = mix.style.as_deref().unwrap_or("auto");
+    let degree = if w <= 32 {
+        "lightly"
+    } else if w <= 66 {
+        "partly"
+    } else {
+        "mostly"
+    };
+    match style {
+        "ruined" => format!(
+            "Broken {primary_name} {degree} buried beneath encroaching {secondary_name}."
+        ),
+        "encrusted" => format!(
+            "The surrounding {primary_name} is {degree} encrusted with creeping {secondary_name}."
+        ),
+        "veined" => {
+            if w <= 32 {
+                format!("The surrounding {primary_name} is streaked with thin veins of {secondary_name}.")
+            } else if w <= 66 {
+                format!("Bands of {primary_name} and {secondary_name} interlace across the walls and floor.")
+            } else {
+                format!("The surrounding {secondary_name} is veined with remnants of {primary_name}.")
+            }
+        }
+        "layered" => format!(
+            "Strata of {primary_name} give way {degree} to {secondary_name}."
+        ),
+        _ => {
+            if w <= 32 {
+                format!("The surrounding {primary_name} is touched along its seams with {secondary_name}.")
+            } else if w <= 66 {
+                format!("The walls and floor blend {primary_name} with encroaching {secondary_name}.")
+            } else {
+                format!("Remnants of {primary_name} emerge from prevailing {secondary_name}.")
+            }
+        }
+    }
+}
+
+fn describe_stone_earth(stone: &str, earth: &str, earth_w: u8) -> String {
+    if earth_w <= 32 {
+        format!(
+            "Coursed {stone} walls show {earth} creeping into the mortar joints and pooling along the wall feet."
+        )
+    } else if earth_w <= 66 {
+        format!(
+            "Crumbling {stone} masonry is half-swallowed by mounds of {earth}, with loose rubble scattered underfoot."
+        )
+    } else {
+        format!(
+            "Broken {stone} blocks lie mostly buried in {earth}, with fractured flagstones peeking through the soil."
+        )
+    }
+}
+
+fn describe_wood_earth(wood: &str, earth: &str, earth_w: u8) -> String {
+    if earth_w <= 32 {
+        format!(
+            "Joined {wood} planking is dusted with {earth} sifting between the boards."
+        )
+    } else if earth_w <= 66 {
+        format!(
+            "Weathered {wood} timber is half-buried in {earth}, splintered boards giving way to packed soil."
+        )
+    } else {
+        format!(
+            "Rotting {wood} beam ends and splintered planks jut out of deep {earth}."
+        )
+    }
+}
+
+fn describe_basalt_ice(basalt: &str, ice: &str, ice_w: u8) -> String {
+    if ice_w <= 32 {
+        format!(
+            "Dark {basalt} is veined with creeping {ice} along its fissures and hollows."
+        )
+    } else if ice_w <= 66 {
+        format!(
+            "Jagged {basalt} is half-encrusted in glistening {ice}, dark volcanic ridges breaking through the frost."
+        )
+    } else {
+        format!(
+            "Thick sheets of {ice} blanket {basalt}, with dark volcanic outcrops poking through the frozen crust."
+        )
+    }
+}
+
+fn describe_ancient_sand(stone: &str, sand: &str, sand_w: u8) -> String {
+    if sand_w <= 32 {
+        format!(
+            "Weathered {stone} holds wind-rippled {sand} in its joints and corners."
+        )
+    } else if sand_w <= 66 {
+        format!(
+            "Ancient {stone} courses lie half-buried beneath wind-carved drifts of {sand}."
+        )
+    } else {
+        format!(
+            "Broken {stone} ledges are mostly buried under drifted {sand}, worn slabs emerging from the dune."
+        )
+    }
+}
+
+fn describe_limestone_basalt(limestone: &str, basalt: &str, basalt_w: u8) -> String {
+    if basalt_w <= 32 {
+        format!(
+            "Layered {limestone} is scored by thin dark dikes of {basalt}."
+        )
+    } else if basalt_w <= 66 {
+        format!(
+            "Bands of {limestone} and {basalt} interlace across the cavern walls."
+        )
+    } else {
+        format!(
+            "Dark {basalt} rock is streaked with pale seams of older {limestone}."
+        )
+    }
+}
+
+fn describe_metal_ice(metal: &str, ice: &str, ice_w: u8) -> String {
+    if ice_w <= 32 {
+        format!(
+            "The {metal} plating is traced along its seams and rivets with crystalline {ice}."
+        )
+    } else if ice_w <= 66 {
+        format!(
+            "Frost-locked {metal} plates are half-encased in {ice}, jagged rime clinging to the joints."
+        )
+    } else {
+        format!(
+            "Thick {ice} encases {metal} plating, with rusted seams showing through the frozen shell."
+        )
+    }
+}
+
 /// Summarize the observer's area and marks on lit faces, including other visible areas.
 pub fn describe_area_look<'a>(
     atmosphere: Option<&AtmosphereView>,
@@ -405,21 +603,57 @@ pub fn describe_area_look<'a>(
     face_atmosphere: impl Fn(&CellView, u8) -> Option<&'a AtmosphereView>,
 ) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    if let Some((atmosphere, surface)) =
-        atmosphere.and_then(|a| a.surface.as_deref().map(|s| (a, s)))
-    {
-        let surf = describe_surface(surface);
-        let fin = atmosphere.finish.as_deref().map(describe_finish);
-        let form = atmosphere.form.as_deref().map(describe_form);
-        let desc = match (fin, form) {
-            (Some(f), Some(fm)) if atmosphere.form.as_deref() == Some("shell.coursed") => {
-                format!("The {fm} is {f} {surf}.")
+    if let Some(atmo) = atmosphere {
+        if let Some(mix) = &atmo.mix {
+            parts.push(describe_atmosphere_mix(atmo, mix));
+        } else if let Some(surface) = atmo.surface.as_deref() {
+            let surf = describe_surface(surface);
+            let fin = atmo.finish.as_deref().map(describe_finish);
+            let form = atmo.form.as_deref().map(describe_form);
+            let desc = match (fin, form) {
+                (Some(f), Some(fm)) if atmo.form.as_deref() == Some("shell.coursed") => {
+                    format!("The {fm} is {f} {surf}.")
+                }
+                (Some(f), _) => format!("The surrounding rock is {f} {surf}."),
+                (None, Some(fm)) => format!("The passage is {fm} of {surf}."),
+                (None, None) => format!("The surrounding surfaces are {surf}."),
+            };
+            parts.push(desc);
+        }
+    }
+
+    // Notice if nearby visible walls/floors transition into a different surface or mix.
+    let own_surface = atmosphere.and_then(|a| a.surface.as_deref());
+    let own_mix_sec = atmosphere
+        .and_then(|a| a.mix.as_ref())
+        .map(|m| m.secondary_surface.as_str());
+    let mut transition_target: Option<&'static str> = None;
+    for cell in cells {
+        if transition_target.is_some() {
+            break;
+        }
+        for face in 0..6u8 {
+            if (cell.visible_faces & (1 << face)) == 0 {
+                continue;
             }
-            (Some(f), _) => format!("The surrounding rock is {f} {surf}."),
-            (None, Some(fm)) => format!("The passage is {fm} of {surf}."),
-            (None, None) => format!("The surrounding surfaces are {surf}."),
-        };
-        parts.push(desc);
+            if let Some(fa) = face_atmosphere(cell, face) {
+                if let Some(m) = &fa.mix {
+                    let sec = m.secondary_surface.as_str();
+                    if Some(sec) != own_surface && Some(sec) != own_mix_sec {
+                        transition_target = Some(describe_surface(sec));
+                        break;
+                    }
+                } else if let Some(s) = fa.surface.as_deref() {
+                    if own_surface.is_some() && Some(s) != own_surface && Some(s) != own_mix_sec {
+                        transition_target = Some(describe_surface(s));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(target) = transition_target {
+        parts.push(format!("Further along, the surfaces give way toward {target}."));
     }
 
     // Collect distinct marks observed on currently visible solid faces.
@@ -703,5 +937,58 @@ mod tests {
             assert_eq!(overridden, expected.overridden);
             assert_eq!(scratch, expected.marks);
         }
+    }
+
+    #[test]
+    fn describe_atmosphere_mix_renders_rich_weight_and_pair_aware_prose() {
+        let stone_earth_70 = AtmosphereView {
+            form: Some("shell.coursed".into()),
+            surface: Some("stone".into()),
+            mix: Some(AtmosphereMixView {
+                secondary_surface: "earth.packed".into(),
+                secondary_form: Some("shell.packed".into()),
+                weight: 70,
+                style: Some("ruined".into()),
+            }),
+            ..Default::default()
+        };
+        let desc = describe_area_look(Some(&stone_earth_70), &[], |_, _| None).unwrap();
+        assert!(
+            desc.contains("Broken stone blocks lie mostly buried in packed earth"),
+            "unexpected 70% stone+earth prose: {desc}"
+        );
+
+        let earth_stone_30 = AtmosphereView {
+            form: Some("shell.packed".into()),
+            surface: Some("earth.packed".into()),
+            mix: Some(AtmosphereMixView {
+                secondary_surface: "stone".into(),
+                secondary_form: Some("shell.coursed".into()),
+                weight: 30,
+                style: Some("ruined".into()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            describe_area_look(Some(&earth_stone_30), &[], |_, _| None).unwrap(),
+            desc
+        );
+
+        let metal_ice_25 = AtmosphereView {
+            form: Some("shell.coursed".into()),
+            surface: Some("metal.iron".into()),
+            mix: Some(AtmosphereMixView {
+                secondary_surface: "ice.glacial".into(),
+                secondary_form: Some("shell.sculpted".into()),
+                weight: 25,
+                style: Some("encrusted".into()),
+            }),
+            ..Default::default()
+        };
+        let metal_desc = describe_area_look(Some(&metal_ice_25), &[], |_, _| None).unwrap();
+        assert!(
+            metal_desc.contains("seams and rivets with crystalline glacial ice"),
+            "unexpected metal+ice prose: {metal_desc}"
+        );
     }
 }

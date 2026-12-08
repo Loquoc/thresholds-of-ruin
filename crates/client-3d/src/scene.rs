@@ -7,8 +7,9 @@ mod tests;
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct SceneAssets<'w> {
-    palette: Res<'w, Palette>,
+    palette: ResMut<'w, Palette>,
     meshes: ResMut<'w, Assets<Mesh>>,
+    cave_materials: ResMut<'w, Assets<CaveMaterial>>,
     library: ResMut<'w, PropLibrary>,
 }
 
@@ -116,8 +117,9 @@ pub(super) fn receive(
         return;
     }
     let SceneAssets {
-        palette,
+        mut palette,
         mut meshes,
+        mut cave_materials,
         mut library,
     } = assets;
     let events = net.0.lock().unwrap().frame_events();
@@ -221,9 +223,10 @@ pub(super) fn receive(
         build_cells(
             &mut commands,
             &mut game,
-            &palette,
+            &mut palette,
             &mut library,
             &mut meshes,
+            &mut cave_materials,
             &view,
         );
         let cells_ms = cells_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
@@ -555,9 +558,10 @@ fn roof_edges(
 fn build_cells(
     commands: &mut Commands,
     game: &mut Game,
-    palette: &Palette,
+    palette: &mut Palette,
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
+    cave_materials: &mut Assets<CaveMaterial>,
     view: &View,
 ) {
     let mut solids = HashMap::new();
@@ -729,7 +733,7 @@ fn build_cells(
     dirty.extend(game.cave.update_cutaway(feet_z + game.offset.z, roof_lips));
     dirty.extend(game.cave.update_styles(cell_styles, face_styles));
     let count = dirty.len();
-    rebuild_chunks(commands, game, palette, meshes, dirty);
+    rebuild_chunks(commands, game, palette, meshes, cave_materials, dirty);
     if std::env::var_os("TOR_3D_DEBUG").is_some() {
         eprintln!(
             "cave: {count} chunks in {:.1} ms",
@@ -945,8 +949,9 @@ fn leaf_rotation(open: bool) -> Quat {
 fn rebuild_chunks(
     commands: &mut Commands,
     game: &mut Game,
-    palette: &Palette,
+    palette: &mut Palette,
     meshes: &mut Assets<Mesh>,
+    cave_materials: &mut Assets<CaveMaterial>,
     dirty: HashSet<IVec3>,
 ) {
     for chunk in dirty {
@@ -954,9 +959,18 @@ fn rebuild_chunks(
             commands.entity(entity).despawn();
         }
         let built = game.cave.build(chunk);
-        if built.rock.is_none() && built.styled_rock.is_empty() && built.lights.is_empty() {
+        if built.rock.is_none()
+            && built.styled_rock.is_empty()
+            && built.mixed_rock.is_empty()
+            && built.lights.is_empty()
+        {
             continue;
         }
+        let mixed_handles: Vec<(Handle<CaveMaterial>, Mesh)> = built
+            .mixed_rock
+            .into_iter()
+            .map(|(key, mesh)| (palette.mixed_mat(key, cave_materials), mesh))
+            .collect();
         let entity = commands
             .spawn((
                 lighting::Appearance::Lit,
@@ -975,6 +989,9 @@ fn rebuild_chunks(
                         Mesh3d(meshes.add(mesh)),
                         MeshMaterial3d(palette.surface_mat(surface)),
                     ));
+                }
+                for (mat, mesh) in mixed_handles {
+                    parent.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mat)));
                 }
                 for (mesh, material) in built.crystals.into_iter().zip(&palette.crystal_mat) {
                     if let Some(mesh) = mesh {
@@ -2281,6 +2298,7 @@ mod residency_tests {
             ring: default(),
             cave_mat: default(),
             surface_mats: default(),
+            mixed_mats: default(),
             crystal_mat: default(),
             hostile_ring: default(),
         });
