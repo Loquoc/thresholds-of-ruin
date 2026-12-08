@@ -32,7 +32,7 @@ def workflow_job(name):
 
 
 def consumer_permitted(name, *, producer='success', apps='true', mode='full', docs='false', cancelled=False,
-                       event='pull_request', draft=False):
+                       event='pull_request', draft=False, preflight='success', build_lane='linux-debug-rust'):
     expression = re.search(r'^    if: \$\{\{ (.+) \}\}$', workflow_job(name), re.M)[1]
     values = {'cancelled()': repr(cancelled), 'needs.scope.result': repr('success'),
               'needs.scope.outputs.usage_review': repr('success'),
@@ -41,6 +41,7 @@ def consumer_permitted(name, *, producer='success', apps='true', mode='full', do
               'needs.scope.outputs.consumer_3d': repr('true'),
               'needs.scope.outputs.requires_apps': repr(apps),
               'needs.windows_binaries.result': repr(producer), 'needs.selected_rust.result': repr(producer),
+              'needs.preflight.result': repr(preflight), 'needs.scope.outputs.build_lane': repr(build_lane),
               '&&': 'and', '||': 'or', '!': 'not', '==': '==', '!=': '!=', '(': '(', ')': ')'}
     tokens = re.findall(r"'[^']*'|[A-Za-z_][A-Za-z_0-9.]*(?:\(\))?|&&|\|\||!=|==|[!()]|\S", expression)
     translated = ' '.join(token if token.startswith("'") else values[token] for token in tokens)
@@ -101,6 +102,47 @@ class WorkflowAdoption(unittest.TestCase):
                 for event in ('push', 'schedule', 'release', 'workflow_dispatch'):
                     self.assertTrue(consumer_permitted(name, mode=mode, event=event, draft=True))
                 self.assertFalse(consumer_permitted(name, mode=mode, cancelled=True))
+
+    def test_lint_preflight_stops_expensive_lanes_without_delaying_the_rust_lane(self):
+        gated = {'profiles': 'full', 'windows_binaries': 'full', 'selected_windows': 'selected',
+                 'selected_release': 'selected', 'selected_consumer': 'full'}
+        for name, mode in gated.items():
+            self.assertIn('preflight', re.search(r'^    needs: (.+)$', workflow_job(name), re.M)[1], name)
+            for preflight in ('success', 'skipped', 'failure', 'cancelled', '', 'unknown'):
+                with self.subTest(job=name, preflight=preflight):
+                    self.assertEqual(consumer_permitted(name, mode=mode, preflight=preflight),
+                                     preflight in ('success', 'skipped'))
+        # The selected Rust lane runs fmt and clippy first itself, and the
+        # selected Linux lane already waits for it. Cheap jobs never wait.
+        for name in ('scope', 'tooling', 'dependencies', 'selected_rust', 'selected_linux', 'postmerge'):
+            with self.subTest(job=name):
+                self.assertNotIn('preflight', workflow_job(name))
+        self.assertIn("needs.windows_binaries.result == 'success'", workflow_job('windows_python'))
+
+    def test_lint_preflight_runs_for_drafts_only_when_root_rust_can_change(self):
+        for mode in ('full', 'selected', 'postmerge', ''):
+            for lane in ('linux-debug-rust', 'linux-debug-build'):
+                for docs in ('false', 'true'):
+                    for event, draft in (('pull_request', True), ('pull_request', False), ('push', False),
+                                         ('workflow_dispatch', False), ('release', False)):
+                        expected = docs == 'false' and (mode == 'full' or mode == 'selected' and lane == 'linux-debug-rust')
+                        with self.subTest(mode=mode, lane=lane, docs=docs, event=event, draft=draft):
+                            self.assertEqual(consumer_permitted('preflight', mode=mode, build_lane=lane, docs=docs,
+                                                                event=event, draft=draft), expected)
+        self.assertFalse(consumer_permitted('preflight', cancelled=True))
+
+    def test_lint_preflight_runs_the_verifier_commands_before_and_after_compiling(self):
+        job = workflow_job('preflight')
+        self.assertIn('name: Rust format and lint preflight', job)
+        self.assertIn('persist-credentials: false', job)
+        self.assertNotIn('continue-on-error', job)
+        self.assertNotIn('permissions:', job)
+        fmt = job.index('run: python3 scripts/ci_preflight.py fmt')
+        cache = job.index('uses: Swatinem/rust-cache@')
+        clippy = job.index('run: python3 scripts/ci_preflight.py clippy')
+        self.assertLess(fmt, cache)
+        self.assertLess(cache, clippy)
+        self.assertEqual(job.count('ci_preflight.py'), 2)
 
     def test_actual_admission_process_rejects_drafts_before_checkout(self):
         workflow = self.workflows()['ci.yml']

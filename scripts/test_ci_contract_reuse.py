@@ -156,6 +156,30 @@ class ContractReuseTests(unittest.TestCase):
                 contract.validate(row, base.current)
 
 
+    def test_lint_preflight_role_follows_the_selected_rust_lane(self):
+        module = self.module()
+        name = module.job_name('preflight')
+        self.assertEqual(name, 'Rust format and lint preflight')
+        for requires_rust, expected in ((True, 'success'), (False, 'skipped'), (None, 'skipped')):
+            with self.subTest(requires_rust=requires_rust):
+                _, contract, base, _, _ = self.fixture()
+                contract.plan['requires_rust'] = requires_rust
+                success, skipped = contract.job_roles(base.qualified)
+                self.assertEqual(name in success, expected == 'success')
+                self.assertEqual(skipped[name], 1 if expected == 'skipped' else 0)
+                # A run whose preflight conclusion disagrees with the plan is rejected.
+                jobs = [{**row, 'conclusion': 'success' if row['name'] == name else row['conclusion']}
+                        for row in base.jobs]
+                if name not in {row['name'] for row in jobs}:
+                    jobs.append({'id': len(jobs) + 1, 'name': name, 'run_id': 123, 'head_sha': 'b' * 40,
+                                 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'})
+                run = {'id': 123, 'head_sha': 'b' * 40, 'run_attempt': 1}
+                if expected == 'success':
+                    contract.validate_jobs(jobs, run, base.qualified)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'canonical contract job roles'):
+                        contract.validate_jobs(jobs, run, base.qualified)
+
     def test_pure_tooling_main_integration_has_no_compilation_or_native_requirement(self):
         self.module()
         steps = ci_postmerge.smoke_steps(2, applications=False)

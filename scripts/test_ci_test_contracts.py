@@ -195,6 +195,98 @@ class ContractSelectionTests(unittest.TestCase):
         self.source('crates/protocol/src/new_shape.rs')
         self.assertTrue(self.select('crates/protocol/src/new_shape.rs')['full_required'])
 
+    def test_reviewed_protocol_modules_select_route_wire_coverage(self):
+        earned = 'test_rogue_earned_route_process.RogueEarnedRouteProcesses.test_fixed_seed42_earned_hd_reexecutes_with_exact_source_free_restore_and_gross_flows'
+        release = 'test_checkpoint_process.CheckpointProcesses.test_checkpoint_tail_crash_and_restart_through_real_headless_client'
+        for name in ('atmosphere.rs', 'attachments.rs', 'chart_pages.rs', 'chart_pages/read.rs', 'chart_pages/stream.rs',
+                     'chart_pages/tests.rs', 'effect_presentation.rs', 'item_identity.rs', 'item_knowledge.rs',
+                     'item_transfer.rs', 'object_presentation.rs', 'outcome_facts.rs', 'planes.rs',
+                     'user_message.rs', 'wizard_report.rs'):
+            path = 'crates/protocol/src/' + name
+            with self.subTest(path=path):
+                self.source(path)
+                result = self.select(path)
+                self.assertFalse(result['full_required'], result['reasons'])
+                self.assertTrue(result['requires_rust'] and result['requires_apps'] and result['consumer_3d'])
+                for contract in ('protocol', 'persistence', 'floor-route', 'earned-route'):
+                    self.assertIn(contract, result['contracts'])
+                self.assertIn(earned, result['linux_debug'])
+                self.assertIn('test_example_process.Examples.test_one', result['windows_debug'])
+                self.assertIn(release, result['linux_release'])
+        # Unreviewed modules still fail closed, including one sharing a route-wire prefix.
+        for path in ('crates/protocol/src/chart_pagesx.rs', 'crates/protocol/src/chart_pages/new.rs',
+                     'crates/protocol/src/planes_v2.rs'):
+            with self.subTest(path=path):
+                self.source(path)
+                self.assertTrue(self.select(path)['full_required'])
+
+    def test_scripting_runtime_selects_rust_applications_and_both_routes(self):
+        for path in ('crates/scripting/src/dress.rs', 'crates/scripting/src/lib.rs', 'crates/scripting/src/context.rs'):
+            with self.subTest(path=path):
+                self.source(path)
+                result = self.select(path)
+                self.assertFalse(result['full_required'], result['reasons'])
+                self.assertTrue(result['requires_rust'] and result['requires_apps'])
+                self.assertIn('floor-route', result['contracts'])
+                self.assertIn('earned-route', result['contracts'])
+                self.assertIn('test_floor_activation_process.OmittedRoomTopologyProcess.test_dark_maze_search_traversal_and_source_free_revisit_keep_real_cells',
+                              result['linux_debug'])
+                self.assertIn('test_example_process.Examples.test_one', result['windows_debug'])
+        self.source('crates/scripting/Cargo.toml')
+        self.assertTrue(self.select('crates/scripting/Cargo.toml')['full_required'])
+
+    def test_tla_models_need_only_the_tooling_baseline(self):
+        paths = ['specs/tla/preparation-validity/PreparationValidity.tla', 'specs/tla/preparation-validity/README.md',
+                 'specs/tla/preparation-validity/PreparationValidity.cfg', 'specs/tla/preparation-validity/check.py']
+        for path in paths:
+            self.source(path)
+        result = self.select(*paths)
+        self.assertFalse(result['full_required'], result['reasons'])
+        self.assertFalse(result['requires_rust'] or result['requires_apps'] or result['consumer_3d'])
+        self.assertIn('test_tooling.Tools.test_valid', result['linux_debug'])
+        self.assertIn('test_tooling.Tools.test_valid', result['windows_debug'])
+        # Other top-level specification data is still unmapped.
+        self.source('specs/other/model.tla')
+        self.assertTrue(self.select('specs/other/model.tla')['full_required'])
+
+    def test_process_harness_selects_every_process_test_on_both_debug_lanes_and_release(self):
+        self.source('scripts/process_harness.py')
+        self.source('scripts/test_example_process.py', 'import process_harness\n')
+        self.source('scripts/segmented_process_capture.py')
+        process = sorted(identity for identity, row in self.metadata.items() if row['process'])
+        result = self.select('scripts/process_harness.py')
+        self.assertFalse(result['full_required'], result['reasons'])
+        self.assertTrue(result['requires_apps'])
+        for lane in ('linux_debug', 'windows_debug', 'linux_release'):
+            self.assertTrue(set(process) <= set(result[lane]), lane)
+        for domain in ('floor-route', 'earned-route', 'arena', 'transport', 'performance'):
+            self.assertIn(domain, result['contracts'])
+        # Sibling capture machinery keeps its existing release smoke selection.
+        self.source('scripts/test_example_process.py', 'import segmented_process_capture\n')
+        sibling = self.select('scripts/segmented_process_capture.py')
+        self.assertFalse(sibling['full_required'], sibling['reasons'])
+        self.assertEqual(sibling['linux_release'], list(contracts.SMOKE_RELEASE))
+
+    def test_reviewed_path_reference_widens_selection_and_unreviewed_one_fails_closed(self):
+        self.source('scripts/shared_data.py')
+        self.source('scripts/test_tooling.py', 'import shared_data\n')
+        self.source('scripts/test_example_process.py', "SOURCE = 'scripts/shared_data.py'\n")
+        unreviewed = self.select('scripts/shared_data.py')
+        self.assertTrue(unreviewed['full_required'])
+        self.assertIn('cannot resolve Python source dependencies', unreviewed['reasons'])
+        with patch.dict(contracts.PATH_REFERENCE_EDGES, {'shared_data': ('test_example_process',)}):
+            reviewed = self.select('scripts/shared_data.py')
+        self.assertFalse(reviewed['full_required'], reviewed['reasons'])
+        for lane in ('linux_debug', 'windows_debug'):
+            self.assertIn('test_example_process.Examples.test_one', reviewed[lane])
+            self.assertIn('test_tooling.Tools.test_valid', reviewed[lane])
+
+    def test_every_repository_script_path_reference_is_reviewed(self):
+        # Unreviewed literal references silently cost a full matrix; catch them here.
+        root = Path(__file__).resolve().parent.parent
+        modules = [path.stem for path in (root / 'scripts').glob('*.py')]
+        contracts._callers(root, modules)
+
     def test_save_representation_selects_both_route_contracts(self):
         self.source('crates/server/src/save_schema.rs')
         result = self.select('crates/server/src/save_schema.rs')

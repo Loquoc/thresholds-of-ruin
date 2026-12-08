@@ -191,10 +191,14 @@ def complete(value, key):
     return rows
 
 
+# Full plans always lint before their expensive lanes; see the workflow's preflight job.
+PREFLIGHT = 'Rust format and lint preflight'
+
+
 def job_roles():
     success = {'Change scope and documentation', 'Repository tooling lint', 'Dependencies (bans licenses sources)',
                '3D compatibility (linux-3d-consumer)', 'Rust (windows-latest)', 'Rust (ubuntu-latest)',
-               'Full PR qualification'}
+               'Full PR qualification', PREFLIGHT}
     for system in ('ubuntu-latest', 'windows-latest'):
         for profile in ('debug', 'release'):
             success.add(f'Rust ({system}, {profile}, rust)')

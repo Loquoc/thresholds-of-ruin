@@ -108,9 +108,43 @@ jobs:
         with:
           command: check ${{ matrix.checks }}
 
+  # Early stop only: partitions and lanes still run their own fmt and clippy.
+  # It runs for drafts too, and only when the plan can change root Rust source.
+  preflight:
+    name: Rust format and lint preflight
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.usage_review == 'success' && needs.scope.outputs.docs_only == 'false' && (needs.scope.outputs.mode == 'full' || (needs.scope.outputs.mode == 'selected' && needs.scope.outputs.build_lane == 'linux-debug-rust')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install stable Rust with formatting and lint tools
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Check Rust formatting before compiling
+        run: python3 scripts/ci_preflight.py fmt
+      - name: Restore dependency lint candidates
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: preflight-v1-${{ hashFiles('Cargo.toml') }}
+          save-if: ${{ job.status == 'success' && github.event_name != 'pull_request_target' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+          cache-on-failure: false
+      - name: Install Linux Rust lint libraries
+        run: |
+          timeout --kill-after=10s 2m sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          timeout --kill-after=10s 3m sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libx11-dev libxcursor-dev libxrandr-dev
+      - name: Lint Rust with the verifier's clippy command
+        run: python3 scripts/ci_preflight.py clippy
+
   profiles:
     name: Rust (${{ matrix.os }}, ${{ matrix.profile }}, ${{ matrix.shard && format('python shard {0}', matrix.shard) || matrix.partition }})
-    needs: scope
+    needs: [scope, preflight]
     outputs:
       linux_debug_shard_1: ${{ steps.execution_attempt.outputs.linux_debug_shard_1 }}
       linux_debug_shard_2: ${{ steps.execution_attempt.outputs.linux_debug_shard_2 }}
@@ -125,7 +159,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    if: ${{ !cancelled() && needs.scope.outputs.usage_review == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.outputs.mode != 'selected' && needs.scope.outputs.mode != 'postmerge' && !(needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true') }}
+    if: ${{ !cancelled() && needs.scope.outputs.usage_review == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.outputs.mode != 'selected' && needs.scope.outputs.mode != 'postmerge' && !(needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true') && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     # Expose the effective verifier build flags before rust-cache computes its key.
     env:
@@ -256,8 +290,8 @@ jobs:
 
   windows_binaries:
     name: Full applications (windows-latest, ${{ matrix.profile }})
-    needs: scope
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.outputs.docs_only == 'false' && needs.scope.outputs.mode == 'full' }}
+    needs: [scope, preflight]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.outputs.docs_only == 'false' && needs.scope.outputs.mode == 'full' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 40
     strategy:
@@ -581,10 +615,12 @@ jobs:
 
   selected_windows:
     name: Selected (${{ needs.scope.outputs.windows_lane }})
-    needs: [scope]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false' && needs.scope.outputs.mode == 'selected' }}
+    needs: [scope, preflight]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false' && needs.scope.outputs.mode == 'selected' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    # A process-harness plan runs every Windows debug test in this one lane;
+    # full mode splits that inventory across two shards.
+    timeout-minutes: 80
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
@@ -639,8 +675,8 @@ jobs:
 
   selected_release:
     name: Selected (linux-release-python)
-    needs: [scope]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false' && needs.scope.outputs.mode == 'selected' && needs.scope.outputs.requires_apps == 'true' }}
+    needs: [scope, preflight]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false' && needs.scope.outputs.mode == 'selected' && needs.scope.outputs.requires_apps == 'true' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -696,10 +732,10 @@ jobs:
 
   selected_consumer:
     name: 3D compatibility (linux-3d-consumer)
-    needs: scope
+    needs: [scope, preflight]
     outputs:
       toolchain_consumer: ${{ steps.toolchain.outputs.toolchain_consumer }}
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false' && needs.scope.outputs.consumer_3d == 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false' && needs.scope.outputs.consumer_3d == 'true' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

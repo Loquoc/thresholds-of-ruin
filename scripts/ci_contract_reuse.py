@@ -97,6 +97,11 @@ class Contract:
                     else 'Selected (' + row['id'] + ')' for row in self.plan['lanes']}
         skipped = Counter(job_name(key) for key in (
             'profiles', 'windows_binaries', 'windows_python', 'full_qualification', 'postmerge'))
+        # The lint preflight runs exactly when the selected plan has the Rust lane.
+        if self.plan.get('requires_rust') is True:
+            success.add(job_name('preflight'))
+        else:
+            skipped[job_name('preflight')] += 1
         skipped.update(job_name(key) for key, status in self.groups().items() if status == 'skipped')
         return success, skipped
 

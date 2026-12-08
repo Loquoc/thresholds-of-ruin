@@ -437,12 +437,28 @@ tier can cover a lower tier without a duplicate run on unchanged inputs:
 
 ### Risk-based CI assurance
 
-Draft pull requests receive scope, documentation, lint and dependency feedback;
-core application lanes do not start. Both existing platform aggregates explicitly
+Draft pull requests receive scope, documentation, lint and dependency feedback,
+plus the Rust format and lint preflight below; core application lanes do not start. Both existing platform aggregates explicitly
 reject draft qualification before checkout. Marking ready for review triggers
 the normal plan, including any selected 3D smoke coverage. Conversion back to
 draft cancels the prior run.
 Main pushes, manual full runs and release qualification retain their coverage.
+Keep a pull request in draft while iterating and batch pushes once it is ready:
+each push cancels the running plan and starts it again. In the first week of
+December 2026, runs cancelled by a newer push took about a third of all CI
+runner time.
+
+The Rust format and lint preflight is an early stop, not qualification. It runs
+the full debug Rust partition's exact `fmt` and `clippy` commands through
+[`ci_preflight.py`](../../scripts/ci_preflight.py), with `fmt` before any
+compilation. It runs when the plan can change root Rust source: full plans, and
+selected plans with the Linux Rust lane. Full profiles, Windows binary producers
+and the selected Windows, release and 3D lanes wait for it to succeed or be
+skipped. The selected Rust lane runs `fmt` and `clippy` first itself, and the
+selected Linux lane already waits for it, so neither waits for the preflight.
+Every partition and lane still runs its own lint steps. Post-merge proof expects
+the preflight in full PR runs, and in selected PR runs exactly when the plan had
+the Rust lane.
 
 Minor/patch Dependabot version updates are grouped per ecosystem; major and
 security updates remain independent. 3D smoke logs have a seven-day retention period. Application binaries and core proof receipt
@@ -494,6 +510,13 @@ registrations require review, not an automatic allowlist refresh to turn CI gree
 
 Changes to verification controls, ownership/planning/receipt code, workflow,
 Cargo/toolchain/features or build configuration force exhaustive PR execution.
+The process harness is not such a control. A harness change selects every
+process test on both debug platforms and in Linux release. It also selects the
+Linux Rust/Service lane, because the Service contract tests import the harness.
+The Windows release Python shards and the Windows and release Rust partitions
+remain with the exhaustive cadence; Rust suites do not use the harness. The
+selected Windows lane then runs the whole Windows debug inventory unsharded, so
+its limit is 80 minutes.
 An otherwise-full main push has only the narrowly proven exception below. Other
 reviewed domains expand to their explicit broad/extended owners: topology and
 paid discovery retain full ordinary routes; persisted authority/growth retain
@@ -502,6 +525,18 @@ optimized/performance behavior expands release coverage. Consult the registry
 rather than guessing from file names. A reviewer can require more coverage for a
 new cross-feature contract or uncertain semantic dependency. No override may
 narrow a mandatory plan. This testing-regime rollout itself requires full CI.
+
+The registry also records reviewed literal script references
+(`PATH_REFERENCE_EDGES`): control and observation path lists, verifier and CI
+launches, and test fixtures that read or name a script. Each edge makes its
+consumer depend on the named file, which can only widen selection. A tooling
+test fails when a script gains an unreviewed reference, so it gets reviewed in
+the change that adds it rather than costing later PRs a full matrix. The
+scripting crate selects Rust, applications and both long routes. Reviewed
+protocol modules that carry observation, history, envelope or attachment
+shapes are classified as route wire until a representation review narrows
+them. TLA+ models under `specs/tla/` need only the tooling baseline, because
+no CI step runs TLC.
 
 Selected execution is a deliberate tradeoff: an unrelated regression outside its
 mapped contracts can be found later by the exhaustive cadence. Fixed smoke is

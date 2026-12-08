@@ -123,12 +123,16 @@ class PlanTests(unittest.TestCase):
                 self.assertFalse(selected['requires_apps'])
                 for lane in ('linux_debug', 'windows_debug'):
                     self.assertTrue(identities <= set(selected[lane]), (path, lane))
-            # Shared validator reaches broader literal CLI edges. Preserve
-            # fail-closed full coverage until those edges receive their own review.
+            # The shared validator reaches perf_compare's literal CLI edges, reviewed
+            # on December 7, 2026: it selects every consumer instead of full CI.
             shared = contracts.select(['scripts/' + model_performance_report.__name__ + '.py'],
                                       inventory, root=plan.ROOT, test_metadata=metadata)
-            self.assertTrue(shared['full_required'])
-            self.assertIn('cannot resolve Python source dependencies', shared['reasons'])
+            self.assertFalse(shared['full_required'], shared['reasons'])
+            consumers = {i for i in inventory if i.split('.')[0] in ('test_perf_compare', 'test_performance_process')}
+            self.assertTrue(consumers)
+            for lane in ('linux_debug', 'windows_debug'):
+                self.assertTrue((identities | consumers) <= set(shared[lane]), lane)
+            self.assertTrue(shared['requires_apps'])
             unknown = module + '.UnreviewedBoundary.test_requires_review'
             selected = contracts.select(['scripts/' + module + '.py'], inventory + [unknown],
                                         root=plan.ROOT, test_metadata={**metadata, unknown: {
@@ -236,6 +240,52 @@ for module in ('test_rogue_o_matic', 'test_rogue_o_matic_reference'):
         run = subprocess.run([sys.executable, '-c', code, *paths], cwd=plan.ROOT, capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_actual_planner_selects_previous_full_fallbacks(self):
+        # Each path forced the full matrix on recent PRs through a control rule
+        # or a registry gap. The planner now selects reviewed contracts instead.
+        code = """
+import json, sys
+sys.path.insert(0, 'scripts')
+from ci_test_plan import ROOT, discover_inventory, make_plan
+from ci_test_contracts import select
+inventory, metadata = discover_inventory()
+process = {identity for identity in inventory if metadata[identity]['process']}
+result = {}
+for paths in json.loads(sys.argv[1]):
+    selection = select(paths, inventory, root=ROOT, test_metadata=metadata)
+    plan = make_plan('pull_request', 'a' * 40, 'b' * 40, paths, inventory, selection)
+    lanes = {lane['id']: set(lane['test_ids']) for lane in plan['lanes']}
+    result[paths[0]] = {'mode': plan['mode'], 'reasons': plan['reasons'], 'lanes': sorted(lanes),
+                        'rust': plan.get('requires_rust'), 'apps': plan.get('requires_apps'),
+                        'all_process': {lane: process <= ids for lane, ids in lanes.items()}}
+print(json.dumps(result))
+"""
+        groups = [['scripts/process_harness.py'], ['scripts/test_ascii_process.py'],
+                  ['scripts/check_architecture.py'], ['scripts/scalar_wire.py'],
+                  ['crates/scripting/src/dress.rs'], ['crates/protocol/src/atmosphere.rs'],
+                  ['crates/protocol/src/outcome_facts.rs'], ['crates/protocol/src/chart_pages/tests.rs'],
+                  ['specs/tla/preparation-validity/PreparationValidity.tla',
+                   'specs/tla/preparation-validity/check.py']]
+        run = subprocess.run([sys.executable, '-c', code, json.dumps(groups)], cwd=plan.ROOT,
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        for paths in groups:
+            with self.subTest(path=paths[0]):
+                self.assertEqual(result[paths[0]]['mode'], 'selected', result[paths[0]]['reasons'])
+        harness = result['scripts/process_harness.py']
+        # Service contract tests import the harness, so the Linux Rust/Service lane runs;
+        # every process test runs on both debug platforms and in Linux release.
+        self.assertEqual(harness['lanes'], ['linux-debug-python', 'linux-debug-rust', 'linux-release-python',
+                                            'windows-debug-python'])
+        self.assertTrue(harness['rust'] and harness['apps'])
+        self.assertEqual(harness['all_process'], {'linux-debug-python': True, 'linux-debug-rust': False,
+                                                  'linux-release-python': True, 'windows-debug-python': True})
+        for path in ('scripts/check_architecture.py', 'specs/tla/preparation-validity/PreparationValidity.tla'):
+            self.assertEqual(result[path]['lanes'], ['linux-tooling', 'windows-tooling'], path)
+        for path in ('crates/scripting/src/dress.rs', 'crates/protocol/src/atmosphere.rs'):
+            self.assertTrue(result[path]['rust'], path)
+
     def test_reviewed_reporter_cli_edges_cover_actual_validator_routes(self):
         import ci_test_contracts as contracts
         import perf_compare
@@ -318,7 +368,10 @@ for module in ('test_rogue_o_matic', 'test_rogue_o_matic_reference'):
 
     def test_control_and_toolchain_changes_cannot_choose_their_own_fast_gate(self):
         for path in ("scripts/ci_test_plan.py", "scripts/ci_test_contracts.py", "scripts/ci_test_inventory.json",
-                     ".github/workflows/ci.yml", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"):
+                     ".github/workflows/ci.yml", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
+                     "scripts/verify.py", "scripts/test_runner.py", "scripts/parallel_tests.py", "scripts/graphical_waiver.py",
+                     "scripts/service_contract_ci.py", "scripts/service_contract_host.py", "scripts/ci_preflight.py",
+                     "crates/scripting/Cargo.toml"):
             result = plan.make_plan("pull_request", "a" * 40, "b" * 40, [path], [], self.selection())
             self.assertEqual(result["mode"], "full", path)
             self.assertTrue(result["consumer_3d"])
