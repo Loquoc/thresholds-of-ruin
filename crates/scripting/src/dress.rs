@@ -471,11 +471,7 @@ mod tests {
                     if depth >= 30 && biome == "workings.forge" {
                         saw_ironworks_30_plus = true;
                     }
-                    if out
-                        .areas
-                        .iter()
-                        .any(|a| a.style.mix.is_some())
-                    {
+                    if out.areas.iter().any(|a| a.style.mix.is_some()) {
                         saw_mixed_area = true;
                     }
                 }
@@ -490,10 +486,7 @@ mod tests {
             saw_obsidian_deep,
             "expected ruin.obsidian_sanctum in deep depths"
         );
-        assert!(
-            saw_threshold_26,
-            "expected ruin.threshold at depth 26+"
-        );
+        assert!(saw_threshold_26, "expected ruin.threshold at depth 26+");
         assert!(
             !saw_ironworks_before_30,
             "workings.forge should not appear before depth 30"

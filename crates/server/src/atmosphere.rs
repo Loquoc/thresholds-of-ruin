@@ -517,8 +517,20 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             air: Some("close".into()),
             effect: Some("effect.haze".into()),
             decorations: vec![
-                decoration("mycelium_growth", "cover.growth", Lateral, Moderate, Some("green")),
-                decoration("spore_floor", "cover.growth", Support, Moderate, Some("green")),
+                decoration(
+                    "mycelium_growth",
+                    "cover.growth",
+                    Lateral,
+                    Moderate,
+                    Some("green"),
+                ),
+                decoration(
+                    "spore_floor",
+                    "cover.growth",
+                    Support,
+                    Moderate,
+                    Some("green"),
+                ),
             ],
             ..Default::default()
         }),
@@ -569,7 +581,13 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             air: Some("close".into()),
             decorations: vec![
                 decoration("cellar_beams", "relief.beams", Lateral, Moderate, None),
-                decoration("cellar_stains", "mark.stain", Lateral, Sparse, Some("ochre")),
+                decoration(
+                    "cellar_stains",
+                    "mark.stain",
+                    Lateral,
+                    Sparse,
+                    Some("ochre"),
+                ),
             ],
             ..Default::default()
         }),
@@ -585,8 +603,20 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             exposure: Some("exposure.enclosed".into()),
             decorations: vec![
                 decoration("sewer_grates", "relief.grate", Support, Sparse, None),
-                decoration("algae_stains", "mark.stain", Lateral, Moderate, Some("green")),
-                decoration("sewer_moss", "cover.growth", Lateral, Moderate, Some("green")),
+                decoration(
+                    "algae_stains",
+                    "mark.stain",
+                    Lateral,
+                    Moderate,
+                    Some("green"),
+                ),
+                decoration(
+                    "sewer_moss",
+                    "cover.growth",
+                    Lateral,
+                    Moderate,
+                    Some("green"),
+                ),
             ],
             ..Default::default()
         }),
@@ -626,7 +656,13 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             effect: Some("effect.haze".into()),
             decorations: vec![
                 decoration("tide_stains", "mark.band", Lateral, Moderate, Some("green")),
-                decoration("sunken_moss", "cover.growth", Support, Sparse, Some("green")),
+                decoration(
+                    "sunken_moss",
+                    "cover.growth",
+                    Support,
+                    Sparse,
+                    Some("green"),
+                ),
             ],
             ..Default::default()
         }),

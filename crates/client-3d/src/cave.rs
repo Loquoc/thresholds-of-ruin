@@ -980,6 +980,7 @@ pub struct FaceStyle {
 }
 
 impl FaceStyle {
+    #[allow(dead_code)]
     pub fn set_resolved(
         &mut self,
         face: u8,
@@ -1930,22 +1931,21 @@ impl CaveWorld {
         } else {
             None
         };
-        let (disp_primary, disp_secondary) = if let (Some(bm), Some((mix_key, _))) =
-            (style.mix, active_mix)
-        {
-            if style.surface == mix_key.primary {
-                (style.form.displacement(), bm.secondary_form.displacement())
+        let (disp_primary, disp_secondary) =
+            if let (Some(bm), Some((mix_key, _))) = (style.mix, active_mix) {
+                if style.surface == mix_key.primary {
+                    (style.form.displacement(), bm.secondary_form.displacement())
+                } else {
+                    (bm.secondary_form.displacement(), style.form.displacement())
+                }
             } else {
-                (bm.secondary_form.displacement(), style.form.displacement())
-            }
-        } else {
-            let mut fd = style.form.displacement();
-            if buried {
-                let adjacent = self.cell_styles.get(&front).copied().unwrap_or_default();
-                fd = fd.min(adjacent.form.displacement());
-            }
-            (fd, fd)
-        };
+                let mut fd = style.form.displacement();
+                if buried {
+                    let adjacent = self.cell_styles.get(&front).copied().unwrap_or_default();
+                    fd = fd.min(adjacent.form.displacement());
+                }
+                (fd, fd)
+            };
         for i in 0..=N {
             for j in 0..=N {
                 let lattice = center + u * (2 * i - N) + v * (2 * j - N);
@@ -2307,9 +2307,7 @@ impl CaveWorld {
                 let Some(nb_wall_surf) = self.effective_face_surface(nb, d) else {
                     continue;
                 };
-                if nb_wall_surf == own_wall_surf
-                    || self.shares_smooth_mix_gradient(cell, nb, d)
-                {
+                if nb_wall_surf == own_wall_surf || self.shares_smooth_mix_gradient(cell, nb, d) {
                     continue;
                 }
                 let rock = &mut builders[own_wall_surf.index()];
@@ -2391,15 +2389,17 @@ impl CaveWorld {
             let normal = d.as_vec3();
             let tangent = Vec3::Y.cross(normal);
             let face_center = cell.as_vec3() + normal * 0.5;
-            let seed = solid
-                .key
-                .wrapping_add((d_idx as u64 + 1) * 0x6c8e_9cf5);
+            let seed = solid.key.wrapping_add((d_idx as u64 + 1) * 0x6c8e_9cf5);
             // Sparse organic cell gating so features cluster naturally instead of marching 1-per-tile.
             let cell_roll = rand(seed, 3);
             if cell_roll > 0.58 * strength + 0.14 {
                 continue;
             }
-            let cluster_count = if cell_roll < 0.22 * strength { 2u32 } else { 1u32 };
+            let cluster_count = if cell_roll < 0.22 * strength {
+                2u32
+            } else {
+                1u32
+            };
 
             match key.hero {
                 HeroPair::StoneEarth | HeroPair::SewerEarth => {
@@ -2420,7 +2420,16 @@ impl CaveWorld {
                         let center = Vec3::new(face_center.x, y_world, face_center.z)
                             + tangent * t_off
                             + normal * (half_n * 0.42);
-                        wall_quoin(rock, center, normal, tangent, half_n, half_a, half_y, dim * 0.96);
+                        wall_quoin(
+                            rock,
+                            center,
+                            normal,
+                            tangent,
+                            half_n,
+                            half_a,
+                            half_y,
+                            dim * 0.96,
+                        );
                     }
                 }
                 HeroPair::BasaltIce | HeroPair::MetalIce | HeroPair::ObsidianIce => {
@@ -2462,7 +2471,16 @@ impl CaveWorld {
                         let center = Vec3::new(face_center.x, y_world, face_center.z)
                             + tangent * t_off
                             + normal * (half_n * 0.44);
-                        wall_quoin(rock, center, normal, tangent, half_n, half_a, half_y, dim * 0.90);
+                        wall_quoin(
+                            rock,
+                            center,
+                            normal,
+                            tangent,
+                            half_n,
+                            half_a,
+                            half_y,
+                            dim * 0.90,
+                        );
                     }
                 }
                 HeroPair::AncientSand => {
@@ -2483,7 +2501,16 @@ impl CaveWorld {
                         let center = Vec3::new(face_center.x, y_world, face_center.z)
                             + tangent * t_off
                             + normal * (half_n * 0.42);
-                        wall_quoin(rock, center, normal, tangent, half_n, half_a, half_y, dim * 0.98);
+                        wall_quoin(
+                            rock,
+                            center,
+                            normal,
+                            tangent,
+                            half_n,
+                            half_a,
+                            half_y,
+                            dim * 0.98,
+                        );
                     }
                 }
                 HeroPair::LimestoneBasalt | HeroPair::FungalStone => {
@@ -2506,9 +2533,27 @@ impl CaveWorld {
                             + normal * 0.01;
                         if key.hero == HeroPair::FungalStone {
                             // Wide thin bioluminescent shelf-fungus cap jutting horizontally.
-                            wall_quoin(rock, base + normal * (depth * 0.6), normal, tangent, depth * 1.1, width * 1.4, 0.026, dim * 1.12);
+                            wall_quoin(
+                                rock,
+                                base + normal * (depth * 0.6),
+                                normal,
+                                tangent,
+                                depth * 1.1,
+                                width * 1.4,
+                                0.026,
+                                dim * 1.12,
+                            );
                         } else {
-                            frost_wedge(rock, base, normal, tangent, depth, width, len_y, dim * 0.90);
+                            frost_wedge(
+                                rock,
+                                base,
+                                normal,
+                                tangent,
+                                depth,
+                                width,
+                                len_y,
+                                dim * 0.90,
+                            );
                         }
                     }
                 }
@@ -2530,7 +2575,16 @@ impl CaveWorld {
                         let center = Vec3::new(face_center.x, y_world, face_center.z)
                             + tangent * t_off
                             + normal * (half_n * 0.42);
-                        wall_quoin(rock, center, normal, tangent, half_n, half_a, half_y, dim * 0.92);
+                        wall_quoin(
+                            rock,
+                            center,
+                            normal,
+                            tangent,
+                            half_n,
+                            half_a,
+                            half_y,
+                            dim * 0.92,
+                        );
                     }
                 }
                 HeroPair::None => {
@@ -2549,7 +2603,16 @@ impl CaveWorld {
                             let center = Vec3::new(face_center.x, y_world, face_center.z)
                                 + tangent * t_off
                                 + normal * (half_n * 0.40);
-                            wall_quoin(rock, center, normal, tangent, half_n, half_a, half_y, dim * 0.94);
+                            wall_quoin(
+                                rock,
+                                center,
+                                normal,
+                                tangent,
+                                half_n,
+                                half_a,
+                                half_y,
+                                dim * 0.94,
+                            );
                         }
                     }
                 }
@@ -2594,9 +2657,20 @@ impl CaveWorld {
                                 let cz = (rand(seed, 20) - 0.5) * 0.64;
                                 let slabs = if is_cluster { 2u32 } else { 1u32 };
                                 for k in 0..slabs {
-                                    let ox = cx + if k == 0 { 0.0 } else { (rand(seed, 12 + k) - 0.5) * 0.34 };
-                                    let oz = cz + if k == 0 { 0.0 } else { (rand(seed, 22 + k) - 0.5) * 0.34 };
-                                    let mut pos = Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
+                                    let ox = cx
+                                        + if k == 0 {
+                                            0.0
+                                        } else {
+                                            (rand(seed, 12 + k) - 0.5) * 0.34
+                                        };
+                                    let oz = cz
+                                        + if k == 0 {
+                                            0.0
+                                        } else {
+                                            (rand(seed, 22 + k) - 0.5) * 0.34
+                                        };
+                                    let mut pos =
+                                        Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
                                     pos.y += self.floor_y_offset(pos.x, pos.z, cell);
                                     let angle = rand(seed, 30 + k) * std::f32::consts::TAU;
                                     let fwd = Vec3::new(angle.cos(), 0.0, angle.sin());
@@ -2618,7 +2692,8 @@ impl CaveWorld {
                                 for k in 0..chips {
                                     let ox = cx + (rand(seed, 70 + k) - 0.5) * 0.52;
                                     let oz = cz + (rand(seed, 80 + k) - 0.5) * 0.52;
-                                    let mut pos = Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
+                                    let mut pos =
+                                        Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
                                     pos.y += self.floor_y_offset(pos.x, pos.z, cell);
                                     pebble(
                                         rock,
@@ -2631,14 +2706,22 @@ impl CaveWorld {
                             }
                             HeroPair::BasaltIce | HeroPair::ObsidianIce => {
                                 // Dark jagged basalt/obsidian boulders poking through ice + occasional frost plates.
-                                let over_w = if key.overburden_is_secondary { w } else { 1.0 - w };
+                                let over_w = if key.overburden_is_secondary {
+                                    w
+                                } else {
+                                    1.0 - w
+                                };
                                 if over_w > 0.45 {
                                     let rock = &mut builders[base_surf.index()];
                                     rock.coverage = open_cov;
                                     rock.owner = cutaway::owner(cell, None);
                                     let ox = (rand(seed, 10) - 0.5) * 0.62;
                                     let oz = (rand(seed, 20) - 0.5) * 0.62;
-                                    let mut pos = Vec3::new(cell.x as f32 + ox, floor_y - 0.015, cell.z as f32 + oz);
+                                    let mut pos = Vec3::new(
+                                        cell.x as f32 + ox,
+                                        floor_y - 0.015,
+                                        cell.z as f32 + oz,
+                                    );
                                     pos.y += self.floor_y_offset(pos.x, pos.z, cell);
                                     let s = 0.07 + rand(seed, 35) * 0.07;
                                     angular_boulder(
@@ -2656,7 +2739,8 @@ impl CaveWorld {
                                     rock.owner = cutaway::owner(cell, None);
                                     let ox = (rand(seed, 10) - 0.5) * 0.60;
                                     let oz = (rand(seed, 20) - 0.5) * 0.60;
-                                    let mut pos = Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
+                                    let mut pos =
+                                        Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
                                     pos.y += self.floor_y_offset(pos.x, pos.z, cell);
                                     let angle = rand(seed, 30) * std::f32::consts::TAU;
                                     let fwd = Vec3::new(angle.cos(), 0.0, angle.sin());
@@ -2681,7 +2765,8 @@ impl CaveWorld {
                                 rock.owner = cutaway::owner(cell, None);
                                 let ox = (rand(seed, 10) - 0.5) * 0.62;
                                 let oz = (rand(seed, 20) - 0.5) * 0.62;
-                                let mut pos = Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
+                                let mut pos =
+                                    Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
                                 pos.y += self.floor_y_offset(pos.x, pos.z, cell);
                                 let angle = rand(seed, 30) * std::f32::consts::TAU;
                                 let fwd = Vec3::new(angle.cos(), 0.0, angle.sin());
@@ -2707,7 +2792,11 @@ impl CaveWorld {
                                 for k in 0..count {
                                     let ox = (rand(seed, 10 + k) - 0.5) * 0.64;
                                     let oz = (rand(seed, 20 + k) - 0.5) * 0.64;
-                                    let mut pos = Vec3::new(cell.x as f32 + ox, floor_y - 0.015, cell.z as f32 + oz);
+                                    let mut pos = Vec3::new(
+                                        cell.x as f32 + ox,
+                                        floor_y - 0.015,
+                                        cell.z as f32 + oz,
+                                    );
                                     pos.y += self.floor_y_offset(pos.x, pos.z, cell);
                                     let s = 0.065 + rand(seed, 35 + k) * 0.065;
                                     angular_boulder(
@@ -2730,7 +2819,8 @@ impl CaveWorld {
                                 for k in 0..count {
                                     let ox = (rand(seed, 10 + k) - 0.5) * 0.62;
                                     let oz = (rand(seed, 20 + k) - 0.5) * 0.62;
-                                    let mut pos = Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
+                                    let mut pos =
+                                        Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
                                     pos.y += self.floor_y_offset(pos.x, pos.z, cell);
                                     let angle = (rand(seed, 30 + k) - 0.5) * 0.35;
                                     let fwd = Vec3::new(angle.cos(), 0.0, angle.sin());
@@ -2754,7 +2844,8 @@ impl CaveWorld {
                                 rock.owner = cutaway::owner(cell, None);
                                 let ox = (rand(seed, 121) - 0.5) * 0.64;
                                 let oz = (rand(seed, 122) - 0.5) * 0.64;
-                                let mut pos = Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
+                                let mut pos =
+                                    Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
                                 pos.y += self.floor_y_offset(pos.x, pos.z, cell);
                                 pebble(
                                     rock,
@@ -3411,7 +3502,8 @@ impl CaveWorld {
                         for bar in -1i32..=1 {
                             oriented_box(
                                 rock,
-                                grate_at + Vec3::Y * 0.14 - toward * 0.025 + across * (bar as f32 * 0.06),
+                                grate_at + Vec3::Y * 0.14 - toward * 0.025
+                                    + across * (bar as f32 * 0.06),
                                 toward,
                                 across,
                                 0.016,
@@ -3468,7 +3560,8 @@ impl CaveWorld {
                         for tier in 0..3u32 {
                             let h = 0.09 + tier as f32 * 0.11;
                             let fan_at = floor_at(
-                                top + toward * 0.43 + across * (along * 0.35 + (tier as f32 - 1.0) * 0.07),
+                                top + toward * 0.43
+                                    + across * (along * 0.35 + (tier as f32 - 1.0) * 0.07),
                             );
                             let rad = 0.095 - tier as f32 * 0.016;
                             column_drum(
@@ -3597,24 +3690,82 @@ impl CaveWorld {
             let rare_along = (rand(solid.key, 956) - 0.5) * 0.44;
             let focal_at = floor_at(top + toward * 0.41 + across * (rare_along * 0.25));
             match style.surface {
-                CaveSurface::Stone | CaveSurface::Ancient | CaveSurface::Catacomb | CaveSurface::Threshold => {
+                CaveSurface::Stone
+                | CaveSurface::Ancient
+                | CaveSurface::Catacomb
+                | CaveSurface::Threshold => {
                     // Rare: stepped carved shrine / relic plinth with crowning capstone.
-                    oriented_box(rock, focal_at + Vec3::Y * 0.05, toward, across, 0.10, 0.22, 0.05, dim * 0.88);
-                    oriented_box(rock, focal_at + Vec3::Y * 0.17, toward, across, 0.075, 0.15, 0.08, dim * 0.96);
-                    oriented_box(rock, focal_at + Vec3::Y * 0.27, toward, across, 0.095, 0.19, 0.028, dim * 1.08);
+                    oriented_box(
+                        rock,
+                        focal_at + Vec3::Y * 0.05,
+                        toward,
+                        across,
+                        0.10,
+                        0.22,
+                        0.05,
+                        dim * 0.88,
+                    );
+                    oriented_box(
+                        rock,
+                        focal_at + Vec3::Y * 0.17,
+                        toward,
+                        across,
+                        0.075,
+                        0.15,
+                        0.08,
+                        dim * 0.96,
+                    );
+                    oriented_box(
+                        rock,
+                        focal_at + Vec3::Y * 0.27,
+                        toward,
+                        across,
+                        0.095,
+                        0.19,
+                        0.028,
+                        dim * 1.08,
+                    );
                 }
                 CaveSurface::Ice => {
                     // Rare: twin crystalline glacial spire shards.
-                    frost_wedge(rock, focal_at + Vec3::Y * 0.22, -toward, across, 0.08, 0.095, 0.42f32.min(max_h), dim * 1.12);
-                    frost_wedge(rock, focal_at + across * 0.11 + Vec3::Y * 0.15, -toward, across, 0.06, 0.07, 0.28f32.min(max_h), dim * 1.04);
+                    frost_wedge(
+                        rock,
+                        focal_at + Vec3::Y * 0.22,
+                        -toward,
+                        across,
+                        0.08,
+                        0.095,
+                        0.42f32.min(max_h),
+                        dim * 1.12,
+                    );
+                    frost_wedge(
+                        rock,
+                        focal_at + across * 0.11 + Vec3::Y * 0.15,
+                        -toward,
+                        across,
+                        0.06,
+                        0.07,
+                        0.28f32.min(max_h),
+                        dim * 1.04,
+                    );
                 }
                 CaveSurface::Metal => {
                     // Rare: heavy riveted furnace grate buttress.
-                    oriented_box(rock, focal_at + Vec3::Y * 0.18, toward, across, 0.06, 0.24, 0.18, dim * 0.72);
+                    oriented_box(
+                        rock,
+                        focal_at + Vec3::Y * 0.18,
+                        toward,
+                        across,
+                        0.06,
+                        0.24,
+                        0.18,
+                        dim * 0.72,
+                    );
                     for bar in -1i32..=1 {
                         oriented_box(
                             rock,
-                            focal_at + Vec3::Y * 0.18 - toward * 0.035 + across * (bar as f32 * 0.07),
+                            focal_at + Vec3::Y * 0.18 - toward * 0.035
+                                + across * (bar as f32 * 0.07),
                             toward,
                             across,
                             0.018,
@@ -3639,10 +3790,21 @@ impl CaveWorld {
                         );
                     }
                 }
-                CaveSurface::Basalt | CaveSurface::Limestone | CaveSurface::Sandstone | CaveSurface::Granite | CaveSurface::Earth => {
+                CaveSurface::Basalt
+                | CaveSurface::Limestone
+                | CaveSurface::Sandstone
+                | CaveSurface::Granite
+                | CaveSurface::Earth => {
                     // Rare: prominent sculpted stalagmite/spire cluster.
                     let h = (0.36 + rand(solid.key, 960) * 0.24).min(max_h);
-                    stalagmite(rock, focal_at - Vec3::Y * 0.02, h, 0.11, solid.key.wrapping_add(970), dim * 0.96);
+                    stalagmite(
+                        rock,
+                        focal_at - Vec3::Y * 0.02,
+                        h,
+                        0.11,
+                        solid.key.wrapping_add(970),
+                        dim * 0.96,
+                    );
                 }
                 _ => {}
             }

@@ -351,7 +351,9 @@ fn biome_mix_study_styles(
                 ..CaveStyle::default()
             }
         } else {
-            base.with_mix(BiomeMix::new(secondary_surf, secondary_form, w).with_style(MixStyle::Auto))
+            base.with_mix(
+                BiomeMix::new(secondary_surf, secondary_form, w).with_style(MixStyle::Auto),
+            )
         };
         cell_styles.insert(cell, style);
         // On ruined rooms, showcase per-face override: right wall (x == 5, facing -X = TOR face 0)

@@ -500,9 +500,9 @@ pub fn describe_atmosphere_mix(atmosphere: &AtmosphereView, mix: &AtmosphereMixV
         "mostly"
     };
     match style {
-        "ruined" => format!(
-            "Broken {primary_name} {degree} buried beneath encroaching {secondary_name}."
-        ),
+        "ruined" => {
+            format!("Broken {primary_name} {degree} buried beneath encroaching {secondary_name}.")
+        }
         "encrusted" => format!(
             "The surrounding {primary_name} is {degree} encrusted with creeping {secondary_name}."
         ),
@@ -512,17 +512,19 @@ pub fn describe_atmosphere_mix(atmosphere: &AtmosphereView, mix: &AtmosphereMixV
             } else if w <= 66 {
                 format!("Bands of {primary_name} and {secondary_name} interlace across the walls and floor.")
             } else {
-                format!("The surrounding {secondary_name} is veined with remnants of {primary_name}.")
+                format!(
+                    "The surrounding {secondary_name} is veined with remnants of {primary_name}."
+                )
             }
         }
-        "layered" => format!(
-            "Strata of {primary_name} give way {degree} to {secondary_name}."
-        ),
+        "layered" => format!("Strata of {primary_name} give way {degree} to {secondary_name}."),
         _ => {
             if w <= 32 {
                 format!("The surrounding {primary_name} is touched along its seams with {secondary_name}.")
             } else if w <= 66 {
-                format!("The walls and floor blend {primary_name} with encroaching {secondary_name}.")
+                format!(
+                    "The walls and floor blend {primary_name} with encroaching {secondary_name}."
+                )
             } else {
                 format!("Remnants of {primary_name} emerge from prevailing {secondary_name}.")
             }
@@ -548,25 +550,19 @@ fn describe_stone_earth(stone: &str, earth: &str, earth_w: u8) -> String {
 
 fn describe_wood_earth(wood: &str, earth: &str, earth_w: u8) -> String {
     if earth_w <= 32 {
-        format!(
-            "Joined {wood} planking is dusted with {earth} sifting between the boards."
-        )
+        format!("Joined {wood} planking is dusted with {earth} sifting between the boards.")
     } else if earth_w <= 66 {
         format!(
             "Weathered {wood} timber is half-buried in {earth}, splintered boards giving way to packed soil."
         )
     } else {
-        format!(
-            "Rotting {wood} beam ends and splintered planks jut out of deep {earth}."
-        )
+        format!("Rotting {wood} beam ends and splintered planks jut out of deep {earth}.")
     }
 }
 
 fn describe_basalt_ice(basalt: &str, ice: &str, ice_w: u8) -> String {
     if ice_w <= 32 {
-        format!(
-            "Dark {basalt} is veined with creeping {ice} along its fissures and hollows."
-        )
+        format!("Dark {basalt} is veined with creeping {ice} along its fissures and hollows.")
     } else if ice_w <= 66 {
         format!(
             "Jagged {basalt} is half-encrusted in glistening {ice}, dark volcanic ridges breaking through the frost."
@@ -580,13 +576,9 @@ fn describe_basalt_ice(basalt: &str, ice: &str, ice_w: u8) -> String {
 
 fn describe_ancient_sand(stone: &str, sand: &str, sand_w: u8) -> String {
     if sand_w <= 32 {
-        format!(
-            "Weathered {stone} holds wind-rippled {sand} in its joints and corners."
-        )
+        format!("Weathered {stone} holds wind-rippled {sand} in its joints and corners.")
     } else if sand_w <= 66 {
-        format!(
-            "Ancient {stone} courses lie half-buried beneath wind-carved drifts of {sand}."
-        )
+        format!("Ancient {stone} courses lie half-buried beneath wind-carved drifts of {sand}.")
     } else {
         format!(
             "Broken {stone} ledges are mostly buried under drifted {sand}, worn slabs emerging from the dune."
@@ -596,25 +588,17 @@ fn describe_ancient_sand(stone: &str, sand: &str, sand_w: u8) -> String {
 
 fn describe_limestone_basalt(limestone: &str, basalt: &str, basalt_w: u8) -> String {
     if basalt_w <= 32 {
-        format!(
-            "Layered {limestone} is scored by thin dark dikes of {basalt}."
-        )
+        format!("Layered {limestone} is scored by thin dark dikes of {basalt}.")
     } else if basalt_w <= 66 {
-        format!(
-            "Bands of {limestone} and {basalt} interlace across the cavern walls."
-        )
+        format!("Bands of {limestone} and {basalt} interlace across the cavern walls.")
     } else {
-        format!(
-            "Dark {basalt} rock is streaked with pale seams of older {limestone}."
-        )
+        format!("Dark {basalt} rock is streaked with pale seams of older {limestone}.")
     }
 }
 
 fn describe_metal_ice(metal: &str, ice: &str, ice_w: u8) -> String {
     if ice_w <= 32 {
-        format!(
-            "The {metal} plating is traced along its seams and rivets with crystalline {ice}."
-        )
+        format!("The {metal} plating is traced along its seams and rivets with crystalline {ice}.")
     } else if ice_w <= 66 {
         format!(
             "Frost-locked {metal} plates are half-encased in {ice}, jagged rime clinging to the joints."
@@ -636,9 +620,7 @@ fn describe_sewer_earth(sewer: &str, earth: &str, earth_w: u8) -> String {
             "Collapsed {sewer} arches are half-buried in slick {earth}, broken brickwork jutting from the mud."
         )
     } else {
-        format!(
-            "Shattered {sewer} remnants poke out of deep, soggy {earth}."
-        )
+        format!("Shattered {sewer} remnants poke out of deep, soggy {earth}.")
     }
 }
 
@@ -660,9 +642,7 @@ fn describe_sewer_stone(stone: &str, sewer: &str, sewer_w: u8) -> String {
 
 fn describe_fungal_stone(stone: &str, fungal: &str, fungal_w: u8) -> String {
     if fungal_w <= 32 {
-        format!(
-            "Faintly glowing veins of {fungal} creep through the damp cracks of the {stone}."
-        )
+        format!("Faintly glowing veins of {fungal} creep through the damp cracks of the {stone}.")
     } else if fungal_w <= 66 {
         format!(
             "Shelf-fungi and luminous {fungal} half-overgrow the {stone}, bathing the passage in soft bioluminescence."
@@ -747,7 +727,9 @@ pub fn describe_area_look<'a>(
         }
     }
     if let Some(target) = transition_target {
-        parts.push(format!("Further along, the surfaces give way toward {target}."));
+        parts.push(format!(
+            "Further along, the surfaces give way toward {target}."
+        ));
     }
 
     // Collect distinct marks observed on currently visible solid faces.

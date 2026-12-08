@@ -81,9 +81,7 @@ pub struct StyleDecoration {
 }
 
 /// Authoritative pairwise biome mix stored on a [`RegionStyle`].
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StyleMix {
     pub secondary_surface: String,

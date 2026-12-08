@@ -1,7 +1,7 @@
 //! Pairwise biome mixing: data model, canonical pair bucketing, three-tier
 //! interaction resolution (hero-pair -> explicit hint -> trait-driven rules),
 //! and secondary-visual blending helpers.
-use super::{CaveForm, CaveParams, CaveSurface, CaveStyle};
+use super::{CaveForm, CaveParams, CaveStyle, CaveSurface};
 use bevy::prelude::*;
 
 /// Author/scene hint controlling how two biomes physically interact.
@@ -214,6 +214,7 @@ impl BiomeMix {
         self
     }
 
+    #[allow(dead_code)]
     pub fn with_tint(mut self, tint: Vec3) -> Self {
         self.secondary_tint = tint;
         self
@@ -254,37 +255,30 @@ impl MixKey {
         } else {
             (b, form_b, a, form_a, 1.0 - w)
         };
-        let (hero, default_style, default_overburden_secondary) =
-            if let Some(detected) = HeroPair::detect(primary, secondary) {
-                detected
-            } else {
-                let role_p = SurfaceRole::classify(primary, p_form);
-                let role_s = SurfaceRole::classify(secondary, s_form);
-                let (style, overburden_s) = match (role_p, role_s) {
-                    (SurfaceRole::Constructed, SurfaceRole::Loose) => {
-                        (ResolvedMixStyle::Ruined, true)
-                    }
-                    (SurfaceRole::Loose, SurfaceRole::Constructed) => {
-                        (ResolvedMixStyle::Ruined, false)
-                    }
-                    (SurfaceRole::Natural, SurfaceRole::Loose) => {
-                        (ResolvedMixStyle::Encrusted, true)
-                    }
-                    (SurfaceRole::Loose, SurfaceRole::Natural) => {
-                        (ResolvedMixStyle::Encrusted, false)
-                    }
-                    (SurfaceRole::Constructed, SurfaceRole::Natural) => {
-                        (ResolvedMixStyle::Ruined, true)
-                    }
-                    (SurfaceRole::Natural, SurfaceRole::Constructed) => {
-                        (ResolvedMixStyle::Ruined, false)
-                    }
-                    (SurfaceRole::Natural, SurfaceRole::Natural) => (ResolvedMixStyle::Veined, true),
-                    (SurfaceRole::Constructed, SurfaceRole::Constructed)
-                    | (SurfaceRole::Loose, SurfaceRole::Loose) => (ResolvedMixStyle::Layered, true),
-                };
-                (HeroPair::None, style, overburden_s)
+        let (hero, default_style, default_overburden_secondary) = if let Some(detected) =
+            HeroPair::detect(primary, secondary)
+        {
+            detected
+        } else {
+            let role_p = SurfaceRole::classify(primary, p_form);
+            let role_s = SurfaceRole::classify(secondary, s_form);
+            let (style, overburden_s) = match (role_p, role_s) {
+                (SurfaceRole::Constructed, SurfaceRole::Loose) => (ResolvedMixStyle::Ruined, true),
+                (SurfaceRole::Loose, SurfaceRole::Constructed) => (ResolvedMixStyle::Ruined, false),
+                (SurfaceRole::Natural, SurfaceRole::Loose) => (ResolvedMixStyle::Encrusted, true),
+                (SurfaceRole::Loose, SurfaceRole::Natural) => (ResolvedMixStyle::Encrusted, false),
+                (SurfaceRole::Constructed, SurfaceRole::Natural) => {
+                    (ResolvedMixStyle::Ruined, true)
+                }
+                (SurfaceRole::Natural, SurfaceRole::Constructed) => {
+                    (ResolvedMixStyle::Ruined, false)
+                }
+                (SurfaceRole::Natural, SurfaceRole::Natural) => (ResolvedMixStyle::Veined, true),
+                (SurfaceRole::Constructed, SurfaceRole::Constructed)
+                | (SurfaceRole::Loose, SurfaceRole::Loose) => (ResolvedMixStyle::Layered, true),
             };
+            (HeroPair::None, style, overburden_s)
+        };
         let resolved_style = match hint {
             MixStyle::Auto => default_style,
             MixStyle::Ruined => ResolvedMixStyle::Ruined,
@@ -366,12 +360,7 @@ pub fn lerp_rgb(a: [f32; 3], b: [f32; 3], w: f32) -> [f32; 3] {
 /// biome covers a world-space vertex `p` at canonical `weight` (`0` = primary,
 /// `1` = secondary). Used to blend mesh vertex displacement so constructed
 /// blocks stay crisp where exposed while loose/natural overburden bulges.
-pub fn vertex_mix_coverage(
-    key: MixKey,
-    weight: f32,
-    world_pos: Vec3,
-    support_dir: IVec3,
-) -> f32 {
+pub fn vertex_mix_coverage(key: MixKey, weight: f32, world_pos: Vec3, support_dir: IVec3) -> f32 {
     let w = weight.clamp(0.0, 1.0);
     if w <= 0.001 {
         return 0.0;

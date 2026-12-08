@@ -7,7 +7,7 @@
 //! extend gracefully into surrounding open cells (`z` up to `+0.82`, `x` up to
 //! `±0.68`) and are oriented by the scene toward open approaches.
 
-use super::{rand, Accent, Parts, BRONZE, IRON, WOOD, WOOD_DARK};
+use super::{rand, Accent, Parts, BRONZE, IRON, WOOD};
 use crate::cave::CaveSurface;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
@@ -840,9 +840,7 @@ pub(super) fn stairs_up(surface: CaveSurface) -> Parts {
         CaveSurface::Limestone
         | CaveSurface::Fungal
         | CaveSurface::Sandstone
-        | CaveSurface::Sculpted => {
-            build_stairs_up_natural(&mut p, surface, pal)
-        }
+        | CaveSurface::Sculpted => build_stairs_up_natural(&mut p, surface, pal),
     }
     p
 }
@@ -875,9 +873,7 @@ pub(super) fn stairs_down(surface: CaveSurface) -> Parts {
         CaveSurface::Limestone
         | CaveSurface::Fungal
         | CaveSurface::Sandstone
-        | CaveSurface::Sculpted => {
-            build_stairs_down_natural(&mut p, surface, pal)
-        }
+        | CaveSurface::Sculpted => build_stairs_down_natural(&mut p, surface, pal),
     }
     p
 }
