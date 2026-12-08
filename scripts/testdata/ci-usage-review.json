@@ -3,7 +3,7 @@
   ".github/requirements-arena-search.txt": "1b0e63ea0fcc2961952b4b699bc70e36579df58558ed397a5f2af9af6d63cbd9",
   ".github/requirements-lint.txt": "a983cf6d5df5598ad3aa72c82de0fa15c4caef276105ab7fb226d7aeb846e0d0",
   ".github/requirements-save-tools.txt": "19a5146c50070ca1b195a75e152540f9d8547ac787df1c46254667a6e033cfa0",
-  ".github/workflows/ci.yml": "3847a828faaaaa7669ab218b516c0206e725b70d9f420d3986efb9b1c4c3be73",
+  ".github/workflows/ci.yml": "2ee238d65fb5e5657848389a01cce85fade82906d4a7ab7f68e6f6698c4ed06e",
   ".github/workflows/dependency-advisories.yml": "5df206d28f443586202b09376c13a673049f1be079fb16d85522245970b36798",
   "deny.toml": "45eeab2079bc41eb1448a3543d0cf7d24893ced77487e812773646c869f99106",
   "scripts/ci_binary_artifact.py": "41b253f2ce89afa420512a4c6cc456b6a635f687760dee26aa95f5631a10def6",
