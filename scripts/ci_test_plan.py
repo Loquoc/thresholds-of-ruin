@@ -17,12 +17,15 @@ import ci_scope
 import parallel_tests
 
 ROOT = Path(__file__).resolve().parent.parent
-POLICY_VERSION = 5
+POLICY_VERSION = 6
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 TEST_ID = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){2,}\Z")
+# The process harness is not listed: the contract registry selects every
+# process test on both debug platforms and Linux release for it. Rust suites do
+# not use the harness, so it no longer forces the exhaustive matrix.
 CONTROL_PREFIXES = (".github/", ".cargo/", "scripts/ci_", "scripts/test_ci_",
                     "scripts/test_runner.py", "scripts/parallel_tests.py", "scripts/verify.py",
-                    "scripts/process_harness.py", "scripts/graphical_waiver.py",
+                    "scripts/graphical_waiver.py",
                     "scripts/service_contract_ci.py", "scripts/service_contract_host.py")
 CONTROL_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "deny.toml"}
 LANES = (("linux-debug-rust", "ubuntu-latest", "debug", "rust"),

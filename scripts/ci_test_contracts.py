@@ -93,6 +93,8 @@ REVIEWED_OWNERS = {
     'test_ci_cost_report': ('CostReport',),
     'test_ci_selected': ('SelectedTests',),
     'test_ci_postmerge': ('PostmergeTests',),
+    # Patched runner and the verifier's own step plan; never runs cargo.
+    'test_ci_preflight': ('PreflightTests',),
     'test_ci_consumer_dependencies': ('ConsumerDependencies',),
     'test_ci_no_build': ('ToolingNoBuildTests',),
     'test_ci_workflow_contracts': ('WorkflowAdoption', 'LinuxDebugShardWorkflow'),
@@ -335,12 +337,27 @@ ROUTE_WIRE_PREFIXES = ('crates/protocol/src/wire/', 'crates/protocol/src/lib.rs'
                        'crates/protocol/src/codec.rs', 'crates/protocol/src/integers.rs',
                        'crates/protocol/src/bounded.rs', 'crates/protocol/src/recovery.rs',
                        'crates/protocol/src/observation', 'crates/protocol/src/state',
-                       'crates/protocol/src/map', 'crates/protocol/src/advancement')
+                       'crates/protocol/src/map', 'crates/protocol/src/advancement',
+                       # Reviewed December 7, 2026. These are observation, history,
+                       # envelope or save-attachment shapes; classify them as route
+                       # wire until a representation review shows otherwise.
+                       'crates/protocol/src/atmosphere.rs', 'crates/protocol/src/attachments.rs',
+                       'crates/protocol/src/chart_pages', 'crates/protocol/src/effect_presentation.rs',
+                       'crates/protocol/src/item_identity.rs', 'crates/protocol/src/item_knowledge.rs',
+                       'crates/protocol/src/item_transfer.rs', 'crates/protocol/src/object_presentation.rs',
+                       'crates/protocol/src/outcome_facts.rs', 'crates/protocol/src/planes.rs',
+                       'crates/protocol/src/user_message.rs', 'crates/protocol/src/wizard_report.rs')
 # New protocol modules need an explicit representation/consumer review.
 PROTOCOL_SOURCE_OWNERS = frozenset({
     'crates/protocol/src/advancement.rs',
+    'crates/protocol/src/atmosphere.rs',
+    'crates/protocol/src/attachments.rs',
     'crates/protocol/src/attack_view.rs',
     'crates/protocol/src/bounded.rs',
+    'crates/protocol/src/chart_pages.rs',
+    'crates/protocol/src/chart_pages/read.rs',
+    'crates/protocol/src/chart_pages/stream.rs',
+    'crates/protocol/src/chart_pages/tests.rs',
     'crates/protocol/src/codec.rs',
     'crates/protocol/src/combat_diagnostics.rs',
     'crates/protocol/src/combat_trace.rs',
@@ -348,9 +365,16 @@ PROTOCOL_SOURCE_OWNERS = frozenset({
     'crates/protocol/src/creature_catalog.rs',
     'crates/protocol/src/creature_inspection.rs',
     'crates/protocol/src/delta.rs',
+    'crates/protocol/src/effect_presentation.rs',
     'crates/protocol/src/integers.rs',
+    'crates/protocol/src/item_identity.rs',
+    'crates/protocol/src/item_knowledge.rs',
+    'crates/protocol/src/item_transfer.rs',
     'crates/protocol/src/lib.rs',
     'crates/protocol/src/map_pages.rs',
+    'crates/protocol/src/object_presentation.rs',
+    'crates/protocol/src/outcome_facts.rs',
+    'crates/protocol/src/planes.rs',
     'crates/protocol/src/projectile_choice_tests.rs',
     'crates/protocol/src/projectile_choices.rs',
     'crates/protocol/src/projectile_selection.rs',
@@ -361,8 +385,10 @@ PROTOCOL_SOURCE_OWNERS = frozenset({
     'crates/protocol/src/strike_pages.rs',
     'crates/protocol/src/supplies.rs',
     'crates/protocol/src/targets.rs',
+    'crates/protocol/src/user_message.rs',
     'crates/protocol/src/validation.rs',
     'crates/protocol/src/weapon_preview.rs',
+    'crates/protocol/src/wizard_report.rs',
     'crates/protocol/src/wire/action.rs',
     'crates/protocol/src/wire/cell.rs',
     'crates/protocol/src/wire/combat.rs',
@@ -444,6 +470,7 @@ RUNTIME_SCRIPT_EDGES = {
     'combat_performance_report': ('perf_compare',),
     'equipment_performance_report': ('perf_compare',),
     'item_performance_report': ('perf_compare',),
+    'loot_performance_report': ('perf_compare',),
     'model_performance_report': ('perf_compare',),
     'performance_report': ('perf_compare', 'test_perf_compare'),
     'physics_performance_report': ('perf_compare', 'test_workload_reports'),
@@ -451,6 +478,7 @@ RUNTIME_SCRIPT_EDGES = {
     'plane_performance_report': ('perf_compare', 'test_plane_performance_report'),
     'process_harness': ('rogue_roster_study',),
     'process_work_budget': ('rogue_earned_route_process',),
+    'ranged_loot_performance_report': ('perf_compare',),
     'rogue_activation_oracle': ('rogue_activation_candidate',),
     'rogue_activity': ('rogue_o_matic_cohort',),
     'rogue_equipment_history': ('rogue_o_matic_cohort',),
@@ -475,6 +503,62 @@ RUNTIME_SCRIPT_EDGES = {
     'test_runner': ('parallel_tests', 'test_parallel_tests', 'test_test_runner'),
     # The cohort snapshots the package and the process fixture installs it for its child interpreter.
     'tor_client_bot': ('rogue_o_matic_cohort', 'test_rogue_bot_process'),
+}
+
+
+# Reviewed literal script paths that are not CLI launches of a runtime tool.
+# Each consumer is treated as depending on the named file, which can only widen
+# selection. Reviewed December 7, 2026; add new references here after the same
+# review rather than letting them fall back to full CI.
+PATH_REFERENCE_EDGES = {
+    # Consumers are of three reviewed kinds: control and observation path lists
+    # (ci_observation, ci_test_contracts, ci_test_plan) that name a file to
+    # decide its CI treatment; verifier and CI launches of the shared runner,
+    # architecture check and Service wrapper (ci_build_key, ci_postmerge,
+    # ci_selected, verify); and test fixtures that read the named source or
+    # build synthetic files with its name (test_*).
+    'arena_search': ('ci_test_contracts', 'test_documentation'),
+    'arena_search_parameters': ('test_documentation',),
+    'arena_search_sampling': ('test_documentation',),
+    'arena_starter_study': ('test_ci_test_contracts',),
+    'check_architecture': ('ci_build_key', 'test_ci_test_plan', 'verify'),
+    'ci_binary_artifact': ('ci_observation', 'ci_test_contracts'),
+    'ci_build_key': ('ci_observation', 'ci_test_contracts'),
+    'ci_consumer_dependencies': ('test_ci_consumer_dependencies',),
+    'ci_no_build': ('ci_observation', 'ci_test_contracts'),
+    'ci_preflight': ('test_ci_test_plan', 'test_ci_workflow_contracts'),
+    'ci_python_shards': ('ci_test_contracts',),
+    'ci_scope': ('ci_observation', 'ci_test_contracts'),
+    'ci_selected': ('ci_observation', 'ci_test_contracts'),
+    'ci_test_contracts': ('ci_observation',),
+    'ci_test_plan': ('ci_observation', 'ci_test_contracts', 'test_ci_workflow_contracts'),
+    'graphical_waiver': ('ci_observation', 'ci_test_contracts', 'ci_test_plan', 'test_ci_test_plan'),
+    'parallel_tests': ('ci_observation', 'ci_test_contracts', 'test_ci_test_plan', 'test_verify'),
+    'perf_compare': ('ci_test_contracts', 'test_verify'),
+    'process_harness': ('ci_observation', 'ci_test_contracts', 'test_ci_test_contracts', 'test_ci_test_plan',
+                        'test_rogue_roster_study', 'test_verify'),
+    'process_work_budget': ('ci_test_contracts',),
+    'rogue_activation_candidate': ('test_documentation',),
+    'ruleset_sources': ('ci_observation', 'test_arena_search'),
+    'scalar_wire': ('test_ci_test_plan', 'test_rogue_activation_candidate',
+                    'test_rogue_earned_route_process_support', 'test_rogue_roster_study'),
+    'segmented_process_capture': ('ci_test_contracts', 'test_ci_test_contracts'),
+    'service_contract_ci': ('ci_observation', 'ci_test_contracts', 'ci_test_plan', 'test_ci_receipts',
+                            'test_ci_selected', 'test_ci_test_plan', 'test_verify', 'verify'),
+    'service_contract_host': ('ci_observation', 'ci_test_plan', 'test_ci_test_plan'),
+    'service_contract_tests': ('test_ci_test_contracts',),
+    'test_arena_starter_study_process': ('test_ci_test_contracts',),
+    'test_ascii_process': ('test_ci_test_plan', 'test_verify'),
+    'test_headless_process': ('test_verify',),
+    'test_items_process': ('test_verify',),
+    'test_perf_ledger': ('test_verify',),
+    'test_rogue_earned_route_process': ('test_rogue_earned_route_process_support', 'test_test_runner'),
+    'test_ruleset_sources': ('test_ci_test_contracts',),
+    'test_runner': ('ci_build_key', 'ci_observation', 'ci_postmerge', 'ci_selected', 'ci_test_contracts',
+                    'ci_test_plan', 'test_ci_build_key', 'test_ci_postmerge', 'test_ci_receipts',
+                    'test_ci_test_plan', 'test_verify', 'verify'),
+    'test_text_process': ('test_verify',),
+    'verify': ('ci_test_contracts', 'ci_test_plan', 'test_ci_3d_smoke', 'test_ci_test_plan'),
 }
 
 
@@ -518,7 +602,7 @@ def _callers(root, changed_modules=()):
                 dependency = name.split('.')[0]
                 if dependency in local_modules:
                     reverse[dependency].add(module)
-    for dependency, callers in RUNTIME_SCRIPT_EDGES.items():
+    for dependency, callers in (*RUNTIME_SCRIPT_EDGES.items(), *PATH_REFERENCE_EDGES.items()):
         if dependency in local_modules:
             reverse[dependency].update(caller for caller in callers if caller in files)
     missing = sorted((dependency, caller) for dependency, caller in references
@@ -642,6 +726,11 @@ def select(paths, discovered_ids, *, root, test_metadata=None):
                 linux.update(process)
                 windows.update(process)
                 contracts.update(EXTENDED.values())
+                if path == 'scripts/process_harness.py':
+                    # Every process test runs through the harness, including its
+                    # release-profile binary and budget paths. Rust suites do not
+                    # use it, so they stay outside this plan.
+                    release.update(process)
             continue
         if path.startswith('scripts/'):
             # Runtime open()/glob()/compiled fixture paths are not import edges.
@@ -663,7 +752,7 @@ def select(paths, discovered_ids, *, root, test_metadata=None):
         parts = path.split('/')
         if len(parts) >= 3 and parts[0] == 'crates' and parts[1] in (
                 'world', 'simulation', 'server', 'protocol', 'client-common',
-                'client-text', 'client-ascii', 'client-headless', 'test-support'):
+                'client-text', 'client-ascii', 'client-headless', 'test-support', 'scripting'):
             crate = parts[1]
             if path.startswith('crates/protocol/src/') and path not in PROTOCOL_SOURCE_OWNERS:
                 full(f'unreviewed protocol source owner: {path}')
@@ -681,8 +770,13 @@ def select(paths, discovered_ids, *, root, test_metadata=None):
             if crate in ('protocol', 'client-common'):
                 result['consumer_3d'] = True
                 contracts.add('protocol')
-            if crate in ('server', 'protocol', 'client-common', 'client-ascii'):
+            if crate in ('server', 'protocol', 'client-common', 'client-ascii', 'scripting'):
                 windows.update(ordinary)
+            if crate == 'scripting':
+                # The server runs Luau dressing during generation and play, so
+                # scripts reach generated floors and the earned route's world.
+                add_domain('floor-route')
+                add_domain('earned-route')
             if path in FLOOR_SOURCES or path.startswith(('crates/world/src/', 'crates/simulation/src/perception/')):
                 add_domain('floor-route')
             if path in GROWTH_SOURCES or path.startswith(('crates/simulation/src/combat/', 'crates/simulation/src/creatures/', 'crates/simulation/src/intention/', 'crates/simulation/src/attacks/', 'crates/simulation/src/nutrition/')):
@@ -702,6 +796,10 @@ def select(paths, discovered_ids, *, root, test_metadata=None):
             if path.startswith('crates/simulation/data/'):
                 add_domain('floor-route')
                 add_domain('earned-route')
+            continue
+        if path.startswith('specs/tla/'):
+            # TLC is optional and no CI step reads these models; the tooling
+            # baseline still checks documentation links.
             continue
         if path.startswith('docs/') and path.endswith('.md') or path == 'README.md':
             if path == 'docs/reference/protocol.md':
