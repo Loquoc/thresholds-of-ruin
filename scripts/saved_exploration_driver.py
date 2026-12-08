@@ -129,9 +129,11 @@ def run_saved_exploration(bin_dir, output, regions=8, interval=64, correlate=Fal
         owned.append(process)
         return process
     def server(name):
+        # Exercise frequent checkpoints with the normal maximum unsaved age.
+        # Samples measure admitted input through presentation during background writes.
         process = launch("tor-server", ["--listen", "127.0.0.1:0", "--seed", spec["seed"],
             "--regions", regions, "--save", save, "--checkpoint-interval", interval,
-            "--save-target-ms", 10, "--save-max-ms", 50, "--save-idle-ms", 1], name)
+            "--save-target-ms", 10, "--save-idle-ms", 1], name)
         ready, _ = process.until(lambda f:"address" in f)
         return process, ready["address"]
     result = {"trace_version":spec["version"], "seed":spec["seed"], "regions":regions,
