@@ -545,7 +545,7 @@ class PostmergeTests(unittest.TestCase):
             'Rust (windows-latest, debug, python shard 1)', 'Rust (windows-latest, debug, python shard 2)',
             'Rust (windows-latest, release, python shard 1)', 'Rust (windows-latest, release, python shard 2)',
             '3D compatibility (linux-3d-consumer)', 'Rust (ubuntu-latest)', 'Rust (windows-latest)',
-            'Full PR qualification'})
+            'Full PR qualification', 'Rust format and lint preflight'})
         self.assertEqual(skipped, {'Selected (${{ needs.scope.outputs.build_lane }})', 'Selected (${{ needs.scope.outputs.linux_lane }})',
                                   'Selected (${{ needs.scope.outputs.windows_lane }})', 'Selected (linux-release-python)', 'Post-merge integration', 'Selected PR qualification'})
         from test_ci_workflow_contracts import workflow_job
@@ -556,6 +556,7 @@ class PostmergeTests(unittest.TestCase):
             self.assertIn(literal, skipped)
             self.assertIn('name: ' + literal, workflow_job(job))
         self.assertIn('name: Full PR qualification', workflow_job('full_qualification'))
+        self.assertIn('name: Rust format and lint preflight', workflow_job('preflight'))
         self.assertIn('name: Post-merge integration', workflow_job('postmerge'))
         self.assertIn("format('python shard {0}', matrix.shard)", workflow_job('profiles'))
         self.assertIn('profile: [debug, release]', workflow_job('profiles'))

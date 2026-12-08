@@ -21,7 +21,7 @@ def job(name):
 
 
 def job_condition(name, scope_result, docs_only, *, cancelled=False, event="push", measure=False, assurance="full",
-                  draft=False, usage='success'):
+                  draft=False, usage='success', preflight='success'):
     """Evaluate only the checked-in scope conditions' small expression vocabulary."""
     expression = re.search(r'^    if: (.+)$', job(name), re.M)[1].strip()
     if expression.startswith('${{') and expression.endswith('}}'):
@@ -31,6 +31,7 @@ def job_condition(name, scope_result, docs_only, *, cancelled=False, event="push
         'needs.scope.outputs.mode': repr(assurance),
         'needs.scope.outputs.usage_review': repr(usage),
         'needs.scope.result': repr(scope_result), 'needs.scope.outputs.docs_only': repr(docs_only),
+        'needs.preflight.result': repr(preflight), "'skipped'": "'skipped'",
         'always()': 'True', 'cancelled()': repr(cancelled),
         'github.event_name': repr(event), 'inputs.measure_windows_candidate': repr(measure),
         'github.event.pull_request.draft': repr(draft), 'false': 'False', "'pull_request'": "'pull_request'",
@@ -55,7 +56,7 @@ class WorkflowScopeContract(unittest.TestCase):
 
     def test_expensive_jobs_require_successful_docs_scope_before_skipping(self):
         for name in ('dependencies', 'profiles'):
-            self.assertRegex(job(name), r'needs: (?:scope|\[scope, source_identity\])\n')
+            self.assertRegex(job(name), r'needs: (?:scope|\[scope, (?:source_identity|preflight)\])\n')
             for scope in ('success', 'failure', 'cancelled', 'skipped', '', 'unknown'):
                 for mode in ('true', 'false', '', 'unknown'):
                     with self.subTest(job=name, scope=scope, docs_only=mode):

@@ -131,6 +131,12 @@ code and tests as well. Update relevant source comments and CLI help pointers.
   the actual assurance mode. Selected coverage is not exhaustive; post-merge
   exact-tree assurance distinguishes the prior full run from newly executed
   main checks rather than relabeling old tests as fresh.
+- Open the pull request as a draft and keep it a draft while you iterate. Drafts
+  get scope, documentation, lint, dependency and Rust format/lint feedback
+  without starting application lanes. Mark it ready for review once the local
+  checkpoint passes, then batch follow-up fixes into as few pushes as possible.
+  Each push to a ready pull request cancels the run in progress and starts the
+  whole plan again. Convert it back to a draft for an extended rework.
 - Batch small plan, strategy, and documentation updates, and publish them at
   meaningful checkpoints (a completed feature or milestone, or a consolidated
   strategy revision), or when the maintainer asks. Don't open a separate PR for

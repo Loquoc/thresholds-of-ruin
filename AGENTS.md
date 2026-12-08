@@ -127,7 +127,12 @@ Treat a new trigger, network destination, runner type, or workload as a new
 review. Review the actual behavior even when the recorded hashes still match.
 
 Batch plan and documentation updates and publish at meaningful checkpoints or
-when the maintainer asks (see [publishing](CONTRIBUTING.md#publishing)). Get the
+when the maintainer asks (see [publishing](CONTRIBUTING.md#publishing)). Open
+pull requests as drafts and mark them ready only after the local checkpoint
+passes; drafts skip application lanes. Don't push to a ready pull request while
+its CI runs unless the push fixes a failure or is the last change. Each push
+cancels the run and starts the plan again, and superseded runs were a third of
+recent CI time. Get the
 maintainer's explicit authorization before starting a new milestone, merging, or
 making a compatibility-breaking format decision.
 

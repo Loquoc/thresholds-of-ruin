@@ -11,6 +11,7 @@ enforcement. [Additional Product Terms](https://docs.github.com/en/site-policy/g
 | Workflow or jobs | Project purpose and reviewed boundary |
 | --- | --- |
 | Core scope and tooling | Read the checked-out source, classify the diff, check local links, and lint Python and workflow files. Prose changes can avoid application builds. |
+| Rust format and lint preflight | One Ubuntu job runs the full debug Rust partition's `cargo fmt --check` and `cargo clippy` before expensive lanes start. It runs for drafts and only when the plan can change root Rust source. It is an early stop, not qualification. |
 | Core dependency jobs | Scan this workspace's dependency graph for advisories, bans, licenses and sources. The advisory result is warning-only on PRs and blocking on main and explicit full runs. |
 | Full profiles and Windows build/test shards | Compile and verify this project's supported OS/profile combinations when risk, a published release, or explicit dispatch calls for full coverage. Application binaries move between jobs in the same run to avoid duplicate compilation. |
 | Selected Rust, Linux, Windows and release jobs | Run reviewed contracts for the changed source. Application builds and release tests depend on the selected plan. Draft PRs skip application jobs. |
@@ -23,7 +24,7 @@ on main pushes, PR readiness and update events, explicit dispatch and published
 releases. Neither workflow runs on a timer. Both cancel superseded runs and use
 hosted runners with job timeouts. A full plan can admit 14 application jobs:
 seven core profile jobs, two Windows binary producers, four Windows test shards,
-and one 3D smoke job. The longest configured individual timeout is 90 minutes.
+and one 3D smoke job. They wait for one Linux lint preflight job. The longest configured individual timeout is 90 minutes.
 These are limits, not measured usage. Keep the selected plan, bounded fixtures
 and reusable build outputs, and use manual full
 runs when they answer a concrete release or regression question. Hosted timings
@@ -493,3 +494,41 @@ cache, runner, trigger, permission or dependency. Receipts keep their schema.
 Updated only the reviewed `ci_selected.py` and `verify.py` hashes after this
 source review.
 
+## December 8 CI burden reduction
+
+A review of the 136 core CI runs from December 1 to 7 (PRs #113 to #185)
+recorded 21,700 runner-minutes. Runs cancelled by a newer push used 34%.
+Full plans forced by control files used 55%, and full plans forced by registry
+gaps used 27%; these overlap. Lint failures in the first minutes of a job left
+the rest of the matrix running for about 1,300 runner-minutes.
+
+Changes and their review:
+
+- A new `preflight` job on `ubuntu-latest` with a 20-minute limit. It checks
+  out the exact source without persisted credentials, installs the stable Rust
+  toolchain with rustup, restores a Rust dependency cache, installs the same
+  apt packages as the Linux Rust partition, and runs `scripts/ci_preflight.py`.
+  That script runs only the verifier's own `fmt` and `clippy` commands. The new
+  preflight cache key, keyed by the root `Cargo.toml` hash, uses the existing GitHub cache
+  provider, the same successful-job and ref-scoped `save-if` rule, and no
+  failure saves. It adds no permissions, artifacts, triggers, runner types or
+  network destinations.
+- Full profiles, Windows binary producers and the selected Windows, release
+  and 3D lanes wait for the preflight to succeed or be skipped. This adds a few
+  minutes before those lanes start and stops them when lint fails.
+- The selected Windows lane limit moves from 60 to 80 minutes. A process-harness
+  plan now runs the whole Windows debug inventory in that lane. Full-mode shard
+  timings put it near 51 minutes at the median and 66 at p90, including app
+  builds. Other selected lanes are unchanged.
+- The planner no longer treats the process harness as a full-forcing control,
+  and the registry records reviewed script references, protocol modules, the
+  scripting crate and TLA+ models. These select fewer full plans; they add no
+  job, runner or destination.
+- `ci_postmerge.py` and `ci_contract_reuse.py` expect the preflight job in the
+  PR runs they validate. They read the same run and job metadata as before.
+
+Contributors are asked to keep pull requests in draft until ready and to batch
+pushes. Updated the reviewed hashes for `ci.yml`, `ci_contract_reuse.py`,
+`ci_postmerge.py`, `ci_test_contracts.py` and `ci_test_plan.py`, and added
+`ci_preflight.py` to the review record. The exact head must still pass full
+hosted qualification.
