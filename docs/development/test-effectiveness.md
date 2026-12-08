@@ -2589,3 +2589,11 @@ before admission. The fixture refreshes and retries only that explicit
 rejection when the picture advances and the command scope and origin are
 unchanged. Ambiguous outcomes are not retried; the native viewport,
 inventory, and identified-versus-unidentified color assertions are unchanged.
+
+The Linux native abandon retry later failed while parsing its captured output.
+Two retained JSON frames contained a timing record inside the frame at about
+64 KiB because the harness combined stdout and stderr. The retry test now
+captures diagnostics to a separate file. A harness regression splits a large
+JSON frame around a large diagnostic write and checks both streams before the
+child exits; the native test still requires the same request ID, durable
+completion, and the same result after reopening.

@@ -69,6 +69,7 @@ class RogueScoreCases:
             "tor-client-ascii",
             ["--connect", self.address, "--report-frames"],
             extra_env={"TOR_TIMING_DIAGNOSTICS": "1"},
+            capture_stderr=True,
         )
         initial = self.ascii_frame(window, lambda f: f["has_control"] and not f["busy"])
         observation = initial["state"]["observation"]
@@ -117,7 +118,7 @@ class RogueScoreCases:
         self.assertEqual(completed["state"]["observation"]["tick"], initial_tick)
 
         trace = [
-            json.loads(line) for line in window.stdout_path.read_text(encoding="utf-8").splitlines()
+            json.loads(line) for line in window.stderr_path.read_text(encoding="utf-8").splitlines()
             if '"timing_version":1' in line
         ]
         requests = [r["request_id"] for r in trace if r["event"] == "client_request"
