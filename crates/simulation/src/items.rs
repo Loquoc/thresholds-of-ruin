@@ -700,7 +700,11 @@ impl Game {
                 existing
                     .quantity
                     .checked_add(quantity)
-                    .ok_or(GameError::InvalidQuantity)?;
+                    .ok_or(if pickup.is_some() {
+                        GameError::StackQuantityOverflow
+                    } else {
+                        GameError::InvalidQuantity
+                    })?;
             }
         }
         // A held destination keeps its exact claims; use a separate stack.

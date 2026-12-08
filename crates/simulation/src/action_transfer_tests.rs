@@ -117,6 +117,35 @@ fn invalid_later_pickup_preserves_entire_state() {
 }
 
 #[test]
+fn batch_stack_overflow_is_distinct_and_does_not_commit_any_row() {
+    let (mut game, actor, at, spec) = fixture();
+    let carried = game
+        .place_item_stack(100, at, Some(actor), u64::MAX - 1, spec.clone())
+        .unwrap();
+    let first = game
+        .place_item_stack(101, at, None, 1, spec.clone())
+        .unwrap();
+    let second = game.place_item_stack(102, at, None, 1, spec).unwrap();
+    let before = game.clone();
+    let take = |item| Action::Take {
+        item,
+        quantity: None,
+    };
+    game.prepare_action(actor, take(second), None, ActionEntry::Fresh)
+        .unwrap();
+    let first = game
+        .prepare_action(actor, take(first), None, ActionEntry::Fresh)
+        .unwrap();
+    assert_eq!(
+        game.commit_action_with_transfers(first, None, false, &[(second, None)]),
+        Err(GameError::StackQuantityOverflow)
+    );
+    assert_eq!(game, before);
+    game.act(actor, take(second)).unwrap();
+    assert_eq!(game.items[&carried].quantity, u64::MAX);
+}
+
+#[test]
 fn partial_drops_allocate_consecutive_result_ids() {
     let (mut game, actor, at, first_spec) = fixture();
     let mut second_spec =

@@ -532,6 +532,8 @@ pub enum GameError {
     ActionRequirement(ActionRequirement),
     InsufficientGrip,
     InvalidQuantity,
+    /// A valid transfer amount would overflow the compatible destination stack.
+    StackQuantityOverflow,
     DoorUnavailable,
     IdentityExhausted,
     ActorBusy,
