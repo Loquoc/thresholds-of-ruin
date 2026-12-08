@@ -280,7 +280,7 @@ pub fn identification_prompt(view: &Observation) -> Option<String> {
         .map(|item| {
             format!(
                 "{} (#{})",
-                item.name
+                display_item_name(item, charges(view, item.id))
                     .chars()
                     .filter(|ch| !ch.is_control())
                     .collect::<String>(),

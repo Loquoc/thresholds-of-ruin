@@ -729,7 +729,11 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNotNone(row(initial, worn)["known_equipment"])
         self.assertEqual(row(failed, worn)["known_equipment"], row(initial, worn)["known_equipment"])
         self.assertIsNone(row(failed, worn)["known_protected"])
-        said("read indigo page", "choose an item to identify")
+        prompt = said("read indigo page", "choose an item to identify")
+        options = prompt.split("Choose an item to identify: ", 1)[1].split(". Use identify", 1)[0].split(", ")
+        worn_label, = [label for label in options if label.endswith(f" (#{worn})")]
+        self.assertTrue(worn_label.startswith("cursed "), prompt)
+        self.assertIn(f"ring mail (#{spare})", options)
         said("identify #" + worn, "you identify the ring mail")
         identified = self.snapshot(probe)
         self.assertIsNotNone(row(identified, worn)["known_equipment"])

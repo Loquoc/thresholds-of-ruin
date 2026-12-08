@@ -1824,6 +1824,29 @@ class DiskOutput(unittest.TestCase):
             finally:
                 child.stop()
 
+    def test_stderr_file_preserves_a_large_stdout_frame_and_live_diagnostics(self):
+        # A deterministic interleave: a diagnostic between two parts of one
+        # stdout frame corrupts both records if the descriptors are merged.
+        # More than a pipe's capacity also rules out an unread stderr pipe.
+        source = (
+            "import sys; "
+            "sys.stdout.write('{\"frame\":\"' + 'x' * 65536); "
+            "sys.stderr.write(('diagnostic' + chr(10)) * 16384); "
+            "sys.stdout.write('\"}' + chr(10)); "
+            "sys.stdin.readline()"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            child = Process(
+                sys.executable, ["-u", "-c", source], capture_stderr=True, diagnostics=directory,
+            )
+            try:
+                frame, = child.until(lambda line: line.startswith("{")).splitlines()
+                self.assertEqual(json.loads(frame), {"frame": "x" * 65536})
+                self.assertEqual(child.stderr_path.read_text(encoding="utf-8"), "diagnostic\n" * 16384)
+                self.assertIsNone(child.child.poll(), "diagnostics must be readable before exit")
+            finally:
+                child.stop()
+
     def test_separate_stderr_is_captured_only_during_stop(self):
         with tempfile.TemporaryDirectory() as directory:
             child = Process(sys.executable, ["-u", "-c", "import sys; print('diagnostic', file=sys.stderr); print('ready'); sys.stdin.readline()"], separate_stderr=True, diagnostics=directory)

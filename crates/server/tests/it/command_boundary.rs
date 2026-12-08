@@ -158,6 +158,7 @@ fn ordinary_commands_preserve_every_payload_at_the_wire_boundary() {
             }
         }
     }
+    commands.push(Wire::ConfirmRogueQuit {});
     for wire in commands {
         let backend = tor_server::wire_adapter::decode_command(&wire).unwrap();
         let reconstructed = match backend {
@@ -208,6 +209,7 @@ fn ordinary_commands_preserve_every_payload_at_the_wire_boundary() {
             | DecodedCommand::CombatDiagnostics { .. } => {
                 panic!("read-only query is not a journal command")
             }
+            DecodedCommand::ConfirmRogueQuit => Wire::ConfirmRogueQuit {},
             DecodedCommand::Gameplay { action } => Wire::Act { action },
             DecodedCommand::ResumeIntention { admission } => Wire::ResumeIntention {
                 intention: tor_protocol::IntentionId(admission.0),

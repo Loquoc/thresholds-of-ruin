@@ -6,13 +6,16 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::mpsc as async_mpsc, time::timeout};
-use tor_client_common::{server_before_local, Connection, FirstReady, Palette};
+use tor_client_common::{server_before_local, Connection, FirstReady, Palette, RogueQuitAttempt};
 use tor_protocol::*;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 pub enum Event {
     Palette(Palette),
-    Role(AccessRole),
+    Session {
+        role: AccessRole,
+        rogue_scoring: bool,
+    },
     Snapshot(Box<Snapshot>),
     Update(Box<StreamUpdate>),
     MapMemory(Box<tor_client_common::MapMemoryUpdate>),
@@ -55,9 +58,24 @@ pub enum Event {
         page: Box<CreatureStrikePage>,
     },
     CombatDiagnostics(Box<CombatDiagnosticsView>),
+    RogueQuit(RogueQuitReply),
+    RoguePage {
+        stream: StreamContext,
+        branch: BranchId,
+        query: RogueReportSection,
+        result: Result<RogueReportPayload, String>,
+    },
     CloseConfirmed,
     CloseFailed(String),
     Fatal(String),
+}
+
+/// Permanent quit is distinct from closing the window and saving.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RogueQuitReply {
+    Confirmed,
+    Retry(String),
+    Rejected(String),
 }
 
 /// What the window asks of the network worker.
@@ -153,7 +171,13 @@ async fn run(
     let mut connection = Connection::connect(address, token, actor, "ascii").await?;
     connection.use_external_advancement_presentation();
     connection.set_pace(pace);
-    publish(tx, Event::Role(connection.role()))?;
+    publish(
+        tx,
+        Event::Session {
+            role: connection.role(),
+            rogue_scoring: connection.capabilities().rogue_scoring,
+        },
+    )?;
     let mut shown_palette = (None, false);
     publish_palette_change(&mut shown_palette, &connection.palette, tx)?;
     publish(
@@ -182,6 +206,7 @@ async fn run(
         )?;
     }
     publish(tx, Event::Ready)?;
+    let mut rogue_quit = None;
     loop {
         match next_worker_input(next(&mut connection, &mut shown_palette, tx), rx.recv()).await {
             FirstReady::Server(message) => {
@@ -301,6 +326,54 @@ async fn run(
                     publish(tx, Event::Ready)?;
                 }
                 Some(Command::Request { context, request }) => {
+                    if let Request::RogueReport {
+                        stream,
+                        branch,
+                        query,
+                    } = request.as_ref()
+                    {
+                        let (stream, branch) = (stream.clone(), branch.clone());
+                        let query = *query;
+                        let result = read_rogue_page(
+                            &mut connection,
+                            &mut shown_palette,
+                            &stream,
+                            &branch,
+                            query,
+                            tx,
+                        )
+                        .await;
+                        publish(
+                            tx,
+                            Event::RoguePage {
+                                stream,
+                                branch,
+                                query,
+                                result,
+                            },
+                        )?;
+                        publish(tx, Event::Ready)?;
+                        continue;
+                    }
+                    if let Request::Command {
+                        context: input,
+                        branch,
+                        command: tor_protocol::Command::ConfirmRogueQuit {},
+                    } = request.as_ref()
+                    {
+                        let reply = confirm_rogue_quit(
+                            &mut connection,
+                            &mut shown_palette,
+                            &mut rogue_quit,
+                            input,
+                            branch,
+                            tx,
+                        )
+                        .await;
+                        publish(tx, Event::RogueQuit(reply))?;
+                        publish(tx, Event::Ready)?;
+                        continue;
+                    }
                     if !connection.is_synchronized() {
                         publish(
                             tx,
@@ -351,6 +424,157 @@ async fn run(
             },
         }
     }
+}
+
+async fn read_rogue_page(
+    connection: &mut Connection,
+    shown_palette: &mut (Option<u64>, bool),
+    stream: &StreamContext,
+    branch: &BranchId,
+    query: RogueReportSection,
+    tx: &SyncSender<Event>,
+) -> Result<RogueReportPayload, String> {
+    if connection.role() != AccessRole::Player
+        || !connection.capabilities().rogue_scoring
+        || connection.state.context() != stream
+        || connection.state.branch() != branch
+    {
+        return Err("The Rogue report is not available on this attachment.".into());
+    }
+    let result = timeout(Duration::from_secs(10), async {
+        let id = connection
+            .request(Request::RogueReport {
+                stream: stream.clone(),
+                branch: branch.clone(),
+                query,
+            })
+            .await?;
+        loop {
+            match next(connection, shown_palette, tx).await? {
+                ServerMessage::RogueReport {
+                    context,
+                    request_id,
+                    payload,
+                } if request_id == id
+                    && &context.input.stream == stream
+                    && &context.branch == branch =>
+                {
+                    return Ok::<_, Error>(*payload);
+                }
+                ServerMessage::Error {
+                    request_id: Some(request_id),
+                    message,
+                    ..
+                } if request_id == id => {
+                    return Err(message.into());
+                }
+                other => present(other, tx)?,
+            }
+            if connection.state.context() != stream || connection.state.branch() != branch {
+                return Err("The report's attachment changed.".into());
+            }
+        }
+    })
+    .await;
+    match result {
+        Ok(Ok(payload)) => Ok(payload),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(_) => Err("The Rogue score report timed out.".into()),
+    }
+}
+
+/// Existing reply context is validated by Connection::next. Require the
+/// original quit ID and a committed immediate receipt, not just any matching
+/// request result, a report page, or an updated terminal picture.
+fn rogue_quit_reply(
+    message: &ServerMessage,
+    id: &str,
+    actor: ActorId,
+    branch: &BranchId,
+) -> Option<RogueQuitReply> {
+    match message {
+        ServerMessage::Ack {
+            request_id,
+            receipt:
+                RequestReceipt::Immediate {
+                    actor: owner,
+                    branch: original_branch,
+                    entry_id: Some(_),
+                },
+            ..
+        } if request_id == id && *owner == actor && original_branch == branch => {
+            Some(RogueQuitReply::Confirmed)
+        }
+        ServerMessage::Error {
+            request_id: Some(request_id),
+            code,
+            message,
+            ..
+        } if request_id == id => Some(
+            if matches!(code, ErrorCode::StorageFailure | ErrorCode::SaveBehind) {
+                RogueQuitReply::Retry(message.clone())
+            } else {
+                RogueQuitReply::Rejected(message.clone())
+            },
+        ),
+        _ => None,
+    }
+}
+
+async fn confirm_rogue_quit(
+    connection: &mut Connection,
+    shown_palette: &mut (Option<u64>, bool),
+    pending: &mut Option<RogueQuitAttempt>,
+    input: &InputContext,
+    branch: &BranchId,
+    tx: &SyncSender<Event>,
+) -> RogueQuitReply {
+    if connection.state.branch() != branch {
+        // A queued input for a different run may not act on this one.
+        return RogueQuitReply::Rejected("The run changed before quit could be confirmed.".into());
+    }
+    if pending.is_none() {
+        if !connection.state.can_admit_intention() {
+            return RogueQuitReply::Rejected(
+                "Wait until the game is ready to end this run.".into(),
+            );
+        }
+        match connection.prepare_rogue_quit(input, branch) {
+            Ok(attempt) => *pending = Some(attempt),
+            Err(error) => return RogueQuitReply::Rejected(error.to_string()),
+        }
+    }
+    let attempt = pending.as_ref().expect("prepared quit");
+    let actor = connection.state.actor();
+    let result = timeout(Duration::from_secs(30), async {
+        connection.send_rogue_quit(attempt).await?;
+        loop {
+            let message = next(connection, shown_palette, tx).await?;
+            let reply = rogue_quit_reply(&message, attempt.request_id(), actor, branch);
+            let recovered = connection.is_recovery_snapshot(&message);
+            if reply.is_none() {
+                present(message, tx)?;
+            }
+            if let Some(reply) = reply {
+                return Ok::<_, Error>(reply);
+            }
+            if recovered {
+                return Ok(RogueQuitReply::Retry(
+                    "The server did not confirm the quit during recovery.".into(),
+                ));
+            }
+        }
+    })
+    .await;
+    let reply = match result {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(error)) => RogueQuitReply::Retry(error.to_string()),
+        Err(_) => RogueQuitReply::Retry("The server did not confirm the quit in time.".into()),
+    };
+    if !matches!(reply, RogueQuitReply::Retry(_)) {
+        *pending = None;
+    }
+    reply
 }
 
 /// Wait only for this durable Save reply, presenting other changes in order.
@@ -659,6 +883,7 @@ fn present(message: ServerMessage, tx: &SyncSender<Event>) -> Result<(), Error> 
         // `next` already forwarded the current palette, including stale changes.
         ServerMessage::Palette { .. }
         | ServerMessage::MapPage { .. }
+        | ServerMessage::RogueReport { .. }
         | ServerMessage::CommandReceipt { .. }
         | ServerMessage::ChartPage { .. } => Ok(()),
         // Input permissions arrive through ordered readiness updates.

@@ -213,7 +213,8 @@ pub fn decode_response(text: &str) -> Result<crate::ServerMessage, DecodeError> 
 
 /// Server message kinds with a byte ceiling below [`MAX_RESPONSE_BYTES`], by
 /// their wire `type`. Encoding and decoding both select ceilings from here.
-const PAGE_LIMITS: [(&[u8], usize); 5] = [
+const PAGE_LIMITS: [(&[u8], usize); 6] = [
+    (b"rogue_report", crate::MAX_ROGUE_REPORT_BYTES),
     (b"map_page", crate::MAX_MAP_PAGE_BYTES),
     (b"chart_page", crate::chart_pages::MAX_CHART_PAGE_BYTES),
     (
@@ -248,6 +249,7 @@ fn kind_limit(kind: &[u8]) -> usize {
 fn page_kind(message: &crate::ServerMessage) -> Option<&'static [u8]> {
     use crate::ServerMessage::*;
     Some(match message {
+        RogueReport { .. } => b"rogue_report",
         MapPage { .. } => b"map_page",
         ChartPage { .. } => b"chart_page",
         ProjectileChoices { .. } => b"projectile_choices",

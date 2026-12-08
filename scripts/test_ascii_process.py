@@ -14,6 +14,7 @@ import unittest
 
 from arena_matrix import toml_source
 from process_harness import ProcessTestCase, ROOT, TOKEN, SPECTATOR_TOKEN
+from rogue_score_process_cases import RogueScoreCases
 from scalar_wire import u64
 
 
@@ -355,7 +356,9 @@ class AsciiProcesses(ProcessTestCase):
         self.assertEqual(window.child.wait(timeout=15), 0)
 
 
-class AsciiHudPickupProcesses(ProcessTestCase):
+class AsciiHudPickupProcesses(RogueScoreCases, ProcessTestCase):
+    """Real-window checks for the HUD, pickup, and Rogue score screens."""
+
     graphical = True
 
     def assert_displayed_status(self, frame, gold):

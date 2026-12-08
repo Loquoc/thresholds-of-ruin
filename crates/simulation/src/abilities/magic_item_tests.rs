@@ -3287,3 +3287,463 @@ fn starting_identification_is_owner_bound_and_choices_omit_only_complete_facts()
     assert_eq!(observed_charges(&game, found_later), Some(5));
     assert_eq!(game, roundtrip(&game));
 }
+
+#[test]
+fn rogue_scoring_capture_keeps_pre_reveal_identity_and_charge_knowledge() {
+    use crate::items::CurrencyKind;
+    let mut game = fixture();
+    let player = ActorId(1);
+    let known_empty = device(&mut game, 31, 0);
+    game.identify_starting_inventory(player).unwrap();
+    let unexamined_empty = device(&mut game, 32, 0);
+    let mut coins = ItemSpec::ordinary("item.coin.gold".parse().unwrap(), "gold coin".into());
+    coins.class = ItemClass::Coin;
+    coins.currency = Some(CurrencyKind::Gold);
+    coins.stackable = true;
+    let own_gold = game
+        .place_item_stack(33, at(1), Some(player), 19, coins.clone())
+        .unwrap();
+    game.place_item_stack(34, at(1), Some(ActorId(2)), 701, coins.clone())
+        .unwrap();
+    game.place_item_stack(35, at(1), None, 803, coins).unwrap();
+
+    let state = game.clone();
+    let saved = game.capture_scoring_inventory(player).unwrap();
+    assert_eq!(saved.gold, 19);
+    assert_eq!(saved.items.len(), 2);
+    let known = saved
+        .items
+        .iter()
+        .find(|entry| entry.item == known_empty)
+        .unwrap();
+    let unknown = saved
+        .items
+        .iter()
+        .find(|entry| entry.item == unexamined_empty)
+        .unwrap();
+    assert!(known.identity_known && unknown.identity_known);
+    assert_eq!(known.identity, unknown.identity);
+    assert_eq!(known.charges, Some(0));
+    assert_eq!(unknown.charges, Some(0));
+    assert!(known.instance_numbers_known);
+    assert!(!unknown.instance_numbers_known);
+    assert_eq!(game, state);
+    assert_eq!(
+        roundtrip(&game).capture_scoring_inventory(player).unwrap(),
+        saved
+    );
+
+    // The original zero is remembered but no longer current, as after an
+    // unseen charge change. Identity knowledge alone cannot price it as known.
+    game.items
+        .edit(known_empty, |item| item.charges = Some(1))
+        .unwrap();
+    let now = game.capture_scoring_inventory(player).unwrap();
+    let stale = now
+        .items
+        .iter()
+        .find(|entry| entry.item == known_empty)
+        .unwrap();
+    assert_eq!(stale.charges, Some(1));
+    assert!(stale.identity_known);
+    assert!(!stale.instance_numbers_known);
+    assert_eq!(known.charges, Some(0));
+    assert!(known.instance_numbers_known);
+
+    game.identify_starting_inventory(player).unwrap();
+    let after = game.capture_scoring_inventory(player).unwrap();
+    assert!(after.items.iter().all(|entry| entry.instance_numbers_known));
+    assert!(
+        !unknown.instance_numbers_known,
+        "the earlier capture is frozen"
+    );
+    assert_eq!(game.items[&own_gold].quantity, 19);
+}
+
+#[test]
+fn rogue_accounting_records_paid_death_only_after_accepted_defeat() {
+    use crate::scripting::{
+        ActorClass, Binding, FailureReason, FilterKey, HandlerId, HookCall, HookHost, HookKind,
+        HookOutput, HookPort, RunEnd, ScriptEffect, ScriptSetup, ScriptView, WorkBudget,
+    };
+    use std::sync::Arc;
+
+    struct EndingHost(bool);
+    impl HookHost for EndingHost {
+        fn dispatch(
+            &self,
+            view: ScriptView<'_>,
+            call: HookCall<'_>,
+            _: &mut WorkBudget,
+        ) -> Result<HookOutput, FailureReason> {
+            let defeat = call.facts[0].kind == HookKind::Died;
+            let mut effects = vec![ScriptEffect::EndRun {
+                end: if defeat {
+                    RunEnd::Defeat
+                } else {
+                    RunEnd::Victory
+                },
+                actor: call.facts[0].actor,
+                terminal: defeat,
+            }];
+            if defeat && self.0 {
+                effects.push(ScriptEffect::RemoveItem { item: ItemId(999) });
+            }
+            Ok(HookOutput {
+                effects,
+                rng: view.state().rng(),
+            })
+        }
+    }
+
+    for reject in [false, true] {
+        let player = ActorId(1);
+        let attacker = ActorId(2);
+        let mut game = super::ray_tests::fixture_with(|_, ray, species| {
+            species.modifiers.retain(|m| !matches!(&m.op, crate::rules::ModifierOp::GrantAbility { ability } if ability == &ray.id));
+        });
+        game.configure_run(player, [player].into(), Default::default())
+            .unwrap();
+        game.configure_rogue_accounting(player, crate::run_policy::test_dungeon_span())
+            .unwrap();
+        game.install_scripts(ScriptSetup {
+            handlers: 2,
+            schema: Default::default(),
+            bindings: [HookKind::Died, HookKind::Waited]
+                .into_iter()
+                .enumerate()
+                .map(|(i, kind)| Binding {
+                    kind,
+                    key: FilterKey::Any,
+                    actors: ActorClass::Character,
+                    handler: HandlerId(i as u32),
+                    owner: None,
+                    once: false,
+                })
+                .collect(),
+            defaults: vec![],
+        })
+        .unwrap();
+        game.set_hook_host(HookPort::new(Arc::new(EndingHost(reject))));
+        let player_device = device(&mut game, 10, 3);
+        let attacker_device = device(&mut game, 12, 1);
+        game.items
+            .edit(attacker_device, |item| {
+                item.location = crate::ItemLocation::Carried(attacker)
+            })
+            .unwrap();
+        let mut coins = ItemSpec::ordinary("item.coin.gold".parse().unwrap(), "gold coin".into());
+        coins.class = ItemClass::Coin;
+        coins.currency = Some(crate::CurrencyKind::Gold);
+        coins.stackable = true;
+        let purse = game
+            .place_item_stack(13, at(1), Some(player), 19, coins)
+            .unwrap();
+        crate::test_creatures::injure(&mut game, player, 99).unwrap();
+        game.apply_condition(
+            attacker,
+            &crate::content_ids::ConditionId::new("ray_strong").unwrap(),
+            attacker,
+            1_000,
+        )
+        .unwrap();
+        // Leave a competing actor ready before Wait so the scheduler stops
+        // before the player's next input boundary.
+        game.actors.get_mut(&attacker).unwrap().ready_at = game.tick();
+        execute(&mut game, Action::Wait);
+        assert_eq!(game.run_outcome().victor, Some(player));
+        assert!(matches!(
+            game.rogue_accounting().unwrap().phase,
+            crate::run_policy::RogueAccountingPhase::Playing
+        ));
+
+        assert_eq!(game.next_scheduled_actor(), Some(attacker));
+        game.admit_intention(
+            attacker,
+            Action::Zap {
+                item: attacker_device,
+                aim: crate::DeviceAim::Direction {
+                    direction: StepDirection::West,
+                },
+            },
+            IntentionOrigin::Human,
+        )
+        .unwrap();
+        game.execute_next_intention().unwrap().outcome.unwrap();
+        assert!(!game.alive(player));
+        assert_eq!(game.items[&attacker_device].charges, Some(0));
+        assert!(matches!(
+            game.items[&purse].location,
+            crate::ItemLocation::Ground(_)
+        ));
+        assert!(game
+            .capture_scoring_inventory(player)
+            .unwrap()
+            .items
+            .is_empty());
+        // The historical continuing victory still exists, but it must not be
+        // used to classify the subsequent terminal defeat.
+        assert_eq!(game.run_outcome().victor, Some(player));
+        assert_eq!(game.run_outcome().terminal, !reject);
+        let restored = roundtrip(&game);
+        assert_eq!(restored.rogue_accounting(), game.rogue_accounting());
+        assert_eq!(restored.run_outcome(), game.run_outcome());
+        assert!(restored.rogue_run_report(attacker).is_none());
+        if reject {
+            assert!(restored.rogue_run_report(player).is_none());
+        } else {
+            let report = restored.rogue_run_report(player).unwrap();
+            assert_eq!(report.ending, crate::run_policy::RogueEnding::Defeat);
+            assert_eq!(report.final_score(), Some(18));
+            let mut loot = report.items().unwrap();
+            assert_eq!(loot.len(), 1);
+            let device = loot.next().unwrap();
+            assert_eq!((device.charges, device.sale_value), (Some(3), None));
+        }
+        let snapshot = match (&restored.rogue_accounting().unwrap().phase, reject) {
+            (
+                crate::run_policy::RogueAccountingPhase::Fallen {
+                    inventory: Some(input),
+                    ..
+                },
+                true,
+            )
+            | (
+                crate::run_policy::RogueAccountingPhase::Finished {
+                    ending: crate::run_policy::RogueEnding::Defeat,
+                    inventory: Some(input),
+                    ..
+                },
+                false,
+            ) => input,
+            (phase, _) => panic!("unexpected outcome accounting: {phase:?}"),
+        };
+        if !reject {
+            let crate::run_policy::RogueAccountingPhase::Finished {
+                payout: Some(paid), ..
+            } = &restored.rogue_accounting().unwrap().phase
+            else {
+                panic!("missing defeat payout");
+            };
+            assert_eq!((paid.death_tax, paid.final_score), (1, 18));
+            assert!(
+                paid.carried_sales.is_empty(),
+                "defeat does not appraise loot"
+            );
+        }
+        assert_eq!(snapshot.gold, 19);
+        assert_eq!(snapshot.items.len(), 1);
+        assert_eq!(snapshot.items[0].item, player_device);
+        assert_eq!(snapshot.items[0].charges, Some(3));
+        assert!(!snapshot.items[0].instance_numbers_known);
+        assert_eq!(
+            game.take_script_report().failures.len(),
+            usize::from(reject)
+        );
+    }
+}
+
+#[test]
+fn rogue_kills_counts_a_paid_zap_once_by_victim_species() {
+    let player = ActorId(1);
+    let victim = ActorId(2);
+    let mut game = super::ray_tests::fixture_with(|_, ray, species| {
+        species.modifiers.retain(|m| !matches!(&m.op, crate::rules::ModifierOp::GrantAbility { ability } if ability == &ray.id));
+    });
+    game.configure_run(player, [player].into(), Default::default())
+        .unwrap();
+    game.configure_rogue_accounting(player, crate::run_policy::test_dungeon_span())
+        .unwrap();
+    let species = game.creature(victim).unwrap().build().species_id().clone();
+    let wand = device(&mut game, 10, 1);
+    crate::test_creatures::injure(&mut game, victim, 99).unwrap();
+    game.apply_condition(
+        player,
+        &crate::content_ids::ConditionId::new("ray_strong").unwrap(),
+        player,
+        1_000,
+    )
+    .unwrap();
+    execute(
+        &mut game,
+        Action::Zap {
+            item: wand,
+            aim: crate::DeviceAim::Direction {
+                direction: StepDirection::East,
+            },
+        },
+    );
+    assert!(!game.alive(victim));
+    assert_eq!(game.items[&wand].charges, Some(0));
+    let restores = roundtrip(&game);
+    for state in [&game, &restores] {
+        assert_eq!(
+            state
+                .rogue_accounting()
+                .unwrap()
+                .kills
+                .as_ref()
+                .unwrap()
+                .rows(),
+            &[(species.clone(), std::num::NonZeroU64::MIN)],
+        );
+    }
+    assert!(game.rogue_run_report(player).is_none());
+    game.confirm_rogue_quit(player).unwrap();
+    let reopened = roundtrip(&game);
+    assert_eq!(
+        reopened
+            .rogue_run_report(player)
+            .unwrap()
+            .kills()
+            .unwrap()
+            .collect::<Vec<_>>(),
+        [(&species, std::num::NonZeroU64::MIN)]
+    );
+}
+
+#[test]
+fn rogue_victory_pays_amulet_and_freezes_per_instance_discounts() {
+    use crate::scripting::{
+        ActorClass, Binding, FailureReason, FilterKey, HandlerId, HookCall, HookHost, HookKind,
+        HookOutput, HookPort, RunEnd, ScriptEffect, ScriptSetup, ScriptView, WorkBudget,
+    };
+    use std::sync::Arc;
+
+    struct Victory;
+    impl HookHost for Victory {
+        fn dispatch(
+            &self,
+            view: ScriptView<'_>,
+            call: HookCall<'_>,
+            _: &mut WorkBudget,
+        ) -> Result<HookOutput, FailureReason> {
+            Ok(HookOutput {
+                effects: vec![ScriptEffect::EndRun {
+                    end: RunEnd::Victory,
+                    actor: call.facts[0].actor,
+                    terminal: true,
+                }],
+                rng: view.state().rng(),
+            })
+        }
+    }
+
+    let mut game = fixture();
+    let player = ActorId(1);
+    game.configure_run(player, [player].into(), Default::default())
+        .unwrap();
+    game.configure_rogue_accounting(player, crate::run_policy::test_dungeon_span())
+        .unwrap();
+    game.install_scripts(ScriptSetup {
+        handlers: 1,
+        schema: Default::default(),
+        bindings: vec![Binding {
+            kind: HookKind::Waited,
+            key: FilterKey::Any,
+            actors: ActorClass::Character,
+            handler: HandlerId(0),
+            owner: None,
+            once: false,
+        }],
+        defaults: vec![],
+    })
+    .unwrap();
+    game.set_hook_host(HookPort::new(Arc::new(Victory)));
+
+    let lightning = "item.wand.wand-lightning"
+        .parse::<crate::ItemIdentity>()
+        .unwrap();
+    for id in [51, 53] {
+        let item = device(&mut game, id, 0);
+        game.items
+            .edit(item, |record| record.spec.identity = lightning.clone())
+            .unwrap();
+        if id == 51 {
+            game.identify_starting_inventory(player).unwrap();
+        }
+    }
+    let amulet = ItemSpec::ordinary(
+        "item.amulet.amulet-of-yendor".parse().unwrap(),
+        "Amulet of Yendor".into(),
+    );
+    let amulet = game
+        .place_item_stack(52, at(1), Some(player), 1, amulet)
+        .unwrap();
+    let mut gold = ItemSpec::ordinary("item.coin.gold".parse().unwrap(), "gold coin".into());
+    gold.class = ItemClass::Coin;
+    gold.currency = Some(crate::CurrencyKind::Gold);
+    gold.stackable = true;
+    game.place_item_stack(54, at(1), Some(player), 19, gold)
+        .unwrap();
+
+    assert!(game.rogue_run_report(player).is_none());
+    execute(&mut game, Action::Wait);
+    assert!(game.run_outcome().terminal);
+    assert!(game.rogue_run_report(ActorId(2)).is_none());
+    let report = game.rogue_run_report(player).unwrap();
+    assert_eq!(report.ending, crate::run_policy::RogueEnding::Victory);
+    assert_eq!(
+        (report.gold(), report.death_tax(), report.final_score()),
+        (Some(19), Some(0), Some(1514))
+    );
+    let rows: Vec<_> = report.items().unwrap().collect();
+    let sale_values: Vec<_> = rows.iter().map(|row| row.sale_value).collect();
+    assert_eq!(sale_values, [Some(330), Some(1000), Some(165)]);
+    assert_eq!(rows[0].identity, rows[2].identity);
+    assert_eq!((rows[0].charges, rows[2].charges), (Some(0), Some(0)));
+    assert_eq!(report.kills().unwrap().len(), 0);
+    let frozen = game.rogue_accounting().unwrap().clone();
+    let crate::run_policy::RogueAccountingPhase::Finished {
+        ending: crate::run_policy::RogueEnding::Victory,
+        inventory: Some(input),
+        payout: Some(paid),
+        ..
+    } = &frozen.phase
+    else {
+        panic!("victory must freeze its itemized payout");
+    };
+    assert_eq!(input.items[1].item, amulet);
+    assert_eq!(input.gold, 19);
+    assert!(input.items[0].instance_numbers_known);
+    assert!(!input.items[2].instance_numbers_known);
+    assert_eq!(paid.carried_sales, [330, 1000, 165]);
+    assert_eq!((paid.death_tax, paid.final_score), (0, 1514));
+
+    // A later reveal would value both empty wands at full price if the final
+    // score were computed lazily. It must leave the accepted result alone.
+    game.identify_starting_inventory(player).unwrap();
+    assert!(game.capture_scoring_inventory(player).unwrap().items[2].instance_numbers_known);
+    assert_eq!(game.rogue_accounting(), Some(&frozen));
+    let reopened = roundtrip(&game);
+    assert_eq!(reopened.rogue_accounting(), Some(&frozen));
+    let restored_report = reopened.rogue_run_report(player).unwrap();
+    assert_eq!(restored_report.final_score(), Some(1514));
+    assert_eq!(
+        restored_report
+            .items()
+            .unwrap()
+            .map(|row| row.sale_value)
+            .collect::<Vec<_>>(),
+        sale_values
+    );
+
+    let mut shared = crate::checkpoint::SharedState::default();
+    let snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
+    let path = "/combat/run/state/scoring/phase/payout";
+    assert!(snapshot.pointer(path).is_some());
+    for (field, forged_value) in [
+        ("death_tax", serde_json::json!(1)),
+        ("final_score", serde_json::json!(1513)),
+        // Same sum, but no way to align this row to all three items.
+        ("carried_sales", serde_json::json!([1495])),
+    ] {
+        let mut forged = snapshot.clone();
+        forged.pointer_mut(path).unwrap()[field] = forged_value;
+        let snapshot = serde_json::from_value(forged).unwrap();
+        assert!(
+            Game::restore_checkpoint(snapshot, &shared, game.content().clone()).is_err(),
+            "{field} corruption was accepted"
+        );
+    }
+}

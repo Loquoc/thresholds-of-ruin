@@ -11,6 +11,7 @@ use tor_protocol::*;
 
 mod controls;
 mod input;
+mod rogue_results;
 mod transfer_selection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -221,6 +222,7 @@ pub enum Key {
     RemoveAccessory,
     Commands,
     SaveQuit,
+    AbandonRogue,
     RunPrefix,
     MoveOnlyPrefix,
     Places,
@@ -342,6 +344,35 @@ impl ClosePrompt {
     }
 }
 
+/// Permanent quit never closes the native window or replaces ordinary Save.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum RogueQuitPrompt {
+    #[default]
+    Hidden,
+    Confirm {
+        input: InputContext,
+        branch: BranchId,
+    },
+    Saving,
+    Retry(String),
+    Finished,
+}
+
+impl RogueQuitPrompt {
+    pub fn visible(&self) -> bool {
+        matches!(self, Self::Confirm { .. } | Self::Saving | Self::Retry(_))
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+enum RogueSummary {
+    #[default]
+    Idle,
+    Loading,
+    Unavailable(String),
+    Ready(Box<RogueReportHeader>),
+}
+
 /// The step delays [`Key::Slower`] and [`Key::Faster`] move between.
 pub const PACES_MS: [u64; 9] = [0, 25, 50, 75, 100, 150, 200, 300, 500];
 
@@ -386,6 +417,11 @@ pub struct WeaponDraft {
 /// rules engine. Transport and native-window ownership remain outside this type.
 pub struct App {
     pub close_prompt: ClosePrompt,
+    /// Private development opt-in until feature availability can be negotiated.
+    pub rogue_scoring_available: bool,
+    pub rogue_quit_prompt: RogueQuitPrompt,
+    rogue_summary: RogueSummary,
+    rogue_detail: Option<rogue_results::DetailPage>,
     pub playback: crate::effects::Playback,
     pub charts_open: bool,
     pub charts: tor_client_common::charts::ChartPages,
@@ -567,6 +603,10 @@ impl App {
             state: None,
             connected: false,
             close_prompt: ClosePrompt::Hidden,
+            rogue_scoring_available: false,
+            rogue_quit_prompt: RogueQuitPrompt::Hidden,
+            rogue_summary: RogueSummary::Idle,
+            rogue_detail: None,
             busy: true,
             submitted: None,
             status: "Connecting to the local server...".into(),
@@ -910,6 +950,92 @@ impl App {
         Ok(())
     }
 
+    /// Fetch the authoritative ending once per attachment/picture reset.
+    /// Reports are owner-only but require no controller lease.
+    pub fn request_rogue_summary(&mut self) -> Effect {
+        if !self.rogue_scoring_available
+            || !self.connected
+            || self.busy
+            || self.role != AccessRole::Player
+            || self.rogue_summary != RogueSummary::Idle
+            || self.rogue_quit_prompt.visible()
+            || self.close_prompt.visible()
+        {
+            return Effect::None;
+        }
+        let Some(state) = self.state.as_ref().filter(|state| {
+            state
+                .state()
+                .observation
+                .combat
+                .as_ref()
+                .is_some_and(|combat| combat.terminal)
+        }) else {
+            return Effect::None;
+        };
+        let request = Request::RogueReport {
+            stream: state.context().clone(),
+            branch: state.branch().clone(),
+            query: RogueReportSection::Summary {},
+        };
+        self.rogue_summary = RogueSummary::Loading;
+        self.request(request)
+    }
+
+    pub fn show_rogue_summary(
+        &mut self,
+        stream: &StreamContext,
+        branch: &BranchId,
+        result: Result<RogueReportPayload, String>,
+    ) {
+        if self.rogue_summary != RogueSummary::Loading
+            || self.role != AccessRole::Player
+            || self
+                .state
+                .as_ref()
+                .is_none_or(|state| state.context() != stream || state.branch() != branch)
+        {
+            return;
+        }
+        if self.status == "Waiting for server..." {
+            self.status.clear();
+        }
+        self.rogue_summary = match result {
+            // A terminal picture alone is not a completed run report. On
+            // the matching candidate host Summary is fenced on durable quit,
+            // so a reattached owner does not need the old client's ACK.
+            Ok(RogueReportPayload::Summary { header }) => RogueSummary::Ready(Box::new(header)),
+            Ok(RogueReportPayload::NoReport {}) => {
+                RogueSummary::Unavailable("No Rogue score report is available.".into())
+            }
+            Ok(_) => RogueSummary::Unavailable("Unexpected Rogue report section.".into()),
+            Err(error) => RogueSummary::Unavailable(error),
+        };
+    }
+
+    /// The presentation uses only server values, never current inventory or a
+    /// guessed victory from a non-death terminal picture.
+    pub fn rogue_summary_lines(&self) -> Vec<String> {
+        if !self.rogue_scoring_available
+            || self.role != AccessRole::Player
+            || !self.state.as_ref().is_some_and(|state| {
+                state
+                    .state()
+                    .observation
+                    .combat
+                    .as_ref()
+                    .is_some_and(|combat| combat.terminal)
+            })
+        {
+            return vec![];
+        }
+        match &self.rogue_summary {
+            RogueSummary::Idle | RogueSummary::Loading => vec!["Loading Rogue score...".into()],
+            RogueSummary::Unavailable(reason) => vec![reason.clone()],
+            RogueSummary::Ready(header) => rogue_score_lines(header),
+        }
+    }
+
     pub fn replace_snapshot(
         &mut self,
         snapshot: Snapshot,
@@ -951,6 +1077,17 @@ impl App {
         self.close_advancement();
         if self.ordinary_transfer_open() {
             self.close_item_picker();
+        }
+        self.rogue_summary = RogueSummary::Idle;
+        self.rogue_detail = None;
+        if self.rogue_quit_prompt == RogueQuitPrompt::Finished
+            && old.as_ref().is_some_and(|(previous, _)| {
+                self.state
+                    .as_ref()
+                    .is_some_and(|state| state.branch() != previous)
+            })
+        {
+            self.rogue_quit_prompt = RogueQuitPrompt::Hidden;
         }
         self.state_changed(old, false);
         Ok(())
@@ -1213,6 +1350,7 @@ impl App {
     /// Whether typed text goes to an open editor or letter-chosen menu.
     pub fn accepts_text(&self) -> bool {
         self.close_prompt.visible()
+            || self.rogue_quit_prompt.visible()
             || self.note.is_some()
             || (self.advancement_open && self.supply_selection.is_none())
             || self.wizard_command.is_some()
@@ -1225,6 +1363,7 @@ impl App {
     /// Whether a typed `_` means Travel rather than editor text.
     pub fn accepts_typed_travel(&self) -> bool {
         !self.close_prompt.visible()
+            && !self.rogue_quit_prompt.visible()
             && self.note.is_none()
             && !self.advancement_open
             && self.wizard_command.is_none()
@@ -1512,6 +1651,11 @@ impl App {
     }
 
     pub fn disconnect(&mut self, message: String) {
+        self.rogue_summary = RogueSummary::Unavailable("Not connected.".into());
+        self.rogue_detail = None;
+        if self.rogue_quit_prompt == RogueQuitPrompt::Saving {
+            self.rogue_quit_prompt = RogueQuitPrompt::Retry(message.clone());
+        }
         self.playback.clear();
         self.release_projectile_messages(true);
         self.weapon_swap = None;
@@ -3911,6 +4055,39 @@ impl App {
     }
 }
 
+fn rogue_score_lines(header: &RogueReportHeader) -> Vec<String> {
+    let ending = match header.ending {
+        RogueReportEnding::Defeat => "Defeat",
+        RogueReportEnding::Quit => "Abandoned",
+        RogueReportEnding::Victory => "Victory",
+    };
+    let value = |number: Option<u64>| match number {
+        Some(number) => number.to_string(),
+        None => "unavailable".into(),
+    };
+    let mut lines = vec![
+        format!("Outcome: {ending}"),
+        format!(
+            "Deepest floor: {}",
+            value(header.deepest_floor.map(|floor| u64::from(floor.get())))
+        ),
+        format!("Gold on hand: {}", value(header.gold)),
+    ];
+    match header.ending {
+        RogueReportEnding::Defeat => lines.push(format!("Death tax: {}", value(header.death_tax))),
+        RogueReportEnding::Victory => {
+            let loot = header
+                .final_score
+                .zip(header.gold)
+                .and_then(|(score, gold)| score.checked_sub(gold));
+            lines.push(format!("Carried loot: {}", value(loot)));
+        }
+        RogueReportEnding::Quit => {}
+    }
+    lines.push(format!("Final score: {}", value(header.final_score)));
+    lines
+}
+
 /// Rows the history screen shows at once.
 pub const HISTORY_ROWS: usize = 22;
 pub const DISCOVERY_ROWS: usize = 20;
@@ -5457,5 +5634,245 @@ mod cosmetic_tests {
             Some(&false_art)
         );
         assert_eq!(stair_presentation(&[current], memory(), position), None);
+    }
+}
+
+#[cfg(test)]
+mod rogue_summary_tests {
+    use super::*;
+
+    fn finished_player() -> App {
+        let mut observation = tor_client_common::test_support::observation();
+        observation.combat = Some(CombatView {
+            own_stats: None,
+            hp: 12,
+            max_hp: 12,
+            preparation_remaining: None,
+            preparation_active: false,
+            sequence: None,
+            public_plan: None,
+            recovery_remaining: 0,
+            actors: vec![],
+            events: vec![],
+            goal: None,
+            victory: false,
+            dead: false,
+            terminal: true,
+        });
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "readiness":{"revision":"0","admission":false,"resume":[],"cancel":[]},
+            "context":{"stream":"fixture-attachment","epoch":"0"},"actor":"1","branch":"main",
+            "cursor":{"sequence":"0","tick":"0"},"has_control":false,"intentions":[],
+            "history":{"entries":[],"older_before":null},
+            "state":{"snapshot":"fixture-snapshot","wizard_game":false,"revision":"1","observation":observation}
+        })).unwrap();
+        let mut app = App::new();
+        app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+        app.role = AccessRole::Player;
+        app.rogue_scoring_available = true;
+        app.ready();
+        app
+    }
+
+    fn header(ending: RogueReportEnding, gold: u64, score: u64) -> RogueReportHeader {
+        RogueReportHeader {
+            ending,
+            deepest_floor: std::num::NonZeroU32::new(26),
+            gold: Some(gold),
+            death_tax: Some(u64::from(ending == RogueReportEnding::Defeat)),
+            final_score: Some(score),
+            inventory_rows: Some(40),
+            kill_rows: Some(3),
+        }
+    }
+
+    #[test]
+    fn final_summary_uses_disclosed_outcome_and_exact_numbers_without_control() {
+        let mut app = finished_player();
+        let state = app.state.as_ref().unwrap();
+        let stream = state.context().clone();
+        let branch = state.branch().clone();
+        assert!(!state.has_control());
+        assert!(
+            matches!(app.request_rogue_summary(), Effect::Request(request)
+            if *request == (Request::RogueReport {
+                stream: stream.clone(), branch: branch.clone(), query: RogueReportSection::Summary {},
+            }))
+        );
+        assert_eq!(app.request_rogue_summary(), Effect::None);
+        let reply = RogueReportPayload::Summary {
+            header: header(RogueReportEnding::Victory, u64::MAX - 1000, u64::MAX),
+        };
+        app.show_rogue_summary(&stream.next_reset().unwrap(), &branch, Ok(reply.clone()));
+        assert_eq!(app.rogue_summary_lines(), ["Loading Rogue score..."]);
+        app.show_rogue_summary(&stream, &branch, Ok(reply));
+        assert_eq!(
+            app.rogue_summary_lines(),
+            [
+                "Outcome: Victory",
+                "Deepest floor: 26",
+                "Gold on hand: 18446744073709550615",
+                "Carried loot: 1000",
+                "Final score: 18446744073709551615",
+            ]
+        );
+        assert_eq!(
+            rogue_score_lines(&header(RogueReportEnding::Defeat, 19, 18)),
+            [
+                "Outcome: Defeat",
+                "Deepest floor: 26",
+                "Gold on hand: 19",
+                "Death tax: 1",
+                "Final score: 18"
+            ]
+        );
+        let mut reset = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+        reset.context = stream.next_reset().unwrap();
+        app.replace_snapshot(reset).unwrap();
+        app.ready();
+        assert!(matches!(app.request_rogue_summary(), Effect::Request(_)));
+        app.show_rogue_summary(&stream, &branch, Ok(RogueReportPayload::NoReport {}));
+        assert_eq!(app.rogue_summary_lines(), ["Loading Rogue score..."]);
+    }
+
+    #[test]
+    fn fenced_quit_summary_can_be_read_on_reconnect_but_not_by_spectators() {
+        let mut app = finished_player();
+        let stream = app.state.as_ref().unwrap().context().clone();
+        let branch = app.state.as_ref().unwrap().branch().clone();
+        app.role = AccessRole::Spectator;
+        assert_eq!(app.request_rogue_summary(), Effect::None);
+        assert!(app.rogue_summary_lines().is_empty());
+        app.role = AccessRole::Player;
+        app.rogue_quit_prompt = RogueQuitPrompt::Retry("writer locked".into());
+        assert_eq!(app.request_rogue_summary(), Effect::None);
+        let reply = RogueReportPayload::Summary {
+            header: header(RogueReportEnding::Quit, 19, 19),
+        };
+        app.rogue_quit_prompt = RogueQuitPrompt::Hidden;
+        assert!(matches!(app.request_rogue_summary(), Effect::Request(_)));
+        app.show_rogue_summary(
+            &stream,
+            &branch,
+            Err("The Rogue quit is not yet durable.".into()),
+        );
+        assert_eq!(
+            app.rogue_summary_lines(),
+            ["The Rogue quit is not yet durable."]
+        );
+        let mut reset = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+        let stream = stream.next_reset().unwrap();
+        reset.context = stream.clone();
+        app.replace_snapshot(reset).unwrap();
+        app.ready();
+        assert_eq!(app.rogue_quit_prompt, RogueQuitPrompt::Hidden);
+        assert!(matches!(app.request_rogue_summary(), Effect::Request(_)));
+        app.show_rogue_summary(&stream, &branch, Ok(reply));
+        assert_eq!(
+            app.rogue_summary_lines(),
+            [
+                "Outcome: Abandoned",
+                "Deepest floor: 26",
+                "Gold on hand: 19",
+                "Final score: 19"
+            ]
+        );
+    }
+    #[test]
+    fn terminal_player_navigates_report_pages_without_control_or_mixing_old_replies() {
+        let mut app = finished_player();
+        let state = app.state.as_ref().unwrap();
+        let stream = state.context().clone();
+        let branch = state.branch().clone();
+        let mut summary = header(RogueReportEnding::Victory, 19, 2119);
+        summary.inventory_rows = Some(0);
+        summary.kill_rows = Some(33);
+        assert!(matches!(app.request_rogue_summary(), Effect::Request(_)));
+        app.show_rogue_summary(
+            &stream,
+            &branch,
+            Ok(RogueReportPayload::Summary { header: summary }),
+        );
+        app.ready();
+        let query = |effect| match effect {
+            Effect::Request(request) => match *request {
+                Request::RogueReport { query, .. } => query,
+                _ => panic!("expected report request"),
+            },
+            _ => panic!("expected request effect"),
+        };
+        let inventory = query(app.input(Input::Key { key: Key::Tab }));
+        assert_eq!(inventory, RogueReportSection::Inventory { offset: 0 });
+        app.show_rogue_page(
+            &stream,
+            &branch,
+            inventory,
+            Ok(RogueReportPayload::Inventory {
+                offset: 0,
+                next: None,
+                rows: vec![],
+            }),
+        );
+        app.ready();
+        assert_eq!(app.rogue_detail_visible().unwrap().1, ["No items."]);
+        let first = query(app.input(Input::Key { key: Key::Tab }));
+        assert_eq!(first, RogueReportSection::Kills { offset: 0 });
+        let kill = |n| RogueReportKillRow {
+            species: format!("rogue.creature{n}"),
+            count: n,
+        };
+        let page = RogueReportPayload::Kills {
+            offset: 0,
+            next: Some(32),
+            rows: (1..=32).map(kill).collect(),
+        };
+        app.show_rogue_page(
+            &stream.next_reset().unwrap(),
+            &branch,
+            first,
+            Ok(page.clone()),
+        );
+        assert_eq!(app.rogue_detail_visible().unwrap().1, ["Loading page..."]);
+        app.show_rogue_page(&stream, &branch, first, Ok(page.clone()));
+        app.ready();
+        assert_eq!(app.rogue_detail_visible().unwrap().1.len(), 18);
+        app.input(Input::Key { key: Key::Down });
+        assert_eq!(app.rogue_detail_visible().unwrap().1[0], "creature2: 2");
+        let second = query(app.input(Input::Key {
+            key: Key::RecentHistory,
+        }));
+        assert_eq!(second, RogueReportSection::Kills { offset: 32 });
+        app.show_rogue_page(&stream, &branch, first, Ok(page));
+        assert_eq!(app.rogue_detail_visible().unwrap().1, ["Loading page..."]);
+        app.show_rogue_page(
+            &stream,
+            &branch,
+            second,
+            Ok(RogueReportPayload::Kills {
+                offset: 32,
+                next: None,
+                rows: vec![kill(33)],
+            }),
+        );
+        app.ready();
+        assert_eq!(
+            app.rogue_detail_visible().unwrap(),
+            (
+                "Credited kills (33-33 of 33)",
+                vec!["creature33: 33".into()]
+            )
+        );
+        assert_eq!(
+            app.input(Input::Key {
+                key: Key::RecentHistory
+            }),
+            Effect::None
+        );
+        assert_eq!(
+            query(app.input(Input::Key {
+                key: Key::OlderHistory
+            })),
+            first
+        );
     }
 }

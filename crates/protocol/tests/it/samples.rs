@@ -40,6 +40,7 @@ fn request_kind(request: &Request) -> &'static str {
         Request::Palette => "palette",
         Request::Map { .. } => "map",
         Request::Chart { .. } => "chart",
+        Request::RogueReport { .. } => "rogue_report",
         Request::CommandReceipt { .. } => "command_receipt",
         Request::Discoveries => "discoveries",
         Request::Command { command, .. } => match command {
@@ -47,6 +48,7 @@ fn request_kind(request: &Request) -> &'static str {
             Command::PreviewAbilityWeapon { .. } => "command.preview_ability_weapon",
             Command::Advancement { .. } => "command.advancement",
             Command::InspectStrikeSource { .. } => "command.inspect_strike_source",
+            Command::ConfirmRogueQuit { .. } => "command.confirm_rogue_quit",
             Command::ResumeIntention { .. } => "command.resume_intention",
             Command::CancelIntention { .. } => "command.cancel_intention",
             Command::RenamePlace { .. } => "command.rename_place",
@@ -92,6 +94,8 @@ const CLIENT_KINDS: &[&str] = &[
     "read_attachment",
     "act.choose_intellect_expertise",
     "command.projectile_choices",
+    "command.confirm_rogue_quit",
+    "rogue_report",
     "command.preview_ability_weapon",
     "act.escape",
     "hello",
@@ -188,6 +192,7 @@ server_sample_kinds! {
     ProjectileChoices => ("projectile_choices", None),
     MapPage => ("map_page", None),
     ChartPage => ("chart_page", None),
+    RogueReport => ("rogue_report", None),
     FoundCommandReceipt => ("command_receipt.found", None),
     UnknownCommandReceipt => ("command_receipt.unknown", None),
     Discoveries => ("discoveries", None),
@@ -233,6 +238,7 @@ fn server_kind(message: &ServerMessage) -> ServerSampleKind {
         ServerMessage::AdvancementPage { .. } => Kind::AdvancementPage,
         ServerMessage::MapPage { .. } => Kind::MapPage,
         ServerMessage::ChartPage { .. } => Kind::ChartPage,
+        ServerMessage::RogueReport { .. } => Kind::RogueReport,
         ServerMessage::CommandReceipt {
             receipt: Some(_), ..
         } => Kind::FoundCommandReceipt,

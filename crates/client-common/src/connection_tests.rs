@@ -3820,3 +3820,103 @@ async fn query_budgets_charge_only_time_spent_waiting_on_the_server() {
     let error = client.next().await.unwrap_err();
     assert_eq!(error.to_string(), "Visual observation request timed out");
 }
+
+#[tokio::test]
+async fn confirmed_rogue_quit_retry_preserves_wire_identity_after_control_loss() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut initial = snapshot();
+    initial.has_control = true;
+    initial.readiness.admission = true;
+    let actor = initial.actor;
+    let mut reset = initial.clone();
+    reset.context = reset.context.next_reset().unwrap();
+    reset.has_control = false;
+    reset.readiness.admission = false;
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        assert!(matches!(
+            receive(&mut socket).await,
+            ClientMessage::Hello { .. }
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Welcome {
+                protocol: PROTOCOL_VERSION,
+                capabilities: ServerCapabilities::new(MAX_RESPONSE_BYTES as u32, 16),
+                user: "test".into(),
+                actors: vec![actor],
+                role: AccessRole::Player,
+            },
+        )
+        .await;
+        assert!(matches!(
+            receive(&mut socket).await,
+            ClientMessage::Request { request, .. } if matches!(*request, Request::Attach { actor: id } if id == actor)
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id: "attach".into(),
+                snapshot: Box::new(initial),
+            },
+        )
+        .await;
+        let first = receive(&mut socket).await;
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = &first
+        else {
+            panic!("expected the confirmed quit command");
+        };
+        assert!(matches!(
+            &**request,
+            Request::Command {
+                command: Command::ConfirmRogueQuit {},
+                ..
+            }
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id: String::new(),
+                snapshot: Box::new(reset),
+            },
+        )
+        .await;
+        assert_eq!(receive(&mut socket).await, first);
+        assert!(matches!(
+            receive(&mut socket).await,
+            ClientMessage::Request { request, request_id: save_id }
+                if matches!(*request, Request::Save) && save_id != *request_id
+        ));
+    });
+    let mut client = Connection::connect(address, "token".into(), actor, "test")
+        .await
+        .unwrap();
+    let original = client.state.input_context();
+    let branch = client.state.branch().clone();
+    let mut stale = original.clone();
+    stale.stream = stale.stream.next_reset().unwrap();
+    assert!(client.prepare_rogue_quit(&stale, &branch).is_err());
+    let attempt = client.prepare_rogue_quit(&original, &branch).unwrap();
+    assert!(!attempt.matches_owner(AccessRole::Spectator, actor, &branch));
+    assert!(!attempt.matches_owner(AccessRole::Player, ActorId(actor.0 + 1), &branch));
+    assert!(!attempt.matches_owner(AccessRole::Player, actor, &BranchId("another-run".into())));
+    client.send_rogue_quit(&attempt).await.unwrap();
+    assert!(matches!(
+        client.next().await.unwrap(),
+        ServerMessage::Snapshot { .. }
+    ));
+    assert!(!client.state.has_control());
+    assert_ne!(client.state.input_context(), original);
+    assert!(client.prepare_rogue_quit(&original, &branch).is_err());
+    client.send_rogue_quit(&attempt).await.unwrap();
+    assert_ne!(
+        client.request(Request::Save).await.unwrap(),
+        attempt.request_id()
+    );
+    server.await.unwrap();
+}

@@ -271,6 +271,9 @@ impl Game {
         origin: IntentionOrigin,
         destination: Option<tor_world::Location>,
     ) -> Result<IntentionId, GameError> {
+        if self.has_confirmed_rogue_quit() {
+            return Err(GameError::Run(crate::run_policy::RunError::Finished));
+        }
         let next = self.check_intention_slot(actor)?;
         if origin == IntentionOrigin::Travel && !matches!(action, Action::Move(_)) {
             return Err(GameError::Schedule(crate::ScheduleError::InvalidIntention));

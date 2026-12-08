@@ -530,3 +530,55 @@ fn dual_device_discloses_both_aims_only_when_identified() {
     assert!(unknown.validate().is_ok());
     assert!(tor_client_common::items::zap_self_action(&unknown.observation, target(2)).is_err());
 }
+
+#[test]
+fn paid_identify_prompt_distinguishes_same_name_items_using_only_disclosed_facts() {
+    use tor_client_common::items::{identification_action, identification_prompt};
+
+    let mut view = paired_equipment(equipment_slot("weapon", "held", false));
+    let choice = IntentionId("exact-existing-paid-choice".into());
+    for item in &mut view.inventory {
+        item.class = ItemClass::Wand;
+        item.identity = "item.wand.embers".parse().unwrap();
+        item.name = "wand of embers".into();
+        item.identified = true;
+    }
+    view.inventory[0].knowledge.buc = BucStatus::Cursed;
+    let interactions = view.interactions.as_mut().unwrap();
+    for offer in &mut interactions.inventory {
+        offer.slot = None;
+        offer.equipped_slot = None;
+    }
+    interactions.inventory[0].charges = Some(0);
+    interactions.inventory[1].charges = None;
+    interactions.identification = Some(IdentificationChoiceView {
+        choice: choice.clone(),
+        classes: vec![ItemClass::Wand],
+        items: vec![target(1), target(2)],
+    });
+    let before = view.clone();
+    let prompt = identification_prompt(&view).unwrap();
+    assert!(
+        prompt.contains(&format!(
+            "cursed wand of embers [charges: 0] (#{})",
+            target(1)
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(&format!("wand of embers (#{})", target(2))),
+        "{prompt}"
+    );
+    assert_eq!(prompt.matches("[charges:").count(), 1);
+    assert_eq!(
+        view, before,
+        "formatting must not identify or transfer anything"
+    );
+    assert_eq!(
+        identification_action(&view, Some(target(2))).unwrap(),
+        Action::Identify {
+            choice,
+            item: Some(target(2))
+        },
+    );
+}

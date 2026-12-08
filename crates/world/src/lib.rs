@@ -43,6 +43,8 @@
 //! ```
 
 pub mod checkpoint_map;
+mod region_depth;
+pub use region_depth::{procedural_address, ProceduralRegionSpan};
 mod geometry;
 pub use geometry::Adjacency;
 mod ray;

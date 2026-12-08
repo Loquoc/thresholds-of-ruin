@@ -393,6 +393,8 @@ struct Manifest {
     spatial_scopes: BTreeMap<String, source::spatial_authoring::AuthoredSpatialScope>,
     #[serde(with = "mapped")]
     unique_retrieval: Option<source::UniqueRetrieval>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rogue_scoring: Option<source::RogueScoring>,
     #[serde(with = "mapped")]
     floor_activation: Option<source::FloorActivation>,
     #[serde(with = "mapped")]

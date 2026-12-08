@@ -280,10 +280,13 @@ struct DeathOutcome {
     body: Item,
     inventory: Vec<ItemId>,
     award: Option<DeathAward>,
+    // Experimental candidate only. It is not persisted or exposed to clients.
+    scoring_inventory: Option<crate::run_policy::rogue_score_inventory::ScoringInventory>,
 }
 struct DeathAward {
     owner: ActorId,
     amount: u32,
+    scoring_species: Option<crate::content_ids::SpeciesId>,
 }
 
 impl Game {
@@ -1677,6 +1680,7 @@ impl Game {
             self.push_event(event, disclosure_origin.clone())?;
         }
         if let Some(death) = death {
+            self.note_rogue_death(id, death.scoring_inventory);
             self.combat.input_boundaries.remove(&id);
             for item in death.inventory {
                 self.items
@@ -1706,6 +1710,9 @@ impl Game {
                     .stage_xp_award(award.amount)
                     .map_err(GameError::Creature)?;
                 self.commit_actor_outcome(owner)?;
+                if let Some(species) = award.scoring_species {
+                    self.note_rogue_kill(award.owner, species);
+                }
             }
         }
         // Publish the entry that actually happened before a destination trap
@@ -1736,6 +1743,11 @@ impl Game {
     fn death_outcome(&self, outcome: &mut ActorOutcome) -> Result<DeathOutcome, GameError> {
         let award = self.prepare_death_award(outcome)?;
         let actor = &mut outcome.state;
+        let scoring_inventory = if self.captures_rogue_death(outcome.id) {
+            self.capture_scoring_inventory_from(outcome.id, actor).ok()
+        } else {
+            None
+        };
         actor.identification = None;
         let combat = actor.combat.as_mut().ok_or(GameError::UnknownActor)?;
         combat
@@ -1797,6 +1809,7 @@ impl Game {
             body,
             inventory: self.items.at(ItemLocation::Carried(outcome.id)).collect(),
             award,
+            scoring_inventory,
         })
     }
 
@@ -1830,9 +1843,22 @@ impl Game {
             .map_err(|error| {
                 GameError::Creature(crate::creatures::CreatureStateError::Growth(error))
             })?;
+        // The attribution is shared with XP, but the count does not depend
+        // on the XP amount. Group by the victim's effective species at death,
+        // not the previous build used to determine the XP threat.
+        let scoring_species = if self.tracks_rogue_kills(cause.owner) {
+            outcome
+                .state
+                .combat
+                .as_ref()
+                .map(|target| target.creature().build().species_id().clone())
+        } else {
+            None
+        };
         Ok(Some(DeathAward {
             owner: cause.owner,
             amount,
+            scoring_species,
         }))
     }
 }
@@ -1950,6 +1976,150 @@ mod tests {
             .unwrap();
         }
         game
+    }
+
+    #[test]
+    fn rogue_scoring_lethal_preflight_uses_candidate_before_loot_drops() {
+        use crate::{
+            AnatomySpec, CurrencyKind, EquipmentSlotId, EquipmentSpec, GameError, ItemClass,
+            ItemLocation, ItemSpec,
+        };
+        let mut game = game();
+        let player = ActorId(1);
+        let other = ActorId(2);
+        game.combat.selected = Some(player);
+        game.combat.characters.insert(player);
+        game.configure_rogue_accounting(player, crate::run_policy::test_dungeon_span())
+            .unwrap();
+        let at = game.actors[&player].location;
+        let anatomy = AnatomySpec::from_rules(game.content().rules());
+        let ring_slot = crate::EquipmentSlot::new("ring").unwrap();
+        let socket =
+            EquipmentSlotId(anatomy.slots.iter().position(|s| *s == ring_slot).unwrap() as u16);
+        game.configure_anatomy(player, anatomy).unwrap();
+        let mut ring = ItemSpec::ordinary(
+            "item.ring.ring-protection".parse().unwrap(),
+            "ring of protection".into(),
+        );
+        ring.class = ItemClass::Ring;
+        ring.concealed = true;
+        ring.asset = Some("item.ring.agate".into());
+        ring.equipment = Some(EquipmentSpec {
+            periodic_relocation: None,
+            slot: ring_slot,
+            armor: None,
+            attack: None,
+            weapon_profile: None,
+            modifiers: vec![],
+            potency_modifiers: vec![],
+        });
+        let ring_id = ring.identity.clone();
+        let worn = game
+            .place_item_stack(51, at, Some(player), 1, ring)
+            .unwrap();
+        game.equip_authored(player, worn, socket).unwrap();
+        let mut coins = ItemSpec::ordinary("item.coin.gold".parse().unwrap(), "gold coin".into());
+        coins.class = ItemClass::Coin;
+        coins.currency = Some(CurrencyKind::Gold);
+        coins.stackable = true;
+        let purse = game
+            .place_item_stack(52, at, Some(player), 19, coins.clone())
+            .unwrap();
+        game.place_item_stack(53, at, Some(other), 50, coins)
+            .unwrap();
+        let original = game.capture_scoring_inventory(player).unwrap();
+        assert_eq!(original.gold, 19);
+        assert!(!original.items[0].identity_known);
+
+        let lethal = |game: &Game, who| {
+            let mut outcome = game.settled_actor_outcome(who).unwrap();
+            let mut placement = crate::abilities::Placement {
+                location: outcome.state.location,
+                orientation: outcome.state.orientation,
+            };
+            outcome
+                .state
+                .combat
+                .as_mut()
+                .unwrap()
+                .apply_effect(
+                    who,
+                    &crate::abilities::ResolvedEffect::Damage { amount: 10_000 },
+                    &mut outcome.state.public_plan,
+                    &mut placement,
+                    None,
+                )
+                .unwrap()
+                .expect("lethal effect applied");
+            assert!(!outcome.state.alive());
+            outcome
+        };
+
+        let peer_death = game.prepare_actor_outcome(lethal(&game, other)).unwrap();
+        assert!(peer_death
+            .death
+            .as_ref()
+            .unwrap()
+            .scoring_inventory
+            .is_none());
+
+        let next = game.next_item_id;
+        game.next_item_id = u64::MAX;
+        let blocked = game.clone();
+        assert!(matches!(
+            game.prepare_actor_outcome(lethal(&game, player)),
+            Err(GameError::IdentityExhausted)
+        ));
+        assert_eq!(
+            game, blocked,
+            "failed death preflight cannot publish a partial capture or drop"
+        );
+        game.next_item_id = next;
+
+        let before = game.clone();
+        let mut dying = lethal(&game, player);
+        dying.state.knowledge.insert(ring_id);
+        let mut prepared = game.prepare_actor_outcome(dying).unwrap();
+        assert_eq!(game, before, "successful preflight is also read-only");
+        assert!(prepared.outcome.state.equipment.is_empty());
+        let frozen = prepared
+            .death
+            .as_mut()
+            .unwrap()
+            .scoring_inventory
+            .take()
+            .unwrap();
+        assert_eq!(frozen.gold, 19);
+        assert_eq!(frozen.items.len(), 1);
+        assert_eq!(frozen.items[0].item, worn);
+        assert_eq!(frozen.items[0].slot, Some(socket));
+        assert!(
+            frozen.items[0].identity_known,
+            "candidate knowledge wins over live state"
+        );
+        assert!(!original.items[0].identity_known);
+        game.publish_actor_outcome(prepared).unwrap();
+        assert!(!game.alive(player));
+        assert!(matches!(
+            game.items[&purse].location,
+            ItemLocation::Ground(_)
+        ));
+        assert!(matches!(
+            game.items[&worn].location,
+            ItemLocation::Ground(_)
+        ));
+        assert!(game
+            .capture_scoring_inventory(player)
+            .unwrap()
+            .items
+            .is_empty());
+        assert_eq!(game.capture_scoring_inventory(player).unwrap().gold, 0);
+        assert_eq!(frozen.gold, 19);
+        assert_eq!(frozen.items[0].slot, Some(socket));
+        assert!(
+            !game.run_outcome().terminal,
+            "generic death isn't itself a Rogue terminal hook"
+        );
     }
 
     #[test]

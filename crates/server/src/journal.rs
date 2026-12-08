@@ -63,6 +63,10 @@ pub struct RegionView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// Permanently end a live, opted-in Rogue run without playing a turn.
+    ConfirmRogueQuit {
+        expected_boundary: u64,
+    },
     ResumeIntention {
         expected_boundary: u64,
         #[serde(with = "crate::storage::schema::entry_ref")]
@@ -522,6 +526,8 @@ pub enum FailureCause {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JournalContent {
+    /// Owner-confirmed abandon; distinct from time-consuming actions and saves.
+    RogueQuit {},
     /// Resumed execution of existing attack progress, under its original admission.
     IntentionContinued {
         #[serde(with = "crate::storage::schema::entry_ref")]
@@ -706,6 +712,7 @@ impl JournalContent {
                     IntentionChange::Suspended | IntentionChange::Resumed | IntentionChange::Cancelled,
                 ..
             }
+            | Self::RogueQuit { .. }
             | Self::Annotation { .. } => false,
             Self::IntentionChanged {
                 change: IntentionChange::Escaped { .. },

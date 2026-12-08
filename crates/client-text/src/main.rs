@@ -462,6 +462,7 @@ fn present(connection: &Connection, message: &ServerMessage) -> Result<(), Error
         | ServerMessage::Palette { .. }
         | ServerMessage::Waiting { .. }
         | ServerMessage::MapPage { .. }
+        | ServerMessage::RogueReport { .. }
         | ServerMessage::CommandReceipt { .. }
         | ServerMessage::ChartPage { .. }
         | ServerMessage::Discoveries { .. } => {}
