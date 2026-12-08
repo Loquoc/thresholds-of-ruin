@@ -22,10 +22,12 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **84**, save format **85**, scenario format **38**,
+**Current formats:** protocol **84**, save format **86**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 85 records
-Rogue scoring and confirmed abandon. Protocol 84 adds the owner-only Rogue
+Unsupported identities are rejected rather than migrated. Save format 86 retains
+queued wall and door feedback, plus observable Strength restoration and
+polymorph feedback in History. It does not change the network protocol. Save
+format 85 records Rogue scoring and confirmed abandon. Protocol 84 adds the owner-only Rogue
 report and abandon command; update the client and server together. Save format 84
 replays visible projectile investigation and retains equipment corrosion cues
 in History. Its predecessor added naturally sleeping Rogue creatures, their

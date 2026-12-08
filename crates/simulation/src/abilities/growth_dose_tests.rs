@@ -7,6 +7,20 @@ const OWNER: ActorId = ActorId(1);
 const PEER: ActorId = ActorId(2);
 
 fn fixture(strength: u16, effect: Effect) -> (Game, ItemId) {
+    dose_fixture(
+        strength,
+        effect,
+        crate::ItemDiscovery::OnUse,
+        "unmarked growth dose",
+    )
+}
+
+fn dose_fixture(
+    strength: u16,
+    effect: Effect,
+    discovery: crate::ItemDiscovery,
+    name: &str,
+) -> (Game, ItemId) {
     let mut game = super::ray_tests::fixture_with(|_, _, species| {
         let mut attributes = species.default_attributes.values();
         attributes.strength = strength;
@@ -14,7 +28,7 @@ fn fixture(strength: u16, effect: Effect) -> (Game, ItemId) {
     });
     let mut spec = crate::ItemSpec::ordinary(
         "item.test.unmarked-growth-dose".parse().unwrap(),
-        "unmarked growth dose".into(),
+        name.into(),
     );
     spec.identity = "item.test.fixture-growth-dose".parse().unwrap();
     spec.concealed = true;
@@ -22,7 +36,7 @@ fn fixture(strength: u16, effect: Effect) -> (Game, ItemId) {
     spec.stackable = true;
     spec.consumable = Some(crate::ConsumableSpec {
         descriptors: vec![],
-        discovery: crate::ItemDiscovery::OnUse,
+        discovery,
         effects: vec![effect],
     });
     let at = game.actors[&OWNER].location;
@@ -303,4 +317,77 @@ fn direct_growth_return_uses_canonical_applied_change_not_pure_placeholder() {
     assert_eq!(game.creature(OWNER).unwrap().build().strength_acquired(), 2);
     assert!(game.apply_effects(OWNER, &[Effect::RaiseLevel]).unwrap());
     assert!(game.creature(OWNER).unwrap().earned_progress().held_xp() > 0);
+}
+
+#[test]
+fn paid_restore_strength_reports_a_real_change_and_new_identity_only_to_drinker() {
+    use crate::scripting::{Audience, MessageSegment};
+    let (mut game, item) = dose_fixture(
+        4,
+        Effect::RestoreAttribute {
+            attribute: Attribute::Strength,
+            amount: AmountExpr::Fixed { amount: 1000 },
+        },
+        crate::ItemDiscovery::SelfEffect,
+        "potion of restore strength",
+    );
+    let identity = "item.test.fixture-growth-dose"
+        .parse::<crate::ItemIdentity>()
+        .unwrap();
+    assert!(!game.knows_item_identity(OWNER, &identity));
+    let own_strength = |game: &Game| {
+        game.creature(OWNER)
+            .unwrap()
+            .derived()
+            .attributes
+            .get(Attribute::Strength)
+    };
+    let mut cases = Vec::new();
+    // At full strength the first paid dose must not reveal the potion.
+    // Restoring a deficit later then reveals it exactly once.
+    for (loss, before, known) in [(0, 4, false), (2, 2, true), (1, 3, true)] {
+        if loss != 0 {
+            assert!(game
+                .apply_effects(
+                    OWNER,
+                    &[Effect::LoseAttribute {
+                        attribute: Attribute::Strength,
+                        amount: AmountExpr::Fixed { amount: loss },
+                    }],
+                )
+                .unwrap());
+        }
+        assert_eq!(own_strength(&game), before);
+        let _ = game.take_script_report();
+        let quantity = game.items[&item].quantity;
+        let due = start(&mut game, item);
+        finish(&mut game, due);
+        assert_eq!(own_strength(&game), 4);
+        assert_eq!(game.items[&item].quantity, quantity - 1);
+        assert_eq!(game.knows_item_identity(OWNER, &identity), known);
+        assert!(!game.knows_item_identity(PEER, &identity));
+        let report = game.take_script_report();
+        let lines = report
+            .gameplay_narration
+            .into_iter()
+            .map(|message| {
+                assert_eq!(message.audience, Audience::Actor(OWNER));
+                let [MessageSegment::Text(line)] = message.segments.as_slice() else {
+                    panic!("expected one literal line");
+                };
+                line.clone()
+            })
+            .collect::<Vec<_>>();
+        cases.push(lines);
+    }
+    assert_eq!(
+        cases[1],
+        [
+            "You recognize the potion of restore strength.",
+            "You feel your strength return.",
+        ],
+        "a real paid restoration and newly discovered identity were silent"
+    );
+    assert_eq!(cases[0], ["Nothing seems to happen."]);
+    assert_eq!(cases[2], ["You feel your strength return."]);
 }

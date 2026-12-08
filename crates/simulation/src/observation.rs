@@ -1556,6 +1556,18 @@ impl Game {
             })
     }
 
+    /// Classify the same canonical door feature as observation, without
+    /// treating a raw concealed fixture as a perceptible obstacle.
+    pub(crate) fn disclosed_door_at(
+        &self,
+        actor: ActorId,
+        location: Location,
+    ) -> Option<tor_world::Door> {
+        let door = self.world.door(location)?;
+        let secret = self.world.secret_door(location).is_some();
+        (!self.door_concealed(actor, Some(door), secret)).then_some(door)
+    }
+
     fn trap_contacts_in_scene(
         &self,
         actor: ActorId,

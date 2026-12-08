@@ -178,6 +178,16 @@ class RogueRestorationProcesses(ProcessTestCase):
     def execute(self, player, action, *, survive=True):
         return settle_rogue_action(self, player, self.act(player, action), survive=survive)
 
+    def restoration_history(self, player):
+        self.work_budget.before()
+        player.write(json.dumps({"type": "request", "request": {
+            "type": "history", "before": None, "limit": 32}}))
+        response = self.frame(player, lambda frame: (frame.get("message") or {}).get("type") == "history")
+        ready = self.frame(player, lambda frame: frame["type"] == "ready")
+        self.work_budget.after(player, ready)
+        return [row["narration"] for row in response["message"]["page"]["entries"]
+                if "You feel your strength return." in row.get("narration", [])]
+
     def stop_case(self, server, player):
         # Explicit checkpoint requests own the save; cleanup must add no request.
         server.stop(save=False); player.stop(save=False)
@@ -311,6 +321,7 @@ class RogueRestorationProcesses(ProcessTestCase):
                         "Full pools separate potion effects from ordinary passive recovery")
         recovery = stats["health_recovery"]
         self.assertLess(int(recovery["elapsed_ticks"]) + 100, int(recovery["period_ticks"]))
+        start = len(player.transcript)
         restored = self.execute(player, {"type": "drink", "item": item["id"]})
         elapsed = int(observation(restored)["tick"]) - int(observation(before)["tick"])
         self.assertEqual(elapsed, 100)
@@ -344,6 +355,21 @@ class RogueRestorationProcesses(ProcessTestCase):
                       "Observable positive restoration identifies even the consumed final unit")
         self.assertNotIn(POTION_IDENTITY, saved_after["actors"]["3"]["knowledge"],
                          "Another actor does not inherit the Warrior's observed-use knowledge")
+        cues = [f"You recognize the {POTION_NAME}.", "You feel your strength return."]
+        live = []
+        for frame in transcript_frames(player.transcript, start):
+            message = frame.get("message") or {}
+            body = (message.get("update") or {}).get("body") or {}
+            if body.get("type") != "outcome":
+                continue
+            for fact in body["facts"]["facts"]:
+                if fact["kind"] != "user_message":
+                    continue
+                for segment in fact["segments"]:
+                    if segment.get("text") in cues:
+                        live.append(segment["text"])
+        self.assertEqual(live, cues, "The final ordinary potion announces both new facts once")
+        self.assertEqual(self.restoration_history(player), [cues])
         self.stop_case(server, player)
 
         shutil.rmtree(package)
@@ -353,6 +379,7 @@ class RogueRestorationProcesses(ProcessTestCase):
         player, reopened = self.client(actor=1)
         self.assertDisclosedStateEqual(reopened["state"], restored["state"])
         self.assertEqual(checkpoint(self, player), saved_after)
+        self.assertEqual(self.restoration_history(player), [cues])
         # Only already disclosed neighboring cells choose this local round trip;
         # generated floor revisit/activation behavior has independent owners.
         for direction, x in (("west", -1), ("east", 1)):

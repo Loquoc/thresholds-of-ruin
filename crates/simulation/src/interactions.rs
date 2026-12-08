@@ -9,7 +9,7 @@ pub use crate::content_ids::EquipmentSlot;
 /// The paid source can disappear before its effects and knowledge settle.
 pub(crate) struct ItemWorkSource {
     pub(crate) identity: crate::ItemIdentity,
-    pub(crate) concealed_scroll_name: Option<String>,
+    pub(crate) concealed_use_name: Option<String>,
 }
 
 /// Stable index into this actor's anatomy; two rings occupy different sockets.
@@ -1670,7 +1670,7 @@ impl Game {
         use crate::lifecycle::{ItemChange, ItemOutcome};
         let work = plan.work();
         let item = work.item().ok_or(GameError::ItemUnavailable)?;
-        let mut learned_scroll = None;
+        let mut learned_source = None;
         let change = match work {
             Work::Equip { slot, .. } => {
                 let mut equipment = self
@@ -1757,7 +1757,7 @@ impl Game {
                 if observed {
                     let source = source.ok_or(GameError::ItemUnavailable)?;
                     if outcome.state.knowledge.insert(source.identity) {
-                        learned_scroll = source.concealed_scroll_name;
+                        learned_source = source.concealed_use_name;
                     }
                 }
                 ItemChange::Consumed { actor: outcome }
@@ -1772,7 +1772,7 @@ impl Game {
             intention,
             change,
         })?;
-        if let Some(name) = learned_scroll {
+        if let Some(name) = learned_source {
             self.narrate_gameplay(actor, format!("You recognize the {name}."));
         }
         Ok(())

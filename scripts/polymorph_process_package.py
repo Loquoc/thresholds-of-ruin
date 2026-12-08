@@ -78,6 +78,50 @@ def prepare(test, *, diagnostic_ability=False):
     return package
 
 
+RAY_RECIPIENT_NAME = "fixture recipient"
+RAY_RECIPIENT_ID = 2
+
+
+def prepare_directional_observer_case(test, *, lit, fits):
+    """Compile a real paid wand ray whose geometry can allow or block the form."""
+    package = prepare(test)
+    path = package / "scenario.toml"
+    manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+    for species in manifest["creatures"]["species"].values():
+        species["behavior"].update(disposition="passive", idle="wait")
+    creature = copy.deepcopy(manifest["characters"][0]["creature"])
+    creature["name"] = RAY_RECIPIENT_NAME
+    creature["corpse_identity"] = "item.corpse.fixture.ray-recipient"
+    # Keep the real opposed Agility/Lore ray. A fixture-only Lore margin
+    # exceeds the entire 3d6 spread without relying on a fragile seed.
+    caster_species = copy.deepcopy(manifest["creatures"]["species"]["figure"])
+    caster_species["modifiers"].append({
+        "scope": "always",
+        "op": {"kind": "add", "value": 30,
+               "stat": {"kind": "attribute", "attribute": "intellect"}},
+    })
+    manifest["creatures"]["species"]["ray_caster"] = caster_species
+    caster_base = copy.deepcopy(manifest["creatures"]["body_packages"][BASE])
+    caster_base["species"] = "ray_caster"
+    manifest["creatures"]["body_packages"]["private.body.ray-caster"] = caster_base
+    manifest["characters"][0]["creature"].update(
+        species="ray_caster", body_package="private.body.ray-caster")
+    path.write_text(toml_source(manifest), encoding="utf-8")
+
+    path = package / "regions/1.toml"
+    region = tomllib.loads(path.read_text(encoding="utf-8"))
+    region["lit"] = lit
+    region["size"][2] = 2 if fits else 1
+    region["actors"] = [{"id": RAY_RECIPIENT_ID, "at": [4, 2, 0],
+                         "controller": "ai", "creature": creature}]
+    path.write_text(toml_source(region), encoding="utf-8")
+
+    validated = subprocess.run([test.bin / ("tor-scenario" + test.suffix), "validate", package],
+                               capture_output=True, text=True, encoding="utf-8", timeout=30)
+    test.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+    return package
+
+
 def personal(creature):
     build = creature["build"]
     return [(row, choices) for row, choices in zip(build["hd"], build["choices"], strict=True)

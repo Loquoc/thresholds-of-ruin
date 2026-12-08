@@ -1,4 +1,6 @@
 //! Ordered scheduling uses frozen plans and actor-local lifecycle publication.
+use crate::abilities::{PlannedEffect, ResolvedEffect};
+use crate::attributes::Attribute;
 use crate::combat::{CombatEvent, SequenceEnd};
 use crate::{Game, GameError, ScheduleError, Work};
 
@@ -265,6 +267,22 @@ impl Game {
             return Ok(PreparationStep::NextActor);
         }
         self.isolate_equipped_unit(id, &mut resolved, &mut completion)?;
+        // Only a sole self-restoration payload proves that the drink had no
+        // other consequences. Do not generalize this evidence to mixed effects.
+        let strength_dose = matches!(resolved.plan, crate::abilities::Plan::Drink { .. })
+            && matches!(
+                resolved.plan.on_success(),
+                [PlannedEffect::RestoreAttribute {
+                    attribute: Attribute::Strength,
+                    ..
+                }]
+            );
+        let strength_before = strength_dose
+            .then(|| {
+                self.creature(id)
+                    .map(|owner| owner.derived().attributes.get(Attribute::Strength))
+            })
+            .flatten();
         // Capture identity and the exact source's curse before its last
         // unit can disappear. Effects may also kill the consumer.
         let (source, source_cursed) = match &resolved.plan {
@@ -273,15 +291,16 @@ impl Game {
             | crate::abilities::Plan::Drink { item, .. }
             | crate::abilities::Plan::Eat { item, .. } => {
                 let source = self.items.get(item).ok_or(GameError::ItemUnavailable)?;
-                let concealed_scroll_name =
-                    (matches!(resolved.plan, crate::abilities::Plan::Read { .. })
+                let concealed_use_name =
+                    ((matches!(resolved.plan, crate::abilities::Plan::Read { .. })
+                        || strength_dose)
                         && source.spec.concealed
                         && !self.knows_item_identity(id, &source.spec.identity))
                     .then(|| source.spec.name.clone());
                 (
                     Some(crate::interactions::ItemWorkSource {
                         identity: source.spec.identity.clone(),
-                        concealed_scroll_name,
+                        concealed_use_name,
                     }),
                     source.condition.cursed,
                 )
@@ -409,20 +428,37 @@ impl Game {
                 } else {
                     None
                 };
+                let change = discernible.as_ref().and_then(|witness| {
+                    if let Some(completion) = &self_outcome {
+                        (completion.identifies()
+                            && completion.outcome.effects.iter().any(|effect| {
+                                matches!(
+                                    effect,
+                                    crate::abilities::ResolvedEffect::BalefulPolymorph {
+                                        changed: true,
+                                        ..
+                                    }
+                                )
+                            }))
+                        .then_some(DiscerniblePolymorph::OwnBody)
+                    } else {
+                        self.discernible_device_release(id, resolved.intention, witness)
+                    }
+                });
                 self.finish_item_work(
                     id,
                     &resolved.plan,
                     resolved.intention,
-                    launched && (*discovery == crate::ItemDiscovery::OnUse
-                        || discernible.as_ref().is_some_and(|witness| {
-                            self_outcome.as_ref().map_or_else(
-                                || self.discernible_device_release(id, resolved.intention, witness),
-                                |completion| completion.identifies() && completion.outcome.effects.iter().any(|effect| matches!(effect,
-                                    crate::abilities::ResolvedEffect::BalefulPolymorph { changed: true, .. })),
-                            )
-                        })),
+                    launched && (*discovery == crate::ItemDiscovery::OnUse || change.is_some()),
                     source,
                 )?;
+                if change == Some(DiscerniblePolymorph::VisibleFigure)
+                    && discernible
+                        .as_ref()
+                        .is_some_and(|witness| witness.reliable_sight)
+                {
+                    self.narrate_gameplay(id, "You see a figure change shape.".into());
+                }
             }
             Work::Read { .. }
                 if matches!(
@@ -513,6 +549,8 @@ impl Game {
                 )?;
                 if matches!(&resolved.plan, crate::abilities::Plan::Read { .. }) {
                     self.narrate_read_effects(id, &outcome.outcome)?;
+                } else if let Some(before) = strength_before {
+                    self.narrate_strength_dose(id, before, &outcome.outcome);
                 }
             }
             Work::Equip { .. }
@@ -526,6 +564,38 @@ impl Game {
             return Ok(PreparationStep::NextActor);
         }
         Ok(PreparationStep::Again)
+    }
+
+    fn narrate_strength_dose(
+        &mut self,
+        actor: crate::ActorId,
+        before: u16,
+        result: &crate::abilities::Outcome,
+    ) {
+        // The sole self-target payload tells us a zero receipt is a true
+        // no-op, not an effect the drinker happened to miss.
+        let [ResolvedEffect::RestoreAttribute {
+            attribute: Attribute::Strength,
+            amount,
+        }] = result.effects.as_slice()
+        else {
+            return;
+        };
+        if result.actor != actor || result.target != actor {
+            return;
+        }
+        let cue = if *amount == 0 {
+            Some("Nothing seems to happen.")
+        } else {
+            // A lost-point refund can be masked by a derived modifier.
+            // Felt recovery requires a change and needs no visual evidence.
+            self.creature(actor)
+                .is_some_and(|owner| owner.derived().attributes.get(Attribute::Strength) > before)
+                .then_some("You feel your strength return.")
+        };
+        if let Some(cue) = cue {
+            self.narrate_gameplay(actor, cue.into());
+        }
     }
 }
 
@@ -554,6 +624,13 @@ enum PreparationVisit {
 struct DiscernibleDeviceRelease {
     first_event: usize,
     visible: std::collections::BTreeSet<crate::ActorId>,
+    reliable_sight: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiscerniblePolymorph {
+    OwnBody,
+    VisibleFigure,
 }
 impl Game {
     fn capture_discernible_device_release(
@@ -572,6 +649,9 @@ impl Game {
         Ok(DiscernibleDeviceRelease {
             first_event: self.event_log.len(),
             visible,
+            reliable_sight: self
+                .projected_hallucination(actor)
+                .is_ok_and(|hallucination| hallucination.is_none()),
         })
     }
     fn discernible_device_release(
@@ -579,24 +659,34 @@ impl Game {
         actor: crate::ActorId,
         intention: Option<crate::IntentionId>,
         witness: &DiscernibleDeviceRelease,
-    ) -> bool {
-        self.event_log[witness.first_event..].iter().any(|event| {
-            let CombatEvent::Resolved { outcome, .. } = event else {
-                return false;
-            };
-            // Use the committed outcome, never the pure resolver's provisional
-            // selected form. Unfit, resisted, missed and unsupported bodies do
-            // not become successful identification witnesses.
-            outcome.actor == actor
-                && outcome.intention == intention
-                && witness.visible.contains(&outcome.target)
-                && outcome.effects.iter().any(|effect| {
-                    matches!(
-                        effect,
-                        crate::abilities::ResolvedEffect::BalefulPolymorph { changed: true, .. }
-                    )
+    ) -> Option<DiscerniblePolymorph> {
+        self.event_log[witness.first_event..]
+            .iter()
+            .find_map(|event| {
+                let CombatEvent::Resolved { outcome, .. } = event else {
+                    return None;
+                };
+                // Use the committed outcome, never the pure resolver's provisional
+                // selected form. Unfit, resisted, missed and unsupported bodies do
+                // not become successful identification witnesses.
+                (outcome.actor == actor
+                    && outcome.intention == intention
+                    && witness.visible.contains(&outcome.target)
+                    && outcome.effects.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            crate::abilities::ResolvedEffect::BalefulPolymorph {
+                                changed: true,
+                                ..
+                            }
+                        )
+                    }))
+                .then_some(if outcome.target == actor {
+                    DiscerniblePolymorph::OwnBody
+                } else {
+                    DiscerniblePolymorph::VisibleFigure
                 })
-        })
+            })
     }
 }
 
@@ -696,43 +786,53 @@ mod discernible_device_tests {
         };
         publish(&mut game, outcome.clone());
         assert!(
-            !game.discernible_device_release(actor, None, &witness),
+            game.discernible_device_release(actor, None, &witness)
+                .is_none(),
             "blocked form is private, not discovery"
         );
         outcome.effects.clear();
         outcome.result = OutcomeStatus::Unaffected;
         publish(&mut game, outcome.clone());
-        assert!(!game.discernible_device_release(actor, None, &witness));
+        assert!(game
+            .discernible_device_release(actor, None, &witness)
+            .is_none());
         outcome.result = OutcomeStatus::Applied;
         outcome.effects = vec![ResolvedEffect::BalefulPolymorph {
             form: Some(BodyFormId::new("private_form").unwrap()),
             changed: true,
         }];
         publish(&mut game, outcome.clone());
-        assert!(game.discernible_device_release(actor, None, &witness));
+        assert!(game
+            .discernible_device_release(actor, None, &witness)
+            .is_some());
         crate::test_creatures::injure(&mut game, target, 1000).unwrap();
         assert!(!game.alive(target));
-        assert!(
+        assert_eq!(
             game.discernible_device_release(actor, None, &witness),
+            Some(DiscerniblePolymorph::VisibleFigure),
             "visible fatal transformation is still discernible"
         );
         let later = game.capture_discernible_device_release(actor).unwrap();
         assert!(
-            !game.discernible_device_release(actor, None, &later),
+            game.discernible_device_release(actor, None, &later)
+                .is_none(),
             "never rediscover from prior history"
         );
         let unseen = DiscernibleDeviceRelease {
             first_event: 0,
             visible: [actor].into_iter().collect(),
+            reliable_sight: true,
         };
         assert!(
-            !game.discernible_device_release(actor, None, &unseen),
+            game.discernible_device_release(actor, None, &unseen)
+                .is_none(),
             "unseen changed form grants no identity"
         );
         outcome.target = actor;
         publish(&mut game, outcome);
-        assert!(
+        assert_eq!(
             game.discernible_device_release(actor, None, &later),
+            Some(DiscerniblePolymorph::OwnBody),
             "self owns its immediate change witness"
         );
     }

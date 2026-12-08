@@ -3,6 +3,9 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import tomllib
+
+from arena_matrix import toml_source
 
 from headless_frames import completed_state
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN
@@ -369,7 +372,7 @@ class IntentionProcesses(ProcessTestCase):
         self.assertDisclosedStateEqual(recovered["state"], rewound["state"])
 
     def test_queued_move_fails_without_reinterpreting_direction_after_teleport(self):
-        self.server(wizard=True)
+        self.server(wizard=True, scenario="two-room")
         wizard = self.wizard()
         self.wizard_command(wizard, "actor 75 1 2 1 0")
         first, _ = self.client()
@@ -379,12 +382,158 @@ class IntentionProcesses(ProcessTestCase):
         self.assertIsNone(accepted["error"])
         identity = accepted["intentions"][0]["intention"]
         self.wizard_command(wizard, "teleport 2 1 3 1 0")
+        moved = self.request(second, {"type": "snapshot"})["state"]["observation"]
+        east = {**moved["position"], "x": moved["position"]["x"] + 1}
+        self.assertFalse(next(cell for cell in moved["visible_cells"]
+                              if cell["position"] == east).get("wall", False))
         self.act(first, {"type": "wait"})
         failed = self.frame(second, lambda frame: lifecycle(frame, identity, "failed"))
         self.assertEqual(failed["intentions"], [])
         self.assertFalse(any(entry["content"]["type"] == "action"
                              for entry in failed["history"]))
         self.assertEqual(failed["state"]["observation"]["tick"], "0")
+        second.write(json.dumps({"type": "request", "request": {
+            "type": "history", "before": None, "limit": 50}}))
+        page = self.frame(second, lambda f: (f.get("message") or {}).get("type") == "history")
+        self.assertNotIn("A wall blocks your step.", json.dumps(page["message"]["page"]))
+
+    def test_same_origin_door_closes_between_admission_and_execution(self):
+        package = self.directory / "interior-door"
+        shutil.copytree(ROOT / "scenarios/two-room", package)
+        region_file = package / "regions/1.toml"
+        region = tomllib.loads(region_file.read_text(encoding="utf-8"))
+        region["doors"].append({"id": 77, "at": [3, 1, 0], "open": True, "height": 2})
+        region_file.write_text(toml_source(region), encoding="utf-8")
+        validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix),
+                                    "validate", package],
+                                   capture_output=True, text=True, timeout=30)
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        server = self.server("--checkpoint-interval", 0, wizard=True, scenario=package)
+        wizard = self.wizard()
+        self.wizard_command(wizard, "actor 75 1 3 0 0")
+        self.wizard_command(wizard, "teleport 1 1 2 1 0")
+        closer, first = self.client()
+        mover, pending = self.client(WIZARD_TOKEN, actor=2)
+        view = pending["state"]["observation"]
+        start = view["position"]
+        before_tick = view["tick"]
+
+        def reachable_door(frame):
+            cells = frame["state"]["observation"]["visible_cells"]
+            target, = [c["door"] for c in cells if c.get("door") and c["door"]["reachable"]]
+            return target
+
+        target = reachable_door(first)
+        self.assertTrue(target["open"])
+        self.assertTrue(reachable_door(pending)["open"])
+        accepted = self.command(mover, {"type": "act", "action": {"type": "move", "direction": "south"}})
+        self.assertIsNone(accepted["error"])
+        identity = accepted["intentions"][0]["intention"]
+        self.assertEqual(accepted["state"]["observation"]["position"], start)
+        closed = self.act(closer, {"type": "set_door", "door": target["id"], "open": False})
+        self.assertIsNone(closed["error"])
+        self.assertFalse(reachable_door(closed)["open"])
+
+        live = []
+
+        def finished(frame):
+            body = ((frame.get("message") or {}).get("update") or {}).get("body") or {}
+            if body.get("type") == "outcome":
+                live.extend(s["text"] for f in body["facts"]["facts"]
+                            if f["kind"] == "user_message" for s in f["segments"] if "text" in s)
+            return lifecycle(frame, identity, "failed")
+
+        failure = self.frame(mover, finished)
+        self.assertEqual(failure["intentions"], [])
+        self.assertEqual(failure["state"]["observation"]["position"], start)
+        self.assertEqual(failure["state"]["observation"]["tick"], before_tick)
+        cue = "A closed door blocks your step."
+        self.assertEqual(live.count(cue), 1, live)
+
+        def history_rows(client, before=None):
+            client.write(json.dumps({"type": "request", "request": {
+                "type": "history", "before": before, "limit": 50}}))
+            page = self.frame(client, lambda f: (f.get("message") or {}).get("type") == "history")
+            return [entry for entry in page["message"]["page"]["entries"] if cue in entry.get("narration", [])]
+
+        stored = history_rows(mover)
+        self.assertEqual(len(stored), 1, stored)
+        narrated, = stored
+        self.assertEqual(narrated["content"], {"type": "narration"})
+        self.assertEqual(history_rows(mover, narrated["id"]), [])
+        self.assertEqual(history_rows(closer), [])
+        self.assertIsNone(self.request(closer, {"type": "save"})["error"])
+        mover.stop(save=False)
+        closer.stop(save=False)
+        wizard.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", 0, wizard=True, seed=None)
+        owner, _ = self.client(WIZARD_TOKEN, actor=2)
+        self.assertEqual(history_rows(owner), stored)
+
+    def test_queued_step_does_not_blame_a_wall_beside_its_displaced_origin(self):
+        server = self.server("--checkpoint-interval", 0, wizard=True, scenario="two-room")
+        wizard = self.wizard()
+        self.wizard_command(wizard, "actor 75 1 2 1 0")
+        first, _ = self.client()
+        second, _ = self.client(WIZARD_TOKEN, actor=2)
+        accepted = self.command(second, {"type": "act", "action": {
+            "type": "move", "direction": "east"}})
+        self.assertIsNone(accepted["error"])
+        identity = accepted["intentions"][0]["intention"]
+
+        # The ordinary east step was open at admission. Change the starting
+        # position before the actor gets a turn, leaving an actual visible wall
+        # east of the new tile, not in the step that was committed.
+        self.wizard_command(wizard, "teleport 2 1 4 0 0")
+        at_failure = self.request(second, {"type": "snapshot"})
+        view = at_failure["state"]["observation"]
+        def east_cell(observation):
+            pos = observation["position"]
+            east = {**pos, "x": pos["x"] + 1}
+            return next(cell for cell in observation["visible_cells"] if cell["position"] == east)
+
+        self.assertFalse(east_cell(accepted["state"]["observation"]).get("wall", False))
+        self.assertTrue(east_cell(view).get("wall", False))
+
+        messages = []
+
+        def finished(frame):
+            update = (frame.get("message") or {}).get("update") or {}
+            body = update.get("body") or {}
+            if body.get("type") == "outcome":
+                messages.extend(fact for fact in body["facts"]["facts"]
+                                if fact["kind"] == "user_message")
+            return lifecycle(frame, identity, "failed")
+
+        self.act(first, {"type": "wait"})
+        failed = self.frame(second, finished)
+        self.assertEqual(failed["intentions"], [])
+        self.assertEqual(failed["state"]["observation"]["tick"], view["tick"])
+        self.assertEqual(failed["state"]["observation"]["position"], view["position"])
+        def history(client, before=None):
+            client.write(json.dumps({"type": "request", "request": {
+                "type": "history", "before": before, "limit": 50}}))
+            page = self.frame(client, lambda f: (f.get("message") or {}).get("type") == "history")
+            return page["message"]["page"]["entries"]
+
+        reason = "A wall blocks your step."
+
+        def wall_entries(client, before=None):
+            return [entry for entry in history(client, before) if reason in entry.get("narration", [])]
+
+        self.assertNotIn(reason, json.dumps(messages))
+        self.assertEqual(wall_entries(second), [])
+        self.assertEqual(wall_entries(first), [])
+        self.assertIsNone(self.request(first, {"type": "save"})["error"])
+        first.stop()
+        second.stop()
+        wizard.stop()
+        server.stop(save=False)
+        self.server("--checkpoint-interval", 0, wizard=True, seed=None)
+        reopened, _ = self.client(WIZARD_TOKEN, actor=2)
+        self.assertEqual(wall_entries(reopened), [])
 
     def test_acceptance_precedes_effect_and_spectator_receives_ordered_resolution(self):
         self.server(scenario="travel")

@@ -460,6 +460,8 @@ fn bounded_polymorph_prepares_off_ray_shape_without_selecting_or_loading() {
 #[test]
 fn paid_polymorph_identifies_only_immediate_visible_changed_form() {
     let actor = ActorId(1);
+    use crate::scripting::{Audience, MessageSegment};
+    let mut facts = Vec::new();
     // Independent SplitMix64 witnesses: neutral launch/save each consume 3d6.
     // Seed 1: 9 vs 13 -> saved; seed 2: 12 vs 7, seventh word even -> one;
     // seed 5: 14 vs 13, seventh word odd -> two (whole footprint cannot fit).
@@ -564,8 +566,39 @@ fn paid_polymorph_identifies_only_immediate_visible_changed_form() {
                     crate::DeviceActivation::Direction
                 })
             );
+            let lines = game
+                .take_script_report()
+                .gameplay_narration
+                .into_iter()
+                .filter_map(|message| {
+                    if message.audience != Audience::Actor(actor) {
+                        return None;
+                    }
+                    let [MessageSegment::Text(line)] = message.segments.as_slice() else {
+                        panic!("expected one literal owner outcome line");
+                    };
+                    Some(line.clone())
+                })
+                .collect::<Vec<_>>();
+            facts.push((visible, seed, lines));
         }
     }
+    assert_eq!(facts.len(), 6);
+    assert_eq!(
+        facts[4].2, facts[3].2,
+        "a hidden successful transformation must be indistinguishable from hidden resistance"
+    );
+    assert_eq!(
+        facts[4].2, facts[5].2,
+        "a hidden successful transformation must be indistinguishable from a hidden blocked fit"
+    );
+    assert_eq!(
+        facts[1].2,
+        ["You see a figure change shape."],
+        "a discernible paid change should be mentioned without naming a creature or recipe"
+    );
+    assert!(!facts[0].2.contains(&facts[1].2[0]));
+    assert!(!facts[2].2.contains(&facts[1].2[0]));
 }
 
 /// Count the complete ordinary paid path, not fixture creation or assertions.
