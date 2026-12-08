@@ -390,6 +390,9 @@ struct State {
     /// watermark at its capture. Taken by the engine.
     written: Option<(BTreeSet<tor_simulation::RecordId>, tor_simulation::RecordId)>,
 }
+#[cfg(test)]
+type WritePause = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+
 #[derive(Debug)]
 struct Shared {
     state: Mutex<State>,
@@ -397,6 +400,8 @@ struct Shared {
     entry_key: Mutex<Option<(u64, [u8; KEY_LEN])>>,
     #[cfg(test)]
     checkpoint_test: checkpoint_failure_tests::CheckpointTest,
+    #[cfg(test)]
+    write_pause: Mutex<Option<WritePause>>,
     inputs: Arc<Mutex<InputOwnership>>,
     wake: Condvar,
     policy: SavePolicy,
@@ -419,6 +424,21 @@ impl Store {
     pub(crate) fn save_id(&self) -> &str {
         &self.0.save_id
     }
+    /// Hold the next real batch before SQLite starts its own busy timeout.
+    /// The writer is store-local, and dropping the resume sender releases it
+    /// with a retryable failure if a test assertion panics.
+    #[cfg(test)]
+    pub(crate) fn pause_next_write(
+        &self,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (entered, entered_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume) = std::sync::mpsc::channel();
+        let mut slot = self.0.shared.write_pause.lock().unwrap();
+        assert!(slot.is_none(), "write pause already armed");
+        *slot = Some((entered, resume));
+        (entered_rx, resume_tx)
+    }
+
     /// Open a save, or create it from `initial`: the archive, and the region
     /// files its regions so far were built from. Also returns the regions
     /// whose files the save holds.
@@ -537,6 +557,8 @@ impl Store {
         let shared = Arc::new(Shared {
             #[cfg(test)]
             checkpoint_test: checkpoint_failure_tests::CheckpointTest::default(),
+            #[cfg(test)]
+            write_pause: Mutex::new(None),
             inputs: Arc::new(Mutex::new(InputOwnership {
                 known: saved.clone(),
                 pending: BTreeMap::new(),

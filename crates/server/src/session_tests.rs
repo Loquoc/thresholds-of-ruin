@@ -3254,24 +3254,32 @@ fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
     // Retry that same unadmitted request now. A held SQLite writer reservation
     // makes a false early ACK reproducible after the real admission.
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (writer_entered, resume_writer) = store.pause_next_write();
     send(&mut service, &owner, &request);
+    writer_entered.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(service.engine.causal_boundary(actor).unwrap(), before + 1);
     assert!(service.engine.rogue_run_report(actor).is_some());
     let target = service.engine.save_status().accepted_sequence;
     assert!(target > service.engine.save_status().durable_sequence);
-    // The handler also polls saves. If the writer failed before it returned,
-    // the correlated error is already in this first drain.
-    let mut replies = drain(&mut owner);
-    assert!(!replies.iter().any(is_quit_ack));
+    let has_quit_reply = |m: &ServerMessage| {
+        is_quit_ack(m)
+            || matches!(m, ServerMessage::Error { request_id: Some(id), .. } if id == "quit")
+    };
+    assert!(!drain(&mut owner).iter().any(has_quit_reply));
     wait_overdue(&service);
+    assert!(store.status().error.is_none());
+    assert_eq!(service.pending_saves.len(), 1);
     send(&mut service, &owner, &request);
-    replies.extend(drain(&mut owner));
-    assert!(!replies
-        .iter()
-        .any(|m| is_quit_error(m, ErrorCode::SaveBehind) || is_quit_ack(m)));
+    assert!(!drain(&mut owner).iter().any(has_quit_reply));
+    assert_eq!(
+        service.pending_saves.len(),
+        1,
+        "an in-flight retry coalesces"
+    );
     assert_eq!(store.status().accepted_sequence, target);
-    // Keep the lock until the write times out. The accepted quit must not
-    // turn a storage failure into an acknowledgment.
+    // Both requests are accounted for before SQLite starts counting down.
+    // Keep the lock until the actual write times out: no false durable ACK.
+    resume_writer.send(()).unwrap();
     let blocked = Instant::now();
     while service.engine.save_status().error.is_none() {
         assert!(
@@ -3281,7 +3289,7 @@ fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
         std::thread::sleep(Duration::from_millis(10));
     }
     service.poll_saves();
-    replies.extend(drain(&mut owner));
+    let replies = drain(&mut owner);
     assert!(!replies.iter().any(is_quit_ack));
     let errors: Vec<_> = replies
         .iter()

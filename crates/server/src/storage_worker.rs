@@ -127,6 +127,17 @@ pub(super) fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
         let mut commit_ms = 0;
         let mut write_ms = 0;
         let outcome = encoded.and_then(|encoded| {
+            #[cfg(test)]
+            {
+                let pause = shared.write_pause.lock().unwrap().take();
+                if let Some((entered, resume)) = pause {
+                    entered.send(()).map_err(|_| SaveFailure::Retryable)?;
+                    resume
+                        .recv_timeout(Duration::from_secs(15))
+                        .map_err(|_| SaveFailure::Retryable)?;
+                }
+            }
+
             crate::process_diagnostics::save_barrier(
                 test_barrier.as_deref(),
                 Duration::from_secs(30),
