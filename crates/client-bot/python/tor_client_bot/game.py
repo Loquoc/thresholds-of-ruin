@@ -589,6 +589,11 @@ class Turn:
                     yield Equip(item, slot)
 
     @property
+    def level_name(self) -> str | None:
+        """The displayed level name, when the scenario supplies one."""
+        return self._view.get("level_name")
+
+    @property
     def tick(self) -> int:
         return int(self._view["tick"])
 

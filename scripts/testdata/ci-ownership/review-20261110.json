@@ -553,9 +553,9 @@
     {
       "owner": "test_save_backpressure_process.SaveBackpressure",
       "resource": "application",
-      "assertion_review": "ProcessTestCase launches real server/headless clients, holds SQLite exclusively and checks queued-save/held-command release and durability.",
+      "assertion_review": "ProcessTestCase launches real server/headless clients, holds the save writer and checks explicit-save deadlines, command rejection and recovery.",
       "witness_methods": [
-        "test_lagging_storage_answers_save_behind_and_holds_commands"
+        "test_lagging_storage_rejects_new_commands_while_saving_is_overdue"
       ]
     },
     {

@@ -1,0 +1,280 @@
+# Server bug register
+
+Record what the client observed, what the server was expected to do, and the
+build, seed, tick or saved position needed to reproduce it. Keep the smallest
+available trace or save on the development machine. Link a related issue or
+fix when available. A workaround belongs in the same entry. Keep the entry
+open until a server-side explanation or fix has been checked against the
+reproduction. If the cause proves to be elsewhere, record that finding here.
+
+## Server fixes
+
+### Seed 4104 stops with no activity and admission open
+
+**Fixed a trapdoor-entry livelock reproduced on revision `7b71fad1`.** In the bundled
+Rogue scenario on the Windows release server, the last westward move resolved.
+After 9,996 actions the bot was alive on reported floor 24 with 79/79 HP.
+Its next decision never arrived. The baseline and two weapon-choice trials
+stopped at tick 1,064,861.
+
+To reproduce, run `scripts/rogue_o_matic_cohort.py` with seed 4104 on that
+revision, the bundled scenario, a fresh output directory and a budget above
+9,996. Alternatively, reopen a private copy of the stalled campaign save.
+The restored observation showed `ready=False`, admission open, no activity,
+and no resume or cancel offer. On a second copy the server confirmed a Wait.
+Three subsequent observations one second apart still showed it queued at
+the same tick. The expected next observation is a later decision, a terminal
+state, or a disclosed reason the simulation is waiting.
+
+A direct engine replay from durable sequence 48,656 selected autonomous
+actor 205. Each of six successive scheduler turns admitted a fresh AI
+decision and recorded `IntentionFailed { cause: Simulation }`. Their
+intention IDs ran from 24,296 to 24,301. All six left the clock at
+1,064,861 and actor 205 next in line. The engine therefore keeps recording
+failed work while the player waits. This also happens without a queued
+player Wait or a connected client.
+
+An instrumented replay located the refusal. Actor 205 chooses Move South
+from (17, 5, 0) to (17, 6, 0) in region 227. Move preparation succeeds.
+During commit, the protagonist enters a scope governed by the Amulet
+retrieval policy. The placement search returns no candidates and
+`retrieval_entry` returns `GameError::InvalidLocation`. That search starts
+at the protagonist's arrival cell and returns an empty list if the cell is
+outside the set of supported ground at z = 0. The AI move is rolled back,
+and the scheduler selects the same actor again.
+
+The original save has the player falling through an open trapdoor from
+region 228 into region 237 at (18, 3, 1). The destination is one cell above
+ground. Retrieval now follows the open downward path within the arrival
+region before searching its connected, supported ground. A wall in that
+column still blocks placement. Ground-level entries keep the same candidate
+set and seeded choice.
+
+The saved journal contains 264 failed moves after its last checkpoint.
+Both checkpoint validation and journal replay use the historical entry
+rule when verifying a recorded failure. Live actions use the new rule.
+
+With the fix applied to the matching format-83 server, the original save
+reopened. A queued Wait returned a decision at tick 1,065,001. Three more
+Wait actions reached 1,065,301. The ten new durable journal records include
+the relocation of item 224 to (11, 2, 0) in region 237 at tick 1,064,892.
+A [fresh seed 4104 campaign](rogue-o-matic-findings.md#tracking-the-dungeon-floor-after-a-trapdoor-fall)
+subsequently escaped with the Amulet.
+
+[Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
+[Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
+
+### Seed 4105 times out observing the floor after a confirmed ascent
+
+On the format-83 Windows debug server built from the merged main at
+`6cac6c02`, two independent restores of the same player-ready save
+reproduced a client error. The player stood on the floor 21 upstairs
+at tick 1,022,391, at 50/54 HP with a troll adjacent. The server
+confirmed one upward move. The Python bot's next observation reported
+`Could not refresh observation: UnknownOutcome`. A close attempt also
+reported a visual observation timeout. The expected result is a
+player-ready observation on floor 20 or a disclosed action failure.
+
+On separate copies of the same save, striking the troll or dropping
+a scroll first allowed 35 decisions, including a later ascent in each
+branch. The uninterrupted campaign crossed these stairs many times
+before a similar client error at a different tick. A third restore measured a 0.02-second admission and a
+10.02-second observation timeout. Reading the subsequently saved journal
+confirmed that the player crossed from region 186 to region 174 at tick
+1,022,426. The simulation continued through tick 1,022,491. A fourth
+restore with transport timing showed no server update for 13.56 seconds
+after the observation request. The bot had already expired its 10-second
+deadline. Retrying an observation on that session immediately requested a
+reconnect.
+
+The timed-out binary was built with development optimization disabled
+for the workspace and dependencies. A diagnostic build from the same
+merge using the repository's normal development optimization completed
+the ascent. The first floor 20 observation returned after 0.84 seconds
+and the player was ready after 1.05 seconds. Region-residency planning
+accounted for 775 ms across 21 calls in the 835 ms simulation step.
+This localizes the bulk of that step. It does not measure exactly how the
+unoptimized binary spent its 13.56 seconds.
+
+An ordinary northward portal crossing on seed 4105 entered the same
+destination region (174) from region 177 at tick 909,411. Using the same
+unoptimized binary, the client saw the destination after 0.34 seconds
+and was ready after 0.56 seconds. The stair replay entered region 174
+from 186 at another tick. Both movements were revisits. These samples
+control for the destination, but the surrounding active regions and
+actors differ.
+
+The synchronous dependency-planning call exists before the October 28
+commit `f28a0502`, which introduced the region contribution index.
+Holding the optimized diagnostic build and stair save fixed, using the
+older scanning path in place of the index reduced time to the first
+destination observation from 0.88 seconds to 0.47 seconds. In the indexed
+run, computing actors' sight-region dependencies took 670 ms across 230
+calls. This identifies a cost of the indexed path on that save. The
+original measurement predates [PR #183](https://github.com/Loquoc/thresholds-of-ruin/pull/183),
+which removes two causes of cold index rebuilds. Applying just those two
+changes to the instrumented build reduced sight-region calculations
+from 230 to 181 on the identical ascent. The older scanning path needed
+29. All three runs called the residency planner 21 times. The expensive
+difference was the work inside those calls. The simulation thread settles
+these dependencies before checking whether residency already matches
+the requested regions. The asynchronous preloader prepares region data
+separately.
+
+On current main at `fc77f1c3` (PR #183), the normal development build
+completed both saved crossings. From command submission, the client first
+observed floor 20 after 1.17 seconds on the ascent and could act after
+1.38 seconds. On the ordinary portal replay it observed region 174 and
+could act after 0.20 seconds. These are single real-client runs with a
+0.20-second polling interval. The latency difference remains open. The
+two saves cannot identify a cost specific to stair movement.
+
+Instrumenting the index on the same main revision exposed the difference.
+After submission, the ascent invalidated an existing index four times at
+tick 1,022,391. Each mutation frame marked both world and residency changed.
+The rebuilds visited all 27, 51, 55 and 53 actor rows respectively, for 186
+row refreshes across those four rebuilds. The ordinary portal invalidated
+the index twice, refreshing 31 actor rows each time (62 total). One frame
+marked only residency changed. The other marked both world and residency
+changed. These counts exclude server startup and incremental updates.
+They measure repeated planning work, not disk latency.
+
+**Fixed by computing sight and reach when a source region becomes active.**
+The contribution index groups live actors by source region. Each actor's
+geometry is computed on first use and reused for the certified lifetime of
+its row. Cold rebuilds still reconstruct the inexpensive dependency edges,
+including the load-only edges for falls. A loaded but inactive actor needs
+no sight calculation. The reference planner remains available to check
+active and loaded region sets.
+
+Replaying the two saved positions with the same 20-ms client polling
+interval, the first destination observation on the stairs took 1.50 seconds
+on `fc77f1c3` and 0.49 seconds with the fix. The next decision took 1.55
+and 0.53 seconds respectively. On the ordinary portal it took 0.11 and
+0.09 seconds to reach the next decision. Both builds reached the same
+destination cells and decision ticks (1,022,491 and 909,511). These are
+single Windows development-build comparisons, not release benchmarks.
+
+### Seed 4108 returned unknown outcomes on ordinary moves
+
+Three native campaign runs against the format-83 development server
+reported an unknown outcome when submitting a move. The candidate's
+first run was retreating east on floor 6 at tick 420,045. Its repeat was
+exploring northeast on floor 1 at tick 35,432. The control was heading
+northeast toward stairs on floor 4 at tick 255,737. All three commands
+were horizontal. No move was resubmitted. The three servers logged delayed saves. The durable journals stopped at
+ticks 420,045, 35,090 and 255,737, respectively, before recording the
+player's final command. This leaves admission in the original sessions
+unknown. All three original request IDs had no receipt after a cold restore.
+Replaying each exact decision on both the historical server and main at
+`fc77f1c3` confirmed all six moves within 16 ms. For the second run, three
+previously confirmed movements reconstructed the missing 342 ticks. The
+player's tick and cell matched the original trace before each submission.
+
+The server's save gate can reproduce the failure at tick 35,432. On a copy
+of that save, arm the test writer barrier, set the save target to 1 ms,
+maximum lag to 1,000 ms and idle delay to zero, and leave the client's
+ordinary ten-second deadline in place. While the writer was blocked but
+within the maximum lag, the northeast move returned promptly and the player
+was ready at tick 35,574 within 0.11 seconds. Once saving was overdue, the
+same request timed out twice. Releasing the barrier with the peer connected
+produced a confirmed receipt and advanced the player to tick 35,574.
+Disconnecting the peer before release left the player at 35,432 with no
+receipt. A read-only journal check found exactly one admission in the first
+case and none in the second. The original runs
+logged save lag but lack the timing needed to attribute each timeout to it.
+The silent hold dates to `9cf02c32`. The later change `bc5b08ae` bounded
+the queue and discarded held requests when their peers disconnected.
+
+**Fixed at command and attachment admission.** The session still answers
+existing receipts and read-only queries. Before a fresh write can commit,
+it checks the writer's existing overdue status. An overdue write receives
+a correlated `SaveBehind` rejection and cannot execute later. The runner
+continues pausing autonomous simulation while saving is overdue. There is
+no separate queue of commands to manage on recovery or disconnection.
+
+On the saved floor-1 position at tick 35,432 the old server returned an
+unknown outcome after ten seconds. The fixed server returned `save_behind`
+within 31 ms in both overdue trials. Keeping the writer blocked beyond the
+client deadline and then waiting for durability left the player at the
+original cell and tick. One fresh northeast move reached tick 35,574. Its
+journal contained exactly one admission and one start for that move.
+Under normal storage conditions all three original seed-4108 moves
+reached their expected next decision on the fixed server.
+
+## Investigated reports
+
+### Concurrent Rogue campaigns lost their local connections
+
+On Windows on December 7, 2026, local bot clients on several independent
+seeds reported `UnknownOutcome` while refreshing an observation. Subsequent
+server starts exceeded the cohort runner's 15-second listener deadline.
+One new process began loading its scenario at 08:40:10 local time and
+finished that stage 905 seconds later. Windows recorded entry into Modern
+Standby at 08:40:11 and exit at 08:55:12, followed immediately by another
+standby interval lasting an hour. The first interval accounts for the
+startup timing gap. The client errors alone cannot identify the state of
+each interrupted campaign.
+
+These runs are excluded from victory and defeat counts. On the same host
+after waking, a fresh seed 5101 server reached its listener in 13.8 seconds
+and accepted ordinary actions. For the repeat study, the campaigns run
+serially with a temporary Windows system-awake request scoped to the jobs.
+An endpoint that still stalls while the host is awake needs its own trace.
+
+### Seed 43 close deadline with six entries pending
+
+**The requested entries reached disk in both original seed-43 runs.** A
+read-only reopen of the default-deadline database found contiguous journal
+sequences 0 through 6. The 45-second server-deadline trial contained 0
+through 8. Both databases passed SQLite integrity checking. The historical
+server reopened a private copy of each.
+
+On the retained historical binary and stair-blocker fixture, stop the
+seed-43 run after checking that Dislocating Strike moved the opponent.
+A fresh run closed successfully with sequence 6 visible by 0.19 seconds.
+Arming the server's test writer barrier before the first action reproduced
+the original close error (saved through 0, needs 6). Holding the barrier
+for 12 seconds, then releasing it, made sequence 6 visible in a new SQLite
+connection within 80 ms. These are single-run timings.
+
+The server's default explicit-save reply budget is five seconds. Expiry
+reports the backlog and leaves the save queued. The native bot client
+allows ten seconds for close, explaining why a 45-second server budget can
+surface a client timeout first. The historical databases settle the
+durability question. The original runs lack writer-stage timings, so the
+specific reason for their delay under build load remains unknown.
+[Original close observations](rogue-o-matic-findings.md#save-lag-at-close)
+
+## Verified historical fixes
+
+### Seed 49 queues an ordinary move on the amulet return
+
+**The eastward move reproduced the duplicate event receipt defect.**
+On a copy of the floor-6 return save at revision `b28c8e90`, the engine
+selected player 1 at tick 1,168,384 and durable sequence 68,873. The
+simulation completed Move East. Before publication, the server tried to
+seal participant receipts and found that receipt index 0 for player 1
+already existed. It returned `InvalidArchive` and left the move queued.
+Cancelling and immediately resubmitting reproduced the error. Waiting
+before moving changed the outcome, as reported in the original campaign.
+
+Applying the receipt-order fix to the matching historical engine allowed
+the original admission (intention 34,420) to commit on a fresh save copy.
+The character crossed the region boundary from (25, 3, 0) in region 52
+to (0, 3, 0) in region 53. After flushing and reopening the copy,
+the player observation matched and the durable sequence was 68,874 at
+tick 1,168,800. Main already seals participant receipts before adding
+observer receipts on this path.
+[Campaign observations](rogue-o-matic-findings.md#current-main-reconciliation)
+
+### Duplicate event receipts stalled a wand, descent and scroll read
+
+**Fix verified on matching format-37 saves.** Replays for seeds 47
+(teleport-away wand), 49 (floor-11 descent) and 42 (scroll read) traced
+three superficially different stalls to the same event-history check.
+Sealing participant receipts before recording the observer event allowed
+the original actions to resolve. Reopening the scroll save confirmed a
+single execution of the original admission. The independent floor-6 replay
+above confirms the same defect on an ordinary region-crossing move.
+[Replay evidence and regression coverage](rogue-o-matic-findings.md#replaying-the-stalled-campaigns)

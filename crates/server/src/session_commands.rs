@@ -437,6 +437,7 @@ impl Service {
         branch: &BranchId,
         command: DecodedCommand,
     ) -> Result<ProcessedRequest, Failure> {
+        self.require_write_capacity()?;
         let display_boundary = match command.display_basis() {
             Some(revision) => Some((self.query_boundary(caller.id, revision)?, revision)),
             None => None,

@@ -3105,8 +3105,9 @@ fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
     let path = storage.path().join("rogue-quit.db");
     let policy = crate::SavePolicy {
         checkpoint_interval: 0,
-        target_interval: Duration::from_secs(30),
-        max_unsaved_age: Duration::from_secs(60),
+        target_interval: Duration::from_millis(20),
+        max_unsaved_age: Duration::from_millis(40),
+        idle_interval: Duration::ZERO,
         ..Default::default()
     };
     let actor = ActorId(1);
@@ -3187,8 +3188,71 @@ fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
     }
     assert_eq!(service.engine.causal_boundary(actor).unwrap(), before);
 
-    // A held SQLite writer reservation makes a false early ACK reproducible.
+    let store = service.flush_handle().unwrap();
+    store.flush().unwrap();
     let writer = rusqlite::Connection::open(&path).unwrap();
+    let wait_overdue = |service: &Service| {
+        let started = Instant::now();
+        while !service.saving_overdue() {
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "save never became overdue"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    // An ordinary journal write puts the real writer behind before any quit
+    // is admitted. Fresh quit must not end the run or manufacture a receipt.
+    let observed = &service.clients[&owner.id]
+        .last_observation
+        .as_ref()
+        .unwrap()
+        .state;
+    let snapshot = observed.snapshot.clone();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    service.handle(
+        owner.id,
+        "seed-save-lag".into(),
+        Request::Command {
+            context: input.clone(),
+            branch: service.engine.branch().clone(),
+            command: Command::Annotate {
+                anchor: tor_protocol::Anchor::State { snapshot },
+                text: "hold the real writer".into(),
+                source: tor_protocol::ClientSource::User,
+                audience: tor_protocol::Audience::Private,
+                category: tor_protocol::AnnotationCategory::Note,
+            },
+        },
+    );
+    assert!(drain(&mut owner)
+        .iter()
+        .any(|m| matches!(m, ServerMessage::Ack {
+        request_id, .. } if request_id == "seed-save-lag")));
+    wait_overdue(&service);
+    let before = service.engine.causal_boundary(actor).unwrap();
+    let accepted = store.status().accepted_sequence;
+    send(&mut service, &owner, &request);
+    let blocked = drain(&mut owner);
+    assert!(
+        blocked
+            .iter()
+            .any(|m| is_quit_error(m, ErrorCode::SaveBehind)),
+        "{blocked:?}"
+    );
+    assert!(!blocked.iter().any(is_quit_ack));
+    assert!(service.engine.rogue_run_report(actor).is_none());
+    assert_eq!(service.engine.causal_boundary(actor).unwrap(), before);
+    assert_eq!(store.status().accepted_sequence, accepted);
+    writer.execute_batch("ROLLBACK").unwrap();
+    store.flush().unwrap();
+    service.poll_saves();
+    drain(&mut owner);
+    assert!(!service.saving_overdue());
+
+    // Retry that same unadmitted request now. A held SQLite writer reservation
+    // makes a false early ACK reproducible after the real admission.
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     send(&mut service, &owner, &request);
     assert_eq!(service.engine.causal_boundary(actor).unwrap(), before + 1);
@@ -3199,6 +3263,13 @@ fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
     // the correlated error is already in this first drain.
     let mut replies = drain(&mut owner);
     assert!(!replies.iter().any(is_quit_ack));
+    wait_overdue(&service);
+    send(&mut service, &owner, &request);
+    replies.extend(drain(&mut owner));
+    assert!(!replies
+        .iter()
+        .any(|m| is_quit_error(m, ErrorCode::SaveBehind) || is_quit_ack(m)));
+    assert_eq!(store.status().accepted_sequence, target);
     // Keep the lock until the write times out. The accepted quit must not
     // turn a storage failure into an acknowledgment.
     let blocked = Instant::now();
@@ -3304,6 +3375,7 @@ fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
     assert!(receipt.entry_id().is_some());
     assert!(!drain(&mut owner).iter().any(is_quit_ack));
     assert!(service.pending_saves.is_empty());
+    drop(store);
     drop(service);
 
     let mut reopened = Service::new(Engine::open(&path, Scenario::two_room(0)).unwrap());

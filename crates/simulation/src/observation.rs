@@ -2000,6 +2000,7 @@ impl Game {
         &self,
         id: ActorId,
     ) -> (BTreeSet<RegionId>, Vec<RegionId>) {
+        crate::diagnostics::streaming_actor_region_query();
         let compute = || (self.reach_regions(id), self.perception_scene_regions(id));
         let cached = self.scene_witness(id).ok().and_then(|witness| {
             self.lifecycle

@@ -15,6 +15,7 @@ from rogue_retreat import route_around_danger
 DETOUR_STOCK = {"potion": 4, "scroll": 4, "wand": 2}
 LOOT_CLASSES = {"amulet", "armor", "coin", "food", "potion", "ring", "scroll", "tool", "wand", "weapon"}
 HEALING_RESERVE_PER_KIND = 2
+NEARBY_ARROW_STEPS = 6
 
 
 def useful_loot(item: Item) -> bool:
@@ -236,10 +237,10 @@ def route_to_loot(turn: Turn, memory: FloorMap, goals: LootGoals, danger: Set[st
                   guarded: Set[str], recovery: ArrowRecovery) -> tuple[Action, str] | None:
     avoid = danger | guarded
     recovery.proposed = None
-    arrows = set()
+    remembered = set()
     if goals.recover_arrows:
         remembered = remembered_item_destinations(turn, memory, lambda item: item.identity == "item.weapon.arrow")
-        arrows = remembered - guarded - recovery.guards.keys()
+    arrows = remembered - guarded - recovery.guards.keys()
     if goals.weapons and (route := memory.route_avoiding_traps(turn, goals.wanted, avoid=avoid)):
         step, goal = route
         if goal in arrows:
@@ -249,12 +250,16 @@ def route_to_loot(turn: Turn, memory: FloorMap, goals: LootGoals, danger: Set[st
         return action, "seek_item"
     # Collect nearby supplies before setting out for distant ammunition.
     if arrows and (goals.nearby or goals.supplies):
-        if trip := recovery.approach(turn, memory, arrows, avoid, max_steps=6):
+        if trip := recovery.approach(turn, memory, arrows, avoid, max_steps=NEARBY_ARROW_STEPS):
             return trip
     if goals.nearby and (action := memory.toward_avoiding_traps(turn, goals.nearby, avoid=avoid, max_steps=2)):
         return action, "seek_supplies"
     if goals.supplies and (action := memory.toward_avoiding_traps(turn, goals.supplies, avoid=avoid, max_steps=3)):
         return action, "seek_supplies"
     if arrows:
-        return recovery.approach(turn, memory, arrows, avoid)
+        # Several spent arrows can lie beyond the same guard. While an
+        # interrupted pile remains on this floor, try only nearby alternatives.
+        guarded_pile = not remembered.isdisjoint(recovery.guards)
+        return recovery.approach(turn, memory, arrows, avoid,
+                                 max_steps=NEARBY_ARROW_STEPS if guarded_pile else None)
     return None

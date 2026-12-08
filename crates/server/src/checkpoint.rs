@@ -277,7 +277,11 @@ fn replay_private_boundary(game: &mut Game, record: &Record) -> Result<(), Failu
         }
         JournalContent::IntentionFailed { intention, .. }
         | JournalContent::IntentionContinuationFailed { intention, .. } => {
-            let execution = game.execute_next_intention().ok_or_else(invalid_archive)?;
+            let Some(tor_simulation::CandidateStep::Settled(execution)) =
+                game.replay_failed_intention_for_host()
+            else {
+                return Err(invalid_archive());
+            };
             if execution.intention.id != *intention
                 || execution.intention.actor != SimActor(record.entry.actor.0)
                 || execution.outcome.is_ok()

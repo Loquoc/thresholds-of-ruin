@@ -524,7 +524,7 @@ mod tests {
             .any(|m| matches!(m, ServerMessage::RogueReport {
             request_id, ..
         } if request_id == "small")));
-        assert!(service.is_connected(owner.id));
+        assert!(owner.close.borrow().is_none());
     }
 
     #[test]

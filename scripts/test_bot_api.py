@@ -228,6 +228,32 @@ class BotApiTests(unittest.TestCase):
         observe()
         self.assertFalse(memory.is_dead_end("end"))
 
+    def test_route_respects_an_unnamed_body_until_it_leaves_the_passage(self):
+        cells = [{"key": str(x), "position": {"x": x, "y": 0, "z": 0}, "wall": False,
+                  "stairs_up": False, "stairs_down": False} for x in range(4)]
+        body = {"id": "other", "name": "", "position": cells[2]["position"]}
+        memory = FloorMap()
+        for actors in ([body], []):
+            turn = Turn({"state": {"observation": {"visible_cells": cells, "visible_actors": actors,
+                                                   "self_target": "player"}}, "readiness": {}})
+            memory.observe(turn)
+            for target in ("2", "3"):
+                with self.subTest(occupied=bool(actors), target=target):
+                    expected = None if actors else Move(Direction.EAST)
+                    self.assertEqual(memory.toward(turn, {target}), expected)
+
+    def test_distant_diagonal_cannot_cut_a_corner_occupied_by_a_creature(self):
+        cells = [{"key": f"{x},{y}", "position": {"x": x, "y": y, "z": 0}, "wall": False,
+                  "stairs_up": False, "stairs_down": False}
+                 for x, y in ((0, 0), (1, 0), (2, 0), (1, 1), (2, 1))]
+        body = {"id": "guard", "name": "guard", "position": cells[2]["position"]}
+        turn = Turn({"state": {"observation": {"visible_cells": cells, "visible_actors": [body],
+                                               "self_target": "player"}}, "readiness": {}})
+        memory = FloorMap()
+        memory.observe(turn)
+        self.assertIsNone(memory.toward(turn, {"2,1"}, max_steps=2))
+        self.assertEqual(memory.toward(turn, {"2,1"}, max_steps=3), Move(Direction.EAST))
+
     def test_exploration_prefers_a_frontier_and_respects_excluded_routes(self):
         cells = [{"key": key, "position": {"x": x, "y": y, "z": 0}, "wall": wall,
                   "stairs_up": False, "stairs_down": False}
