@@ -63,14 +63,10 @@ fn hash(p: vec3<f32>) -> f32 {
     return fract(q.x * q.y * q.z * (q.x + q.y + q.z));
 }
 
-fn vnoise(p: vec3<f32>) -> f32 {
+fn vnoise_hashed(p: vec3<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    if (baked_noise()) {
-        // One filtered read between lattice texels equals the eight-corner mix.
-        return textureSampleLevel(cave_lattice, cave_noise_sampler, (i + u + vec3(0.5)) / 32.0, 0.0).r;
-    }
     return mix(
         mix(mix(hash(i + vec3(0.0, 0.0, 0.0)), hash(i + vec3(1.0, 0.0, 0.0)), u.x),
             mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), u.x), u.y),
@@ -79,15 +75,29 @@ fn vnoise(p: vec3<f32>) -> f32 {
         u.z);
 }
 
+fn vnoise(p: vec3<f32>) -> f32 {
+    if (baked_noise()) {
+        let i = floor(p);
+        let f = fract(p);
+        let u = f * f * (3.0 - 2.0 * f);
+        // One filtered read between lattice texels equals the eight-corner mix.
+        return textureSampleLevel(cave_lattice, cave_noise_sampler, (i + u + vec3(0.5)) / 32.0, 0.0).r;
+    }
+    return vnoise_hashed(p);
+}
+
 fn fbm(p: vec3<f32>) -> f32 {
     if (baked_noise()) {
         return textureSampleLevel(cave_sums, cave_noise_sampler, p / 16.0, 0.0).r;
     }
+    // Runtime-opaque trip count (always 4 since camera.w >= 0) keeps DXC from
+    // unrolling 4 octaves x 8 hashes at every fbm call site in the 18-biome shader.
+    let octaves = select(4, 1, cave.camera.w < -1.0);
     var sum = 0.0;
     var amp = 0.5;
     var q = p;
-    for (var i = 0; i < 4; i++) {
-        sum += amp * vnoise(q);
+    for (var i: i32 = 0; i < octaves; i = i + 1) {
+        sum += amp * vnoise_hashed(q);
         q = q * 2.07 + vec3(13.7, 7.1, 3.3);
         amp *= 0.5;
     }
@@ -252,7 +262,8 @@ fn eval_surface(
     var roughness_override = -1.0;
     var reflectance_override = -1.0;
 
-    if (mode == 15) {
+    switch (mode) {
+    case 15: {
         // City sewer: damp moss-stained coursed sewer brick walls with algae
         // tide-lines and weeping seepage, plus wet mossy flagstones and dark
         // reflective drainage channels underfoot.
@@ -322,7 +333,8 @@ fn eval_surface(
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
             reflectance_override = mix(0.38, 0.78, max(puddle, in_gutter));
         }
-    } else if (mode == 16) {
+    }
+    case 16: {
         // Bioluminescent fungal grotto: damp slate-limestone laced with glowing
         // teal & violet mycelium networks and luminous spore-ring patches.
         let coarse = fbm(wp * 0.78 + vec3(4.2, 1.7, 8.1));
@@ -352,7 +364,8 @@ fn eval_surface(
             let floor_rough = mix(0.84, 0.46, wet);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
-    } else if (mode == 17) {
+    }
+    case 17: {
         // Carved obsidian sanctum: razor-crisp glossy volcanic-glass monoliths,
         // conchoidal glass fracture arcs, and hairline ember-violet mineral fissures.
         let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
@@ -401,7 +414,8 @@ fn eval_surface(
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
             reflectance_override = mix(0.38, 0.76, joint);
         }
-    } else if (mode == 12) {
+    }
+    case 12: {
         // Excavated mine rock & timber workings: dark pickaxe-scarred bedrock,
         // glinting copper/pyrite ore veins, compacted mine dirt & gravel, and
         // weathered wooden rail sleepers with twin iron mine-cart rails.
@@ -463,7 +477,8 @@ fn eval_surface(
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
             reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
         }
-    } else if (mode == 13) {
+    }
+    case 13: {
         // Burrowed earthen warren: dark-loam & packed-clay subterranean soil,
         // layered clay strata, small warm soil pebbles, dark fibrous root webs,
         // and trampled dirt floor.
@@ -501,7 +516,8 @@ fn eval_surface(
             let floor_rough = mix(0.95, 0.74, damp_clay * 0.55);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
-    } else if (mode == 14) {
+    }
+    case 14: {
         // Ancient ossuary catacombs: dry pale bone-chalk tufa walls carved with
         // tiered arched burial loculi (alcoves) holding stacked ossuary silhouettes,
         // and worn crypt flagstones & memorial ledger-stones on the floor.
@@ -573,7 +589,8 @@ fn eval_surface(
             detail_grad += vec3(bx, 0.0, bz) * 1.25 * floor_w;
             roughness_override = 0.90;
         }
-    } else if (mode == 8) {
+    }
+    case 8: {
         // Glacial ice cavern: translucent-feeling arctic blue-cyan ice strata,
         // hairline thermal fractures, glossy frozen pools, and matte snow rime.
         let strata = fbm(vec3(wp.x * 0.6, wp.y * 1.4, wp.z * 0.6) + vec3(2.3, 1.1, 7.4));
@@ -611,7 +628,8 @@ fn eval_surface(
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
             reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
         }
-    } else if (mode == 9) {
+    }
+    case 9: {
         // Red canyon sandstone: dramatic warped Navajo sedimentary strata
         // (terracotta, ochre, cream, ironstone) and wind-rippled desert sand.
         let warp = fbm(wp * 0.55 + vec3(4.1, 0.8, 6.2));
@@ -645,7 +663,8 @@ fn eval_surface(
             detail_grad += vec3(ripple_slope * 0.85, 0.0, ripple_slope * 0.50) * 1.45 * floor_w;
             roughness_override = mix(0.90, 0.95, drift_mask);
         }
-    } else if (mode == 10) {
+    }
+    case 10: {
         // Overgrown mossy granite barrow/crypt: coarse speckled granite blocks
         // (quartz/feldspar/biotite grain) with lush emerald moss in joints.
         let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
@@ -701,7 +720,8 @@ fn eval_surface(
             let floor_rough = mix(0.80, 0.94, floor_moss);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
-    } else if (mode == 11) {
+    }
+    case 11: {
         // Forged ironworks vault: riveted dark-iron wall plates with brushed
         // steel sheen, oxidized rust/verdigris patina, and tread-plate decking.
         let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
@@ -760,7 +780,8 @@ fn eval_surface(
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
             reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
         }
-    } else if (mode == 7) {
+    }
+    case 7: {
         // Monumental threshold ruin slate (inspired by the loading-screen worked
         // stone): heavy weathered charcoal-slate ashlar with chipped edges,
         // stepped base plinth, fractured flagstones, dusty violet crevices, and
@@ -840,7 +861,8 @@ fn eval_surface(
             let floor_rough = mix(0.96, mix(0.80, 0.58, smoothstep(0.32, 0.72, weather)), joint);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
-    } else if (mode == 6) {
+    }
+    case 6: {
         // Ancient dressed ashlar blocks and worn cistern paving.
         // World-space bed joints continue cleanly across mesh chunks.
         let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
@@ -917,7 +939,8 @@ fn eval_surface(
             let floor_rough = mix(0.96, mix(0.84, 0.66, wear * 0.6), joint);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
-    } else if (mode == 1 || mode == 5) {
+    }
+    case 1, 5: {
         // Coursed stone masonry (Haunted Chapel, Rogue dungeon, Grey Nave).
         let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
         let broad = fbm(wp * 0.65 + vec3(5.3, 2.1, 8.7));
@@ -983,7 +1006,8 @@ fn eval_surface(
             let floor_rough = mix(0.96, mix(0.84, 0.68, smoothstep(0.35, 0.72, broad)), joint);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
-    } else if (mode == 2) {
+    }
+    case 2: {
         // Planked timber walls and wide waxed floorboards (Haunted Chapel Vestry).
         let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
         if (floor_w < 1.0) {
@@ -1061,7 +1085,8 @@ fn eval_surface(
             let floor_rough = mix(0.92, 0.50 + 0.18 * (1.0 - grain), board_mask);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
-    } else if (mode == 3) {
+    }
+    case 3: {
         // Natural karst limestone cave: fluted flowstone ribs, warm calcite mineral
         // veins, travertine rimstone floor terraces, dissolution crevices, damp sheen.
         let strata_warp = fbm(wp * 0.55 + vec3(3.1, 0.7, 5.4));
@@ -1117,7 +1142,8 @@ fn eval_surface(
             let floor_refl = mix(0.32, 0.64, wet);
             reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
         }
-    } else if (mode == 4) {
+    }
+    case 4: {
         // Cooled volcanic tube: vesicular charcoal basalt, cooling fractures,
         // layered pahoehoe ropy floor folds with glassy crests, streaky iron-oxide rust,
         // and powdery pale volcanic ash in crevices.
@@ -1175,7 +1201,8 @@ fn eval_surface(
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
             reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
         }
-    } else {
+    }
+    default: {
         // Default sculpted crystal cave (mode == 0).
         if (floor_w < 1.0) {
             let broad = fbm(wp * 0.45);
@@ -1214,7 +1241,7 @@ fn eval_surface(
             detail_grad += vec3((fine_grit - 0.5) * 0.85 + gravel * 0.5, 0.0, (rock_mix - 0.5) * 0.85 + gravel * 0.5) * floor_w;
         }
     }
-
+    }
 
     return SurfaceSample(
         mix(wall, ground, floor_w),
@@ -1229,7 +1256,8 @@ fn eval_surface(
 
 fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
     let face_u = select(wp.x, wp.z, abs(n.x) > 0.5);
-    if (mode == 1 || mode == 5 || mode == 15) {
+    switch (mode) {
+    case 1, 5, 15: {
         // Pixel-aligned with eval_surface(mode == 1): coursed stone blocks & flagstones.
         if (floor_w < 0.5) {
             let course_h = 0.25;
@@ -1262,7 +1290,8 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
             let slab_h = mix(0.10, 0.94, pow(slab_id, 0.88)) * (0.76 + 0.30 * chip);
             return mix(0.03, clamp(slab_h, 0.08, 0.98), mortar);
         }
-    } else if (mode == 6 || mode == 7 || mode == 14 || mode == 17) {
+    }
+    case 6, 7, 14, 17: {
         // Pixel-aligned with eval_surface(mode == 6): monumental ashlar & cistern paving.
         if (floor_w < 0.5) {
             let course_h = 0.82;
@@ -1289,7 +1318,8 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
             let slab_h = mix(0.12, 0.94, slab_id) * (0.76 + 0.30 * chip);
             return mix(0.04, clamp(slab_h, 0.08, 0.98), mortar);
         }
-    } else if (mode == 2) {
+    }
+    case 2: {
         // Pixel-aligned with eval_surface(mode == 2): staggered timber planks & floorboards.
         if (floor_w < 0.5) {
             let plank_h = 0.25;
@@ -1320,7 +1350,8 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
             let board_h = mix(0.14, 0.93, board_id) * (0.72 + 0.36 * splinter);
             return mix(0.04, clamp(board_h, 0.08, 0.97), seam);
         }
-    } else if (mode == 11) {
+    }
+    case 11: {
         // Riveted iron plating: crisp plate seams & raised rivets.
         let pu = select(face_u * 1.15, wp.x * 1.15, floor_w > 0.5);
         let pv = select(wp.y * 1.65, wp.z * 1.15, floor_w > 0.5);
@@ -1331,26 +1362,32 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
         let plate_id = hash(vec3(floor(pu), floor(pv), 11.0));
         let wear = fbm(wp * 3.0 + vec3(plate_id * 4.0, 1.0, 2.0));
         return mix(0.06, clamp(mix(0.32, 0.90, plate_id) * (0.82 + 0.24 * wear), 0.12, 0.96), seam);
-    } else if (mode == 9) {
+    }
+    case 9: {
         // Wind-rippled sandstone dunes & stratified desert rock.
         let ripple = sin(wp.x * 8.5 + wp.z * 4.5 + fbm(wp * 1.8) * 4.2) * 0.5 + 0.5;
         let drift = fbm(wp * 0.95 + vec3(4.2, 1.1, 7.8));
         return clamp(0.16 + 0.64 * drift + 0.20 * ripple, 0.05, 0.98);
-    } else if (mode == 16) {
+    }
+    case 16: {
         // Fungal mycelium: creeping organic tendrils and bulbous spore clusters.
         let net = 1.0 - smoothstep(0.0, 0.09, abs(fbm(wp * 2.1 + vec3(6.3, 2.7, 11.4)) - 0.5));
         let mound = fbm(wp * 1.2 + vec3(3.1, 1.4, 7.9));
         return clamp(0.14 + 0.56 * mound + 0.30 * net, 0.05, 0.98);
-    } else if (mode == 13) {
+    }
+    case 13: {
         // Packed earth/dirt: soft organic mounding with clod texture.
         let mound = fbm(wp * 1.15 + vec3(2.3, 0.7, 5.1));
         let clod = vnoise(wp * 7.0);
         return clamp(0.16 + 0.70 * mound + 0.14 * clod, 0.05, 0.98);
-    } else if (mode == 8) {
+    }
+    case 8: {
         // Ice: crystalline crust ridges and frost wedges.
         let crust = pow(fbm(wp * 1.65 + vec3(4.1, 2.2, 8.3)), 1.20);
         let facet = vnoise(wp * 9.5);
         return clamp(0.14 + 0.72 * crust + 0.16 * facet, 0.05, 0.98);
+    }
+    default: {}
     }
     // Natural rock (basalt, limestone, granite, sculpted): stratified ridge height.
     let strata = fbm(vec3(wp.x * 1.05, wp.y * 2.1, wp.z * 1.05) + vec3(1.7, 3.1, 6.2));
@@ -1384,16 +1421,22 @@ fn fragment(
         cave.moss,
         cave.accent,
     );
-    var sample = eval_surface(mode, pal_a, wp, n, floor_w, macro_var);
     var active_moss_pal = cave.moss;
     var active_accent_pal = cave.accent;
+    var pass_count = 1;
+    var first_mode = mode;
+    var first_pal = pal_a;
+    var mix_w = 0.0;
+    var cell_h = 0.5;
+    var mode_b = mode;
+    var pal_b = pal_a;
 #ifdef VERTEX_UVS_B
     if (cave.mix_meta.x >= 0.0) {
-        let mix_w = clamp(in.uv_b.x, 0.0, 1.0);
-        let cell_h = clamp(in.uv_b.y, 0.0, 1.0);
+        mix_w = clamp(in.uv_b.x, 0.0, 1.0);
+        cell_h = clamp(in.uv_b.y, 0.0, 1.0);
         if (mix_w > 0.001) {
-            let mode_b = i32(round(cave.mix_meta.x));
-            let pal_b = SurfacePalette(
+            mode_b = i32(round(cave.mix_meta.x));
+            pal_b = SurfacePalette(
                 cave.wall_a2,
                 cave.wall_b2,
                 cave.floor_a2,
@@ -1401,59 +1444,89 @@ fn fragment(
                 cave.moss2,
                 cave.accent2,
             );
-            let sample_b = eval_surface(mode_b, pal_b, wp, n, floor_w, macro_var);
             if (mix_w >= 0.999) {
-                sample = sample_b;
+                first_mode = mode_b;
+                first_pal = pal_b;
                 active_moss_pal = cave.moss2;
                 active_accent_pal = cave.accent2;
             } else {
-                let h_a = surface_height(mode, wp, n, floor_w);
-                let h_b = surface_height(mode_b, wp, n, floor_w);
-                let style_code = i32(round(cave.mix_meta.y));
-                let overburden_is_b = cave.mix_meta.z > 0.0;
-                let over_w = select(1.0 - mix_w, mix_w, overburden_is_b);
-                let base_h = select(h_b, h_a, overburden_is_b);
-                let over_h = select(h_a, h_b, overburden_is_b);
-                var grav_bias = 0.0;
-                // Continuous multi-cell elevation above the local floor level.
-                let wall_elev = clamp((wp.y - cave.player.w) * 0.5, 0.0, 1.0);
-                if (style_code == 0 || style_code == 3) {
-                    // Ruined / Layered: dirt or sand piles deeper at the wall foot and thins higher up.
-                    grav_bias = ((0.45 - wall_elev) * 0.34 + (0.5 - cell_h) * 0.10) * (1.0 - floor_w);
-                } else if (style_code == 1) {
-                    // Encrusted: centered crevice attraction so low weights trace cracks/seams
-                    // while high weights still let proud rock ridges poke through.
-                    grav_bias = (0.45 - wall_elev) * 0.14 * (1.0 - floor_w) + (0.5 - base_h) * 0.34;
-                } else if (style_code == 2) {
-                    // Veined: angled geological dikes and mineral strata interlacing both rocks.
-                    let dike = fbm(vec3(wp.x * 0.65 + wp.y * 0.55, wp.y * 2.1, wp.z * 0.65 - wp.y * 0.45));
-                    grav_bias = (dike - 0.5) * 0.56;
-                }
-                // Map over_w (0..1) into height offset so 0 -> pure base, 1 -> pure overburden.
-                let over_bias = (over_w * 2.0 - 1.0) * 0.88 + grav_bias;
-                let diff = (over_h + over_bias) - base_h;
-                let edge = select(0.062, 0.036, style_code == 0);
-                let over_mask = smoothstep(-edge, edge, diff);
-                let b_mask = select(1.0 - over_mask, over_mask, overburden_is_b);
-                // Contact rim: darkened dust/AO crease & subtle bevel kick where overburden meets stone/rock.
-                let rim = smoothstep(edge * 3.2, 0.0, abs(diff)) * (1.0 - abs(2.0 * over_mask - 1.0));
-                let rim_dark = 1.0 - 0.30 * rim;
-                sample.color = mix(sample.color, sample_b.color, b_mask) * rim_dark;
-                sample.fleck = mix(sample.fleck, sample_b.fleck, b_mask);
-                sample.moss = mix(sample.moss, sample_b.moss, b_mask);
-                sample.wet = mix(sample.wet, sample_b.wet, b_mask);
-                sample.detail_grad = mix(sample.detail_grad, sample_b.detail_grad, b_mask)
-                    + vec3(0.18 * rim, 0.58 * rim, 0.18 * rim);
-                let ra = select(0.88, sample.roughness_override, sample.roughness_override >= 0.0);
-                let rb = select(0.88, sample_b.roughness_override, sample_b.roughness_override >= 0.0);
-                sample.roughness_override = mix(ra, rb, b_mask);
-                let fa = select(0.30, sample.reflectance_override, sample.reflectance_override >= 0.0);
-                let fb = select(0.30, sample_b.reflectance_override, sample_b.reflectance_override >= 0.0);
-                sample.reflectance_override = mix(fa, fb, b_mask);
-                active_moss_pal = mix(cave.moss, cave.moss2, b_mask);
-                active_accent_pal = mix(cave.accent, cave.accent2, b_mask);
+                pass_count = 2;
             }
         }
+    }
+#endif
+    // Keep a single call site to eval_surface / surface_height inside a
+    // runtime-bounded 1-or-2-pass loop so DXC does not duplicate the 18-biome
+    // shader body into two giant inlined copies.
+    var sample = SurfaceSample(vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), -1.0, -1.0);
+    var sample_b = SurfaceSample(vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), -1.0, -1.0);
+    var h_a = 0.5;
+    var h_b = 0.5;
+    for (var pass_i: i32 = 0; pass_i < pass_count; pass_i = pass_i + 1) {
+        var cur_mode = first_mode;
+        var cur_pal = first_pal;
+        if (pass_i > 0) {
+            cur_mode = mode_b;
+            cur_pal = pal_b;
+        }
+        let cur_sample = eval_surface(cur_mode, cur_pal, wp, n, floor_w, macro_var);
+        var cur_h = 0.5;
+        if (pass_count > 1) {
+            cur_h = surface_height(cur_mode, wp, n, floor_w);
+        }
+        if (pass_i == 0) {
+            sample = cur_sample;
+            h_a = cur_h;
+        } else {
+            sample_b = cur_sample;
+            h_b = cur_h;
+        }
+    }
+#ifdef VERTEX_UVS_B
+    if (pass_count > 1) {
+        let style_code = i32(round(cave.mix_meta.y));
+        let overburden_is_b = cave.mix_meta.z > 0.0;
+        let over_w = select(1.0 - mix_w, mix_w, overburden_is_b);
+        let base_h = select(h_b, h_a, overburden_is_b);
+        let over_h = select(h_a, h_b, overburden_is_b);
+        var grav_bias = 0.0;
+        // Continuous multi-cell elevation above the local floor level.
+        let wall_elev = clamp((wp.y - cave.player.w) * 0.5, 0.0, 1.0);
+        if (style_code == 0 || style_code == 3) {
+            // Ruined / Layered: dirt or sand piles deeper at the wall foot and thins higher up.
+            grav_bias = ((0.45 - wall_elev) * 0.34 + (0.5 - cell_h) * 0.10) * (1.0 - floor_w);
+        } else if (style_code == 1) {
+            // Encrusted: centered crevice attraction so low weights trace cracks/seams
+            // while high weights still let proud rock ridges poke through.
+            grav_bias = (0.45 - wall_elev) * 0.14 * (1.0 - floor_w) + (0.5 - base_h) * 0.34;
+        } else if (style_code == 2) {
+            // Veined: angled geological dikes and mineral strata interlacing both rocks.
+            let dike = fbm(vec3(wp.x * 0.65 + wp.y * 0.55, wp.y * 2.1, wp.z * 0.65 - wp.y * 0.45));
+            grav_bias = (dike - 0.5) * 0.56;
+        }
+        // Map over_w (0..1) into height offset so 0 -> pure base, 1 -> pure overburden.
+        let over_bias = (over_w * 2.0 - 1.0) * 0.88 + grav_bias;
+        let diff = (over_h + over_bias) - base_h;
+        let edge = select(0.062, 0.036, style_code == 0);
+        let over_mask = smoothstep(-edge, edge, diff);
+        let b_mask = select(1.0 - over_mask, over_mask, overburden_is_b);
+        // Contact rim: darkened dust/AO crease & subtle bevel kick where overburden meets stone/rock.
+        let rim = smoothstep(edge * 3.2, 0.0, abs(diff)) * (1.0 - abs(2.0 * over_mask - 1.0));
+        let rim_dark = 1.0 - 0.30 * rim;
+        sample.color = mix(sample.color, sample_b.color, b_mask) * rim_dark;
+        sample.fleck = mix(sample.fleck, sample_b.fleck, b_mask);
+        sample.moss = mix(sample.moss, sample_b.moss, b_mask);
+        sample.wet = mix(sample.wet, sample_b.wet, b_mask);
+        sample.detail_grad = mix(sample.detail_grad, sample_b.detail_grad, b_mask)
+            + vec3(0.18 * rim, 0.58 * rim, 0.18 * rim);
+        let ra = select(0.88, sample.roughness_override, sample.roughness_override >= 0.0);
+        let rb = select(0.88, sample_b.roughness_override, sample_b.roughness_override >= 0.0);
+        sample.roughness_override = mix(ra, rb, b_mask);
+        let fa = select(0.30, sample.reflectance_override, sample.reflectance_override >= 0.0);
+        let fb = select(0.30, sample_b.reflectance_override, sample_b.reflectance_override >= 0.0);
+        sample.reflectance_override = mix(fa, fb, b_mask);
+        active_moss_pal = mix(cave.moss, cave.moss2, b_mask);
+        active_accent_pal = mix(cave.accent, cave.accent2, b_mask);
     }
 #endif
     var color = sample.color;

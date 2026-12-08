@@ -3876,9 +3876,14 @@ impl Builder {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners)
         .with_inserted_indices(Indices::U32((0..count).collect()));
-        if self.track_mix_uv && !self.mix_uvs.is_empty() {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, self.mix_uvs);
-        }
+        // Always emit ATTRIBUTE_UV_1 so unmixed and mixed cave meshes share one
+        // GPU pipeline layout (avoiding a duplicate full cave.wgsl compile).
+        let mix_uvs = if self.track_mix_uv && !self.mix_uvs.is_empty() {
+            self.mix_uvs
+        } else {
+            vec![[0.0f32, 0.5]; count as usize]
+        };
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, mix_uvs);
         Some(mesh)
     }
 }

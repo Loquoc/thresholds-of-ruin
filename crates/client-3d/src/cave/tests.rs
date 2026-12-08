@@ -1912,7 +1912,14 @@ fn biome_mix_emits_mixed_bucket_with_interpolated_uv1_and_leaves_unmixed_untouch
         .iter()
         .find(|(s, _)| *s == CaveSurface::Stone)
         .expect("pure stone mesh");
-    assert!(stone_mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_none());
+    // Unmixed meshes share the ATTRIBUTE_UV_1 layout with weight 0.0 so Bevy
+    // does not compile a second copy of cave.wgsl.
+    let Some(VertexAttributeValues::Float32x2(stone_uv1)) =
+        stone_mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+    else {
+        panic!("unmixed mesh should carry neutral ATTRIBUTE_UV_1 for shared pipeline layout");
+    };
+    assert!(stone_uv1.iter().all(|uv| uv[0] == 0.0));
 
     // Now build a 0% -> 50% -> 100% gradient across c0, c1, c2.
     let mid_mix = pure_stone.with_mix(BiomeMix::new(CaveSurface::Earth, CaveForm::Packed, 0.50));
