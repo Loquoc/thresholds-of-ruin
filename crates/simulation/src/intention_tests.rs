@@ -188,6 +188,145 @@ fn queued_move_does_not_reinterpret_direction_after_teleport_or_frame_change() {
 }
 
 #[test]
+fn queued_wall_cue_binds_to_the_admitted_square_not_where_the_actor_ends_up() {
+    use crate::scripting::{Audience, MessageSegment};
+
+    for displaced in [true, false] {
+        let (mut game, actor) = fixture();
+        game.set_region_light(RegionId(1), true).unwrap();
+        let id = game
+            .admit_intention(actor, Action::Move(Direction::East), IntentionOrigin::Human)
+            .unwrap();
+        let bound = game
+            .pending_intention(actor)
+            .unwrap()
+            .movement_context
+            .unwrap();
+        let expected_start = game.actors[&actor].location;
+        if displaced {
+            game.teleport(
+                actor,
+                Location {
+                    position: Position {
+                        x: 3,
+                        ..expected_start.position
+                    },
+                    ..expected_start
+                },
+            )
+            .unwrap();
+        }
+        let from = game.actors[&actor].location;
+        let wall = Location {
+            position: Position {
+                x: from.position.x + 1,
+                ..from.position
+            },
+            ..from
+        };
+        assert_eq!(wall == bound.destination(), !displaced);
+        game.set_wall(wall, true).unwrap();
+        assert!(
+            game.scene_contains(actor, wall).unwrap(),
+            "the wall is disclosed"
+        );
+        let before = game.tick();
+        let rng = game.rules_rng;
+        let execution = game.execute_next_intention().unwrap();
+        assert_eq!(execution.intention.id, id);
+        assert_eq!(execution.outcome, Err(GameError::Blocked));
+        assert_eq!(game.actors[&actor].location, from);
+        assert_eq!(game.tick(), before);
+        assert_eq!(game.rules_rng, rng);
+        assert!(game.pending_intention(actor).is_none());
+        let lines = game.take_script_report().gameplay_narration;
+        if displaced {
+            assert!(
+                lines.is_empty(),
+                "a wall not on the admitted step is not its cause: {lines:?}"
+            );
+        } else {
+            let [line] = lines.as_slice() else {
+                panic!("expected one wall cue")
+            };
+            assert_eq!(line.audience, Audience::Actor(actor));
+            assert_eq!(
+                line.segments,
+                [MessageSegment::Text("A wall blocks your step.".into())]
+            );
+        }
+    }
+}
+
+#[test]
+fn queued_door_cue_does_not_reveal_an_undiscovered_secret_entrance() {
+    use crate::scripting::{Audience, MessageSegment};
+    use tor_world::{ConcealedFeatureId, Concealment};
+
+    for secret in [true, false] {
+        let (mut game, actor) = fixture();
+        game.set_region_light(RegionId(1), !secret).unwrap();
+        let from = game.actors[&actor].location;
+        let target = Location {
+            position: Position {
+                x: from.position.x + 1,
+                ..from.position
+            },
+            ..from
+        };
+        let door = game.place_authored_door(33, target, true, 1).unwrap();
+        let feature = ConcealedFeatureId::Door(door);
+        if secret {
+            game.conceal_door(target, Concealment { dc: 100 }).unwrap();
+        }
+        game.initialize_discovery().unwrap();
+        let id = game
+            .admit_intention(actor, Action::Move(Direction::East), IntentionOrigin::Human)
+            .unwrap();
+        assert_eq!(
+            game.pending_intention(actor)
+                .unwrap()
+                .movement_context
+                .unwrap()
+                .destination(),
+            target
+        );
+        game.world.set_door(target, false);
+        if secret {
+            game.set_region_light(RegionId(1), true).unwrap();
+            assert!(
+                !game.feature_known(actor, feature),
+                "seeing the closed facade does not reveal the entrance"
+            );
+        }
+        assert!(game.scene_contains(actor, target).unwrap());
+        let done = game.execute_next_intention().unwrap();
+        assert_eq!(done.intention.id, id);
+        assert_eq!(done.outcome, Err(GameError::Blocked));
+        assert_eq!(game.actors[&actor].location, from);
+        assert_eq!(game.tick(), 0);
+        let report = game.take_script_report();
+        if secret {
+            assert!(
+                report.gameplay_narration.is_empty(),
+                "an undisclosed entrance must not be named"
+            );
+        } else {
+            let [message] = report.gameplay_narration.as_slice() else {
+                panic!("expected the disclosed door to explain the blocked step")
+            };
+            assert_eq!(message.audience, Audience::Actor(actor));
+            assert_eq!(
+                message.segments,
+                [MessageSegment::Text(
+                    "A closed door blocks your step.".into()
+                )]
+            );
+        }
+    }
+}
+
+#[test]
 fn saved_movement_context_is_required_and_preserves_execution() {
     let (mut game, actor) = fixture();
     game.admit_intention(actor, Action::Move(Direction::East), IntentionOrigin::Human)

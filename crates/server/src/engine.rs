@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 85;
+pub(crate) const ARCHIVE_VERSION: u32 = 86;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -1285,9 +1285,20 @@ impl Record {
             })
     }
 
-    fn foreign_cue_visible_to(&self, actor: ActorId) -> bool {
+    /// A failed intention can add literal narration without making its
+    /// internal scheduler entry visible as a player action.
+    pub(crate) fn accepts_extra_history_cue_for(&self, actor: ActorId) -> bool {
         self.entry.audience == Audience::Actor
-            && self.entry.actor != actor
+            && (self.entry.actor != actor
+                || matches!(
+                    self.entry.content,
+                    JournalContent::IntentionFailed { .. }
+                        | JournalContent::IntentionContinuationFailed { .. }
+                ))
+    }
+
+    fn extra_history_cue_visible_to(&self, actor: ActorId) -> bool {
+        self.accepts_extra_history_cue_for(actor)
             && self
                 .historic_cues()
                 .any(|(recipient, _)| recipient == actor)
@@ -4194,7 +4205,8 @@ impl Engine {
                 #[cfg(test)]
                 HISTORY_RECORD_VISITS.with(|visits| visits.set(visits.get() + 1));
                 if &entry.branch != branch
-                    || !(entry.visible_to(actor, user) || record.foreign_cue_visible_to(actor))
+                    || !(entry.visible_to(actor, user)
+                        || record.extra_history_cue_visible_to(actor))
                 {
                     return Err(invalid_anchor());
                 }
@@ -4224,7 +4236,7 @@ impl Engine {
                         entry
                     } else if record.entry.audience == Audience::Actor
                         && !narration.is_empty()
-                        && (visible || record.entry.actor != actor)
+                        && (visible || record.accepts_extra_history_cue_for(actor))
                     {
                         // A literal cue can be visible when the action is not:
                         // e.g. our Identify or another actor's movement. Keep

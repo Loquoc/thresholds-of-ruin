@@ -9,6 +9,22 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ## Server fixes
 
+### Waiting broadcast can crash after multiple clients disconnect
+
+Linux CI reproduced a simulation-thread panic at WebSocket shutdown in
+`websocket::attachment_contexts_are_distinct_and_snapshot_resets_do_not_change_game_state`.
+The server attempted to send waiting status to a client already removed by
+a control-loss broadcast. Main and the tested merge tree contained the same
+waiting loop.
+
+To reproduce without depending on shutdown timing, attach a controller and
+observers to the same player, then fill the controller's and one observer's
+output queues. A rejected waiting send disconnects the controller; its
+control-loss broadcast disconnects the second client. The waiting pass must
+restart with the remaining clients and current control state. Surviving
+observers receive the control-loss update and unclaimed status without
+advancing the simulation or receiving duplicate waiting messages.
+
 ### Seed 4104 stops with no activity and admission open
 
 **Fixed a trapdoor-entry livelock reproduced on revision `7b71fad1`.** In the bundled

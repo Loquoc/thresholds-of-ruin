@@ -3,13 +3,16 @@
 Backend contracts own outcome permutations. These witnesses own actual input,
 paid-choice UI recovery, spectator presentation and one retained device plan.
 """
+from contextlib import closing
 import json
 import shutil
+import sqlite3
 import subprocess
 import unittest
 import tomllib
 
 from arena_matrix import toml_source
+from checkpoint_payload import read_journal_entries, uncompact_history
 
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN, non_graphical, read_capture
 from headless_frames import completed_state
@@ -50,6 +53,22 @@ def settled(frame):
     return (view["ready"] and not frame["intentions"]
             and view["combat"]["preparation_remaining"] is None
             and int(view["combat"]["recovery_remaining"]) == 0)
+
+
+POLYMORPH_CHANGE_CUE = "You see a figure change shape."
+
+
+def polymorph_outcome_lines(client, start):
+    for raw in client.transcript[start:]:
+        if not raw.startswith("{"):
+            continue
+        message = json.loads(raw).get("message") or {}
+        body = (message.get("update") or {}).get("body") or {}
+        if body.get("type") != "outcome":
+            continue
+        for fact in body["facts"]["facts"]:
+            if fact["kind"] == "user_message":
+                yield "".join(segment.get("text", "") for segment in fact["segments"])
 
 
 class MagicItemProcesses(ProcessTestCase):
@@ -272,6 +291,86 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(charges(zapped, first["id"]), 2)
         self.assertEqual(len(items(zapped, "wand")), 2)
         self.assertFalse(zapped["state"]["wizard_game"])
+
+    @non_graphical
+    def test_ordinary_directional_visible_change_history(self):
+        live, history = self.directional_polymorph_case(lit=True, fits=True)
+        self.assertEqual(live.count(POLYMORPH_CHANGE_CUE), 1, live)
+        self.assertEqual(len(history), 1, history)
+
+    @non_graphical
+    def test_ordinary_directional_hidden_change_and_blocked_are_indistinguishable(self):
+        hidden_changed = self.directional_polymorph_case(lit=False, fits=True)
+        hidden_blocked = self.directional_polymorph_case(lit=False, fits=False)
+        self.assertEqual(hidden_changed, hidden_blocked)
+        self.assertNotIn(POLYMORPH_CHANGE_CUE, hidden_changed[0])
+        self.assertEqual(hidden_changed[1], [])
+
+    def directional_polymorph_case(self, *, lit, fits):
+        # Separate fixtures in one unit-test directory also get fresh saves.
+        if self.save.exists():
+            self.save.unlink()
+        package = polymorph.prepare_directional_observer_case(self, lit=lit, fits=fits)
+
+        server = self.server("--checkpoint-interval", 1, scenario=package)
+        owner, initial = self.client()
+        # Spectators follow a specific actor's disclosed perspective. A viewer
+        # attached to the caster can see that perspective; the target cannot.
+        caster_viewer, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        other_viewer, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=polymorph.RAY_RECIPIENT_ID)
+        initial_names = [row["name"] for row in observation(initial)["visible_actors"]]
+        self.assertEqual(polymorph.RAY_RECIPIENT_NAME in initial_names, lit, initial_names)
+        carried = self.collect(owner, initial)
+        wand, = items(carried, "wand")
+        self.assertFalse(wand["identified"])
+        before = checkpoint(self, owner)
+        self.assertEqual(actor_creature(before, polymorph.RAY_RECIPIENT_ID)["build"]["body_build"]["active"]["id"],
+                         polymorph.BASE)
+        self.assertEqual(before["items"]["30"]["charges"], 3)
+        mark = len(owner.transcript)
+        caster_watch_mark = len(caster_viewer.transcript)
+        other_watch_mark = len(other_viewer.transcript)
+        self.recorded_action(owner, {"type": "zap", "item": wand["id"],
+                                            "aim": {"kind": "direction", "direction": "east"}})
+        after = self.snapshot(owner)
+        saved = checkpoint(self, owner)
+        self.assertFalse(after["state"]["wizard_game"])
+        self.assertGreater(saved["tick"], before["tick"])
+        self.assertEqual(saved["items"]["30"]["charges"], 2)
+        self.assertEqual(actor_creature(saved, polymorph.RAY_RECIPIENT_ID)["build"]["body_build"]["active"]["id"],
+                         polymorph.FORM if fits else polymorph.BASE)
+        self.assertEqual(items(after, "wand")[0]["identified"], lit and fits)
+
+        live = list(polymorph_outcome_lines(owner, mark))
+        self.assertEqual(live.count(POLYMORPH_CHANGE_CUE), int(lit and fits), live)
+        self.snapshot(caster_viewer)
+        self.snapshot(other_viewer)
+        self.assertEqual(list(polymorph_outcome_lines(caster_viewer, caster_watch_mark)).count(POLYMORPH_CHANGE_CUE),
+                         int(lit and fits))
+        self.assertNotIn(POLYMORPH_CHANGE_CUE, list(polymorph_outcome_lines(other_viewer, other_watch_mark)))
+        self.assertTrue(all(polymorph.RAY_RECIPIENT_NAME not in line and polymorph.FORM not in line for line in live))
+        owner.stop(save=False)
+        caster_viewer.stop(save=False)
+        other_viewer.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+
+        with closing(sqlite3.connect(self.save)) as database, database:
+            entries = read_journal_entries(database)
+            self.assertGreater(len(entries), 0)
+            self.assertEqual(database.execute("SELECT count(*) FROM checkpoint").fetchone()[0], 1)
+            uncompact_history(database)
+            self.assertEqual(read_journal_entries(database), entries)
+            self.assertEqual(database.execute("SELECT count(*) FROM checkpoint").fetchone()[0], 0)
+        reopened = self.server("--checkpoint-interval", 0, scenario=ROOT / "scenarios/two-room", seed=None)
+        text, _ = self.text_client()
+        retained = text.command("history")
+        self.assertNotIn(polymorph.FORM, retained)
+        text.stop(save=False)
+        reopened.stop(save=False)
+        # Compare only cue-bearing History lines, not generic physical/clock events.
+        return live, [line.strip() for line in retained.splitlines() if POLYMORPH_CHANGE_CUE in line]
+
 
     @non_graphical
     def test_headless_paid_self_polymorph_reopens_and_retries_without_source_or_private_ledger(self):

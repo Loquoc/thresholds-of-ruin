@@ -573,12 +573,70 @@ impl Game {
                 (Some(action), outcome)
             }
         };
+        if intention.origin == IntentionOrigin::Human && matches!(outcome, Err(GameError::Blocked))
+        {
+            if let (Some(Action::Move(direction)), Some(context)) =
+                (&action, intention.movement_context)
+            {
+                self.narrate_disclosed_step_refusal(actor, *direction, context);
+            }
+        }
         self.intentions.entries.remove(&actor);
         Some(IntentionExecution {
             intention,
             action,
             outcome,
         })
+    }
+
+    /// Name only a disclosed obstacle on the exact admitted one-cell step.
+    /// Diagonals, body contacts and crossings retain their generic refusal.
+    fn narrate_disclosed_step_refusal(
+        &mut self,
+        actor: ActorId,
+        direction: tor_world::Direction,
+        context: MovementContext,
+    ) {
+        use tor_world::Direction::{East, North, South, West};
+
+        let Some(state) = self.actors.get(&actor) else {
+            return;
+        };
+        if (state.location, state.orientation) != (context.from, context.orientation) {
+            // A stale intention may fail beside a real wall after displacement.
+            // That wall was not on its admitted path and cannot explain it.
+            return;
+        }
+        let direction = direction.rotated(state.orientation);
+        if !matches!(direction, North | East | South | West) {
+            return;
+        }
+        let from = state.location;
+        if self.world.passage(from, direction).is_some() {
+            return;
+        }
+        let Some((to, rotation)) = self.world.movement_neighbor(from, direction) else {
+            return;
+        };
+        if rotation != 0
+            || from.region != to.region
+            || !context.matches(from, state.orientation, to, state.orientation)
+        {
+            return;
+        }
+        let cue = if self.world.is_wall(to) {
+            "A wall blocks your step."
+        } else if self
+            .disclosed_door_at(actor, to)
+            .is_some_and(|door| !door.open)
+        {
+            "A closed door blocks your step."
+        } else {
+            return;
+        };
+        if self.scene_contains(actor, to).unwrap_or(false) {
+            self.narrate_gameplay(actor, cue.into());
+        }
     }
 
     fn validate_cancel_intention(
