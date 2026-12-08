@@ -131,6 +131,17 @@ more rows than counting fixed-width character chunks. After a live item
 refresh shortens the text, scrolling starts at the visible clamped row.
 The actual-window fixture counts original inventory as well as added keepsakes.
 
+## Pickup batch capacity feedback
+
+One production defect on main failed two independent methods: the encoded
+Service and native ASCII window both blamed an unavailable selected quantity
+when two individually valid stacks overflowed the destination by one unit.
+The Service control distinguishes a genuinely excessive source amount and a
+smaller batch that fits exactly. The native witness makes an ordinary move
+before selecting both piles and checks the refusal on the presented frame.
+Neither the movement nor any item is rolled back or transferred by the
+refusal. This does not qualify automatic pickup or projectile provenance.
+
 ## Saved map height and refresh navigation
 
 On a multi-tile chart, changing height jumped from the eastern tile to the

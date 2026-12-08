@@ -700,7 +700,7 @@ impl Game {
                 existing
                     .quantity
                     .checked_add(quantity)
-                    .ok_or(GameError::InvalidQuantity)?;
+                    .ok_or(GameError::StackQuantityOverflow)?;
             }
         }
         // A held destination keeps its exact claims; use a separate stack.
@@ -1206,7 +1206,7 @@ impl Game {
                 destination
                     .quantity
                     .checked_add(quantity)
-                    .ok_or(GameError::InvalidQuantity)
+                    .ok_or(GameError::StackQuantityOverflow)
             })
             .transpose()?;
         if source == result && merge.is_some() {

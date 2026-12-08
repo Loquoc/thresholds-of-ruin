@@ -165,6 +165,43 @@ class AsciiInteractionProcesses(ProcessTestCase):
         self.assertEqual(elapsed(picked, dropped), single_cost)
         self.assertEqual(len(view(dropped)["ground_items"]), len(view(initial)["ground_items"]))
 
+    def test_pickup_batch_capacity_explains_refusal_and_preserves_walk(self):
+        from arena_matrix import toml_source
+        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, fixture
+
+        data = fixture()
+        package = self.directory / "ascii-stack-capacity"
+        (package / "regions").mkdir(parents=True)
+        (package / "scenario.toml").write_text(toml_source(data["manifest"]), encoding="utf-8")
+        (package / "regions/1.toml").write_text(toml_source(data["regions"][0]), encoding="utf-8")
+        (package / "rules.toml").write_text(data["rules"], encoding="utf-8")
+        validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                   capture_output=True, text=True, timeout=30)
+        self.assertEqual(validated.returncode, 0, validated.stderr)
+        self.server(scenario=package)
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+        initial = self.ascii_frame(window, lambda f: f["state"] and not f["busy"]
+                                   and f["observation_current"] and f["can_admit_intention"])
+        native = self.native_keys(window)
+        walked = self.native_press(window, native, "Right", "right", wait_for_ready=True)
+        if not (walked["observation_current"] and walked["can_admit_intention"]):
+            walked = self.ascii_frame(window, lambda f: f["observation_current"] and f["can_admit_intention"])
+        before = walked["state"]["observation"]
+        self.assertFalse(any(row["reachable"] for row in initial["state"]["observation"]["ground_items"]))
+        self.assertGreater(int(before["tick"]), int(initial["state"]["observation"]["tick"]))
+        self.assertEqual(sum(row["reachable"] for row in before["ground_items"]), 2)
+        self.native_press(window, native, "comma", "pickup", wait_for_simulation=False)
+        marked = self.native_press(window, native, "Tab", "tab", wait_for_simulation=False)
+        self.assertEqual(marked["transfer_mark_count"], 2)
+        refused = self.native_press(window, native, "Return", "enter", wait_for_simulation=False)
+        refusal_texts = (CAPACITY_MESSAGE, "A selected quantity is unavailable.")
+        if not any(text in refused["status"] for text in refusal_texts):
+            refused = self.ascii_frame(window, lambda f: any(text in f["status"] for text in refusal_texts))
+        self.assertEqual(refused["status"], CAPACITY_MESSAGE)
+        after = refused["state"]["observation"]
+        for field in ("position", "tick", "inventory", "ground_items"):
+            self.assertEqual(after[field], before[field], field)
+
     def test_fire_quiver_depletion_replacement_and_cancel(self):
         package = self.directory / "rogue-quiver"
         shutil.copytree(ROOT / "scenarios/rogue", package)

@@ -847,6 +847,9 @@ impl Failure {
             tor_simulation::GameError::InvalidQuantity => {
                 "A selected quantity is unavailable. Check the amounts and try again."
             }
+            tor_simulation::GameError::StackQuantityOverflow => {
+                "The destination stack cannot hold the selected amount. Try a smaller amount."
+            }
             tor_simulation::GameError::ItemUnavailable => {
                 "A selected item is unavailable. Refresh the selection and try again."
             }
