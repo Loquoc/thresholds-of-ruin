@@ -35,7 +35,7 @@ import threading
 import time
 import unittest
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from collections import deque
 from collections.abc import Sequence
 from itertools import islice
@@ -677,7 +677,9 @@ class Process:
     output_queue = OutputQueue
 
     def __init__(self, executable, args, token=TOKEN, extra_env=None, *, separate_stderr=False,
-                 diagnostics=None, save_actor=None):
+                 capture_stderr=False, diagnostics=None, save_actor=None):
+        if separate_stderr and capture_stderr:
+            raise ValueError("Cannot both hold stderr unread and capture it to a file")
         environment = {k: v for k, v in os.environ.items() if k not in ("TOR_SPECTATOR_TOKEN", "TOR_WIZARD_TOKEN")}
         environment.update(extra_env or {})
         # Harness-only, explicitly per-launch: never alter the child's wire or
@@ -707,6 +709,7 @@ class Process:
         self.diagnostics = Path(diagnostics) if diagnostics else ROOT / "target" / "process-tests" / ("standalone-" + uuid.uuid4().hex)
         self.diagnostics.mkdir(parents=True, exist_ok=True)
         self.stdout_path = self.diagnostics / "stdout.log"
+        self.stderr_path = self.diagnostics / "stderr.log"
         if self.executable.stem == "tor-server":
             environment.setdefault("TOR_TEST_STARTUP_LOG", str(self.diagnostics / "startup.jsonl"))
         self.startup_path = Path(environment["TOR_TEST_STARTUP_LOG"]) if self.executable.stem == "tor-server" else None
@@ -715,7 +718,7 @@ class Process:
         self.metadata = {"command": [str(executable), *map(str, args)],
                          "profile": os.environ.get("TOR_TEST_PROFILE", "debug"),
                          "started_at": time.time(), "cwd": str(ROOT),
-                         "separate_stderr": separate_stderr}
+                         "separate_stderr": separate_stderr, "capture_stderr": capture_stderr}
         self.lines = None
         if segment_bytes is not None:
             from segmented_process_capture import SegmentedOutputQueue
@@ -724,13 +727,17 @@ class Process:
             self.lines = SegmentedOutputQueue(self.stdout_path, segment_bytes)
             self.metadata["stdout_capture"] = {"kind": "lossless_segments", "segment_bytes": segment_bytes}
         try:
-            self.child = subprocess.Popen(
-                self.metadata["command"], cwd=ROOT,
-                env={**environment, "TOR_SERVER_TOKEN": token},
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT,
-                text=True, encoding="utf-8", bufsize=1,
-            )
+            # Keep machine-readable stdout intact without an unread stderr pipe.
+            # Only the child keeps the file open after launch.
+            stderr = (self.stderr_path.open("wb") if capture_stderr else
+                      nullcontext(subprocess.PIPE if separate_stderr else subprocess.STDOUT))
+            with stderr as diagnostic_output:
+                self.child = subprocess.Popen(
+                    self.metadata["command"], cwd=ROOT,
+                    env={**environment, "TOR_SERVER_TOKEN": token},
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostic_output,
+                    text=True, encoding="utf-8", bufsize=1,
+                )
         except BaseException:
             if self.lines is not None:
                 self.lines.close()
@@ -846,7 +853,7 @@ class Process:
                 # A few acceptance tests deliberately leave this pipe unread to
                 # test diagnostic backpressure. Drain only after killing, never
                 # neutralize that precondition with a background reader.
-                with (self.diagnostics / "stderr.log").open("w", encoding="utf-8") as log:
+                with self.stderr_path.open("w", encoding="utf-8") as log:
                     shutil.copyfileobj(self.child.stderr, log)
                 self.child.stderr.close()
             self.lines.close()

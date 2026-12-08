@@ -3473,3 +3473,24 @@ fn generated_rogue_maze_style_survives_checkpoint_and_journal_replay() {
         );
     }
 }
+
+#[test]
+fn rogue_scoring_requires_a_scripted_adventure_and_a_declared_dungeon_family() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue");
+    let mut package = read_package(&root).unwrap();
+    package.check_rogue_scoring().unwrap();
+    let valid = package.manifest.rogue_scoring.clone().unwrap();
+    package.manifest.rogue_scoring.as_mut().unwrap().family = "unknown".into();
+    assert!(package
+        .check_rogue_scoring()
+        .unwrap_err()
+        .message
+        .contains("declared procedural dungeon family"));
+    package.manifest.rogue_scoring = Some(valid);
+    package.manifest.scripting = None;
+    assert!(package
+        .check_rogue_scoring()
+        .unwrap_err()
+        .message
+        .contains("scripted, single-character adventure"));
+}

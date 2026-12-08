@@ -744,6 +744,7 @@ impl Game {
     ) -> Result<(), GameError> {
         let run = crate::run_policy::RunMode::Adventure(crate::run_policy::AdventureRun {
             outcome: RunOutcome::default(),
+            scoring: None,
         });
         self.configure_run_policy(selected, characters, hostility, run)
     }
@@ -797,7 +798,9 @@ impl Game {
         hostility: BTreeMap<String, BTreeSet<String>>,
         run: crate::run_policy::RunMode,
     ) -> Result<(), GameError> {
-        if self.combat.run.arena().is_some() && self.combat.selected.is_some() {
+        if (self.combat.run.arena().is_some() && self.combat.selected.is_some())
+            || self.rogue_accounting().is_some()
+        {
             return Err(GameError::Run(
                 crate::run_policy::RunError::AlreadyConfigured,
             ));

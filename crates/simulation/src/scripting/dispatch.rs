@@ -972,6 +972,11 @@ impl Game {
             }
         }
         let first = self.combat.characters.iter().next().copied();
+        let settled = if terminal || end == RunEnd::Defeat {
+            self.prepare_rogue_ending(end, actor.or(first))
+        } else {
+            None
+        };
         let crate::run_policy::RunMode::Adventure(run) = &mut self.combat.run else {
             return Err("arenas end with end_arena");
         };
@@ -987,6 +992,9 @@ impl Game {
                 run.outcome.terminal = terminal;
             }
             RunEnd::Defeat => run.outcome.terminal = true,
+        }
+        if let (Some(scoring), Some(settled)) = (&mut run.scoring, settled) {
+            scoring.phase = settled;
         }
         Ok(())
     }

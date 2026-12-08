@@ -55,7 +55,7 @@ mod state;
 pub mod stats;
 pub mod status;
 pub mod surfaces;
-pub use connection::{Connection, ConnectionError};
+pub use connection::{Connection, ConnectionError, RogueQuitAttempt};
 pub use palette::{observation_assets, AssetTable, Palette};
 pub use pending_request::{ConfirmedReply, PendingRequest, RequestCompletion};
 pub use state::{ClientSessionState, ClientState, CombatUpdate, RememberedCell};

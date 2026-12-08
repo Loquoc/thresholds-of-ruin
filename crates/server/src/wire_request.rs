@@ -567,6 +567,9 @@ impl Engine {
         let current_boundary = self.check_metadata(actor, branch, requirement)?;
         match command {
             DecodedCommand::Backend(command) => Ok(command),
+            DecodedCommand::ConfirmRogueQuit => Ok(Command::ConfirmRogueQuit {
+                expected_boundary: current_boundary,
+            }),
             DecodedCommand::Display {
                 expected_revision,
                 operation,

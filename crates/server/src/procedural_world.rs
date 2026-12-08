@@ -360,19 +360,12 @@ impl WorldFamily {
     }
     /// Invert the stable arithmetic handle without materializing any members.
     pub fn address(&self, region: u64) -> Option<(u32, usize)> {
-        if self.base_region == 0 {
-            return None;
-        }
-        let offset = region.checked_sub(self.base_region)?;
-        let slots = self.slots();
-        if slots == 0 {
-            return None;
-        }
-        let depth = offset / slots + 1;
-        if depth > u64::from(self.address_depth_limit()) {
-            return None;
-        }
-        Some((depth as u32, (offset % slots) as usize))
+        tor_world::procedural_address(
+            tor_world::RegionId(region),
+            tor_world::RegionId(self.base_region),
+            self.slots(),
+            self.address_depth_limit(),
+        )
     }
     pub fn owner(&self, region: u64) -> Option<u64> {
         let (depth, _) = self.address(region)?;

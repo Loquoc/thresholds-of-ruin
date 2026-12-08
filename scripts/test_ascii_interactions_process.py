@@ -323,6 +323,27 @@ class AsciiInteractionProcesses(ProcessTestCase):
                 for start in [(row * 1200 + col) * 3]
             ), f"expected RGB {color:06x} at ({x}, {y})")
 
+        def palette_setup(command):
+            # A passive map-page update can issue a newer picture between
+            # Observe and the wizard request. Only resubmit a confirmed
+            # pre-admission picture rejection, never an unknown outcome.
+            scope = None
+            previous_revision = None
+            for _ in range(4):
+                current = self.request(wizard, {"type": "observe"})
+                self.assertIsNone(current["error"], command)
+                current_scope = (current["input_context"], current["branch"], view(current)["position"])
+                revision = int(current["state"]["revision"])
+                if scope is not None:
+                    self.assertEqual(current_scope, scope, command)
+                    self.assertGreater(revision, previous_revision, command)
+                scope, previous_revision = current_scope, revision
+                result = self.command(wizard, {"type": "wizard", "command": command})
+                if result["error"] != "StaleContext: Refresh the observation before inspecting":
+                    self.assertIsNone(result["error"], command)
+                    return result
+            self.fail(f"Wizard setup never acquired a stable picture: {command}")
+
         initial = self.ascii_frame(window, lambda f: f["state"] and not f["busy"])
         # Seed 42 discloses the fire device as a staff and light as a wand.
         samples = [
@@ -347,8 +368,8 @@ class AsciiInteractionProcesses(ProcessTestCase):
         for (selector, *_), at in zip(samples, places):
             dx = at["x"] - origin["x"]
             dy = at["y"] - origin["y"]
-            self.wizard_command(wizard, f"item spawn here offset {dx:+d} {dy:+d} +0 {selector}")
-            given = self.wizard_command(wizard, f"item give self {selector}")
+            palette_setup(f"item spawn here offset {dx:+d} {dy:+d} +0 {selector}")
+            given = palette_setup(f"item give self {selector}")
             if selector == "identity item.potion.hallucination":
                 # Use the privileged creation receipt, not the ordinary
                 # player's opaque item handle, for the identification fixture.
@@ -409,7 +430,7 @@ class AsciiInteractionProcesses(ProcessTestCase):
         owned_before, = [entry for entry in owned if entry["name"] == potion_before["name"]]
         potion_at = places[-1]
         self.key(window, "escape")
-        self.wizard_command(wizard, f"identify {potion_actor} {potion_id}")
+        palette_setup(f"identify {potion_actor} {potion_id}")
 
         def identified(frame):
             if not frame["state"] or frame["busy"] or frame["palette"]["stale"]:

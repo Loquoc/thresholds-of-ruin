@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 84;
+pub(crate) const ARCHIVE_VERSION: u32 = 85;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -1600,6 +1600,27 @@ impl Record {
             return false;
         }
         match (&self.entry.content, self.receipt.as_ref()) {
+            (JournalContent::RogueQuit { .. }, Some(receipt)) => {
+                matches!(receipt.command, Command::ConfirmRogueQuit { .. })
+                    && receipt.actor == self.entry.actor
+                    && receipt.branch == self.entry.branch
+                    && self.entry.author
+                        == (Author::User {
+                            user: receipt.user.clone(),
+                        })
+                    && self.entry.audience == Audience::Private
+                    && self.entry.tick == self.before_tick
+                    && self.before_tick == self.after_tick
+                    && self.entry.intention_suspensions.is_empty()
+                    && self.entry.intention_ends.is_empty()
+                    && self.activations.is_empty()
+                    && self.hooks.is_none()
+                    && self.retrievals.is_empty()
+            }
+            (JournalContent::RogueQuit { .. }, None) => false,
+            (_, Some(receipt)) if matches!(receipt.command, Command::ConfirmRogueQuit { .. }) => {
+                false
+            }
             (
                 JournalContent::IntentionAdmitted {
                     intention,
@@ -2679,6 +2700,46 @@ pub(crate) struct DetachedChartTestFixture {
     pub(crate) package: Arc<crate::scenario_package::Package>,
 }
 impl Engine {
+    pub(crate) fn has_rogue_accounting(&self, actor: ActorId) -> bool {
+        self.game.has_rogue_accounting(SimActor(actor.0))
+    }
+
+    pub(crate) fn rogue_run_report(
+        &self,
+        actor: ActorId,
+    ) -> Option<tor_simulation::run_policy::RogueReport<'_>> {
+        self.game.rogue_run_report(SimActor(actor.0))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rogue_report_fixture_finish(&mut self, torches: usize) -> usize {
+        let actor = SimActor(1);
+        let view = self.game.observe(actor).unwrap();
+        for index in 0..torches {
+            let item = tor_simulation::ItemSpec::ordinary(
+                "item.tool.torch".parse().unwrap(),
+                "test torch".into(),
+            );
+            self.game
+                .place_item_stack(9001 + index as u64, view.location, Some(actor), 1, item)
+                .unwrap();
+        }
+        self.game.confirm_rogue_quit(actor).unwrap();
+        // Install the synthetic terminal fixture as the committed presentation
+        // source. This intentionally is not a durable server-quit test.
+        Arc::make_mut(self.boundaries.back_mut().unwrap()).game = self.game.clone();
+        self.observations = ObservationCache::default();
+        self.semantic_facts = SemanticFactsMemo::default();
+        self.semantic_pictures = SemanticPictureMemo::default();
+        self.cell_keys = CellKeyMemo::default();
+        view.inventory.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rogue_report_fixture_state(&self) -> Game {
+        self.game.clone()
+    }
+
     pub fn scenario_validation(&self) -> Option<bool> {
         self.archive
             .scenario
@@ -4962,6 +5023,24 @@ impl Engine {
         let mut tick = self.game.tick();
         let entry_id = recorded_id.unwrap_or_else(|| self.next_entry_id());
         let (author, audience, content) = match &receipt.command {
+            Command::ConfirmRogueQuit { .. } => {
+                candidate
+                    .game
+                    .confirm_rogue_quit(SimActor(receipt.actor.0))
+                    .map_err(|_| {
+                        Failure::new(
+                            ErrorCode::InvalidAction,
+                            "This run cannot be abandoned here",
+                        )
+                    })?;
+                (
+                    Author::User {
+                        user: receipt.user.clone(),
+                    },
+                    Audience::Private,
+                    JournalContent::RogueQuit {},
+                )
+            }
             Command::ResumeIntention { admission, .. }
             | Command::CancelIntention { admission, .. } => {
                 let change = match &receipt.command {
@@ -5195,6 +5274,7 @@ impl Engine {
             Command::AdmitIntention { .. }
                 | Command::ResumeIntention { .. }
                 | Command::CancelIntention { step: None, .. }
+                | Command::ConfirmRogueQuit { .. }
         ) {
             candidate.transition(self.regions.as_mut(), profile.as_deref_mut())?;
         }
@@ -5573,6 +5653,8 @@ impl Engine {
         // candidate publication. Rewind's target was validated by apply_wizard;
         // restoring it is not an entry and cannot carry a new receipt batch.
         if !record.valid_action_resolution_at(&self.game)
+            || (matches!(record.entry.content, JournalContent::RogueQuit { .. })
+                && !record.valid_admission())
             || record.retrieval_before != RetrievalBoundaryState::capture(&self.game)
             || record.retrieval_after != RetrievalBoundaryState::capture(&candidate.game)
         {
@@ -6919,6 +7001,219 @@ mod playable_rogue_schema_tests {
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn rogue_quit_is_one_private_non_turn_record_across_journal_and_checkpoint_reopen() {
+        use super::JournalContent;
+        use crate::journal::{Action, Command};
+        use crate::{Engine, SavePolicy, Scenario};
+        use tor_protocol::{ActorId, Audience, ErrorCode};
+        use tor_simulation::run_policy::RogueEnding;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue");
+        let stock = crate::scenario_package::load(&root, 42, None, false).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let actor = ActorId(1);
+        for interval in [0, 1] {
+            let path = scratch.path().join(format!("quit-{interval}.db"));
+            let policy = SavePolicy {
+                checkpoint_interval: interval,
+                ..Default::default()
+            };
+            let mut engine =
+                Engine::open_with_policy(&path, stock.clone(), policy.clone()).unwrap();
+            let branch = engine.branch().clone();
+            engine
+                .command(
+                    "owner",
+                    "quit-test",
+                    actor,
+                    "paid-wait",
+                    &branch,
+                    Command::Act {
+                        expected_boundary: engine.causal_boundary(actor).unwrap(),
+                        action: Action::Wait,
+                    },
+                )
+                .unwrap();
+            for _ in 0..64 {
+                let next = engine.next_actor().unwrap();
+                if next == actor {
+                    break;
+                }
+                assert!(engine.is_ai(next));
+                engine.advance_ai(next).unwrap();
+            }
+            assert_eq!(engine.next_actor(), Some(actor));
+            engine.flush().unwrap();
+            drop(engine);
+            // An ordinary save and close must not finalize the playable run.
+            let mut engine =
+                Engine::open_with_policy(&path, Scenario::two_room(0), policy).unwrap();
+            assert!(engine.rogue_run_report(actor).is_none());
+            let boundary = engine.causal_boundary(actor).unwrap();
+            let before = engine.game.clone();
+            let refusal = engine
+                .command(
+                    "owner",
+                    "quit-test",
+                    actor,
+                    "stale-quit",
+                    &branch,
+                    Command::ConfirmRogueQuit {
+                        expected_boundary: boundary.checked_sub(1).unwrap(),
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(refusal.code, ErrorCode::StaleRevision);
+            assert_eq!(engine.game, before);
+            assert_eq!(engine.causal_boundary(actor).unwrap(), boundary);
+            let command = Command::ConfirmRogueQuit {
+                expected_boundary: boundary,
+            };
+            let first = engine
+                .command(
+                    "owner",
+                    "quit-test",
+                    actor,
+                    "quit",
+                    &branch,
+                    command.clone(),
+                )
+                .unwrap();
+            assert!(!first.duplicate);
+            assert_eq!(first.entry.content, JournalContent::RogueQuit {});
+            assert_eq!(first.entry.audience, Audience::Private);
+            assert_eq!(first.entry.tick, before.tick());
+            assert_eq!(engine.game.tick(), before.tick());
+            assert_eq!(engine.causal_boundary(actor).unwrap(), boundary + 1);
+            let report = engine.rogue_run_report(actor).unwrap();
+            assert_eq!(report.ending, RogueEnding::Quit);
+            assert_eq!(report.deepest_floor.unwrap().get(), 1);
+            assert_eq!(report.death_tax(), Some(0));
+            assert_eq!(report.gold(), report.final_score());
+            assert!(report.items().unwrap().len() > 0);
+            let snapshot = engine.game.clone();
+            let receipt = engine.request_receipt(&first);
+            let duplicate = engine
+                .command(
+                    "owner",
+                    "quit-test",
+                    actor,
+                    "quit",
+                    &branch,
+                    command.clone(),
+                )
+                .unwrap();
+            assert!(duplicate.duplicate);
+            assert_eq!(engine.request_receipt(&duplicate), receipt);
+            assert_eq!(engine.game, snapshot);
+            for (id, command) in [
+                (
+                    "second-quit",
+                    Command::ConfirmRogueQuit {
+                        expected_boundary: boundary + 1,
+                    },
+                ),
+                (
+                    "move-after",
+                    Command::AdmitIntention {
+                        expected_boundary: boundary + 1,
+                        action: Action::Wait,
+                    },
+                ),
+            ] {
+                assert!(engine
+                    .command("owner", "quit-test", actor, id, &branch, command)
+                    .is_err());
+            }
+            assert_eq!(engine.game, snapshot);
+            assert_eq!(engine.causal_boundary(actor).unwrap(), boundary + 1);
+            let record = engine.archive.records.last().unwrap();
+            assert!(record.valid_admission());
+            let mut invalid = record.clone();
+            invalid.entry.audience = Audience::Actor;
+            assert!(!invalid.valid_admission());
+            let mut invalid = record.clone();
+            invalid.receipt.take();
+            assert!(!invalid.valid_admission());
+            engine.flush().unwrap();
+            assert_eq!(engine.save_status().checkpoint_sequence > 0, interval == 1);
+            drop(engine);
+            let mut reopened = Engine::open(&path, Scenario::two_room(0)).unwrap();
+            assert_eq!(
+                reopened.recovery_profile().records_replayed > 0,
+                interval == 0
+            );
+            assert_eq!(reopened.game, snapshot);
+            let duplicate = reopened
+                .command("owner", "quit-test", actor, "quit", &branch, command)
+                .unwrap();
+            assert!(duplicate.duplicate);
+            assert_eq!(reopened.request_receipt(&duplicate), receipt);
+            assert_eq!(reopened.causal_boundary(actor).unwrap(), boundary + 1);
+        }
+    }
+
+    #[test]
+    fn rogue_scoring_opts_in_and_reopens_with_only_the_embedded_scenario() {
+        use crate::journal::{Action, Command};
+        use crate::{Engine, SavePolicy, Scenario};
+        use tor_protocol::ActorId;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let standard = crate::scenario_package::load(&root.join("rogue"), 42, None, false).unwrap();
+        let exploration =
+            crate::scenario_package::load(&root.join("rogue-exploration"), 42, None, true).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let accounting = |engine: &Engine| {
+            let mut shared = tor_simulation::checkpoint::SharedState::default();
+            let json = serde_json::to_value(engine.game.checkpoint(&mut shared)).unwrap();
+            json["combat"]["run"]["state"].get("scoring").cloned()
+        };
+        let exploration =
+            Engine::open(directory.path().join("exploration.db"), exploration).unwrap();
+        assert!(accounting(&exploration).is_none());
+        for interval in [0, 1] {
+            let path = directory.path().join(format!("score-reopen-{interval}.db"));
+            let mut engine = Engine::open_with_policy(
+                &path,
+                standard.clone(),
+                SavePolicy {
+                    checkpoint_interval: interval,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let actor = ActorId(1);
+            let before = accounting(&engine).unwrap();
+            assert_eq!(before["owner"], 1);
+            assert_eq!(before["dungeon"]["rooms_per_floor"], 9);
+            assert_eq!(before["dungeon"]["floor_limit"], 1_000_000);
+            assert_eq!(before["phase"]["phase"], "playing");
+            engine
+                .command(
+                    "player",
+                    "scoring-regression",
+                    actor,
+                    "ordinary-wait",
+                    &engine.branch().clone(),
+                    Command::Act {
+                        expected_boundary: engine.causal_boundary(actor).unwrap(),
+                        action: Action::Wait,
+                    },
+                )
+                .unwrap();
+            engine.flush().unwrap();
+            assert_eq!(engine.save_status().checkpoint_sequence > 0, interval == 1);
+            drop(engine);
+            let reopened = Engine::open(&path, Scenario::two_room(0)).unwrap();
+            assert_eq!(accounting(&reopened), Some(before));
+            assert_eq!(
+                reopened.recovery_profile().records_replayed > 0,
+                interval == 0
+            );
+        }
     }
 }
 

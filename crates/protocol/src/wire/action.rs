@@ -305,6 +305,8 @@ pub enum AbilityOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// Permanently end the current Rogue run; completion waits for durable storage.
+    ConfirmRogueQuit {},
     #[serde(deserialize_with = "crate::projectile_choices::read_command")]
     ProjectileChoices {
         #[serde(with = "crate::integers::unsigned")]

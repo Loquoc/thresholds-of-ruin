@@ -25,6 +25,7 @@ macro_rules! commands {
 }
 
 commands![
+    ("abandon", "permanently end this Rogue run", AbandonRogue),
     ("abilities", "choose a disclosed ability (Z)", Abilities),
     ("apply", "use a disclosed portable light (a)", Apply),
     ("attack", "choose a visible attack target", Attack),
@@ -129,6 +130,13 @@ impl App {
         self.strike_detail_open
     }
 
+    fn offered_commands(&self) -> impl Iterator<Item = &'static CommandChoice> + '_ {
+        COMMANDS.iter().filter(|row| {
+            row.key != Key::AbandonRogue
+                || (self.rogue_scoring_available && self.role == AccessRole::Player)
+        })
+    }
+
     fn command_matches(&self) -> Vec<&'static CommandChoice> {
         let text = self
             .command_line
@@ -136,8 +144,7 @@ impl App {
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        COMMANDS
-            .iter()
+        self.offered_commands()
             .filter(|row| {
                 row.name.contains(&text) || row.description.to_ascii_lowercase().contains(&text)
             })
@@ -210,8 +217,13 @@ impl App {
                     .unwrap_or("")
                     .trim()
                     .to_ascii_lowercase();
-                let mut matches = COMMANDS.iter().filter(|row| row.name.starts_with(&text));
-                match (matches.next(), matches.next()) {
+                let matched = {
+                    let mut matches = self
+                        .offered_commands()
+                        .filter(|row| row.name.starts_with(&text));
+                    (matches.next(), matches.next())
+                };
+                match matched {
                     (Some(choice), None) => {
                         self.command_line = Some(choice.name.to_owned());
                         self.command_selected = 0;
@@ -227,8 +239,8 @@ impl App {
             Input::Key { key: Key::Enter } => {
                 let text = self.command_line.as_deref().unwrap_or("").trim();
                 let matches = self.command_matches();
-                let choice = COMMANDS
-                    .iter()
+                let choice = self
+                    .offered_commands()
                     .find(|row| row.name.eq_ignore_ascii_case(text))
                     .or_else(|| {
                         (text.is_empty() || matches.len() == 1 || self.command_selected_explicit)

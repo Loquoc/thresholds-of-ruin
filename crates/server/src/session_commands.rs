@@ -185,6 +185,14 @@ impl Service {
     ) -> Result<Admission, Failure> {
         let id = caller.id;
         let mut command = crate::wire_adapter::decode_command(command)?;
+        if matches!(command, DecodedCommand::ConfirmRogueQuit)
+            && self.clients[&id].role != AccessRole::Player
+        {
+            return Err(Failure::new(
+                ErrorCode::Unauthorized,
+                "Player control is required to abandon a run",
+            ));
+        }
         // Wizard text that is not a query resolves against the current picture
         // first; its durable retry identity is the resolved operation.
         let relative = matches!(&command, DecodedCommand::WizardContext { text, .. }
@@ -278,6 +286,20 @@ impl Service {
             self.engine.check_advancement_basis(&reply, basis)?;
         }
         check_published_permissions(&command, &current.permissions)?;
+        if matches!(command, DecodedCommand::ConfirmRogueQuit) {
+            if self.engine.flush_handle().is_none() {
+                return Err(Failure::new(
+                    ErrorCode::StorageFailure,
+                    "No save is available for this run",
+                ));
+            }
+            if self.pending_saves.iter().any(|save| save.client == id) {
+                return Err(Failure::new(
+                    ErrorCode::InvalidRequest,
+                    "A save is already pending",
+                ));
+            }
+        }
         Ok(Admission::Fresh(command))
     }
 
@@ -462,6 +484,22 @@ impl Service {
                 command,
             )?
         };
+        if !result.duplicate
+            && matches!(
+                result.entry.content,
+                crate::journal::JournalContent::RogueQuit { .. }
+            )
+        {
+            // Record the actual quit's prefix before publishing, even if
+            // the attached client disconnects during result publication.
+            self.rogue_quit_report_fences.insert(
+                result.entry.actor,
+                (
+                    result.entry.branch.clone(),
+                    self.engine.save_status().accepted_sequence,
+                ),
+            );
+        }
         self.publish_command_result(caller, &before_states, &result)?;
         Ok(self.receipt_reply(&result))
     }
@@ -638,7 +676,15 @@ impl Service {
     }
 
     fn receipt_reply(&self, result: &CommandResult) -> ProcessedRequest {
-        ProcessedRequest::Reply(RequestReply::Receipt(self.engine.request_receipt(result)))
+        let receipt = self.engine.request_receipt(result);
+        if matches!(
+            result.entry.content,
+            crate::journal::JournalContent::RogueQuit { .. }
+        ) {
+            ProcessedRequest::QuitQueued(receipt)
+        } else {
+            ProcessedRequest::Reply(RequestReply::Receipt(receipt))
+        }
     }
 
     /// The negotiated maximum encoded size of one correlated reply.
@@ -690,6 +736,7 @@ fn check_published_permissions(
 ) -> Result<(), Failure> {
     match command {
         DecodedCommand::Gameplay { .. }
+        | DecodedCommand::ConfirmRogueQuit
         | DecodedCommand::Display {
             operation: DisplayCommand::Travel { .. },
             ..

@@ -17,7 +17,7 @@ use std::{
 };
 use tor_client_ascii::{
     render::{Canvas, HEIGHT, WIDTH},
-    App, ClosePrompt, Effect, Input, Key,
+    App, ClosePrompt, Effect, Input, Key, RogueQuitPrompt,
 };
 use tor_protocol::ActorId;
 use winit::keyboard::KeyCode as NativeKey;
@@ -249,7 +249,8 @@ fn run() -> Result<(), Error> {
                 println!(
                     "Ctrl-X: personal creature stats (Up/Down scroll, PgUp/PgDn page, Esc closes)."
                 );
-                println!("tor-client-ascii [--connect 127.0.0.1:4000] [--actor 1] [--observe] [--pace 75]\nSet TOR_SERVER_TOKEN to the server token. A native graphical display is required.\nNetHack-style non-numpad keys are case-sensitive. # opens TOR's extended commands, including attack, charts, control/release, report, screenshot and journey pace.\nArrows/hjklyubn: move (Shift runs); g/G then direction: run with TOR stop rules; m then direction: move without bump attacking; </>: up/down; Space or .: wait; ,: pick up; d: drop; w/W/P: wield/wear/put on; T/R: take off/remove accessory; q: drink; e: eat; r: read; z: zap; a: apply portable light; s: search; t/f: throw/fire if granted.\ni: inventory; x: swap with the secondary weapon (#secondary); ; or /: look; ?: help; Ctrl-P: earlier messages; o/c then direction: open/close adjacent door; _: select travel destination (< > jump to stairs); left click: travel; F3: acquire control; #release: release control. F8/F9: resume/cancel queued work. Move after a completed strike to cancel the sequence and step; outstanding recovery is still owed.\nF1: save a screenshot of the current game screen; F7: wizard command editor (wizard accounts); F5/Ctrl-O: remembered places (Up/Down select, Enter rename); F4: note (Tab audience, Enter save, Esc cancel); F2: history (Up/Down scroll, PgUp older, PgDn live); F6/F12: read/zap; F10: advancement; F11: escape a hold.\n#slower/#faster: show journey steps more slowly/quickly (--pace <ms>, default 75); any key during a journey shows the rest at once. [/]: previous/next page only inside strike details.\nEsc: cancel or dismiss, never quit. S or the window close button asks before saving and closing. Relaunch to reconnect after a disconnect.\nUnsupported NetHack commands (such as force-fight, two-weapon mode, autopickup and counts) are not implemented.\nProcess tests only: --automation reads JSON input events on stdin and reports presented frames.\n--report-frames reports frames while retaining native keyboard input.\n--report-ready reports only the first connected native presentation.\n--capture <file.ppm> with either diagnostic option saves the last presented framebuffer.");
+                println!("tor-client-ascii [--connect 127.0.0.1:4000] [--actor 1] [--observe] [--pace 75]\nSet TOR_SERVER_TOKEN to the server token. A native graphical display is required.\nNetHack-style non-numpad keys are case-sensitive. # opens TOR's extended commands, including attack, charts, control/release, report, screenshot and journey pace.\nArrows/hjklyubn: move (Shift runs); g/G then direction: run with TOR stop rules; m then direction: move without bump attacking; </>: up/down; Space or .: wait; ,: pick up; d: drop; w/W/P: wield/wear/put on; T/R: take off/remove accessory; q: drink; e: eat; r: read; z: zap; a: apply portable light; s: search; t/f: throw/fire if granted.\ni: inventory; x: swap with the secondary weapon (#secondary); ; or /: look; ?: help; Ctrl-P: earlier messages; o/c then direction: open/close adjacent door; _: select travel destination (< > jump to stairs); left click: travel; F3: acquire control; #release: release control. F8/F9: resume/cancel queued work. Move after a completed strike to cancel the sequence and step; outstanding recovery is still owed.\nF1: save a screenshot of the current game screen; F7: wizard command editor (wizard accounts); F5/Ctrl-O: remembered places (Up/Down select, Enter rename); F4: note (Tab audience, Enter save, Esc cancel); F2: history (Up/Down scroll, PgUp older, PgDn live); F6/F12: read/zap; F10: advancement; F11: escape a hold.\n#slower/#faster: show journey steps more slowly/quickly (--pace <ms>, default 75); any key during a journey shows the rest at once. [/]: previous/next page only inside strike details.\nEsc: cancel or dismiss, never quit. S or the window close button asks before saving and closing. Relaunch to reconnect after a disconnect.
+In a scored Rogue game, #abandon asks before permanently ending the run. Tab switches between end-of-run report panes.\nUnsupported NetHack commands (such as force-fight, two-weapon mode, autopickup and counts) are not implemented.\nProcess tests only: --automation reads JSON input events on stdin and reports presented frames.\n--report-frames reports frames while retaining native keyboard input.\n--report-ready reports only the first connected native presentation.\n--capture <file.ppm> with either diagnostic option saves the last presented framebuffer.");
                 return Ok(());
             }
             "--connect" => address = args.next().ok_or("Missing --connect address")?.parse()?,
@@ -333,7 +334,13 @@ fn refuse_on_error(app: &mut App, shown: Result<(), String>) {
 /// whether the connection failed.
 fn apply_network_event(app: &mut App, event: Event) -> Result<bool, Error> {
     match event {
-        Event::Role(role) => app.role = role,
+        Event::Session {
+            role,
+            rogue_scoring,
+        } => {
+            app.role = role;
+            app.rogue_scoring_available = rogue_scoring;
+        }
         Event::Palette(palette) => app.palette = palette,
         Event::Snapshot(snapshot) => app
             .replace_snapshot(*snapshot)
@@ -431,6 +438,28 @@ fn apply_network_event(app: &mut App, event: Event) -> Result<bool, Error> {
                 .len()
                 .saturating_sub(tor_client_ascii::HISTORY_ROWS);
             app.history_page = Some(page);
+        }
+        Event::RogueQuit(reply) => match reply {
+            network::RogueQuitReply::Confirmed => {
+                app.rogue_quit_prompt = RogueQuitPrompt::Finished;
+                app.status = "Run abandoned and saved.".into();
+            }
+            network::RogueQuitReply::Retry(error) => {
+                app.rogue_quit_prompt = RogueQuitPrompt::Retry(error);
+                app.status = "Quit not confirmed.".into();
+            }
+            network::RogueQuitReply::Rejected(error) => {
+                app.rogue_quit_prompt = RogueQuitPrompt::Hidden;
+                app.status = format!("Quit rejected: {error}");
+            }
+        },
+        Event::RoguePage {
+            stream,
+            branch,
+            query,
+            result,
+        } => {
+            app.show_rogue_page(&stream, &branch, query, result);
         }
         Event::CloseConfirmed => unreachable!("The window loop owns exit"),
         Event::CloseFailed(error) => app.close_prompt = ClosePrompt::Failed(error),
@@ -559,6 +588,29 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
             ClosePrompt::Failed(_) => Some("failed"),
         }),
     );
+    object.insert(
+        "rogue_quit_dialog".into(),
+        serde_json::json!(match &app.rogue_quit_prompt {
+            RogueQuitPrompt::Hidden => None,
+            RogueQuitPrompt::Confirm { .. } => Some("confirm"),
+            RogueQuitPrompt::Saving => Some("saving"),
+            RogueQuitPrompt::Retry(_) => Some("retry"),
+            RogueQuitPrompt::Finished => Some("finished"),
+        }),
+    );
+    object.insert(
+        "rogue_summary_lines".into(),
+        serde_json::json!(app.rogue_summary_lines()),
+    );
+    if let Some((title, lines)) = app.rogue_detail_visible() {
+        object.insert(
+            "rogue_detail".into(),
+            serde_json::json!({"title":title,"lines":lines}),
+        );
+    }
+    if let RogueQuitPrompt::Retry(reason) = &app.rogue_quit_prompt {
+        object.insert("rogue_quit_error".into(), serde_json::json!(reason));
+    }
     if let ClosePrompt::Failed(reason) = &app.close_prompt {
         object.insert("close_error".into(), serde_json::json!(reason));
     }
@@ -931,6 +983,9 @@ fn window_loop(
             dirty |= fire != Effect::None;
             effects.push(fire);
         }
+        let score = app.request_rogue_summary();
+        dirty |= score != Effect::None;
+        effects.push(score);
         let dispatched = dispatch_effects(&mut app, network, effects)?;
         if dispatched.close_without_worker {
             closed_without_worker = true;

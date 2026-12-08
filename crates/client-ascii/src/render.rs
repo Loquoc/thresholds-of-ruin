@@ -212,6 +212,7 @@ impl Canvas {
         }
         self.draw_status(app);
         self.draw_screens(app);
+        self.draw_rogue_quit_prompt(app);
         if app.close_prompt.visible() {
             use crate::ClosePrompt;
             self.panel(240, 300, 720, 152);
@@ -245,6 +246,37 @@ impl Canvas {
                 {
                     self.text(264, 374 + row * 14, line, GOLD, 1, 82);
                 }
+            }
+        }
+    }
+
+    fn draw_rogue_quit_prompt(&mut self, app: &App) {
+        use crate::RogueQuitPrompt;
+        let (title, help) = match &app.rogue_quit_prompt {
+            RogueQuitPrompt::Confirm { .. } => (
+                "Abandon this run? [y/N]",
+                "Y: permanently end the run   N, Enter, Esc: keep playing",
+            ),
+            RogueQuitPrompt::Saving => (
+                "Saving the end of this run...",
+                "Waiting for the server to confirm the quit.",
+            ),
+            RogueQuitPrompt::Retry(_) => (
+                "Quit not confirmed",
+                if app.connected {
+                    "Y: retry this same quit   Window close: open the separate close prompt"
+                } else {
+                    "Disconnected. The quit has not been confirmed. Close and reconnect to check."
+                },
+            ),
+            RogueQuitPrompt::Hidden | RogueQuitPrompt::Finished => return,
+        };
+        self.panel(240, 300, 720, 152);
+        self.text(264, 322, title, ACCENT, 2, 40);
+        self.text(264, 351, help, TEXT, 1, 82);
+        if let RogueQuitPrompt::Retry(reason) = &app.rogue_quit_prompt {
+            for (row, line) in crate::wrap(reason, 82).iter().take(3).enumerate() {
+                self.text(264, 374 + row * 14, line, GOLD, 1, 82);
             }
         }
     }
@@ -537,22 +569,59 @@ impl Canvas {
         if let Some(state) = &app.state {
             let combat = state.state().observation.combat.as_ref();
             if let Some(combat) = combat.filter(|c| c.terminal && !app.end_dismissed) {
+                if app.rogue_quit_prompt.visible() {
+                    return;
+                }
+                if let Some((title, lines)) = app.rogue_detail_visible() {
+                    self.panel(138, 150, 924, 490);
+                    self.text(166, 178, title, ACCENT, 2, 66);
+                    for (row, line) in lines.iter().enumerate() {
+                        self.text(166, 229 + row * 18, line, TEXT, 1, 100);
+                    }
+                    self.text(
+                        166,
+                        608,
+                        "Tab: switch report   Up/Down: scroll   PgUp/PgDn: pages   Enter: close",
+                        MUTED,
+                        1,
+                        100,
+                    );
+                    return;
+                }
                 self.panel(220, 250, 760, 200);
                 self.text(
                     252,
                     276,
-                    if combat.dead { "YOU DIED" } else { "VICTORY" },
+                    if app.rogue_quit_prompt == crate::RogueQuitPrompt::Finished {
+                        "RUN ABANDONED"
+                    } else if combat.dead {
+                        "YOU DIED"
+                    } else if app.rogue_scoring_available {
+                        "RUN ENDED"
+                    } else {
+                        "VICTORY"
+                    },
                     if combat.dead { DANGER } else { GOLD },
                     3,
                     20,
                 );
-                for (i, line) in crate::end_summary(state).iter().enumerate() {
-                    self.text(252, 320 + i * 22, line, TEXT, 2, 44);
+                if app.rogue_scoring_available {
+                    for (row, line) in app.rogue_summary_lines().iter().enumerate() {
+                        self.text(252, 320 + row * 18, line, TEXT, 1, 84);
+                    }
+                } else {
+                    for (i, line) in crate::end_summary(state).iter().enumerate() {
+                        self.text(252, 320 + i * 22, line, TEXT, 2, 44);
+                    }
                 }
                 self.text(
                     252,
                     424,
-                    "Enter closes this   ^P messages   F2 history   S saves/closes",
+                    if app.rogue_summary_available() {
+                        "Tab: inventory and kills   Enter: close   S: save and close"
+                    } else {
+                        "Enter closes this   ^P messages   F2 history   S saves/closes"
+                    },
                     MUTED,
                     1,
                     80,

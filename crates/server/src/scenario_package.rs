@@ -154,6 +154,8 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unique_retrieval: Option<UniqueRetrieval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rogue_scoring: Option<RogueScoring>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor_activation: Option<FloorActivation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<ScenarioCapabilities>,
@@ -459,6 +461,13 @@ impl Clone for Archetype {
         }
     }
 }
+/// Opt-in for standard Rogue scoring; the named family defines dungeon depth.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RogueScoring {
+    pub family: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Character {
@@ -3153,6 +3162,7 @@ impl Package {
             "Invalid level names, authored region membership, or procedural level template",
         )?;
         self.check_scripts()?;
+        self.check_rogue_scoring()?;
         require(
             self.certificate.files.get("index.json") == Some(&digest(&self.index.to_bytes()?))
                 && self.certificate.content_hash
@@ -5486,6 +5496,24 @@ impl Package {
         Ok(())
     }
 
+    fn check_rogue_scoring(&self) -> Result<(), Failure> {
+        let Some(scoring) = &self.manifest.rogue_scoring else {
+            return Ok(());
+        };
+        require(
+            self.manifest.arena.is_none()
+                && self.manifest.characters.len() == 1
+                && self.manifest.scripting.is_some(),
+            "Rogue scoring requires a scripted, single-character adventure",
+        )?;
+        require(
+            self.manifest
+                .procedural_worlds
+                .contains_key(&scoring.family),
+            "Rogue scoring needs a declared procedural dungeon family",
+        )
+    }
+
     fn configure_run(&self, game: &mut Game, index: &PackageIndex) -> Result<(), Failure> {
         if self.manifest.arena.is_some() {
             return self.configure_loaded_arena(game);
@@ -5513,6 +5541,30 @@ impl Package {
                 self.manifest.factions.clone(),
             )
             .map_err(|_| fail("Invalid run configuration"))?;
+            if let Some(scoring) = &self.manifest.rogue_scoring {
+                let family = self
+                    .manifest
+                    .procedural_worlds
+                    .get(&scoring.family)
+                    .ok_or_else(|| {
+                        fail("Rogue scoring needs a declared procedural dungeon family")
+                    })?;
+                let dungeon = tor_world::ProceduralRegionSpan::new(
+                    RegionId(family.base_region),
+                    family.slots(),
+                    family.depth_limit(&scoring.family, index.seed),
+                )
+                .ok_or_else(|| fail("Invalid Rogue scoring dungeon interval"))?;
+                require(
+                    index
+                        .homes
+                        .get(&self.selected)
+                        .is_some_and(|home| dungeon.floor_at(home.region).is_some()),
+                    "Rogue scoring character must start in its declared dungeon family",
+                )?;
+                game.configure_rogue_accounting(tor_simulation::ActorId(self.selected), dungeon)
+                    .map_err(|_| fail("Invalid Rogue scoring configuration"))?;
+            }
         }
         Ok(())
     }

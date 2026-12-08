@@ -390,6 +390,10 @@ fn recorded_only_owner_retains_fatal_xp_without_inventing_a_health_root() {
 #[test]
 fn late_corpse_allocation_failure_rolls_back_fatal_damage_and_xp() {
     let mut game = game();
+    game.configure_run(ActorId(1), [ActorId(1)].into(), Default::default())
+        .unwrap();
+    game.configure_rogue_accounting(ActorId(1), crate::run_policy::test_dungeon_span())
+        .unwrap();
     game.next_item_id = u64::MAX;
     let before = game.clone();
     assert_eq!(
@@ -401,6 +405,10 @@ fn late_corpse_allocation_failure_rolls_back_fatal_damage_and_xp() {
 #[test]
 fn typed_posthumous_cause_retains_xp_without_resurrecting_its_dead_owner() {
     let mut game = game();
+    game.configure_run(ActorId(1), [ActorId(1)].into(), Default::default())
+        .unwrap();
+    game.configure_rogue_accounting(ActorId(1), crate::run_policy::test_dungeon_span())
+        .unwrap();
     game.apply(fatal(ActorId(1), ActorId(1))).unwrap();
     let dead = game.creature(ActorId(1)).unwrap().health();
     let hd = game
@@ -425,6 +433,22 @@ fn typed_posthumous_cause_retains_xp_without_resurrecting_its_dead_owner() {
     assert_eq!(owner.build().ledger().total_hd(), hd);
     assert_eq!(owner.earned_progress().held_xp(), 100);
     assert_eq!(owner.earned_progress().spent_xp(), 0);
+    let scoring = game.rogue_accounting().unwrap();
+    assert!(matches!(
+        scoring.phase,
+        crate::run_policy::RogueAccountingPhase::Fallen { .. }
+    ));
+    assert_eq!(
+        scoring.kills.as_ref().unwrap().rows(),
+        &[(
+            game.creature(ActorId(2))
+                .unwrap()
+                .build()
+                .species_id()
+                .clone(),
+            std::num::NonZeroU64::MIN
+        )],
+    );
 }
 #[test]
 fn xp_overflow_preflight_rolls_back_the_whole_death_transition() {
@@ -992,4 +1016,78 @@ fn automatic_growth_still_removes_a_genuinely_newly_immune_timed_condition() {
     assert_eq!(creature.earned_progress().spent_xp(), 100);
     assert_eq!(creature.earned_progress().held_xp(), 0);
     assert_eq!(creature.conditions().remaining(&condition, owner), None);
+}
+
+#[test]
+fn rogue_kills_credit_fatal_owner_not_earlier_damage_and_ignore_self_or_duplicates() {
+    let mut game = super::tests::game_with_configuration(|rules| {
+        rules.growth.reward_base = 0;
+        rules.growth.reward_per_relative_tier = 0;
+        rules.growth.minimum_reward = 0;
+        rules.growth.maximum_reward = 0;
+    });
+    let player = ActorId(1);
+    let target = ActorId(2);
+    let build = game.creature(target).unwrap().build().clone();
+    let mut spawn = |x: i32| {
+        let mut at = game.actors[&target].location;
+        at.position.x = x;
+        let actor = game
+            .spawn_actor(at, std::num::NonZeroU64::new(100).unwrap())
+            .unwrap();
+        game.configure_creature(
+            actor,
+            crate::CreatureIdentity {
+                corpse_identity: format!("item.corpse.test.score-target-{x}")
+                    .parse()
+                    .unwrap(),
+                name: format!("score target {x}"),
+                faction: "neutral".into(),
+            },
+            build.clone(),
+        )
+        .unwrap();
+        actor
+    };
+    let other_victim = spawn(3);
+    let other_owner = spawn(4);
+    game.configure_run(player, [player].into(), Default::default())
+        .unwrap();
+    game.configure_rogue_accounting(player, crate::run_policy::test_dungeon_span())
+        .unwrap();
+
+    let mut early = fatal(player, other_victim);
+    early.effects = vec![ResolvedEffect::Damage { amount: 1 }];
+    game.apply(early).unwrap();
+    assert!(game.alive(other_victim));
+    game.apply(fatal(other_owner, other_victim)).unwrap();
+    assert!(!game.alive(other_victim));
+    game.apply(fatal(other_owner, other_owner)).unwrap();
+    assert!(game
+        .rogue_accounting()
+        .unwrap()
+        .kills
+        .as_ref()
+        .unwrap()
+        .rows()
+        .is_empty());
+
+    game.apply(fatal(player, target)).unwrap();
+    game.apply(fatal(player, target)).unwrap();
+    assert!(!game.alive(target));
+    let rows = game
+        .rogue_accounting()
+        .unwrap()
+        .kills
+        .as_ref()
+        .unwrap()
+        .rows();
+    assert_eq!(
+        rows,
+        &[(build.species_id().clone(), std::num::NonZeroU64::MIN)]
+    );
+    assert_eq!(
+        game.creature(player).unwrap().earned_progress().earned_xp(),
+        0
+    );
 }
