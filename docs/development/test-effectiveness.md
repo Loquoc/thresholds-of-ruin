@@ -2548,6 +2548,16 @@ real-package regression checks the carved classification, then inspects the
 production region record for packed clay and loose rubble. A normal room on
 the same floor remains distinct. This fixes one production root cause.
 
+### Known item facts in the paid Text Identify prompt
+
+A real Text run read a paid Identify scroll after learning that one of two
+otherwise identical suits of ring mail was cursed. Both choices were printed as
+plain ring mail on the prior build. The regression now requires the cursed
+label only on the item whose curse was disclosed, with both original opaque
+handles intact, and continues through the original Identify and restart
+checks. The paired-item Rust witness covers one known-zero wand and one
+unknown charge count, with target selection unchanged.
+
 ### December 6 Windows release timeout contract expectations
 
 The approved Windows release Rust budget increase in PR #175 exposed two
