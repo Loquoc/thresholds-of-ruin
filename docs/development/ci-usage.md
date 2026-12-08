@@ -532,3 +532,21 @@ pushes. Updated the reviewed hashes for `ci.yml`, `ci_contract_reuse.py`,
 `ci_postmerge.py`, `ci_test_contracts.py` and `ci_test_plan.py`, and added
 `ci_preflight.py` to the review record. The exact head must still pass full
 hosted qualification.
+
+## December 8 selected Linux package setup
+
+PR #191 runs 48104210763 and 48111116560 timed out in the selected
+Linux debug Rust job before the verifier ran. The first hit the install
+limit; the second hit the update limit while downloading translation indexes
+from a different Ubuntu mirror. Neither attempt provides test evidence.
+
+The maintainer approved skipping unused translation indexes and extending
+only this step's update and install limits from two and three minutes to
+four and six minutes, respectively. The package list, Ubuntu archive sources,
+HTTP request timeout, retry count, hard-stop grace period, and enclosing
+60-minute job limit are unchanged. These existing build and native-test
+prerequisites are fetched only once per selected run; the extra allowance
+does not add a retry or a runner. No changes to tests, merge gates, triggers,
+permissions, caches, artifacts, retention, or other lanes. The workflow
+hash records this scoped review. A full plan does not exercise this selected
+step; verify package setup in the next ordinary selected run for PR #191.

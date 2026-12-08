@@ -507,8 +507,8 @@ jobs:
       - name: Install native build and test dependencies
         if: runner.os == 'Linux'
         run: |
-          timeout --kill-after=10s 2m sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
-          timeout --kill-after=10s 3m sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y libx11-dev libxcursor-dev libxrandr-dev xvfb xauth xdotool libxkbcommon-x11-0
+          timeout --kill-after=10s 4m sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::Languages=none update
+          timeout --kill-after=10s 6m sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y libx11-dev libxcursor-dev libxrandr-dev xvfb xauth xdotool libxkbcommon-x11-0
       - name: Require native Windows desktop
         if: runner.os == 'Windows'
         run: python -c "import ctypes; assert ctypes.windll.user32.GetDesktopWindow(), 'A native Windows desktop is required'"
