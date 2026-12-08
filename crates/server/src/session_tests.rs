@@ -3195,7 +3195,10 @@ fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
     assert!(service.engine.rogue_run_report(actor).is_some());
     let target = service.engine.save_status().accepted_sequence;
     assert!(target > service.engine.save_status().durable_sequence);
-    assert!(!drain(&mut owner).iter().any(is_quit_ack));
+    // The handler also polls saves. If the writer failed before it returned,
+    // the correlated error is already in this first drain.
+    let mut replies = drain(&mut owner);
+    assert!(!replies.iter().any(is_quit_ack));
     // Keep the lock until the write times out. The accepted quit must not
     // turn a storage failure into an acknowledgment.
     let blocked = Instant::now();
@@ -3207,11 +3210,24 @@ fn rogue_confirmed_quit_ack_waits_for_a_real_writer_and_retries_after_reopen() {
         std::thread::sleep(Duration::from_millis(10));
     }
     service.poll_saves();
-    let blocked = drain(&mut owner);
-    assert!(!blocked.iter().any(is_quit_ack));
-    assert!(blocked
+    replies.extend(drain(&mut owner));
+    assert!(!replies.iter().any(is_quit_ack));
+    let errors: Vec<_> = replies
         .iter()
-        .any(|m| is_quit_error(m, ErrorCode::StorageFailure)));
+        .filter_map(|m| match m {
+            ServerMessage::Error {
+                request_id: Some(id),
+                code,
+                message,
+                ..
+            } if id == "quit" => Some((*code, message.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(errors.as_slice(), [(ErrorCode::StorageFailure, _)]),
+        "expected one correlated storage failure, got {errors:?}"
+    );
     for peer in [&mut spectator, &mut wizard] {
         send(&mut service, peer, &request);
         let messages = drain(peer);
