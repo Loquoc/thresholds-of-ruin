@@ -56,6 +56,14 @@ pub enum HeroPair {
     LimestoneBasalt,
     /// Riveted dark iron plating frost-locked with crystalline ice shards.
     MetalIce,
+    /// Moss-stained city sewer brickwork collapsing into dark subterranean mud.
+    SewerEarth,
+    /// Clean dungeon stonework overtaken by weeping algae-stained sewer channels.
+    SewerStone,
+    /// Bioluminescent mycelium and shelf-fungi overgrowing old stone/limestone.
+    FungalStone,
+    /// Glossy carved obsidian monoliths locked in jagged crystalline frost.
+    ObsidianIce,
 }
 
 impl HeroPair {
@@ -68,6 +76,10 @@ impl HeroPair {
             Self::AncientSand => 4.0,
             Self::LimestoneBasalt => 5.0,
             Self::MetalIce => 6.0,
+            Self::SewerEarth => 7.0,
+            Self::SewerStone => 8.0,
+            Self::FungalStone => 9.0,
+            Self::ObsidianIce => 10.0,
         }
     }
 
@@ -80,6 +92,30 @@ impl HeroPair {
                 CaveSurface::Stone | CaveSurface::Ancient | CaveSurface::Catacomb
             )
         };
+        if a == CaveSurface::Sewer && b == CaveSurface::Earth {
+            return Some((Self::SewerEarth, ResolvedMixStyle::Ruined, true));
+        }
+        if a == CaveSurface::Earth && b == CaveSurface::Sewer {
+            return Some((Self::SewerEarth, ResolvedMixStyle::Ruined, false));
+        }
+        if is_masonry(a) && b == CaveSurface::Sewer {
+            return Some((Self::SewerStone, ResolvedMixStyle::Layered, true));
+        }
+        if a == CaveSurface::Sewer && is_masonry(b) {
+            return Some((Self::SewerStone, ResolvedMixStyle::Layered, false));
+        }
+        if (is_masonry(a) || a == CaveSurface::Limestone) && b == CaveSurface::Fungal {
+            return Some((Self::FungalStone, ResolvedMixStyle::Encrusted, true));
+        }
+        if a == CaveSurface::Fungal && (is_masonry(b) || b == CaveSurface::Limestone) {
+            return Some((Self::FungalStone, ResolvedMixStyle::Encrusted, false));
+        }
+        if a == CaveSurface::Obsidian && b == CaveSurface::Ice {
+            return Some((Self::ObsidianIce, ResolvedMixStyle::Encrusted, true));
+        }
+        if a == CaveSurface::Ice && b == CaveSurface::Obsidian {
+            return Some((Self::ObsidianIce, ResolvedMixStyle::Encrusted, false));
+        }
         if is_masonry(a) && b == CaveSurface::Earth {
             return Some((Self::StoneEarth, ResolvedMixStyle::Ruined, true));
         }
@@ -134,10 +170,12 @@ pub enum SurfaceRole {
 impl SurfaceRole {
     pub fn classify(surface: CaveSurface, form: CaveForm) -> Self {
         match surface {
-            CaveSurface::Earth | CaveSurface::Ice => Self::Loose,
+            CaveSurface::Earth | CaveSurface::Ice | CaveSurface::Fungal => Self::Loose,
             CaveSurface::Stone
             | CaveSurface::Ancient
             | CaveSurface::Catacomb
+            | CaveSurface::Sewer
+            | CaveSurface::Obsidian
             | CaveSurface::Wood
             | CaveSurface::Metal => Self::Constructed,
             _ => match form {

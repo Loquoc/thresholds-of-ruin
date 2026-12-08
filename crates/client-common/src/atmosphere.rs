@@ -26,6 +26,9 @@ const SURFACES: &[(&str, &str)] = &[
     ("stone.sandstone", "red sandstone"),
     ("stone.ashlar", "dressed stone blocks"),
     ("stone.ruin_slate", "weathered slate ashlar"),
+    ("stone.sewer_brick", "moss-stained sewer brick"),
+    ("stone.fungal", "bioluminescent fungal stone"),
+    ("stone.obsidian", "carved volcanic obsidian"),
     ("stone", "stone"),
     ("earth.clay", "packed clay"),
     ("earth.sand", "packed sand"),
@@ -421,8 +424,35 @@ pub fn describe_atmosphere_mix(atmosphere: &AtmosphereView, mix: &AtmosphereMixV
     let is_sandstone = |s: &str| s.starts_with("stone.sandstone");
     let is_limestone = |s: &str| s.starts_with("stone.limestone");
     let is_metal = |s: &str| s.starts_with("metal");
+    let is_sewer = |s: &str| s.starts_with("stone.sewer_brick");
+    let is_fungal = |s: &str| s.starts_with("stone.fungal");
+    let is_obsidian = |s: &str| s.starts_with("stone.obsidian");
 
     // Helper: normalize hero pair to (base_name, over_name, over_weight).
+    if is_sewer(primary_tok) && is_earth(secondary_tok) {
+        return describe_sewer_earth(primary_name, secondary_name, w);
+    }
+    if is_earth(primary_tok) && is_sewer(secondary_tok) {
+        return describe_sewer_earth(secondary_name, primary_name, 100 - w);
+    }
+    if is_sewer(primary_tok) && is_masonry(secondary_tok) {
+        return describe_sewer_stone(secondary_name, primary_name, 100 - w);
+    }
+    if is_masonry(primary_tok) && is_sewer(secondary_tok) {
+        return describe_sewer_stone(primary_name, secondary_name, w);
+    }
+    if is_fungal(primary_tok) && (is_masonry(secondary_tok) || is_limestone(secondary_tok)) {
+        return describe_fungal_stone(secondary_name, primary_name, 100 - w);
+    }
+    if (is_masonry(primary_tok) || is_limestone(primary_tok)) && is_fungal(secondary_tok) {
+        return describe_fungal_stone(primary_name, secondary_name, w);
+    }
+    if is_obsidian(primary_tok) && is_ice(secondary_tok) {
+        return describe_obsidian_ice(primary_name, secondary_name, w);
+    }
+    if is_ice(primary_tok) && is_obsidian(secondary_tok) {
+        return describe_obsidian_ice(secondary_name, primary_name, 100 - w);
+    }
     if is_masonry(primary_tok) && is_earth(secondary_tok) {
         return describe_stone_earth(primary_name, secondary_name, w);
     }
@@ -592,6 +622,70 @@ fn describe_metal_ice(metal: &str, ice: &str, ice_w: u8) -> String {
     } else {
         format!(
             "Thick {ice} encases {metal} plating, with rusted seams showing through the frozen shell."
+        )
+    }
+}
+
+fn describe_sewer_earth(sewer: &str, earth: &str, earth_w: u8) -> String {
+    if earth_w <= 32 {
+        format!(
+            "Damp {sewer} channels are choked along the floor edges with dark {earth} and silt."
+        )
+    } else if earth_w <= 66 {
+        format!(
+            "Collapsed {sewer} arches are half-buried in slick {earth}, broken brickwork jutting from the mud."
+        )
+    } else {
+        format!(
+            "Shattered {sewer} remnants poke out of deep, soggy {earth}."
+        )
+    }
+}
+
+fn describe_sewer_stone(stone: &str, sewer: &str, sewer_w: u8) -> String {
+    if sewer_w <= 32 {
+        format!(
+            "The {stone} masonry shows dark green seepage and {sewer} drainage channels cutting along the floor."
+        )
+    } else if sewer_w <= 66 {
+        format!(
+            "Weathered {stone} gives way to slick {sewer}, algae-stained joints weeping dampness."
+        )
+    } else {
+        format!(
+            "Moss-slick {sewer} dominates the passage, with older {stone} courses showing above the waterline."
+        )
+    }
+}
+
+fn describe_fungal_stone(stone: &str, fungal: &str, fungal_w: u8) -> String {
+    if fungal_w <= 32 {
+        format!(
+            "Faintly glowing veins of {fungal} creep through the damp cracks of the {stone}."
+        )
+    } else if fungal_w <= 66 {
+        format!(
+            "Shelf-fungi and luminous {fungal} half-overgrow the {stone}, bathing the passage in soft bioluminescence."
+        )
+    } else {
+        format!(
+            "Dense {fungal} blankets the chamber, with only weathered edges of {stone} breaking through the mycelium."
+        )
+    }
+}
+
+fn describe_obsidian_ice(obsidian: &str, ice: &str, ice_w: u8) -> String {
+    if ice_w <= 32 {
+        format!(
+            "Razor-edged {obsidian} monoliths catch glints of crystalline {ice} wedged in their fractures."
+        )
+    } else if ice_w <= 66 {
+        format!(
+            "Glossy {obsidian} slabs are half-locked in jagged {ice}, dark volcanic glass gleaming beneath the frost."
+        )
+    } else {
+        format!(
+            "Thick {ice} entombs {obsidian} stonework, sharp black edges jutting through the frozen surface."
         )
     }
 }

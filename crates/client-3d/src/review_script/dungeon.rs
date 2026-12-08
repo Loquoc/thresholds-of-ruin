@@ -279,6 +279,48 @@ fn biome_mix_study_styles(
             CaveForm::Sculpted,
             false,
         ),
+        "sewer_room" => (
+            CaveSurface::Sewer,
+            CaveForm::Coursed,
+            CaveSurface::Sewer,
+            CaveForm::Coursed,
+            false,
+        ),
+        "fungal_room" => (
+            CaveSurface::Fungal,
+            CaveForm::Sculpted,
+            CaveSurface::Fungal,
+            CaveForm::Sculpted,
+            false,
+        ),
+        "obsidian_room" => (
+            CaveSurface::Obsidian,
+            CaveForm::Cut,
+            CaveSurface::Obsidian,
+            CaveForm::Cut,
+            false,
+        ),
+        "sewer_earth_gradient" => (
+            CaveSurface::Sewer,
+            CaveForm::Coursed,
+            CaveSurface::Earth,
+            CaveForm::Packed,
+            true,
+        ),
+        "fungal_stone_gradient" => (
+            CaveSurface::Stone,
+            CaveForm::Coursed,
+            CaveSurface::Fungal,
+            CaveForm::Sculpted,
+            true,
+        ),
+        "obsidian_ice_gradient" => (
+            CaveSurface::Obsidian,
+            CaveForm::Cut,
+            CaveSurface::Ice,
+            CaveForm::Sculpted,
+            true,
+        ),
         _ => return (HashMap::new(), HashMap::new()),
     };
     let mut cell_styles = HashMap::new();
@@ -290,7 +332,9 @@ fn biome_mix_study_styles(
         ..CaveStyle::default()
     };
     for cell in cells {
-        let w = if gradient {
+        let w = if primary_surf == secondary_surf {
+            0.0
+        } else if gradient {
             // Smooth 0% -> 100% gradient across x = -4..=4.
             ((cell.x + 4) as f32 / 8.0).clamp(0.0, 1.0)
         } else {
@@ -312,7 +356,7 @@ fn biome_mix_study_styles(
         cell_styles.insert(cell, style);
         // On ruined rooms, showcase per-face override: right wall (x == 5, facing -X = TOR face 0)
         // stays mostly intact (75% primary / 25% secondary) while the floor is 80% overburden.
-        if !gradient {
+        if !gradient && primary_surf != secondary_surf {
             let mut fs = FaceStyle::default();
             if cell.x == 5 && cell.y >= 0 {
                 fs.set_face_style(

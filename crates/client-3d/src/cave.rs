@@ -188,6 +188,9 @@ pub enum CaveSurface {
     MineRock,
     Earth,
     Catacomb,
+    Sewer,
+    Fungal,
+    Obsidian,
 }
 
 /// Single data-driven visual definition for a [`CaveSurface`], shared by
@@ -499,10 +502,67 @@ const VISUAL_DEFS: [SurfaceVisualDef; CaveSurface::COUNT] = [
         minimap_floor: [0.60, 0.57, 0.51],
         minimap_wall: [0.40, 0.38, 0.34],
     },
+    // 15: Sewer (damp moss-stained city sewer brickwork, wet drainage channels, iron grates)
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.11, 0.145, 0.115, 0.0),
+        wall_b: Vec4::new(0.24, 0.27, 0.22, 1.0),
+        floor_a: Vec4::new(0.085, 0.115, 0.095, 0.0),
+        floor_b: Vec4::new(0.20, 0.23, 0.18, 1.0),
+        moss: Vec4::new(0.14, 0.30, 0.13, 0.0),
+        accent: Vec4::new(0.24, 0.22, 0.19, 1.0),
+        roughness: 0.56,
+        organic_rock: false,
+        shader_mode: 15.0,
+        boundary_albedo: Vec3::new(0.20, 0.25, 0.19),
+        prop_primary: Vec3::new(0.28, 0.32, 0.26),
+        prop_secondary: Vec3::new(0.16, 0.20, 0.15),
+        prop_highlight: Vec3::new(0.42, 0.46, 0.38),
+        fog_tint: [0.018, 0.032, 0.022],
+        minimap_floor: [0.34, 0.44, 0.34],
+        minimap_wall: [0.20, 0.28, 0.21],
+    },
+    // 16: Fungal (deep damp blue-slate grotto laced with vivid bioluminescent teal & violet mycelium)
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.065, 0.095, 0.115, 0.0),
+        wall_b: Vec4::new(0.165, 0.215, 0.235, 1.0),
+        floor_a: Vec4::new(0.058, 0.082, 0.096, 0.0),
+        floor_b: Vec4::new(0.145, 0.185, 0.190, 1.0),
+        moss: Vec4::new(0.20, 0.94, 0.78, 0.65),
+        accent: Vec4::new(0.76, 0.44, 1.0, 1.0),
+        roughness: 0.78,
+        organic_rock: true,
+        shader_mode: 16.0,
+        boundary_albedo: Vec3::new(0.20, 0.32, 0.30),
+        prop_primary: Vec3::new(0.24, 0.46, 0.44),
+        prop_secondary: Vec3::new(0.14, 0.26, 0.28),
+        prop_highlight: Vec3::new(0.40, 0.82, 0.74),
+        fog_tint: [0.016, 0.034, 0.036],
+        minimap_floor: [0.34, 0.56, 0.52],
+        minimap_wall: [0.20, 0.36, 0.35],
+    },
+    // 17: Obsidian (carved glossy volcanic glass monoliths with luminous ember-violet fractures)
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.040, 0.038, 0.058, 0.0),
+        wall_b: Vec4::new(0.120, 0.116, 0.168, 1.0),
+        floor_a: Vec4::new(0.036, 0.034, 0.052, 0.0),
+        floor_b: Vec4::new(0.105, 0.102, 0.148, 1.0),
+        moss: Vec4::new(0.64, 0.28, 0.96, 0.48),
+        accent: Vec4::new(1.0, 0.48, 0.20, 1.0),
+        roughness: 0.26,
+        organic_rock: false,
+        shader_mode: 17.0,
+        boundary_albedo: Vec3::new(0.12, 0.12, 0.16),
+        prop_primary: Vec3::new(0.18, 0.17, 0.24),
+        prop_secondary: Vec3::new(0.08, 0.08, 0.12),
+        prop_highlight: Vec3::new(0.36, 0.34, 0.48),
+        fog_tint: [0.022, 0.016, 0.032],
+        minimap_floor: [0.28, 0.26, 0.36],
+        minimap_wall: [0.16, 0.15, 0.22],
+    },
 ];
 
 impl CaveSurface {
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 18;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Sculpted,
         Self::Stone,
@@ -519,6 +579,9 @@ impl CaveSurface {
         Self::MineRock,
         Self::Earth,
         Self::Catacomb,
+        Self::Sewer,
+        Self::Fungal,
+        Self::Obsidian,
     ];
 
     pub const fn index(self) -> usize {
@@ -538,6 +601,9 @@ impl CaveSurface {
             Self::MineRock => 12,
             Self::Earth => 13,
             Self::Catacomb => 14,
+            Self::Sewer => 15,
+            Self::Fungal => 16,
+            Self::Obsidian => 17,
         }
     }
 
@@ -780,6 +846,9 @@ impl CaveStyle {
                 CaveSurface::Ancient
             }
             Some(s) if s.starts_with("stone.ruin_slate") => CaveSurface::Threshold,
+            Some(s) if s.starts_with("stone.sewer_brick") => CaveSurface::Sewer,
+            Some(s) if s.starts_with("stone.fungal") => CaveSurface::Fungal,
+            Some(s) if s.starts_with("stone.obsidian") => CaveSurface::Obsidian,
             Some(s) if s.starts_with("stone.limestone") && f == CaveForm::Coursed => {
                 CaveSurface::Catacomb
             }
@@ -1725,7 +1794,7 @@ impl CaveWorld {
                     continue;
                 }
                 let mesh = if key.is_organic_rock() {
-                    builder.finish_smoothed(0.45)
+                    builder.finish_smoothed(0.60)
                 } else {
                     builder.finish()
                 };
@@ -2333,8 +2402,8 @@ impl CaveWorld {
             let cluster_count = if cell_roll < 0.22 * strength { 2u32 } else { 1u32 };
 
             match key.hero {
-                HeroPair::StoneEarth => {
-                    // Protruding broken/chipped ashlar blocks emerging through dirt in organic clusters.
+                HeroPair::StoneEarth | HeroPair::SewerEarth => {
+                    // Protruding broken/chipped ashlar or sewer bricks emerging through dirt in organic clusters.
                     let rock = &mut builders[base_surf.index()];
                     rock.coverage = cov;
                     rock.owner = cutaway::owner(cell, None);
@@ -2354,7 +2423,7 @@ impl CaveWorld {
                         wall_quoin(rock, center, normal, tangent, half_n, half_a, half_y, dim * 0.96);
                     }
                 }
-                HeroPair::BasaltIce | HeroPair::MetalIce => {
+                HeroPair::BasaltIce | HeroPair::MetalIce | HeroPair::ObsidianIce => {
                     // Tapered crystalline frost wedges/icicle shards clinging to walls (no boxy cubes).
                     let rock = &mut builders[over_surf.index()];
                     rock.coverage = cov;
@@ -2417,8 +2486,8 @@ impl CaveWorld {
                         wall_quoin(rock, center, normal, tangent, half_n, half_a, half_y, dim * 0.98);
                     }
                 }
-                HeroPair::LimestoneBasalt => {
-                    // Jagged dark basalt dike fins protruding from pale limestone walls.
+                HeroPair::LimestoneBasalt | HeroPair::FungalStone => {
+                    // Jagged dark basalt dike fins or luminous fungal shelf outcrops protruding from walls.
                     let rock = &mut builders[over_surf.index()];
                     rock.coverage = cov;
                     rock.owner = cutaway::owner(cell, None);
@@ -2435,7 +2504,33 @@ impl CaveWorld {
                         let base = Vec3::new(face_center.x, y_world, face_center.z)
                             + tangent * t_off
                             + normal * 0.01;
-                        frost_wedge(rock, base, normal, tangent, depth, width, len_y, dim * 0.90);
+                        if key.hero == HeroPair::FungalStone {
+                            // Wide thin bioluminescent shelf-fungus cap jutting horizontally.
+                            wall_quoin(rock, base + normal * (depth * 0.6), normal, tangent, depth * 1.1, width * 1.4, 0.026, dim * 1.12);
+                        } else {
+                            frost_wedge(rock, base, normal, tangent, depth, width, len_y, dim * 0.90);
+                        }
+                    }
+                }
+                HeroPair::SewerStone => {
+                    // Weeping mossy sewer kerb & stained stone quoins.
+                    let rock = &mut builders[over_surf.index()];
+                    rock.coverage = cov;
+                    rock.owner = cutaway::owner(cell, None);
+                    for k in 0..cluster_count {
+                        let y_off = -0.34 + k as f32 * 0.22 + (rand(seed, 270 + k) - 0.5) * 0.14;
+                        let half_y = 0.06 + rand(seed, 280 + k) * 0.035;
+                        let y_world = face_center.y + y_off;
+                        if cut_y.is_some_and(|cy| y_world + half_y > cy - 0.04) {
+                            continue;
+                        }
+                        let t_off = (rand(seed, 290 + k) - 0.5) * 0.56;
+                        let half_a = 0.12 + rand(seed, 300 + k) * 0.08;
+                        let half_n = 0.036 + rand(seed, 310 + k) * 0.03 * strength;
+                        let center = Vec3::new(face_center.x, y_world, face_center.z)
+                            + tangent * t_off
+                            + normal * (half_n * 0.42);
+                        wall_quoin(rock, center, normal, tangent, half_n, half_a, half_y, dim * 0.92);
                     }
                 }
                 HeroPair::None => {
@@ -2487,8 +2582,11 @@ impl CaveWorld {
                         let is_cluster = floor_roll < 0.22 * strength;
                         let floor_y = cell.y as f32 + 0.5;
                         match key.hero {
-                            HeroPair::StoneEarth | HeroPair::AncientSand => {
-                                // Clustered half-buried broken stone flagstones + rubble chips.
+                            HeroPair::StoneEarth
+                            | HeroPair::AncientSand
+                            | HeroPair::SewerEarth
+                            | HeroPair::SewerStone => {
+                                // Clustered half-buried broken stone/sewer flagstones + rubble chips.
                                 let rock = &mut builders[base_surf.index()];
                                 rock.coverage = open_cov;
                                 rock.owner = cutaway::owner(cell, None);
@@ -2531,8 +2629,8 @@ impl CaveWorld {
                                     );
                                 }
                             }
-                            HeroPair::BasaltIce => {
-                                // Dark jagged basalt boulders poking through ice + occasional frost plates.
+                            HeroPair::BasaltIce | HeroPair::ObsidianIce => {
+                                // Dark jagged basalt/obsidian boulders poking through ice + occasional frost plates.
                                 let over_w = if key.overburden_is_secondary { w } else { 1.0 - w };
                                 if over_w > 0.45 {
                                     let rock = &mut builders[base_surf.index()];
@@ -2600,8 +2698,8 @@ impl CaveWorld {
                                     dim * 1.06,
                                 );
                             }
-                            HeroPair::LimestoneBasalt => {
-                                // Jagged dark volcanic basalt rock clusters poking out of pale limestone.
+                            HeroPair::LimestoneBasalt | HeroPair::FungalStone => {
+                                // Jagged dark volcanic basalt rock clusters or luminous fungal mounds.
                                 let rock = &mut builders[over_surf.index()];
                                 rock.coverage = open_cov;
                                 rock.owner = cutaway::owner(cell, None);
@@ -3269,6 +3367,184 @@ impl CaveWorld {
                         );
                     }
                 }
+                (CaveSurface::Sewer, _) => {
+                    // civic.sewer: mossy brick drainage kerbs, uncommon iron drain grates,
+                    // and rare projecting stone sluice spouts.
+                    let rarity = rand(solid.key, 901);
+                    if rarity < 0.05 {
+                        // Rare: projecting stone sluice spout & recessed basin kerb.
+                        let spout_at = floor_at(top + toward * 0.41 + across * (along * 0.25));
+                        oriented_box(
+                            rock,
+                            spout_at + Vec3::Y * 0.26,
+                            toward,
+                            across,
+                            0.11,
+                            0.14,
+                            0.055,
+                            dim * Vec3::new(0.82, 0.94, 0.80),
+                        );
+                        oriented_box(
+                            rock,
+                            spout_at + Vec3::Y * 0.045 - toward * 0.04,
+                            toward,
+                            across,
+                            0.12,
+                            0.22,
+                            0.045,
+                            dim * Vec3::new(0.68, 0.84, 0.66),
+                        );
+                    } else if rarity < 0.20 {
+                        // Uncommon: recessed iron drainage grate frame with cross-bars at wall foot.
+                        let grate_at = floor_at(top + toward * 0.44 + across * (along * 0.35));
+                        let iron_dim = dim * Vec3::new(0.45, 0.48, 0.44);
+                        oriented_box(
+                            rock,
+                            grate_at + Vec3::Y * 0.14,
+                            toward,
+                            across,
+                            0.036,
+                            0.20,
+                            0.14,
+                            iron_dim,
+                        );
+                        for bar in -1i32..=1 {
+                            oriented_box(
+                                rock,
+                                grate_at + Vec3::Y * 0.14 - toward * 0.025 + across * (bar as f32 * 0.06),
+                                toward,
+                                across,
+                                0.016,
+                                0.014,
+                                0.12,
+                                iron_dim * 1.25,
+                            );
+                        }
+                    } else {
+                        // Common: low mossy brick kerb along wall foot.
+                        let kerb_at = floor_at(top + toward * 0.44 + across * (along * 0.3));
+                        oriented_box(
+                            rock,
+                            kerb_at + Vec3::Y * 0.045,
+                            toward,
+                            across,
+                            0.068,
+                            0.26,
+                            0.048,
+                            dim * Vec3::new(0.84, 0.96, 0.82),
+                        );
+                    }
+                }
+                (CaveSurface::Fungal, _) => {
+                    // cavern.limestone.fungal: bioluminescent shelf-fungi clusters & rare giant mushroom spires.
+                    let rarity = rand(solid.key, 902);
+                    if rarity < 0.06 {
+                        // Rare: giant luminous mushroom spire (tall stalk + broad stepped domed cap).
+                        let shroom_at = floor_at(top + toward * 0.36 + across * (along * 0.3));
+                        let stalk_h = (0.28 + rand(solid.key, 910) * 0.16).min(max_h * 0.7);
+                        column_drum(
+                            rock,
+                            shroom_at - Vec3::Y * 0.01,
+                            0.042,
+                            stalk_h,
+                            dim * Vec3::new(0.75, 0.95, 0.90),
+                        );
+                        column_drum(
+                            rock,
+                            shroom_at + Vec3::Y * (stalk_h - 0.02),
+                            0.15,
+                            0.055,
+                            dim * Vec3::new(0.45, 1.35, 1.22),
+                        );
+                        column_drum(
+                            rock,
+                            shroom_at + Vec3::Y * (stalk_h + 0.025),
+                            0.095,
+                            0.038,
+                            dim * Vec3::new(0.72, 1.15, 1.45),
+                        );
+                    } else if rarity < 0.24 {
+                        // Uncommon: tiered luminous shelf-fungi fans stepping up the wall foot.
+                        for tier in 0..3u32 {
+                            let h = 0.09 + tier as f32 * 0.11;
+                            let fan_at = floor_at(
+                                top + toward * 0.43 + across * (along * 0.35 + (tier as f32 - 1.0) * 0.07),
+                            );
+                            let rad = 0.095 - tier as f32 * 0.016;
+                            column_drum(
+                                rock,
+                                fan_at + Vec3::Y * h,
+                                rad,
+                                0.026,
+                                dim * Vec3::new(0.48, 1.28, 1.18),
+                            );
+                        }
+                    } else {
+                        // Common: small mossy spore cluster mound.
+                        let mound_at = floor_at(top + toward * 0.40 + across * along);
+                        column_drum(
+                            rock,
+                            mound_at - Vec3::Y * 0.01,
+                            0.075,
+                            0.048,
+                            dim * Vec3::new(0.62, 1.12, 1.02),
+                        );
+                    }
+                }
+                (CaveSurface::Obsidian, _) => {
+                    // ruin.obsidian_sanctum: sharp volcanic glass shards, uncommon faceted obelisks,
+                    // and rare fractured monoliths.
+                    let rarity = rand(solid.key, 903);
+                    if rarity < 0.06 {
+                        // Rare: tall twin-stepped faceted obsidian monolith.
+                        let mono_h = (0.48 + rand(solid.key, 920) * 0.20).min(max_h);
+                        let mono_at = floor_at(top + toward * 0.40 + across * (along * 0.28));
+                        oriented_box(
+                            rock,
+                            mono_at + Vec3::Y * (mono_h * 0.5 - 0.01),
+                            toward,
+                            across,
+                            0.075,
+                            0.088,
+                            mono_h * 0.5,
+                            dim * Vec3::new(0.85, 0.82, 1.08),
+                        );
+                        oriented_box(
+                            rock,
+                            mono_at + Vec3::Y * 0.045,
+                            toward,
+                            across,
+                            0.115,
+                            0.135,
+                            0.048,
+                            dim * Vec3::new(0.72, 0.70, 0.92),
+                        );
+                    } else if rarity < 0.22 {
+                        // Uncommon: faceted obsidian shard prism leaning against the wall.
+                        let shard_at = floor_at(top + toward * 0.42 + across * along);
+                        frost_wedge(
+                            rock,
+                            shard_at + Vec3::Y * 0.18,
+                            -toward,
+                            across,
+                            0.085,
+                            0.11,
+                            0.36,
+                            dim * Vec3::new(0.88, 0.86, 1.12),
+                        );
+                    } else {
+                        // Common: low angular volcanic glass fragments.
+                        angular_boulder(
+                            rock,
+                            anchor - Vec3::Y * 0.015,
+                            0.085,
+                            0.065,
+                            0.075,
+                            solid.key.wrapping_add(580),
+                            dim * Vec3::new(0.84, 0.84, 1.04),
+                        );
+                    }
+                }
                 _ => {
                     // dungeon.stone / hall.archway / hall.stone: buttress pilasters & stepped kerb plinths.
                     if roll < 0.32 {
@@ -3308,6 +3584,67 @@ impl CaveWorld {
                         );
                     }
                 }
+            }
+        }
+
+        // 1b. Rare (~4.5%) signature focal details per biome along open room walls.
+        let rare_roll = rand(solid.key, 955);
+        if rare_roll < 0.045 && !self.solid(cell + IVec3::Y - side) {
+            let max_h = self
+                .cut_level
+                .filter(|&lvl| cell.y + 1 >= lvl)
+                .map_or(0.72, |lvl| ((lvl as f32 - 0.15) - top.y - 0.04).max(0.18));
+            let rare_along = (rand(solid.key, 956) - 0.5) * 0.44;
+            let focal_at = floor_at(top + toward * 0.41 + across * (rare_along * 0.25));
+            match style.surface {
+                CaveSurface::Stone | CaveSurface::Ancient | CaveSurface::Catacomb | CaveSurface::Threshold => {
+                    // Rare: stepped carved shrine / relic plinth with crowning capstone.
+                    oriented_box(rock, focal_at + Vec3::Y * 0.05, toward, across, 0.10, 0.22, 0.05, dim * 0.88);
+                    oriented_box(rock, focal_at + Vec3::Y * 0.17, toward, across, 0.075, 0.15, 0.08, dim * 0.96);
+                    oriented_box(rock, focal_at + Vec3::Y * 0.27, toward, across, 0.095, 0.19, 0.028, dim * 1.08);
+                }
+                CaveSurface::Ice => {
+                    // Rare: twin crystalline glacial spire shards.
+                    frost_wedge(rock, focal_at + Vec3::Y * 0.22, -toward, across, 0.08, 0.095, 0.42f32.min(max_h), dim * 1.12);
+                    frost_wedge(rock, focal_at + across * 0.11 + Vec3::Y * 0.15, -toward, across, 0.06, 0.07, 0.28f32.min(max_h), dim * 1.04);
+                }
+                CaveSurface::Metal => {
+                    // Rare: heavy riveted furnace grate buttress.
+                    oriented_box(rock, focal_at + Vec3::Y * 0.18, toward, across, 0.06, 0.24, 0.18, dim * 0.72);
+                    for bar in -1i32..=1 {
+                        oriented_box(
+                            rock,
+                            focal_at + Vec3::Y * 0.18 - toward * 0.035 + across * (bar as f32 * 0.07),
+                            toward,
+                            across,
+                            0.018,
+                            0.016,
+                            0.15,
+                            dim * 1.15,
+                        );
+                    }
+                }
+                CaveSurface::MineRock | CaveSurface::Wood => {
+                    // Rare: stacked timber shoring crib.
+                    for tier in 0..3u32 {
+                        oriented_box(
+                            rock,
+                            focal_at + Vec3::Y * (0.035 + tier as f32 * 0.072),
+                            toward,
+                            across,
+                            0.065,
+                            0.22 - tier as f32 * 0.025,
+                            0.032,
+                            dim * (0.82 + tier as f32 * 0.06),
+                        );
+                    }
+                }
+                CaveSurface::Basalt | CaveSurface::Limestone | CaveSurface::Sandstone | CaveSurface::Granite | CaveSurface::Earth => {
+                    // Rare: prominent sculpted stalagmite/spire cluster.
+                    let h = (0.36 + rand(solid.key, 960) * 0.24).min(max_h);
+                    stalagmite(rock, focal_at - Vec3::Y * 0.02, h, 0.11, solid.key.wrapping_add(970), dim * 0.96);
+                }
+                _ => {}
             }
         }
 

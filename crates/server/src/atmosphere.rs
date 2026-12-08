@@ -492,6 +492,163 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             ],
             ..Default::default()
         }),
+        // -----------------------------------------------------------------
+        // Rational 5-family canonical biome lineages (`cavern.*`, `civic.*`,
+        // `workings.*`, `burial.*`, `ruin.*`) using `extends` inheritance.
+        // Legacy names above remain supported as compatible aliases.
+        // -----------------------------------------------------------------
+
+        // Family 1: `cavern.*` — Natural subterranean geology
+        "cavern.sculpted" => Some(BiomeDecl {
+            extends: Some("cave.sculpted".into()),
+            ..Default::default()
+        }),
+        "cavern.limestone" => Some(BiomeDecl {
+            extends: Some("cave.limestone".into()),
+            ..Default::default()
+        }),
+        "cavern.limestone.fungal" => Some(BiomeDecl {
+            extends: Some("cavern.limestone".into()),
+            surface: Some("stone.fungal".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("green".into()),
+            sound: Some("ambient.drip.occasional".into()),
+            scent: Some("scent.earth".into()),
+            air: Some("close".into()),
+            effect: Some("effect.haze".into()),
+            decorations: vec![
+                decoration("mycelium_growth", "cover.growth", Lateral, Moderate, Some("green")),
+                decoration("spore_floor", "cover.growth", Support, Moderate, Some("green")),
+            ],
+            ..Default::default()
+        }),
+        "cavern.sandstone" => Some(BiomeDecl {
+            extends: Some("cave.sandstone".into()),
+            ..Default::default()
+        }),
+        "cavern.basalt" => Some(BiomeDecl {
+            extends: Some("tube.volcanic".into()),
+            ..Default::default()
+        }),
+        "cavern.glacier" => Some(BiomeDecl {
+            extends: Some("cave.glacier".into()),
+            ..Default::default()
+        }),
+        "cavern.warren" => Some(BiomeDecl {
+            extends: Some("warren.rough".into()),
+            ..Default::default()
+        }),
+
+        // Family 2: `civic.*` — Built human/urban undercity & architectural spaces
+        "civic.stone" => Some(BiomeDecl {
+            extends: Some("dungeon.stone".into()),
+            ..Default::default()
+        }),
+        "civic.hall" => Some(BiomeDecl {
+            extends: Some("hall.stone".into()),
+            ..Default::default()
+        }),
+        "civic.hall.archway" => Some(BiomeDecl {
+            extends: Some("hall.archway".into()),
+            ..Default::default()
+        }),
+        "civic.hall.misty" => Some(BiomeDecl {
+            extends: Some("hall.misty".into()),
+            ..Default::default()
+        }),
+        "civic.timber" => Some(BiomeDecl {
+            extends: Some("room.timber".into()),
+            ..Default::default()
+        }),
+        "civic.cellar" => Some(BiomeDecl {
+            extends: Some("civic.timber".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("ochre".into()),
+            sound: Some("ambient.drip.occasional".into()),
+            scent: Some("scent.earth".into()),
+            air: Some("close".into()),
+            decorations: vec![
+                decoration("cellar_beams", "relief.beams", Lateral, Moderate, None),
+                decoration("cellar_stains", "mark.stain", Lateral, Sparse, Some("ochre")),
+            ],
+            ..Default::default()
+        }),
+        "civic.sewer" => Some(BiomeDecl {
+            extends: Some("civic.stone".into()),
+            form: Some("shell.coursed".into()),
+            surface: Some("stone.sewer_brick".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("green".into()),
+            sound: Some("ambient.water".into()),
+            scent: Some("scent.stale".into()),
+            air: Some("close".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("sewer_grates", "relief.grate", Support, Sparse, None),
+                decoration("algae_stains", "mark.stain", Lateral, Moderate, Some("green")),
+                decoration("sewer_moss", "cover.growth", Lateral, Moderate, Some("green")),
+            ],
+            ..Default::default()
+        }),
+
+        // Family 3: `workings.*` — Industrial & excavated subterranean infrastructure
+        "workings.mine" => Some(BiomeDecl {
+            extends: Some("mine.timber".into()),
+            ..Default::default()
+        }),
+        "workings.forge" => Some(BiomeDecl {
+            extends: Some("forge.ironworks".into()),
+            ..Default::default()
+        }),
+
+        // Family 4: `burial.*` — Funerary architecture
+        "burial.catacomb" => Some(BiomeDecl {
+            extends: Some("catacomb.stone".into()),
+            ..Default::default()
+        }),
+        "burial.crypt" => Some(BiomeDecl {
+            extends: Some("crypt.granite".into()),
+            ..Default::default()
+        }),
+
+        // Family 5: `ruin.*` — Cyclopean & mythic deep ruins
+        "ruin.ancient" => Some(BiomeDecl {
+            extends: Some("dungeon.ancient_blocks".into()),
+            ..Default::default()
+        }),
+        "ruin.sunken_vault" => Some(BiomeDecl {
+            extends: Some("ruin.ancient".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("slate".into()),
+            sound: Some("ambient.water".into()),
+            scent: Some("scent.stale".into()),
+            air: Some("cool".into()),
+            effect: Some("effect.haze".into()),
+            decorations: vec![
+                decoration("tide_stains", "mark.band", Lateral, Moderate, Some("green")),
+                decoration("sunken_moss", "cover.growth", Support, Sparse, Some("green")),
+            ],
+            ..Default::default()
+        }),
+        "ruin.obsidian_sanctum" => Some(BiomeDecl {
+            extends: Some("ruin.ancient".into()),
+            form: Some("shell.cut".into()),
+            surface: Some("stone.obsidian".into()),
+            finish: Some("finish.worn".into()),
+            tone: Some("charcoal".into()),
+            sound: Some("ambient.echo".into()),
+            scent: Some("scent.stale".into()),
+            air: Some("cool".into()),
+            decorations: vec![
+                decoration("obsidian_panels", "relief.panel", Lateral, Moderate, None),
+                decoration("sanctum_incised", "relief.incised", Support, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "ruin.threshold" => Some(BiomeDecl {
+            extends: Some("dungeon.threshold_ruin".into()),
+            ..Default::default()
+        }),
         _ => None,
     }
 }

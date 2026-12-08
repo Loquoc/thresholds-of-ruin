@@ -1,5 +1,6 @@
--- Rational multi-biome dressing & environmental storytelling gradients for
--- Rogue procedural dungeon depths (1..1,000,000).
+-- Rational 5-family multi-biome dressing & 6-act environmental storytelling
+-- gradients for Rogue procedural dungeon depths (1..1,000,000).
+-- Uses canonical lineages (`civic.*`, `cavern.*`, `workings.*`, `burial.*`, `ruin.*`).
 -- Strictly visual/sensory presentation: leaves all traversable cells, doors,
 -- traps, lighting rolls, and monster/item rules untouched.
 
@@ -19,65 +20,70 @@ local function weighted_pick(roll: number, table_entries: { { biome: string, wei
 	return table_entries[1].biome
 end
 
--- Depth-appropriate primary biome pools inspired by Rogue's geological & monster curve.
+-- Six-act descending geological & architectural story across Rogue depths.
 local function primary_pool(depth: number): { { biome: string, weight: number } }
 	if depth <= 2 then
+		-- Act I: City Undercroft (Keep stonework, city sewers, damp cellars, upper karst)
 		return {
-			{ biome = "cave.limestone", weight = 35 },
-			{ biome = "dungeon.stone", weight = 25 },
-			{ biome = "catacomb.stone", weight = 20 },
-			{ biome = "mine.timber", weight = 20 },
+			{ biome = "civic.stone", weight = 28 },
+			{ biome = "civic.sewer", weight = 24 },
+			{ biome = "civic.cellar", weight = 18 },
+			{ biome = "cavern.limestone", weight = 18 },
+			{ biome = "workings.mine", weight = 12 },
 		}
-	elseif depth <= 5 then
+	elseif depth <= 6 then
+		-- Act II: Reclaimed Mines, Sewers & Karst Caverns
 		return {
-			{ biome = "dungeon.stone", weight = 25 },
-			{ biome = "cave.limestone", weight = 25 },
-			{ biome = "cave.sandstone", weight = 18 },
-			{ biome = "mine.timber", weight = 18 },
-			{ biome = "catacomb.stone", weight = 14 },
+			{ biome = "civic.stone", weight = 20 },
+			{ biome = "civic.sewer", weight = 16 },
+			{ biome = "cavern.limestone", weight = 18 },
+			{ biome = "cavern.limestone.fungal", weight = 14 },
+			{ biome = "workings.mine", weight = 16 },
+			{ biome = "cavern.sandstone", weight = 8 },
+			{ biome = "burial.catacomb", weight = 8 },
 		}
-	elseif depth <= 10 then
+	elseif depth <= 11 then
+		-- Act III: Fungal Grottos, Ossuary Catacombs & Deep Warrens
 		return {
-			{ biome = "catacomb.stone", weight = 24 },
-			{ biome = "mine.timber", weight = 20 },
-			{ biome = "warren.rough", weight = 22 },
-			{ biome = "cave.limestone", weight = 18 },
-			{ biome = "crypt.granite", weight = 16 },
+			{ biome = "burial.catacomb", weight = 24 },
+			{ biome = "cavern.limestone.fungal", weight = 22 },
+			{ biome = "cavern.warren", weight = 20 },
+			{ biome = "workings.mine", weight = 16 },
+			{ biome = "burial.crypt", weight = 18 },
 		}
-	elseif depth <= 14 then
+	elseif depth <= 16 then
+		-- Act IV: Sunken Vaults, Granite Crypts & Glacial Seep
 		return {
-			{ biome = "crypt.granite", weight = 28 },
-			{ biome = "warren.rough", weight = 20 },
-			{ biome = "dungeon.ancient_blocks", weight = 26 },
-			{ biome = "cave.glacier", weight = 14 },
-			{ biome = "catacomb.stone", weight = 12 },
+			{ biome = "ruin.sunken_vault", weight = 24 },
+			{ biome = "burial.crypt", weight = 22 },
+			{ biome = "ruin.ancient", weight = 24 },
+			{ biome = "cavern.glacier", weight = 18 },
+			{ biome = "cavern.limestone.fungal", weight = 12 },
 		}
-	elseif depth <= 21 then
+	elseif depth <= 24 then
+		-- Act V: Volcanic Faults & Obsidian Sanctums
 		return {
-			{ biome = "dungeon.ancient_blocks", weight = 36 },
-			{ biome = "crypt.granite", weight = 28 },
-			{ biome = "tube.volcanic", weight = 24 },
-			{ biome = "warren.rough", weight = 12 },
-		}
-	elseif depth <= 25 then
-		return {
-			{ biome = "tube.volcanic", weight = 44 },
-			{ biome = "dungeon.ancient_blocks", weight = 32 },
-			{ biome = "crypt.granite", weight = 24 },
+			{ biome = "cavern.basalt", weight = 30 },
+			{ biome = "ruin.obsidian_sanctum", weight = 26 },
+			{ biome = "ruin.ancient", weight = 24 },
+			{ biome = "ruin.sunken_vault", weight = 10 },
+			{ biome = "burial.crypt", weight = 10 },
 		}
 	elseif depth <= 29 then
+		-- Act VIa: Approaching the Thresholds of Ruin
 		return {
-			{ biome = "dungeon.threshold_ruin", weight = 46 },
-			{ biome = "tube.volcanic", weight = 34 },
-			{ biome = "dungeon.ancient_blocks", weight = 20 },
+			{ biome = "ruin.threshold", weight = 42 },
+			{ biome = "ruin.obsidian_sanctum", weight = 28 },
+			{ biome = "cavern.basalt", weight = 20 },
+			{ biome = "ruin.ancient", weight = 10 },
 		}
 	else
-		-- Depth 30+: Thresholds of Ruin dominate, with Forge Ironworks as a rare deep easter egg.
+		-- Act VIb (Depth 30+): Thresholds of Ruin & Deep Frost-Locked Ironworks
 		return {
-			{ biome = "dungeon.threshold_ruin", weight = 48 },
-			{ biome = "tube.volcanic", weight = 30 },
-			{ biome = "crypt.granite", weight = 12 },
-			{ biome = "forge.ironworks", weight = 10 },
+			{ biome = "ruin.threshold", weight = 42 },
+			{ biome = "ruin.obsidian_sanctum", weight = 24 },
+			{ biome = "cavern.basalt", weight = 20 },
+			{ biome = "workings.forge", weight = 14 },
 		}
 	end
 end
@@ -104,47 +110,52 @@ local function floor_primary(ctx: any, depth: number): string
 	return weighted_pick(ctx:floor_roll(depth, 1, 1, 1000), pool)
 end
 
--- Geologically compatible secondary wing biome for multi-biome levels.
+-- Geologically & architecturally compatible secondary wing biome for multi-biome levels.
 local function compatible_secondary(ctx: any, depth: number, primary: string): string?
-	if ctx:floor_roll(depth, 2, 1, 100) > 80 then
+	if ctx:floor_roll(depth, 2, 1, 100) > 85 then
 		return nil
 	end
 	local candidates: { string } = {}
-	if primary == "dungeon.stone" then
-		candidates = if depth >= 4
-			then { "warren.rough", "mine.timber", "cave.limestone", "catacomb.stone" }
-			else { "warren.rough", "cave.limestone", "catacomb.stone" }
-	elseif primary == "cave.limestone" then
-		candidates = if depth >= 3
-			then { "cave.sandstone", "mine.timber", "cave.glacier", "tube.volcanic" }
-			else { "dungeon.stone", "cave.glacier" }
-	elseif primary == "cave.sandstone" then
-		candidates = { "dungeon.ancient_blocks", "cave.limestone", "warren.rough" }
-	elseif primary == "mine.timber" then
-		candidates = { "warren.rough", "cave.limestone", "dungeon.stone" }
-	elseif primary == "catacomb.stone" then
-		candidates = { "warren.rough", "crypt.granite", "dungeon.stone" }
-	elseif primary == "warren.rough" then
-		candidates = { "mine.timber", "dungeon.stone", "cave.limestone", "crypt.granite" }
-	elseif primary == "crypt.granite" then
-		candidates = { "dungeon.ancient_blocks", "catacomb.stone", "cave.glacier" }
-	elseif primary == "cave.glacier" then
-		candidates = { "tube.volcanic", "cave.limestone", "crypt.granite" }
-	elseif primary == "dungeon.ancient_blocks" then
-		candidates = if depth >= 26
-			then { "dungeon.threshold_ruin", "tube.volcanic", "cave.sandstone" }
-			else { "cave.sandstone", "tube.volcanic", "crypt.granite" }
-	elseif primary == "tube.volcanic" then
+	if primary == "civic.stone" then
+		candidates = { "civic.sewer", "cavern.warren", "civic.cellar", "cavern.limestone.fungal" }
+	elseif primary == "civic.sewer" then
+		candidates = { "civic.stone", "cavern.warren", "cavern.limestone.fungal", "civic.cellar" }
+	elseif primary == "civic.cellar" then
+		candidates = { "civic.stone", "civic.sewer", "cavern.warren", "workings.mine" }
+	elseif primary == "cavern.limestone" then
+		candidates = { "cavern.limestone.fungal", "cavern.sandstone", "cavern.glacier", "cavern.basalt" }
+	elseif primary == "cavern.limestone.fungal" then
+		candidates = { "cavern.limestone", "civic.sewer", "burial.catacomb", "cavern.warren" }
+	elseif primary == "cavern.sandstone" then
+		candidates = { "ruin.ancient", "cavern.limestone", "cavern.warren" }
+	elseif primary == "workings.mine" then
+		candidates = { "cavern.warren", "cavern.limestone", "civic.stone", "cavern.limestone.fungal" }
+	elseif primary == "burial.catacomb" then
+		candidates = { "cavern.limestone.fungal", "cavern.warren", "burial.crypt", "civic.stone" }
+	elseif primary == "cavern.warren" then
+		candidates = { "civic.sewer", "workings.mine", "civic.stone", "cavern.limestone.fungal" }
+	elseif primary == "burial.crypt" then
+		candidates = { "ruin.sunken_vault", "ruin.ancient", "cavern.glacier", "burial.catacomb" }
+	elseif primary == "cavern.glacier" then
+		candidates = { "ruin.obsidian_sanctum", "cavern.basalt", "cavern.limestone", "burial.crypt" }
+	elseif primary == "ruin.sunken_vault" then
+		candidates = { "ruin.ancient", "cavern.limestone.fungal", "civic.sewer", "burial.crypt" }
+	elseif primary == "ruin.ancient" then
+		candidates = if depth >= 25
+			then { "ruin.threshold", "ruin.obsidian_sanctum", "cavern.basalt" }
+			else { "cavern.sandstone", "ruin.sunken_vault", "cavern.basalt" }
+	elseif primary == "cavern.basalt" then
 		candidates = if depth >= 30
-			then { "dungeon.threshold_ruin", "forge.ironworks", "cave.glacier" }
-			elseif depth >= 26 then { "dungeon.threshold_ruin", "dungeon.ancient_blocks" }
-			else { "dungeon.ancient_blocks", "cave.limestone", "cave.glacier" }
-	elseif primary == "dungeon.threshold_ruin" then
+			then { "ruin.obsidian_sanctum", "ruin.threshold", "workings.forge" }
+			else { "ruin.obsidian_sanctum", "cavern.glacier", "ruin.ancient", "cavern.limestone" }
+	elseif primary == "ruin.obsidian_sanctum" then
+		candidates = { "cavern.glacier", "cavern.basalt", "ruin.threshold", "ruin.ancient" }
+	elseif primary == "ruin.threshold" then
 		candidates = if depth >= 30
-			then { "tube.volcanic", "forge.ironworks", "dungeon.ancient_blocks" }
-			else { "tube.volcanic", "dungeon.ancient_blocks" }
-	elseif primary == "forge.ironworks" then
-		candidates = { "cave.glacier", "tube.volcanic", "dungeon.threshold_ruin" }
+			then { "ruin.obsidian_sanctum", "workings.forge", "cavern.basalt" }
+			else { "ruin.obsidian_sanctum", "cavern.basalt", "ruin.ancient" }
+	elseif primary == "workings.forge" then
+		candidates = { "cavern.glacier", "cavern.basalt", "ruin.obsidian_sanctum" }
 	end
 	if #candidates == 0 then
 		return nil
@@ -163,7 +174,6 @@ local function has_creature(creatures: { string }, needle: string): boolean
 end
 
 -- Build 3 ordered spatial gradient strips across a region along `axis` (1 = X, 2 = Y).
--- When `toward_max` is true, weight rises from min -> max; otherwise max -> min.
 local function add_gradient_strips(
 	areas: { any },
 	id_prefix: string,
@@ -226,7 +236,7 @@ end
 local function dress_region(ctx: any)
 	local depth = ctx.depth
 	if depth == nil or depth <= 0 then
-		return { default_biome = "dungeon.stone" }
+		return { default_biome = "civic.stone" }
 	end
 
 	local room = ctx.rooms[1]
@@ -244,16 +254,18 @@ local function dress_region(ctx: any)
 
 	local chosen = if in_wing and secondary ~= nil then secondary else primary
 
-	-- Maze rooms read as rough carved warrens or deep volcanic/ruin labyrinths.
+	-- Maze rooms read as choked sewers, fungal warrens, or deep obsidian/volcanic labyrinths.
 	if room ~= nil and room.kind == "maze" then
 		if depth >= 26 then
-			chosen = "dungeon.threshold_ruin"
+			chosen = "ruin.threshold"
 		elseif depth >= 18 then
-			chosen = "tube.volcanic"
-		elseif depth >= 5 then
-			chosen = "warren.rough"
+			chosen = "ruin.obsidian_sanctum"
+		elseif depth >= 10 then
+			chosen = "cavern.limestone.fungal"
+		elseif depth >= 4 then
+			chosen = "cavern.warren"
 		else
-			chosen = "mine.timber"
+			chosen = "civic.sewer"
 		end
 	end
 
@@ -261,10 +273,8 @@ local function dress_region(ctx: any)
 	local areas: { any } = {}
 	local size = ctx.size
 
-	-- 1. Geological wing-boundary gradients: rooms bordering a secondary wing
-	-- gradually transition across the chamber toward the neighboring biome.
+	-- 1. Geological wing-boundary gradients across the 3x3 floor.
 	if adjacent_to_wing and secondary ~= nil and secondary ~= chosen then
-		-- wing_axis == 0 means row-wise wing (Y gradient); wing_axis == 1 means col-wise (X gradient).
 		local grad_axis = if wing_axis == 0 then 2 else 1
 		local toward_max = coord < wing_line
 		add_gradient_strips(
@@ -276,12 +286,11 @@ local function dress_region(ctx: any)
 			chosen,
 			secondary,
 			"auto",
-			{ 16, 38, 62 },
+			{ 16, 40, 64 },
 			nil,
 			nil
 		)
 	elseif in_wing and secondary ~= nil and primary ~= chosen then
-		-- Inside the wing, keep a subtle 22% geological echo of the main floor along the entry edge.
 		local grad_axis = if wing_axis == 0 then 2 else 1
 		local toward_main = wing_line < 1
 		add_gradient_strips(
@@ -299,27 +308,42 @@ local function dress_region(ctx: any)
 		)
 	end
 
-	-- 2. Depth-driven architectural decay & storytelling (when not already overridden by a wing gradient):
-	-- Upper/mid keeps slowly crumble into packed earth; deep ancient vaults drift with sand;
-	-- deep ironworks frost over or fracture volcanically.
+	-- 2. Act-driven architectural decay, overgrowth, and environmental storytelling.
 	if #areas == 0 and room ~= nil then
-		local decay_roll = ctx:random(1, 100)
-		if (chosen == "dungeon.stone" or chosen == "catacomb.stone") and depth >= 2 and depth <= 14 and decay_roll <= 48 then
-			local base_w = if not room.lit then 58 else 32
+		local story_roll = ctx:random(1, 100)
+		if chosen == "civic.sewer" and story_roll <= 55 then
+			-- City sewers collapsing into mud or blooming with glowing mycelium.
+			local fungal = depth >= 3 and ctx:random(1, 100) <= 45
 			add_gradient_strips(
 				areas,
-				"earth_decay",
+				"sewer_story",
 				size,
 				1,
 				(slot % 2) == 0,
 				chosen,
-				"warren.rough",
-				"ruined",
+				if fungal then "cavern.limestone.fungal" else "cavern.warren",
+				if fungal then "encrusted" else "ruined",
+				{ 18, 42, 66 },
+				nil,
+				nil
+			)
+		elseif (chosen == "civic.stone" or chosen == "burial.catacomb") and depth >= 2 and depth <= 14 and story_roll <= 52 then
+			local base_w = if not room.lit then 58 else 34
+			local fungal = depth >= 5 and ctx:random(1, 100) <= 40
+			add_gradient_strips(
+				areas,
+				"keep_decay",
+				size,
+				1,
+				(slot % 2) == 0,
+				chosen,
+				if fungal then "cavern.limestone.fungal" else "cavern.warren",
+				if fungal then "encrusted" else "ruined",
 				{ math.max(15, base_w - 18), base_w, math.min(76, base_w + 16) },
 				nil,
 				nil
 			)
-		elseif chosen == "mine.timber" and depth >= 3 and decay_roll <= 50 then
+		elseif (chosen == "civic.cellar" or chosen == "workings.mine") and story_roll <= 52 then
 			add_gradient_strips(
 				areas,
 				"timber_rot",
@@ -327,15 +351,15 @@ local function dress_region(ctx: any)
 				2,
 				(slot % 2) == 1,
 				chosen,
-				"warren.rough",
+				"cavern.warren",
 				"ruined",
 				{ 22, 46, 68 },
 				nil,
 				nil
 			)
-		elseif chosen == "dungeon.ancient_blocks" and depth >= 14 and decay_roll <= 45 then
-			local over = if depth >= 22 then "tube.volcanic" else "cave.sandstone"
-			local mstyle = if depth >= 22 then "veined" else "ruined"
+		elseif (chosen == "ruin.ancient" or chosen == "ruin.sunken_vault") and depth >= 12 and story_roll <= 48 then
+			local over = if depth >= 20 then "cavern.basalt" else "cavern.sandstone"
+			local mstyle = if depth >= 20 then "veined" else "ruined"
 			add_gradient_strips(
 				areas,
 				"ancient_drift",
@@ -349,7 +373,22 @@ local function dress_region(ctx: any)
 				nil,
 				nil
 			)
-		elseif chosen == "forge.ironworks" and decay_roll <= 60 then
+		elseif chosen == "ruin.obsidian_sanctum" and story_roll <= 50 then
+			local frozen = ctx:random(1, 100) <= 50
+			add_gradient_strips(
+				areas,
+				"obsidian_story",
+				size,
+				2,
+				(slot % 2) == 0,
+				chosen,
+				if frozen then "cavern.glacier" else "cavern.basalt",
+				if frozen then "encrusted" else "veined",
+				{ 18, 42, 64 },
+				if frozen then "finish.frosted" else nil,
+				if frozen then "effect.chill" else nil
+			)
+		elseif chosen == "workings.forge" and story_roll <= 60 then
 			local frozen = ctx:random(1, 100) <= 55
 			add_gradient_strips(
 				areas,
@@ -358,7 +397,7 @@ local function dress_region(ctx: any)
 				2,
 				true,
 				chosen,
-				if frozen then "cave.glacier" else "tube.volcanic",
+				if frozen then "cavern.glacier" else "cavern.basalt",
 				if frozen then "encrusted" else "veined",
 				{ 20, 42, 65 },
 				if frozen then "finish.frosted" else nil,
@@ -367,8 +406,7 @@ local function dress_region(ctx: any)
 		end
 	end
 
-	-- 3. Stairs-down geological foreshadowing: the far side of a descending stair room
-	-- subtly bleeds in the next depth's primary biome, hinting at the stratum below.
+	-- 3. Stairs-down geological foreshadowing: the descending side bleeds in the next depth's stratum.
 	if room ~= nil and room.has_stairs_down and depth < 1000000 then
 		local next_primary = floor_primary(ctx, depth + 1)
 		if next_primary ~= chosen then
@@ -381,20 +419,20 @@ local function dress_region(ctx: any)
 				chosen,
 				next_primary,
 				"auto",
-				{ 0, 22, 42 },
+				{ 0, 22, 44 },
 				nil,
 				nil
 			)
 		end
 	end
 
-	-- 4. Subtle creature micro-ecology gradients (probabilistic, never guaranteed 1:1 spoilers).
+	-- 4. Subtle creature micro-ecology gradients (probabilistic, never 1:1 spoilers).
 	if room ~= nil then
 		local creatures = room.creatures or {}
 		if (has_creature(creatures, "ice_monster") or has_creature(creatures, "yeti"))
 			and ctx:random(1, 100) <= 60
 		then
-			if chosen ~= "cave.glacier" then
+			if chosen ~= "cavern.glacier" then
 				add_gradient_strips(
 					areas,
 					"frost_creep",
@@ -402,7 +440,7 @@ local function dress_region(ctx: any)
 					1,
 					(slot % 2) == 0,
 					chosen,
-					"cave.glacier",
+					"cavern.glacier",
 					"encrusted",
 					{ 18, 44, 70 },
 					"finish.frosted",
@@ -420,16 +458,16 @@ local function dress_region(ctx: any)
 			and ctx:random(1, 100) <= 55
 		then
 			style.finish = "finish.damp"
-			if chosen ~= "warren.rough" and #areas == 0 then
+			if chosen ~= "cavern.limestone.fungal" and #areas == 0 then
 				style.mix = {
-					biome = "warren.rough",
-					weight = 34,
-					style = "ruined",
+					biome = if depth >= 4 then "cavern.limestone.fungal" else "civic.sewer",
+					weight = 36,
+					style = "encrusted",
 				}
 			end
 		elseif has_creature(creatures, "dragon") and ctx:random(1, 100) <= 60 then
 			style.effect = "effect.embers"
-			if chosen ~= "tube.volcanic" then
+			if chosen ~= "cavern.basalt" then
 				add_gradient_strips(
 					areas,
 					"dragon_scorch",
@@ -437,7 +475,7 @@ local function dress_region(ctx: any)
 					1,
 					true,
 					chosen,
-					"tube.volcanic",
+					"cavern.basalt",
 					"veined",
 					{ 20, 45, 65 },
 					nil,

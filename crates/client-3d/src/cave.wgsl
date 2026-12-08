@@ -252,7 +252,156 @@ fn eval_surface(
     var roughness_override = -1.0;
     var reflectance_override = -1.0;
 
-    if (mode == 12) {
+    if (mode == 15) {
+        // City sewer: damp moss-stained coursed sewer brick walls with algae
+        // tide-lines and weeping seepage, plus wet mossy flagstones and dark
+        // reflective drainage channels underfoot.
+        let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
+        let broad = fbm(wp * 0.70 + vec3(3.1, 1.9, 6.4));
+        let grime = vnoise(wp * 15.0);
+        if (floor_w < 1.0) {
+            let u = select(wp.x, wp.z, abs(n.x) > 0.5);
+            let course_h = 0.22;
+            let block_w = 0.44;
+            let row = floor(wp.y / course_h);
+            let stagger = (row - floor(row * 0.5) * 2.0) * (block_w * 0.5);
+            let col = floor((u + stagger) / block_w);
+            let fu = fract((u + stagger) / block_w);
+            let fv = fract(wp.y / course_h);
+            let wobble = (vnoise(wp * 16.0) - 0.5) * 0.024;
+            let mortar = smoothstep(0.0, 0.055, fu + wobble) * smoothstep(0.0, 0.055, 1.0 - fu - wobble)
+                * smoothstep(0.0, 0.085, fv + wobble) * smoothstep(0.0, 0.085, 1.0 - fv - wobble);
+            let brick_id = hash(vec3(col, row, 15.0));
+            var brick = mix(pal.wall_a.rgb, pal.wall_b.rgb, 0.20 + 0.65 * brick_id) * (0.86 + 0.24 * grime);
+            // Horizontal algae tide-line & vertical weeping seepage streaks from mortar.
+            let tide = smoothstep(cave.player.w + 0.72, cave.player.w + 0.04, wp.y);
+            let streak = smoothstep(0.52, 0.80, fbm(vec3(u * 3.8, wp.y * 0.45, 7.2)));
+            let algae = clamp(tide * (0.55 + 0.45 * broad) + streak * 0.35 * tide, 0.0, 0.90);
+            brick = mix(brick, pal.moss.rgb * (0.65 + 0.45 * grime), algae * 0.72);
+            let mortar_col = mix(pal.wall_a.rgb * 0.22, pal.moss.rgb * 0.42, algae);
+            wall = mix(mortar_col, brick, mortar);
+            wall *= 1.0 - 0.22 * tide;
+            let bu = select(0.0, select(-1.0, 1.0, fu < 0.5), min(fu, 1.0 - fu) < 0.09);
+            let bv = select(0.0, select(-1.0, 1.0, fv < 0.5), min(fv, 1.0 - fv) < 0.13);
+            detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.50 * (1.0 - floor_w);
+            roughness_override = mix(0.86, mix(0.68, 0.34, tide), mortar);
+            reflectance_override = mix(0.32, 0.58, tide);
+        }
+        if (floor_w > 0.0) {
+            let tile = 0.52;
+            let tz = floor(wp.z / tile);
+            let stagger = (tz - floor(tz * 0.5) * 2.0) * (tile * 0.5);
+            let fx = fract((wp.x + stagger) / tile);
+            let fz = fract(wp.z / tile);
+            let joint = smoothstep(0.0, 0.055, fx) * smoothstep(0.0, 0.055, 1.0 - fx)
+                * smoothstep(0.0, 0.055, fz) * smoothstep(0.0, 0.055, 1.0 - fz);
+            let slab_id = hash(vec3(floor((wp.x + stagger) / tile), 15.0, tz));
+            var slab = mix(pal.floor_a.rgb, pal.floor_b.rgb, 0.22 + 0.62 * slab_id) * (0.86 + 0.24 * grime);
+            // Wet algae, standing sewer runoff puddles, and a dark central drainage gutter + floor grate.
+            let puddle = smoothstep(0.40, 0.66, fbm(wp * 0.85 + vec3(9.1, 0.0, 3.4)));
+            let gutter_d = abs(fract((wp.z + 2.0) / 4.0) * 4.0 - 2.0);
+            let in_gutter = smoothstep(0.30, 0.22, gutter_d);
+            let kerb_edge = smoothstep(0.38, 0.30, gutter_d) * (1.0 - in_gutter);
+            let grate_cell = smoothstep(0.32, 0.26, abs(fract(wp.x / 3.0) * 3.0 - 1.5)) * in_gutter;
+            let grate_bar = smoothstep(0.32, 0.46, abs(fract(wp.x * 9.0) - 0.5)) * grate_cell;
+            let moss_joint = (1.0 - joint) * smoothstep(0.30, 0.70, broad);
+            slab = mix(slab, pal.moss.rgb * 0.74, smoothstep(0.46, 0.78, broad) * 0.46);
+            let mortar_col = mix(pal.floor_a.rgb * 0.22, pal.moss.rgb * 0.58, moss_joint);
+            ground = mix(mortar_col, slab, joint);
+            ground *= 1.0 + 0.10 * kerb_edge;
+            // Murky dark-green water channel inside the gutter, crossed by dark iron grate bars.
+            let water_col = vec3(0.035, 0.068, 0.048) * (0.85 + 0.30 * grime);
+            ground = mix(ground, water_col, in_gutter * 0.88);
+            ground = mix(ground, vec3(0.16, 0.17, 0.16), grate_bar * 0.88);
+            ground *= 1.0 - 0.30 * puddle * (1.0 - in_gutter);
+            wet = clamp(max(0.28 + 0.60 * puddle, in_gutter * 0.94 * (1.0 - grate_bar)), 0.0, 0.96);
+            let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.09);
+            let bz = select(0.0, select(-1.0, 1.0, fz < 0.5), min(fz, 1.0 - fz) < 0.09);
+            detail_grad += vec3(bx, 0.0, bz + kerb_edge * 1.4) * 1.25 * floor_w;
+            let floor_rough = mix(mix(0.84, 0.22, puddle), 0.14, in_gutter * (1.0 - grate_bar));
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+            reflectance_override = mix(0.38, 0.78, max(puddle, in_gutter));
+        }
+    } else if (mode == 16) {
+        // Bioluminescent fungal grotto: damp slate-limestone laced with glowing
+        // teal & violet mycelium networks and luminous spore-ring patches.
+        let coarse = fbm(wp * 0.78 + vec3(4.2, 1.7, 8.1));
+        let grit = vnoise(wp * 16.0);
+        let myc_d = abs(fbm(wp * 2.2 + vec3(6.3, 2.7, 11.4)) - 0.5);
+        let myc_net = smoothstep(0.036, 0.006, myc_d) * smoothstep(0.34, 0.72, coarse);
+        let spore_dot = smoothstep(0.82, 0.94, vnoise(wp * 11.0 + vec3(3.0, 7.0, 2.0))) * smoothstep(0.42, 0.74, coarse);
+        if (floor_w < 1.0) {
+            let strata = fbm(vec3(wp.x * 0.85, wp.y * 1.9, wp.z * 0.85) + vec3(2.1, 5.3, 9.0));
+            wall = mix(pal.wall_a.rgb, pal.wall_b.rgb, smoothstep(0.18, 0.82, strata));
+            wall *= 0.85 + 0.26 * grit;
+            let glow_col = mix(pal.moss.rgb, pal.accent.rgb, smoothstep(0.45, 0.75, fbm(wp * 0.6 + vec3(13.0))));
+            wall = mix(wall, glow_col * 0.78, clamp(myc_net * 0.72 + spore_dot * 0.58, 0.0, 0.88));
+            fleck = clamp(myc_net * 0.70 + spore_dot * 0.85, 0.0, 1.0);
+            detail_grad += vec3((grit - 0.5) * 1.1, (strata - 0.5) * 1.5, (grit - 0.5) * 1.1) * (1.0 - floor_w);
+            roughness_override = mix(0.84, 0.52, myc_net);
+        }
+        if (floor_w > 0.0) {
+            let humus = fbm(wp * 0.80 + vec3(7.1, 0.0, 4.9));
+            ground = mix(pal.floor_a.rgb, pal.floor_b.rgb, smoothstep(0.20, 0.80, humus)) * (0.86 + 0.24 * grit);
+            let ring = smoothstep(0.48, 0.72, fbm(wp * 1.05 + vec3(2.5, 0.0, 9.7)));
+            moss = clamp(ring * 0.65 + myc_net * 0.80 + spore_dot * 0.75, 0.0, 1.0);
+            let glow_hue = mix(pal.moss.rgb * 0.65, pal.accent.rgb * 0.75, spore_dot);
+            ground = mix(ground, glow_hue, moss * 0.55);
+            wet = smoothstep(0.55, 0.78, humus) * 0.42;
+            detail_grad += vec3((grit - 0.5) * 0.9, 0.0, (humus - 0.5) * 0.9) * floor_w;
+            let floor_rough = mix(0.84, 0.46, wet);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+        }
+    } else if (mode == 17) {
+        // Carved obsidian sanctum: razor-crisp glossy volcanic-glass monoliths,
+        // conchoidal glass fracture arcs, and hairline ember-violet mineral fissures.
+        let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
+        let glass_var = fbm(wp * 1.15 + vec3(2.7, 4.1, 7.3));
+        let conch = sin(fbm(wp * 3.2) * 14.0) * 0.5 + 0.5;
+        let fissure_d = abs(fbm(wp * 2.4 + vec3(9.0, 3.0, 5.0)) - 0.5);
+        let fissure = smoothstep(0.022, 0.003, fissure_d) * smoothstep(0.54, 0.80, glass_var);
+        if (floor_w < 1.0) {
+            let u = select(wp.x, wp.z, abs(n.x) > 0.5);
+            let course_h = 0.75;
+            let block_w = 1.40;
+            let row = floor((wp.y + 0.5) / course_h);
+            let along = u / block_w + hash(vec3(row, 17.0, 0.0)) * 0.5;
+            let fu = fract(along);
+            let fv = fract((wp.y + 0.5) / course_h);
+            let joint = smoothstep(0.0, 0.022, fu) * smoothstep(0.0, 0.022, 1.0 - fu)
+                * smoothstep(0.0, 0.032, fv) * smoothstep(0.0, 0.032, 1.0 - fv);
+            let slab_id = hash(vec3(floor(along), row, 17.0));
+            var glass = mix(pal.wall_a.rgb, pal.wall_b.rgb, 0.25 + 0.65 * slab_id) * (0.90 + 0.20 * conch);
+            let vein_col = mix(pal.moss.rgb, pal.accent.rgb, smoothstep(0.45, 0.78, conch));
+            glass = mix(glass, vein_col, fissure * 0.82);
+            wall = mix(pal.wall_a.rgb * 0.22, glass, joint);
+            fleck = fissure * 0.90;
+            let bu = select(0.0, select(-1.0, 1.0, fu < 0.5), min(fu, 1.0 - fu) < 0.045);
+            let bv = select(0.0, select(-1.0, 1.0, fv < 0.5), min(fv, 1.0 - fv) < 0.065);
+            detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.40 * (1.0 - floor_w);
+            roughness_override = mix(0.60, 0.22 + 0.12 * (1.0 - conch), joint);
+            reflectance_override = mix(0.35, 0.78, joint);
+        }
+        if (floor_w > 0.0) {
+            let tile = 0.85;
+            let fx = fract(wp.x / tile);
+            let fz = fract(wp.z / tile);
+            let joint = smoothstep(0.0, 0.026, fx) * smoothstep(0.0, 0.026, 1.0 - fx)
+                * smoothstep(0.0, 0.026, fz) * smoothstep(0.0, 0.026, 1.0 - fz);
+            let slab_id = hash(vec3(floor(wp.x / tile), 17.0, floor(wp.z / tile)));
+            var slab = mix(pal.floor_a.rgb, pal.floor_b.rgb, 0.22 + 0.64 * slab_id) * (0.90 + 0.18 * conch);
+            slab = mix(slab, pal.moss.rgb, fissure * 0.72);
+            ground = mix(pal.floor_a.rgb * 0.24, slab, joint);
+            moss = fissure * 0.65;
+            wet = 0.35 * joint;
+            let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.05);
+            let bz = select(0.0, select(-1.0, 1.0, fz < 0.5), min(fz, 1.0 - fz) < 0.05);
+            detail_grad += vec3(bx, 0.0, bz) * 1.10 * floor_w;
+            let floor_rough = mix(0.58, 0.24, joint);
+            roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+            reflectance_override = mix(0.38, 0.76, joint);
+        }
+    } else if (mode == 12) {
         // Excavated mine rock & timber workings: dark pickaxe-scarred bedrock,
         // glinting copper/pyrite ore veins, compacted mine dirt & gravel, and
         // weathered wooden rail sleepers with twin iron mine-cart rails.
@@ -1080,7 +1229,7 @@ fn eval_surface(
 
 fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
     let face_u = select(wp.x, wp.z, abs(n.x) > 0.5);
-    if (mode == 1 || mode == 5) {
+    if (mode == 1 || mode == 5 || mode == 15) {
         // Pixel-aligned with eval_surface(mode == 1): coursed stone blocks & flagstones.
         if (floor_w < 0.5) {
             let course_h = 0.25;
@@ -1113,7 +1262,7 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
             let slab_h = mix(0.10, 0.94, pow(slab_id, 0.88)) * (0.76 + 0.30 * chip);
             return mix(0.03, clamp(slab_h, 0.08, 0.98), mortar);
         }
-    } else if (mode == 6 || mode == 7 || mode == 14) {
+    } else if (mode == 6 || mode == 7 || mode == 14 || mode == 17) {
         // Pixel-aligned with eval_surface(mode == 6): monumental ashlar & cistern paving.
         if (floor_w < 0.5) {
             let course_h = 0.82;
@@ -1187,6 +1336,11 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
         let ripple = sin(wp.x * 8.5 + wp.z * 4.5 + fbm(wp * 1.8) * 4.2) * 0.5 + 0.5;
         let drift = fbm(wp * 0.95 + vec3(4.2, 1.1, 7.8));
         return clamp(0.16 + 0.64 * drift + 0.20 * ripple, 0.05, 0.98);
+    } else if (mode == 16) {
+        // Fungal mycelium: creeping organic tendrils and bulbous spore clusters.
+        let net = 1.0 - smoothstep(0.0, 0.09, abs(fbm(wp * 2.1 + vec3(6.3, 2.7, 11.4)) - 0.5));
+        let mound = fbm(wp * 1.2 + vec3(3.1, 1.4, 7.9));
+        return clamp(0.14 + 0.56 * mound + 0.30 * net, 0.05, 0.98);
     } else if (mode == 13) {
         // Packed earth/dirt: soft organic mounding with clod texture.
         let mound = fbm(wp * 1.15 + vec3(2.3, 0.7, 5.1));
