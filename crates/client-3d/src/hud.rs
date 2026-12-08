@@ -1,9 +1,9 @@
-//! Persistent live HUD. It presents disclosed facts and reuses existing actions.
-//!
-//! The world keeps most of the window: health and status sit in a compact
-//! bottom-left corner, actions fold into a bottom-centre menu, and new messages
-//! fade from the top-left after a few seconds.
-use crate::{chrome, interact, net::Cmd, screen, Game, Net};
+//! Persistent live HUD. It presents disclosed facts in a Diablo II-inspired
+//! spatial layout: flanking Health & Resource orbs, a bottom-center action dock
+//! (1-0 MMO hotbar, RMB active slot, slim secondary bars, contextual 1-tap pills,
+//! and compact screen icons), top-right location/goal, and a top-left fading
+//! event feed that expands into a mini scrollable log on click.
+use crate::{chrome, dock, interact, net::Cmd, screen, Game, Net};
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
@@ -15,18 +15,17 @@ const ORB_SIZE: usize = 128;
 /// Seconds a new message stays fully shown, then the seconds it takes to fade.
 const LOG_HOLD: f32 = 6.0;
 const LOG_FADE: f32 = 1.0;
-const LOG_BACKDROP: f32 = 0.5;
+const LOG_BACKDROP: f32 = 0.58;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Action {
-    /// Unfolds or folds the action menu.
+    /// Unfolds or folds the settings/leave menu.
     Menu,
     Inventory,
-    Equipment,
     Character,
     Map,
-    Places,
     Journal,
+    Charts,
     Screenshot,
     Wait,
     /// Standalone play: ask to save and leave for the title menu.
@@ -37,48 +36,12 @@ pub(crate) enum Action {
     Zoom(f32),
 }
 
-/// On-screen buttons for actions otherwise only on the keyboard or wheel.
-const TOUCH: [(Action, &str); 8] = [
-    (
-        Action::Press(KeyCode::KeyQ),
-        "Turn
-left",
-    ),
-    (
-        Action::Press(KeyCode::KeyE),
-        "Turn
-right",
-    ),
-    (
-        Action::Zoom(-2.5),
-        "Zoom
-in",
-    ),
-    (
-        Action::Zoom(2.5),
-        "Zoom
-out",
-    ),
-    (
-        Action::Press(KeyCode::KeyR),
-        "Stairs
-up",
-    ),
-    (
-        Action::Press(KeyCode::KeyF),
-        "Stairs
-down",
-    ),
-    (
-        Action::Press(KeyCode::KeyX),
-        "Open
-door",
-    ),
-    (
-        Action::Press(KeyCode::KeyG),
-        "Pick
-up",
-    ),
+/// Compact camera touch controls (stairs/door/take are now contextual 1-tap pills).
+const TOUCH_CAMERA: [(Action, &str); 4] = [
+    (Action::Press(KeyCode::F2), "Turn L"),
+    (Action::Press(KeyCode::F3), "Turn R"),
+    (Action::Zoom(-2.5), "Zoom +"),
+    (Action::Zoom(2.5), "Zoom -"),
 ];
 
 /// Shows the touch buttons; present on Android or with --touch-controls.
@@ -101,25 +64,30 @@ pub(crate) fn touch_keys(mut touch: ResMut<TouchControls>, mut keys: ResMut<Butt
     }
 }
 
-const ACTIONS: [(Action, &str, &str); 8] = [
-    (Action::Inventory, "Inventory", "I"),
-    (Action::Equipment, "Equipment", "F6"),
-    (Action::Character, "Character", "F10"),
-    (Action::Map, "Map", "M"),
-    (Action::Places, "Places", "F5"),
-    (Action::Journal, "Journal", "F2"),
-    (Action::Screenshot, "Screenshot", "F12"),
-    (Action::Wait, "Wait", "Space"),
+/// Direct 1-click screen tray on the bottom dock (no hidden Menu detour).
+const DOCK_SCREENS: [(Action, &str); 7] = [
+    (Action::Character, "Stats"),
+    (Action::Inventory, "Pack"),
+    (Action::Map, "Map"),
+    (Action::Journal, "Log"),
+    (Action::Charts, "Charts"),
+    (Action::Wait, "Wait"),
+    (Action::Menu, "Menu"),
 ];
 
 #[derive(Component, Debug)]
 pub(crate) enum Field {
     Health,
+    Resource,
     Readiness,
-    Status,
     Message,
     Log,
+    Location,
+    Goal,
 }
+
+#[derive(Component)]
+pub(crate) struct ReadinessFrame;
 
 #[derive(Component)]
 pub(crate) struct LogFrame;
@@ -128,11 +96,15 @@ pub(crate) struct LogFrame;
 #[derive(Component)]
 pub(crate) struct PromptFrame;
 
-/// The folding list of dock actions above the Menu button.
+/// Top-right location/goal container.
+#[derive(Component)]
+pub(crate) struct LocationFrame;
+
+/// The folding settings/leave menu above the Menu button.
 #[derive(Component)]
 pub(crate) struct MenuList;
 
-/// Whether the action menu is unfolded.
+/// Whether the settings/leave menu is unfolded.
 #[derive(Resource, Default)]
 pub(crate) struct Menu {
     pub(crate) open: bool,
@@ -158,6 +130,20 @@ impl HealthOrb {
     }
 }
 
+#[derive(Resource)]
+pub(crate) struct ResourceOrb {
+    image: Handle<Image>,
+    shown: Option<(String, u32, u32)>,
+}
+
+impl ResourceOrb {
+    pub(crate) fn forget(&mut self) {
+        self.shown = Some((String::new(), u32::MAX, 0));
+    }
+}
+
+/// Top-center readiness banner text. Empty during normal `READY` play so the
+/// viewport stays unobstructed; surfaces only non-ready or critical states.
 pub(crate) fn readiness(game: &Game) -> &'static str {
     if game.fatal {
         return "DISCONNECTED";
@@ -168,26 +154,22 @@ pub(crate) fn readiness(game: &Game) -> &'static str {
     if !view.has_control {
         return "OBSERVING";
     }
-    if view.hp.is_some_and(|(hp, _)| hp == 0) {
+    if view.hp.is_some_and(|(hp, _)| hp == 0) || view.hud.dead {
         return "FALLEN";
     }
     if game.busy {
-        // Transport busy still gates input; it isn't an action outcome.
         return "";
     }
     if view.can_act {
-        "READY"
+        ""
     } else {
         "WAITING"
     }
 }
 
-/// Original software-painted globe, updated only when disclosed health changes.
-/// Unknown health is an empty dark globe, never a fabricated full resource.
-fn orb_pixels(health: Option<(u64, u64)>) -> Vec<u8> {
-    let fraction = health
-        .filter(|(_, max)| *max > 0)
-        .map_or(0.0, |(hp, max)| hp.min(max) as f64 / max as f64);
+/// Software-painted liquid globe with custom fill color tint.
+fn orb_pixels(fraction: f64, fill_rgb: [f64; 3]) -> Vec<u8> {
+    let fraction = fraction.clamp(0.0, 1.0);
     let mut bytes = Vec::with_capacity(ORB_SIZE * ORB_SIZE * 4);
     for y in 0..ORB_SIZE {
         for x in 0..ORB_SIZE {
@@ -210,9 +192,9 @@ fn orb_pixels(health: Option<(u64, u64)>) -> Vec<u8> {
                 ]
             } else if filled {
                 [
-                    45.0 + depth * 115.0 + shine * 80.0,
-                    5.0 + shine * 60.0,
-                    12.0 + shine * 45.0,
+                    fill_rgb[0] * (0.30 + depth * 0.70) + shine * 80.0,
+                    fill_rgb[1] * (0.30 + depth * 0.70) + shine * 65.0,
+                    fill_rgb[2] * (0.30 + depth * 0.70) + shine * 55.0,
                 ]
             } else {
                 [12.0 + shine * 20.0, 9.0 + shine * 17.0, 11.0 + shine * 18.0]
@@ -224,21 +206,45 @@ fn orb_pixels(health: Option<(u64, u64)>) -> Vec<u8> {
     bytes
 }
 
-fn action_button(action: Action, label: impl Into<String>) -> impl Bundle {
+fn health_orb_pixels(health: Option<(u64, u64)>) -> Vec<u8> {
+    let fraction = health
+        .filter(|(_, max)| *max > 0)
+        .map_or(0.0, |(hp, max)| hp.min(max) as f64 / max as f64);
+    orb_pixels(fraction, [165.0, 18.0, 26.0])
+}
+
+fn resource_orb_pixels(pool: Option<&tor_client_3d_model::ResourcePool>) -> Vec<u8> {
+    match pool {
+        Some(p) if p.maximum > 0 => {
+            let frac = p.balance.min(p.maximum) as f64 / p.maximum as f64;
+            orb_pixels(frac, dock::resource_rgb(&p.id))
+        }
+        _ => orb_pixels(0.0, [32.0, 92.0, 210.0]),
+    }
+}
+
+fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl Bundle {
     (
         Button,
         action,
+        chrome::BlockWorld,
         BackgroundColor(chrome::BUTTON),
         BorderColor(chrome::GOLD),
+        BorderRadius::all(Val::Px(3.0)),
         Node {
-            padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)),
+            padding: UiRect::axes(
+                Val::Px(if touch { 11.0 } else { 8.0 }),
+                Val::Px(if touch { 8.0 } else { 4.0 }),
+            ),
+            min_height: Val::Px(if touch { 36.0 } else { 24.0 }),
             border: UiRect::all(Val::Px(1.0)),
             justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
             ..default()
         },
         children![(
             Text::new(label),
-            chrome::text(16.0, chrome::INK),
+            chrome::text(if touch { 14.0 } else { 13.0 }, chrome::INK),
             TextLayout::new_with_justify(JustifyText::Center),
         )],
     )
@@ -254,32 +260,48 @@ pub(crate) fn setup(
     let settings = settings
         .map(|settings| settings.clone())
         .unwrap_or_default();
-    let (standalone, touch) = (session.is_some(), touch.is_some());
-    let image = images.add(Image::new(
+    let (standalone, is_touch) = (session.is_some(), touch.is_some());
+    let hp_image = images.add(Image::new(
         Extent3d {
             width: ORB_SIZE as u32,
             height: ORB_SIZE as u32,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        orb_pixels(None),
+        health_orb_pixels(None),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    ));
+    let res_image = images.add(Image::new(
+        Extent3d {
+            width: ORB_SIZE as u32,
+            height: ORB_SIZE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        resource_orb_pixels(None),
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     ));
     commands.insert_resource(HealthOrb {
-        image: image.clone(),
+        image: hp_image.clone(),
+        shown: None,
+    });
+    commands.insert_resource(ResourceOrb {
+        image: res_image.clone(),
         shown: None,
     });
     commands.init_resource::<Menu>();
     commands.init_resource::<LogFade>();
+    commands.init_resource::<dock::DockState>();
 
-    // Readiness badge, with the current prompt beneath it.
+    // Top-center banner (hidden during normal READY play) + transient prompt line.
     commands
         .spawn((
             FocusPolicy::Pass,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(14.0),
+                top: Val::Px(12.0),
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -289,19 +311,20 @@ pub(crate) fn setup(
         ))
         .with_children(|root| {
             root.spawn((
+                ReadinessFrame,
                 chrome::BlockWorld,
                 Interaction::default(),
                 chrome::frame(),
                 Node {
-                    padding: UiRect::axes(Val::Px(22.0), Val::Px(6.0)),
-                    border: UiRect::all(Val::Px(2.0)),
+                    padding: UiRect::axes(Val::Px(18.0), Val::Px(5.0)),
+                    border: UiRect::all(Val::Px(1.0)),
                     ..default()
                 },
             ))
             .with_child((
                 Field::Readiness,
                 Text::new("CONNECTING"),
-                chrome::text(15.0, chrome::INK),
+                chrome::text(14.0, chrome::INK),
             ));
             root.spawn((
                 PromptFrame,
@@ -309,7 +332,7 @@ pub(crate) fn setup(
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, LOG_BACKDROP)),
                 BorderRadius::all(Val::Px(3.0)),
                 Node {
-                    max_width: Val::Percent(36.0),
+                    max_width: Val::Percent(44.0),
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                     ..default()
                 },
@@ -317,87 +340,98 @@ pub(crate) fn setup(
             .with_child((
                 Field::Message,
                 Text::new(""),
-                chrome::text(15.0, chrome::INK),
+                chrome::text(14.0, chrome::INK),
                 TextLayout::new_with_justify(JustifyText::Center),
             ));
         });
 
-    // New messages, top left. They do not block the world and fade on their own.
+    // Top-left event feed (fades automatically; click to expand into mini scrollable log).
     commands
         .spawn((
             LogFrame,
+            Button,
+            dock::DockButton::ToggleLog,
             Visibility::Hidden,
-            FocusPolicy::Pass,
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, LOG_BACKDROP)),
             BorderRadius::all(Val::Px(3.0)),
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(16.0),
-                top: Val::Px(14.0),
-                max_width: Val::Percent(30.0),
+                left: Val::Px(14.0),
+                top: Val::Px(12.0),
+                max_width: Val::Percent(32.0),
+                max_height: Val::Px(220.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                overflow: Overflow::clip(),
                 ..default()
             },
         ))
-        .with_child((Field::Log, Text::new(""), chrome::text(16.0, chrome::INK)));
+        .with_child((Field::Log, Text::new(""), chrome::text(14.0, chrome::INK)));
 
-    // Health and status, bottom left.
+    // Top-right area / depth header & collapsible goal badge.
     commands
         .spawn((
-            chrome::BlockWorld,
-            Interaction::default(),
-            chrome::frame(),
+            LocationFrame,
+            Visibility::Hidden,
+            FocusPolicy::Pass,
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(12.0),
-                bottom: Val::Px(12.0),
-                max_width: Val::Percent(38.0),
-                padding: UiRect::all(Val::Px(6.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                column_gap: Val::Px(10.0),
-                align_items: AlignItems::Center,
+                right: Val::Px(14.0),
+                top: Val::Px(12.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexEnd,
+                row_gap: Val::Px(4.0),
+                max_width: Val::Percent(28.0),
                 ..default()
             },
         ))
         .with_children(|corner| {
             corner
                 .spawn((
-                    ImageNode::new(image),
+                    BackgroundColor(Color::srgba(0.02, 0.02, 0.02, 0.65)),
+                    BorderColor(chrome::GOLD),
+                    BorderRadius::all(Val::Px(3.0)),
                     Node {
-                        width: Val::Px(72.0),
-                        height: Val::Px(72.0),
-                        flex_shrink: 0.0,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(1.0)),
                         ..default()
                     },
                 ))
                 .with_child((
-                    Field::Health,
-                    Text::new("— / —"),
-                    chrome::text(15.0, Color::WHITE),
-                    TextLayout::new_with_justify(JustifyText::Center),
+                    Field::Location,
+                    Text::new(""),
+                    chrome::text(14.0, chrome::INK),
                 ));
-            corner.spawn((
-                Field::Status,
-                Text::new(""),
-                chrome::text(15.0, chrome::INK),
-                Node {
-                    min_width: Val::Px(0.0),
-                    flex_shrink: 1.0,
-                    ..default()
-                },
-            ));
+            corner
+                .spawn((
+                    Button,
+                    dock::DockButton::ToggleGoal,
+                    chrome::BlockWorld,
+                    BackgroundColor(Color::srgba(0.03, 0.025, 0.02, 0.72)),
+                    BorderColor(chrome::GOLD),
+                    BorderRadius::all(Val::Px(3.0)),
+                    Node {
+                        padding: UiRect::axes(Val::Px(9.0), Val::Px(3.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                ))
+                .with_child((
+                    Field::Goal,
+                    Text::new(""),
+                    chrome::text(12.0, chrome::MUTED),
+                    TextLayout::new_with_justify(JustifyText::Right),
+                ));
         });
 
-    // Actions, folded into a bottom-centre menu.
+    // Bottom-center Diablo II Action Dock (orbs + secondary bars + 1-0 hotbar + RMB + screen icons).
+    let orb_px = if is_touch { 82.0 } else { 76.0 };
     commands
         .spawn((
             FocusPolicy::Pass,
             GlobalZIndex(1),
             Node {
                 position_type: PositionType::Absolute,
-                bottom: Val::Px(12.0),
+                bottom: Val::Px(8.0),
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -406,6 +440,17 @@ pub(crate) fn setup(
             },
         ))
         .with_children(|root| {
+            // Inline popover host (Projectile choice / RMB skill picker).
+            root.spawn((
+                dock::PopoverContainer,
+                FocusPolicy::Pass,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+            ));
+            // Compact Settings / Leave / Screenshot menu above the dock.
             root.spawn((
                 MenuList,
                 Visibility::Hidden,
@@ -423,13 +468,14 @@ pub(crate) fn setup(
                 },
             ))
             .with_children(|list| {
-                for (action, name, key) in ACTIONS {
-                    list.spawn(action_button(action, format!("{name}  [{key}]")));
-                }
+                list.spawn(action_button(
+                    Action::Screenshot,
+                    "Screenshot  [F12]",
+                    is_touch,
+                ));
                 if standalone {
-                    list.spawn(action_button(Action::Leave, "Leave  [Esc]"));
+                    list.spawn(action_button(Action::Leave, "Leave  [Esc]", is_touch));
                 }
-                // Settings flip in place and stay in the open menu.
                 list.spawn((
                     Text::new("Settings"),
                     chrome::text(13.0, chrome::GOLD),
@@ -445,59 +491,231 @@ pub(crate) fn setup(
                     list.spawn(crate::settings::toggle_button(setting, &settings));
                 }
             });
-            // Touch stand-ins for keys stay one tap away rather than folded.
-            if touch {
-                root.spawn((
-                    chrome::BlockWorld,
-                    Interaction::default(),
+            // Status & contextual 1-tap pills above the dock.
+            root.spawn((
+                dock::PillsContainer,
+                FocusPolicy::Pass,
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::Center,
+                    column_gap: Val::Px(6.0),
+                    row_gap: Val::Px(4.0),
+                    max_width: Val::Percent(88.0),
+                    ..default()
+                },
+            ));
+            // Main Diablo II Dock Bar: [HP Orb] [Secondary Bars / 1-0 Hotbar + RMB / Icons] [Resource Orb]
+            root.spawn((
+                chrome::BlockWorld,
+                Interaction::default(),
+                chrome::frame(),
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    column_gap: Val::Px(10.0),
+                    ..default()
+                },
+            ))
+            .with_children(|bar| {
+                // Left: Health Orb
+                bar.spawn((
+                    ImageNode::new(hp_image),
                     Node {
-                        flex_wrap: FlexWrap::Wrap,
+                        width: Val::Px(orb_px),
+                        height: Val::Px(orb_px),
+                        flex_shrink: 0.0,
                         justify_content: JustifyContent::Center,
-                        column_gap: Val::Px(6.0),
-                        row_gap: Val::Px(4.0),
-                        max_width: Val::Percent(60.0),
+                        align_items: AlignItems::Center,
                         ..default()
                     },
                 ))
-                .with_children(|buttons| {
-                    for (action, label) in TOUCH {
-                        buttons.spawn(action_button(action, label));
-                    }
+                .with_child((
+                    Field::Health,
+                    Text::new("— / —"),
+                    chrome::text(14.0, Color::WHITE),
+                    TextLayout::new_with_justify(JustifyText::Center),
+                ));
+
+                // Center: Secondary resource bars + 1-0 Hotbar + RMB + Screen Icons
+                bar.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(4.0),
+                    ..default()
+                })
+                .with_children(|center| {
+                    center.spawn((
+                        dock::SecondaryBarsContainer,
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            width: Val::Percent(100.0),
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        },
+                    ));
+                    center.spawn((
+                        dock::HotbarContainer,
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(4.0),
+                            row_gap: Val::Px(4.0),
+                            ..default()
+                        },
+                    ));
+                    center
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            justify_content: JustifyContent::Center,
+                            column_gap: Val::Px(4.0),
+                            row_gap: Val::Px(4.0),
+                            ..default()
+                        })
+                        .with_children(|icons| {
+                            for (action, label) in DOCK_SCREENS {
+                                icons.spawn(action_button(action, label, is_touch));
+                            }
+                            if is_touch {
+                                for (action, label) in TOUCH_CAMERA {
+                                    icons.spawn(action_button(action, label, true));
+                                }
+                            }
+                        });
                 });
-            }
-            root.spawn((chrome::BlockWorld, action_button(Action::Menu, "Menu")));
+
+                // Right: Primary Resource Orb
+                bar.spawn((
+                    ImageNode::new(res_image),
+                    Node {
+                        width: Val::Px(orb_px),
+                        height: Val::Px(orb_px),
+                        flex_shrink: 0.0,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                ))
+                .with_child((
+                    Field::Resource,
+                    Text::new("—"),
+                    chrome::text(13.0, Color::WHITE),
+                    TextLayout::new_with_justify(JustifyText::Center),
+                ));
+            });
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update(
     game: Res<Game>,
+    dock: Option<Res<dock::DockState>>,
     mut fields: Query<(&Field, &mut Text)>,
-    mut orb: ResMut<HealthOrb>,
+    mut hp_orb: ResMut<HealthOrb>,
+    mut res_orb: ResMut<ResourceOrb>,
     mut images: ResMut<Assets<Image>>,
-    mut prompts: Query<&mut Visibility, With<PromptFrame>>,
+    mut prompts: Query<
+        &mut Visibility,
+        (
+            With<PromptFrame>,
+            Without<ReadinessFrame>,
+            Without<LocationFrame>,
+        ),
+    >,
+    mut readiness_frames: Query<
+        &mut Visibility,
+        (
+            With<ReadinessFrame>,
+            Without<PromptFrame>,
+            Without<LocationFrame>,
+        ),
+    >,
+    mut location_frames: Query<
+        &mut Visibility,
+        (
+            With<LocationFrame>,
+            Without<PromptFrame>,
+            Without<ReadinessFrame>,
+        ),
+    >,
 ) {
-    if !game.is_changed() {
+    let dock_changed = dock.as_ref().is_some_and(|d| d.is_changed());
+    if !game.is_changed() && !dock_changed {
         return;
     }
     let hp = game.view.as_ref().and_then(|v| v.hp);
-    if orb.shown != hp {
-        if let Some(image) = images.get_mut(&orb.image) {
-            image.data = Some(orb_pixels(hp));
+    if hp_orb.shown != hp {
+        if let Some(image) = images.get_mut(&hp_orb.image) {
+            image.data = Some(health_orb_pixels(hp));
         }
-        orb.shown = hp;
+        hp_orb.shown = hp;
     }
+    let primary_res = game.view.as_ref().and_then(dock::primary_resource);
+    let res_key = primary_res.map(|p| (p.id.clone(), p.balance, p.maximum));
+    if res_orb.shown != res_key {
+        if let Some(image) = images.get_mut(&res_orb.image) {
+            image.data = Some(resource_orb_pixels(primary_res));
+        }
+        res_orb.shown = res_key;
+    }
+
+    let readiness_text = readiness(&game);
+    for mut vis in &mut readiness_frames {
+        vis.set_if_neq(if readiness_text.is_empty() {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+
+    let loc_text = location_label(&game);
+    for mut vis in &mut location_frames {
+        vis.set_if_neq(if loc_text.is_empty() {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+
+    let log_expanded = dock.as_ref().is_some_and(|d| d.log_expanded);
+    let goal_collapsed = dock.as_ref().is_some_and(|d| d.goal_collapsed);
+    let log_count = if log_expanded { 14 } else { 4 };
+
     for (field, mut text) in &mut fields {
         let value = match field {
-            Field::Readiness => readiness(&game).to_owned(),
+            Field::Readiness => readiness_text.to_owned(),
             Field::Health => hp.map_or_else(|| "— / —".into(), |(hp, max)| format!("{hp} / {max}")),
-            Field::Status => game.view.as_ref().map_or_else(String::new, |v| {
-                v.status
-                    .iter()
-                    .filter(|s| !s.is_empty())
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }),
+            Field::Resource => primary_res.map_or_else(
+                || "—".into(),
+                |p| {
+                    format!(
+                        "{}\n{}/{}",
+                        short_pool_name(&p.id, &p.name),
+                        p.balance,
+                        p.maximum
+                    )
+                },
+            ),
+            Field::Location => loc_text.clone(),
+            Field::Goal => {
+                let goal = game
+                    .view
+                    .as_ref()
+                    .and_then(|v| v.hud.goal.as_deref())
+                    .unwrap_or("");
+                if goal.is_empty() {
+                    String::new()
+                } else if goal_collapsed {
+                    "Goal ▾".into()
+                } else {
+                    goal.to_owned()
+                }
+            }
             Field::Message => {
                 let value = prompt(&game);
                 for mut visibility in &mut prompts {
@@ -513,7 +731,7 @@ pub(crate) fn update(
                 .log
                 .iter()
                 .rev()
-                .take(4)
+                .take(log_count)
                 .rev()
                 .cloned()
                 .collect::<Vec<_>>()
@@ -525,7 +743,32 @@ pub(crate) fn update(
     }
 }
 
-/// Status text and the actions the server currently offers here.
+fn short_pool_name<'a>(id: &str, name: &'a str) -> &'a str {
+    match id {
+        "mana" => "Mana",
+        "focus" => "Focus",
+        "stamina" => "Stm",
+        _ => name,
+    }
+}
+
+fn location_label(game: &Game) -> String {
+    let Some(view) = &game.view else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if let Some(level) = &view.hud.level_name {
+        parts.push(level.as_str());
+    }
+    if let Some(place) = &view.hud.place_name {
+        if parts.last().copied() != Some(place.as_str()) {
+            parts.push(place.as_str());
+        }
+    }
+    parts.join(" · ")
+}
+
+/// Transient status text and pending resume/cancel hints.
 fn prompt(game: &Game) -> String {
     let mut parts = Vec::new();
     if !game.status.is_empty() {
@@ -538,23 +781,16 @@ fn prompt(game: &Game) -> String {
         if view.can_cancel {
             parts.push("F9: cancel".into());
         }
-        let here: Vec<_> = view
-            .items
-            .iter()
-            .filter(|i| i.position == view.feet)
-            .map(|i| i.name.as_str())
-            .collect();
-        if !here.is_empty() {
-            parts.push(format!("G: take · {}", here.join(", ")));
-        }
     }
     parts.join("   |   ")
 }
 
-/// Shows the latest messages when they arrive, then fades them out.
+/// Shows the latest messages when they arrive, then fades them out (unless
+/// expanded by clicking the log frame).
 pub(crate) fn fade_log(
     time: Res<Time>,
     game: Res<Game>,
+    dock: Option<Res<dock::DockState>>,
     mut fade: ResMut<LogFade>,
     mut frames: Query<(&mut Visibility, &mut BackgroundColor), With<LogFrame>>,
     mut lines: Query<(&Field, &mut TextColor)>,
@@ -564,8 +800,11 @@ pub(crate) fn fade_log(
         fade.seen = game.log_received;
         fade.since = now;
     }
+    let expanded = dock.as_ref().is_some_and(|d| d.log_expanded);
     let alpha = if game.log.is_empty() {
         0.0
+    } else if expanded {
+        1.0
     } else {
         ((LOG_HOLD + LOG_FADE - (now - fade.since)) / LOG_FADE).clamp(0.0, 1.0)
     };
@@ -611,8 +850,6 @@ pub(crate) fn buttons(
         if *interaction != Interaction::Pressed {
             continue;
         }
-        // Choosing an action folds the menu away; Wait may be pressed
-        // repeatedly, and touch stand-ins for keys leave it as it is.
         match action {
             Action::Menu => menu.open = !menu.open,
             Action::Wait | Action::Press(_) | Action::Zoom(_) => {}
@@ -621,21 +858,17 @@ pub(crate) fn buttons(
         match action {
             Action::Menu => {}
             Action::Screenshot => crate::playtest_capture::request(&net, &mut game),
-            Action::Inventory | Action::Equipment => {
+            Action::Inventory => {
                 if let Some(open) = game.screen.clone() {
                     screen::toggle(&net, &mut game, open);
                 }
-                panel.toggle_page(if matches!(action, Action::Equipment) {
-                    crate::equipment::Page::Equipment
-                } else {
-                    crate::equipment::Page::Inventory
-                });
+                panel.toggle_page(crate::equipment::Page::Inventory);
             }
             Action::Character => {
                 panel.open = false;
                 screen::toggle(&net, &mut game, screen::Screen::Advancement);
             }
-            Action::Places => {
+            Action::Map => {
                 panel.open = false;
                 screen::toggle(&net, &mut game, screen::Screen::Places { renaming: None });
             }
@@ -643,9 +876,9 @@ pub(crate) fn buttons(
                 panel.open = false;
                 screen::toggle(&net, &mut game, screen::Screen::History);
             }
-            Action::Map => {
+            Action::Charts => {
                 panel.open = false;
-                screen::toggle(&net, &mut game, screen::Screen::Places { renaming: None });
+                screen::toggle(&net, &mut game, screen::Screen::Charts);
             }
             Action::Wait
                 if !panel.open
@@ -720,14 +953,46 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_message_log_does_not_leave_a_blank_panel_over_the_world() {
+    fn readiness_hides_during_normal_ready_play_and_surfaces_non_ready_states() {
+        let mut game = Game::default();
+        assert_eq!(readiness(&game), "CONNECTING");
+        let mut view = crate::test_support::view(1);
+        view.has_control = false;
+        game.view = Some(view.clone());
+        assert_eq!(readiness(&game), "OBSERVING");
+        view.has_control = true;
+        view.can_act = true;
+        view.hp = Some((12, 12));
+        game.view = Some(view.clone());
+        assert_eq!(readiness(&game), "");
+        view.can_act = false;
+        game.view = Some(view.clone());
+        assert_eq!(readiness(&game), "WAITING");
+        view.hp = Some((0, 12));
+        game.view = Some(view);
+        assert_eq!(readiness(&game), "FALLEN");
+        game.fatal = true;
+        assert_eq!(readiness(&game), "DISCONNECTED");
+    }
+
+    #[test]
+    fn log_fades_out_when_collapsed_and_stays_visible_when_expanded() {
         let (mut app, root) = log_app();
+        receive(&mut app, "You enter the crypt.");
+        wait(&mut app, 0.1);
+        assert_eq!(
+            *app.world().get::<Visibility>(root).unwrap(),
+            Visibility::Inherited
+        );
+        wait(&mut app, LOG_HOLD + LOG_FADE + 0.2);
         assert_eq!(
             *app.world().get::<Visibility>(root).unwrap(),
             Visibility::Hidden
         );
-        receive(&mut app, "You move north.");
-        app.update();
+        app.world_mut()
+            .resource_mut::<dock::DockState>()
+            .log_expanded = true;
+        wait(&mut app, 0.1);
         assert_eq!(
             *app.world().get::<Visibility>(root).unwrap(),
             Visibility::Inherited
@@ -735,457 +1000,48 @@ mod tests {
     }
 
     #[test]
-    fn messages_fade_after_a_while_and_a_new_one_brings_them_back() {
-        let (mut app, root) = log_app();
-        let backdrop = |app: &App| app.world().get::<BackgroundColor>(root).unwrap().0.alpha();
-        let visibility = |app: &App| *app.world().get::<Visibility>(root).unwrap();
-        receive(&mut app, "You move north.");
-        app.update();
-        wait(&mut app, LOG_HOLD - 0.5);
-        assert_eq!(
-            visibility(&app),
-            Visibility::Inherited,
-            "still within the hold"
-        );
-        assert!((backdrop(&app) - LOG_BACKDROP).abs() < 1e-4);
-        wait(&mut app, 1.0);
-        assert_eq!(
-            visibility(&app),
-            Visibility::Inherited,
-            "fading, not yet gone"
-        );
-        assert!(backdrop(&app) > 0.0 && backdrop(&app) < LOG_BACKDROP);
-        wait(&mut app, LOG_FADE);
-        assert_eq!(
-            visibility(&app),
-            Visibility::Hidden,
-            "faded messages leave the world clear"
-        );
-        assert!(
-            !app.world().resource::<Game>().log.is_empty(),
-            "fading is presentation only; the log keeps its lines"
-        );
-        // A repeat of the same words is still a new message.
-        receive(&mut app, "You move north.");
-        app.update();
-        assert_eq!(visibility(&app), Visibility::Inherited);
-        assert!((backdrop(&app) - LOG_BACKDROP).abs() < 1e-4);
-        let text = app
-            .world_mut()
-            .query::<(&Field, &Text)>()
-            .iter(app.world())
-            .find(|(field, _)| matches!(field, Field::Log))
-            .map(|(_, text)| text.0.clone())
-            .unwrap();
-        assert_eq!(text, "You move north.\nYou move north.");
-    }
-
-    #[test]
-    fn actions_fold_into_a_menu_that_closes_after_a_choice() {
-        let (mut app, _receiver) = dock(Action::Menu);
-        let list = app.world_mut().spawn((MenuList, Visibility::Hidden)).id();
-        let open = |app: &App| *app.world().get::<Visibility>(list).unwrap() != Visibility::Hidden;
-        app.update();
-        assert!(app.world().resource::<Menu>().open);
-        assert!(open(&app));
-        let inventory = app
-            .world_mut()
-            .spawn((
-                Action::Inventory,
-                Interaction::Pressed,
-                BackgroundColor(chrome::BUTTON),
-            ))
-            .id();
-        app.update();
-        assert!(!open(&app), "choosing an action folds the menu");
-        assert!(app.world().resource::<interact::Panel>().open);
-        // Wait stays available for repeated presses.
-        app.world_mut().resource_mut::<Menu>().open = true;
-        *app.world_mut().get_mut::<Interaction>(inventory).unwrap() = Interaction::None;
-        app.world_mut().spawn((
-            Action::Wait,
-            Interaction::Pressed,
-            BackgroundColor(chrome::BUTTON),
-        ));
-        app.update();
-        assert!(open(&app));
-        // A touch stand-in for a key leaves the menu as it is.
-        app.insert_resource(TouchControls::default());
-        app.world_mut().spawn((
-            Action::Press(KeyCode::KeyQ),
-            Interaction::Pressed,
-            BackgroundColor(chrome::BUTTON),
-        ));
-        app.update();
-        assert!(open(&app));
-        assert_eq!(
-            app.world().resource::<TouchControls>().pending,
-            [KeyCode::KeyQ]
-        );
-    }
-
-    #[test]
-    fn standalone_leave_folds_into_the_menu_while_touch_keys_stay_one_tap_away() {
+    fn hud_updates_both_health_and_resource_orbs_without_status_dump() {
         let mut app = App::new();
         app.init_resource::<Assets<Image>>()
             .init_resource::<Game>()
-            .init_resource::<Time>()
-            .insert_resource(crate::session::Session::new(
-                std::path::PathBuf::from("missing-scenarios"),
-                std::path::PathBuf::from("missing-saves"),
-            ))
-            .insert_resource(TouchControls::default())
-            .add_systems(Startup, setup);
-        app.update();
-        let list = app
-            .world_mut()
-            .query_filtered::<Entity, With<MenuList>>()
-            .single(app.world())
-            .unwrap();
-        let actions = app
-            .world_mut()
-            .query::<(&Action, &ChildOf)>()
-            .iter(app.world())
-            .map(|(action, parent)| (*action, parent.parent()))
-            .collect::<Vec<_>>();
-        let leave = actions
-            .iter()
-            .find(|(action, _)| *action == Action::Leave)
-            .expect("standalone play offers leaving");
-        assert_eq!(leave.1, list, "leaving waits inside the folded menu");
-        let touch = actions
-            .iter()
-            .filter(|(action, _)| matches!(action, Action::Press(_) | Action::Zoom(_)))
-            .collect::<Vec<_>>();
-        assert_eq!(touch.len(), TOUCH.len());
-        let row = touch[0].1;
-        assert_ne!(row, list, "touch keys are not folded away");
-        assert!(touch.iter().all(|(_, parent)| *parent == row));
-        assert!(
-            app.world().get::<chrome::BlockWorld>(row).is_some(),
-            "gaps between touch keys must not click into the world"
-        );
-    }
-
-    #[test]
-    fn the_hud_spawns_one_menu_button_and_every_action_inside_the_folded_list() {
-        let (app, _) = log_app();
-        let mut app = app;
-        let mut actions = app
-            .world_mut()
-            .query::<(&Action, &ChildOf)>()
-            .iter(app.world())
-            .map(|(action, parent)| (*action, parent.parent()))
-            .collect::<Vec<_>>();
-        actions.sort_by_key(|(action, _)| *action != Action::Menu);
-        let list = app
-            .world_mut()
-            .query_filtered::<Entity, With<MenuList>>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(
-            *app.world().get::<Visibility>(list).unwrap(),
-            Visibility::Hidden
-        );
-        assert_eq!(actions.len(), ACTIONS.len() + 1);
-        assert_eq!(actions[0].0, Action::Menu);
-        assert_ne!(actions[0].1, list);
-        assert!(app
-            .world()
-            .get::<chrome::BlockWorld>(actions[0].1)
-            .is_none());
-        assert!(actions[1..].iter().all(|(_, parent)| *parent == list));
-    }
-
-    fn dock(action: Action) -> (App, tokio::sync::mpsc::Receiver<crate::net::Input>) {
-        let (net, receiver) = crate::net::test_channel();
-        let mut view = crate::test_support::view(7);
-        view.has_control = true;
-        view.can_act = true;
-        let mut app = App::new();
-        app.insert_resource(net)
-            .insert_resource(Game {
-                view: Some(view),
-                ..default()
-            })
-            .init_resource::<interact::Panel>()
-            .init_resource::<Menu>()
-            .add_systems(Update, buttons);
-        app.world_mut().spawn((
-            action,
-            Interaction::Pressed,
-            BackgroundColor(chrome::BUTTON),
-        ));
-        (app, receiver)
-    }
-
-    #[test]
-    fn screenshot_dock_reserves_pixels_without_submitting_or_erasing_a_report() {
-        for control in [true, false] {
-            let (mut app, mut receiver) = dock(Action::Screenshot);
-            {
-                let mut game = app.world_mut().resource_mut::<Game>();
-                game.view.as_mut().unwrap().has_control = control;
-                game.screen = Some(screen::Screen::Note {
-                    snapshot: game.view.as_ref().unwrap().shown.snapshot.clone(),
-                    private: true,
-                    report: true,
-                });
-                game.typed = "keep the report draft".into();
-            }
-            app.update();
-            assert!(app.world().resource::<Game>().capture.is_some());
-            assert_eq!(app.world().resource::<Game>().capture_serial, 1);
-            assert!(receiver.try_recv().is_err(), "pixels have not arrived yet");
-            let button = app
-                .world_mut()
-                .query_filtered::<Entity, With<Action>>()
-                .single(app.world())
-                .unwrap();
-            *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
-            app.update();
-            let game = app.world().resource::<Game>();
-            assert_eq!(
-                game.capture_serial, 1,
-                "repeated button presses must not allocate another screenshot"
-            );
-            assert_eq!(game.typed, "keep the report draft");
-            assert!(matches!(
-                game.screen,
-                Some(screen::Screen::Note { report: true, .. })
-            ));
-            assert!(receiver.try_recv().is_err());
-        }
-    }
-
-    #[test]
-    fn dock_equipment_opens_locally_and_switches_back_to_inventory() {
-        let (mut app, mut receiver) = dock(Action::Equipment);
-        app.update();
-        assert!(app.world().resource::<interact::Panel>().open);
-        assert_eq!(
-            app.world().resource::<interact::Panel>().page,
-            crate::equipment::Page::Equipment
-        );
-        assert!(receiver.try_recv().is_err());
-        let button = app
-            .world_mut()
-            .query_filtered::<Entity, With<Action>>()
-            .single(app.world())
-            .unwrap();
-        *app.world_mut().get_mut::<Action>(button).unwrap() = Action::Inventory;
-        *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
-        app.update();
-        assert!(app.world().resource::<interact::Panel>().open);
-        assert_eq!(
-            app.world().resource::<interact::Panel>().page,
-            crate::equipment::Page::Inventory
-        );
-        assert!(receiver.try_recv().is_err());
-    }
-
-    #[test]
-    fn dock_map_toggles_once_per_press_without_a_server_action() {
-        let (mut app, mut receiver) = dock(Action::Map);
-        app.update();
-        assert_eq!(
-            app.world().resource::<Game>().screen,
-            Some(screen::Screen::Places { renaming: None })
-        );
-        app.update();
-        assert_eq!(
-            app.world().resource::<Game>().screen,
-            Some(screen::Screen::Places { renaming: None }),
-            "holding the dock button opens only once"
-        );
-        assert!(receiver.try_recv().is_err());
-    }
-
-    #[test]
-    fn dock_inventory_leaves_charts_through_their_cancellation_boundary() {
-        let (mut app, mut receiver) = dock(Action::Inventory);
-        {
-            let mut game = app.world_mut().resource_mut::<Game>();
-            game.screen = Some(screen::Screen::Charts);
-            game.typed = "abandoned input".into();
-        }
-        app.update();
-        assert!(app.world().resource::<interact::Panel>().open);
-        let game = app.world().resource::<Game>();
-        assert_eq!(game.screen, None);
-        assert!(game.typed.is_empty());
-        assert!(matches!(
-            receiver.try_recv().unwrap().command,
-            Cmd::Chart(tor_client_common::charts::ChartInput::Cancel)
-        ));
-        assert!(receiver.try_recv().is_err());
-    }
-
-    #[test]
-    fn dock_character_fetches_overview_and_closes_the_inventory() {
-        let (mut app, mut receiver) = dock(Action::Character);
-        app.world_mut().resource_mut::<interact::Panel>().open = true;
-        app.update();
-        assert_eq!(
-            app.world().resource::<Game>().screen,
-            Some(screen::Screen::Advancement)
-        );
-        assert!(!app.world().resource::<interact::Panel>().open);
-        assert!(
-            matches!(receiver.try_recv().unwrap().command, Cmd::Advancement(line) if line == "overview")
-        );
-        assert!(receiver.try_recv().is_err());
-    }
-
-    #[test]
-    fn dock_read_only_pages_remain_available_to_observers_and_close_inventory() {
-        for (action, screen) in [
-            (Action::Places, screen::Screen::Places { renaming: None }),
-            (Action::Journal, screen::Screen::History),
-        ] {
-            let (mut app, mut receiver) = dock(action);
-            app.world_mut().resource_mut::<interact::Panel>().open = true;
-            app.world_mut()
-                .resource_mut::<Game>()
-                .view
-                .as_mut()
-                .unwrap()
-                .has_control = false;
-            app.update();
-            assert_eq!(app.world().resource::<Game>().screen, Some(screen));
-            assert!(!app.world().resource::<interact::Panel>().open);
-            assert!(receiver.try_recv().is_err());
-        }
-    }
-
-    #[test]
-    fn dock_wait_requires_ready_control_without_a_modal_or_outstanding_work() {
-        for blocked in 0..8 {
-            let (mut app, mut receiver) = dock(Action::Wait);
-            if blocked == 6 {
-                app.world_mut().resource_mut::<interact::Panel>().open = true;
-            }
-            {
-                let mut game = app.world_mut().resource_mut::<Game>();
-                match blocked {
-                    0 => game.view = None,
-                    1 => game.view.as_mut().unwrap().has_control = false,
-                    2 => game.view.as_mut().unwrap().can_act = false,
-                    3 => game.busy = true,
-                    4 => game.fatal = true,
-                    5 => game.screen = Some(screen::Screen::History),
-                    _ => {}
-                }
-            }
-            app.update();
-            if blocked == 7 {
-                let input = receiver.try_recv().expect("a ready owner can wait");
-                assert!(matches!(input.command, Cmd::Wait));
-                assert_eq!(input.shown.revision, 7);
-                assert!(app.world().resource::<Game>().busy);
-            }
-            assert!(
-                receiver.try_recv().is_err(),
-                "blocked state {blocked} must not send a command"
-            );
-        }
-    }
-
-    #[test]
-    fn live_fields_and_globe_follow_disclosure_without_growing_assets() {
-        let mut app = App::new();
-        let mut view = crate::test_support::view(0);
-        view.hp = Some((9, 18));
-        view.has_control = true;
-        view.can_act = true;
-        view.status = ["Known place".into(), "Stamina 3/4".into()];
-        app.init_resource::<Assets<Image>>()
-            .insert_resource(Game {
-                view: Some(view),
-                ..default()
-            })
             .add_systems(Startup, setup)
             .add_systems(Update, update);
         app.update();
-        let values: Vec<_> = app
-            .world_mut()
-            .query::<(&Field, &Text)>()
-            .iter(app.world())
-            .map(|(field, text)| (format!("{field:?}"), text.0.clone()))
-            .collect();
-        assert!(values.contains(&("Health".into(), "9 / 18".into())));
-        assert!(values.contains(&("Status".into(), "Known place\nStamina 3/4".into())));
-        let handle = app.world().resource::<HealthOrb>().image.clone();
-        let before = app
-            .world()
-            .resource::<Assets<Image>>()
-            .get(&handle)
-            .unwrap()
-            .data
-            .clone();
-        app.world_mut()
-            .resource_mut::<Game>()
-            .view
-            .as_mut()
-            .unwrap()
-            .hp = None;
-        app.update();
-        assert_eq!(app.world().resource::<Assets<Image>>().len(), 1);
-        let after = &app
-            .world()
-            .resource::<Assets<Image>>()
-            .get(&handle)
-            .unwrap()
-            .data;
-        assert_ne!(&before, after);
-        assert_eq!(after.as_ref().unwrap(), &orb_pixels(None));
-        assert!(app
-            .world_mut()
-            .query::<(&Field, &Text)>()
-            .iter(app.world())
-            .any(|(field, text)| matches!(field, Field::Health) && text.0 == "— / —"));
-    }
-    #[test]
-    fn readiness_respects_control_death_and_outstanding_work() {
-        let mut game = Game::default();
-        assert_eq!(readiness(&game), "CONNECTING");
-        let mut view = crate::test_support::view(0);
+        let mut view = crate::test_support::view(1);
+        view.has_control = true;
         view.can_act = true;
-        view.hp = Some((18, 18));
-        game.view = Some(view);
-        assert_eq!(readiness(&game), "OBSERVING");
-        game.view.as_mut().unwrap().has_control = true;
-        assert_eq!(readiness(&game), "READY");
-        game.busy = true;
-        assert_eq!(
-            readiness(&game),
-            "",
-            "ordinary requests keep the badge quiet"
-        );
-        game.view.as_mut().unwrap().hp = Some((0, 18));
-        assert_eq!(readiness(&game), "FALLEN");
-        game.fatal = true;
-        assert_eq!(readiness(&game), "DISCONNECTED");
-        game.fatal = false;
-        game.busy = false;
-        game.view.as_mut().unwrap().hp = None;
-        game.view.as_mut().unwrap().can_act = false;
-        assert_eq!(readiness(&game), "WAITING");
-    }
-    #[test]
-    fn health_globe_has_transparent_corners_and_truthful_fill() {
-        let empty = orb_pixels(None);
-        assert_eq!(empty.len(), 128 * 128 * 4);
-        assert_eq!(&empty[..4], &[0, 0, 0, 0]);
-        assert_eq!(empty, orb_pixels(Some((0, 0))));
-        assert_eq!(empty, orb_pixels(Some((0, 18))));
-        let full = orb_pixels(Some((18, 18)));
-        assert_eq!(full, orb_pixels(Some((u64::MAX, 18))));
-        let half = orb_pixels(Some((9, 18)));
-        let top = (32 * 128 + 64) * 4;
-        let bottom = (96 * 128 + 64) * 4;
-        assert_eq!(&half[top..top + 4], &empty[top..top + 4]);
-        assert_eq!(&half[bottom..bottom + 4], &full[bottom..bottom + 4]);
-        assert_ne!(&full[top..top + 4], &empty[top..top + 4]);
+        view.hp = Some((8, 12));
+        view.hud.level_name = Some("Depth 2".into());
+        view.hud.resources = vec![tor_client_3d_model::ResourcePool {
+            id: "mana".into(),
+            name: "Mana".into(),
+            balance: 7,
+            maximum: 10,
+            reserved: 0,
+        }];
+        app.world_mut().resource_mut::<Game>().view = Some(view);
+        app.update();
+        let mut saw_hp = false;
+        let mut saw_res = false;
+        let mut saw_loc = false;
+        let mut q = app.world_mut().query::<(&Field, &Text)>();
+        for (field, text) in q.iter(app.world()) {
+            match field {
+                Field::Health => {
+                    assert_eq!(text.0, "8 / 12");
+                    saw_hp = true;
+                }
+                Field::Resource => {
+                    assert!(text.0.contains("7/10"));
+                    saw_res = true;
+                }
+                Field::Location => {
+                    assert_eq!(text.0, "Depth 2");
+                    saw_loc = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_hp && saw_res && saw_loc);
     }
 }

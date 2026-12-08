@@ -20,6 +20,7 @@ pub(crate) enum Pointer {
     Grasp,
     Walk,
     Fight,
+    Aim,
 }
 
 #[derive(Resource)]
@@ -27,6 +28,7 @@ pub(crate) struct Cursors {
     grasp: Handle<Image>,
     walk: Handle<Image>,
     fight: Handle<Image>,
+    aim: Handle<Image>,
     shown: Pointer,
 }
 
@@ -208,10 +210,35 @@ fn magnify(image: &Image, k: u32) -> Image {
     )
 }
 
+/// Crosshair reticle for ranged weapons, wands, and directional abilities.
+fn aim() -> Image {
+    const GOLD: [f32; 3] = [0.95, 0.78, 0.34];
+    const CRIMSON: [f32; 3] = [0.92, 0.28, 0.24];
+    let mut c = Canvas::new();
+    let mid = SIZE as f32 * 0.5;
+    // Four cardinal ticks around an open center.
+    c.paint(Shape::Capsule(v(mid, 5.0), v(mid, 14.0), 1.6), GOLD);
+    c.paint(Shape::Capsule(v(mid, 26.0), v(mid, 35.0), 1.6), GOLD);
+    c.paint(Shape::Capsule(v(5.0, mid), v(14.0, mid), 1.6), GOLD);
+    c.paint(Shape::Capsule(v(26.0, mid), v(35.0, mid), 1.6), GOLD);
+    // Subtle corner ring segments + crimson center dot.
+    c.paint(Shape::Capsule(v(10.0, 10.0), v(14.0, 10.0), 1.2), GOLD);
+    c.paint(Shape::Capsule(v(26.0, 10.0), v(30.0, 10.0), 1.2), GOLD);
+    c.paint(Shape::Capsule(v(10.0, 30.0), v(14.0, 30.0), 1.2), GOLD);
+    c.paint(Shape::Capsule(v(26.0, 30.0), v(30.0, 30.0), 1.2), GOLD);
+    c.paint(Shape::Disc(v(mid, mid), 2.4), CRIMSON);
+    c.image()
+}
+
 pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     // TOR_3D_CURSORS=DIR saves the icons, for looking them over.
     if let Some(dir) = std::env::var_os("TOR_3D_CURSORS") {
-        for (name, image) in [("grasp", grasp()), ("walk", walk()), ("fight", fight())] {
+        for (name, image) in [
+            ("grasp", grasp()),
+            ("walk", walk()),
+            ("fight", fight()),
+            ("aim", aim()),
+        ] {
             if let Ok(picture) = magnify(&image, 6).try_into_dynamic() {
                 let _ = picture.save(std::path::Path::new(&dir).join(format!("cursor-{name}.png")));
             }
@@ -221,6 +248,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         grasp: images.add(grasp()),
         walk: images.add(walk()),
         fight: images.add(fight()),
+        aim: images.add(aim()),
         shown: Pointer::Default,
     });
 }
@@ -262,6 +290,7 @@ pub(crate) fn update(
         Pointer::Grasp => custom(&cursors.grasp, (18, 10)),
         Pointer::Walk => custom(&cursors.walk, (22, 38)),
         Pointer::Fight => custom(&cursors.fight, (20, 20)),
+        Pointer::Aim => custom(&cursors.aim, (20, 20)),
     };
     commands.entity(window).insert(icon);
 }

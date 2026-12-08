@@ -17,7 +17,9 @@ import uuid
 
 ALLOWED = {
     'cargo': (('-V',), ('--version',),
-              ('metadata', '--format-version', '1', '--no-deps', '--locked')),
+              ('metadata', '--format-version', '1', '--no-deps', '--locked'),
+              ('metadata', '--format-version', '1', '--no-deps', '--locked',
+               '--manifest-path', 'crates/client-3d/Cargo.toml')),
     'rustc': (('-V',), ('-Vv',), ('--version',)),
 }
 

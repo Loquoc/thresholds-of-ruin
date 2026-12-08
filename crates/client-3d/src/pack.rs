@@ -206,6 +206,8 @@ mod tests {
             edible: false,
             readable: false,
             device: None,
+            launch_range: None,
+            throw_range: None,
         }
     }
 

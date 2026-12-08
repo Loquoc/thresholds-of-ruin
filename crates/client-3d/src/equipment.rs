@@ -40,6 +40,191 @@ impl Panel {
     }
 }
 
+/// Anatomical slot ordering for the Diablo II-style paperdoll beside the 3D portrait.
+pub(crate) fn anatomical_order(slot: &tor_protocol::EquipmentSlot) -> u8 {
+    let key = format!("{} {}", slot.id, slot.name).to_ascii_lowercase();
+    if key.contains("head") || key.contains("helm") || key.contains("hat") {
+        0
+    } else if key.contains("neck") || key.contains("amulet") || key.contains("cloak") {
+        1
+    } else if key.contains("main")
+        || key.contains("weapon")
+        || key.contains("wield")
+        || key.contains("right")
+    {
+        2
+    } else if key.contains("torso")
+        || key.contains("chest")
+        || key.contains("body")
+        || key.contains("armor")
+    {
+        3
+    } else if key.contains("off") || key.contains("shield") || key.contains("left") {
+        4
+    } else if key.contains("hand") || key.contains("glove") || key.contains("gauntlet") {
+        5
+    } else if key.contains("ring") || key.contains("finger") {
+        6
+    } else if key.contains("waist") || key.contains("belt") {
+        7
+    } else if key.contains("foot") || key.contains("feet") || key.contains("boot") {
+        8
+    } else {
+        9
+    }
+}
+
+/// Rebuild the left-pane anatomical Paperdoll slots (each a drag-and-drop target
+/// and draggable when occupied) whenever the unified Inventory screen is open.
+pub(crate) fn draw_paperdoll(
+    mut commands: Commands,
+    game: Res<crate::Game>,
+    panel: Res<Panel>,
+    touch: Option<Res<crate::hud::TouchControls>>,
+    roots: Query<Entity, With<crate::portrait::PaperdollRoot>>,
+    mut built: Local<(bool, u64, Option<u16>, Option<ItemTarget>)>,
+) {
+    let open = panel.open && game.screen.is_none() && inventory::grid(&game);
+    let key = (
+        open,
+        game.view_serial,
+        panel.equipment_slot,
+        panel.browser.selected(),
+    );
+    if *built == key {
+        return;
+    }
+    *built = key;
+    let Ok(root) = roots.single() else {
+        return;
+    };
+    commands.entity(root).despawn_related::<Children>();
+    if !open {
+        return;
+    }
+    let Some(view) = &game.view else {
+        return;
+    };
+    if view.equipment.slots.is_empty() {
+        return;
+    }
+    let tile_h = if touch.is_some() { 54.0 } else { 46.0 };
+    let comparison = comparison_slot(view, &panel);
+    let mut ordered: Vec<(u16, &tor_protocol::EquipmentSlot)> = view
+        .equipment
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| u16::try_from(i).ok().map(|idx| (idx, s)))
+        .collect();
+    ordered.sort_by_key(|(idx, s)| (anatomical_order(s), *idx));
+
+    commands.entity(root).with_children(|ui| {
+        ui.spawn((
+            Text::new("EQUIPPED PAPERDOLL  (drag gear here)"),
+            chrome::text(14.0, chrome::GOLD),
+        ));
+        ui.spawn(Node {
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::flex(3, 1.0),
+            column_gap: Val::Px(5.0),
+            row_gap: Val::Px(5.0),
+            width: Val::Percent(100.0),
+            ..default()
+        })
+        .with_children(|grid| {
+            for (index, slot) in ordered {
+                let occupant = view
+                    .equipment
+                    .occupant(index)
+                    .and_then(|id| view.inventory.iter().find(|item| item.id == id));
+                let mut cell = grid.spawn((
+                    Button,
+                    Control::Socket(index),
+                    crate::drag::DropZone::PaperdollSlot(index),
+                    BackgroundColor(if comparison == Some(index) {
+                        chrome::HOT
+                    } else {
+                        chrome::BUTTON
+                    }),
+                    BorderColor(if occupant.is_some() {
+                        Color::srgb(0.45, 0.85, 0.74)
+                    } else {
+                        chrome::GOLD
+                    }),
+                    BorderRadius::all(Val::Px(3.0)),
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        min_height: Val::Px(tile_h),
+                        padding: UiRect::all(Val::Px(5.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        column_gap: Val::Px(6.0),
+                        min_width: Val::Px(0.0),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                ));
+                if let Some(item) = occupant {
+                    cell.insert(crate::drag::Draggable {
+                        source: crate::drag::DragSource::PaperdollItem {
+                            slot: index,
+                            item: item.id,
+                        },
+                        class: item.class,
+                        model: item.model,
+                    });
+                }
+                cell.with_children(|tile| {
+                    if let Some(item) = occupant {
+                        tile.spawn((
+                            chrome::icon(item.class, item.model),
+                            Node {
+                                width: Val::Px(32.0),
+                                height: Val::Px(32.0),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                        ));
+                    } else {
+                        tile.spawn((
+                            EmptySocket,
+                            Node {
+                                width: Val::Px(22.0),
+                                height: Val::Px(22.0),
+                                border: UiRect::all(Val::Px(1.0)),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BorderColor(chrome::GOLD),
+                            BorderRadius::all(Val::Px(11.0)),
+                        ));
+                    }
+                    tile.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        min_width: Val::Px(0.0),
+                        ..default()
+                    })
+                    .with_children(|labels| {
+                        labels.spawn((Text::new(&slot.name), chrome::text(12.0, chrome::GOLD)));
+                        labels.spawn((
+                            Text::new(occupant.map_or("Empty", |item| item.name.as_str())),
+                            chrome::text(
+                                12.0,
+                                if occupant.is_some() {
+                                    chrome::INK
+                                } else {
+                                    chrome::MUTED
+                                },
+                            ),
+                        ));
+                    });
+                });
+            }
+        });
+    });
+}
+
 pub(crate) fn comparison_slot(view: &View, panel: &Panel) -> Option<u16> {
     match panel.browser.selected() {
         Some(target) => view.equipment.comparison_slot(target, panel.equipment_slot),
@@ -356,6 +541,8 @@ mod tests {
             edible: false,
             readable: false,
             device: None,
+            launch_range: None,
+            throw_range: None,
         }];
         let slot = EquipmentSlot {
             id: "grip".into(),

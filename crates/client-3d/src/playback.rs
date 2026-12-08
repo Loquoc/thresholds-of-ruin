@@ -740,8 +740,10 @@ pub(crate) fn release(
     pace: Option<ResMut<Pace>>,
 ) {
     // The server is still sending this beat while a command is unanswered or
-    // a clicked errand goes on: presentation then paces itself to its supply.
-    let open = game.busy || pursuit.is_some_and(|pursuit| pursuit.active());
+    // a clicked errand goes on — unless `presentation_queue` already has
+    // buffered views ready to commit (in which case presentation is not starved).
+    let open = (game.busy || pursuit.is_some_and(|pursuit| pursuit.active()))
+        && game.presentation_queue.is_empty();
     game.playback.advance(time.elapsed_secs_f64(), open);
     if let Some(mut pace) = pace {
         pace.0 = game.playback.pace() as f32;

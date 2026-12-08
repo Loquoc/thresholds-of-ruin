@@ -93,28 +93,35 @@ class ToolingNoBuildTests(unittest.TestCase):
             guard.probe(directory, env)
 
     def test_exact_metadata_is_offline_and_forwarded_once(self):
-        args = ['metadata', '--format-version', '1', '--no-deps', '--locked']
-        for intercepted in (False, True):
-            with self.subTest(intercepted=intercepted), patch.object(
-                    guard.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, patch.object(
-                    guard.subprocess, '_ci_no_build_original_popen', create=True) as original:
-                original.return_value.__enter__.return_value.returncode = 0
-                if not intercepted:
-                    guard.subprocess._ci_no_build_original_popen = None
-                self.assertEqual(guard.dispatch(self.directory, 'cargo', args), 0)
-                forwarded, unused = (original, run) if intercepted else (run, original)
-                self.assertEqual(forwarded.call_args.args[0], [os.path.abspath(sys.executable), *args])
-                self.assertEqual(forwarded.call_args.kwargs['env']['CARGO_NET_OFFLINE'], 'true')
-                forwarded.assert_called_once()
-                unused.assert_not_called()
-                if intercepted:
-                    original.return_value.__enter__.return_value.communicate.assert_called_once_with()
-        self.assertEqual(guard.validate_audit(self.directory)['metadata_calls'], 2)
+        cases = (
+            ['metadata', '--format-version', '1', '--no-deps', '--locked'],
+            ['metadata', '--format-version', '1', '--no-deps', '--locked',
+             '--manifest-path', 'crates/client-3d/Cargo.toml'],
+        )
+        for args in cases:
+            for intercepted in (False, True):
+                with self.subTest(args=args, intercepted=intercepted), patch.object(
+                        guard.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, patch.object(
+                        guard.subprocess, '_ci_no_build_original_popen', create=True) as original:
+                    original.return_value.__enter__.return_value.returncode = 0
+                    if not intercepted:
+                        guard.subprocess._ci_no_build_original_popen = None
+                    self.assertEqual(guard.dispatch(self.directory, 'cargo', args), 0)
+                    forwarded, unused = (original, run) if intercepted else (run, original)
+                    self.assertEqual(forwarded.call_args.args[0], [os.path.abspath(sys.executable), *args])
+                    self.assertEqual(forwarded.call_args.kwargs['env']['CARGO_NET_OFFLINE'], 'true')
+                    forwarded.assert_called_once()
+                    unused.assert_not_called()
+                    if intercepted:
+                        original.return_value.__enter__.return_value.communicate.assert_called_once_with()
+        self.assertEqual(guard.validate_audit(self.directory)['metadata_calls'], 4)
 
     def test_builds_and_extra_arguments_are_never_forwarded(self):
         forbidden = [('cargo', ['test']), ('cargo', ['check']), ('cargo', ['clippy']),
                      ('cargo', ['doc']), ('cargo', ['-V', '--help']),
                      ('cargo', ['metadata', '--format-version', '1', '--no-deps', '--locked', '--features', 'x']),
+                     ('cargo', ['metadata', '--format-version', '1', '--no-deps', '--locked',
+                                '--manifest-path', 'other/Cargo.toml']),
                      ('rustc', ['a.rs']), ('rustc', ['--version', 'a.rs'])]
         for tool, args in forbidden:
             with self.subTest(tool=tool, args=args), patch.object(

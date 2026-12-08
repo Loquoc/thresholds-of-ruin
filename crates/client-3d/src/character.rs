@@ -26,8 +26,17 @@ pub(crate) enum Field {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct Browse(&'static str);
 
+#[derive(Component)]
+pub(crate) struct ToggleCommand;
+
+#[derive(Resource, Default)]
+pub(crate) struct CommandDrawer {
+    pub(crate) open: bool,
+}
+
 pub(crate) fn setup(mut commands: Commands) {
     commands.init_resource::<crate::progression::State>();
+    commands.init_resource::<CommandDrawer>();
     commands
         .spawn((
             Root,
@@ -133,6 +142,18 @@ pub(crate) fn setup(mut commands: Commands) {
                 .with_children(|row| {
                     button(row, "Page Up / Previous", "previous");
                     button(row, "Page Down / Next", "next");
+                    row.spawn((
+                        Button,
+                        ToggleCommand,
+                        BackgroundColor(chrome::BUTTON),
+                        BorderColor(chrome::GOLD),
+                        Node {
+                            padding: UiRect::axes(Val::Px(12.), Val::Px(7.)),
+                            border: UiRect::all(Val::Px(1.)),
+                            ..default()
+                        },
+                    ))
+                    .with_child((Text::new("Command"), chrome::text(16., chrome::MUTED)));
                 });
             sheet.spawn((
                 crate::progression::ConfirmationRoot,
@@ -149,15 +170,13 @@ pub(crate) fn setup(mut commands: Commands) {
                 chrome::text(18., chrome::INK),
                 Node {
                     flex_shrink: 0.,
+                    display: Display::None,
                     ..default()
                 },
             ));
             sheet.spawn((
-                Text::new(
-                    "Tab: sections · Up/Down: select · Enter: preview · F7: confirm
-Type other commands below. Esc or F10 closes.",
-                ),
-                chrome::text(15., chrome::INK),
+                Text::new("Tab: sections · Up/Down: select · Enter: preview · F7: confirm · Esc/Ctrl+X/F10 closes."),
+                chrome::text(14., chrome::MUTED),
                 Node {
                     flex_shrink: 0.,
                     ..default()
@@ -188,7 +207,15 @@ fn can_browse(game: &Game) -> bool {
 pub(crate) fn buttons(
     net: Res<Net>,
     mut game: ResMut<Game>,
-    mut buttons: Query<(&Interaction, &Browse, &mut BackgroundColor), Changed<Interaction>>,
+    mut drawer: Option<ResMut<CommandDrawer>>,
+    mut buttons: Query<
+        (&Interaction, &Browse, &mut BackgroundColor),
+        (Changed<Interaction>, Without<ToggleCommand>),
+    >,
+    mut toggles: Query<
+        (&Interaction, &mut BackgroundColor),
+        (With<ToggleCommand>, Changed<Interaction>, Without<Browse>),
+    >,
 ) {
     for (interaction, action, mut color) in &mut buttons {
         color.0 = if *interaction == Interaction::None {
@@ -198,6 +225,18 @@ pub(crate) fn buttons(
         };
         if *interaction == Interaction::Pressed && can_browse(&game) {
             game.send(&net, Cmd::Advancement(action.0.into()));
+        }
+    }
+    for (interaction, mut color) in &mut toggles {
+        color.0 = if *interaction == Interaction::None {
+            chrome::BUTTON
+        } else {
+            chrome::HOT
+        };
+        if *interaction == Interaction::Pressed {
+            if let Some(drawer) = drawer.as_deref_mut() {
+                drawer.open = !drawer.open;
+            }
         }
     }
 }
@@ -222,6 +261,7 @@ type SheetRoot = (With<Root>, Without<Field>);
 
 pub(crate) fn show(
     game: Res<Game>,
+    drawer: Option<Res<CommandDrawer>>,
     mut shown: Local<Shown>,
     mut roots: Query<(&mut Visibility, &mut Node), SheetRoot>,
     mut fields: Query<(&Field, &mut Text, &mut Node), Without<Root>>,
@@ -263,6 +303,17 @@ pub(crate) fn show(
                 Display::None
             } else {
                 Display::Flex
+            };
+            if node.display != display {
+                node.display = display;
+            }
+        }
+        if matches!(field, Field::Prompt) {
+            let show_prompt = drawer.as_ref().is_some_and(|d| d.open) || !game.typed.is_empty();
+            let display = if show_prompt {
+                Display::Flex
+            } else {
+                Display::None
             };
             if node.display != display {
                 node.display = display;
