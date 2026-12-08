@@ -192,6 +192,9 @@ fn replay_private_boundary(game: &mut Game, record: &Record) -> Result<(), Failu
         return Err(invalid_archive());
     }
     match &record.entry.content {
+        JournalContent::RogueQuit { .. } => game
+            .confirm_rogue_quit(SimActor(record.entry.actor.0))
+            .map_err(|_| invalid_archive())?,
         JournalContent::IntentionAdmitted {
             intention,
             action,

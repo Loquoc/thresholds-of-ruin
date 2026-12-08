@@ -48,8 +48,14 @@ const KEY_STAGES: &[KeyStage] = &[
 impl App {
     /// Reduce one native or driver input to local state and a shell effect.
     pub fn input(&mut self, input: Input) -> Effect {
+        if self.rogue_quit_prompt == RogueQuitPrompt::Saving {
+            return Effect::None;
+        }
         if let Some(effect) = self.close_input(&input) {
             return effect;
+        }
+        if self.rogue_quit_prompt.visible() {
+            return self.rogue_quit_input(&input);
         }
         // Keep the presented map fresh for live input. Escape keeps its
         // normal cancellation precedence and may skip the flight explicitly.
@@ -66,6 +72,9 @@ impl App {
         }
         if let Some(screen) = self.modal_screen() {
             return screen(self, input);
+        }
+        if let Some(effect) = self.rogue_detail_input(&input) {
+            return effect;
         }
         for stage in INPUT_STAGES {
             if let Some(effect) = stage(self, &input) {
@@ -632,6 +641,64 @@ impl App {
         }
         self.status = "Nothing to cancel. Press S to save and close, or # for commands.".into();
         Some(Effect::None)
+    }
+
+    fn begin_rogue_quit(&mut self) -> Effect {
+        if self.rogue_scoring_available && self.role == AccessRole::Player {
+            if let Some(state) = self
+                .state
+                .as_ref()
+                .filter(|state| state.can_admit_intention())
+            {
+                self.rogue_quit_prompt = RogueQuitPrompt::Confirm {
+                    input: state.input_context(),
+                    branch: state.branch().clone(),
+                };
+            }
+        }
+        Effect::None
+    }
+
+    fn rogue_quit_input(&mut self, input: &Input) -> Effect {
+        let yes = matches!(input, Input::Text { text } if text.eq_ignore_ascii_case("y"));
+        if !yes {
+            let cancel = matches!(
+                input,
+                Input::Key {
+                    key: Key::Enter | Key::Escape
+                }
+            ) || matches!(input, Input::Text { text } if text.eq_ignore_ascii_case("n"));
+            if cancel && matches!(self.rogue_quit_prompt, RogueQuitPrompt::Confirm { .. }) {
+                self.rogue_quit_prompt = RogueQuitPrompt::Hidden;
+            }
+            return Effect::None;
+        }
+        let Some(state) = self.state.as_ref().filter(|_| self.connected && !self.busy) else {
+            return Effect::None;
+        };
+        let (context, branch) = match &self.rogue_quit_prompt {
+            RogueQuitPrompt::Confirm { input, branch } => {
+                if &state.input_context() != input
+                    || state.branch() != branch
+                    || !state.can_admit_intention()
+                {
+                    self.rogue_quit_prompt = RogueQuitPrompt::Hidden;
+                    self.status = "The run changed. Choose Abandon again to confirm.".into();
+                    return Effect::None;
+                }
+                (input.clone(), branch.clone())
+            }
+            // This new presentation boundary is not the envelope sent again.
+            // The worker retains the first exact request and its original ID.
+            RogueQuitPrompt::Retry(_) => (state.input_context(), state.branch().clone()),
+            _ => return Effect::None,
+        };
+        self.rogue_quit_prompt = RogueQuitPrompt::Saving;
+        self.request(Request::Command {
+            context,
+            branch,
+            command: Command::ConfirmRogueQuit {},
+        })
     }
 
     fn close_input(&mut self, input: &Input) -> Option<Effect> {
@@ -1272,6 +1339,7 @@ impl App {
                     "Type or use Up/Down; Tab completes, Enter selects, Esc cancels.".into();
                 Effect::None
             }
+            Key::AbandonRogue => self.begin_rogue_quit(),
             Key::Search => self.named_ability("search", AbilityTargetKind::SelfOnly),
             Key::Throw => self.named_ability("throw", AbilityTargetKind::DirectionalProjectile),
             Key::Fire => self.open_projectile_shortcut(ProjectileShortcut::Fire),
@@ -1620,5 +1688,91 @@ mod close_tests {
         assert_eq!(app.input(text("y")), Effect::None);
         assert_eq!(app.input(key(Key::Escape)), Effect::None);
         assert_eq!(app.close_prompt, ClosePrompt::Saving);
+    }
+}
+
+#[cfg(test)]
+mod rogue_quit_tests {
+    use super::*;
+
+    fn attached_player() -> App {
+        let observation = tor_client_common::test_support::observation();
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "readiness":{"revision":"0","admission":true,"resume":[],"cancel":[]},
+            "context":{"stream":"fixture-attachment","epoch":"0"},"actor":"1","branch":"main",
+            "cursor":{"sequence":"0","tick":"0"},"has_control":true,"intentions":[],
+            "history":{"entries":[],"older_before":null},
+            "state":{"snapshot":"fixture-snapshot","wizard_game":false,"revision":"1","observation":observation}
+        })).unwrap();
+        let mut app = App::new();
+        app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+        app.role = AccessRole::Player;
+        app.ready();
+        app
+    }
+
+    fn key(key: Key) -> Input {
+        Input::Key { key }
+    }
+
+    fn text(text: &str) -> Input {
+        Input::Text { text: text.into() }
+    }
+
+    #[test]
+    fn rogue_abandon_requires_separate_explicit_confirmation_and_leaves_save_unchanged() {
+        let mut app = attached_player();
+        assert!(!app
+            .command_rows()
+            .iter()
+            .any(|row| row.contains("#abandon")));
+        assert_eq!(app.input(key(Key::AbandonRogue)), Effect::None);
+        assert_eq!(app.rogue_quit_prompt, RogueQuitPrompt::Hidden);
+        app.rogue_scoring_available = true;
+        assert_eq!(app.input(key(Key::Commands)), Effect::None);
+        assert_eq!(app.input(text("abandon")), Effect::None);
+        assert_eq!(app.input(key(Key::Enter)), Effect::None);
+        assert!(matches!(
+            app.rogue_quit_prompt,
+            RogueQuitPrompt::Confirm { .. }
+        ));
+        assert!(app.accepts_text());
+        assert_eq!(app.input(key(Key::Enter)), Effect::None);
+        assert_eq!(app.rogue_quit_prompt, RogueQuitPrompt::Hidden);
+
+        app.input(key(Key::AbandonRogue));
+        let chosen = app.input(text("y"));
+        assert!(matches!(chosen, Effect::Request(request)
+            if matches!(*request, Request::Command { command: Command::ConfirmRogueQuit {}, .. })));
+        assert_eq!(app.rogue_quit_prompt, RogueQuitPrompt::Saving);
+        assert_eq!(app.input(text("y")), Effect::None);
+        assert_eq!(app.input(Input::CloseRequested), Effect::None);
+        assert_eq!(app.close_prompt, ClosePrompt::Hidden);
+
+        let mut ordinary = attached_player();
+        ordinary.rogue_scoring_available = true;
+        assert_eq!(ordinary.input(key(Key::SaveQuit)), Effect::None);
+        assert_eq!(ordinary.input(text("y")), Effect::SaveAndClose);
+        assert_eq!(ordinary.rogue_quit_prompt, RogueQuitPrompt::Hidden);
+    }
+
+    #[test]
+    fn rogue_abandon_rejects_changed_confirmation_but_can_offer_a_retained_retry() {
+        let mut app = attached_player();
+        app.rogue_scoring_available = true;
+        app.input(key(Key::AbandonRogue));
+        let mut newer = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+        newer.context = newer.context.next_reset().unwrap();
+        newer.has_control = false;
+        newer.readiness.admission = false;
+        app.replace_snapshot(newer).unwrap();
+        assert_eq!(app.input(text("y")), Effect::None);
+        assert_eq!(app.rogue_quit_prompt, RogueQuitPrompt::Hidden);
+
+        app.rogue_quit_prompt = RogueQuitPrompt::Retry("writer locked".into());
+        assert_eq!(app.input(key(Key::Enter)), Effect::None);
+        assert!(matches!(app.input(text("y")), Effect::Request(request)
+            if matches!(*request, Request::Command { command: Command::ConfirmRogueQuit {}, .. })));
+        assert_eq!(app.rogue_quit_prompt, RogueQuitPrompt::Saving);
     }
 }

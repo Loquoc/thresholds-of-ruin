@@ -74,6 +74,45 @@ async fn connect_socket(address: SocketAddr) -> Result<Socket, ConnectionError> 
     Ok(socket)
 }
 
+/// A confirmed permanent Rogue quit with its original command identity.
+/// A retry must present this same value; a read-only receipt lookup is not
+/// proof that the server has finished writing the quit.
+#[derive(Debug)]
+pub struct RogueQuitAttempt {
+    request_id: String,
+    actor: ActorId,
+    branch: BranchId,
+    context: InputContext,
+}
+
+impl RogueQuitAttempt {
+    fn new(actor: ActorId, branch: BranchId, context: InputContext) -> Self {
+        Self {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            actor,
+            branch,
+            context,
+        }
+    }
+
+    /// Correlate the server's durable completion response, not its terminal view.
+    pub fn request_id(&self) -> &str {
+        &self.request_id
+    }
+
+    fn matches_owner(&self, role: AccessRole, actor: ActorId, branch: &BranchId) -> bool {
+        role == AccessRole::Player && self.actor == actor && &self.branch == branch
+    }
+
+    fn request(&self) -> Request {
+        Request::Command {
+            context: self.context.clone(),
+            branch: self.branch.clone(),
+            command: Command::ConfirmRogueQuit {},
+        }
+    }
+}
+
 /// Loopback transport for one attached actor. Disconnects are surfaced; uncertain
 /// commands are never retried with a new identity. Reconnect with a fresh snapshot.
 pub struct Connection {
@@ -632,6 +671,46 @@ impl Connection {
         self.request_tracked(request, |_| {}).await
     }
 
+    /// Prepare the command the player explicitly confirmed at this input boundary.
+    /// This creates no server request. Keep the returned attempt before sending.
+    pub fn prepare_rogue_quit(
+        &self,
+        context: &InputContext,
+        branch: &BranchId,
+    ) -> Result<RogueQuitAttempt, ConnectionError> {
+        if self.role != AccessRole::Player
+            || !self.state.has_control()
+            || !self.is_synchronized()
+            || self.state.branch() != branch
+            || self.state.input_context() != *context
+        {
+            return Err("The run changed before quit could be confirmed".into());
+        }
+        Ok(RogueQuitAttempt::new(
+            self.state.actor(),
+            branch.clone(),
+            context.clone(),
+        ))
+    }
+
+    /// Send or explicitly retry only this quit. An already accepted quit can
+    /// be retried after a reset without control or a new authority stamp.
+    /// An error here does not establish whether the original attempt arrived.
+    pub async fn send_rogue_quit(
+        &mut self,
+        attempt: &RogueQuitAttempt,
+    ) -> Result<(), ConnectionError> {
+        if !self.is_synchronized()
+            || !attempt.matches_owner(self.role, self.state.actor(), self.state.branch())
+        {
+            return Err("The original Rogue run is not attached".into());
+        }
+        self.progress_palette_request().await?;
+        self.skipping = false;
+        self.send_request_envelope(attempt.request_id(), attempt.request())
+            .await
+    }
+
     /// Like `request`, but disclose the correlation ID before a socket write can
     /// become ambiguous. An issued ID does not establish server admission.
     pub async fn request_tracked(
@@ -707,14 +786,23 @@ impl Connection {
             self.snapshot_requested = Some(request_id.clone());
         }
         issued(&request_id);
+        self.send_request_envelope(&request_id, request).await?;
+        Ok(request_id)
+    }
+
+    async fn send_request_envelope(
+        &mut self,
+        request_id: &str,
+        request: Request,
+    ) -> Result<(), ConnectionError> {
         let started = self.timing.then(std::time::Instant::now);
         if self.timing {
-            self.timing_event("client_request", &request_id, None, Some(&request));
+            self.timing_event("client_request", request_id, None, Some(&request));
         }
         send(
             &mut self.socket,
             ClientMessage::Request {
-                request_id: request_id.clone(),
+                request_id: request_id.to_owned(),
                 request: Box::new(request),
             },
             self.capabilities.max_request_bytes as usize,
@@ -723,12 +811,12 @@ impl Connection {
         if let Some(started) = started {
             self.timing_event(
                 "client_request_sent",
-                &request_id,
+                request_id,
                 Some(started.elapsed().as_secs_f64() * 1000.),
                 None,
             );
         }
-        Ok(request_id)
+        Ok(())
     }
 
     /// The next message: a held update first, otherwise one from the server.
@@ -1049,6 +1137,9 @@ impl Connection {
             } => self.state.record_server_notice(context, *code, message),
             _ => {}
         }
+        if matches!(message, ServerMessage::RogueReport { .. }) && self.role != AccessRole::Player {
+            return Err("Private Rogue report sent to a non-player".into());
+        }
         self.check_wizard_reply(message)?;
         // Revocation wins even when the delayed private reply carries the
         // previously valid cursor. Do not turn it into a snapshot-repair
@@ -1088,6 +1179,7 @@ impl Connection {
             message,
             ServerMessage::History { .. }
                 | ServerMessage::CommandReceipt { .. }
+                | ServerMessage::RogueReport { .. }
                 | ServerMessage::Discoveries { .. }
                 | ServerMessage::AttachmentData { .. }
                 | ServerMessage::Palette { .. }

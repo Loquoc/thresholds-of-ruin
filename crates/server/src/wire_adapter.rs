@@ -698,6 +698,7 @@ pub enum DecodedCommand {
         expected_revision: u64,
         operation: CombatDiagnosticsOperation,
     },
+    ConfirmRogueQuit,
     Gameplay {
         action: p::Action,
     },
@@ -714,6 +715,7 @@ impl DecodedCommand {
     pub(crate) fn requires_control(&self) -> bool {
         match self {
             Self::Gameplay { .. }
+            | Self::ConfirmRogueQuit
             | Self::ResumeIntention { .. }
             | Self::CancelIntention { .. }
             | Self::ProjectileChoices { .. }
@@ -777,6 +779,7 @@ impl DecodedCommand {
                 },
             ) => requested == saved && operation == old_operation,
             (Self::Backend(request), original) => request == original,
+            (Self::ConfirmRogueQuit, Command::ConfirmRogueQuit { .. }) => true,
             (
                 Self::Gameplay { action },
                 Command::AdmitIntention {
@@ -845,6 +848,7 @@ impl DecodedCommand {
                 "Refresh the observation before inspecting",
             )),
             Self::Display { .. }
+            | Self::ConfirmRogueQuit
             | Self::Gameplay { .. }
             | Self::ResumeIntention { .. }
             | Self::CancelIntention { .. } => None,
@@ -1055,6 +1059,7 @@ pub fn decode_command(command: &tor_protocol::Command) -> Result<DecodedCommand,
         }
     }
     Ok(match command {
+        p::Command::ConfirmRogueQuit {} => DecodedCommand::ConfirmRogueQuit,
         p::Command::RenamePlace {
             expected_revision,
             key,
@@ -1128,6 +1133,7 @@ pub fn encode_command(
             step: step.map(crate::adapt::wire_direction),
         }),
         Command::PausePreparation => Err("Preparation suspension is backend-only"),
+        Command::ConfirmRogueQuit { .. } => Ok(tor_protocol::Command::ConfirmRogueQuit {}),
         Command::Wizard {
             expected_boundary: expected_revision,
             display_basis,
@@ -1188,7 +1194,8 @@ pub fn disclose_entry(
         return None;
     }
     let content = match &entry.content {
-        JournalContent::IntentionAdmitted { .. }
+        JournalContent::RogueQuit { .. }
+        | JournalContent::IntentionAdmitted { .. }
         | JournalContent::AutonomousIntentionAdmitted { .. }
         | JournalContent::TravelIntentionAdmitted { .. }
         | JournalContent::IntentionFailed { .. }

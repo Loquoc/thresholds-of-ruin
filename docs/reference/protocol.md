@@ -322,12 +322,31 @@ when the item is no longer on the ground. Reusing that request ID with different
 facts produces a conflict. Saves retain private numeric target facts independently
 of this wire representation.
 
+## Rogue end-of-run report
+
+Scoring is enabled by the authored scenario, not by the client. The ASCII
+client shows the Summary, Inventory, and Kills panes for completed scored runs.
+The report remains available on reopening the save. `S` saves and closes
+without ending the run; `#abandon` with explicit confirmation ends it.
+
+An attached player requests `rogue_report` for their current stream and branch.
+The host checks ownership and returns the frozen Summary or a bounded Inventory
+or Kills page. The report is not part of an ordinary observation or available to
+spectators. A `confirm_rogue_quit` command ends the current owned run and
+acknowledges only after the quit is durable; a retry uses the same request ID
+and body. Update the client and server together. If you run Rogue-o-matic
+from Python, rebuild its native `tor_client_bot` extension from the matching
+server source revision. Updating the Python scripts alone does not update the
+wire version, and the Python package version is not a protocol check. To
+finish a saved campaign on its previous build, keep that server and native
+extension paired.
+
 ## Connection and control
 
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":83,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":84,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -339,7 +358,10 @@ the advertised request ceiling. The response ceiling follows the configured
 frame limit; the connection ceiling is min(128, total/frame), 16 by default.
 Existing borrowing may exhaust admission before that ceiling. Capacity rejection
 uses `resource_limit`, distinct from `invalid_request`, and consumes no client ID.
-Capabilities describe static limits, not available capacity or actor authority.
+Capabilities describe static limits and enabled features, not available capacity
+or actor authority. The `rogue_scoring` flag tells a player client whether the
+current host lets that account attach to the scored Rogue run owner. The server
+still checks the attachment and ownership on every report and abandon request.
 The retained state has a separate 16 MiB ceiling. Complete recovery snapshots,
 including history and authority metadata, have an advertised 32 MiB ceiling.
 When one response frame cannot hold a snapshot, ordered `snapshot_part` messages

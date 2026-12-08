@@ -22,13 +22,14 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **83**, save format **84**, scenario format **38**,
+**Current formats:** protocol **84**, save format **85**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 84
+Unsupported identities are rejected rather than migrated. Save format 85 records
+Rogue scoring and confirmed abandon. Protocol 84 adds the owner-only Rogue
+report and abandon command; update the client and server together. Save format 84
 replays visible projectile investigation and retains equipment corrosion cues
 in History. Its predecessor added naturally sleeping Rogue creatures, their
-lair anchors, and their rest state. Client protocol 83 and Frame Format 8 are
-unchanged. Save format 82
+lair anchors, and their rest state. Frame Format 8 is unchanged. Save format 82
 records ordered batch pickup and drop as single replayable actions. Save format 81
 preserves starting inventory knowledge during replay and records independent
 teleport trap cues alongside private relocation narration. Save format 80
@@ -48,9 +49,9 @@ Frame Format 7 (bounded zlib framing across `TORB`/`TORR`/`TORH`/`TORP`/`TORS`,
 `TORH` history segments), pools duplicate population actors and item specs,
 encodes world geometry and region navigation maps as strictly ordered tuples,
 and omits empty default archive and record fields.
-Identification results remain available in the turn and History. Protocol 83
-adds ordered batch pickup/drop requests and the corresponding History event. The
-preceding revision added optional `FaceOverrideView.style` so shared dividing walls carry each
+Identification results remain available in the turn and History. Ordered batch
+pickup/drop requests have a corresponding History event. The revision before
+batched transfers added optional `FaceOverrideView.style` so shared dividing walls carry each
 enclosed room's or sub-region area's biome on its own face, while omitting
 default cell fields and unchanged observation-delta sections. The protocol
 includes optional area `atmosphere` and solid-cell `visible_faces` / `face_overrides`

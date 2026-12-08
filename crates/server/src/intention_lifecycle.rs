@@ -158,6 +158,7 @@ impl EffectScope {
             | JournalContent::AutonomousIntentionAdmitted { .. }
             | JournalContent::TravelIntentionAdmitted { .. }
             | JournalContent::PlaceRenamed { .. }
+            | JournalContent::RogueQuit { .. }
             | JournalContent::Travel { .. }
             | JournalContent::Annotation { .. }
             | JournalContent::Wizard {

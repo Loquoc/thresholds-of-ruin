@@ -2571,3 +2571,29 @@ the complete profile matrix, setup and evidence headroom, and no-skip checks.
   Simulation controls cover dark and unidentified armor, and no change for
   protected armor. The capture corrections concerned which History shape
   and paid transaction contained the cue, not production failures.
+
+### Rogue scoring release test fixtures
+
+The Linux release quit-save witness checked its first response drain only
+for a premature acknowledgment, then looked for the storage error in the
+second drain. The request handler itself polls saves and may deliver the
+error in the first drain. The witness now retains both drains and requires
+exactly one request-scoped storage error and no early acknowledgment. The
+real SQLite writer lock, hidden undurable report, exact retry, and reopen
+assertions remain required.
+
+The Windows release native palette witness hit a different fixture timing
+issue. Its wizard observed picture 21; a passive update issued picture 22
+before the teleportation-scroll setup request and the server rejected it
+before admission. The fixture refreshes and retries only that explicit
+rejection when the picture advances and the command scope and origin are
+unchanged. Ambiguous outcomes are not retried; the native viewport,
+inventory, and identified-versus-unidentified color assertions are unchanged.
+
+The Linux native abandon retry later failed while parsing its captured output.
+Two retained JSON frames contained a timing record inside the frame at about
+64 KiB because the harness combined stdout and stderr. The retry test now
+captures diagnostics to a separate file. A harness regression splits a large
+JSON frame around a large diagnostic write and checks both streams before the
+child exits; the native test still requires the same request ID, durable
+completion, and the same result after reopening.
