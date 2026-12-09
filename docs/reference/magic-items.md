@@ -188,8 +188,10 @@ selected device's charges. A charged elemental launch recognizes its type even
 without a target, but does not reveal its remaining charges. A known owner observes
 their own charge payment. Ownership transfer does not give the recipient another
 actor's knowledge, and another actor's hidden use cannot refresh an old charge
-fact. Spectator responses omit charge balances and identification choices. Queries
-and client selection never identify anything.
+fact. Spectator responses omit charge balances and identification choices. Identify
+History shows the player the details learned when they made the choice, not
+later changes to the item. Spectators following that actor get only the generic
+identification line. Queries and client selection never identify anything.
 
 Rogue's fire, cold and lightning devices use Intellect + Lore against each
 recipient's Speed + Agility, using the existing opposed-ray executor. Rank zero

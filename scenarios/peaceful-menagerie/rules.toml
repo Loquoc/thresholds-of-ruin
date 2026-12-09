@@ -32,6 +32,11 @@ op = "add"
 path = ["ability_tags", "ranged"]
 value = { id = "ranged", name = "Ranged attack" }
 
+[[overrides]]
+op = "add"
+path = ["ability_tags", "contact_bite"]
+value = { id = "contact_bite", name = "Felt bite contact" }
+
 # Combat-benefit prices are provisional TOR tuning. The shared expertise
 # baseline remains zero; no pure-grant talent is added or counted a second time.
 [[overrides]]
@@ -128,7 +133,7 @@ value = { id = "poison", name = "Poison", resistance = { skill = "athletics", di
 [[overrides]]
 op = "add"
 path = ["abilities", "rogue.venomous_bite"]
-value = { cancellable = true, id = "rogue.venomous_bite", name = "Venomous Bite", interaction = "hostile_to_target", tags = ["attack"], basic_attack = false, invocation = "actor_target", timing = { source = { kind = "fixed", prepare = 100, recover = 100 }, scaled_by = "speed" }, reach = { kind = "melee" }, strikes = { kind = "natural_melee", additional_riders = [{ trigger = "success", effects = [{ kind = "lose_attribute", attribute = "strength", amount = { kind = "fixed", amount = 1 } }], descriptors = ["poison"] }] }, ai = { priority = 20, hostile = true, minimum_resource_percent = 0, range_preference = "any" } }
+value = { cancellable = true, id = "rogue.venomous_bite", name = "Venomous Bite", interaction = "hostile_to_target", tags = ["attack", "contact_bite"], basic_attack = false, invocation = "actor_target", timing = { source = { kind = "fixed", prepare = 100, recover = 100 }, scaled_by = "speed" }, reach = { kind = "melee" }, strikes = { kind = "natural_melee", additional_riders = [{ trigger = "success", effects = [{ kind = "lose_attribute", attribute = "strength", amount = { kind = "fixed", amount = 1 } }], descriptors = ["poison"] }] }, ai = { priority = 20, hostile = true, minimum_resource_percent = 0, range_preference = "any" } }
 
 [[overrides]]
 op = "add"
