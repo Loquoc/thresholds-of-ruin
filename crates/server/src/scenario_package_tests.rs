@@ -3388,12 +3388,12 @@ fn generated_rogue_dressing_uses_the_actual_maze_kind() {
         styles.palette[usize::from(styles.default_style.unwrap())].clone()
     };
     let styled_maze = styles(maze);
-    assert_eq!(styled_maze.surface.as_deref(), Some("earth.clay"));
-    assert_eq!(styled_maze.form.as_deref(), Some("shell.packed"));
+    assert_eq!(styled_maze.surface.as_deref(), Some("stone.fungal"));
+    assert_eq!(styled_maze.form.as_deref(), Some("shell.sculpted"));
     assert!(styled_maze
         .decorations
         .iter()
-        .any(|decoration| decoration.id == "loose_rubble"));
+        .any(|decoration| decoration.id == "mycelium_growth"));
     // A true maze must not cause the whole floor to be styled as a maze.
     assert!(normal.iter().any(|&id| styles(id) != styled_maze));
 }
@@ -3459,7 +3459,7 @@ fn generated_rogue_maze_style_survives_checkpoint_and_journal_replay() {
                 .atmosphere
                 .as_ref()
                 .and_then(|view| view.surface.as_deref()),
-            Some("earth.clay"),
+            Some("stone.fungal"),
         );
         engine.flush().unwrap();
         assert_eq!(engine.save_status().checkpoint_sequence > 0, interval == 1);

@@ -676,7 +676,7 @@ fn register_effects<'scope>(
             area_id,
             min,
             max,
-            style,
+            style: Box::new(style),
         })
     });
     Ok(())

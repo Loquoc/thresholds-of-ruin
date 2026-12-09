@@ -80,6 +80,19 @@ pub struct StyleDecoration {
     pub tone: Option<String>,
 }
 
+/// Authoritative pairwise biome mix stored on a [`RegionStyle`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StyleMix {
+    pub secondary_surface: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_form: Option<String>,
+    /// Percentage of the secondary biome (`1..=99`).
+    pub weight: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+}
+
 /// Authoritative resolved semantic style stored per region in `World`.
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -106,6 +119,8 @@ pub struct RegionStyle {
     pub effect: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorations: Vec<StyleDecoration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix: Option<StyleMix>,
 }
 
 /// Ordered axis-aligned style box inside a region (`min..=max`, inclusive).

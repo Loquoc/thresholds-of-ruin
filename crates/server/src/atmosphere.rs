@@ -4,9 +4,29 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use tor_protocol::{
-    valid_dotted_token, valid_token, AtmosphereView, DecorationCoverage, DecorationRuleView,
-    FaceSelector, TokenMatch, VocabularyAxis, MAX_ATMOSPHERE_DECORATIONS,
+    valid_dotted_token, valid_token, AtmosphereMixView, AtmosphereView, DecorationCoverage,
+    DecorationRuleView, FaceSelector, TokenMatch, VocabularyAxis, ATMOSPHERE_MIX_STYLES,
+    MAX_ATMOSPHERE_DECORATIONS,
 };
+
+/// Authored pairwise biome mix declaration (`mix = { biome = "...", weight = 70, style = "ruined" }`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BiomeMixDecl {
+    /// Optional secondary biome name (authored or built-in) supplying default
+    /// `surface` and `form`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<String>,
+    /// Percentage of the secondary biome (`1..=99`).
+    pub weight: u8,
+    /// Optional interaction hint: `"auto"`, `"ruined"`, `"encrusted"`, `"veined"`, or `"layered"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+}
 
 /// Authored `[biomes."..."]` recipe in `scenario.toml` or a catalog module.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +59,9 @@ pub struct BiomeDecl {
     /// Decoration rule IDs inherited via `extends` to drop.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove_decorations: Vec<String>,
+    /// Optional pairwise secondary biome mix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix: Option<BiomeMixDecl>,
 }
 
 /// Authored `[[biomes."...".decorations]]` rule.
@@ -75,6 +98,8 @@ pub struct AtmosphereOverride {
     pub exposure: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix: Option<BiomeMixDecl>,
 }
 
 /// Local override of a named decoration rule in a zone (`decoration_overrides.<id>`).
@@ -467,6 +492,199 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             ],
             ..Default::default()
         }),
+        // -----------------------------------------------------------------
+        // Rational 5-family canonical biome lineages (`cavern.*`, `civic.*`,
+        // `workings.*`, `burial.*`, `ruin.*`) using `extends` inheritance.
+        // Legacy names above remain supported as compatible aliases.
+        // -----------------------------------------------------------------
+
+        // Family 1: `cavern.*` — Natural subterranean geology
+        "cavern.sculpted" => Some(BiomeDecl {
+            extends: Some("cave.sculpted".into()),
+            ..Default::default()
+        }),
+        "cavern.limestone" => Some(BiomeDecl {
+            extends: Some("cave.limestone".into()),
+            ..Default::default()
+        }),
+        "cavern.limestone.fungal" => Some(BiomeDecl {
+            extends: Some("cavern.limestone".into()),
+            surface: Some("stone.fungal".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("green".into()),
+            sound: Some("ambient.drip.occasional".into()),
+            scent: Some("scent.earth".into()),
+            air: Some("close".into()),
+            effect: Some("effect.haze".into()),
+            decorations: vec![
+                decoration(
+                    "mycelium_growth",
+                    "cover.growth",
+                    Lateral,
+                    Moderate,
+                    Some("green"),
+                ),
+                decoration(
+                    "spore_floor",
+                    "cover.growth",
+                    Support,
+                    Moderate,
+                    Some("green"),
+                ),
+            ],
+            ..Default::default()
+        }),
+        "cavern.sandstone" => Some(BiomeDecl {
+            extends: Some("cave.sandstone".into()),
+            ..Default::default()
+        }),
+        "cavern.basalt" => Some(BiomeDecl {
+            extends: Some("tube.volcanic".into()),
+            ..Default::default()
+        }),
+        "cavern.glacier" => Some(BiomeDecl {
+            extends: Some("cave.glacier".into()),
+            ..Default::default()
+        }),
+        "cavern.warren" => Some(BiomeDecl {
+            extends: Some("warren.rough".into()),
+            ..Default::default()
+        }),
+
+        // Family 2: `civic.*` — Built human/urban undercity & architectural spaces
+        "civic.stone" => Some(BiomeDecl {
+            extends: Some("dungeon.stone".into()),
+            ..Default::default()
+        }),
+        "civic.hall" => Some(BiomeDecl {
+            extends: Some("hall.stone".into()),
+            ..Default::default()
+        }),
+        "civic.hall.archway" => Some(BiomeDecl {
+            extends: Some("hall.archway".into()),
+            ..Default::default()
+        }),
+        "civic.hall.misty" => Some(BiomeDecl {
+            extends: Some("hall.misty".into()),
+            ..Default::default()
+        }),
+        "civic.timber" => Some(BiomeDecl {
+            extends: Some("room.timber".into()),
+            ..Default::default()
+        }),
+        "civic.cellar" => Some(BiomeDecl {
+            extends: Some("civic.timber".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("ochre".into()),
+            sound: Some("ambient.drip.occasional".into()),
+            scent: Some("scent.earth".into()),
+            air: Some("close".into()),
+            decorations: vec![
+                decoration("cellar_beams", "relief.beams", Lateral, Moderate, None),
+                decoration(
+                    "cellar_stains",
+                    "mark.stain",
+                    Lateral,
+                    Sparse,
+                    Some("ochre"),
+                ),
+            ],
+            ..Default::default()
+        }),
+        "civic.sewer" => Some(BiomeDecl {
+            extends: Some("civic.stone".into()),
+            form: Some("shell.coursed".into()),
+            surface: Some("stone.sewer_brick".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("green".into()),
+            sound: Some("ambient.water".into()),
+            scent: Some("scent.stale".into()),
+            air: Some("close".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("sewer_grates", "relief.grate", Support, Sparse, None),
+                decoration(
+                    "algae_stains",
+                    "mark.stain",
+                    Lateral,
+                    Moderate,
+                    Some("green"),
+                ),
+                decoration(
+                    "sewer_moss",
+                    "cover.growth",
+                    Lateral,
+                    Moderate,
+                    Some("green"),
+                ),
+            ],
+            ..Default::default()
+        }),
+
+        // Family 3: `workings.*` — Industrial & excavated subterranean infrastructure
+        "workings.mine" => Some(BiomeDecl {
+            extends: Some("mine.timber".into()),
+            ..Default::default()
+        }),
+        "workings.forge" => Some(BiomeDecl {
+            extends: Some("forge.ironworks".into()),
+            ..Default::default()
+        }),
+
+        // Family 4: `burial.*` — Funerary architecture
+        "burial.catacomb" => Some(BiomeDecl {
+            extends: Some("catacomb.stone".into()),
+            ..Default::default()
+        }),
+        "burial.crypt" => Some(BiomeDecl {
+            extends: Some("crypt.granite".into()),
+            ..Default::default()
+        }),
+
+        // Family 5: `ruin.*` — Cyclopean & mythic deep ruins
+        "ruin.ancient" => Some(BiomeDecl {
+            extends: Some("dungeon.ancient_blocks".into()),
+            ..Default::default()
+        }),
+        "ruin.sunken_vault" => Some(BiomeDecl {
+            extends: Some("ruin.ancient".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("slate".into()),
+            sound: Some("ambient.water".into()),
+            scent: Some("scent.stale".into()),
+            air: Some("cool".into()),
+            effect: Some("effect.haze".into()),
+            decorations: vec![
+                decoration("tide_stains", "mark.band", Lateral, Moderate, Some("green")),
+                decoration(
+                    "sunken_moss",
+                    "cover.growth",
+                    Support,
+                    Sparse,
+                    Some("green"),
+                ),
+            ],
+            ..Default::default()
+        }),
+        "ruin.obsidian_sanctum" => Some(BiomeDecl {
+            extends: Some("ruin.ancient".into()),
+            form: Some("shell.cut".into()),
+            surface: Some("stone.obsidian".into()),
+            finish: Some("finish.worn".into()),
+            tone: Some("charcoal".into()),
+            sound: Some("ambient.echo".into()),
+            scent: Some("scent.stale".into()),
+            air: Some("cool".into()),
+            decorations: vec![
+                decoration("obsidian_panels", "relief.panel", Lateral, Moderate, None),
+                decoration("sanctum_incised", "relief.incised", Support, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "ruin.threshold" => Some(BiomeDecl {
+            extends: Some("dungeon.threshold_ruin".into()),
+            ..Default::default()
+        }),
         _ => None,
     }
 }
@@ -642,6 +860,69 @@ pub fn validate_biome_decl(name: &str, decl: &BiomeDecl) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_biome_mix_decl(scope: &str, mix: &BiomeMixDecl) -> Result<(), String> {
+    if !(1..=99).contains(&mix.weight) {
+        return Err(format!(
+            "{scope}.mix.weight must be between 1 and 99 (got {})",
+            mix.weight
+        ));
+    }
+    if mix.biome.is_none() && mix.surface.is_none() {
+        return Err(format!(
+            "{scope}.mix must specify either 'biome' or 'surface'"
+        ));
+    }
+    if let Some(biome) = &mix.biome {
+        if !valid_dotted_token(biome) {
+            return Err(format!("{scope}.mix has invalid biome name '{biome}'"));
+        }
+    }
+    validate_axis_token(
+        &format!("{scope}.mix.surface"),
+        mix.surface.as_deref(),
+        VocabularyAxis::Surface,
+    )?;
+    validate_axis_token(
+        &format!("{scope}.mix.form"),
+        mix.form.as_deref(),
+        VocabularyAxis::Form,
+    )?;
+    if let Some(style) = &mix.style {
+        if !ATMOSPHERE_MIX_STYLES.contains(&style.as_str()) {
+            return Err(format!("{scope}.mix has unknown style '{style}'"));
+        }
+    }
+    Ok(())
+}
+
+fn resolve_mix_decl(
+    biomes: &BTreeMap<String, BiomeDecl>,
+    mix: &BiomeMixDecl,
+) -> Result<AtmosphereMixView, String> {
+    validate_biome_mix_decl("atmosphere", mix)?;
+    let (mut surface, mut form) = if let Some(name) = &mix.biome {
+        let decl = resolve_biome_decl(biomes, name)?
+            .ok_or_else(|| format!("unknown mix biome '{name}'"))?;
+        (decl.surface, decl.form)
+    } else {
+        (None, None)
+    };
+    if let Some(s) = &mix.surface {
+        surface = Some(s.clone());
+    }
+    if let Some(f) = &mix.form {
+        form = Some(f.clone());
+    }
+    let secondary_surface =
+        surface.ok_or_else(|| "mix biome does not declare a surface".to_string())?;
+    Ok(AtmosphereMixView {
+        secondary_surface,
+        secondary_form: form,
+        weight: mix.weight,
+        style: mix.style.clone(),
+    })
+}
+
 pub fn validate_atmosphere_override(scope: &str, ov: &AtmosphereOverride) -> Result<(), String> {
     let prefix = |field: &str| format!("{scope}.atmosphere.{field}");
     validate_axis_token(&prefix("form"), ov.form.as_deref(), VocabularyAxis::Form)?;
@@ -669,10 +950,17 @@ pub fn validate_atmosphere_override(scope: &str, ov: &AtmosphereOverride) -> Res
         ov.effect.as_deref(),
         VocabularyAxis::Effect,
     )?;
+    if let Some(mix) = &ov.mix {
+        validate_biome_mix_decl(&format!("{scope}.atmosphere"), mix)?;
+    }
     Ok(())
 }
 
-fn apply_override(view: &mut AtmosphereView, ov: &AtmosphereOverride) {
+fn apply_override(
+    biomes: &BTreeMap<String, BiomeDecl>,
+    view: &mut AtmosphereView,
+    ov: &AtmosphereOverride,
+) -> Result<(), String> {
     if let Some(v) = &ov.form {
         view.form = Some(v.clone());
     }
@@ -700,6 +988,10 @@ fn apply_override(view: &mut AtmosphereView, ov: &AtmosphereOverride) {
     if let Some(v) = &ov.effect {
         view.effect = Some(v.clone());
     }
+    if let Some(mix) = &ov.mix {
+        view.mix = Some(resolve_mix_decl(biomes, mix)?);
+    }
+    Ok(())
 }
 
 /// Resolve the effective [`AtmosphereView`] for a zone (or world default) using
@@ -822,13 +1114,17 @@ pub fn resolve_atmosphere_layers(
     if let Some(name) = zone_biome.or(world_biome) {
         let decl =
             resolve_biome_decl(biomes, name)?.ok_or_else(|| format!("unknown biome '{name}'"))?;
+        let decl_mix = decl.mix.clone();
         apply_biome_decl(&mut view, decl);
+        if let Some(mix) = &decl_mix {
+            view.mix = Some(resolve_mix_decl(biomes, mix)?);
+        }
     }
     if let Some(ov) = world_override {
-        apply_override(&mut view, ov);
+        apply_override(biomes, &mut view, ov)?;
     }
     if let Some(ov) = zone_override {
-        apply_override(&mut view, ov);
+        apply_override(biomes, &mut view, ov)?;
     }
     let area_replaces_biome = areas.iter().any(|a| a.biome.is_some());
     if !area_replaces_biome {
@@ -839,10 +1135,15 @@ pub fn resolve_atmosphere_layers(
         if let Some(name) = area.biome {
             let decl = resolve_biome_decl(biomes, name)?
                 .ok_or_else(|| format!("unknown biome '{name}'"))?;
+            let decl_mix = decl.mix.clone();
             apply_biome_decl(&mut view, decl);
+            view.mix = match &decl_mix {
+                Some(mix) => Some(resolve_mix_decl(biomes, mix)?),
+                None => None,
+            };
         }
         if let Some(ov) = area.atmosphere {
-            apply_override(&mut view, ov);
+            apply_override(biomes, &mut view, ov)?;
         }
         if !area.decoration_overrides.is_empty() {
             apply_decoration_overrides(&mut view, area.decoration_overrides)?;
@@ -945,6 +1246,12 @@ pub fn atmosphere_to_world_style(view: &AtmosphereView) -> tor_world::RegionStyl
                 tone: r.tone.clone(),
             })
             .collect(),
+        mix: view.mix.as_ref().map(|m| tor_world::StyleMix {
+            secondary_surface: m.secondary_surface.clone(),
+            secondary_form: m.secondary_form.clone(),
+            weight: m.weight,
+            style: m.style.clone(),
+        }),
     }
 }
 
@@ -998,6 +1305,12 @@ pub fn world_style_to_atmosphere(
                 tone: r.tone.clone(),
             })
             .collect(),
+        mix: style.mix.as_ref().map(|m| AtmosphereMixView {
+            secondary_surface: m.secondary_surface.clone(),
+            secondary_form: m.secondary_form.clone(),
+            weight: m.weight,
+            style: m.style.clone(),
+        }),
     }
 }
 

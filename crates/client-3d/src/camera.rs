@@ -284,7 +284,7 @@ pub(super) fn update_cave_params(
         .and_then(|v| v.atmosphere.as_ref())
         .map(|a| crate::cave::CaveStyle::from_atmosphere(Some(a)));
     if let (Some(mut fog), Some(style)) = (fog, obs_style) {
-        let tint = style.surface.visual_def().fog_tint;
+        let tint = style.blended_fog_tint();
         let haze = style.effect.haze_strength();
         let target_color = Color::srgb(
             tint[0] + haze * 0.08,
@@ -309,6 +309,39 @@ pub(super) fn update_cave_params(
             .max(obs_haze);
         // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
         // causing the renderer to recreate this material's GPU bind group.
+        let params = &material.extension.params;
+        if params.player == player
+            && params.camera == camera
+            && (params.wall_a.w - surface_haze).abs() < 1e-4
+            && (params.floor_a.w - obs_rough_delta).abs() < 1e-4
+            && cut.is_none_or(|(origin, words)| {
+                params.cut_origin == origin && &params.cut_columns == words
+            })
+        {
+            continue;
+        }
+        if let Some(material) = materials.get_mut(handle) {
+            material.extension.params.player = player;
+            material.extension.params.camera = camera;
+            material.extension.params.wall_a.w = surface_haze;
+            material.extension.params.floor_a.w = obs_rough_delta;
+            if let Some((origin, words)) = cut {
+                material.extension.params.cut_origin = origin;
+                material.extension.params.cut_columns = *words;
+            }
+        }
+    }
+    for (key, handle) in &palette.mixed_mats {
+        let Some(material) = materials.get(handle) else {
+            continue;
+        };
+        let surface_haze = key
+            .primary
+            .visual_def()
+            .wall_a
+            .w
+            .max(key.secondary.visual_def().wall_a.w)
+            .max(obs_haze);
         let params = &material.extension.params;
         if params.player == player
             && params.camera == camera

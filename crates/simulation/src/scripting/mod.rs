@@ -475,7 +475,7 @@ pub enum ScriptEffect {
         area_id: Option<String>,
         min: Option<[i32; 3]>,
         max: Option<[i32; 3]>,
-        style: tor_world::RegionStyle,
+        style: Box<tor_world::RegionStyle>,
     },
     /// Set or clear a sparse per-face override on a solid cell.
     SetFaceOverride {

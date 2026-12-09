@@ -149,6 +149,47 @@ impl DecorationRuleView {
     }
 }
 
+/// Valid semantic mix interaction styles for [`AtmosphereMixView::style`].
+pub const ATMOSPHERE_MIX_STYLES: &[&str] = &["auto", "ruined", "encrusted", "veined", "layered"];
+
+/// Pairwise secondary biome mix composited onto an area or cell's primary
+/// atmosphere. `weight` is the integer percentage (`1..=99`) of the secondary
+/// biome so wire values remain exact and deterministic.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtmosphereMixView {
+    pub secondary_surface: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_form: Option<String>,
+    /// Percentage of the secondary biome (`1..=99`).
+    pub weight: u8,
+    /// Optional interaction hint: `"auto"`, `"ruined"`, `"encrusted"`, `"veined"`, or `"layered"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+}
+
+impl AtmosphereMixView {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !(1..=99).contains(&self.weight) {
+            return Err("atmosphere mix weight must be between 1 and 99");
+        }
+        if !valid_dotted_token(&self.secondary_surface) {
+            return Err("invalid atmosphere mix secondary_surface token");
+        }
+        if let Some(form) = &self.secondary_form {
+            if !valid_dotted_token(form) {
+                return Err("invalid atmosphere mix secondary_form token");
+            }
+        }
+        if let Some(style) = &self.style {
+            if !ATMOSPHERE_MIX_STYLES.contains(&style.as_str()) {
+                return Err("invalid atmosphere mix style");
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Disclosed atmospheric defaults and procedural decoration rules for the
 /// observer's current area.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -178,6 +219,9 @@ pub struct AtmosphereView {
     pub gravity: Option<[i8; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorations: Vec<DecorationRuleView>,
+    /// Optional pairwise biome mix composited onto this area or cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix: Option<AtmosphereMixView>,
 }
 
 impl AtmosphereView {
@@ -193,6 +237,7 @@ impl AtmosphereView {
             && self.effect.is_none()
             && self.gravity.is_none()
             && self.decorations.is_empty()
+            && self.mix.is_none()
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
@@ -224,6 +269,9 @@ impl AtmosphereView {
         }
         for rule in &self.decorations {
             rule.validate()?;
+        }
+        if let Some(mix) = &self.mix {
+            mix.validate()?;
         }
         Ok(())
     }
@@ -352,6 +400,9 @@ pub const CANONICAL_SURFACES: &[&str] = &[
     "stone.sandstone",
     "stone.ashlar",
     "stone.ruin_slate",
+    "stone.sewer_brick",
+    "stone.fungal",
+    "stone.obsidian",
     "earth",
     "earth.clay",
     "earth.sand",

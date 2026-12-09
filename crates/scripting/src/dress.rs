@@ -36,6 +36,16 @@ pub struct DressRegionInput {
     pub rooms: Vec<DressRoomInfo>,
 }
 
+/// Declarative biome mix patch returned by Luau (`mix = { biome = "...", weight = 70, style = "ruined" }`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DressMixPatch {
+    pub biome: Option<String>,
+    pub surface: Option<String>,
+    pub form: Option<String>,
+    pub weight: u8,
+    pub style: Option<String>,
+}
+
 /// Declarative style patch returned by Luau for a region default or sub-area.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DressStylePatch {
@@ -49,6 +59,7 @@ pub struct DressStylePatch {
     pub air: Option<String>,
     pub exposure: Option<String>,
     pub effect: Option<String>,
+    pub mix: Option<DressMixPatch>,
 }
 
 /// One ordered sub-region area returned by `dress_region(ctx)`.
@@ -142,6 +153,20 @@ pub(crate) fn parse_region_style_table(tbl: &Table) -> mlua::Result<tor_world::R
             ))
         }
     };
+    let mix = match tbl.get::<LuaValue>("mix")? {
+        LuaValue::Nil => None,
+        LuaValue::Table(m) => {
+            let secondary_surface: String = m.get("secondary_surface")?;
+            let weight: u8 = m.get("weight")?;
+            Some(tor_world::StyleMix {
+                secondary_surface,
+                secondary_form: m.get("secondary_form")?,
+                weight,
+                style: m.get("style")?,
+            })
+        }
+        _ => return Err(mlua::Error::runtime("mix must be a table")),
+    };
     Ok(tor_world::RegionStyle {
         form: tbl.get("form")?,
         surface: tbl.get("surface")?,
@@ -153,10 +178,29 @@ pub(crate) fn parse_region_style_table(tbl: &Table) -> mlua::Result<tor_world::R
         exposure: tbl.get("exposure")?,
         effect: tbl.get("effect")?,
         decorations,
+        mix,
+    })
+}
+
+fn parse_mix_patch(tbl: &Table) -> mlua::Result<DressMixPatch> {
+    let weight_i64: i64 = tbl.get("weight")?;
+    let weight = u8::try_from(weight_i64)
+        .map_err(|_| mlua::Error::runtime("mix.weight must be between 1 and 99"))?;
+    Ok(DressMixPatch {
+        biome: tbl.get("biome")?,
+        surface: tbl.get("surface")?,
+        form: tbl.get("form")?,
+        weight,
+        style: tbl.get("style")?,
     })
 }
 
 fn parse_style_patch(tbl: &Table) -> mlua::Result<DressStylePatch> {
+    let mix = match tbl.get::<LuaValue>("mix")? {
+        LuaValue::Nil => None,
+        LuaValue::Table(m) => Some(parse_mix_patch(&m)?),
+        _ => return Err(mlua::Error::runtime("mix must be a table")),
+    };
     Ok(DressStylePatch {
         biome: tbl.get("biome")?,
         form: tbl.get("form")?,
@@ -168,6 +212,7 @@ fn parse_style_patch(tbl: &Table) -> mlua::Result<DressStylePatch> {
         air: tbl.get("air")?,
         exposure: tbl.get("exposure")?,
         effect: tbl.get("effect")?,
+        mix,
     })
 }
 
@@ -386,11 +431,17 @@ mod tests {
             .and_then(|s| s.biome.as_ref())
             .is_some());
 
-        // Across multiple seeds, Threshold of Ruin appears around L26+ and
-        // Forge Ironworks appears only at L30+.
+        // Across multiple seeds, canonical biome lineages progress across
+        // depths: civic.sewer on shallow levels, fungal/obsidian in mid-deep
+        // bands, ruin.threshold at L26+, workings.forge only at L30+, and
+        // biome-mixing gradients appear on regions.
+        let mut saw_sewer_shallow = false;
+        let mut saw_fungal_mid = false;
+        let mut saw_obsidian_deep = false;
         let mut saw_threshold_26 = false;
         let mut saw_ironworks_before_30 = false;
         let mut saw_ironworks_30_plus = false;
+        let mut saw_mixed_area = false;
         for seed in 1..=30u64 {
             for depth in [1, 5, 12, 20, 26, 30, 35] {
                 for slot in 0..9u32 {
@@ -402,29 +453,51 @@ mod tests {
                         .as_ref()
                         .and_then(|s| s.biome.as_deref())
                         .unwrap();
-                    if depth >= 26 && biome == "dungeon.threshold_ruin" {
+                    if depth <= 5 && biome == "civic.sewer" {
+                        saw_sewer_shallow = true;
+                    }
+                    if (5..=14).contains(&depth) && biome == "cavern.limestone.fungal" {
+                        saw_fungal_mid = true;
+                    }
+                    if depth >= 18 && biome == "ruin.obsidian_sanctum" {
+                        saw_obsidian_deep = true;
+                    }
+                    if depth >= 26 && biome == "ruin.threshold" {
                         saw_threshold_26 = true;
                     }
-                    if depth < 30 && biome == "forge.ironworks" {
+                    if depth < 30 && biome == "workings.forge" {
                         saw_ironworks_before_30 = true;
                     }
-                    if depth >= 30 && biome == "forge.ironworks" {
+                    if depth >= 30 && biome == "workings.forge" {
                         saw_ironworks_30_plus = true;
+                    }
+                    if out.areas.iter().any(|a| a.style.mix.is_some()) {
+                        saw_mixed_area = true;
                     }
                 }
             }
         }
+        assert!(saw_sewer_shallow, "expected civic.sewer on shallow depths");
         assert!(
-            saw_threshold_26,
-            "expected dungeon.threshold_ruin at depth 26+"
+            saw_fungal_mid,
+            "expected cavern.limestone.fungal in mid depths"
         );
         assert!(
+            saw_obsidian_deep,
+            "expected ruin.obsidian_sanctum in deep depths"
+        );
+        assert!(saw_threshold_26, "expected ruin.threshold at depth 26+");
+        assert!(
             !saw_ironworks_before_30,
-            "forge.ironworks should not appear before depth 30"
+            "workings.forge should not appear before depth 30"
         );
         assert!(
             saw_ironworks_30_plus,
-            "expected forge.ironworks easter egg at depth 30+"
+            "expected workings.forge easter egg at depth 30+"
+        );
+        assert!(
+            saw_mixed_area,
+            "expected rogue biome script to emit mixed gradient areas"
         );
     }
 }

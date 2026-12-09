@@ -397,10 +397,12 @@ fn app(model: CreatureModel) -> App {
         .insert_resource(library)
         .insert_resource(materials)
         .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<CaveMaterial>>()
         .insert_resource(Palette {
             ring: default(),
             cave_mat: default(),
             surface_mats: default(),
+            mixed_mats: default(),
             crystal_mat: default(),
             hostile_ring: default(),
         })
@@ -570,17 +572,19 @@ fn a_body_is_not_lowered_into_unseen_space_beneath_its_disclosed_cell() {
 fn project_terrain(
     mut commands: Commands,
     mut game: ResMut<Game>,
-    palette: Res<Palette>,
+    mut palette: ResMut<Palette>,
     mut library: ResMut<PropLibrary>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut cave_materials: ResMut<Assets<CaveMaterial>>,
     view: Res<Fixture>,
 ) {
     build_cells(
         &mut commands,
         &mut game,
-        &palette,
+        &mut palette,
         &mut library,
         &mut meshes,
+        &mut cave_materials,
         &view.0,
     );
 }

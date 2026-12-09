@@ -855,7 +855,7 @@ impl Game {
                     .cloned()
                     .unwrap_or_default();
                 let idx = styles
-                    .intern(style.clone())
+                    .intern((**style).clone())
                     .ok_or("region style palette full")?;
                 match (area_id, min, max) {
                     (Some(id), Some(lo), Some(hi)) => {

@@ -1073,6 +1073,7 @@ struct Palette {
     ring: Handle<Mesh>,
     cave_mat: Handle<CaveMaterial>,
     surface_mats: [Handle<CaveMaterial>; cave::CaveSurface::COUNT],
+    mixed_mats: HashMap<cave::MixKey, Handle<CaveMaterial>>,
     crystal_mat: [Handle<StandardMaterial>; 2],
     hostile_ring: Handle<StandardMaterial>,
 }
@@ -1080,6 +1081,30 @@ struct Palette {
 impl Palette {
     fn surface_mat(&self, surface: cave::CaveSurface) -> Handle<CaveMaterial> {
         self.surface_mats[surface.index()].clone()
+    }
+
+    fn mixed_mat(
+        &mut self,
+        key: cave::MixKey,
+        cave_materials: &mut Assets<CaveMaterial>,
+    ) -> Handle<CaveMaterial> {
+        self.mixed_mats
+            .entry(key)
+            .or_insert_with(|| {
+                cave_materials.add(CaveMaterial {
+                    base: StandardMaterial {
+                        base_color: Color::WHITE,
+                        perceptual_roughness: key.base_roughness(),
+                        ..default()
+                    },
+                    extension: CaveExtension {
+                        params: key.cave_params(),
+                        lattice: None,
+                        sums: None,
+                    },
+                })
+            })
+            .clone()
     }
 }
 
@@ -1179,6 +1204,7 @@ fn setup(
         ring: meshes.add(Torus::new(0.36, 0.44)),
         cave_mat,
         surface_mats,
+        mixed_mats: HashMap::new(),
         crystal_mat: [
             materials.add(StandardMaterial {
                 base_color: Color::srgb(0.35, 0.95, 0.85),

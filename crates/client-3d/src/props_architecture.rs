@@ -7,7 +7,7 @@
 //! extend gracefully into surrounding open cells (`z` up to `+0.82`, `x` up to
 //! `±0.68`) and are oriented by the scene toward open approaches.
 
-use super::{rand, Accent, Parts, BRONZE, IRON, WOOD, WOOD_DARK};
+use super::{rand, Accent, Parts, BRONZE, IRON, WOOD};
 use crate::cave::CaveSurface;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
@@ -28,9 +28,11 @@ fn palette(surface: CaveSurface) -> BiomePalette {
         | CaveSurface::Stone
         | CaveSurface::Ancient
         | CaveSurface::Granite => (Accent::Teal, Accent::Abyss),
-        CaveSurface::Limestone => (Accent::Teal, Accent::Teal),
+        CaveSurface::Limestone | CaveSurface::Fungal | CaveSurface::Sewer => {
+            (Accent::Teal, Accent::Teal)
+        }
         CaveSurface::Basalt => (Accent::Ember, Accent::Ember),
-        CaveSurface::Threshold => (Accent::Violet, Accent::Violet),
+        CaveSurface::Threshold | CaveSurface::Obsidian => (Accent::Violet, Accent::Violet),
         CaveSurface::Sandstone
         | CaveSurface::Metal
         | CaveSurface::Wood
@@ -513,7 +515,9 @@ pub(super) fn secret_door_frame(surface: CaveSurface) -> Parts {
         | CaveSurface::Threshold
         | CaveSurface::Granite
         | CaveSurface::GreyMist
-        | CaveSurface::Catacomb => {
+        | CaveSurface::Catacomb
+        | CaveSurface::Sewer
+        | CaveSurface::Obsidian => {
             // Flush coursed ashlar reveal.
             for side in [-1.0f32, 1.0] {
                 for k in 0..5 {
@@ -561,6 +565,7 @@ pub(super) fn secret_door_frame(surface: CaveSurface) -> Parts {
         // Natural rock & ice caves: organic faceted jambs and craggy overhanging rock lintel.
         CaveSurface::Sculpted
         | CaveSurface::Limestone
+        | CaveSurface::Fungal
         | CaveSurface::Basalt
         | CaveSurface::Sandstone
         | CaveSurface::Ice => {
@@ -694,7 +699,9 @@ pub(super) fn secret_door_leaf(surface: CaveSurface) -> Parts {
         | CaveSurface::Threshold
         | CaveSurface::Granite
         | CaveSurface::GreyMist
-        | CaveSurface::Catacomb => {
+        | CaveSurface::Catacomb
+        | CaveSurface::Sewer
+        | CaveSurface::Obsidian => {
             // Pivoting coursed masonry wall-panel (5 courses of staggered blocks).
             for row in 0..5 {
                 let y = 0.20 + row as f32 * 0.375;
@@ -749,6 +756,7 @@ pub(super) fn secret_door_leaf(surface: CaveSurface) -> Parts {
         // Natural rock & ice caves: heavy pivoting rock/ice slab with staggered strata.
         CaveSurface::Sculpted
         | CaveSurface::Limestone
+        | CaveSurface::Fungal
         | CaveSurface::Basalt
         | CaveSurface::Sandstone
         | CaveSurface::Ice => {
@@ -824,12 +832,15 @@ pub(super) fn stairs_up(surface: CaveSurface) -> Parts {
         | CaveSurface::Threshold
         | CaveSurface::Granite
         | CaveSurface::GreyMist
-        | CaveSurface::Catacomb => build_stairs_up_masonry(&mut p, surface, pal),
+        | CaveSurface::Catacomb
+        | CaveSurface::Sewer
+        | CaveSurface::Obsidian => build_stairs_up_masonry(&mut p, surface, pal),
         CaveSurface::Basalt => build_stairs_up_basalt(&mut p, pal),
         CaveSurface::Ice => build_stairs_up_ice(&mut p, pal),
-        CaveSurface::Limestone | CaveSurface::Sandstone | CaveSurface::Sculpted => {
-            build_stairs_up_natural(&mut p, surface, pal)
-        }
+        CaveSurface::Limestone
+        | CaveSurface::Fungal
+        | CaveSurface::Sandstone
+        | CaveSurface::Sculpted => build_stairs_up_natural(&mut p, surface, pal),
     }
     p
 }
@@ -856,10 +867,13 @@ pub(super) fn stairs_down(surface: CaveSurface) -> Parts {
         | CaveSurface::Threshold
         | CaveSurface::Granite
         | CaveSurface::GreyMist
-        | CaveSurface::Catacomb => build_stairs_down_masonry(&mut p, surface, pal),
-        CaveSurface::Limestone | CaveSurface::Sandstone | CaveSurface::Sculpted => {
-            build_stairs_down_natural(&mut p, surface, pal)
-        }
+        | CaveSurface::Catacomb
+        | CaveSurface::Sewer
+        | CaveSurface::Obsidian => build_stairs_down_masonry(&mut p, surface, pal),
+        CaveSurface::Limestone
+        | CaveSurface::Fungal
+        | CaveSurface::Sandstone
+        | CaveSurface::Sculpted => build_stairs_down_natural(&mut p, surface, pal),
     }
     p
 }

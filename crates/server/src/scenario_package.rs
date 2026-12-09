@@ -5221,6 +5221,13 @@ impl Package {
                 air: patch.air.clone(),
                 exposure: patch.exposure.clone(),
                 effect: patch.effect.clone(),
+                mix: patch.mix.as_ref().map(|m| crate::atmosphere::BiomeMixDecl {
+                    biome: m.biome.clone(),
+                    surface: m.surface.clone(),
+                    form: m.form.clone(),
+                    weight: m.weight,
+                    style: m.style.clone(),
+                }),
             };
             crate::atmosphere::validate_atmosphere_override("dress_region", &ov).map_err(fail)?;
             let empty = BTreeMap::new();

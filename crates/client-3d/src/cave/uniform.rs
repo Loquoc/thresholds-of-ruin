@@ -26,6 +26,16 @@ pub struct CaveParams {
     pub cut_origin: IVec4,
     /// Two words per grid row. One set bit opens the corresponding rock column.
     pub cut_columns: [UVec4; 32],
+    /// Secondary biome palette for mixed-biome buckets (`mix_meta.x >= 0.0`).
+    pub wall_a2: Vec4,
+    pub wall_b2: Vec4,
+    pub floor_a2: Vec4,
+    pub floor_b2: Vec4,
+    pub moss2: Vec4,
+    pub accent2: Vec4,
+    /// x: secondary shader_mode (`< 0.0` disables mixing), y: resolved mix style,
+    /// z: overburden sign (`+1.0` secondary is overburden, `-1.0` primary), w: hero pair code.
+    pub mix_meta: Vec4,
 }
 
 impl Default for CaveParams {
@@ -42,6 +52,13 @@ impl Default for CaveParams {
             light: Vec4::new(0.42, 0.0, 0.0, 0.0),
             cut_origin: IVec4::new(0, 0, 0, -1),
             cut_columns: [UVec4::ZERO; 32],
+            wall_a2: Vec4::ZERO,
+            wall_b2: Vec4::ZERO,
+            floor_a2: Vec4::ZERO,
+            floor_b2: Vec4::ZERO,
+            moss2: Vec4::ZERO,
+            accent2: Vec4::ZERO,
+            mix_meta: Vec4::new(-1.0, 0.0, 1.0, 0.0),
         }
     }
 }
