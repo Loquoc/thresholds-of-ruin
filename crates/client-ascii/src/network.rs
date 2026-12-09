@@ -20,7 +20,10 @@ pub enum Event {
     Update(Box<StreamUpdate>),
     MapMemory(Box<tor_client_common::MapMemoryUpdate>),
     ChartPresentation(tor_client_common::charts::ChartPresentation),
-    ChartCancelled(chart_pages::ChartQuery),
+    ChartCancelled {
+        query: chart_pages::ChartQuery,
+        attempt: Option<u64>,
+    },
     Status(String),
     Admission(tor_protocol::RequestReceipt),
     InputYield,
@@ -88,6 +91,7 @@ pub enum Command {
     Request {
         context: StreamContext,
         request: Box<Request>,
+        chart_attempt: Option<u64>,
     },
     /// Show what has arrived without waiting.
     Skip,
@@ -325,7 +329,11 @@ async fn run(
                     }
                     publish(tx, Event::Ready)?;
                 }
-                Some(Command::Request { context, request }) => {
+                Some(Command::Request {
+                    context,
+                    request,
+                    chart_attempt,
+                }) => {
                     if let Request::RogueReport {
                         stream,
                         branch,
@@ -414,6 +422,10 @@ async fn run(
                         publish(tx, Event::Refused("Advancement changed; request was not sent. Request overview and explicitly preview again.".into()))?;
                         publish(tx, Event::Ready)?;
                         continue;
+                    }
+                    if let Some(attempt) = chart_attempt {
+                        connection.cancel_charts();
+                        connection.charts.set_local_attempt(attempt);
                     }
                     transact(&mut connection, &mut shown_palette, *request, tx).await?;
                     publish(tx, Event::Ready)?;
@@ -620,26 +632,9 @@ async fn next_with_chart_timeout(
         // Re-entry also preserves palette invalidations when a command cancels
         // the previous receive future during recovery I/O.
         publish_palette_change(shown, &connection.palette, tx)?;
-        let was_loading = connection.charts.loading();
-        let cancellation = was_loading
-            .then(|| {
-                connection
-                    .state
-                    .state()
-                    .observation
-                    .charts
-                    .iter()
-                    .find(|summary| Some(summary.kind) == connection.charts.selected())
-                    .and_then(|summary| summary.chart.as_ref())
-                    .map(|chart| chart_pages::ChartQuery {
-                        context: connection.state.context().clone(),
-                        branch: connection.state.branch().clone(),
-                        base: connection.state.observation_base(),
-                        chart: chart.clone(),
-                        cursor: None,
-                    })
-            })
-            .flatten();
+        let cancellation = connection.charts.active_query().cloned();
+        let was_loading = cancellation.is_some();
+        let attempt = connection.charts.local_attempt();
         let message = if let Some(query) = cancellation {
             match timeout(chart_timeout, connection.next()).await {
                 Ok(result) => result?,
@@ -647,7 +642,7 @@ async fn next_with_chart_timeout(
                     // This is local presentation failure, not a fabricated
                     // server reply or a change to the advertised sample status.
                     connection.cancel_charts();
-                    publish(tx, Event::ChartCancelled(query))?;
+                    publish(tx, Event::ChartCancelled { query, attempt })?;
                     continue;
                 }
             }
@@ -677,9 +672,10 @@ fn publish_chart_result(
     message: &ServerMessage,
     tx: &SyncSender<Event>,
 ) -> Result<(), Error> {
-    if (was_loading && !charts.loading())
-        || matches!(message, ServerMessage::ChartPage { page, .. } if page.next.is_none())
-        || matches!(message, ServerMessage::Error { request_id: Some(id), .. } if id.starts_with("chart-"))
+    if !charts.loading()
+        && (was_loading
+            || matches!(message, ServerMessage::ChartPage { page, .. } if page.next.is_none())
+            || matches!(message, ServerMessage::Error { request_id: Some(id), .. } if id.starts_with("chart-")))
     {
         if let Some(update) = charts.presentation() {
             publish(tx, Event::ChartPresentation(update))?;

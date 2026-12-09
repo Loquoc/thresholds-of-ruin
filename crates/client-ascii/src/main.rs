@@ -355,7 +355,7 @@ fn apply_network_event(app: &mut App, event: Event) -> Result<bool, Error> {
                     .map_err(|e| format!("Invalid presentation map: {e:?}"))?;
             }
         }
-        Event::ChartCancelled(query) => app.chart_cancelled(&query),
+        Event::ChartCancelled { query, attempt } => app.chart_cancelled(&query, attempt),
         Event::ChartPresentation(update) => {
             if app.charts_open {
                 app.install_chart_presentation(update);
@@ -807,6 +807,21 @@ fn dispatch_effects(
             Effect::CancelCharts => {
                 let _ = network.commands.try_send(Command::CancelCharts);
             }
+            Effect::ChartQuery { query, attempt } => {
+                let context = query.context.clone();
+                let request = Box::new(tor_protocol::Request::Chart { query: *query });
+                if network
+                    .commands
+                    .try_send(Command::Request {
+                        context,
+                        request,
+                        chart_attempt: Some(attempt),
+                    })
+                    .is_err()
+                {
+                    unavailable(app, &mut dispatched);
+                }
+            }
             Effect::None => {}
             Effect::CloseWithoutSave => {
                 match network.commands.try_send(Command::CloseWithoutSave) {
@@ -853,7 +868,11 @@ fn dispatch_effects(
                     .clone();
                 if network
                     .commands
-                    .try_send(Command::Request { context, request })
+                    .try_send(Command::Request {
+                        context,
+                        request,
+                        chart_attempt: None,
+                    })
                     .is_err()
                 {
                     unavailable(app, &mut dispatched);

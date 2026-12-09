@@ -91,6 +91,12 @@ are provisional; see
 
 ## Strength loss and ordinary restoration
 
+A landed rattlesnake bite can be felt even if armor absorbs all of its Health
+damage. The message names the attacker only if the player can identify it at
+the time of contact. The player is told they feel weaker only when the venom
+actually reduces Strength. Misses give no bite message.
+
+
 Rattlesnake owns Venomous Bite on its first of two racial HD; the second point
 remains unspent. Its mean acquisition and 1d6 natural bite use the ordinary
 combat rules. Only a successful contact delivers its separate poison exposure.

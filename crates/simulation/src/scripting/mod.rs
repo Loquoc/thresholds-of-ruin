@@ -365,6 +365,11 @@ pub struct ScriptMessage {
     pub audience: Audience,
     pub style: MessageStyle,
     pub segments: Vec<MessageSegment>,
+    /// Engine-produced alternative to the generic line, visible only to an
+    /// attachment allowed to read this actor's private item knowledge.
+    /// Scenario-authored messages cannot set this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_item_detail: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

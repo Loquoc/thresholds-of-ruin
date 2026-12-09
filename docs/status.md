@@ -22,9 +22,15 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **85**, save format **87**, scenario format **38**,
+**Current formats:** protocol **85**, save format **89**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Protocol 85 and save
+Unsupported identities are rejected rather than migrated. Save format 89 records
+when a visible target leaves melee reach before or during a strike and when a
+potion restores sight. The network protocol stays at 85; finish existing
+format-88 saves on the previous build. Save format 88 retains
+the player's Identify details as they were at the time of identification,
+without exposing them to spectators, and records felt bite and Strength loss
+feedback. Protocol 85 and save
 format 87 add pairwise biome mixing (`AtmosphereMixView` / `StyleMix`) with
 integer percentage weights (`1..=99`) and interaction styles (`auto`, `ruined`,
 `encrusted`, `veined`, `layered`), canonical 5-family biome lineages and five

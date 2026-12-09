@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 87;
+pub(crate) const ARCHIVE_VERSION: u32 = 89;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -1271,15 +1271,25 @@ impl Record {
     /// Built-in, event-time lines only. Script tutorials don't change anyone's
     /// history scope, and literal wording is validated identically at look-up.
     pub(crate) fn historic_cues(&self) -> impl Iterator<Item = (ActorId, &str)> {
+        self.historic_cues_with_item_details(false)
+    }
+
+    fn historic_cues_with_item_details(
+        &self,
+        read_private_items: bool,
+    ) -> impl Iterator<Item = (ActorId, &str)> {
         use tor_simulation::scripting::{Audience, MessageSegment};
         self.hooks
             .iter()
             .flat_map(|report| &report.gameplay_narration)
-            .filter_map(|cue| match (cue.audience, cue.segments.as_slice()) {
+            .filter_map(move |cue| match (cue.audience, cue.segments.as_slice()) {
                 (Audience::Actor(actor), [MessageSegment::Text(line)])
                     if tor_protocol::valid_history_narration_line(line) =>
                 {
-                    Some((ActorId(actor.0), line.as_str()))
+                    Some((
+                        ActorId(actor.0),
+                        private_item_line(cue, read_private_items).unwrap_or(line),
+                    ))
                 }
                 _ => None,
             })
@@ -1305,13 +1315,25 @@ impl Record {
     }
 }
 
-/// The user-message facts `report` shows `actor`'s controller. Messages
+/// The alternate never changes which actor, event, or cursor is visible.
+fn private_item_line(
+    cue: &tor_simulation::scripting::ScriptMessage,
+    read_private_items: bool,
+) -> Option<&str> {
+    read_private_items
+        .then_some(cue.private_item_detail.as_deref())
+        .flatten()
+        .filter(|line| tor_protocol::valid_history_narration_line(line))
+}
+
+/// The user-message facts `report` shows to an attachment for `actor`. Messages
 /// outside the protocol's vocabulary or bounds are never delivered; the
 /// simulation already rejects them, so this only guards the wire contract.
-pub(crate) fn user_message_facts(
+fn user_message_facts(
     game: &Game,
     report: &tor_simulation::scripting::ScriptReport,
     actor: ActorId,
+    read_private_items: bool,
 ) -> Vec<tor_protocol::OutcomeFact> {
     use tor_protocol::UserMessageStyle;
     use tor_simulation::scripting::MessageStyle;
@@ -1326,7 +1348,10 @@ pub(crate) fn user_message_facts(
                 MessageStyle::Hint => UserMessageStyle::Hint,
                 MessageStyle::Narration => UserMessageStyle::Narration,
             };
-            let segments = adapt::message_segments(&message.segments)?;
+            let generic = adapt::message_segments(&message.segments)?;
+            let segments = private_item_line(message, read_private_items)
+                .map(|line| vec![tor_protocol::UserMessageSegment::Text(line.to_owned())])
+                .unwrap_or(generic);
             Some(tor_protocol::OutcomeFact::UserMessage { style, segments })
         })
         .collect()
@@ -1338,6 +1363,7 @@ impl Engine {
         &self,
         result: &CommandResult,
         actor: ActorId,
+        read_private_items: bool,
     ) -> Vec<tor_protocol::OutcomeFact> {
         self.history_index
             .find(&result.entry.id)
@@ -1345,14 +1371,14 @@ impl Engine {
             .filter(|record| record.entry.id == result.entry.id)
             .and_then(|record| record.hooks.as_ref())
             .map_or_else(Vec::new, |report| {
-                user_message_facts(&self.game, report, actor)
+                user_message_facts(&self.game, report, actor, read_private_items)
             })
     }
 
     /// Script messages from the run's start, for a game nobody has acted in.
     pub(crate) fn opening_user_messages(&self, actor: ActorId) -> Vec<tor_protocol::OutcomeFact> {
         match (&self.archive.initial_hooks, self.archive.records.is_empty()) {
-            (Some(report), true) => user_message_facts(&self.game, report, actor),
+            (Some(report), true) => user_message_facts(&self.game, report, actor, false),
             _ => Vec::new(),
         }
     }
@@ -4190,6 +4216,20 @@ impl Engine {
         before: Option<&EntryId>,
         limit: usize,
     ) -> Result<HistoryPage, Failure> {
+        self.history_branch_with_item_details(actor, user, branch, before, limit, false)
+    }
+
+    /// The service explicitly grants the same item disclosure used for
+    /// observations. This only affects wording, never history admission.
+    pub(crate) fn history_branch_with_item_details(
+        &self,
+        actor: ActorId,
+        user: &str,
+        branch: &BranchId,
+        before: Option<&EntryId>,
+        limit: usize,
+        read_private_items: bool,
+    ) -> Result<HistoryPage, Failure> {
         self.causal_boundary(actor)?;
         if limit == 0 || limit > MAX_HISTORY_PAGE {
             return Err(Failure::new(
@@ -4223,7 +4263,7 @@ impl Engine {
                 .filter_map(|&position| {
                     let record = &self.archive.records[position];
                     let narration: Vec<String> = record
-                        .historic_cues()
+                        .historic_cues_with_item_details(read_private_items)
                         .filter(|(recipient, _)| *recipient == actor)
                         .take(tor_protocol::MAX_HISTORY_NARRATION_LINES)
                         .map(|(_, line)| line.to_owned())

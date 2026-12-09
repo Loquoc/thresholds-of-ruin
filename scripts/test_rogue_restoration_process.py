@@ -21,6 +21,7 @@ import shutil
 import sqlite3
 from contextlib import closing
 import subprocess
+import tomllib
 import unittest
 
 from arena_matrix import toml_source
@@ -33,19 +34,28 @@ from rogue_roster_package import PRODUCTION, encounter
 from rogue_test_support import cardinal_melee_candidate, disclosed_actor_candidates
 from scalar_wire import u64
 from status_condition_package import actor_creature, checkpoint, combat, observation
+from utility_potions_package import condition
 
 
 BITE = "rogue.venomous_bite"
 POTION = "rogue.restore_strength"
 POTION_IDENTITY = "item.potion.restore-strength"
 POTION_NAME = "potion of restore strength"
+BITE_CUE = "The rattlesnake bites you."
+HIDDEN_BITE_CUE = "You feel a sharp bite."
+VENOM_CUE = "You feel weaker."
 DISK_LIMIT = 64 * 1024 * 1024
 
 
-def restoration_package(test):
+def restoration_package(test, *, blind_drink=False, hidden_attacker=False,
+                        force_miss=False, styled_bite=False):
     """Copy production modules and the actual unspent Warrior preset verbatim."""
     manifest, region = encounter("rattlesnake", character=1, autonomous=True)
     manifest["id"] = "rogue-rattlesnake-restoration"
+    if blind_drink:
+        # Use the real potion to remove visual perception, not an injected
+        # event or a view mask that would leave the simulation sighted.
+        manifest["characters"][0]["loadout"].append({"archetype": "rogue.blindness", "quantity": 1})
     region.update(size=[4, 1, 2], anchors={"start": [1, 0, 0]})
     region["actors"][0].update(at=[2, 0, 0])
     # This restoration mechanism needs contact and underfoot pickup, not a
@@ -59,7 +69,28 @@ def restoration_package(test):
     (package / "catalog").mkdir()
     for module in manifest["modules"]:
         shutil.copy2(PRODUCTION / module, package / module)
-    shutil.copy2(PRODUCTION / "rules.toml", package / "rules.toml")
+    if hidden_attacker or force_miss:
+        path = package / "catalog/creatures.toml"
+        catalog = tomllib.loads(path.read_text(encoding="utf-8"))
+        species = catalog["creatures"]["species"]
+        if hidden_attacker:
+            species["rogue.rattlesnake"]["modifiers"].append(
+                {"scope": "always", "op": {"kind": "perception",
+                 "value": {"kind": "invisible", "enabled": True}}})
+        if force_miss:
+            player_species = manifest["characters"][0]["creature"]["species"]
+            species[player_species].setdefault("modifiers", []).append(
+                {"scope": "always", "op": {"kind": "add", "value": 30,
+                 "stat": {"kind": "defense", "defense": "physical"}}})
+        path.write_text(toml_source(catalog), encoding="utf-8", newline="\n")
+    rules = package / "rules.toml"
+    shutil.copy2(PRODUCTION / "rules.toml", rules)
+    if styled_bite:
+        text = rules.read_text(encoding="utf-8")
+        anchor = 'id = "rogue.venomous_bite", name = "Venomous Bite", interaction = "hostile_to_target",'
+        assert text.count(anchor) == 1
+        rules.write_text(text.replace(anchor, anchor + ' effect_visual = "frost", effect_style = "contact.frost",'),
+                         encoding="utf-8", newline="\n")
     (package / "scenario.toml").write_text(toml_source(manifest), encoding="utf-8", newline="\n")
     (package / "regions/1.toml").write_text(toml_source(region), encoding="utf-8", newline="\n")
     log = test.directory / "restoration-validation.log"
@@ -92,7 +123,7 @@ def bite_resistance_receipts(test):
         row = database.execute("SELECT payload FROM checkpoint").fetchone()
         test.assertIsNotNone(row)
     saved = json.loads(decode_checkpoint_payload(row[0]))
-    primary, riders = {}, {}
+    primary, riders, event_ticks = {}, {}, {}
     for game in [saved["game"], *(boundary["game"] for boundary in saved["boundaries"])]:
         for event in game["events"]:
             outcome = event.get("Resolved", {}).get("outcome", {})
@@ -109,9 +140,32 @@ def bite_resistance_receipts(test):
             if intention in destination:
                 test.assertEqual(destination[intention], outcome)
             destination[intention] = outcome
+            tick = int(game["tick"])
+            event_ticks[intention] = min(tick, event_ticks.get(intention, tick))
     test.assertTrue(riders, "The fixed sample must retain actual poison-resistance receipts")
     test.assertTrue(riders.keys() <= primary.keys(), "Every poison receipt needs its actual delivery")
-    return [(primary[intention], rider) for intention, rider in sorted(riders.items())]
+    return [(event_ticks[intention], primary[intention], rider) for intention, rider in sorted(riders.items())]
+
+
+def live_user_cues(player, start):
+    """A transport update is counted once; snapshots can repeat combat events."""
+    for frame in transcript_frames(player.transcript, start):
+        message = frame.get("message") or {}
+        update = message.get("update", {})
+        body = update.get("body", {})
+        if body.get("type") == "outcome":
+            for fact in body["facts"]["facts"]:
+                if fact["kind"] == "user_message":
+                    yield int(update["cursor"]["tick"]), "".join(
+                        segment.get("text", "") for segment in fact["segments"])
+
+
+def bite_cues(rows):
+    return [(tick, line) for tick, line in rows if line in (BITE_CUE, HIDDEN_BITE_CUE, VENOM_CUE)]
+
+
+def historical_cues(rows):
+    return bite_cues((int(row["tick"]), line) for row in rows for line in row.get("narration", []))
 
 
 class RogueRestorationProcesses(ProcessTestCase):
@@ -193,6 +247,16 @@ class RogueRestorationProcesses(ProcessTestCase):
         server.stop(save=False); player.stop(save=False)
         self.check_disk()
 
+    def history_rows(self, player):
+        self.work_budget.before()
+        player.write(json.dumps({"type": "request", "request": {
+            "type": "history", "before": None, "limit": 100}}))
+        page = self.frame(player, lambda frame: (frame.get("message") or {}).get("type") == "history")
+        self.frame(player, lambda frame: frame["type"] == "ready")
+        result = page["message"]["page"]
+        self.assertIsNone(result["older_before"], "The bounded encounter must fit in the History sample")
+        return result["entries"]
+
     def assert_starter(self, player, initial):
         self.assertFalse(initial["state"]["wizard_game"])
         self.assertEqual(hit_die_counts(combat(initial)["own_stats"]["hit_dice"]),
@@ -207,6 +271,124 @@ class RogueRestorationProcesses(ProcessTestCase):
         overview = self.command(player, {"type": "advancement", "command": "overview"})
         self.assertEqual(overview["advancement_page"]["entries"][0]["value"]["points"],
                          {"earned": "1", "spent": "0", "unspent": "1"})
+
+    def test_missed_bite_does_not_announce_contact_or_flash(self):
+        package = restoration_package(self, force_miss=True)
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        player, current = self.client(actor=1)
+        before = current
+        start = len(player.transcript)
+        misses = []
+        for _ in range(4):
+            current = self.execute(player, {"type": "wait"})
+            misses = [event for event in combat(current)["events"]
+                      if event["type"] == "ability" and event["ability"]["id"] == BITE]
+            if misses:
+                break
+        self.assertTrue(misses, "The fixture must deliver an actual resolved bite attempt")
+        self.assertTrue(all(event["outcome"] == "miss" for event in misses), misses)
+        self.assertEqual(losses(current), losses(before))
+        self.assertEqual(injury(current), injury(before))
+        disclosed = [event for frame in transcript_frames(player.transcript, start)
+                     if frame.get("state") is not None for event in combat(frame)["events"]]
+        self.assertEqual(bite_cues(live_user_cues(player, start)), [])
+        self.assertEqual(historical_cues(self.history_rows(player)), [])
+        self.assert_no_false_bite_flash(disclosed)
+        self.stop_case(server, player)
+
+    def test_authored_contact_visual_is_not_suppressed(self):
+        package = restoration_package(self, force_miss=True, styled_bite=True)
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        player, current = self.client(actor=1)
+        for _ in range(4):
+            current = self.execute(player, {"type": "wait"})
+            effects = [event for event in combat(current)["events"]
+                       if event["type"] == "effect" and (event.get("ability") or {}).get("id") == BITE]
+            if effects:
+                break
+        self.assertTrue(effects, "Authored contact styling must remain visible")
+        self.assertTrue(all(effect["presentation"]["style"] == "contact.frost"
+                            and effect["presentation"]["visual"] == "frost" for effect in effects), effects)
+        self.stop_case(server, player)
+
+    def assert_no_false_bite_flash(self, events):
+        self.assertFalse(any(event["type"] == "effect" and event["presentation"]["form"] == "flash"
+                             and event.get("delivery") == "target" for event in events),
+                         "An unstyled natural bite must not manufacture a visible flash")
+
+    def test_blind_warrior_feels_bite_from_a_disclosed_adjacent_attacker(self):
+        self.check_blind_contact(hidden_attacker=False)
+
+    def test_blind_warrior_feels_hidden_bite_without_learning_attacker(self):
+        self.check_blind_contact(hidden_attacker=True)
+
+    def check_blind_contact(self, *, hidden_attacker):
+        package = restoration_package(self, blind_drink=True, hidden_attacker=hidden_attacker)
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        player, initial = self.client(actor=1)
+        self.assertFalse(initial["state"]["wizard_game"])
+        named = [row["id"] for row in observation(initial)["visible_actors"] if row["name"] == "rattlesnake"]
+        self.assertEqual(len(named), int(not hidden_attacker))
+        potion, = potions(initial)
+        current = self.execute(player, {"type": "drink", "item": potion["id"]})
+        self.assertIsNotNone(condition(current, "rogue.blindness"))
+        blinded_at = int(observation(current)["tick"])
+        prior_strength_loss = losses(current)["attributes"]["strength"]
+        self.sample["phase"] = "blind contact"
+        start = len(player.transcript)
+        other = self.client(observe=True, actor=3)[0] if hidden_attacker else None
+        other_start = len(other.transcript) if other else 0
+        for _ in range(4):
+            current = self.execute(player, {"type": "wait"})
+            self.assertIsNotNone(condition(current, "rogue.blindness"))
+            self.assertEqual([row["id"] for row in observation(current)["visible_actors"]
+                              if row["name"] == "rattlesnake"], named,
+                             "Blindness alone need not hide the adjacent rattlesnake")
+            if losses(current)["attributes"]["strength"] > prior_strength_loss:
+                break
+        self.assertGreater(losses(current)["attributes"]["strength"], prior_strength_loss,
+                           "The fixed blind arm needs a real venom consequence")
+        checkpoint(self, player)
+        attempts = [(tick, primary, rider) for tick, primary, rider in bite_resistance_receipts(self)
+                    if tick > blinded_at]
+        self.assertTrue(attempts, "The lost Strength needs its independently stored natural bite")
+        expected = []
+        for tick, primary, rider in attempts:
+            self.assertTrue(primary["check"]["success"])
+            expected.append((tick, HIDDEN_BITE_CUE if hidden_attacker else BITE_CUE))
+            if not rider["resistance"]["success"]:
+                expected.append((tick, VENOM_CUE))
+        self.assertIn(VENOM_CUE, [line for _, line in expected])
+        disclosed = [event for frame in transcript_frames(player.transcript, start)
+                     if frame.get("state") is not None for event in combat(frame)["events"]]
+        self.assert_no_false_bite_flash(disclosed)
+        if hidden_attacker:
+            # A nearby unseen creature may have an anonymous reference. That
+            # is not knowledge of its identity and cannot license named prose.
+            silhouette, = [row["id"] for row in observation(current)["visible_actors"] if not row["name"]]
+            self.assertTrue(any(event["type"] == "unseen_ability" and event["caster"] == silhouette
+                                for event in disclosed), "The delivery must retain only an anonymous source")
+            self.assertFalse(any(event["type"] == "ability" and event["ability"]["id"] == BITE
+                                 for event in disclosed), "The hidden bite must not disclose the ability label")
+        else:
+            self.assertTrue(any(event["type"] == "ability" and event["caster"] in named
+                                and event["ability"]["id"] == BITE for event in disclosed))
+        live = bite_cues(live_user_cues(player, start))
+        history = [cue for cue in historical_cues(self.history_rows(player)) if cue[0] > blinded_at]
+        if other:
+            self.assertIsNone(self.request(other, {"type": "observe"})["error"])
+            self.assertEqual(bite_cues(live_user_cues(other, other_start)), [])
+            self.assertEqual(historical_cues(self.history_rows(other)), [])
+            other.stop(save=False)
+        self.stop_case(server, player)
+        self.assertEqual(live, expected, "a felt bite must name only a disclosed source")
+        # History labels an action by its entry/admission tick, not the
+        # delivery tick. Keep exact occurrence timing on the live transport;
+        # compare ordered lines and the enclosing 100-tick wait here.
+        self.assertEqual([line for _, line in history], [line for _, line in expected])
+        self.assertTrue(all(0 <= live_tick - entry_tick <= 100
+                            for (entry_tick, _), (live_tick, _) in zip(history, expected)),
+                        (history, expected))
 
     def test_unchanged_warrior_recovers_rattlesnake_loss_with_one_ordinary_potion_and_replays(self):
         package = restoration_package(self)
@@ -238,6 +420,7 @@ class RogueRestorationProcesses(ProcessTestCase):
                   if frame.get("state") is not None
                   and int(frame["state"]["revision"]) > int(initial["state"]["revision"])
                   for event in combat(frame)["events"]]
+        self.assert_no_false_bite_flash(events)
         venom = any(event["type"] == "ability" and event["ability"]["id"] == BITE
                     and event["caster"] == foe_id for event in events)
         died = any(event["type"] == "died" and event["actor"] == foe_id for event in events)
@@ -257,10 +440,13 @@ class RogueRestorationProcesses(ProcessTestCase):
             and event["caster"] == observation(initial)["self_target"] and event["target"] == foe_id
             and event["outcome"] == "applied" for event in events))
         attempts = bite_resistance_receipts(self)
-        self.assertEqual({rider["resistance"]["success"] for _, rider in attempts}, {False, True})
+        self.assertEqual({rider["resistance"]["success"] for _, _, rider in attempts}, {False, True})
         retained = 0
         resisted_damage = 0
-        for primary, rider in attempts:
+        poison_without_hp_damage = 0
+        expected_bite_cues = []
+        self.assertEqual(len({tick for tick, _, _ in attempts}), len(attempts))
+        for tick, primary, rider in attempts:
             self.assertEqual(primary["check"], {"actor": "user", "success": True, "opposed": False})
             self.assertIsNone(primary["resistance"])
             self.assertTrue(primary["target_rider_participated"])
@@ -268,6 +454,7 @@ class RogueRestorationProcesses(ProcessTestCase):
             self.assertIsNone(rider["ability"])
             self.assertEqual(rider["participation"], {"check": "none", "payload": {"kind": "target"}})
             resisted = rider["resistance"]["success"]
+            expected_bite_cues.append((tick, BITE_CUE))
             self.assertEqual(rider["resistance"], {"actor": "target", "success": resisted, "opposed": False})
             if resisted:
                 self.assertEqual(rider["result"], "unaffected")
@@ -278,6 +465,10 @@ class RogueRestorationProcesses(ProcessTestCase):
                 self.assertEqual(rider["result"], "applied")
                 self.assertEqual(rider["effects"], [{"kind": "lose_attribute", "attribute": "strength", "amount": 1}])
                 retained += 1
+                expected_bite_cues.append((tick, VENOM_CUE))
+                poison_without_hp_damage += int(
+                    not any(effect["kind"] == "damage" and effect["amount"] for effect in primary["effects"]))
+        self.assertGreater(poison_without_hp_damage, 0, "An absorbed blow can still deliver real venom")
         self.assertGreater(resisted_damage, 0, "Successful poison resistance must not erase bite damage")
         self.assertEqual(retained, 2)
         self.assertEqual(deficit, retained, "Retained loss must equal delivered, unresisted poison payloads")
@@ -285,6 +476,8 @@ class RogueRestorationProcesses(ProcessTestCase):
         self.assertGreater(injury(current), 0, "Fixed sample needs a real surviving injury")
         self.assertGreater(remaining, 200, "Pickup/drink must precede passive Health recovery")
         self.assertGreater(actor_creature(killed)["earned_progress"]["earned_xp"], 0)
+        bite_lines = bite_cues(live_user_cues(player, start))
+        seen_rows = self.history_rows(player)
         self.sample["phase"] = "restoration"
 
         # Actions use only current disclosed handles. Private saved IDs below
@@ -380,6 +573,13 @@ class RogueRestorationProcesses(ProcessTestCase):
         self.assertDisclosedStateEqual(reopened["state"], restored["state"])
         self.assertEqual(checkpoint(self, player), saved_after)
         self.assertEqual(self.restoration_history(player), [cues])
+        reopened_rows = self.history_rows(player)
+        # Include a refused poison payload in the same live fight. Count the
+        # primary sensations independently of the victim's actual Strength loss.
+        self.assertEqual(bite_lines, expected_bite_cues,
+                         "every delivered visible bite needs one sensory cue; only actual loss adds weakness")
+        self.assertEqual(historical_cues(seen_rows), expected_bite_cues)
+        self.assertEqual(historical_cues(reopened_rows), expected_bite_cues)
         # Only already disclosed neighboring cells choose this local round trip;
         # generated floor revisit/activation behavior has independent owners.
         for direction, x in (("west", -1), ("east", 1)):

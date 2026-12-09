@@ -1,8 +1,8 @@
 //! Item choices derived solely from the current disclosed inventory and anatomy.
 use std::borrow::Cow;
-use tor_protocol::{
-    Action, BucStatus, Direction, EquipmentSlot, ItemKnowledge, ItemTarget, ItemView, Observation,
-};
+use tor_protocol::disclosed_item_name as disclosed_name;
+pub use tor_protocol::disclosed_wear;
+use tor_protocol::{Action, Direction, EquipmentSlot, ItemTarget, ItemView, Observation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemOperation {
@@ -398,71 +398,6 @@ pub fn display_ground_name(ground: &tor_protocol::GroundItemView) -> Cow<'_, str
     }
 }
 
-/// Surface wear that was actually disclosed for this item.
-pub fn disclosed_wear(knowledge: ItemKnowledge) -> impl Iterator<Item = &'static str> {
-    [
-        knowledge
-            .condition
-            .corrosion
-            .filter(|&value| value > 0)
-            .map(|_| "rusted"),
-        knowledge
-            .condition
-            .armor_deterioration
-            .filter(|&value| value > 0)
-            .map(|_| "worn"),
-    ]
-    .into_iter()
-    .flatten()
-}
-
-fn disclosed_name(name: &str, knowledge: ItemKnowledge, charges: Option<u16>) -> Cow<'_, str> {
-    let mut label = String::new();
-    match knowledge.buc {
-        BucStatus::Unknown => {}
-        BucStatus::Uncursed => label.push_str("uncursed "),
-        BucStatus::Cursed => label.push_str("cursed "),
-    }
-    for wear in disclosed_wear(knowledge) {
-        label.push_str(wear);
-        label.push(' ');
-    }
-    if knowledge.condition.protected == Some(true) {
-        label.push_str("rust-protected ");
-    }
-
-    use std::fmt::Write as _;
-    let enchantment = knowledge.enchantments;
-    if let Some(armor) = enchantment.armor {
-        let _ = write!(label, "+{armor} ");
-    }
-    match (enchantment.hit, enchantment.damage) {
-        (Some(hit), Some(damage)) if hit == damage => {
-            let _ = write!(label, "{hit:+} ");
-        }
-        (hit, damage) => {
-            if let Some(hit) = hit {
-                let _ = write!(label, "{hit:+} hit ");
-            }
-            if let Some(damage) = damage {
-                let _ = write!(label, "{damage:+} damage ");
-            }
-        }
-    }
-    if let Some(potency) = enchantment.potency {
-        let _ = write!(label, "{potency:+} potency ");
-    }
-
-    if label.is_empty() && charges.is_none() {
-        return Cow::Borrowed(name);
-    }
-    label.push_str(name);
-    if let Some(charges) = charges {
-        let _ = write!(label, " [charges: {charges}]");
-    }
-    Cow::Owned(label)
-}
-
 pub fn map_item_name(item: &tor_protocol::MapItemAppearance) -> &str {
     item.presentation.as_ref().map_or(&item.name, object_name)
 }
@@ -485,6 +420,7 @@ pub fn zap_cell_action(
 #[cfg(test)]
 mod name_tests {
     use super::*;
+    use tor_protocol::{BucStatus, ItemKnowledge};
 
     #[test]
     fn labels_distinguish_unknown_and_known_zero() {

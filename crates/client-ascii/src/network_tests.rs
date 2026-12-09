@@ -6,6 +6,7 @@ fn queued_run_step() -> Command {
         epoch: 0,
     };
     Command::Request {
+        chart_attempt: None,
         context: stream.clone(),
         request: Box::new(Request::Command {
             context: InputContext {
@@ -543,6 +544,7 @@ async fn queued_request_after_context_change(change: QueuedChange) {
     for _ in 0..if advancement { 2 } else { 1 } {
         commands
             .send(Command::Request {
+                chart_attempt: None,
                 context: obsolete.clone(),
                 request: Box::new(Request::Command {
                     context: InputContext {
@@ -616,6 +618,7 @@ async fn queued_request_after_context_change(change: QueuedChange) {
     if advancement {
         commands
             .send(Command::Request {
+                chart_attempt: None,
                 context: current.clone(),
                 request: Box::new(Request::Command {
                     context: InputContext {
@@ -643,6 +646,7 @@ async fn queued_request_after_context_change(change: QueuedChange) {
     }
     commands
         .send(Command::Request {
+            chart_attempt: None,
             context: current,
             request: Box::new(Request::History {
                 before: None,
@@ -939,6 +943,32 @@ fn chart_terminal_failure_reaches_ui_even_when_next_message_is_unrelated() {
     assert_eq!(state.reset_snapshot().unwrap(), initial);
 }
 
+#[test]
+fn delayed_old_chart_error_cannot_publish_an_empty_new_load() {
+    use tor_client_common::charts::{ChartInput, ChartPages};
+    let snapshot = timeout_chart_snapshot();
+    let state = tor_client_common::ClientState::from_snapshot(snapshot).unwrap();
+    let mut charts = ChartPages::default();
+    charts
+        .request(ChartInput::Select(chart_pages::ChartKind::Monsters), &state)
+        .unwrap();
+    let query = charts.next_query().unwrap();
+    charts.set_local_attempt(2);
+    charts.bind(&query, "chart-new", &state).unwrap();
+    let old = ServerMessage::Error {
+        scope: ErrorScope::Attached {
+            context: state.reply_context(),
+        },
+        request_id: Some("chart-old".into()),
+        code: ErrorCode::StorageFailure,
+        message: "Old chart failed".into(),
+    };
+    let (tx, rx) = mpsc::sync_channel(8);
+    publish_chart_result(true, &charts, &old, &tx).unwrap();
+    assert!(charts.pending("chart-new", &query));
+    assert!(rx.try_recv().is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn silent_chart_continuation_timeout_notifies_ui_without_disconnecting_or_sending_actions() {
     use chart_pages::*;
@@ -1052,7 +1082,9 @@ async fn silent_chart_continuation_timeout_notifies_ui_without_disconnecting_or_
     else {
         panic!("chart query")
     };
-    let expected_query = expected_query.clone();
+    let mut expected_query = expected_query.clone();
+    expected_query.cursor = Some(1);
+    connection.charts.set_local_attempt(7);
     connection.request(request).await.unwrap();
     let (events, received) = mpsc::sync_channel(64);
     let mut shown = (None, false);
@@ -1081,7 +1113,10 @@ async fn silent_chart_continuation_timeout_notifies_ui_without_disconnecting_or_
     continuation_seen.await.unwrap();
     let cancelled = tokio::task::spawn_blocking(move || loop {
         match received.recv_timeout(Duration::from_secs(2)).unwrap() {
-            Event::ChartCancelled(query) => break query,
+            Event::ChartCancelled { query, attempt } => {
+                assert_eq!(attempt, Some(7));
+                break query;
+            }
             Event::Palette(_) => {}
             _ => panic!("unexpected chart continuation presentation"),
         }
