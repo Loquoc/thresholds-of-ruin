@@ -1,4 +1,5 @@
 //! Witnessed ordered availability: reuse only under a complete unchanged witness.
+use super::PreparationAvailability;
 use crate::{ActorId, Game};
 use tor_world::{Location, Position, RegionId};
 
@@ -16,7 +17,8 @@ fn game() -> Game {
 fn check(game: &Game) -> (bool, bool, bool) {
     let before = crate::diagnostics::work_counts().preparation_validation_reuses;
     let preparation = game.preparation(OWNER).expect("pending work");
-    let witnessed = game.witnessed_preparation_still_available(OWNER, preparation);
+    let witnessed = game.witnessed_preparation_availability(OWNER, preparation)
+        == PreparationAvailability::Available;
     let reused = crate::diagnostics::work_counts().preparation_validation_reuses > before;
     let canonical = game.preparation_still_available(preparation, None);
     (witnessed, reused, canonical)
@@ -129,6 +131,28 @@ fn each_witness_component_alone_forces_a_canonical_check() {
             "{name}: re-recorded"
         );
     }
+}
+
+#[test]
+fn preparation_reach_failure_retains_the_admitted_aim_without_reusing_success() {
+    let mut game = game();
+    assert_eq!(check(&game), (true, false, true));
+    assert_eq!(check(&game), (true, true, true));
+    let far = walkable_away_from(&game, game.actors[&OWNER].location);
+    game.actors.get_mut(&TARGET).unwrap().location = far;
+    let preparation = game.preparation(OWNER).unwrap();
+    let aim = preparation.plan.as_ability().unwrap().invocation.aim;
+    let before = crate::diagnostics::work_counts().preparation_validation_reuses;
+    for _ in 0..2 {
+        assert_eq!(
+            game.witnessed_preparation_availability(OWNER, preparation),
+            PreparationAvailability::MeleeOutOfReach(aim),
+        );
+    }
+    assert_eq!(
+        crate::diagnostics::work_counts().preparation_validation_reuses,
+        before
+    );
 }
 
 #[test]

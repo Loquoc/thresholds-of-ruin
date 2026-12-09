@@ -6,6 +6,7 @@ mod haste_dose;
 pub use haste_dose::HasteDoseOutcome;
 pub(crate) use haste_dose::{haste_dose_conditions_valid, valid_haste_turn_ticks};
 mod execution;
+pub(crate) use execution::PreparationAvailability;
 mod flight_aim;
 mod invocation;
 pub use flight_aim::FlightAim;

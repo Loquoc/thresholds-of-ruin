@@ -573,12 +573,22 @@ impl Game {
                 (Some(action), outcome)
             }
         };
-        if intention.origin == IntentionOrigin::Human && matches!(outcome, Err(GameError::Blocked))
-        {
-            if let (Some(Action::Move(direction)), Some(context)) =
-                (&action, intention.movement_context)
-            {
-                self.narrate_disclosed_step_refusal(actor, *direction, context);
+        if intention.origin == IntentionOrigin::Human {
+            match (&action, &outcome) {
+                (Some(Action::Move(direction)), Err(GameError::Blocked)) => {
+                    if let Some(context) = intention.movement_context {
+                        self.narrate_disclosed_step_refusal(actor, *direction, context);
+                    }
+                }
+                (
+                    Some(Action::UseAbility { invocation, .. }),
+                    Err(GameError::Rule(crate::abilities::RuleError::MeleeOutOfReach)),
+                ) => {
+                    if let Some(cue) = self.disclosed_melee_refusal(actor, invocation.aim) {
+                        self.narrate_gameplay(actor, cue);
+                    }
+                }
+                _ => {}
             }
         }
         self.intentions.entries.remove(&actor);
@@ -587,6 +597,39 @@ impl Game {
             action,
             outcome,
         })
+    }
+
+    /// Describe proven melee reach failure only after matching the invocation
+    /// reference with current disclosure. Do not infer who moved.
+    pub(crate) fn disclosed_melee_refusal(
+        &self,
+        actor: ActorId,
+        aim: crate::abilities::AbilityAim,
+    ) -> Option<String> {
+        use crate::abilities::AbilityAim;
+
+        let name = match aim {
+            AbilityAim::ActorTarget { target } if target != actor => {
+                self.actors.get(&actor).and_then(|observer| {
+                    if crate::hallucination_clock::hallucination_instance(observer).is_some() {
+                        return None;
+                    }
+                    let subject = self.actors.get(&target)?;
+                    let name = crate::observation::projected_actor_name(observer, subject);
+                    (!name.is_empty()).then_some(name)
+                })
+            }
+            AbilityAim::ContactTarget { .. } => None,
+            _ => return None,
+        };
+        let cue = name
+            .map(|name| format!("The {name} is out of reach before you strike."))
+            .filter(|line| {
+                line.len() <= crate::scripting::MAX_TEXT_BYTES
+                    && !line.chars().any(char::is_control)
+            })
+            .unwrap_or_else(|| "Your target is out of reach before you strike.".to_owned());
+        Some(cue)
     }
 
     /// Name only a disclosed obstacle on the exact admitted one-cell step.

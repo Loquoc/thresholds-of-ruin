@@ -346,7 +346,8 @@ fn selected_weapon_publication_forces_a_canonical_preparation_check() {
     let check = |game: &Game| {
         let before = crate::diagnostics::work_counts().preparation_validation_reuses;
         let preparation = game.preparation(ActorId(1)).unwrap();
-        let available = game.witnessed_preparation_still_available(ActorId(1), preparation);
+        let available = game.witnessed_preparation_availability(ActorId(1), preparation)
+            == PreparationAvailability::Available;
         assert_eq!(
             available,
             game.preparation_still_available(preparation, None)

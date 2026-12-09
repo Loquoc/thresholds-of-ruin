@@ -9,6 +9,39 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ## Server fixes
 
+### Visible melee interruptions do not explain why the attack failed
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
+`3461c52d`, use the authored dungeon-loop test package with the guard controlled
+externally. While the actors are adjacent, have one use basic melee and the
+other take one ordinary step away while remaining visible. Reproduce both a
+queued strike and a strike whose wind-up has already started. Both retire the
+work without an actual strike, but the attacker only receives the generic
+failure and History lacks a reason.
+
+Retain the authoritative reach failure and check the same disclosure domain
+at the time of interruption. Name a still-perceived target only when the
+existing disclosure permits it. A move into darkness keeps generic feedback,
+and a completed miss still resolves as a combat outcome. The actor-scoped
+reason is verified both live and after reopening a journal without scenario
+sources or checkpoints. The changed narration requires a save-format
+cutover for affected existing journals; no new wire message is needed.
+
+### Sight can return after a potion without a message
+
+[Issue #134](https://github.com/Loquoc/thresholds-of-ruin/issues/134). On
+`3461c52d`, the Rogue utility potion encounter gives the player blindness.
+Extra healing or see-invisible can remove it and restore usable sight, but
+neither live feedback nor History explains that sight returned.
+
+Report only a committed self-effect that actually restores effective sight.
+Do not announce a cure when the player was already sighted or a different
+restriction still blocks vision. The message does not change identification:
+an unknown see-invisible potion keeps its randomized appearance. The message
+is retained after source-free
+journal replay and needs a save-format cutover for affected existing saves.
+This covers sight recovery, not the full range of potion and zap feedback.
+
 ### Waiting broadcast can crash after multiple clients disconnect
 
 Linux CI reproduced a simulation-thread panic at WebSocket shutdown in

@@ -157,16 +157,17 @@ struct Scope {
 impl Game {
     /// Ordered resolution's availability check. Equal to
     /// [`Game::preparation_still_available`] with no supplied sight.
-    pub(crate) fn witnessed_preparation_still_available(
+    pub(crate) fn witnessed_preparation_availability(
         &self,
         owner: ActorId,
         preparation: &Preparation,
-    ) -> bool {
+    ) -> crate::abilities::PreparationAvailability {
+        use crate::abilities::PreparationAvailability::Available;
         let Some(witness) = self
             .preparation_validity_scope(owner, preparation)
             .and_then(|scope| self.preparation_validity_witness(&scope))
         else {
-            return self.preparation_still_available(preparation, None);
+            return self.preparation_availability(preparation, None);
         };
         // A matching entry records an available result.
         let reused = self
@@ -182,10 +183,11 @@ impl Game {
                 self.preparation_still_available(preparation, None),
                 "witnessed preparation availability diverged for {owner:?}: {witness:?}"
             );
-            return true;
+            return Available;
         }
-        if !self.preparation_still_available(preparation, None) {
-            return false;
+        let availability = self.preparation_availability(preparation, None);
+        if availability != Available {
+            return availability;
         }
         self.store_preparation_validity(
             owner,
@@ -195,7 +197,7 @@ impl Game {
                 content: std::sync::Arc::downgrade(&self.content),
             },
         );
-        true
+        Available
     }
 
     /// Exhaustive matching makes every new plan or reach kind choose explicitly.

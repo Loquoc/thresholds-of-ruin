@@ -196,14 +196,35 @@ impl Game {
             .expect("borrowed work has not crossed a mutation");
         crate::diagnostics::preparation_validation_evaluation();
         crate::diagnostics::preparation_validation_kind(preparation.active, completion_due);
-        let available = {
+        use crate::abilities::PreparationAvailability;
+        let availability = {
             let _span = crate::diagnostics::spans::span("preparation_live_validation");
-            self.witnessed_preparation_still_available(id, preparation)
+            self.witnessed_preparation_availability(id, preparation)
         };
-        if !available || self.physics.displaced.contains(&id) {
+        let displaced = self.physics.displaced.contains(&id);
+        if availability != PreparationAvailability::Available || displaced {
+            // Only here read disclosure. A lost contact, unlike a real miss or a
+            // known reach failure, does not support a more specific explanation.
+            let cue = match availability {
+                PreparationAvailability::MeleeOutOfReach(aim)
+                    if !displaced && preparation.intention.is_some() && !self.is_ai(id) =>
+                {
+                    let reference = self
+                        .actor_disclosure(id, aim.target(id))
+                        .ok()
+                        .and_then(crate::perception::ActorDisclosure::reference);
+                    (reference == Some(aim.reference()))
+                        .then(|| self.disclosed_melee_refusal(id, aim))
+                        .flatten()
+                }
+                _ => None,
+            };
             let mut outcome = self.actor_outcome(id)?;
             outcome.interrupt(crate::lifecycle::Interruption::Discard, self.tick)?;
             self.apply_outcome(outcome)?;
+            if let Some(cue) = cue {
+                self.narrate_gameplay(id, cue);
+            }
             return Ok(PreparationStep::NextActor);
         }
         if !preparation.active {
@@ -520,7 +541,31 @@ impl Game {
                 self.finish_item_work(id, &resolved.plan, resolved.intention, false, source)?;
             }
             Work::Read { .. } | Work::Drink { .. } | Work::Eat { .. } => {
+                // A removed condition does not prove usable sight was restored:
+                // another source can still suppress it. Read effective sight
+                // around the committed self-effect, without projecting a scene.
+                let could_restore_sight =
+                    matches!(resolved.plan, crate::abilities::Plan::Drink { .. })
+                        && resolved
+                            .plan
+                            .on_success()
+                            .iter()
+                            .any(|effect| matches!(effect, PlannedEffect::RemoveCondition { .. }))
+                        && self
+                            .creature(id)
+                            .is_some_and(|owner| !owner.derived().perception.sight);
                 let outcome = self.resolve_consumed_item(&resolved)?;
+                let restored_sight = could_restore_sight
+                    && outcome.outcome.actor == id
+                    && outcome.outcome.target == id
+                    && outcome
+                        .outcome
+                        .effects
+                        .iter()
+                        .any(|effect| matches!(effect, ResolvedEffect::RemoveCondition { .. }))
+                    && self
+                        .creature(id)
+                        .is_some_and(|owner| owner.derived().perception.sight);
                 self.finish_item_work(
                     id,
                     &resolved.plan,
@@ -551,6 +596,8 @@ impl Game {
                     self.narrate_read_effects(id, &outcome.outcome)?;
                 } else if let Some(before) = strength_before {
                     self.narrate_strength_dose(id, before, &outcome.outcome);
+                } else if restored_sight {
+                    self.narrate_gameplay(id, "Your sight returns.".into());
                 }
             }
             Work::Equip { .. }
