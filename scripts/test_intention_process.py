@@ -565,74 +565,6 @@ class IntentionProcesses(ProcessTestCase):
         self.assertSpectatorStateEqual(resolved_watch["state"], resolved["state"])
         self.assertEqual(resolved_watch["intentions"], [])
 
-
-class IntentionNativeProcesses(ProcessTestCase):
-    graphical = True
-
-    def test_completed_action_clears_queue_and_refreshes_presented_status(self):
-        self.server(scenario="travel")
-        window, initial = self.window()
-        completed = self.key(window, "wait")
-        self.assertEqual(completed["intentions"], [])
-        self.assertIsNone(completed["action_hint"])
-        self.assertEqual(completed["status"], "")
-        previous = {entry["id"] for entry in initial["history"]}
-        def committed_wait(frame):
-            return any(entry["id"] not in previous
-                       and entry["actor"] == initial["state"]["observation"]["actor"]
-                       and entry["content"].get("event") == {"type": "waited"}
-                       for entry in frame["history"])
-        if not committed_wait(completed):
-            completed = self.ascii_frame(window, committed_wait)
-        actions = [entry for entry in completed["history"]
-                   if entry["id"] not in previous and entry["content"]["type"] == "action"]
-        self.assertEqual(len(actions), 1)
-        self.assertEqual(actions[0]["content"]["event"], {"type": "waited"})
-        self.assertEqual(actions[0]["tick"], initial["state"]["observation"]["tick"])
-        self.assertEqual(completed["intentions"], [])
-        self.assertIsNone(completed["action_hint"])
-        self.assertEqual(completed["status"], "")
-
-    def test_native_resume_and_cancel_keys_preserve_original_queue_identity(self):
-        self.server(wizard=True)
-        wizard = self.wizard()
-        self.wizard_command(wizard, "actor 75 1 2 1 0")
-        self.client()  # Keep actor 1 due, so actor 2's work remains queued.
-        second, _ = self.client(WIZARD_TOKEN, actor=2)
-        accepted = self.command(second, {"type": "act", "action": {"type": "wait"}})
-        identity = accepted["intentions"][0]["intention"]
-        self.request(second, {"type": "release_control"})
-        self.frame(second, lambda frame: lifecycle(frame, identity, "suspended"))
-        second.stop()
-        window = self.launch("tor-client-ascii", ["--connect", self.address, "--actor", "2",
-            "--report-frames"], token=WIZARD_TOKEN)
-        initial = self.ascii_frame(window, lambda frame: frame["state"] is not None
-            and frame["has_control"] and not frame["busy"])
-        self.assertEqual(initial["intentions"][0]["intention"], identity)
-        self.assertEqual(initial["intentions"][0]["phase"], "suspended")
-        self.assertIn("F8 resume", initial["action_hint"])
-        key = self.native_keys(window)
-        key("F8", True)
-        try:
-            resumed = self.ascii_frame(window, lambda frame: not frame["busy"]
-                and any(status["intention"] == identity and status["phase"] == "queued"
-                        for status in (frame.get("intentions") or [])))
-        finally:
-            key("F8", False)
-        self.assertEqual(resumed["state"], initial["state"])
-        self.assertIn("F9 cancel", resumed["action_hint"])
-        key("F9", True)
-        try:
-            cancelled = self.ascii_frame(window, lambda frame: not frame["busy"]
-                and frame.get("intentions") == [])
-        finally:
-            key("F9", False)
-        self.assertEqual(cancelled["state"], initial["state"])
-        self.assertEqual(cancelled["history"], initial["history"])
-        self.assertIsNone(cancelled["action_hint"])
-
-
-class MeleeCompletionProcesses(ProcessTestCase):
     def combat_pair(self, case, *, dark_landing=False, forced_miss=False):
         package = self.directory / case
         shutil.copytree(ROOT / "scenarios/tests/dungeon-loop", package)
@@ -773,3 +705,68 @@ class MeleeCompletionProcesses(ProcessTestCase):
         self.assertEqual(visible["position"], aim["position"])
         self.assertEqual([f["event"]["outcome"] for f in facts if f["kind"] == "combat"], ["miss"])
         self.assertFalse(any(f["kind"] in ("user_message", "own_work_changed") for f in facts))
+
+class IntentionNativeProcesses(ProcessTestCase):
+    graphical = True
+
+    def test_completed_action_clears_queue_and_refreshes_presented_status(self):
+        self.server(scenario="travel")
+        window, initial = self.window()
+        completed = self.key(window, "wait")
+        self.assertEqual(completed["intentions"], [])
+        self.assertIsNone(completed["action_hint"])
+        self.assertEqual(completed["status"], "")
+        previous = {entry["id"] for entry in initial["history"]}
+        def committed_wait(frame):
+            return any(entry["id"] not in previous
+                       and entry["actor"] == initial["state"]["observation"]["actor"]
+                       and entry["content"].get("event") == {"type": "waited"}
+                       for entry in frame["history"])
+        if not committed_wait(completed):
+            completed = self.ascii_frame(window, committed_wait)
+        actions = [entry for entry in completed["history"]
+                   if entry["id"] not in previous and entry["content"]["type"] == "action"]
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0]["content"]["event"], {"type": "waited"})
+        self.assertEqual(actions[0]["tick"], initial["state"]["observation"]["tick"])
+        self.assertEqual(completed["intentions"], [])
+        self.assertIsNone(completed["action_hint"])
+        self.assertEqual(completed["status"], "")
+
+    def test_native_resume_and_cancel_keys_preserve_original_queue_identity(self):
+        self.server(wizard=True)
+        wizard = self.wizard()
+        self.wizard_command(wizard, "actor 75 1 2 1 0")
+        self.client()  # Keep actor 1 due, so actor 2's work remains queued.
+        second, _ = self.client(WIZARD_TOKEN, actor=2)
+        accepted = self.command(second, {"type": "act", "action": {"type": "wait"}})
+        identity = accepted["intentions"][0]["intention"]
+        self.request(second, {"type": "release_control"})
+        self.frame(second, lambda frame: lifecycle(frame, identity, "suspended"))
+        second.stop()
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--actor", "2",
+            "--report-frames"], token=WIZARD_TOKEN)
+        initial = self.ascii_frame(window, lambda frame: frame["state"] is not None
+            and frame["has_control"] and not frame["busy"])
+        self.assertEqual(initial["intentions"][0]["intention"], identity)
+        self.assertEqual(initial["intentions"][0]["phase"], "suspended")
+        self.assertIn("F8 resume", initial["action_hint"])
+        key = self.native_keys(window)
+        key("F8", True)
+        try:
+            resumed = self.ascii_frame(window, lambda frame: not frame["busy"]
+                and any(status["intention"] == identity and status["phase"] == "queued"
+                        for status in (frame.get("intentions") or [])))
+        finally:
+            key("F8", False)
+        self.assertEqual(resumed["state"], initial["state"])
+        self.assertIn("F9 cancel", resumed["action_hint"])
+        key("F9", True)
+        try:
+            cancelled = self.ascii_frame(window, lambda frame: not frame["busy"]
+                and frame.get("intentions") == [])
+        finally:
+            key("F9", False)
+        self.assertEqual(cancelled["state"], initial["state"])
+        self.assertEqual(cancelled["history"], initial["history"])
+        self.assertIsNone(cancelled["action_hint"])
