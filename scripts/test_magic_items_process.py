@@ -5,6 +5,7 @@ paid-choice UI recovery, spectator presentation and one retained device plan.
 """
 from contextlib import closing
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -58,7 +59,7 @@ def settled(frame):
 POLYMORPH_CHANGE_CUE = "You see a figure change shape."
 
 
-def polymorph_outcome_lines(client, start):
+def user_message_outcome_lines(client, start):
     for raw in client.transcript[start:]:
         if not raw.startswith("{"):
             continue
@@ -277,7 +278,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNone(interactions(learned)["identification"])
         self.assertTrue(all(item["identified"] for item in items(learned, "wand")))
         renamed = next(item["name"] for item in items(learned, "wand") if item["id"] == first["id"])
-        cue = f'You identify the {first["name"]}: {renamed}.'
+        cue = f'You identify the {first["name"]}: {renamed} [charges: 3].'
         self.assertEqual(reply.count(cue), 1, reply)
         history = text.command("history")
         self.assertEqual(history.count(cue), 1, history)
@@ -341,13 +342,13 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                          polymorph.FORM if fits else polymorph.BASE)
         self.assertEqual(items(after, "wand")[0]["identified"], lit and fits)
 
-        live = list(polymorph_outcome_lines(owner, mark))
+        live = list(user_message_outcome_lines(owner, mark))
         self.assertEqual(live.count(POLYMORPH_CHANGE_CUE), int(lit and fits), live)
         self.snapshot(caster_viewer)
         self.snapshot(other_viewer)
-        self.assertEqual(list(polymorph_outcome_lines(caster_viewer, caster_watch_mark)).count(POLYMORPH_CHANGE_CUE),
+        self.assertEqual(list(user_message_outcome_lines(caster_viewer, caster_watch_mark)).count(POLYMORPH_CHANGE_CUE),
                          int(lit and fits))
-        self.assertNotIn(POLYMORPH_CHANGE_CUE, list(polymorph_outcome_lines(other_viewer, other_watch_mark)))
+        self.assertNotIn(POLYMORPH_CHANGE_CUE, list(user_message_outcome_lines(other_viewer, other_watch_mark)))
         self.assertTrue(all(polymorph.RAY_RECIPIENT_NAME not in line and polymorph.FORM not in line for line in live))
         owner.stop(save=False)
         caster_viewer.stop(save=False)
@@ -743,7 +744,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertNotIn('"type":"combat_diagnostics"', "".join(owner.transcript).replace(" ", ""))
         self.polymorph_diagnostic_sample = sample
 
-    def armor_package(self):
+    def armor_package(self, *, peer=False):
         package = self.package()
         path = package / "scenario.toml"
         manifest = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -760,6 +761,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         manifest["appearance_pools"].update({"armor_pages": {"appearances": [{"name": "indigo page"}]}, "enchant_pages": {"appearances": [{"name": "silver page"}]}})
         # These items must begin unexamined; starting gear is fully known.
         manifest["characters"][0]["known_identities"] = ["item.armor.mail"]
+        if peer:
+            manifest["creatures"]["species"]["figure"]["behavior"].update(disposition="passive", idle="wait")
         path.write_text(toml_source(manifest), encoding="utf-8")
         region_path = package / "regions/1.toml"
         region = tomllib.loads(region_path.read_text(encoding="utf-8"))
@@ -768,6 +771,10 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             for i, (name, quantity) in enumerate(
                 [("mail", 1), ("mail", 1), ("armor_identify", 1), ("armor_enchant", 2)], 10)
         ]
+        if peer:
+            creature = dict(manifest["characters"][0]["creature"], name="partner",
+                            corpse_identity="item.corpse.fixture.partner")
+            region["actors"] = [{"id": 2, "at": [1, 3, 0], "controller": "ai", "creature": creature}]
         region_path.write_text(toml_source(region), encoding="utf-8")
         validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                    capture_output=True, text=True, encoding="utf-8", timeout=30)
@@ -799,7 +806,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
 
     @non_graphical
     def test_text_cursed_armor_enchantment_and_source_free_reopen(self):
-        package = self.armor_package()
+        package = self.armor_package(peer=True)
         server = self.server("--checkpoint-interval", 1, scenario=package)
         probe, _ = self.client(observe=True)
         text, _ = self.adventure()
@@ -815,6 +822,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             output = text.until(lambda line: expected in line.lower())
             output += text.until(lambda line: line == "> ")
             return output
+        def knowledge(frame, item):
+            return next(armor["knowledge"] for armor in items(frame, "armor") if armor["id"] == item)
         def row(frame, item):
             return next(r for r in interactions(frame)["inventory"] if r["item"] == item)
         self.assertIsNone(row(initial, worn)["known_cursed"])
@@ -833,15 +842,37 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         worn_label, = [label for label in options if label.endswith(f" (#{worn})")]
         self.assertTrue(worn_label.startswith("cursed "), prompt)
         self.assertIn(f"ring mail (#{spare})", options)
-        said("identify #" + worn, "you identify the ring mail")
+        spectator_live, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        spectator_start = len(spectator_live.transcript)
+        other_live, _ = self.client(observe=True, actor=2)
+        other_mark = len(other_live.transcript)
+        start = len(text.transcript)
+        said("identify #" + worn, "you identify ")
+        cue, = [line for line in text.transcript[start:] if line.startswith("You identify ")]
+        generic = "You identify the ring mail."
+        # The read barrier drains earlier outcomes on the same connection.
+        self.assertIsNone(self.request(spectator_live, {"type": "observe"})["error"])
+        self.assertEqual([line for line in user_message_outcome_lines(spectator_live, spectator_start)
+                          if line.startswith("You identify ")], [generic])
+        spectator_live.stop(save=False)
+        self.assertIsNone(self.request(other_live, {"type": "observe"})["error"])
+        self.assertFalse(any(line.startswith("You identify ")
+                             for line in user_message_outcome_lines(other_live, other_mark)))
+        other_live.stop(save=False)
         identified = self.snapshot(probe)
         self.assertIsNotNone(row(identified, worn)["known_equipment"])
         self.assertEqual(row(identified, worn)["known_protected"], False)
         self.assertIsNone(row(identified, spare)["known_equipment"])
+        self.assertEqual(knowledge(identified, spare), knowledge(initial, spare))
+        before_enchant = int(knowledge(identified, worn)["enchantments"]["armor"])
+        self.assertEqual(knowledge(failed, worn)["enchantments"]["armor"], before_enchant)
+        self.assertEqual(knowledge(identified, worn)["condition"]["protected"], False)
         said("read silver page", "finish reading the silver page")
         enchanted = self.snapshot(probe)
         self.assertFalse(row(enchanted, worn)["known_cursed"])
         self.assertNotEqual(row(identified, worn)["known_equipment"], row(enchanted, worn)["known_equipment"])
+        after_enchant = int(knowledge(enchanted, worn)["enchantments"]["armor"])
+        self.assertNotEqual(after_enchant, before_enchant)
         remaining = next(i for i in items(enchanted, "scroll") if i["id"] == enchant)
         self.assertEqual(remaining["quantity"], "1")
         self.assertFalse(remaining["identified"])
@@ -853,11 +884,20 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         probe.stop()
         server.stop(save=False)
         shutil.rmtree(package)
+        self.assertFalse(package.exists())
         self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
         probe, restored = self.client(observe=True)
         restored_text, _ = self.text_client(observe=True)
         history = restored_text.command("history")
-        self.assertEqual(history.count("You identify the ring mail."), 1, history)
+        self.assertEqual(history.count(cue), 1, history)
+        # History must echo the instance at Identify time, not its now-uncursed
+        # and enchanted state after the restore.
+        self.assertRegex(cue, r"\bcursed\b")
+        self.assertRegex(cue, r"\bnot rust(?:[- ]protected|proof)\b")
+        self.assertEqual(re.findall(r"[+\-]\d+", cue), [f"{before_enchant:+d}"])
+        self.assertNotIn("potency", cue)
+        self.assertNotRegex(cue, rf"(?<![+\-\d]){re.escape(f'{after_enchant:+d}')}(?!\d)")
+        self.assertNotRegex(cue, r"\buncursed\b")
         self.assertEqual(interactions(restored)["inventory"], interactions(removed)["inventory"])
         self.assertEqual(items(restored, "armor"), items(removed, "armor"))
         remembered = next(item for item in items(restored, "armor") if item["id"] == worn)
@@ -869,6 +909,44 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(untouched["knowledge"]["buc"], "item.buc.unknown")
         self.assertIsNone(untouched["knowledge"]["enchantments"]["armor"])
         spectator, hidden = self.client(SPECTATOR_TOKEN, observe=True)
+
+        def exchange(client, request, expected):
+            client.write(json.dumps({"type": "request", "request": request}))
+            frame = self.frame(client, lambda f: (f.get("message") or {}).get("type") == expected)
+            ready = self.frame(client, lambda f: f["type"] == "ready")
+            self.assertIsNone(ready["error"])
+            return frame["message"]
+
+        def identify_lines(page):
+            return [(row["id"], line) for row in page["entries"] for line in row.get("narration", [])
+                    if line.startswith("You identify ")]
+
+        # Current pages, a repair snapshot, and pagination through the named
+        # branch all select one rendering of the same frozen journal entry.
+        entry_ids = []
+        for client, attached, expected in ((probe, restored, cue), (spectator, hidden, generic)):
+            self.assertEqual([line for _, line in identify_lines({"entries": attached["history"]})],
+                             [expected])
+            page = exchange(client, {"type": "history", "before": None, "limit": 100}, "history")["page"]
+            (entry_id, line), = identify_lines(page)
+            self.assertEqual(line, expected)
+            entry_ids.append(entry_id)
+            reset = exchange(client, {"type": "snapshot"}, "snapshot")["snapshot"]
+            self.assertEqual(identify_lines(reset["history"]), [(entry_id, expected)])
+            self.assertNotEqual(page["entries"][-1]["id"], entry_id)
+            branch = exchange(client, {"type": "history_branch", "branch": reset["branch"],
+                                       "before": page["entries"][-1]["id"], "limit": 100}, "history")
+            self.assertEqual(identify_lines(branch["page"]), [(entry_id, expected)])
+        self.assertEqual(entry_ids[0], entry_ids[1])
+        other, attached = self.client(observe=True, actor=2)
+        self.assertEqual(identify_lines({"entries": attached["history"]}), [])
+        branched = exchange(other, {"type": "history_branch", "branch": attached["branch"],
+                                    "before": None, "limit": 100}, "history")
+        self.assertEqual(identify_lines(branched["page"]), [])
+        denied = self.request(other, {"type": "history_branch", "branch": attached["branch"],
+                                      "before": entry_ids[0], "limit": 100})
+        self.assertIn("InvalidAnchor", denied["error"])
+
         for item in interactions(hidden)["inventory"]:
             self.assertIsNone(item["known_cursed"])
             self.assertIsNone(item["known_protected"])
@@ -1281,7 +1359,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         first, second = items(identified, "wand")
         self.assertIsNone(identified["identification"])
         old_name = next(item["name"] for item in items(restored, "wand") if item["id"] == second["id"])
-        cue = f'You identify the {old_name}: {second["name"]}.'
+        cue = f'You identify the {old_name}: {second["name"]} [charges: 3].'
         self.assertEqual(identified["messages"]["turn"].count(cue), 1, identified["messages"])
         self.assertEqual(charges(identified, second["id"]), 3)
         self.assertIsNone(charges(identified, first["id"]))

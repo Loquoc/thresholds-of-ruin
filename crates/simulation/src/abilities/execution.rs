@@ -336,14 +336,13 @@ impl Game {
             self.provoke_from_strike(&outcome, receipt, awareness)?;
             return Ok(outcome);
         }
-        if self
-            .content
-            .rules()
-            .ability(&ability.ability)
-            .is_some_and(|definition| {
-                definition.interaction == crate::rules::Interaction::HostileToTarget
-            })
-        {
+        let definition = self.content.rules().ability(&ability.ability);
+        let narrate_bite = ability.actor != ability.target
+            && self.combat.characters.contains(&ability.target)
+            && definition.is_some_and(super::contact_narration::is_natural_bite);
+        if definition.is_some_and(|definition| {
+            definition.interaction == crate::rules::Interaction::HostileToTarget
+        }) {
             self.release_control_hold(ability.target)?;
         }
         let hold_damage = progress.hold_binding().and_then(|binding| {
@@ -400,6 +399,10 @@ impl Game {
         {
             progress.record_successful_primary(index);
         }
+        let felt_bite =
+            narrate_bite && primary.selected_branch == Some(crate::rules::RiderTrigger::Success);
+        let mut weakened =
+            felt_bite && super::contact_narration::committed_target_weakness(&primary.outcome);
         if let Some(branch) = primary.selected_branch {
             if let Some(execution) = hold_damage {
                 self.advance_linked_hold(
@@ -437,7 +440,7 @@ impl Game {
                     continue;
                 }
                 crate::diagnostics::rider_resolution();
-                let (_, rider_receipt) = self.resolve_batch_in_transaction(
+                let (rider_result, rider_receipt) = self.resolve_batch_in_transaction(
                     ResolutionPlan::Rider {
                         ability,
                         rider,
@@ -457,6 +460,8 @@ impl Game {
                         disclosure_origin: &mut disclosure_origin,
                     },
                 )?;
+                weakened |= felt_bite
+                    && super::contact_narration::committed_target_weakness(&rider_result.outcome);
                 progress.record_created_hold(
                     rider_receipt.created_hold(),
                     crate::sequence::HoldCreationSite {
@@ -470,6 +475,9 @@ impl Game {
             }
         }
         self.seal_participant_events()?;
+        if felt_bite {
+            self.narrate_felt_bite(primary_receipt, &primary.outcome, weakened)?;
+        }
         self.provoke_from_strike(&primary.outcome, primary_receipt, awareness)?;
         Ok(primary.outcome)
     }

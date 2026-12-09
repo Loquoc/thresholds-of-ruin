@@ -442,6 +442,27 @@ fn can_learn_identification_facts(owner: &crate::Actor, id: ItemId, item: &crate
             || owner.known_charges.contains(&id))
 }
 
+/// Once the identity is disclosed, zero-valued fields only belong in the
+/// label when that item actually has the corresponding capability.
+fn identify_display_knowledge(
+    item: &crate::Item,
+    mut knowledge: crate::ItemKnowledge,
+) -> crate::ItemKnowledge {
+    let equipment = item.spec.equipment.as_ref();
+    if !equipment.is_some_and(|gear| gear.armor.is_some()) {
+        knowledge.enchantments.armor = None;
+        knowledge.condition = crate::KnownItemCondition::default();
+    }
+    if !equipment.is_some_and(|gear| gear.attack.is_some()) && item.spec.projectile.is_none() {
+        knowledge.enchantments.hit = None;
+        knowledge.enchantments.damage = None;
+    }
+    if !equipment.is_some_and(|gear| !gear.potency_modifiers.is_empty()) {
+        knowledge.enchantments.potency = None;
+    }
+    knowledge
+}
+
 fn learn_identification_facts(
     owner: &mut crate::Actor,
     id: ItemId,
@@ -542,6 +563,7 @@ impl Game {
                 id,
                 self.observed_carried_item_name(actor, id)
                     .expect("validated carried item"),
+                self.actors[&actor].known_equipment.protection(id),
             )
         });
         let mut outcome = self.actor_outcome(actor)?;
@@ -550,16 +572,31 @@ impl Game {
         }
         outcome.state.identification = None;
         self.apply_outcome(outcome)?;
-        if let Some((id, before)) = previous_name {
+        if let Some((id, before, prior_protection)) = previous_name {
             let identified = self
                 .observed_carried_item_name(actor, id)
                 .expect("identification leaves the item carried");
-            let line = if before == identified {
+            let owner = &self.actors[&actor];
+            let item = &self.items[&id];
+            let knowledge = identify_display_knowledge(item, owner.known_equipment.disclosed(id));
+            let charges = owner.known_charges.observed(id, item.charges);
+            let label = crate::item_knowledge::disclosed_item_name(&identified, knowledge, charges);
+            let learned_no_protection =
+                prior_protection.is_none() && knowledge.condition.protected == Some(false);
+            let details: std::borrow::Cow<'_, str> = if learned_no_protection {
+                format!("{label} (not rust protected)").into()
+            } else {
+                label
+            };
+            let generic = if before == identified {
                 format!("You identify the {identified}.")
             } else {
                 format!("You identify the {before}: {identified}.")
             };
-            self.narrate_gameplay(actor, line);
+            let private = (before != details.as_ref())
+                .then(|| format!("You identify the {before}: {details}."))
+                .filter(|line| line != &generic && line.len() <= crate::scripting::MAX_TEXT_BYTES);
+            self.narrate_gameplay_with_item_detail(actor, generic, private);
         }
         Ok(())
     }
