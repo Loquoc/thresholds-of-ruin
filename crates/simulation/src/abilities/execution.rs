@@ -42,6 +42,14 @@ impl<'a> PreparationOwner<'a> {
     }
 }
 
+/// Authoritative reason from the existing preparation validation pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PreparationAvailability {
+    Available,
+    Unavailable,
+    MeleeOutOfReach(AbilityAim),
+}
+
 impl Game {
     /// Consume exactly the available outgoing sources captured by a performed
     /// resistance check, never recompute selection after primary publication.
@@ -109,65 +117,90 @@ impl Game {
                 },
             )
     }
-    fn plan_available_with_owner(
-        &self,
-        plan: &Plan,
-        sight: Option<&[tor_world::SightCell]>,
-        owner: &PreparationOwner<'_>,
-    ) -> bool {
-        self.plan_actor_available_with_owner(plan, owner)
-            && match plan {
-                Plan::Escape(plan) => self.escape_plan_available(plan),
-                Plan::Respec(plan) => self.respec_environment_safe(plan.basis.actor),
-                Plan::Ray(_) | Plan::Projectile(_) => true,
-                Plan::Ability(ability) => self.target_in_reach_snapshot(
-                    ability.actor,
-                    ability.target,
-                    &ability.reach,
-                    sight,
-                ),
-                Plan::Equip { .. }
-                | Plan::Unequip { .. }
-                | Plan::Ignite { .. }
-                | Plan::Extinguish { .. }
-                | Plan::Read { .. }
-                | Plan::Zap { .. }
-                | Plan::Drink { .. }
-                | Plan::Eat { .. } => {
-                    self.item_work_available(plan.actor(), &plan.work())
-                        && (plan.on_success().is_empty()
-                            || self.target_in_reach_snapshot(
-                                plan.actor(),
-                                plan.actor(),
-                                &crate::rules::Reach::SelfOnly,
-                                sight,
-                            ))
-                }
-            }
-    }
-    /// A paid prefix owns its frozen tail even if its old target has left reach.
-    /// Funding is progress-aware: the first strike settles the only cost hold.
     pub(crate) fn preparation_still_available(
         &self,
         preparation: &crate::combat::Preparation,
         sight: Option<&[tor_world::SightCell]>,
     ) -> bool {
-        let owner = PreparationOwner::new(self, preparation.plan.actor());
-        preparation.progress_valid()
-            && self.preparation_items_valid_after_shape(preparation, false)
-            && (preparation.has_prefix()
-                || preparation.plan.cost().is_none_or(|cost| {
+        self.preparation_availability(preparation, sight) == PreparationAvailability::Available
+    }
+
+    /// A paid prefix owns its frozen tail even if its old target has left reach.
+    /// Funding is progress-aware: the first strike settles the only cost hold.
+    pub(crate) fn preparation_availability(
+        &self,
+        preparation: &crate::combat::Preparation,
+        sight: Option<&[tor_world::SightCell]>,
+    ) -> PreparationAvailability {
+        use PreparationAvailability::{Available, MeleeOutOfReach, Unavailable};
+        let plan = &preparation.plan;
+        let owner = PreparationOwner::new(self, plan.actor());
+        let paid_prefix = preparation.has_prefix();
+        if !preparation.progress_valid()
+            || !self.preparation_items_valid_after_shape(preparation, false)
+            || (!paid_prefix
+                && !plan.cost().is_none_or(|cost| {
                     preparation.hold.is_some_and(|hold| {
                         owner
                             .creature()
                             .is_some_and(|creature| creature.validate_cost(hold, cost).is_ok())
                     })
                 }))
-            && if preparation.has_prefix() {
-                self.plan_actor_available_with_owner(&preparation.plan, &owner)
-            } else {
-                self.plan_available_with_owner(&preparation.plan, sight, &owner)
+            || !self.plan_actor_available_with_owner(plan, &owner)
+        {
+            return Unavailable;
+        }
+        if paid_prefix {
+            return Available;
+        }
+        let available = match plan {
+            Plan::Escape(plan) => self.escape_plan_available(plan),
+            Plan::Respec(plan) => self.respec_environment_safe(plan.basis.actor),
+            Plan::Ray(_) | Plan::Projectile(_) => true,
+            Plan::Ability(ability) => {
+                let in_reach = self.target_in_reach_snapshot(
+                    ability.actor,
+                    ability.target,
+                    &ability.reach,
+                    sight,
+                );
+                if !in_reach
+                    && matches!(ability.reach, crate::rules::Reach::Melee)
+                    && ability.actor != ability.target
+                    && !self.actor_frozen(ability.target)
+                    && self
+                        .actors
+                        .get(&ability.target)
+                        .and_then(|state| state.combat.as_ref())
+                        .is_some_and(|target| target.hp() != 0)
+                {
+                    return MeleeOutOfReach(ability.invocation.aim);
+                }
+                in_reach
             }
+            Plan::Equip { .. }
+            | Plan::Unequip { .. }
+            | Plan::Ignite { .. }
+            | Plan::Extinguish { .. }
+            | Plan::Read { .. }
+            | Plan::Zap { .. }
+            | Plan::Drink { .. }
+            | Plan::Eat { .. } => {
+                self.item_work_available(plan.actor(), &plan.work())
+                    && (plan.on_success().is_empty()
+                        || self.target_in_reach_snapshot(
+                            plan.actor(),
+                            plan.actor(),
+                            &crate::rules::Reach::SelfOnly,
+                            sight,
+                        ))
+            }
+        };
+        if available {
+            Available
+        } else {
+            Unavailable
+        }
     }
     #[cfg(test)]
     fn cold_plan_actor_available(&self, plan: &Plan) -> bool {

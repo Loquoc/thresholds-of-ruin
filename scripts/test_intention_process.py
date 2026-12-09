@@ -630,3 +630,146 @@ class IntentionNativeProcesses(ProcessTestCase):
         self.assertEqual(cancelled["state"], initial["state"])
         self.assertEqual(cancelled["history"], initial["history"])
         self.assertIsNone(cancelled["action_hint"])
+
+
+class MeleeCompletionProcesses(ProcessTestCase):
+    def combat_pair(self, case, *, dark_landing=False, forced_miss=False):
+        package = self.directory / case
+        shutil.copytree(ROOT / "scenarios/tests/dungeon-loop", package)
+        path = package / "regions/1.toml"
+        region = path.read_text(encoding="utf-8")
+        ai = 'controller = "ai", ai = "tactical"'
+        self.assertEqual(region.count(ai), 1)
+        region = region.replace(ai, 'controller = "external"')
+        if dark_landing:
+            region += "\n[[lighting]]\nat = [3,1,0]\nlit = false\n"
+        path.write_text(region, encoding="utf-8")
+        if forced_miss:
+            path = package / "scenario.toml"
+            manifest = path.read_text(encoding="utf-8")
+            bonus = "bonus = 100, wind_up = 20"
+            self.assertEqual(manifest.count(bonus), 1)
+            path.write_text(manifest.replace(bonus, "bonus = -100, wind_up = 20"), encoding="utf-8")
+        validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix),
+                                    "validate", package],
+                                   capture_output=True, text=True, timeout=30)
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        server = self.server("--checkpoint-interval", 0, wizard=True, scenario=package)
+        # Only the second actor's attachment uses wizard authority. Neither
+        # actor uses wizard actions: normal movement crosses the reach boundary.
+        return package, server, self.client(), self.client(WIZARD_TOKEN, actor=2)
+
+    def admit_melee(self, client, view, name):
+        target, = [a for a in view["visible_actors"]
+                   if a["name"] == name and a["position"]["z"] == 0]
+        result = self.command(client, {"type": "act", "action": {
+            "type": "use_ability", "id": "basic_melee",
+            "invocation": {"aim": {"kind": "actor_target", "target": target["id"]},
+                           "weapon": {"kind": "default"}},
+            "supplies": {"kind": "carried"}}})
+        self.assertIsNone(result["error"], result["error"])
+        queued, = result["intentions"]
+        self.assertEqual(queued["phase"], "queued")
+        return target, queued["intention"]
+
+    def finish_melee(self, client, identity):
+        facts = []
+
+        def terminal(frame):
+            body = ((frame.get("message") or {}).get("update") or {}).get("body") or {}
+            if body.get("type") == "outcome":
+                facts.extend(body["facts"]["facts"])
+            return any(lifecycle(frame, identity, phase)
+                       for phase in ("failed", "resolved", "paused", "cancelled", "suspended"))
+
+        frame = self.frame(client, terminal)
+        status = frame["message"]["update"]["body"]["status"]
+        view = self.request(client, {"type": "observe"})["state"]["observation"]
+        return status["phase"], frame["intentions"], view, facts
+
+    @staticmethod
+    def message_lines(facts):
+        return [segment["text"] for fact in facts if fact["kind"] == "user_message"
+                for segment in fact["segments"] if "text" in segment]
+
+    def reopened_history(self, package, server, delver, guard, owner):
+        self.flush_save(actor=1)
+        delver.stop(save=False)
+        guard.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", 0, wizard=True, seed=None)
+        restored, _ = (self.client() if owner == 1 else self.client(WIZARD_TOKEN, actor=2))
+        return paged_history(self, restored)
+
+    def assert_retreat_failure(self, identity, attacker, initial, target, delta, expected_starts):
+        phase, pending, view, facts = self.finish_melee(attacker, identity)
+        self.assertEqual(phase, "failed")
+        self.assertEqual(pending, [])
+        self.assertEqual(view["tick"], initial["tick"])
+        visible, = [a for a in view["visible_actors"]
+                    if a["name"] == target["name"] and a["position"]["z"] == 0]
+        self.assertEqual(visible["position"]["x"], target["position"]["x"] + delta)
+        self.assertFalse(any(fact["kind"] == "combat" for fact in facts))
+        history = paged_history(self, attacker)
+        self.assertEqual([row["content"]["event"]["type"] for row in history
+                          if row["content"]["type"] == "action"], ["ability_started"] * expected_starts)
+        cue = f'The {target["name"]} is out of reach before you strike.'
+        records = [row for row in history if cue in row.get("narration", [])]
+        self.assertEqual((self.message_lines(facts).count(cue), len(records)), (1, 1))
+        self.assertEqual(records[0]["content"], {"type": "narration"})
+        return cue, records
+
+    def test_visible_retreat_before_queued_melee_starts(self):
+        package, server, (delver, _), (guard, current) = self.combat_pair("queued-melee-retreat")
+        initial = current["state"]["observation"]
+        aim, identity = self.admit_melee(guard, initial, "delver")
+        movement = self.act(delver, {"type": "move", "direction": "west"})
+        self.assertIsNone(movement["error"], movement["error"])
+        cue, records = self.assert_retreat_failure(identity, guard, initial, aim, -1, 0)
+        self.assertFalse(any(cue in r.get("narration", []) for r in paged_history(self, delver)))
+        restored = self.reopened_history(package, server, delver, guard, 2)
+        self.assertEqual([r for r in restored if cue in r.get("narration", [])], records)
+
+    def test_visible_retreat_during_committed_melee_windup(self):
+        package, server, (delver, current), (guard, _) = self.combat_pair("started-melee-retreat")
+        initial = current["state"]["observation"]
+        aim, identity = self.admit_melee(delver, initial, "ruin guard")
+        self.frame(delver, lambda frame: lifecycle(frame, identity, "started"))
+        movement = self.act(guard, {"type": "move", "direction": "east"})
+        self.assertIsNone(movement["error"], movement["error"])
+        cue, records = self.assert_retreat_failure(identity, delver, initial, aim, 1, 1)
+        self.assertFalse(any(cue in r.get("narration", []) for r in paged_history(self, guard)))
+        restored = self.reopened_history(package, server, delver, guard, 1)
+        self.assertEqual([r for r in restored if cue in r.get("narration", [])], records)
+
+    def test_retreat_into_darkness_does_not_disclose_hidden_cause(self):
+        package, server, (delver, current), (guard, _) = self.combat_pair(
+            "dark-melee-retreat", dark_landing=True)
+        initial = current["state"]["observation"]
+        aim, identity = self.admit_melee(delver, initial, "ruin guard")
+        self.frame(delver, lambda frame: lifecycle(frame, identity, "started"))
+        movement = self.act(guard, {"type": "move", "direction": "east"})
+        self.assertIsNone(movement["error"], movement["error"])
+        phase, pending, view, facts = self.finish_melee(delver, identity)
+        self.assertEqual((phase, pending, view["tick"]), ("failed", [], initial["tick"]))
+        self.assertFalse(any(a["name"] == aim["name"] for a in view["visible_actors"]))
+        failures = [f for f in facts if f["kind"] == "own_work_changed" and f["change"]["kind"] == "failed"]
+        self.assertEqual(len(failures), 1)
+        self.assertFalse(any("out of reach" in line for line in self.message_lines(facts)))
+        restored = self.reopened_history(package, server, delver, guard, 1)
+        self.assertFalse(any("out of reach" in line for row in restored for line in row.get("narration", [])))
+
+    def test_in_range_miss_is_not_failed_melee_work(self):
+        _, _, (delver, current), (guard, _) = self.combat_pair("ordinary-melee-miss", forced_miss=True)
+        aim, identity = self.admit_melee(delver, current["state"]["observation"], "ruin guard")
+        self.frame(delver, lambda frame: lifecycle(frame, identity, "started"))
+        wait = self.act(guard, {"type": "wait"})
+        self.assertIsNone(wait["error"], wait["error"])
+        phase, pending, view, facts = self.finish_melee(delver, identity)
+        self.assertEqual((phase, pending), ("resolved", []))
+        visible, = [a for a in view["visible_actors"]
+                    if a["name"] == aim["name"] and a["position"]["z"] == 0]
+        self.assertEqual(visible["position"], aim["position"])
+        self.assertEqual([f["event"]["outcome"] for f in facts if f["kind"] == "combat"], ["miss"])
+        self.assertFalse(any(f["kind"] in ("user_message", "own_work_changed") for f in facts))
