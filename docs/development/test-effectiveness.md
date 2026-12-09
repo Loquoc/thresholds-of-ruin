@@ -211,6 +211,16 @@ reuse its layout without reviving a completed cursor or bypassing a stream reset
 
 ## Starting loadouts and unexamined found gear
 
+### Charge memory at capacity
+
+Two paid-Identify regressions exercise the 4,096-record limit. The reclaim
+case includes a genuinely removed device, a dropped empty device, and a
+device in a detached region. Choosing a new device reclaims only obsolete
+records, keeps the known zero and detached balance, and yields the same
+knowledge after reattachment and checkpoint restore. When all stored
+devices still exist, the picker only offers the stale remembered device;
+rejection of an unremembered device does not spend the paid choice.
+
 A real first-frame fixture checks a fully known starting wand beside a later
 copy. A matching type name is not evidence that its remaining charges are
 known. Both states survive replay, and the Identify menu offers only the copy

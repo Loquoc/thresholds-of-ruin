@@ -428,6 +428,21 @@ impl Game {
                     unreachable!("zap owns captured device delivery")
                 };
                 let launched = *charges > 0;
+                // Only a charged room-light device needs a before/after optical
+                // comparison. This is presentation evidence, not a success or
+                // identity test, and lives only across the synchronous release.
+                let before_light = (launched
+                    && resolved
+                        .plan
+                        .on_success()
+                        .contains(&PlannedEffect::RoomLight)
+                    && self.actor_perception(id).is_some_and(|senses| senses.sight))
+                .then(|| {
+                    self.scene_snapshot_shared(id)
+                        .ok()
+                        .map(|scene| (self.world.clone(), scene))
+                })
+                .flatten();
                 // This witness exists only across this synchronous release.
                 // It cannot identify a blocked change on a later return.
                 let discernible =
@@ -466,6 +481,16 @@ impl Game {
                         self.discernible_device_release(id, resolved.intention, witness)
                     }
                 });
+                let sees_new_light = before_light.is_some_and(|(world, scene)| {
+                    self_outcome.as_ref().is_some_and(|completion| {
+                        completion
+                            .outcome
+                            .effects
+                            .contains(&ResolvedEffect::RoomLight { changed: true })
+                    }) && self.scene_snapshot_shared(id).is_ok_and(|after| {
+                        after.reveals_new_ambient_light(&scene, &world, &self.world)
+                    })
+                });
                 self.finish_item_work(
                     id,
                     &resolved.plan,
@@ -473,6 +498,9 @@ impl Game {
                     launched && (*discovery == crate::ItemDiscovery::OnUse || change.is_some()),
                     source,
                 )?;
+                if sees_new_light {
+                    self.narrate_gameplay(id, "The room lights up.".into());
+                }
                 if change == Some(DiscerniblePolymorph::VisibleFigure)
                     && discernible
                         .as_ref()

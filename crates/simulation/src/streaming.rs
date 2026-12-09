@@ -726,6 +726,10 @@ impl Lifecycle {
     pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+
+    pub(crate) fn has_detached_item(&self, item: ItemId) -> bool {
+        self.directory.items.contains_key(&item)
+    }
 }
 
 /// Pins computed for one game state, reused while proposed sets grow.
@@ -853,7 +857,7 @@ impl Game {
     }
 
     pub(crate) fn detached_item(&self, item: ItemId) -> bool {
-        self.lifecycle.directory.items.contains_key(&item)
+        self.lifecycle.has_detached_item(item)
     }
     pub(crate) fn target_region(&self, target: ReferenceTarget) -> Option<RegionId> {
         match target {
