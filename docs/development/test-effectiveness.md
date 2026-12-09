@@ -163,6 +163,18 @@ observation change, then preserves the selected height only after freshly
 validated rows reproduce the same saved drawing. An actual new survey opens
 at the beginning, with no player mark inferred from either sample.
 
+## Repeated chart selection and stale transport output
+
+One production defect reproduced in the ASCII input reducer: selecting the
+same chart again on an unchanged picture reused the same query, so a delayed
+timeout from the first attempt cancelled the second. The regression selects
+through native reducer inputs, proves both queries match, and distinguishes
+the cancelled attempt from the current one without changing the game snapshot.
+A separate worker check withholds stale terminal output during a new load.
+The real socket continuation test preserves the active page cursor in the local
+timeout event and verifies that no action is sent. This qualifies only existing
+chart loading; it does not qualify the saved-floor catalog or a native window.
+
 ## Saved-map layouts and undisclosed portals
 
 The historical Mapping acquisition's physical projection could place two

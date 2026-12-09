@@ -82,6 +82,7 @@ struct Assembly {
 pub struct ChartPresentation {
     boundary: Boundary,
     selected: Option<ChartKind>,
+    local_attempt: Option<u64>,
     display: Option<Arc<ChartDisplay>>,
     failure: Option<String>,
 }
@@ -90,6 +91,7 @@ pub struct ChartPages {
     budget: ChartAssemblyBudget,
     boundary: Option<Boundary>,
     selected: Option<ChartKind>,
+    local_attempt: Option<u64>,
     active: Option<Assembly>,
     display: Option<Arc<ChartDisplay>>,
     failure: Option<String>,
@@ -106,6 +108,7 @@ impl ChartPages {
             budget,
             boundary: None,
             selected: None,
+            local_attempt: None,
             active: None,
             display: None,
             failure: None,
@@ -114,6 +117,16 @@ impl ChartPages {
     }
     pub fn selected(&self) -> Option<ChartKind> {
         self.selected
+    }
+    /// The native UI's selection attempt. Not a chart token or wire field.
+    pub fn local_attempt(&self) -> Option<u64> {
+        self.local_attempt
+    }
+    pub fn set_local_attempt(&mut self, attempt: u64) {
+        self.local_attempt = Some(attempt);
+    }
+    pub fn active_query(&self) -> Option<&ChartQuery> {
+        self.active.as_ref().map(|assembly| &assembly.query)
     }
     pub fn display(&self) -> Option<&ChartDisplay> {
         self.display.as_deref()
@@ -124,6 +137,7 @@ impl ChartPages {
     pub fn clear(&mut self) {
         self.boundary = None;
         self.selected = None;
+        self.local_attempt = None;
         self.active = None;
         self.display = None;
         self.failure = None;
@@ -186,6 +200,7 @@ impl ChartPages {
         match input {
             ChartInput::Overview | ChartInput::Cancel => {
                 self.selected = None;
+                self.local_attempt = None;
                 self.active = None;
                 self.display = None;
                 self.failure = None;
@@ -202,6 +217,7 @@ impl ChartPages {
                     return Err(format!("{} has not been disclosed.", kind_label(kind)));
                 }
                 self.selected = Some(kind);
+                self.local_attempt = None;
                 self.begin(kind, state);
                 return Ok(self.next_query().map(|query| Request::Chart { query }));
             }
@@ -358,6 +374,7 @@ impl ChartPages {
         Some(ChartPresentation {
             boundary: self.boundary.clone()?,
             selected: self.selected,
+            local_attempt: self.local_attempt,
             display: self.display.clone(),
             failure: self.failure.clone(),
         })
@@ -368,7 +385,10 @@ impl ChartPages {
         state: &ClientState,
     ) -> Result<(), String> {
         self.observe(state);
-        if self.boundary.as_ref() != Some(&update.boundary) || self.selected != update.selected {
+        if self.boundary.as_ref() != Some(&update.boundary)
+            || self.selected != update.selected
+            || self.local_attempt != update.local_attempt
+        {
             return Err("Chart presentation belongs to another view or selection.".into());
         }
         if let Some(display) = &update.display {
