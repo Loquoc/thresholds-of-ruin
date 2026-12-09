@@ -133,6 +133,15 @@ impl Game {
     }
 
     pub(crate) fn narrate_gameplay(&mut self, actor: ActorId, text: String) {
+        self.narrate_gameplay_with_item_detail(actor, text, None);
+    }
+
+    pub(crate) fn narrate_gameplay_with_item_detail(
+        &mut self,
+        actor: ActorId,
+        text: String,
+        private_item_detail: Option<String>,
+    ) {
         if self
             .script_report
             .gameplay_narration
@@ -151,6 +160,7 @@ impl Game {
             audience: Audience::Actor(actor),
             style: super::MessageStyle::Narration,
             segments,
+            private_item_detail,
         });
     }
 
@@ -672,6 +682,7 @@ impl Game {
                     audience: *audience,
                     style: *style,
                     segments: segments.clone(),
+                    private_item_detail: None,
                 });
             }
             ScriptEffect::SetVar { scope, name, value } => {

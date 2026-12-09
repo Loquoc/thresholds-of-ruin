@@ -750,6 +750,7 @@ impl Service {
             .ok_or_else(|| Failure::new(ErrorCode::NotAttached, "Attach an actor first"))?;
         let user = client.user.clone();
         let frontend = client.frontend.clone();
+        let read_private_items = client.role != AccessRole::Spectator;
         self.expire_attachments();
         match request {
             request @ (Request::BeginAttachment { .. }
@@ -885,19 +886,25 @@ impl Service {
                 before,
                 limit,
             } => {
-                let page = self.engine.history_branch(
+                let page = self.engine.history_branch_with_item_details(
                     actor,
                     &user,
                     &branch,
                     before.as_ref(),
                     usize::from(limit),
+                    read_private_items,
                 )?;
                 Ok(ProcessedRequest::Reply(RequestReply::History(page)))
             }
             Request::History { before, limit } => {
-                let page =
-                    self.engine
-                        .history(actor, &user, before.as_ref(), usize::from(limit))?;
+                let page = self.engine.history_branch_with_item_details(
+                    actor,
+                    &user,
+                    self.engine.branch(),
+                    before.as_ref(),
+                    usize::from(limit),
+                    read_private_items,
+                )?;
                 Ok(ProcessedRequest::Reply(RequestReply::History(page)))
             }
             Request::Command {
@@ -1130,9 +1137,11 @@ impl Service {
             )
             .and_then(|mut facts| {
                 if let Some(result) = result {
-                    facts
-                        .facts
-                        .extend(self.engine.transaction_user_messages(result, actor));
+                    facts.facts.extend(self.engine.transaction_user_messages(
+                        result,
+                        actor,
+                        role != AccessRole::Spectator,
+                    ));
                     let activities = self.engine.outcome_activities(
                         result,
                         actor,
@@ -1895,9 +1904,14 @@ impl Service {
             },
             state: Arc::new(state),
             has_control: readiness.has_control,
-            history: self
-                .engine
-                .history(actor, &client.user, None, MAX_HISTORY_PAGE)?,
+            history: self.engine.history_branch_with_item_details(
+                actor,
+                &client.user,
+                self.engine.branch(),
+                None,
+                MAX_HISTORY_PAGE,
+                client.role != AccessRole::Spectator,
+            )?,
         };
         let message = ServerMessage::Snapshot {
             request_id: request_id.into(),

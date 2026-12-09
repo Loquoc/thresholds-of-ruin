@@ -35,6 +35,7 @@ mod plan_validation;
 pub(crate) use plan_validation::PlanSourceContext;
 mod cancelled_payload;
 mod contact_execution;
+mod contact_narration;
 mod contact_policy;
 mod contact_trace;
 mod ray;
