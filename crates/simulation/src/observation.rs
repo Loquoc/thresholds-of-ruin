@@ -258,6 +258,23 @@ impl CachedScene {
             .any(|cell| cell.physical && cell.location == at)
     }
 
+    /// A physical optical sample newly visible because its ambient light changed.
+    /// Tactile awareness and already-visible portable light are not new sight.
+    pub(crate) fn reveals_new_ambient_light(
+        &self,
+        previous: &Self,
+        before: &tor_world::World,
+        after: &tor_world::World,
+    ) -> bool {
+        let previously_illuminated = &previous.projection().eyes;
+        self.sight.iter().any(|cell| {
+            cell.physical
+                && !previously_illuminated.contains(&cell.location)
+                && before.is_lit(cell.location) == Some(false)
+                && after.is_lit(cell.location) == Some(true)
+        })
+    }
+
     pub(crate) fn projection_cells(&self) -> &BTreeSet<Location> {
         &self.projection().cells
     }

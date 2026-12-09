@@ -13,7 +13,7 @@ import unittest
 import tomllib
 
 from arena_matrix import toml_source
-from checkpoint_payload import read_journal_entries, uncompact_history
+from checkpoint_payload import decode_checkpoint_payload, read_journal_entries, uncompact_history
 
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN, non_graphical, read_capture
 from headless_frames import completed_state
@@ -70,6 +70,15 @@ def user_message_outcome_lines(client, start):
         for fact in body["facts"]["facts"]:
             if fact["kind"] == "user_message":
                 yield "".join(segment.get("text", "") for segment in fact["segments"])
+
+
+def saved_room_lighting(test, actor):
+    test.assertIsNone(test.request(actor, {"type": "save"})["error"])
+    with closing(sqlite3.connect(test.save)) as db:
+        data = json.loads(decode_checkpoint_payload(db.execute("SELECT payload FROM checkpoint").fetchone()[0]))
+    worlds = data["shared"]["worlds"]
+    geometry = worlds["instances"][data["game"]["world"]]["geometry"]
+    return worlds["geometry"][geometry].get("lighting", {}).get("1", {"default": True})
 
 
 class MagicItemProcesses(ProcessTestCase):
@@ -1907,6 +1916,130 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
     def test_imported_passage_light_identifies_and_spends_without_illumination(self):
         self.exercise_imported_light(passage=True)
 
+
+    def exercise_staff_light_feedback(self, *, lit, blind, portable=False):
+        package = prepare_imported_light(self)
+        path = package / "regions/1.toml"
+        region = tomllib.loads(path.read_text(encoding="utf-8"))
+        region["lit"] = lit
+        if portable:
+            # Cover the whole authored room with a fixture-strength torch.
+            # The Light staff and its rules stay byte-for-byte stock.
+            manifest_path = package / "scenario.toml"
+            manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["creatures"]["species"]["figure"]["anatomy"]["slots"].append("held_light")
+            manifest_path.write_text(toml_source(manifest), encoding="utf-8")
+            catalog = package / "catalog/items.toml"
+            catalog_text = catalog.read_text(encoding="utf-8")
+            old = "held_light = { radius = 4, fuel_ticks = 100000 }"
+            self.assertEqual(catalog_text.count(old), 1)
+            catalog.write_text(catalog_text.replace(old, old.replace("radius = 4", "radius = 12")), encoding="utf-8")
+            region["items"].append({"id":33,"at":[1,2,0],"archetype":"rogue.torch"})
+        if blind:
+            for number, archetype in [(31, "rogue.blindness"), (32, "rogue.extra_healing")]:
+                region["items"].append({"id":number,"at":[1,2,0],"archetype":archetype,"quantity":number-30})
+        path.write_text(toml_source(region), encoding="utf-8")
+        checked = subprocess.run([self.bin / "tor-scenario", "validate", package],
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        # This seed independently assigns the imported Light device its staff form.
+        server = self.server("--checkpoint-interval", 1, scenario=package, seed=1)
+        owner, initial = self.client()
+        carried = self.collect(owner, initial)
+        wand, = items(carried, "wand")
+        self.assertFalse(wand["identified"], wand)
+        if blind:
+            potions = items(carried, "potion")
+            self.assertEqual(len(potions), 2)
+            first = next(p for p in potions if p["quantity"] == "1")
+            cure = next(p for p in potions if p["quantity"] == "2")
+            self.recorded_action(owner, {"type":"drink","item":first["id"]})
+            before = self.snapshot(owner)
+            states = observation(before)["combat"]["own_stats"]["conditions"]
+            self.assertTrue(any(c["condition"]["id"] == "rogue.blindness" for c in states), states)
+        elif portable:
+            torch, = items(carried, "tool")
+            self.recorded_action(owner, {"type":"equip","item":torch["id"],"slot":5})
+            self.recorded_action(owner, {"type":"ignite","item":torch["id"]})
+            before = self.snapshot(owner)
+        else:
+            before = carried
+        self.assertTrue(wand["name"].endswith(" staff"), wand["name"])
+        before_world = saved_room_lighting(self, owner)
+        if not blind:
+            self.assertEqual(any(c["lit"] for c in observation(before)["visible_cells"]), lit or portable)
+        count = checkpoint(self, owner)["items"]["30"]["charges"]
+        mark = len(owner.transcript)
+        self.recorded_action(owner, {"type":"zap","item":wand["id"],"aim":{"kind":"direction","direction":"east"}})
+        after = self.snapshot(owner)
+        self.assertEqual(checkpoint(self, owner)["items"]["30"]["charges"], count-1)
+        self.assertEqual(int(observation(after)["tick"]) - int(observation(before)["tick"]), 100)
+        revealed, = items(after, "wand")
+        self.assertTrue(revealed["identified"])
+        self.assertEqual(revealed["name"],"staff of light")
+        after_world = saved_room_lighting(self, owner)
+        self.assertEqual(before_world == after_world, lit)
+        if not lit:
+            self.assertFalse(before_world["default"])
+            self.assertFalse(before_world.get("cells"))
+            self.assertIn([1, 2, 0, True], after_world["cells"])
+        if blind:
+            self.assertTrue(any(c["condition"]["id"] == "rogue.blindness"
+                                for c in observation(after)["combat"]["own_stats"]["conditions"]))
+
+        if not blind:
+            self.assertTrue(any(c["lit"] for c in observation(after)["visible_cells"]))
+        lines = list(user_message_outcome_lines(owner, mark))
+        cure_lines = []
+        if blind:
+            later_mark = len(owner.transcript)
+            self.recorded_action(owner, {"type":"drink","item":cure["id"]})
+            cured = self.snapshot(owner)
+            self.assertTrue(any(c["lit"] for c in observation(cured)["visible_cells"]))
+            self.assertTrue(items(cured, "wand")[0]["identified"])
+            self.assertEqual(saved_room_lighting(self, owner), after_world)
+            cure_lines = list(user_message_outcome_lines(owner, later_mark))
+        owner.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+        with closing(sqlite3.connect(self.save)) as db, db:
+            entries = read_journal_entries(db)
+            uncompact_history(db)
+            self.assertEqual(read_journal_entries(db), entries)
+        self.server("--checkpoint-interval", 0, scenario=ROOT / "scenarios/two-room", seed=None)
+        view, frame = self.client(observe=True)
+        self.assertTrue(items(frame, "wand")[0]["identified"])
+        text, _ = self.text_client()
+        history = text.command("history")
+        # A generic zap flash or independently authored identity notice does
+        # not assert that the room got brighter. Check the lighting cue alone.
+        cue = "The room lights up."
+        if portable:
+            self.assertEqual(
+                {c["key"] for c in observation(before)["visible_cells"] if c["lit"]},
+                {c["key"] for c in observation(after)["visible_cells"] if c["lit"]},
+                "the fixture's torch already makes the room's whole optical picture visible")
+        expected = int(not lit and not blind and not portable)
+        self.assertNotIn(cue, cure_lines)
+        self.assertEqual((lines.count(cue), history.count(cue)), (expected, expected),
+                         "the caster should hear about newly visible room light once, live and after journal replay")
+
+    @non_graphical
+    def test_staff_dark_sighted(self):
+        self.exercise_staff_light_feedback(lit=False, blind=False)
+
+    @non_graphical
+    def test_staff_initially_lit(self):
+        self.exercise_staff_light_feedback(lit=True, blind=False)
+
+    @non_graphical
+    def test_staff_dark_blind(self):
+        self.exercise_staff_light_feedback(lit=False, blind=True)
+
+
+    @non_graphical
+    def test_staff_already_optically_lit_by_torch(self):
+        self.exercise_staff_light_feedback(lit=False, blind=False, portable=True)
 
     @non_graphical
     def test_imported_drain_empty_unknown_identified_self_and_source_free_reopen(self):

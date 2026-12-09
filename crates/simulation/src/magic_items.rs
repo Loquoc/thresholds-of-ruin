@@ -1,6 +1,7 @@
 //! Item-owned magic capabilities, exact-instance knowledge and one paid choice.
 use crate::{ActorId, Game, GameError, IntentionId, ItemClass, ItemId, ItemLocation};
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 
 const MAX_KNOWN_CHARGES: usize = 4096;
 pub const MAX_IDENTIFICATION_ITEMS: usize = 64;
@@ -416,6 +417,27 @@ impl ChargeKnowledge {
         let fact = &self.0[self.index(item).ok()?];
         actual.filter(|balance| *balance == fact.charges)
     }
+    fn needs_space_for(&self, item: ItemId) -> bool {
+        self.len() >= MAX_KNOWN_CHARGES && !self.contains(&item)
+    }
+    fn has_retired_item(&self, item_exists: impl Fn(ItemId) -> bool) -> bool {
+        self.0.iter().any(|fact| !item_exists(fact.item))
+    }
+    fn make_space_for(
+        &mut self,
+        item: ItemId,
+        item_exists: impl Fn(ItemId) -> bool,
+    ) -> Result<(), GameError> {
+        if self.needs_space_for(item) {
+            // Current items can reside in either the live store or a detached
+            // region. Only permanently absent IDs relinquish their records.
+            self.0.retain(|fact| item_exists(fact.item));
+            if self.needs_space_for(item) {
+                return Err(GameError::ItemUnavailable);
+            }
+        }
+        Ok(())
+    }
     fn insert(&mut self, item: ItemId, charges: u16) {
         match self.index(item) {
             Ok(index) => self.0[index].charges = charges,
@@ -435,11 +457,16 @@ pub(crate) fn read_known_charges<'de, D: serde::Deserializer<'de>>(
     Ok(tor_world::Shared::new(ChargeKnowledge(facts)))
 }
 
-fn can_learn_identification_facts(owner: &crate::Actor, id: ItemId, item: &crate::Item) -> bool {
+fn can_learn_identification_facts(
+    owner: &crate::Actor,
+    id: ItemId,
+    item: &crate::Item,
+    can_reclaim_charge_record: impl FnOnce() -> bool,
+) -> bool {
     (!item.spec.has_instance_condition() || owner.known_equipment.can_learn(id))
         && (item.charges.is_none()
-            || owner.known_charges.len() < MAX_KNOWN_CHARGES
-            || owner.known_charges.contains(&id))
+            || !owner.known_charges.needs_space_for(id)
+            || can_reclaim_charge_record())
 }
 
 /// Once the identity is disclosed, zero-valued fields only belong in the
@@ -467,14 +494,16 @@ fn learn_identification_facts(
     owner: &mut crate::Actor,
     id: ItemId,
     item: &crate::Item,
+    item_exists: impl Fn(ItemId) -> bool,
 ) -> Result<(), GameError> {
     if item.spec.has_instance_condition() {
         owner.known_equipment.identify(id, item.condition)?;
     }
-    owner.knowledge.insert(item.spec.identity.clone());
     if let Some(charges) = item.charges {
+        owner.known_charges.make_space_for(id, item_exists)?;
         owner.known_charges.insert(id, charges);
     }
+    owner.knowledge.insert(item.spec.identity.clone());
     Ok(())
 }
 
@@ -488,13 +517,18 @@ impl Game {
     /// Trusted scenario setup: learn the selected actor's starting inventory.
     /// Shares the same facts as paid Identify, without a paid choice or narration.
     pub fn identify_starting_inventory(&mut self, actor: ActorId) -> Result<(), GameError> {
+        let items = &self.items;
+        let lifecycle = &self.lifecycle;
+        let item_exists = |id| items.contains_key(&id) || lifecycle.has_detached_item(id);
         let mut owner = self.actors.get_mut(&actor).ok_or(GameError::UnknownActor)?;
-        for id in self.items.at(ItemLocation::Carried(actor)) {
-            let item = self.items.get(&id).ok_or(GameError::ItemUnavailable)?;
-            if !can_learn_identification_facts(&owner, id, item) {
+        for id in items.at(ItemLocation::Carried(actor)) {
+            let item = items.get(&id).ok_or(GameError::ItemUnavailable)?;
+            if !can_learn_identification_facts(&owner, id, item, || {
+                owner.known_charges.has_retired_item(item_exists)
+            }) {
                 return Err(GameError::ItemUnavailable);
             }
-            learn_identification_facts(&mut owner, id, item)?;
+            learn_identification_facts(&mut owner, id, item, item_exists)?;
         }
         Ok(())
     }
@@ -502,6 +536,9 @@ impl Game {
     pub(crate) fn identification_view(&self, actor: ActorId) -> Option<IdentificationChoiceView> {
         let owner = self.actors.get(&actor)?;
         let pending = owner.identification.as_ref()?;
+        // Scan at most once, and only when an otherwise eligible new device
+        // would hit the cap. Viewing or cancelling a choice cannot prune it.
+        let has_retired = OnceCell::new();
         Some(IdentificationChoiceView {
             choice: pending.choice,
             classes: pending.classes.clone(),
@@ -512,6 +549,13 @@ impl Game {
                     self.items.get(id).is_some_and(|item| {
                         pending.classes.contains(&item.spec.class)
                             && identification_can_add_facts(owner, *id, item)
+                            && can_learn_identification_facts(owner, *id, item, || {
+                                *has_retired.get_or_init(|| {
+                                    owner.known_charges.has_retired_item(|id| {
+                                        self.items.contains_key(&id) || self.detached_item(id)
+                                    })
+                                })
+                            })
                     })
                 })
                 .take(MAX_IDENTIFICATION_ITEMS)
@@ -545,9 +589,6 @@ impl Game {
             {
                 return Err(GameError::ItemUnavailable);
             }
-            if !can_learn_identification_facts(owner, id, &self.items[&id]) {
-                return Err(GameError::ItemUnavailable);
-            }
         }
         Ok(())
     }
@@ -568,7 +609,9 @@ impl Game {
         });
         let mut outcome = self.actor_outcome(actor)?;
         if let Some(id) = item {
-            learn_identification_facts(&mut outcome.state, id, &self.items[&id])?;
+            learn_identification_facts(&mut outcome.state, id, &self.items[&id], |id| {
+                self.items.contains_key(&id) || self.detached_item(id)
+            })?;
         }
         outcome.state.identification = None;
         self.apply_outcome(outcome)?;

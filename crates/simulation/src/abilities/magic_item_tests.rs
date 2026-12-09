@@ -3245,6 +3245,171 @@ fn fresh_known_device_ai_declines_a_fully_disclosed_low_wall() {
     );
 }
 
+fn seed_full_charge_ledger(game: &mut Game, facts: Vec<(ItemId, u16)>, identity_item: ItemId) {
+    let owner = ActorId(1);
+    let identity = game.items[&identity_item].spec.identity.clone();
+    let encoded: Vec<_> = facts
+        .into_iter()
+        .map(|(id, charges)| serde_json::json!({"item": id.0, "charges": charges}))
+        .collect();
+    let encoded = serde_json::to_string(&encoded).unwrap();
+    let mut decoder = serde_json::Deserializer::from_str(&encoded);
+    let mut player = game.actors.get_mut(&owner).unwrap();
+    player.knowledge.insert(identity);
+    player.known_charges = crate::magic_items::read_known_charges(&mut decoder).unwrap();
+    assert_eq!(player.known_charges.len(), 4096);
+    drop(player);
+    assert!(game.magic_knowledge_valid(owner));
+}
+
+#[test]
+fn identify_at_charge_memory_capacity_reclaims_only_permanently_gone_devices() {
+    let mut game = fixture();
+    let owner = ActorId(1);
+    let dropped = device(&mut game, 10, 0);
+    let archived = device(&mut game, 11, 2);
+    let undiscovered = device(&mut game, 12, 3);
+    let retired = device(&mut game, 13, 3);
+    game.items.remove(&retired).unwrap();
+
+    let remote = RegionId(99);
+    game.add_region(tor_world::Region {
+        id: remote,
+        name: "Unvisited storage room".into(),
+        bounds: tor_world::Extent::new(4, 3, 1).unwrap(),
+    })
+    .unwrap();
+    game.items
+        .edit(archived, |i| {
+            i.location = crate::ItemLocation::Ground(Location {
+                region: remote,
+                ..at(1)
+            })
+        })
+        .unwrap();
+    let mut records = crate::MemoryRecords::default();
+    let local: std::collections::BTreeSet<_> = [RegionId(1), RegionId(2)].into();
+    game.transition_regions(
+        &crate::RegionTransition {
+            active: local.clone(),
+            loaded: local.clone(),
+        },
+        &mut records,
+    )
+    .unwrap();
+    assert!(!game.items.contains_key(&archived));
+    assert!(game.detached_item(archived));
+
+    let mut facts = vec![(dropped, 0), (archived, 2), (retired, 3)];
+    // Fill with valid archived records from other retired IDs, not inventory.
+    facts.extend((2_000..6_093).map(|id| (ItemId(id), 3)));
+    game.next_item_id = game.next_item_id.max(6_093);
+    seed_full_charge_ledger(&mut game, facts, dropped);
+
+    execute(
+        &mut game,
+        Action::Drop {
+            item: dropped,
+            quantity: None,
+        },
+    );
+    assert_eq!(
+        game.items[&dropped].location,
+        crate::ItemLocation::Ground(at(1))
+    );
+    let scroll = identify_scroll(&mut game, 14, ItemClass::Tool, 1);
+    let choice = execute(&mut game, Action::Read { item: scroll });
+    assert_eq!(
+        game.identification_view(owner).unwrap().items,
+        [undiscovered]
+    );
+    assert_eq!(
+        game.actors[&owner].known_charges.len(),
+        4096,
+        "the offer must not write"
+    );
+    let paid_tick = game.tick;
+    assert!(
+        game.act(
+            owner,
+            Action::Identify {
+                choice,
+                item: Some(undiscovered)
+            }
+        )
+        .is_ok(),
+        "a paid choice can reclaim storage from genuinely retired devices"
+    );
+    let charges = &game.actors[&owner].known_charges;
+    assert_eq!(charges.len(), 3);
+    assert_eq!(charges.observed(dropped, Some(0)), Some(0));
+    assert_eq!(charges.observed(archived, Some(2)), Some(2));
+    assert_eq!(charges.observed(undiscovered, Some(3)), Some(3));
+    assert!(!charges.contains(&retired));
+    assert_eq!(game.tick, paid_tick);
+    assert!(game.identification_view(owner).is_none());
+
+    let loaded: std::collections::BTreeSet<_> = local.into_iter().chain([remote]).collect();
+    game.transition_regions(
+        &crate::RegionTransition {
+            active: loaded.clone(),
+            loaded,
+        },
+        &mut records,
+    )
+    .unwrap();
+    let restored = roundtrip(&game);
+    assert_eq!(game, restored);
+    assert_eq!(
+        restored.actors[&owner]
+            .known_charges
+            .observed(archived, restored.items[&archived].charges),
+        Some(2),
+        "streaming back in must recover the private remembered count"
+    );
+}
+
+#[test]
+fn identify_at_charge_memory_capacity_preserves_all_live_records() {
+    let mut game = fixture();
+    let owner = ActorId(1);
+    let remembered = device(&mut game, 10, 2);
+    let unremembered = device(&mut game, 11, 3);
+    let mut grounded = game.items[&remembered].clone();
+    grounded.location = crate::ItemLocation::Ground(at(1));
+    let mut facts = vec![(remembered, 4)];
+    for raw in 2_000..6_095 {
+        let id = ItemId(raw);
+        assert!(game.items.insert(id, grounded.clone()).is_none());
+        facts.push((id, 2));
+    }
+    game.next_item_id = game.next_item_id.max(6_095);
+    seed_full_charge_ledger(&mut game, facts, remembered);
+    let scroll = identify_scroll(&mut game, 12, ItemClass::Tool, 1);
+    let choice = execute(&mut game, Action::Read { item: scroll });
+    assert_eq!(game.identification_view(owner).unwrap().items, [remembered]);
+    assert!(game
+        .validate_identification(owner, choice, Some(unremembered))
+        .is_err());
+    assert_eq!(game.identification_view(owner).unwrap().choice, choice);
+    let paid_tick = game.tick;
+    execute(
+        &mut game,
+        Action::Identify {
+            choice,
+            item: Some(remembered),
+        },
+    );
+    let charges = &game.actors[&owner].known_charges;
+    assert_eq!(charges.len(), 4096);
+    assert_eq!(charges.observed(remembered, Some(2)), Some(2));
+    assert_eq!(charges.observed(ItemId(6094), Some(2)), Some(2));
+    assert!(!charges.contains(&unremembered));
+    assert!(game.identification_view(owner).is_none());
+    assert_eq!(game.tick, paid_tick);
+    assert_eq!(game, roundtrip(&game));
+}
+
 #[test]
 fn starting_identification_is_owner_bound_and_choices_omit_only_complete_facts() {
     let mut game = fixture();

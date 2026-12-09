@@ -9,6 +9,16 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ## Server fixes
 
+### Retired device records blocked otherwise useful Identify choices
+
+A full private charge ledger kept records for permanently removed devices.
+A paid tool Identify could offer an unremembered device and then refuse it
+even though the ledger held reclaimable records. Use the same eligibility
+rule for the offer and selection. At capacity, a successful new observation
+reclaims records only for IDs absent from both loaded items and the detached
+region directory. Viewing the picker does not modify memory, and a full
+ledger of existing devices still permits updates to remembered counts.
+
 ### Visible melee interruptions do not explain why the attack failed
 
 [Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
