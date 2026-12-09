@@ -94,14 +94,12 @@ fn chart_modal_draws_complete_disclosure_but_never_offers_map_actions_and_escape
     let map = tor_client_ascii::render::map_tiles(app.state.as_ref().unwrap(), &app.palette);
     assert_eq!(key(&mut app, Key::Charts), Effect::None);
     assert!(app.charts_open);
-    let Effect::Request(request) = key(&mut app, Key::Enter) else {
+    let Effect::ChartQuery { query, .. } = key(&mut app, Key::Enter) else {
         panic!("chart query")
-    };
-    let Request::Chart { query } = *request else {
-        panic!("not a read-only chart query")
     };
     let state = app.state.as_ref().unwrap();
     let mut worker = ChartPages::default();
+    worker.set_local_attempt(app.charts.local_attempt().unwrap());
     worker.bind(&query, "chart-test", state).unwrap();
     let page = ChartPage {
         context: query.context.clone(),
@@ -211,10 +209,10 @@ fn spectators_can_select_charts_and_a_new_observation_withholds_old_live_rows() 
     assert!(!app.state.as_ref().unwrap().can_admit_intention());
     assert_eq!(key(&mut app, Key::Descend), Effect::None);
     assert_eq!(key(&mut app, Key::Charts), Effect::None);
-    let Effect::Request(request) = key(&mut app, Key::Enter) else {
-        panic!("spectator read-only chart")
-    };
-    assert!(matches!(*request, Request::Chart { .. }));
+    assert!(matches!(
+        key(&mut app, Key::Enter),
+        Effect::ChartQuery { .. }
+    ));
     let mut next = app.state.as_ref().unwrap().state().clone();
     next.revision += 1;
     next.snapshot = tor_protocol::SnapshotId(format!("fixture-display-{}", next.revision));
@@ -244,7 +242,10 @@ fn spectators_can_select_charts_and_a_new_observation_withholds_old_live_rows() 
 fn successful_snapshot_recovery_cancels_chart_selection_but_invalid_replacement_is_atomic() {
     let mut app = app();
     assert_eq!(key(&mut app, Key::Charts), Effect::None);
-    assert!(matches!(key(&mut app, Key::Enter), Effect::Request(_)));
+    assert!(matches!(
+        key(&mut app, Key::Enter),
+        Effect::ChartQuery { .. }
+    ));
     assert_eq!(app.charts.selected(), Some(ChartKind::Monsters));
     assert!(app.charts.loading());
     let original = app.state.as_ref().unwrap().reset_snapshot().unwrap();
@@ -265,11 +266,8 @@ fn successful_snapshot_recovery_cancels_chart_selection_but_invalid_replacement_
     assert_eq!(app.charts.selected(), None);
     assert!(!app.charts.loading());
     assert!(app.charts.display().is_none());
-    let Effect::Request(request) = key(&mut app, Key::Enter) else {
+    let Effect::ChartQuery { query, .. } = key(&mut app, Key::Enter) else {
         panic!("recovery must allow a new pure chart query from the catalog")
-    };
-    let Request::Chart { query } = *request else {
-        panic!("chart selection cannot become an action")
     };
     assert_eq!(query.context, replacement.context);
     assert_eq!(query.cursor, None);
@@ -279,41 +277,46 @@ fn successful_snapshot_recovery_cancels_chart_selection_but_invalid_replacement_
 fn replacing_transport_owner_returns_to_chart_catalog_instead_of_reusing_pending_selection() {
     let mut app = app();
     assert_eq!(key(&mut app, Key::Charts), Effect::None);
-    assert!(matches!(key(&mut app, Key::Enter), Effect::Request(_)));
+    assert!(matches!(
+        key(&mut app, Key::Enter),
+        Effect::ChartQuery { .. }
+    ));
     assert!(app.charts.loading());
     let replacement =
         ClientState::from_snapshot(app.state.as_ref().unwrap().reset_snapshot().unwrap()).unwrap();
     app.set_state(replacement);
     assert_eq!(app.charts.selected(), None);
     assert!(!app.charts.loading());
-    assert!(matches!(key(&mut app, Key::Enter), Effect::Request(_)));
+    assert!(matches!(
+        key(&mut app, Key::Enter),
+        Effect::ChartQuery { .. }
+    ));
 }
 
 #[test]
 fn chart_timeout_returns_to_catalog_without_actions_and_old_view_timeout_is_ignored() {
     let mut app = app();
     assert_eq!(key(&mut app, Key::Charts), Effect::None);
-    let Effect::Request(request) = key(&mut app, Key::Enter) else {
+    let Effect::ChartQuery { query, .. } = key(&mut app, Key::Enter) else {
         panic!("chart query")
-    };
-    let Request::Chart { query } = *request else {
-        panic!("pure chart query")
     };
     let before = app.state.as_ref().unwrap().session().clone();
     let mut stale = query.clone();
     stale.context.epoch += 1;
-    app.chart_cancelled(&stale);
+    let attempt = app.charts.local_attempt();
+    app.chart_cancelled(&stale, attempt);
     assert!(app.charts.loading());
     assert_eq!(app.charts.selected(), Some(ChartKind::Monsters));
-    app.chart_cancelled(&query);
+    app.chart_cancelled(&query, attempt);
     assert!(app.charts_open);
     assert!(!app.charts.loading());
     assert_eq!(app.charts.selected(), None);
     assert!(app.status.contains("timed out"));
     assert_eq!(app.state.as_ref().unwrap().session().clone(), before);
-    assert!(
-        matches!(key(&mut app, Key::Enter), Effect::Request(request) if matches!(*request, Request::Chart { .. }))
-    );
+    assert!(matches!(
+        key(&mut app, Key::Enter),
+        Effect::ChartQuery { .. }
+    ));
 }
 
 #[test]
@@ -329,14 +332,12 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
     app.set_state(ClientState::from_snapshot(snapshot.clone()).unwrap());
     let tiles = tor_client_ascii::render::map_tiles(app.state.as_ref().unwrap(), &app.palette);
     assert_eq!(key(&mut app, Key::Charts), Effect::None);
-    let Effect::Request(request) = key(&mut app, Key::Enter) else {
+    let Effect::ChartQuery { query, .. } = key(&mut app, Key::Enter) else {
         panic!("mapping query")
-    };
-    let Request::Chart { query } = *request else {
-        panic!("read-only mapping query")
     };
     let state = app.state.as_ref().unwrap();
     let mut worker = ChartPages::default();
+    worker.set_local_attempt(app.charts.local_attempt().unwrap());
     worker.bind(&query, "mapping", state).unwrap();
     let page = ChartPage {
         context: query.context.clone(),
@@ -484,6 +485,7 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
         let state = app.state.as_ref().unwrap();
         let query = app.charts.next_query().unwrap();
         let mut worker = ChartPages::default();
+        worker.set_local_attempt(app.charts.local_attempt().unwrap());
         worker.bind(&query, "fresh-map", state).unwrap();
         let mut current = page.clone();
         current.context = query.context.clone();
@@ -524,4 +526,49 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
         .observation
         .visible_cells
         .is_empty());
+}
+
+#[test]
+fn delayed_timeout_cannot_cancel_a_reselected_chart_on_the_same_picture() {
+    let mut app = app();
+    assert_eq!(key(&mut app, Key::Charts), Effect::None);
+    let Effect::ChartQuery {
+        query: old,
+        attempt: first,
+    } = key(&mut app, Key::Enter)
+    else {
+        panic!("first read-only chart query");
+    };
+    let state = app.state.as_ref().unwrap();
+    let before = state.reset_snapshot().unwrap();
+    let mut worker = app.charts.clone();
+    worker.bind(&old, "first", state).unwrap();
+    assert!(worker.reject("first"));
+    let old_failure = worker.presentation().unwrap();
+
+    assert_eq!(key(&mut app, Key::Tab), Effect::CancelCharts);
+    let Effect::ChartQuery {
+        query: new,
+        attempt: second,
+    } = key(&mut app, Key::Enter)
+    else {
+        panic!("second read-only chart query");
+    };
+    assert_eq!(old, new, "same authorized picture and sample");
+    assert_ne!(first, second, "distinct native attempts");
+    app.chart_cancelled(&old, Some(first));
+    app.install_chart_presentation(old_failure);
+    assert!(
+        app.charts.loading(),
+        "old timeout or failure cancelled the new chart attempt"
+    );
+    app.chart_cancelled(&new, Some(second));
+    assert!(
+        !app.charts.loading(),
+        "current timeout still cancels the load"
+    );
+    assert_eq!(
+        app.state.as_ref().unwrap().reset_snapshot().unwrap(),
+        before
+    );
 }
