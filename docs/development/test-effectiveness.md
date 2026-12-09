@@ -57,6 +57,28 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Melee interruption is not a miss
+
+The released server gave a generic failed-action update when a visible target
+left reach, both before scheduling began a strike and after the attacker
+started winding up. Reproduce both with two ordinary actor controls in the
+same authored corridor. Observe the started phase in the second case so a
+queued-only fix cannot satisfy it. Both should explain the reach failure once
+to the attacker and retain that cause through source-free journal replay, with
+no strike or extra simulation time. An unrelated actor must not receive the
+explanation. A dark landing keeps the failure generic; a forced in-range miss
+resolves normally and emits a combat result. A journal may be incompatible
+even without a schema edit when replay verifies event-time narration.
+
+## Sight restoration needs an effective-perception witness
+
+A real Rogue utility-potion encounter restored sight without reporting it.
+Check blindness before a paid dose, effective sight after it, and exactly one
+event-time line in live output and source-free History. Exercise two distinct
+cures. Retain a sighted control and a drink that clears one restriction while
+another still prevents vision: condition removal alone cannot prove a cure.
+The observation must still preserve an unknown potion's existing appearance.
+
 ## Waiting broadcasts after a disconnect cascade
 
 A real WebSocket reset/shutdown test in Linux CI exposed a production panic:
@@ -162,6 +184,18 @@ that component. A separate client test withholds stale chart rows across an
 observation change, then preserves the selected height only after freshly
 validated rows reproduce the same saved drawing. An actual new survey opens
 at the beginning, with no player mark inferred from either sample.
+
+## Repeated chart selection and stale transport output
+
+One production defect reproduced in the ASCII input reducer: selecting the
+same chart again on an unchanged picture reused the same query, so a delayed
+timeout from the first attempt cancelled the second. The regression selects
+through native reducer inputs, proves both queries match, and distinguishes
+the cancelled attempt from the current one without changing the game snapshot.
+A separate worker check withholds stale terminal output during a new load.
+The real socket continuation test preserves the active page cursor in the local
+timeout event and verifies that no action is sent. This qualifies only existing
+chart loading; it does not qualify the saved-floor catalog or a native window.
 
 ## Saved-map layouts and undisclosed portals
 

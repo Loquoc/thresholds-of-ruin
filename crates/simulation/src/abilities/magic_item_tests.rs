@@ -1645,6 +1645,10 @@ fn identify_consumes_before_choice_and_only_selected_instance_reveals_charges() 
             "You identify the plain stick: test elemental device.".into(),
         )]
     );
+    assert_eq!(
+        message.private_item_detail.as_deref(),
+        Some("You identify the plain stick: test elemental device [charges: 2].")
+    );
     let view = game.observe(ActorId(1)).unwrap();
     assert!(view.inventory.iter().all(|i| i.identified));
     let rows = view.interactions.unwrap().inventory;

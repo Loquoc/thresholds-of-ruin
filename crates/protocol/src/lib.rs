@@ -39,7 +39,10 @@ pub use item_identity::{InvalidItemIdentity, ItemIdentity};
 mod item_transfer;
 pub use item_transfer::*;
 mod item_knowledge;
-pub use item_knowledge::{BucStatus, ItemKnowledge, KnownEnchantments, KnownItemCondition};
+pub use item_knowledge::{
+    disclosed_item_name, disclosed_wear, BucStatus, ItemKnowledge, KnownEnchantments,
+    KnownItemCondition,
+};
 
 mod advancement;
 pub use advancement::*;

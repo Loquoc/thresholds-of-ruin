@@ -314,6 +314,10 @@ pub enum Effect {
     Screenshot,
     /// Stop only chart hydration; never a gameplay request.
     CancelCharts,
+    ChartQuery {
+        query: Box<chart_pages::ChartQuery>,
+        attempt: u64,
+    },
     /// A fresh, basis-free overview. The worker presents Observe before querying.
     OpenOverview(Box<tor_client_common::advancement::OpenOverview>),
     None,
@@ -426,6 +430,7 @@ pub struct App {
     pub charts_open: bool,
     pub charts: tor_client_common::charts::ChartPages,
     pub chart_selected: usize,
+    next_chart_attempt: u64,
     pub chart_scroll: usize,
     chart_map: Option<crate::chart_map::ChartMap>,
     chart_map_page: usize,
@@ -541,6 +546,7 @@ impl App {
             charts_open: false,
             charts: Default::default(),
             chart_selected: 0,
+            next_chart_attempt: 0,
             chart_scroll: 0,
             chart_map: None,
             chart_map_page: 0,
@@ -2761,17 +2767,19 @@ impl App {
     }
 
     /// A delayed local timeout cannot cancel another view or selected sample.
-    pub fn chart_cancelled(&mut self, query: &chart_pages::ChartQuery) {
+    pub fn chart_cancelled(&mut self, query: &chart_pages::ChartQuery, attempt: Option<u64>) {
         let Some(state) = &self.state else {
             return;
         };
-        if query.context != *state.context()
+        if !self.charts.loading()
+            || self.charts.local_attempt() != attempt
+            || query.context != *state.context()
             || query.branch != *state.branch()
             || query.base != state.observation_base()
-            || !state.state().observation.charts.iter().any(|summary| {
-                Some(summary.kind) == self.charts.selected()
-                    && summary.chart.as_ref() == Some(&query.chart)
-            })
+            || self
+                .charts
+                .active_query()
+                .is_none_or(|active| active.chart != query.chart)
         {
             return;
         }
@@ -2938,7 +2946,21 @@ impl App {
         };
         if let Some(command) = command {
             match self.charts.request(command, state) {
-                Ok(Some(request)) => return Effect::Request(Box::new(request)),
+                Ok(Some(Request::Chart { query })) => {
+                    let Some(attempt) = self.next_chart_attempt.checked_add(1) else {
+                        self.charts.clear();
+                        self.status = "Chart selection counter exhausted.".into();
+                        return Effect::CancelCharts;
+                    };
+                    self.next_chart_attempt = attempt;
+                    self.charts.set_local_attempt(attempt);
+                    return Effect::ChartQuery {
+                        query: Box::new(query),
+                        attempt,
+                    };
+                }
+                Ok(Some(_)) => unreachable!("chart input produces only a chart query"),
+                Ok(None) if command == Chart::Overview => return Effect::CancelCharts,
                 Ok(None) => {}
                 Err(reason) => self.status = reason,
             }
