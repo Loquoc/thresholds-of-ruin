@@ -19,6 +19,16 @@ def lifecycle(frame, identity, phase):
             and status.get("intention") == identity and status.get("phase") == phase)
 
 
+def paged_history(test, client, before=None):
+    client.write(json.dumps({"type": "request", "request": {
+        "type": "history", "before": before, "limit": 50}}))
+    page = test.frame(client, lambda frame: (frame.get("message") or {}).get("type") == "history")
+    # Do not let this request's Ready satisfy the next command's wait.
+    ready = test.frame(client, lambda frame: frame["type"] == "ready")
+    test.assertIsNone(ready["error"])
+    return page["message"]["page"]["entries"]
+
+
 class IntentionProcesses(ProcessTestCase):
     def test_decimal_readiness_revisions_cross_digit_boundaries_in_real_play(self):
         self.server(scenario="two-room")
@@ -451,10 +461,7 @@ class IntentionProcesses(ProcessTestCase):
         self.assertEqual(live.count(cue), 1, live)
 
         def history_rows(client, before=None):
-            client.write(json.dumps({"type": "request", "request": {
-                "type": "history", "before": before, "limit": 50}}))
-            page = self.frame(client, lambda f: (f.get("message") or {}).get("type") == "history")
-            return [entry for entry in page["message"]["page"]["entries"] if cue in entry.get("narration", [])]
+            return [entry for entry in paged_history(self, client, before) if cue in entry.get("narration", [])]
 
         stored = history_rows(mover)
         self.assertEqual(len(stored), 1, stored)
@@ -462,7 +469,7 @@ class IntentionProcesses(ProcessTestCase):
         self.assertEqual(narrated["content"], {"type": "narration"})
         self.assertEqual(history_rows(mover, narrated["id"]), [])
         self.assertEqual(history_rows(closer), [])
-        self.assertIsNone(self.request(closer, {"type": "save"})["error"])
+        self.flush_save(actor=1)
         mover.stop(save=False)
         closer.stop(save=False)
         wizard.stop(save=False)
@@ -512,24 +519,19 @@ class IntentionProcesses(ProcessTestCase):
         self.assertEqual(failed["intentions"], [])
         self.assertEqual(failed["state"]["observation"]["tick"], view["tick"])
         self.assertEqual(failed["state"]["observation"]["position"], view["position"])
-        def history(client, before=None):
-            client.write(json.dumps({"type": "request", "request": {
-                "type": "history", "before": before, "limit": 50}}))
-            page = self.frame(client, lambda f: (f.get("message") or {}).get("type") == "history")
-            return page["message"]["page"]["entries"]
 
         reason = "A wall blocks your step."
 
         def wall_entries(client, before=None):
-            return [entry for entry in history(client, before) if reason in entry.get("narration", [])]
+            return [entry for entry in paged_history(self, client, before) if reason in entry.get("narration", [])]
 
         self.assertNotIn(reason, json.dumps(messages))
         self.assertEqual(wall_entries(second), [])
         self.assertEqual(wall_entries(first), [])
-        self.assertIsNone(self.request(first, {"type": "save"})["error"])
-        first.stop()
-        second.stop()
-        wizard.stop()
+        self.flush_save(actor=1)
+        first.stop(save=False)
+        second.stop(save=False)
+        wizard.stop(save=False)
         server.stop(save=False)
         self.server("--checkpoint-interval", 0, wizard=True, seed=None)
         reopened, _ = self.client(WIZARD_TOKEN, actor=2)
