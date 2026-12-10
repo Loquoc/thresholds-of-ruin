@@ -356,6 +356,13 @@ fn apply_network_event(app: &mut App, event: Event) -> Result<bool, Error> {
             }
         }
         Event::ChartCancelled { query, attempt } => app.chart_cancelled(&query, attempt),
+        Event::SavedMapCatalog {
+            query,
+            attempt,
+            result,
+        } => {
+            app.install_saved_map_catalog(&query, attempt, result);
+        }
         Event::ChartPresentation(update) => {
             if app.charts_open {
                 app.install_chart_presentation(update);
@@ -810,6 +817,21 @@ fn dispatch_effects(
             Effect::ChartQuery { query, attempt } => {
                 let context = query.context.clone();
                 let request = Box::new(tor_protocol::Request::Chart { query: *query });
+                if network
+                    .commands
+                    .try_send(Command::Request {
+                        context,
+                        request,
+                        chart_attempt: Some(attempt),
+                    })
+                    .is_err()
+                {
+                    unavailable(app, &mut dispatched);
+                }
+            }
+            Effect::SavedMappingCatalog { query, attempt } => {
+                let context = query.context.clone();
+                let request = Box::new(tor_protocol::Request::SavedMappings { query: *query });
                 if network
                     .commands
                     .try_send(Command::Request {

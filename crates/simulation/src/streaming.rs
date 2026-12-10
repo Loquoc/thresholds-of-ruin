@@ -2869,6 +2869,30 @@ mod historical_chart_streaming_tests {
     use super::*;
     use crate::chart_history::{Attempt, AttemptStatus, Kind};
     #[test]
+    fn detached_chart_owner_roundtrips_two_mapped_scopes_in_a_region_row() {
+        let (mut game, actor) = crate::chart_history::mapping_tests::game_with_two_mapped_scopes();
+        let owner_region = RegionId(2);
+        let expected = game.chart_history(actor).unwrap().clone();
+        assert_eq!(expected.saved_mappings().count(), 2);
+        game.freeze_region(owner_region).unwrap();
+        let (id, record) = game.detach_record(owner_region).unwrap();
+        assert!(game.chart_history(actor).is_none());
+        assert_eq!(&record.chart_history[&actor], &expected);
+        let encoded = serde_json::to_vec(&RegionRecordData::capture(&record)).unwrap();
+        let decoded: RegionRecordData = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(serde_json::to_vec(&decoded).unwrap(), encoded);
+        let decoded = decoded.restore(game.content().clone()).unwrap();
+        assert_eq!(decoded.historical_chart_authorities().count(), 2);
+        let mut records = MemoryRecords::default();
+        records.put(id, Shared::new(decoded));
+        assert!(game.detached_records_valid(&mut records));
+        let identities = game.attach_record(owner_region, &mut records).unwrap();
+        game.check_arrival_states(&[(owner_region, identities)])
+            .unwrap();
+        assert_eq!(game.chart_history(actor), Some(&expected));
+    }
+
+    #[test]
     fn frozen_owner_detach_sourcefree_record_roundtrip_and_attach_keeps_history() {
         let (mut game, actor, root) = crate::chart_history::tests::fixture();
         game.chart_history

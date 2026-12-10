@@ -113,6 +113,11 @@ The screen is read-only, including for spectators: clicks, attack, pickup and
 stair keys do not act on chart marks. Closing restores ordinary controls. Charts
 never add sight, ordinary map coverage, item/actor targets or navigation routes.
 
+Choose **Saved floor maps** in the chart list to open a previously acquired
+Mapping survey, including after reopening a game. Up/Down and Enter select a
+map; Tab returns to the chart list. The Mapping entry still opens the newest
+survey. Selecting or switching maps costs no game time.
+
 Mapping charts draw aligned historical marks using the ordinary map glyphs.
 Areas stay in separate panels until the attached character has evidence of
 how they connect. A later view can align the same saved marks after the
@@ -126,8 +131,10 @@ confirms the same saved drawing, it opens on the page you were viewing.
 Heights are local to each panel, not named floors.
 A 32-cell room and its surrounding walls can fit on one screen. Blank
 cells are unknown, not open floor. A doorway or stair glyph shows
-presence, not whether a door is open or which way stairs go. The drawing does
-not place the player; scroll down for the individual marks, including
+presence, not whether a door is open or which way stairs go. The `@` marks
+your current position only when visible landmarks place you on that chart.
+A blind teleport can leave the marker absent until you can orient yourself.
+Scroll down for the individual marks, including
 inconsistent observations that cannot be positioned. Reading a Magic Mapping
 scroll also records new
 terrain in the ordinary map where the survey can be aligned to the reader.

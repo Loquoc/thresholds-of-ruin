@@ -75,6 +75,7 @@ fn synthetic_chart(
     let issued = client.presentations.fixture_entry_mut(&observed.base);
     issued.charts = vec![summary.clone()];
     ChartTransfer {
+        player: None,
         context: client.context.clone().unwrap(),
         actor: ActorId(1),
         branch: observed.branch.clone(),

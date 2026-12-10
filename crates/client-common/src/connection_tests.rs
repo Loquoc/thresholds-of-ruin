@@ -2770,6 +2770,7 @@ async fn chart_continuations_are_pure_atomic_and_old_generation_pages_do_not_res
         };
         assert_eq!(first.cursor, None);
         let prefix = ChartPage {
+            player: None,
             context: first.context.clone(),
             branch: first.branch.clone(),
             base: first.base.clone(),
@@ -2807,6 +2808,7 @@ async fn chart_continuations_are_pure_atomic_and_old_generation_pages_do_not_res
         assert_eq!(query.base, first.base);
         send(&mut socket, old).await; // delayed duplicate must be ignored, not published
         let page = ChartPage {
+            player: None,
             context: query.context,
             branch: query.branch,
             base: query.base.clone(),

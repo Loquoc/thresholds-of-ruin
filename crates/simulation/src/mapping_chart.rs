@@ -26,6 +26,7 @@ pub(crate) struct PreparedMapping {
     pub candidate: Candidate,
     pub scope: Option<String>,
     pub source_rows: Vec<SourceRow>,
+    player: Option<MappingPlayerPosition>,
 }
 impl PreparedMapping {
     fn unavailable(reason: Unavailable) -> Self {
@@ -33,9 +34,30 @@ impl PreparedMapping {
             candidate: Candidate::unavailable(reason),
             scope: None,
             source_rows: vec![],
+            player: None,
         }
     }
 }
+/// Display-only point; never an acquired mark, a world ID, or a travel target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MappingPlayerPosition {
+    pub component: usize,
+    pub position: [i64; 3],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MappingPresentation {
+    pub chart: std::sync::Arc<chart::Chart>,
+    pub player: Option<MappingPlayerPosition>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct PlayerSight<'a> {
+    pub origin: Location,
+    pub orientation: u8,
+    pub eye_offset: [i32; 3],
+    pub eye_cells: &'a [tor_world::SightCell],
+}
+
 fn pay(left: &mut usize, amount: usize) -> Result<(), Unavailable> {
     *left = left.checked_sub(amount).ok_or(Unavailable::Budget)?;
     Ok(())
@@ -230,9 +252,13 @@ pub(crate) fn prepare_scope_mapping(
     build().unwrap_or_else(PreparedMapping::unavailable)
 }
 
+#[derive(Clone, Copy)]
 enum ViewProjection<'a> {
     Physical,
-    Disclosed(Option<&'a crate::explored_map::Neighbors>),
+    Disclosed(
+        Option<&'a crate::explored_map::Neighbors>,
+        Option<PlayerSight<'a>>,
+    ),
 }
 
 /// Re-lay the already acquired occurrences for display. This does not recreate
@@ -242,19 +268,24 @@ pub(crate) fn display_mapping_rows(
     scope: &Scope,
     sources: &[SourceRow],
     neighbors: Option<&crate::explored_map::Neighbors>,
+    sight: Option<PlayerSight<'_>>,
     budget: CensusBudget,
-) -> Result<std::sync::Arc<chart::Chart>, Unavailable> {
-    project_mapping_rows(
+) -> Result<MappingPresentation, Unavailable> {
+    let result = project_mapping_rows(
         world,
         scope,
         sources,
         budget,
-        ViewProjection::Disclosed(neighbors),
-    )?
-    .candidate
-    .shared_chart()
-    .cloned()
-    .ok_or(Unavailable::Projection)
+        ViewProjection::Disclosed(neighbors, sight),
+    )?;
+    Ok(MappingPresentation {
+        chart: result
+            .candidate
+            .shared_chart()
+            .cloned()
+            .ok_or(Unavailable::Projection)?,
+        player: result.player,
+    })
 }
 
 fn project_mapping_rows(
@@ -280,7 +311,7 @@ fn project_mapping_rows(
             &points,
             projection_budget,
         ),
-        ViewProjection::Disclosed(neighbors) => {
+        ViewProjection::Disclosed(neighbors, _) => {
             crate::scope_projection::project_disclosed_oriented(
                 world,
                 &scope.members,
@@ -299,12 +330,16 @@ fn project_mapping_rows(
         &mut budget.allocation_bytes,
         projection.usage.allocation_bytes,
     )?;
+    let sight = match mode {
+        ViewProjection::Disclosed(_, sight) => sight,
+        ViewProjection::Physical => None,
+    };
     let mut ordered = reserve::<(Row, SourceRow)>(sources.len(), &mut budget)?;
     for ((source, projected), orientation) in sources
         .iter()
         .copied()
-        .zip(projection.samples)
-        .zip(orientations)
+        .zip(projection.samples.iter().copied())
+        .zip(orientations.iter().copied())
     {
         let mut position = projected.position;
         let mark = match source.mark {
@@ -346,12 +381,13 @@ fn project_mapping_rows(
     let mut rows = reserve::<Row>(ordered.len(), &mut budget)?;
     let mut source_rows = reserve::<SourceRow>(ordered.len(), &mut budget)?;
     let mut components = reserve::<Component>(projection.components.len(), &mut budget)?;
-    let display = matches!(mode, ViewProjection::Disclosed(_));
+    let display = matches!(mode, ViewProjection::Disclosed(..));
     if !display {
         components.extend(projection.components.iter().map(|c| Component {
             alignment: c.alignment,
         }));
     }
+    let mut player_component = None;
     let mut previous = None;
     for (mut row, source) in ordered {
         if display {
@@ -362,6 +398,9 @@ fn project_mapping_rows(
                 components.push(Component {
                     alignment: projection.components[row.component].alignment,
                 });
+            }
+            if sight.is_some_and(|view| view.origin.region == source.location.region) {
+                player_component = Some((row.component, components.len() - 1));
             }
             row.component = components.len() - 1;
         }
@@ -395,12 +434,119 @@ fn project_mapping_rows(
         return Err(Unavailable::Budget);
     }
     pay(&mut budget.allocation_bytes, scope.id.len())?;
+    // Only spend the remaining census budget. A missing/budget-limited
+    // overlay never denies access to the underlying chart.
+    let player = sight
+        .zip(player_component)
+        .and_then(|(sight, (old, dense))| {
+            let projected = project_player(
+                world,
+                sight,
+                sources,
+                &projection.samples,
+                &orientations,
+                budget,
+            )?;
+            (projected.component == old).then_some(MappingPlayerPosition {
+                component: dense,
+                ..projected
+            })
+        });
     Ok(PreparedMapping {
         candidate,
         scope: Some(scope.id.clone()),
         source_rows,
+        player,
     })
 }
+/// Match ordinary optical terrain to an acquired landmark in the same
+/// region and in the existing disclosed placement. Current actor coordinates
+/// alone establish nothing after relocation. Sight through a portal cannot
+/// relocate the marker into a different chart panel, and hidden marks cannot
+/// act as landmarks.
+fn project_player(
+    world: &World,
+    sight: PlayerSight<'_>,
+    sources: &[SourceRow],
+    samples: &[crate::scope_projection::Sample],
+    frames: &[Option<u8>],
+    mut budget: CensusBudget,
+) -> Option<MappingPlayerPosition> {
+    if !world.contains(sight.origin) {
+        return None;
+    }
+    let mut eyes = reserve::<(Location, Position, u8)>(sight.eye_cells.len(), &mut budget).ok()?;
+    eyes.extend(
+        sight
+            .eye_cells
+            .iter()
+            .filter(|cell| {
+                cell.physical && !cell.wall && cell.location.region == sight.origin.region
+            })
+            .map(|cell| (cell.location, cell.offset, cell.rotation)),
+    );
+    if eyes.is_empty() {
+        return None;
+    }
+    sorting(eyes.len(), &mut budget).ok()?;
+    eyes.sort_unstable();
+    eyes.dedup();
+    pay(
+        &mut budget.work,
+        sources.len().checked_mul(usize::BITS as usize)?,
+    )
+    .ok()?;
+    let xyz = |p: Position| [i64::from(p.x), i64::from(p.y), i64::from(p.z)];
+    let origin = xyz(sight.origin.position);
+    let mut supported = None;
+    for ((source, sample), frame) in sources.iter().zip(samples).zip(frames) {
+        if source.location.region != sight.origin.region
+            || source.location == sight.origin
+            || matches!(
+                source.mark,
+                SourceMark::SecretDoor | SourceMark::TrapPresence
+            )
+        {
+            continue;
+        }
+        let at = xyz(source.location.position);
+        let start = eyes.partition_point(|(loc, ..)| *loc < source.location);
+        let Some(&(loc, offset, rotation)) = eyes.get(start) else {
+            continue;
+        };
+        if loc != source.location {
+            continue;
+        }
+        let frame = (*frame)?;
+        let position = sample.position?;
+        let delta = std::array::from_fn(|i| at[i] - origin[i]);
+        // Cached optical offsets are relative to the eye, not actor origin.
+        let eye_relative = xyz(offset);
+        let body_relative =
+            std::array::from_fn(|i| eye_relative[i] + i64::from(sight.eye_offset[i]));
+        if eyes.get(start + 1).is_some_and(|(next, ..)| *next == loc)
+            || rotation != sight.orientation
+            || tor_world::rotate_vector(rotation, body_relative) != delta
+        {
+            return None;
+        }
+        let step = tor_world::rotate_vector(frame, delta);
+        let found = MappingPlayerPosition {
+            component: sample.component,
+            position: [
+                position[0].checked_sub(step[0])?,
+                position[1].checked_sub(step[1])?,
+                position[2].checked_sub(step[2])?,
+            ],
+        };
+        if supported.is_some_and(|previous| previous != found) {
+            return None;
+        }
+        supported = Some(found);
+    }
+    supported
+}
+
 impl Game {
     /// Prepare terrain only from an admitted survey. Historical chart coordinates
     /// are not viewport coordinates: the reader is projected as a separate

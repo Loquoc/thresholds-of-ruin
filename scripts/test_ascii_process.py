@@ -712,6 +712,101 @@ class DetectionChartAsciiProcesses(ProcessTestCase):
         self.assertEqual(capture_mapping(1, before_save), joined)
         self.assertEqual(detection.raw_checkpoint(self), saved, "viewing or reopening must not rewrite the survey")
 
+    def test_native_saved_floor_picker_switches_two_surveys_after_restart(self):
+        import detection_process_package as detection
+        from discovery_package import write_package
+        from stream_relay import StreamRelay
+
+        data = detection.fixture(mapping=True)
+        near = data["regions"][0]
+        near.update(name="Lower Halls", actors=[], anchors={"start": [30, 2, 0]})
+        mapping_scroll, = [item for item in near["items"] if item["id"] == 34]
+        mapping_scroll["at"] = [30, 2, 0]
+        near["items"] = [mapping_scroll]
+        near["portals"] = [{
+            "at": [31, 2, 0], "direction": "east", "to": "2/landing",
+            "kind": "portal", "rotation": 0, "height": 2,
+        }]
+        data["regions"].append({
+            "id": 2, "name": "Lower Halls", "size": [8, 8, 2],
+            "chamber": True, "lit": True, "gravity": [0, 0, -1],
+            "anchors": {"landing": [0, 2, 0]},
+        })
+        data["manifest"]["spatial_scopes"]["lower"] = {
+            "members": [2], "rooms": {"2": [{"region": 2, "min": [0, 0, 0],
+                                           "max": [7, 7, 1]}]},
+            "passages": [], "doorways": [],
+            "mapping": {"room_frames": [{"room": 2, "region": 2, "up": "up"}]},
+        }
+        package = write_package(self, data, "two-native-saved-floors")
+        server = self.server("--checkpoint-interval", 1, scenario=package)
+        owner, _ = self.client(actor=1)
+
+        def acquire():
+            frame = self.chart_snapshot(owner)
+            scroll, = [i for i in frame["state"]["observation"]["inventory"] if i["class"] == "scroll"]
+            self.assertIsNone(self.act(owner, {"type": "read", "item": scroll["id"]})["error"])
+            return detection.summary(self.chart_snapshot(owner), "mapping")["acquired_at"]
+
+        first = acquire()
+        for _ in range(2):
+            self.assertIsNone(self.act(owner, {"type": "move", "direction": "east"})["error"])
+        second = acquire()
+        self.assertGreater(int(second), int(first))
+        saved = detection.raw_checkpoint(self, owner)
+        owner.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+
+        self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        traffic = []
+        relay = StreamRelay(self.address, on_server_message=traffic.append)
+        self.addCleanup(relay.close)
+        native = self.launch("tor-client-ascii", [
+            "--connect", relay.address, "--actor", "1", "--automation",
+        ], token=SPECTATOR_TOKEN)
+        initial = self.ascii_frame(native, lambda f: f["state"] and not f["busy"])
+
+        def catalog():
+            for _ in range(4):
+                self.key(native, "down")
+            return self.chart_completed_frame(native, self.key(native, "enter"), f"captured at tick {first}")
+
+        self.key(native, "charts")
+        listed = catalog()
+        self.assertTrue(any(f"captured at tick {second}" in line for line in listed["chart_rows"]))
+        self.key(native, "down")
+        earlier = self.chart_completed_frame(native, self.key(native, "enter"), "Saved map 1/")
+        self.assertTrue(any(f"captured at tick {first}." in line for line in earlier["chart_rows"]))
+        self.assertFalse(any("@" in line for line in earlier["chart_rows"]))
+        upper = self.key(native, "ascend")
+        self.assertNotEqual(earlier["chart_rows"][0], upper["chart_rows"][0])
+        self.assertEqual(self.key(native, "descend")["chart_rows"][0], earlier["chart_rows"][0])
+        self.key(native, "tab")
+        catalog()
+        newest = self.chart_completed_frame(native, self.key(native, "enter"), "Saved map 1/")
+        self.assertTrue(any(f"captured at tick {second}." in line for line in newest["chart_rows"]))
+        self.assertNotEqual(earlier["chart_rows"][0], newest["chart_rows"][0])
+        self.assertTrue(any(
+            "@" in line and "known location" not in line
+            for line in newest["chart_rows"]
+        ), "current known location must draw in the map itself")
+        self.assertEqual(newest["state"], initial["state"])
+        self.assertEqual(newest["history"], initial["history"])
+        self.assertEqual(detection.raw_checkpoint(self), saved)
+        catalogs = [m for m in traffic if m.get("type") == "saved_mappings"]
+        self.assertEqual(len(catalogs), 1, "reopening the list should reuse the current picture's catalog")
+        advertised = catalogs[0]["catalog"]["entries"]
+        self.assertEqual([entry["acquired_at"] for entry in advertised], [second, first])
+        pages = [m["page"] for m in traffic if m.get("type") == "chart_page"]
+        self.assertEqual({page["chart"] for page in pages}, {entry["chart"] for entry in advertised})
+        for page in pages:
+            if page["acquired_at"] == second:
+                self.assertEqual(page["player"], {"component": "0", "position": ["0", "2", "0"]})
+            else:
+                self.assertNotIn("player", page, "an older floor is not the current position")
+        native.stop(save=False)
+
     def test_source_free_food_and_mapping_chart_modal_pages_capture_and_never_submit_actions(self):
         import detection_process_package as detection
         package = detection.prepare(self, paging=True, mapping=True)

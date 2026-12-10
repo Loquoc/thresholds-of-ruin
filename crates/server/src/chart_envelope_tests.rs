@@ -105,6 +105,7 @@ fn actual_complete_chart_wire_pages_fit_core_admission_with_maximum_correlated_e
             },
             request_id: "\\".repeat(128),
             page: wire::ChartPage {
+                player: None,
                 context: tor_protocol::StreamContext {
                     stream: tor_protocol::StreamId("\"".repeat(128)),
                     epoch: u64::MAX,

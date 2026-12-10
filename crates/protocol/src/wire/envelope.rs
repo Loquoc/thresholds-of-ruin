@@ -68,6 +68,7 @@ impl AccessRole {
                     | Request::Palette
                     | Request::Map { .. }
                     | Request::Chart { .. }
+                    | Request::SavedMappings { .. }
                     | Request::Discoveries
                     | Request::History { .. }
                     | Request::HistoryBranch { .. }
@@ -139,6 +140,10 @@ pub enum Request {
     /// Read-only immutable chart pages owned by the attached view, never actions.
     Chart {
         query: crate::chart_pages::ChartQuery,
+    },
+    /// List the retained surveys for this exact attached observation.
+    SavedMappings {
+        query: crate::chart_pages::SavedMappingQuery,
     },
     /// Find an accepted command by its original request ID in this caller's namespace.
     CommandReceipt {
@@ -387,6 +392,12 @@ pub enum ServerMessage {
         request_id: String,
         page: Box<crate::chart_pages::ChartPage>,
     },
+    #[serde(deserialize_with = "crate::chart_pages::saved_mappings::read_reply")]
+    SavedMappings {
+        context: ReplyContext,
+        request_id: String,
+        catalog: Box<crate::chart_pages::SavedMappingCatalog>,
+    },
     RogueReport {
         context: ReplyContext,
         request_id: String,
@@ -509,6 +520,7 @@ impl ServerMessage {
             | Self::AbilityWeaponPreview { context, .. }
             | Self::MapPage { context, .. }
             | Self::ChartPage { context, .. }
+            | Self::SavedMappings { context, .. }
             | Self::RogueReport { context, .. }
             | Self::CommandReceipt { context, .. }
             | Self::Discoveries { context, .. }

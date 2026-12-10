@@ -213,10 +213,11 @@ pub fn decode_response(text: &str) -> Result<crate::ServerMessage, DecodeError> 
 
 /// Server message kinds with a byte ceiling below [`MAX_RESPONSE_BYTES`], by
 /// their wire `type`. Encoding and decoding both select ceilings from here.
-const PAGE_LIMITS: [(&[u8], usize); 6] = [
+const PAGE_LIMITS: &[(&[u8], usize)] = &[
     (b"rogue_report", crate::MAX_ROGUE_REPORT_BYTES),
     (b"map_page", crate::MAX_MAP_PAGE_BYTES),
     (b"chart_page", crate::chart_pages::MAX_CHART_PAGE_BYTES),
+    (b"saved_mappings", crate::chart_pages::MAX_CHART_PAGE_BYTES),
     (
         b"projectile_choices",
         crate::MAX_PROJECTILE_CHOICE_PAGE_BYTES,
@@ -252,6 +253,7 @@ fn page_kind(message: &crate::ServerMessage) -> Option<&'static [u8]> {
         RogueReport { .. } => b"rogue_report",
         MapPage { .. } => b"map_page",
         ChartPage { .. } => b"chart_page",
+        SavedMappings { .. } => b"saved_mappings",
         ProjectileChoices { .. } => b"projectile_choices",
         AdvancementPage { .. } => b"advancement_page",
         CreatureStrikePage { .. } => b"creature_strike_page",
@@ -626,7 +628,7 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 0, "recorded samples include ceiling-bound pages");
-        for (kind, limit) in PAGE_LIMITS {
+        for &(kind, limit) in PAGE_LIMITS {
             let kind = std::str::from_utf8(kind).unwrap();
             let text = format!(r#"{{"type":"{kind}","x":"{}"}}"#, "a".repeat(limit));
             assert!(

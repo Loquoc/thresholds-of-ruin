@@ -1,8 +1,10 @@
 //! Immutable Mapping acquisition, separate from ordinary perception/navigation.
 use crate::chart::{self, Candidate, Unavailable};
-use crate::chart_history::{self, AcquisitionAuthority, Attempt, AttemptStatus, HistoricalChart};
+use crate::chart_history::{
+    self, AcquisitionAuthority, Attempt, AttemptStatus, HistoricalChart, SavedMappingKey,
+};
 use crate::detection::{CensusBudget, ChartCompletion, DetectionView};
-use crate::mapping_chart::{prepare_scope_mapping, SourceRow};
+use crate::mapping_chart::{prepare_scope_mapping, MappingPresentation, SourceRow};
 use crate::{ActorId, Game, GameError};
 use tor_world::{Shared, World};
 
@@ -44,12 +46,61 @@ impl Game {
         &self,
         actor: ActorId,
     ) -> Result<Option<std::sync::Arc<chart::Chart>>, Unavailable> {
+        self.display_saved_mapping(actor, None, false)
+            .map(|view| view.map(|view| view.chart))
+    }
+
+    /// Project the particular retained acquisition rather than the latest.
+    /// The server calls this only on the game pinned by the requesting actor's
+    /// admitted observation. The key cannot select another actor's history.
+    pub fn saved_mapping_chart_for_display(
+        &self,
+        actor: ActorId,
+        key: &SavedMappingKey,
+    ) -> Result<Option<std::sync::Arc<chart::Chart>>, Unavailable> {
+        self.display_saved_mapping(actor, Some(key), false)
+            .map(|view| view.map(|view| view.chart))
+    }
+
+    /// Resolve the selected chart and the optional position in its exact
+    /// disclosed layout. Only the on-demand presentation path needs sight.
+    pub fn saved_mapping_presentation(
+        &self,
+        actor: ActorId,
+        key: Option<&SavedMappingKey>,
+    ) -> Result<Option<MappingPresentation>, Unavailable> {
+        self.display_saved_mapping(actor, key, true)
+    }
+
+    fn display_saved_mapping(
+        &self,
+        actor: ActorId,
+        key: Option<&SavedMappingKey>,
+        locate: bool,
+    ) -> Result<Option<MappingPresentation>, Unavailable> {
+        let root = self.chart_history(actor).and_then(|owner| match key {
+            Some(key) => owner.saved_mappings().find(|root| key.matches(root)),
+            None => owner
+                .get(chart_history::Kind::Mapping)
+                .latest()
+                .map(|root| &**root),
+        });
+        let Some(root) = root else {
+            return Ok(None);
+        };
+        let owner = locate.then(|| self.actors.get(&actor)).flatten();
+        let scene = owner.and_then(|_| self.scene_snapshot_shared(actor).ok());
+        let sight =
+            owner
+                .zip(scene.as_deref())
+                .map(|(owner, scene)| crate::mapping_chart::PlayerSight {
+                    origin: owner.location,
+                    orientation: owner.orientation,
+                    eye_offset: owner.body.eye,
+                    eye_cells: scene.eye_cells(),
+                });
         let neighbors = self.explored_maps.get(&actor).map(|map| &map.neighbors);
-        self.chart_history
-            .get(&actor)
-            .and_then(|owner| owner.get(chart_history::Kind::Mapping).latest())
-            .map(|root| root.mapping_display(neighbors))
-            .transpose()
+        root.mapping_display(neighbors, sight).map(Some)
     }
 
     pub(crate) fn mapping_chart(&self, actor: ActorId) -> Result<DetectionView, GameError> {
@@ -106,14 +157,18 @@ impl Game {
                 chart_history::archive_budget(),
             );
             match captured {
-                Ok(root) => {
+                Ok(root)
+                    if self
+                        .chart_history(actor)
+                        .is_none_or(|owner| owner.can_retain_mapping(&root)) =>
+                {
                     replacement = Some(Shared::new(root));
                     if let Some(terrain) = terrain {
                         result.mapped_terrain_changed =
                             self.remember_mapped_terrain(actor, terrain)?;
                     }
                 }
-                Err(chart_history::Error::Capacity) => {
+                Ok(_) | Err(chart_history::Error::Capacity) => {
                     result.candidate = Candidate::unavailable(Unavailable::Budget)
                 }
                 Err(_) => return Err(GameError::Rule(crate::abilities::RuleError::InvalidPlan)),

@@ -40,6 +40,7 @@ fn request_kind(request: &Request) -> &'static str {
         Request::Palette => "palette",
         Request::Map { .. } => "map",
         Request::Chart { .. } => "chart",
+        Request::SavedMappings { .. } => "saved_mappings",
         Request::RogueReport { .. } => "rogue_report",
         Request::CommandReceipt { .. } => "command_receipt",
         Request::Discoveries => "discoveries",
@@ -110,6 +111,7 @@ const CLIENT_KINDS: &[&str] = &[
     "palette",
     "map",
     "chart",
+    "saved_mappings",
     "command_receipt",
     "discoveries",
     "command.rename_place",
@@ -192,6 +194,7 @@ server_sample_kinds! {
     ProjectileChoices => ("projectile_choices", None),
     MapPage => ("map_page", None),
     ChartPage => ("chart_page", None),
+    SavedMappings => ("saved_mappings", None),
     RogueReport => ("rogue_report", None),
     FoundCommandReceipt => ("command_receipt.found", None),
     UnknownCommandReceipt => ("command_receipt.unknown", None),
@@ -238,6 +241,7 @@ fn server_kind(message: &ServerMessage) -> ServerSampleKind {
         ServerMessage::AdvancementPage { .. } => Kind::AdvancementPage,
         ServerMessage::MapPage { .. } => Kind::MapPage,
         ServerMessage::ChartPage { .. } => Kind::ChartPage,
+        ServerMessage::SavedMappings { .. } => Kind::SavedMappings,
         ServerMessage::RogueReport { .. } => Kind::RogueReport,
         ServerMessage::CommandReceipt {
             receipt: Some(_), ..
@@ -314,6 +318,7 @@ fn recorded_request_envelopes_preserve_payload_bytes_and_validation() {
             Request::Attach { .. }
                 | Request::Map { .. }
                 | Request::Chart { .. }
+                | Request::SavedMappings { .. }
                 | Request::Command { .. }
                 | Request::History { .. }
                 | Request::HistoryBranch { .. }

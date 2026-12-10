@@ -102,6 +102,7 @@ mod hazard_checks;
 mod lifecycle;
 pub mod linked_hold;
 mod mapping_chart;
+pub use mapping_chart::{MappingPlayerPosition, MappingPresentation};
 mod mapping_history;
 mod natural_rest;
 mod preparation_facts;

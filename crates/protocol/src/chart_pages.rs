@@ -157,6 +157,12 @@ pub(crate) fn read_summaries<'de, D: serde::Deserializer<'de>>(
     Ok(values)
 }
 
+#[path = "chart_pages/saved_mappings.rs"]
+pub(crate) mod saved_mappings;
+pub use saved_mappings::{
+    SavedMappingCatalog, SavedMappingEntry, SavedMappingQuery, MAX_SAVED_MAPPINGS,
+};
+
 /// Sparse Mapping facts, never full map appearance or navigation authority.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -442,7 +448,17 @@ impl ChartQuery {
     }
 }
 
+// A point is overlay metadata, not a terrain occurrence or navigation target.
+crate::bounded::named_record!(ChartPlayerPosition, |_| Ok::<(), &'static str>(()), {
+    #[serde(with = "crate::integers::unsigned")]
+    component: u64,
+    #[serde(with = "crate::integers::signed_triple")]
+    position: [i64; 3],
+});
+
 record!(ChartPage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    player: Option<ChartPlayerPosition>,
     #[serde(deserialize_with = "read::context")]
     context: StreamContext,
     #[serde(deserialize_with = "read::branch")]
@@ -479,6 +495,14 @@ impl ChartPage {
             || self.records.len() > MAX_CHART_PAGE_RECORDS
         {
             return Err("invalid chart page identity or bounds");
+        }
+        if self.player.as_ref().is_some_and(|player| {
+            self.kind != ChartKind::Mapping
+                || self.mode != ChartMode::Historical
+                || player.component >= self.total_components
+                || self.total_records == self.total_components
+        }) {
+            return Err("invalid chart player marker");
         }
         let end = self
             .start

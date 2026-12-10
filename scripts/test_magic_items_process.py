@@ -573,14 +573,22 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                 restored_query, restored_page = replay.pair(requested, self.detection_last_request)
             if kind == "mapping":
                 restored_mapping_exchange = replay.stream(requested, self.detection_last_request)
+        current = self.snapshot(spectator)
+        chart = detection.query(current, "mapping")
+        query = {key: chart[key] for key in ("context", "branch", "base")}
+        self.assertIsNone(self.request(spectator, {"type": "saved_mappings", "query": query})["error"])
+        catalog_query, catalog_reply = replay.catalog_pair(query)
+        entry, = catalog_reply["catalog"]["entries"]
+        self.assertEqual(entry["acquired_at"], positive["mapping"]["acquired_at"])
         self.assertEqual(detection.raw_checkpoint(self), saved)
-        self.assertFalse(self.snapshot(spectator)["state"]["wizard_game"])
+        self.assertFalse(current["state"]["wizard_game"])
         # Published by recorder only after this case AND all cleanup succeeds.
         # Payload bytes are the real production writer's source-free book, not
         # hand-authored save DTOs or a copied previous-epoch artifact.
         self.detection_samples = {"query": original_query, "page": original_page,
             "restored_query": restored_query, "restored_page": restored_page,
             "mapping": mapping_exchange, "restored_mapping": restored_mapping_exchange,
+            "catalog_query": catalog_query, "catalog_reply": catalog_reply,
             "checkpoint_payload": payload}
 
     @non_graphical

@@ -141,12 +141,13 @@ The complete definitions are [`ClientMessage` and `Request`](../../crates/protoc
 | `observe` | Ordered picture publication, not a correlated ack | Any attached role; [outcomes and pictures](protocol.md#ordered-outcomes-and-demand-driven-pictures) |
 | `map` | Correlated `map_page` | Attached actor's appearance-only remembered projection; [map pages](protocol.md#explored-map-pages) |
 | `chart` | Correlated `chart_page` | Attached view's immutable detection/mapping samples; [charts](protocol.md#detection-and-mapping-charts) |
+| `saved_mappings` | Correlated `saved_mappings` | Attached view's complete saved Mapping catalog; [charts](protocol.md#detection-and-mapping-charts) |
 | `palette` | Correlated `palette` | Any attached role; [asset palettes](protocol.md#asset-palettes) |
 | `history` / `history_branch` | Correlated `history` page for current / selected retained branch | Authorized history of attached actor, filtered before pagination; [history](protocol.md#history-and-persistence), [retained branches](protocol.md#wizard-commands-and-retained-branches) |
 | `command` | Receipt or family-specific query response below | Required input context and branch; command-specific authority |
 
 Spectators have an explicit allowlist: `attach`, `snapshot`, `observe`, `palette`,
-`map`, `chart`, `history`, `history_branch`. They cannot gain mutation or private
+`map`, `chart`, `saved_mappings`, `history`, `history_branch`. They cannot gain mutation or private
 query access by wrapping it as a command, recovering a previous player-command
 receipt, or supplying a player frontend label. See
 [spectators](protocol.md#read-only-spectators).

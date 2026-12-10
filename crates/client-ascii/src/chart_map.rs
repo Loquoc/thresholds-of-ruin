@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use tor_client_common::charts::ChartDisplay;
-use tor_protocol::chart_pages::{ChartAlignment, ChartKind, ChartMark, MappingMark};
+use tor_protocol::chart_pages::{
+    ChartAlignment, ChartKind, ChartMark, ChartPlayerPosition, MappingMark,
+};
 
 const WIDTH: i128 = 64;
 // Leave four viewport lines for the heading, legend and summary.
@@ -69,6 +71,7 @@ pub(crate) struct MapSelection {
 #[derive(Debug)]
 pub(crate) struct ChartMap {
     pages: Vec<Page>,
+    player: Option<(PageKey, usize, usize)>,
     sample: (u64, u64),
 }
 
@@ -77,7 +80,11 @@ impl ChartMap {
         if display.kind != ChartKind::Mapping {
             return None;
         }
-        let mut map = Self::from_rows(&display.components, &display.rows)?;
+        let mut map = Self::from_rows_with_player(
+            &display.components,
+            &display.rows,
+            display.player.as_ref(),
+        )?;
         // The server's query token changes with the observation revision.
         // Fingerprint newly validated glyphs only to restore a UI preference,
         // never to accept cached rows or derive the player's position.
@@ -103,9 +110,18 @@ impl ChartMap {
             .ok()
     }
 
+    #[cfg(test)]
     fn from_rows(
         components: &[tor_protocol::chart_pages::ChartComponent],
         rows: &[tor_protocol::chart_pages::ChartRow],
+    ) -> Option<Self> {
+        Self::from_rows_with_player(components, rows, None)
+    }
+
+    fn from_rows_with_player(
+        components: &[tor_protocol::chart_pages::ChartComponent],
+        rows: &[tor_protocol::chart_pages::ChartRow],
+        player: Option<&ChartPlayerPosition>,
     ) -> Option<Self> {
         let aligned: BTreeSet<_> = components
             .iter()
@@ -152,7 +168,24 @@ impl ChartMap {
                 .and_modify(|current| *current = (*current).max(mark))
                 .or_insert(mark);
         }
+        let player = player.and_then(|player| {
+            let [x, y, z] = player.position;
+            let [left, top] = *origins.get(&player.component)?;
+            let dx = i128::from(x) - left;
+            let dy = i128::from(y) - top;
+            if dx < 0 || dy < 0 {
+                return None;
+            }
+            let key = PageKey {
+                panel: (player.component, z),
+                tile: (dy / HEIGHT, dx / WIDTH),
+            };
+            pages
+                .contains_key(&key)
+                .then_some((key, (dy % HEIGHT) as usize, (dx % WIDTH) as usize))
+        });
         (!pages.is_empty()).then(|| Self {
+            player,
             pages: pages
                 .into_iter()
                 .map(|(key, marks)| Page { key, marks })
@@ -229,10 +262,22 @@ impl ChartMap {
             "Left/Right: view | </>: height | Shift+Left/Right: panel".into(),
             " # wall  . passage  + doorway  > stairs  ^ trap  (blank = unknown)".into(),
         ];
-        let height = page.marks.keys().next_back().map_or(0, |(row, _)| row + 1);
+        let player = self.player.filter(|(key, ..)| *key == page.key);
+        if player.is_some() {
+            lines[2].push_str("  @ your known location");
+        }
+        let height = page
+            .marks
+            .keys()
+            .next_back()
+            .map_or(0, |(row, _)| row + 1)
+            .max(player.map_or(0, |(_, row, _)| row + 1));
         let mut grid = vec![vec![' '; WIDTH as usize]; height];
         for (&(row, col), mark) in &page.marks {
             grid[row][col] = mark.glyph();
+        }
+        if let Some((_, row, col)) = player {
+            grid[row][col] = '@';
         }
         lines.extend(grid.iter().map(|row| row.iter().collect::<String>()));
         lines
@@ -391,5 +436,52 @@ mod tests {
         let components = [component(0, ChartAlignment::Inconsistent)];
         let rows = [row(0, None, MappingMark::TrapPresence)];
         assert!(ChartMap::from_rows(&components, &rows).is_none());
+    }
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use super::*;
+    use tor_protocol::chart_pages::{ChartComponent, ChartRow};
+
+    #[test]
+    fn player_marker_uses_the_shared_origin_and_only_overlays_an_existing_tile() {
+        let components = [ChartComponent {
+            component: 0,
+            alignment: ChartAlignment::Aligned,
+        }];
+        let row = |x, y, z| ChartRow {
+            component: 0,
+            position: Some([x, y, z]),
+            mark: ChartMark::Mapping {
+                fact: MappingMark::Passage,
+            },
+        };
+        let rows = [row(-70, -40, 0), row(-6, -4, 1)];
+        let view = |position: Option<[i64; 3]>| {
+            ChartMap::from_rows_with_player(
+                &components,
+                &rows,
+                position
+                    .as_ref()
+                    .map(|position| ChartPlayerPosition {
+                        component: 0,
+                        position: *position,
+                    })
+                    .as_ref(),
+            )
+            .unwrap()
+        };
+        let absent = view(None);
+        let placed = view(Some([-6, -4, 1]));
+        assert_eq!(absent.len(), 2);
+        assert_eq!(placed.len(), 2);
+        assert!(!placed.lines(0).join("\n").contains('@'));
+        assert_eq!(placed.lines(1)[3].chars().next(), Some('@'));
+        assert_eq!(absent.lines(1)[3].chars().next(), Some('.'));
+        assert_eq!(placed.restore(&absent.selection(1).unwrap()), Some(1));
+        for outside in [[-71, -4, 1], [-6, -41, 1], [-7, -4, 1], [-6, -4, 2]] {
+            assert_eq!(view(Some(outside)).lines(1), absent.lines(1));
+        }
     }
 }

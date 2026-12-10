@@ -22,18 +22,20 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **85**, save format **90**, scenario format **38**,
+**Current formats:** protocol **86**, save format **91**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 90
-reclaims charge knowledge for devices that no longer exist when Identify needs
-space, and records when the caster sees a staff of Light brighten the room.
-The network protocol stays at 85; finish existing format-89 saves on the previous
-build. Save format 89 records when a visible target leaves melee reach before
+Unsupported identities are rejected rather than migrated. Save format 91
+retains earlier floor maps across save and reopen. Protocol 86 adds the saved
+floor map list and a player marker when your character can orient by visible
+landmarks. Update client and server together. Finish existing format-90 saves
+with the [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/c44b094fcd5b944dd54f2d6aa7e2776517c2c70a/README.md#play-from-source).
+Save format 90 reclaims charge knowledge for devices that no longer exist when
+Identify needs space, and records when the caster sees a staff of Light brighten
+the room. Save format 89 records when a visible target leaves melee reach before
 or during a strike and when a potion restores sight. Save format 88 retains
 the player's Identify details as they were at the time of identification,
 without exposing them to spectators, and records felt bite and Strength loss
-feedback. Protocol 85 and save
-format 87 add pairwise biome mixing (`AtmosphereMixView` / `StyleMix`) with
+feedback. Save format 87 introduced pairwise biome mixing (`AtmosphereMixView` / `StyleMix`) with
 integer percentage weights (`1..=99`) and interaction styles (`auto`, `ruined`,
 `encrusted`, `veined`, `layered`), canonical 5-family biome lineages and five
 new biomes (including City Sewer, Fungal Grotto, and Obsidian Sanctum), rich

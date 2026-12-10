@@ -105,6 +105,7 @@ impl ChartLink {
         };
         let first = query.cursor.is_none();
         let page = ChartPage {
+            player: None,
             context: query.context.clone(),
             branch: query.branch.clone(),
             base: query.base.clone(),

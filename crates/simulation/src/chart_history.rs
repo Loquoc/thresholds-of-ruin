@@ -23,6 +23,20 @@ impl Kind {
         }
     }
 }
+/// Server-local identity of one retained Mapping acquisition. This is not
+/// a wire capability: a request still needs its issued observation and actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedMappingKey {
+    scope: String,
+    tick: u64,
+}
+
+impl SavedMappingKey {
+    pub(crate) fn matches(&self, root: &HistoricalChart) -> bool {
+        root.kind == Kind::Mapping && root.scope == self.scope && root.acquired_tick == self.tick
+    }
+}
+
 /// Existing authoritative immutable roots, not a second transform graph.
 /// Save encodes their existing World/spatial pool indices, never nested copies.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,11 +96,16 @@ pub struct Slot {
     latest: Option<Shared<HistoricalChart>>,
     attempt: Option<Attempt>,
 }
+// Bound retained roots per owner, independently of the aggregate chart
+// budget. This leaves room for a full ordinary Rogue descent and revisits.
+const MAX_MAPPING_SCOPES: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Owner {
     food: Slot,
     magic: Slot,
     mapping: Slot,
+    // Sorted by stable scope, never display name; the newest is in mapping.
+    earlier_mappings: Vec<Shared<HistoricalChart>>,
 }
 impl Owner {
     pub fn get(&self, kind: Kind) -> &Slot {
@@ -101,6 +120,64 @@ impl Owner {
             && self.magic.attempt.is_none()
             && self.mapping.attempt.is_none()
     }
+    /// Immutable acquisitions owned by this observer; the legacy latest is
+    /// first, then the other scopes in stable order, not display-name order.
+    pub fn saved_mappings(&self) -> impl Iterator<Item = &HistoricalChart> {
+        self.mapping
+            .latest
+            .iter()
+            .chain(&self.earlier_mappings)
+            .map(|root| &**root)
+    }
+    fn all_roots(&self) -> impl Iterator<Item = &Shared<HistoricalChart>> {
+        self.food
+            .latest
+            .iter()
+            .chain(&self.magic.latest)
+            .chain(&self.mapping.latest)
+            .chain(&self.earlier_mappings)
+    }
+    pub(crate) fn can_retain_mapping(&self, root: &HistoricalChart) -> bool {
+        mapping_totals_fit(
+            self.saved_mappings()
+                .filter(|old| old.scope != root.scope)
+                .chain(std::iter::once(root)),
+        )
+    }
+    fn mapping_catalog_valid(&self) -> bool {
+        // The previous single-chart archive contract already bounds that chart.
+        let Some(newest) = self.mapping.latest.as_ref() else {
+            return self.earlier_mappings.is_empty();
+        };
+        self.earlier_mappings
+            .windows(2)
+            .all(|w| w[0].scope < w[1].scope)
+            && self.earlier_mappings.iter().all(|old| {
+                old.kind == Kind::Mapping
+                    && old.scope != newest.scope
+                    && old.acquired_tick <= newest.acquired_tick
+            })
+            && mapping_totals_fit(self.saved_mappings())
+    }
+    fn supersede_mapping(&mut self, incoming: &HistoricalChart) {
+        if let Ok(index) = self
+            .earlier_mappings
+            .binary_search_by(|root| root.scope.cmp(&incoming.scope))
+        {
+            self.earlier_mappings.remove(index);
+        }
+        if let Some(old) = self
+            .mapping
+            .latest
+            .as_ref()
+            .filter(|old| old.scope != incoming.scope)
+        {
+            let index = self
+                .earlier_mappings
+                .partition_point(|root| root.scope < old.scope);
+            self.earlier_mappings.insert(index, old.clone());
+        }
+    }
     /// Final candidate already passed whole-delivery admission. Positive carries
     /// exactly its new historical root; other statuses never replace the old root.
     /// No learning authority is retained. Validate everything before mutation.
@@ -110,11 +187,7 @@ impl Owner {
         attempt: Attempt,
         replacement: Option<Shared<HistoricalChart>>,
     ) -> Result<bool, Error> {
-        let slot = match kind {
-            Kind::Food => &mut self.food,
-            Kind::Magic => &mut self.magic,
-            Kind::Mapping => &mut self.mapping,
-        };
+        let slot = self.get(kind);
         if slot
             .attempt
             .is_some_and(|old| old.attempted_at > attempt.attempted_at)
@@ -131,6 +204,17 @@ impl Owner {
             || replacement
                 .as_ref()
                 .is_some_and(|root| slot.latest.as_ref() != Some(root));
+        if let (Kind::Mapping, Some(root)) = (kind, replacement.as_ref()) {
+            if !self.can_retain_mapping(root) {
+                return Err(Error::Capacity);
+            }
+            self.supersede_mapping(root);
+        }
+        let slot = match kind {
+            Kind::Food => &mut self.food,
+            Kind::Magic => &mut self.magic,
+            Kind::Mapping => &mut self.mapping,
+        };
         if replacement.is_some() {
             slot.latest = replacement;
         }
@@ -138,6 +222,26 @@ impl Owner {
         Ok(changed)
     }
 }
+fn mapping_totals_fit<'a>(roots: impl Iterator<Item = &'a HistoricalChart>) -> bool {
+    // Per-owner upper bounds on retained charts and declared delivery geometry.
+    // The actual world/spatial pools are still independently budgeted at archive
+    // admission; charts share immutable roots, not copies of geometry.
+    let limit = archive_budget().chart;
+    let mut rows = 0usize;
+    let mut bytes = 0usize;
+    for (index, root) in roots.enumerate() {
+        if index >= MAX_MAPPING_SCOPES {
+            return false;
+        }
+        rows = rows.saturating_add(root.chart().rows().len());
+        bytes = bytes.saturating_add(root.chart().encoded_size_bound());
+        if rows > limit.rows || bytes > limit.json_bytes {
+            return false;
+        }
+    }
+    true
+}
+
 impl Slot {
     pub fn latest(&self) -> Option<&Shared<HistoricalChart>> {
         self.latest.as_ref()
@@ -244,6 +348,13 @@ impl HistoricalChart {
     pub fn acquired_tick(&self) -> u64 {
         self.acquired_tick
     }
+    /// Key for selecting this saved Mapping from the same pinned observation.
+    pub fn saved_mapping_key(&self) -> Option<SavedMappingKey> {
+        (self.kind == Kind::Mapping).then(|| SavedMappingKey {
+            scope: self.scope.clone(),
+            tick: self.acquired_tick,
+        })
+    }
     /// Adapter must always present this as historical, never current detection.
     pub fn shared_chart(&self) -> &Arc<chart::Chart> {
         &self.chart
@@ -254,7 +365,8 @@ impl HistoricalChart {
     pub(crate) fn mapping_display(
         &self,
         neighbors: Option<&crate::explored_map::Neighbors>,
-    ) -> Result<Arc<chart::Chart>, chart::Unavailable> {
+        sight: Option<crate::mapping_chart::PlayerSight<'_>>,
+    ) -> Result<crate::mapping_chart::MappingPresentation, chart::Unavailable> {
         let SourceProof::Mapping(rows) = self.source.as_ref() else {
             return Err(chart::Unavailable::Projection);
         };
@@ -269,6 +381,7 @@ impl HistoricalChart {
             scope,
             rows,
             neighbors,
+            sight,
             crate::detection::CensusBudget::canonical(),
         )
     }
@@ -413,32 +526,24 @@ impl crate::Game {
 pub(crate) fn authority_sources(
     owners: &BTreeMap<ActorId, Owner>,
 ) -> impl Iterator<Item = (&Shared<World>, &Shared<Registry>, &str)> {
-    owners
-        .values()
-        .flat_map(|o| [&o.food, &o.magic, &o.mapping])
-        .filter_map(|slot| slot.latest.as_ref())
-        .map(|root| {
-            (
-                &root.authority.world,
-                &root.authority.registry,
-                root.scope.as_str(),
-            )
-        })
+    owners.values().flat_map(Owner::all_roots).map(|root| {
+        (
+            &root.authority.world,
+            &root.authority.registry,
+            root.scope.as_str(),
+        )
+    })
 }
 pub(crate) fn sources(
     owners: &BTreeMap<ActorId, Owner>,
 ) -> impl Iterator<Item = (&World, &Registry, &str)> {
-    owners
-        .values()
-        .flat_map(|o| [&o.food, &o.magic, &o.mapping])
-        .filter_map(|slot| slot.latest.as_ref())
-        .map(|root| {
-            (
-                &*root.authority.world,
-                &*root.authority.registry,
-                root.scope.as_str(),
-            )
-        })
+    owners.values().flat_map(Owner::all_roots).map(|root| {
+        (
+            &*root.authority.world,
+            &*root.authority.registry,
+            root.scope.as_str(),
+        )
+    })
 }
 pub(crate) fn owners_valid(
     owners: &BTreeMap<ActorId, Owner>,
@@ -449,6 +554,7 @@ pub(crate) fn owners_valid(
         id.0 != 0
             && actor_exists(*id)
             && !owner.empty()
+            && owner.mapping_catalog_valid()
             && [
                 (Kind::Food, &owner.food),
                 (Kind::Magic, &owner.magic),
@@ -522,4 +628,4 @@ impl crate::Game {
 
 #[cfg(test)]
 #[path = "chart_history/mapping_tests.rs"]
-mod mapping_tests;
+pub(crate) mod mapping_tests;

@@ -1,7 +1,7 @@
 //! Read-only complete chart hydration and bounded presentation, independent of
 //! observation entities, ordinary map memory, navigation and action referents.
 use crate::ClientState;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 use tor_protocol::{chart_pages::*, *};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,14 @@ struct Boundary {
     base: ObservationBase,
 }
 impl Boundary {
+    fn saved_mapping_query(&self) -> SavedMappingQuery {
+        SavedMappingQuery {
+            context: self.context.clone(),
+            branch: self.branch.clone(),
+            base: self.base.clone(),
+        }
+    }
+
     fn of(state: &ClientState) -> Self {
         Self {
             context: state.context().clone(),
@@ -59,6 +67,7 @@ impl Boundary {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChartDisplay {
+    pub player: Option<ChartPlayerPosition>,
     pub kind: ChartKind,
     pub mode: ChartMode,
     pub acquired_at: u64,
@@ -76,12 +85,29 @@ struct Assembly {
     rows: Vec<ChartRow>,
     bytes: u64,
 }
+/// A kind tracks the latest legacy sample. A saved map selects one exact
+/// catalog token: it must never silently become the latest Mapping sample.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ChartChoice {
+    Kind(ChartKind),
+    Saved(String),
+}
+
+impl ChartChoice {
+    fn kind(&self) -> ChartKind {
+        match self {
+            Self::Kind(kind) => *kind,
+            Self::Saved(_) => ChartKind::Mapping,
+        }
+    }
+}
+
 /// Native-thread handoff has one shared immutable complete chart, never a copy of
 /// the world or a partial set of actionable facts. Only this module constructs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChartPresentation {
     boundary: Boundary,
-    selected: Option<ChartKind>,
+    selected: Option<ChartChoice>,
     local_attempt: Option<u64>,
     display: Option<Arc<ChartDisplay>>,
     failure: Option<String>,
@@ -90,7 +116,8 @@ pub struct ChartPresentation {
 pub struct ChartPages {
     budget: ChartAssemblyBudget,
     boundary: Option<Boundary>,
-    selected: Option<ChartKind>,
+    catalog: Option<Arc<SavedMappingCatalog>>,
+    selected: Option<ChartChoice>,
     local_attempt: Option<u64>,
     active: Option<Assembly>,
     display: Option<Arc<ChartDisplay>>,
@@ -107,6 +134,7 @@ impl ChartPages {
         Self {
             budget,
             boundary: None,
+            catalog: None,
             selected: None,
             local_attempt: None,
             active: None,
@@ -116,7 +144,10 @@ impl ChartPages {
         }
     }
     pub fn selected(&self) -> Option<ChartKind> {
-        self.selected
+        self.selected.as_ref().map(ChartChoice::kind)
+    }
+    pub fn selected_saved_mapping(&self) -> bool {
+        matches!(self.selected, Some(ChartChoice::Saved(_)))
     }
     /// The native UI's selection attempt. Not a chart token or wire field.
     pub fn local_attempt(&self) -> Option<u64> {
@@ -136,6 +167,7 @@ impl ChartPages {
     }
     pub fn clear(&mut self) {
         self.boundary = None;
+        self.catalog = None;
         self.selected = None;
         self.local_attempt = None;
         self.active = None;
@@ -149,39 +181,100 @@ impl ChartPages {
         let boundary = Boundary::of(state);
         if self.boundary.as_ref() != Some(&boundary) {
             self.boundary = Some(boundary);
+            self.catalog = None;
             self.active = None;
             self.display = None;
             self.failure = None;
             self.offset = 0;
-            if let Some(kind) = self.selected {
-                self.begin(kind, state);
+            if matches!(self.selected, Some(ChartChoice::Kind(_))) {
+                self.begin(state);
             }
         }
     }
-    fn begin(&mut self, kind: ChartKind, state: &ClientState) {
+    pub fn saved_mapping_query(state: &ClientState) -> SavedMappingQuery {
+        Boundary::of(state).saved_mapping_query()
+    }
+
+    /// Both worker and UI accept the same validated, exact-picture catalog.
+    /// An already admitted catalog is immutable for its picture.
+    pub fn install_saved_mappings(
+        &mut self,
+        catalog: Arc<SavedMappingCatalog>,
+        state: &ClientState,
+    ) -> Result<(), String> {
+        catalog.validate_for(&Self::saved_mapping_query(state))?;
+        self.observe(state);
+        if let Some(current) = &self.catalog {
+            if current.as_ref() != catalog.as_ref() {
+                return Err("Saved map catalog changed for the same picture.".into());
+            }
+        } else {
+            self.catalog = Some(catalog);
+        }
+        Ok(())
+    }
+
+    pub fn saved_mappings(&self) -> Option<&[SavedMappingEntry]> {
+        self.catalog
+            .as_ref()
+            .map(|catalog| catalog.entries.as_slice())
+    }
+
+    fn saved_entry(&self, token: &str) -> Option<&SavedMappingEntry> {
+        self.saved_mappings()?
+            .iter()
+            .find(|entry| entry.chart == token)
+    }
+
+    pub fn select_saved_mapping(
+        &mut self,
+        token: &str,
+        state: &ClientState,
+    ) -> Result<ChartQuery, String> {
+        self.observe(state);
+        if self.saved_entry(token).is_none() {
+            return Err("Choose a map from the current catalog.".into());
+        }
+        self.selected = Some(ChartChoice::Saved(token.to_owned()));
+        self.local_attempt = None;
+        self.begin(state);
+        self.next_query()
+            .ok_or_else(|| "No available saved map.".into())
+    }
+
+    fn selected_summary<'a>(&self, state: &'a ClientState) -> Option<Cow<'a, ChartSummary>> {
+        match self.selected.as_ref()? {
+            ChartChoice::Kind(kind) => state
+                .state()
+                .observation
+                .charts
+                .iter()
+                .find(|summary| summary.kind == *kind)
+                .map(Cow::Borrowed),
+            ChartChoice::Saved(token) => self
+                .saved_entry(token)
+                .map(|entry| Cow::Owned(entry.chart_summary())),
+        }
+    }
+
+    fn begin(&mut self, state: &ClientState) {
         self.active = None;
         self.display = None;
         self.failure = None;
         self.offset = 0;
-        let Some(summary) = state
-            .state()
-            .observation
-            .charts
-            .iter()
-            .find(|s| s.kind == kind)
-        else {
+        let Some(summary) = self.selected_summary(state) else {
             return;
         };
-        let Some(token) = &summary.chart else {
+        let Some(token) = summary.chart.clone() else {
             return;
         };
         self.active = Some(Assembly {
-            summary: summary.clone(),
+            summary: summary.into_owned(),
             query: ChartQuery {
                 context: state.context().clone(),
                 branch: state.branch().clone(),
                 base: state.observation_base(),
-                chart: token.clone(),
+                chart: token,
                 cursor: None,
             },
             pending: None,
@@ -216,9 +309,9 @@ impl ChartPages {
                 {
                     return Err(format!("{} has not been disclosed.", kind_label(kind)));
                 }
-                self.selected = Some(kind);
+                self.selected = Some(ChartChoice::Kind(kind));
                 self.local_attempt = None;
-                self.begin(kind, state);
+                self.begin(state);
                 return Ok(self.next_query().map(|query| Request::Chart { query }));
             }
             ChartInput::Next => {
@@ -253,16 +346,26 @@ impl ChartPages {
             if query.cursor.is_some() {
                 return Err("Chart continuation has no matching assembly.".into());
             }
-            let kind = state
+            if query.context != *state.context()
+                || query.branch != *state.branch()
+                || query.base != state.observation_base()
+            {
+                return Err("Chart query does not match current view.".into());
+            }
+            let choice = state
                 .state()
                 .observation
                 .charts
                 .iter()
-                .find(|s| s.chart.as_ref() == Some(&query.chart))
-                .map(|s| s.kind)
+                .find(|summary| summary.chart.as_ref() == Some(&query.chart))
+                .map(|summary| ChartChoice::Kind(summary.kind))
+                .or_else(|| {
+                    self.saved_entry(&query.chart)
+                        .map(|_| ChartChoice::Saved(query.chart.clone()))
+                })
                 .ok_or("Chart token is not in the current catalog.")?;
-            self.selected = Some(kind);
-            self.begin(kind, state);
+            self.selected = Some(choice);
+            self.begin(state);
         }
         let active = self.active.as_mut().ok_or("No available chart sample.")?;
         if active.pending.is_some() || &active.query != query {
@@ -360,6 +463,7 @@ impl ChartPages {
             return Err("Chart ended before complete validation.".into());
         }
         self.display = Some(Arc::new(ChartDisplay {
+            player: page.player.clone(),
             kind: page.kind,
             mode: page.mode,
             acquired_at: page.acquired_at,
@@ -373,7 +477,7 @@ impl ChartPages {
     pub fn presentation(&self) -> Option<ChartPresentation> {
         Some(ChartPresentation {
             boundary: self.boundary.clone()?,
-            selected: self.selected,
+            selected: self.selected.clone(),
             local_attempt: self.local_attempt,
             display: self.display.clone(),
             failure: self.failure.clone(),
@@ -392,14 +496,11 @@ impl ChartPages {
             return Err("Chart presentation belongs to another view or selection.".into());
         }
         if let Some(display) = &update.display {
-            let summary = state
-                .state()
-                .observation
-                .charts
-                .iter()
-                .find(|s| Some(s.kind) == self.selected)
+            let summary = self
+                .selected_summary(state)
                 .ok_or("Chart sample is no longer advertised.")?;
-            if summary.chart.as_deref() != Some(display.token.as_str())
+            if summary.kind != display.kind
+                || summary.chart.as_deref() != Some(display.token.as_str())
                 || summary.mode != display.mode
                 || summary.acquired_at != Some(display.acquired_at)
             {
@@ -413,7 +514,7 @@ impl ChartPages {
     }
     pub fn lines(&self, state: &ClientState) -> Vec<String> {
         let summaries = &state.state().observation.charts;
-        let Some(kind) = self.selected else {
+        let Some(choice) = &self.selected else {
             let mut lines =
                 vec!["Detection charts — read only; never movement or targeting.".into()];
             for summary in summaries {
@@ -424,13 +525,20 @@ impl ChartPages {
             }
             return lines;
         };
-        let Some(summary) = summaries.iter().find(|s| s.kind == kind) else {
-            return vec!["Chart is no longer disclosed.".into()];
-        };
-        let mut lines = summary_lines(summary);
         if self.boundary.as_ref() != Some(&Boundary::of(state)) {
-            lines.push("Chart view changed; stale rows are withheld.".into());
-            return lines;
+            return vec!["Chart view changed; stale rows are withheld.".into()];
+        }
+        let Some(summary) = self.selected_summary(state) else {
+            return vec!["Chart is no longer disclosed. Choose it again.".into()];
+        };
+        let mut lines = summary_lines(&summary);
+        if let ChartChoice::Saved(token) = choice {
+            if let Some(label) = self
+                .saved_entry(token)
+                .and_then(|entry| entry.label.as_ref())
+            {
+                lines.insert(0, label.clone());
+            }
         }
         if let Some(error) = &self.failure {
             lines.push(format!("Chart display unavailable: {error}"));

@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 90;
+pub(crate) const ARCHIVE_VERSION: u32 = 91;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -4009,13 +4009,15 @@ impl Engine {
     ) -> Result<Arc<crate::chart_view::PreparedCharts>, Failure> {
         self.prepared_detection_charts_at(&self.presentation_boundary(), actor)
     }
-    pub(crate) fn presented_mapping_chart_at(
+    pub(crate) fn presented_mapping_at(
         &self,
         boundary: &PresentationBoundary,
         actor: ActorId,
-    ) -> Result<Option<Arc<tor_simulation::chart::Chart>>, Failure> {
-        self.presentation_game(boundary)?
-            .mapping_chart_for_display(SimActor(actor.0))
+        saved: Option<&tor_simulation::chart_history::SavedMappingKey>,
+    ) -> Result<Option<tor_simulation::MappingPresentation>, Failure> {
+        let game = self.presentation_game(boundary)?;
+        let actor = SimActor(actor.0);
+        game.saved_mapping_presentation(actor, saved)
             .map_err(|error| match error {
                 tor_simulation::chart::Unavailable::Budget => Failure::new(
                     ErrorCode::ResourceLimit,

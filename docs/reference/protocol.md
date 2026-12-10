@@ -346,7 +346,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":85,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":86,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -1028,6 +1028,15 @@ or reset invalidates the old transfer; a newer picture alone does not.
 There is no arbitrary past-Game selector: rewind establishes a new current
 branch, while retained acquisitions are explicitly historical.
 
+`Request::SavedMappings { query }` uses wire type `saved_mappings` with
+`context`, `branch` and the exact observation `base`. Its correlated
+`saved_mappings` reply carries a complete catalog for that issued picture,
+with at most 64 entries. Each entry contains a scoped chart token,
+`acquired_at` and nullable `label`. An empty catalog is valid. Labels need
+not be unique and are never source region IDs. Read an entry with an
+ordinary `chart` query using its token. A newer catalog does not transfer
+authority to a delayed request for an old token.
+
 `ServerMessage::ChartPage` has wire type `chart_page` and the ordinary correlated
 `context` and `request_id`. Its `page` requires `context`, `branch`, `base`,
 `chart`, `kind`, `mode`, `acquired_at`, `total_components`, `total_records`, `start`,
@@ -1035,6 +1044,13 @@ branch, while retained acquisitions are explicitly historical.
 inner header, including the exact request ID. Ticks, counts and ordinals use
 unsigned decimal strings; projected coordinate triples use signed decimal
 strings. All nullable fields remain present and unknown fields are rejected.
+
+A nonempty historical Mapping page can also carry an optional
+`player { component, position }`. It is the current point relative to
+the disclosed chart frame at the issued picture, not a captured mark.
+Omit it when the player cannot be oriented. Its presence and coordinates
+must match on every page. Validate the named component is aligned when
+its declaration arrives; that declaration can be on a later page.
 
 Records begin with the complete ordered `component` declaration prefix, then
 nondecreasing `row` records. Components disclose only an ordinal and `aligned`

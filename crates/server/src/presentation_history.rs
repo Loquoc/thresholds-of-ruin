@@ -15,6 +15,7 @@ pub(super) struct IssuedPresentation {
     role: AccessRole,
     pub(super) base: ObservationBase,
     pub(super) charts: Vec<ChartSummary>,
+    pub(super) saved_mappings: Option<crate::session::chart_pages::AdmittedSavedMappings>,
     pub(super) boundary: crate::engine::PresentationBoundary,
 }
 
@@ -83,6 +84,26 @@ impl Service {
             .ok_or_else(stale)
     }
 
+    pub(super) fn commit_saved_mapping_catalog(
+        &mut self,
+        id: u64,
+        base: &ObservationBase,
+        catalog: crate::session::chart_pages::AdmittedSavedMappings,
+    ) {
+        let client = self
+            .clients
+            .get_mut(&id)
+            .expect("admitted chart attachment");
+        let entry = client
+            .presentations
+            .entries
+            .iter_mut()
+            .find(|entry| &entry.base == base)
+            .expect("catalog reply admitted for this picture");
+        debug_assert!(entry.saved_mappings.is_none());
+        entry.saved_mappings = Some(catalog);
+    }
+
     pub(super) fn presentation_by_snapshot(
         &self,
         id: u64,
@@ -134,6 +155,7 @@ impl Service {
             role: client.role,
             base: observed.base.clone(),
             charts: observed.state.observation.charts.clone(),
+            saved_mappings: None,
             boundary,
         };
         client.presentations.commit_admitted(issued, reset);
