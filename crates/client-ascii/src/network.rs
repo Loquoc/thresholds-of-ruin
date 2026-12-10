@@ -1,7 +1,10 @@
 use std::{
     future::Future,
     net::SocketAddr,
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        mpsc::{self, Receiver, SyncSender},
+        Arc,
+    },
     thread::JoinHandle,
     time::Duration,
 };
@@ -20,6 +23,11 @@ pub enum Event {
     Update(Box<StreamUpdate>),
     MapMemory(Box<tor_client_common::MapMemoryUpdate>),
     ChartPresentation(tor_client_common::charts::ChartPresentation),
+    SavedMapCatalog {
+        query: chart_pages::SavedMappingQuery,
+        attempt: u64,
+        result: Result<Arc<chart_pages::SavedMappingCatalog>, String>,
+    },
     ChartCancelled {
         query: chart_pages::ChartQuery,
         attempt: Option<u64>,
@@ -423,6 +431,23 @@ async fn run(
                         publish(tx, Event::Ready)?;
                         continue;
                     }
+                    if let (Some(attempt), Request::SavedMappings { query }) =
+                        (chart_attempt, request.as_ref())
+                    {
+                        connection.cancel_charts();
+                        let result =
+                            read_saved_maps(&mut connection, &mut shown_palette, query, tx).await;
+                        publish(
+                            tx,
+                            Event::SavedMapCatalog {
+                                query: query.clone(),
+                                attempt,
+                                result,
+                            },
+                        )?;
+                        publish(tx, Event::Ready)?;
+                        continue;
+                    }
                     if let Some(attempt) = chart_attempt {
                         connection.cancel_charts();
                         connection.charts.set_local_attempt(attempt);
@@ -435,6 +460,66 @@ async fn run(
                 Some(Command::Pace(pace)) => connection.set_pace(pace),
             },
         }
+    }
+}
+
+/// Fetch one bounded catalog for an exact observation. Like a report this
+/// is a single read; timeout, stale view and refusal are not gameplay failures.
+async fn read_saved_maps(
+    connection: &mut Connection,
+    shown_palette: &mut (Option<u64>, bool),
+    query: &chart_pages::SavedMappingQuery,
+    tx: &SyncSender<Event>,
+) -> Result<Arc<chart_pages::SavedMappingCatalog>, String> {
+    use tor_client_common::charts::ChartPages;
+    if ChartPages::saved_mapping_query(&connection.state) != *query {
+        return Err("View changed; reload the saved maps.".into());
+    }
+    let result = timeout(Duration::from_secs(10), async {
+        let id = connection
+            .request(Request::SavedMappings {
+                query: query.clone(),
+            })
+            .await?;
+        loop {
+            match next(connection, shown_palette, tx).await? {
+                ServerMessage::SavedMappings {
+                    context,
+                    request_id,
+                    catalog,
+                } if request_id == id => {
+                    connection
+                        .state
+                        .validate_reply_context(&context)
+                        .map_err(|error| {
+                            format!("Saved map reply does not match this attachment: {error:?}")
+                        })?;
+                    catalog.validate_for(query)?;
+                    let catalog = Arc::new(*catalog);
+                    connection
+                        .charts
+                        .install_saved_mappings(catalog.clone(), &connection.state)?;
+                    return Ok::<_, Error>(catalog);
+                }
+                ServerMessage::Error {
+                    request_id: Some(request_id),
+                    message,
+                    ..
+                } if request_id == id => {
+                    return Err(message.into());
+                }
+                other => present(other, tx)?,
+            }
+            if ChartPages::saved_mapping_query(&connection.state) != *query {
+                return Err("View changed; reload the saved maps.".into());
+            }
+        }
+    })
+    .await;
+    match result {
+        Ok(Ok(catalog)) => Ok(catalog),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(_) => Err("Saved maps timed out.".into()),
     }
 }
 
@@ -881,6 +966,7 @@ fn present(message: ServerMessage, tx: &SyncSender<Event>) -> Result<(), Error> 
         | ServerMessage::MapPage { .. }
         | ServerMessage::RogueReport { .. }
         | ServerMessage::CommandReceipt { .. }
+        | ServerMessage::SavedMappings { .. }
         | ServerMessage::ChartPage { .. } => Ok(()),
         // Input permissions arrive through ordered readiness updates.
         ServerMessage::Waiting { .. }

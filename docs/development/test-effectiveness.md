@@ -1097,6 +1097,18 @@ source-free spectator reconstruction. All 36 pre-existing magic-item test
 methods remain byte-identical. These are additional boundary ownership checks,
 not newly discovered gameplay defects or reruns of the preserved Text tests.
 
+The saved-floor extension exposed two separate gaps in this owner. The strict
+transcript checker rejected the newly documented player point as a private
+field, and Headless timed out after receiving the new catalog because shared
+reply correlation had not registered it. Keep exact header checks, including
+its aligned component, while excluding the point from frozen survey geometry.
+The real recording now waits for the correlated catalog and records a present
+point on a production chart. The recorder unit fixture initially failed
+because it omitted both the new catalog exchange and player-point header. It
+now verifies exact publication and rejects mismatched requests, branches,
+acquisition ticks, and missing continuation points without partially publishing. This checks transport and recorder behavior, not a live
+ASCII window.
+
 The final ownership slice supplies headless Amulet, self-device, weak Drain,
 hallucination, torch and discovery owners. Selector expectations first failed
 against the presentation-backed selections. Original client test methods and

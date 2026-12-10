@@ -97,6 +97,7 @@ fn page(
     let start = query.cursor.unwrap_or(0);
     let end = start + records.len() as u64;
     ChartPage {
+        player: None,
         context: query.context.clone(),
         branch: query.branch.clone(),
         base: query.base.clone(),
@@ -449,4 +450,90 @@ fn unsupported_mapping_keeps_historical_sparse_facts_and_never_merges_them_into_
     assert!(state.map_memory().next().is_none());
     assert!(state.state().observation.visible_cells.is_empty());
     assert!(state.state().observation.visible_actors.is_empty());
+}
+
+#[test]
+fn saved_map_crosses_worker_handoff_without_legacy_fallback() {
+    let state = client(
+        ChartKind::Mapping,
+        ChartMode::Historical,
+        ChartStatus::Available,
+    );
+    let mut ui = ChartPages::default();
+    let mut worker = ChartPages::default();
+    let catalog = Arc::new(SavedMappingCatalog {
+        request: ChartPages::saved_mapping_query(&state),
+        entries: vec![
+            SavedMappingEntry {
+                chart: "new-map".into(),
+                acquired_at: 4,
+                label: Some("Lower Halls".into()),
+            },
+            SavedMappingEntry {
+                chart: "older-map".into(),
+                acquired_at: 1,
+                label: Some("Lower Halls".into()),
+            },
+        ],
+    });
+    let complete = |worker: &mut ChartPages, query: &ChartQuery, tick, attempt| {
+        worker.bind(query, "saved-map-page", &state).unwrap();
+        worker.set_local_attempt(attempt);
+        let records = vec![
+            component(0, ChartAlignment::Aligned),
+            ChartRecord::Row(ChartRow {
+                component: 0,
+                position: Some([tick as i64, 0, 0]),
+                mark: ChartMark::Mapping {
+                    fact: MappingMark::Doorway,
+                },
+            }),
+        ];
+        let page = ChartPage {
+            acquired_at: tick,
+            ..page(&state, query, records, 1, 2)
+        };
+        assert!(worker
+            .accept(
+                &state.reply_context(),
+                "saved-map-page",
+                &page,
+                1024,
+                &state
+            )
+            .unwrap());
+        worker.presentation().unwrap()
+    };
+    ui.install_saved_mappings(catalog.clone(), &state).unwrap();
+    let earlier = ui.select_saved_mapping("older-map", &state).unwrap();
+    ui.set_local_attempt(1);
+    assert!(worker.bind(&earlier, "not-advertised", &state).is_err());
+    worker
+        .install_saved_mappings(catalog.clone(), &state)
+        .unwrap();
+    let first = complete(&mut worker, &earlier, 1, 1);
+    ui.install(first.clone(), &state).unwrap();
+    assert_eq!(ui.display().unwrap().acquired_at, 1);
+    assert!(ui.lines(&state).join("\n").contains("tick 1"));
+
+    let newer = ui.select_saved_mapping("new-map", &state).unwrap();
+    ui.set_local_attempt(2);
+    assert!(ui.install(first, &state).is_err());
+    assert!(ui.loading() && ui.display().is_none());
+    let latest = complete(&mut worker, &newer, 4, 2);
+    ui.install(latest.clone(), &state).unwrap();
+    assert_eq!(ui.display().unwrap().acquired_at, 4);
+
+    let mut replacement = state.reset_snapshot().unwrap();
+    replacement.cursor.sequence += 1;
+    Arc::make_mut(&mut replacement.state).revision += 1;
+    let replacement = ClientState::from_snapshot(replacement).unwrap();
+    ui.observe(&replacement);
+    assert!(ui.install(latest, &replacement).is_err());
+    assert!(ui.install_saved_mappings(catalog, &replacement).is_err());
+    assert!(
+        ui.next_query().is_none(),
+        "do not fetch the new legacy Mapping silently"
+    );
+    assert!(ui.display().is_none());
 }

@@ -576,10 +576,22 @@ def detection_recording_inputs():
                                                       if kind == "mapping" else None}]})
     book = {"game": {"chart_history": 0}, "shared": {"chart_history": {
         "owners": [[{"actor": 1, "slots": slots}]], "roots": roots}}}
+    mapping = exchange("mapping", 1024, "-original")
+    restored_mapping = exchange("mapping", 1024, "-restored")
+    for reply in restored_mapping["pages"]:
+        reply["page"]["player"] = {"component": "0", "position": ["2", "0", "0"]}
+    restored_header = restored_mapping["pages"][0]["page"]
+    catalog_basis = {key: copy.deepcopy(restored_header[key]) for key in ("context", "branch", "base")}
+    catalog_query = {"type": "request", "request_id": "retained-maps",
+                     "request": {"type": "saved_mappings", "query": catalog_basis}}
+    catalog_reply = {"type": "saved_mappings", "request_id": "retained-maps",
+                     "catalog": {"request": copy.deepcopy(catalog_basis),
+                                 "entries": [{"chart": restored_header["chart"],
+                                              "acquired_at": restored_header["acquired_at"]}]}}
     samples = {"query": original["queries"][0], "page": original["pages"][0],
                "restored_query": restored["queries"][0], "restored_page": restored["pages"][0],
-               "mapping": exchange("mapping", 1024, "-original"),
-               "restored_mapping": exchange("mapping", 1024, "-restored"),
+               "mapping": mapping, "restored_mapping": restored_mapping,
+               "catalog_query": catalog_query, "catalog_reply": catalog_reply,
                "checkpoint_payload": b"unit-only-decoder-input-not-a-save"}
     return samples, book
 
@@ -614,10 +626,11 @@ class DetectionRecordingContracts(unittest.TestCase):
         decoder.assert_called_once_with(samples["checkpoint_payload"])
         self.assertEqual(trace[-1], "class_cleanup")
         self.assertEqual(published["chart_page"], samples["page"])
+        self.assertEqual(published["saved_mappings"], samples["catalog_reply"])
         self.assertEqual(published["zz.detection_restored"], samples["restored_page"])
         self.assertEqual(published["zz.mapping.000"], samples["mapping"]["pages"][0])
         self.assertEqual(recorder.recorded_client_samples,
-                         [samples["query"], samples["restored_query"],
+                         [samples["catalog_query"], samples["query"], samples["restored_query"],
                           *samples["mapping"]["queries"], *samples["restored_mapping"]["queries"]])
         self.assertEqual(recorder.detection_checkpoint_payload, samples["checkpoint_payload"])
         self.assertIsNot(published["chart_page"], case.detection_samples["page"])
@@ -639,6 +652,10 @@ class DetectionRecordingContracts(unittest.TestCase):
 
     def test_corrupt_pages_correlation_or_saved_book_never_partially_publish(self):
         mutations = (
+            lambda s, b: s["catalog_reply"].update(request_id="wrong"),
+            lambda s, b: s["catalog_reply"]["catalog"]["request"].update(branch="wrong"),
+            lambda s, b: s["catalog_reply"]["catalog"]["entries"][0].update(acquired_at="999"),
+            lambda s, b: s["restored_mapping"]["pages"][1]["page"].pop("player"),
             lambda s, b: s["page"].update(request_id="wrong"),
             lambda s, b: s["restored_page"]["page"].update(acquired_at="101"),
             lambda s, b: s["mapping"]["queries"][0]["request"]["query"].update(cursor="0"),

@@ -744,8 +744,17 @@ class Recorder(ProcessTestCase):
         from detection_process_package import historical_payload, validate_pages
         samples = run_recording_case(detection_recording_case(), "detection_samples")
         self.assertEqual(set(samples), {"query", "page", "restored_query", "restored_page",
-                                      "mapping", "restored_mapping", "checkpoint_payload"})
-        clients, captured = [], {}
+                                      "mapping", "restored_mapping", "checkpoint_payload",
+                                      "catalog_query", "catalog_reply"})
+        catalog_query, catalog_reply = samples["catalog_query"], samples["catalog_reply"]
+        self.assertEqual(catalog_query["type"], "request")
+        self.assertEqual(catalog_query["request"]["type"], "saved_mappings")
+        self.assertEqual(catalog_reply["type"], "saved_mappings")
+        self.assertEqual(catalog_reply["request_id"], catalog_query["request_id"])
+        self.assertEqual(catalog_reply["catalog"]["request"], catalog_query["request"]["query"])
+        entry, = catalog_reply["catalog"]["entries"]
+        self.assertEqual(entry["acquired_at"], samples["restored_mapping"]["pages"][0]["page"]["acquired_at"])
+        clients, captured = [catalog_query], {"saved_mappings": catalog_reply}
         for prefix in ("", "restored_"):
             request, reply = samples[prefix + "query"], samples[prefix + "page"]
             self.assertEqual(request["type"], "request")
@@ -786,6 +795,9 @@ class Recorder(ProcessTestCase):
             validate_pages(pages, exchange["queries"][0]["request"]["query"])
             mapping_payloads.append(historical_payload(pages))
         self.assertEqual(mapping_payloads[0], mapping_payloads[1])
+        self.assertTrue(any(reply["page"].get("player") is not None
+                            for stage in ("mapping", "restored_mapping")
+                            for reply in samples[stage]["pages"]), "record a genuine player-point header")
         mapping_rows = [row for row in mapping_payloads[0]["records"] if row["record"] == "row"]
         self.assertEqual(len(mapping_rows), 1024)
         self.assertTrue(all(row["mark"]["fact"]["kind"] == "wall_face"

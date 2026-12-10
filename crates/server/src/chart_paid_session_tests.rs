@@ -715,11 +715,11 @@ fn aggregate_history_source(root: &Path, streaming: bool) -> crate::Scenario {
                 json!({"id":41,"at":[15,1,0],"archetype":"sigil"}),
             ]);
         }
-        if streaming && id == 4 {
+        if streaming && matches!(id, 1 | 4) {
             // A nonchamber all-room corridor has no wall facts. Give the paid
             // Mapping witness one real authored feature; an open door leaves
             // the ordinary movement/streaming path unobstructed.
-            value["doors"] = json!([{"id":400,"at":[10,1,0],"open":true,"height":1}]);
+            value["doors"] = json!([{"id":100 * id,"at":[10,1,0],"open":true,"height":1}]);
         }
         let size = value["size"].as_array().unwrap();
         let max: Vec<_> = size.iter().map(|v| v.as_i64().unwrap() - 1).collect();
@@ -989,6 +989,252 @@ fn paid_history_guard_checks_every_unwritten_detached_row_before_publication() {
     );
     assert_eq!(nothing_items(&wire.checkpoint())["10"]["quantity"], 1);
     wire.service.engine.flush().unwrap();
+}
+
+// Resolve the live owner's bindings, not all roots in the archive pool:
+// rewind may still refer to a survey that the current owner has lost.
+fn current_mapping_roots(saved: &Value) -> Vec<Value> {
+    let owners = saved["game"]["chart_history"].as_u64().unwrap() as usize;
+    let history = &saved["shared"]["chart_history"];
+    let owner = history["owners"][owners]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|binding| binding["actor"] == 1)
+        .unwrap();
+    let slots = &owner["slots"];
+    std::iter::once(&slots["mapping"]["latest"])
+        .chain(slots["earlier_mappings"].as_array().into_iter().flatten())
+        .map(|index| {
+            let mut root = history["roots"][index.as_u64().unwrap() as usize].clone();
+            // Checkpoint and replay may number the shared authority pools
+            // differently. The real reader validates these references.
+            let row = root.as_object_mut().unwrap();
+            for pool in ["world", "spatial"] {
+                assert!(row.remove(pool).unwrap().is_u64());
+            }
+            root
+        })
+        .collect()
+}
+
+#[test]
+fn paid_mapping_retains_two_scopes_in_the_current_owner_after_sqlite_reopen() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let path = temp.path().join("floors.db");
+    let scenario = aggregate_history_source(&source, true);
+    let mut wire = Wire::for_actors(
+        Engine::open_with_policy(
+            &path,
+            scenario,
+            crate::SavePolicy {
+                checkpoint_interval: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+        [OWNER],
+    );
+    let mapping = aggregate_history_items(&mut wire)[2];
+    wire.act("map-first-floor", Action::Read { item: mapping });
+    let first = current_mapping_roots(&wire.checkpoint());
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["scope"], "hall-1");
+    for step in 0..76 {
+        wire.act(
+            &format!("retention-east-{step}"),
+            Action::Move {
+                direction: Direction::East,
+            },
+        );
+    }
+    assert_eq!(wire.service.engine.region_counts().unwrap().detached, 2);
+    assert_eq!(current_mapping_roots(&wire.checkpoint()), first);
+
+    let request = wire.request(OWNER, Action::Read { item: mapping });
+    ack(wire.send(OWNER, "map-second-floor", request.clone()));
+    let before = wire.checkpoint();
+    let state = wire.service.engine.state(OWNER).unwrap();
+    let accepted = wire.service.engine.save_status().accepted_sequence;
+    let exact = {
+        let guard = crate::storage::HistoryAdmissionTestLimit::new(0);
+        assert_eq!(
+            wire.service
+                .engine
+                .execute_next_intention()
+                .unwrap_err()
+                .code,
+            ErrorCode::StorageFailure
+        );
+        guard.required_bytes().unwrap()
+    };
+    {
+        let guard = crate::storage::HistoryAdmissionTestLimit::new(exact - 1);
+        assert_eq!(
+            wire.service
+                .engine
+                .execute_next_intention()
+                .unwrap_err()
+                .code,
+            ErrorCode::StorageFailure
+        );
+        assert_eq!(guard.required_bytes(), Some(exact));
+    }
+    assert_eq!(wire.checkpoint(), before);
+    assert_eq!(wire.service.engine.state(OWNER).unwrap(), state);
+    assert_eq!(
+        wire.service.engine.save_status().accepted_sequence,
+        accepted
+    );
+    assert_eq!(nothing_items(&before)["12"]["quantity"], 4);
+    {
+        let guard = crate::storage::HistoryAdmissionTestLimit::new(exact);
+        assert!(matches!(wire.service.step(), Step::Progress));
+        assert_eq!(guard.required_bytes(), Some(exact));
+    }
+    assert_eq!(
+        wire.service.engine.save_status().accepted_sequence,
+        accepted + 1
+    );
+    let saved = wire.checkpoint();
+    assert_eq!(nothing_items(&saved)["12"]["quantity"], 3);
+    let two = current_mapping_roots(&saved);
+    assert_eq!(two.len(), 2, "both surveys belong to the current owner");
+    assert_eq!(two[0]["scope"], "hall-4");
+    assert_eq!(two[1]["scope"], "hall-1");
+    for (root, region) in two.iter().zip([4, 1]) {
+        assert_eq!(root["points"].as_array().unwrap().len(), 1);
+        assert_eq!(root["points"][0]["mapping"]["tag"], "doorway");
+        assert_eq!(root["points"][0]["source"]["region"], region);
+    }
+    ack(wire.send(OWNER, "map-second-floor", request));
+    assert_eq!(
+        wire.checkpoint(),
+        saved,
+        "exact re-send cannot consume another scroll"
+    );
+    wire.service.engine.flush().unwrap();
+    assert_real_stored_checkpoint(&path, true);
+    drop(wire);
+    let journal_path = temp.path().join("floors-journal.db");
+    std::fs::copy(&path, &journal_path).unwrap();
+    let journal_db = rusqlite::Connection::open(&journal_path).unwrap();
+    crate::storage::uncompact_history_for_test(&journal_db);
+    drop(journal_db);
+    std::fs::remove_dir_all(&source).unwrap();
+    for (database, journal_only) in [(&path, false), (&journal_path, true)] {
+        let restored = Engine::open(database, crate::Scenario::two_room(999)).unwrap();
+        assert_eq!(
+            restored.recovery_profile().checkpoint_sequence == 0,
+            journal_only,
+        );
+        if journal_only {
+            assert!(restored.recovery_profile().records_replayed >= 78);
+        }
+        let reopened = checkpoint(&restored);
+        assert_eq!(current_mapping_roots(&reopened), two);
+        assert_eq!(nothing_items(&reopened)["12"]["quantity"], 3);
+
+        let mut wire = Wire::for_actors(restored, [OWNER]);
+        wire.snapshot(OWNER);
+        let latest = query(&wire, OWNER, ChartKind::Mapping);
+        let demand = SavedMappingQuery {
+            context: latest.context.clone(),
+            branch: latest.branch.clone(),
+            base: latest.base.clone(),
+        };
+        let accepted = wire.service.engine.save_status().accepted_sequence;
+        let before = wire.checkpoint();
+        let read_catalog = |wire: &mut Wire, request_id: &str| {
+            wire.send(
+                OWNER,
+                request_id,
+                Request::SavedMappings {
+                    query: demand.clone(),
+                },
+            )
+            .into_iter()
+            .find_map(|reply| match reply {
+                ServerMessage::SavedMappings {
+                    request_id: seen,
+                    catalog,
+                    ..
+                } => {
+                    assert_eq!(seen, request_id);
+                    catalog.validate_for(&demand).unwrap();
+                    Some(*catalog)
+                }
+                _ => None,
+            })
+            .expect("catalog over the real wire")
+        };
+        let catalog = read_catalog(&mut wire, "read-saved-mappings");
+        assert_eq!(catalog, read_catalog(&mut wire, "repeat-saved-mappings"));
+        assert_eq!(catalog.entries.len(), 2);
+        assert_ne!(catalog.entries[0].chart, catalog.entries[1].chart);
+        let newest = page(&mut wire, OWNER, latest.clone());
+        let earlier_query = ChartQuery {
+            chart: catalog.entries[1].chart.clone(),
+            ..latest
+        };
+        let earlier = page(&mut wire, OWNER, earlier_query.clone());
+        assert_eq!(
+            newest.player,
+            Some(ChartPlayerPosition {
+                component: 0,
+                position: [18, 1, 0]
+            })
+        );
+        assert_eq!(
+            earlier.player, None,
+            "the player is not oriented on a different floor"
+        );
+        assert_eq!(
+            newest.acquired_at,
+            two[0]["acquired_tick"].as_u64().unwrap()
+        );
+        assert_eq!(
+            earlier.acquired_at,
+            two[1]["acquired_tick"].as_u64().unwrap()
+        );
+        assert!(earlier.acquired_at < newest.acquired_at);
+        assert_eq!(rows(&earlier).len(), 1);
+        assert_eq!(
+            rows(&earlier)[0].mark,
+            ChartMark::Mapping {
+                fact: MappingMark::Doorway
+            }
+        );
+
+        wire.snapshot(OWNER);
+        let replacement = query(&wire, OWNER, ChartKind::Mapping);
+        for stale in [
+            earlier_query.clone(),
+            ChartQuery {
+                chart: earlier_query.chart,
+                ..replacement
+            },
+        ] {
+            let messages = wire.send(OWNER, "old-selection", Request::Chart { query: stale });
+            assert!(messages.iter().any(|message| matches!(
+                message,
+                ServerMessage::Error {
+                    code: ErrorCode::StaleContext,
+                    ..
+                }
+            )));
+        }
+        assert_eq!(
+            wire.service.engine.save_status().accepted_sequence,
+            accepted
+        );
+        assert_eq!(
+            wire.checkpoint(),
+            before,
+            "selecting retained floor maps is free"
+        );
+    }
 }
 
 #[path = "detached_chart_admission_tests.rs"]

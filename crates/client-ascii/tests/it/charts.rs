@@ -102,6 +102,7 @@ fn chart_modal_draws_complete_disclosure_but_never_offers_map_actions_and_escape
     worker.set_local_attempt(app.charts.local_attempt().unwrap());
     worker.bind(&query, "chart-test", state).unwrap();
     let page = ChartPage {
+        player: None,
         context: query.context.clone(),
         branch: query.branch.clone(),
         base: query.base.clone(),
@@ -340,6 +341,7 @@ fn mapping_modal_renders_sparse_historical_stairs_and_wall_normal_without_map_or
     worker.set_local_attempt(app.charts.local_attempt().unwrap());
     worker.bind(&query, "mapping", state).unwrap();
     let page = ChartPage {
+        player: None,
         context: query.context.clone(),
         branch: query.branch.clone(),
         base: query.base.clone(),
@@ -567,6 +569,131 @@ fn delayed_timeout_cannot_cancel_a_reselected_chart_on_the_same_picture() {
         !app.charts.loading(),
         "current timeout still cancels the load"
     );
+    assert_eq!(
+        app.state.as_ref().unwrap().reset_snapshot().unwrap(),
+        before
+    );
+}
+
+#[test]
+fn saved_floor_keyboard_selection_installs_older_sample_and_moves_only_chart_height() {
+    let mut app = app();
+    let before = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+    key(&mut app, Key::Charts);
+    key(&mut app, Key::Down);
+    let Effect::SavedMappingCatalog { query, attempt } = key(&mut app, Key::Enter) else {
+        panic!("explicit saved floor catalog");
+    };
+    let catalog = Arc::new(SavedMappingCatalog {
+        request: (*query).clone(),
+        entries: ["newer-map", "earlier-map"]
+            .map(|chart| SavedMappingEntry {
+                chart: chart.into(),
+                acquired_at: 0,
+                label: Some("Lower Halls".into()),
+            })
+            .to_vec(),
+    });
+    app.install_saved_map_catalog(&query, attempt, Ok(catalog.clone()));
+    assert_eq!(
+        app.chart_lines()
+            .iter()
+            .filter(|line| line.contains("Lower Halls"))
+            .count(),
+        2
+    );
+    assert_eq!(key(&mut app, Key::Down), Effect::None);
+    let Effect::ChartQuery {
+        query: selected,
+        attempt: selection,
+    } = key(&mut app, Key::Enter)
+    else {
+        panic!("saved map selection");
+    };
+    assert_eq!(selected.chart, "earlier-map");
+    let state = app.state.as_ref().unwrap();
+    let mut worker = ChartPages::default();
+    worker.install_saved_mappings(catalog, state).unwrap();
+    worker.bind(&selected, "older-map-request", state).unwrap();
+    worker.set_local_attempt(selection);
+    let page = ChartPage {
+        player: Some(ChartPlayerPosition {
+            component: 0,
+            position: [0, 0, 0],
+        }),
+        context: selected.context.clone(),
+        branch: selected.branch.clone(),
+        base: selected.base.clone(),
+        chart: selected.chart.clone(),
+        kind: ChartKind::Mapping,
+        mode: ChartMode::Historical,
+        acquired_at: 0,
+        total_components: 1,
+        total_records: 3,
+        start: 0,
+        next: None,
+        records: vec![
+            ChartRecord::Component(ChartComponent {
+                component: 0,
+                alignment: ChartAlignment::Aligned,
+            }),
+            ChartRecord::Row(ChartRow {
+                component: 0,
+                position: Some([0, 0, 0]),
+                mark: ChartMark::Mapping {
+                    fact: MappingMark::Doorway,
+                },
+            }),
+            ChartRecord::Row(ChartRow {
+                component: 0,
+                position: Some([0, 0, 2]),
+                mark: ChartMark::Mapping {
+                    fact: MappingMark::Stairs,
+                },
+            }),
+        ],
+    };
+    worker
+        .accept(
+            &state.reply_context(),
+            "older-map-request",
+            &page,
+            1024,
+            state,
+        )
+        .unwrap();
+    let earlier_display = worker.presentation().unwrap();
+    app.install_chart_presentation(earlier_display.clone());
+    assert_eq!(app.charts.display().unwrap().rows.len(), 2);
+    let lower = app.chart_lines();
+    assert!(lower.iter().any(|line| line.starts_with('@')));
+    let mut lower_pixels = tor_client_ascii::render::Canvas::default();
+    lower_pixels.draw(&app);
+    assert_eq!(key(&mut app, Key::Ascend), Effect::None);
+    let upper = app.chart_lines();
+    assert!(!upper.iter().any(|line| line.contains('@')));
+    assert_ne!(lower, upper);
+    let mut upper_pixels = tor_client_ascii::render::Canvas::default();
+    upper_pixels.draw(&app);
+    assert_ne!(
+        lower_pixels.pixels, upper_pixels.pixels,
+        "selected height renders different pixels"
+    );
+    assert_eq!(key(&mut app, Key::Descend), Effect::None);
+    assert_eq!(app.chart_lines(), lower);
+    assert_eq!(key(&mut app, Key::Tab), Effect::CancelCharts);
+    assert_eq!(
+        key(&mut app, Key::Enter),
+        Effect::None,
+        "reuse the same catalog"
+    );
+    let Effect::ChartQuery { query: next, .. } = key(&mut app, Key::Enter) else {
+        panic!("different saved map");
+    };
+    assert_eq!(next.chart, "newer-map");
+    app.install_chart_presentation(earlier_display);
+    app.chart_cancelled(&selected, Some(selection));
+    assert!(app.charts.loading() && app.charts.display().is_none());
     assert_eq!(
         app.state.as_ref().unwrap().reset_snapshot().unwrap(),
         before

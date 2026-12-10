@@ -266,6 +266,7 @@ enum ProcessedRequest {
     /// Map cursors advance only after their correlated page is admitted.
     Map(Box<map_pages::MapTransfer>),
     Chart(Box<chart_pages::ChartTransfer>),
+    SavedMappings(Box<tor_protocol::chart_pages::SavedMappingQuery>),
     /// Snapshot publication owns the stream reset; no additional reply is due.
     Published,
     /// Persistence owns completion; poll it at the common publication boundary.
@@ -661,6 +662,19 @@ impl Service {
                     );
                 }
             }
+            Ok(ProcessedRequest::SavedMappings(query)) => {
+                if let Err(error) = self.publish_saved_mapping_catalog(id, &request_id, *query) {
+                    self.send(
+                        id,
+                        ServerMessage::Error {
+                            scope: self.error_scope(id),
+                            request_id: Some(request_id),
+                            code: error.code,
+                            message: error.message,
+                        },
+                    );
+                }
+            }
             Ok(ProcessedRequest::Published) => {}
             Ok(ProcessedRequest::SaveQueued) => unreachable!("handled by persistence"),
             Ok(ProcessedRequest::QuitQueued(receipt)) => {
@@ -771,6 +785,9 @@ impl Service {
                 .map(|payload| {
                     ProcessedRequest::Reply(RequestReply::RogueReport(Box::new(payload)))
                 }),
+            Request::SavedMappings { query } => {
+                Ok(ProcessedRequest::SavedMappings(Box::new(query)))
+            }
             Request::Chart { query } => self
                 .prepare_chart_page(id, query)
                 .map(|transfer| ProcessedRequest::Chart(Box::new(transfer))),

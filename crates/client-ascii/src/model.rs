@@ -318,6 +318,10 @@ pub enum Effect {
         query: Box<chart_pages::ChartQuery>,
         attempt: u64,
     },
+    SavedMappingCatalog {
+        query: Box<chart_pages::SavedMappingQuery>,
+        attempt: u64,
+    },
     /// A fresh, basis-free overview. The worker presents Observe before querying.
     OpenOverview(Box<tor_client_common::advancement::OpenOverview>),
     None,
@@ -431,6 +435,8 @@ pub struct App {
     pub charts: tor_client_common::charts::ChartPages,
     pub chart_selected: usize,
     next_chart_attempt: u64,
+    saved_map_picker: Option<chart_pages::SavedMappingQuery>,
+    saved_map_error: Option<String>,
     pub chart_scroll: usize,
     chart_map: Option<crate::chart_map::ChartMap>,
     chart_map_page: usize,
@@ -547,6 +553,8 @@ impl App {
             charts: Default::default(),
             chart_selected: 0,
             next_chart_attempt: 0,
+            saved_map_picker: None,
+            saved_map_error: None,
             chart_scroll: 0,
             chart_map: None,
             chart_map_page: 0,
@@ -1676,6 +1684,8 @@ impl App {
         self.chart_map = None;
         self.chart_map_selection = None;
         self.charts_open = false;
+        self.saved_map_picker = None;
+        self.saved_map_error = None;
         self.reset_aim_memory();
         self.close_projectile_picker();
         self.close_advancement();
@@ -2816,6 +2826,36 @@ impl App {
         }
     }
 
+    pub fn install_saved_map_catalog(
+        &mut self,
+        query: &chart_pages::SavedMappingQuery,
+        attempt: u64,
+        result: Result<std::sync::Arc<chart_pages::SavedMappingCatalog>, String>,
+    ) {
+        let Some(state) = &self.state else { return };
+        if !self.charts_open
+            || self.saved_map_picker.as_ref() != Some(query)
+            || self.charts.local_attempt() != Some(attempt)
+            || &tor_client_common::charts::ChartPages::saved_mapping_query(state) != query
+        {
+            return;
+        }
+        self.saved_map_error = result
+            .and_then(|catalog| self.charts.install_saved_mappings(catalog, state))
+            .err();
+    }
+
+    fn chart_attempt(&mut self) -> Option<u64> {
+        let Some(attempt) = self.next_chart_attempt.checked_add(1) else {
+            self.charts.clear();
+            self.status = "Chart selection counter exhausted.".into();
+            return None;
+        };
+        self.next_chart_attempt = attempt;
+        self.charts.set_local_attempt(attempt);
+        Some(attempt)
+    }
+
     fn displayed_chart_map(&self) -> Option<&crate::chart_map::ChartMap> {
         // ChartPages invalidates on a replaced observation or chart selection.
         self.charts.display().and(self.chart_map.as_ref())
@@ -2833,6 +2873,36 @@ impl App {
         let Some(state) = &self.state else {
             return vec!["No chart view is attached.".into()];
         };
+        if let Some(picker) = &self.saved_map_picker {
+            let mut lines = vec!["Saved floor maps (Tab: charts)".into()];
+            if &tor_client_common::charts::ChartPages::saved_mapping_query(state) != picker {
+                lines.push("View changed. Press Enter to refresh the list.".into());
+            } else if let Some(error) = &self.saved_map_error {
+                lines.push(format!("{error} Press Enter to retry."));
+            } else if let Some(entries) = self.charts.saved_mappings() {
+                if entries.is_empty() {
+                    lines.push("No floor maps have been saved.".into());
+                }
+                for (index, entry) in entries.iter().enumerate() {
+                    lines.push(format!(
+                        "{} {} (captured at tick {})",
+                        if index == self.chart_selected {
+                            ">"
+                        } else {
+                            " "
+                        },
+                        entry
+                            .label
+                            .clone()
+                            .unwrap_or_else(|| format!("Map {}", index + 1)),
+                        entry.acquired_at,
+                    ));
+                }
+            } else {
+                lines.push("Loading saved maps…".into());
+            }
+            return lines;
+        }
         let mut lines = Vec::new();
         if self.charts.selected().is_none() {
             for (index, summary) in state.state().observation.charts.iter().enumerate() {
@@ -2846,6 +2916,14 @@ impl App {
                     tor_client_common::charts::kind_label(summary.kind)
                 ));
             }
+            lines.push(format!(
+                "{} Saved floor maps",
+                if self.chart_selected == state.state().observation.charts.len() {
+                    ">"
+                } else {
+                    " "
+                }
+            ));
         }
         if let Some(map) = self.displayed_chart_map() {
             lines.extend(map.lines(self.chart_map_page));
@@ -2863,6 +2941,8 @@ impl App {
         };
         if matches!(key, Key::Escape | Key::Charts) {
             self.charts_open = false;
+            self.saved_map_picker = None;
+            self.saved_map_error = None;
             self.chart_map = None;
             self.chart_map_selection = None;
             if let Some(state) = &self.state {
@@ -2873,9 +2953,99 @@ impl App {
         let Some(state) = &self.state else {
             return Effect::None;
         };
+        if let Some(picker) = &self.saved_map_picker {
+            let basis = tor_client_common::charts::ChartPages::saved_mapping_query(state);
+            if key == Key::Tab {
+                self.saved_map_picker = None;
+                self.saved_map_error = None;
+                self.chart_selected = state.state().observation.charts.len();
+                self.chart_scroll = 0;
+                return Effect::CancelCharts;
+            }
+            if key == Key::Enter && (picker != &basis || self.saved_map_error.is_some()) {
+                self.saved_map_picker = Some(basis.clone());
+                self.saved_map_error = None;
+                self.chart_selected = 0;
+                self.chart_scroll = 0;
+                return self
+                    .chart_attempt()
+                    .map_or(Effect::CancelCharts, |attempt| {
+                        Effect::SavedMappingCatalog {
+                            query: Box::new(basis),
+                            attempt,
+                        }
+                    });
+            }
+            let Some(entries) = self.charts.saved_mappings().filter(|_| picker == &basis) else {
+                return Effect::None;
+            };
+            match key {
+                Key::Up | Key::Down => {
+                    self.chart_selected = if key == Key::Up {
+                        self.chart_selected.saturating_sub(1)
+                    } else {
+                        (self.chart_selected + 1).min(entries.len().saturating_sub(1))
+                    };
+                    let row = self.chart_selected + 1;
+                    let height = self.chart_viewport_lines().max(1);
+                    self.chart_scroll = self
+                        .chart_scroll
+                        .clamp((row + 1).saturating_sub(height), row);
+                }
+                Key::Enter => {
+                    let Some(entry) = entries.get(self.chart_selected) else {
+                        return Effect::None;
+                    };
+                    match self
+                        .charts
+                        .select_saved_mapping(&entry.chart.clone(), state)
+                    {
+                        Ok(query) => {
+                            self.saved_map_picker = None;
+                            self.chart_map = None;
+                            self.chart_map_selection = None;
+                            self.chart_scroll = 0;
+                            return self
+                                .chart_attempt()
+                                .map_or(Effect::CancelCharts, |attempt| Effect::ChartQuery {
+                                    query: Box::new(query),
+                                    attempt,
+                                });
+                        }
+                        Err(reason) => self.saved_map_error = Some(reason),
+                    }
+                }
+                _ => {}
+            }
+            return Effect::None;
+        }
+        if key == Key::Enter
+            && self.charts.selected().is_none()
+            && self.chart_selected == state.state().observation.charts.len()
+        {
+            let query = tor_client_common::charts::ChartPages::saved_mapping_query(state);
+            self.saved_map_picker = Some(query.clone());
+            self.saved_map_error = None;
+            self.chart_selected = 0;
+            self.chart_scroll = 0;
+            return if self.charts.saved_mappings().is_some() {
+                Effect::None
+            } else {
+                self.chart_attempt()
+                    .map_or(Effect::CancelCharts, |attempt| {
+                        Effect::SavedMappingCatalog {
+                            query: Box::new(query),
+                            attempt,
+                        }
+                    })
+            };
+        }
         let command = match key {
             Key::Tab => {
                 self.chart_scroll = 0;
+                if self.charts.selected_saved_mapping() {
+                    self.chart_selected = state.state().observation.charts.len();
+                }
                 self.chart_map = None;
                 self.chart_map_selection = None;
                 Some(Chart::Overview)
@@ -2885,8 +3055,8 @@ impl App {
                 None
             }
             Key::Down if self.charts.selected().is_none() => {
-                self.chart_selected = (self.chart_selected + 1)
-                    .min(state.state().observation.charts.len().saturating_sub(1));
+                self.chart_selected =
+                    (self.chart_selected + 1).min(state.state().observation.charts.len());
                 None
             }
             Key::Up => {
@@ -2947,17 +3117,12 @@ impl App {
         if let Some(command) = command {
             match self.charts.request(command, state) {
                 Ok(Some(Request::Chart { query })) => {
-                    let Some(attempt) = self.next_chart_attempt.checked_add(1) else {
-                        self.charts.clear();
-                        self.status = "Chart selection counter exhausted.".into();
-                        return Effect::CancelCharts;
-                    };
-                    self.next_chart_attempt = attempt;
-                    self.charts.set_local_attempt(attempt);
-                    return Effect::ChartQuery {
-                        query: Box::new(query),
-                        attempt,
-                    };
+                    return self
+                        .chart_attempt()
+                        .map_or(Effect::CancelCharts, |attempt| Effect::ChartQuery {
+                            query: Box::new(query),
+                            attempt,
+                        });
                 }
                 Ok(Some(_)) => unreachable!("chart input produces only a chart query"),
                 Ok(None) if command == Chart::Overview => return Effect::CancelCharts,

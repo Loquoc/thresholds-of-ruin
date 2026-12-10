@@ -212,9 +212,24 @@ def validate_pages(pages, requested):
     components, total = wire_integer(first["total_components"]), wire_integer(first["total_records"])
     if not 0 < components <= total:
         raise AssertionError("invalid chart totals")
+    header = {*fixed, "start", "records", "next"}
+    marker = None
+    if "player" in first:
+        header.add("player")
+        player = first["player"]
+        if (first["kind"] != "mapping" or total == components
+                or not isinstance(player, dict) or set(player) != {"component", "position"}):
+            raise AssertionError("invalid player marker header")
+        marker = player["component"]
+        position = player["position"]
+        if wire_integer(marker) >= components or not isinstance(position, list) or len(position) != 3:
+            raise AssertionError("invalid player marker component or position")
+        for coordinate in position:
+            wire_integer(coordinate, signed=True)
+        fixed += ("player",)
     records = []
     for index, page in enumerate(pages):
-        if set(page) != {*fixed, "start", "records", "next"}:
+        if set(page) != header:
             raise AssertionError("unexpected/private chart header field")
         if any(page[key] != first[key] for key in fixed) or wire_integer(page["start"]) != len(records):
             raise AssertionError("chart continuation changed identity or ordinal")
@@ -275,10 +290,13 @@ def validate_pages(pages, requested):
             if previous is not None and previous > key:
                 raise AssertionError("chart occurrences are not ordered")
             previous = key
+    if marker is not None and alignments.get(marker) != "aligned":
+        raise AssertionError("player marker needs an aligned component")
     return records
 
 
 def historical_payload(pages):
+    # The player point comes from the issued picture, not the acquired terrain.
     first = pages[0]
     return {**{key: copy.deepcopy(first[key]) for key in
                ("kind", "mode", "acquired_at", "total_components", "total_records")},
@@ -321,6 +339,8 @@ class ChartCaptureRelay(StreamRelay):
     def __init__(self, upstream):
         self.chart_requests = []
         self.chart_replies = []
+        self.catalog_requests = []
+        self.catalog_replies = []
         self.chart_lock = threading.Lock()
         super().__init__(upstream, on_server_message=self.observe_server)
 
@@ -328,6 +348,22 @@ class ChartCaptureRelay(StreamRelay):
         if message.get("type") == "chart_page":
             with self.chart_lock:
                 self.chart_replies.append(copy.deepcopy(message))
+
+        elif message.get("type") == "saved_mappings":
+            with self.chart_lock:
+                self.catalog_replies.append(copy.deepcopy(message))
+
+    def catalog_pair(self, requested):
+        with self.chart_lock:
+            if self.errors:
+                raise AssertionError(self.errors)
+            request, = [message for message in self.catalog_requests
+                        if message["request"]["query"] == requested]
+            reply, = [message for message in self.catalog_replies
+                      if message["request_id"] == request["request_id"]]
+            if reply["catalog"]["request"] != requested:
+                raise AssertionError("saved floor catalog changed request boundary")
+            return copy.deepcopy((request, reply))
 
     def initial_request(self, requested):
         """The unique real initial request at this exact snapshot boundary.
@@ -428,10 +464,12 @@ class ChartCaptureRelay(StreamRelay):
                 if prefix[0] == 0x81:
                     message = json.loads(bytes(value ^ mask[index % 4]
                                                for index, value in enumerate(payload)))
-                    if (message.get("type") == "request"
-                            and (message.get("request") or {}).get("type") == "chart"):
-                        with self.chart_lock:
-                            self.chart_requests.append(copy.deepcopy(message))
+                    if message.get("type") == "request":
+                        kind = message["request"]["type"]
+                        if kind in ("chart", "saved_mappings"):
+                            with self.chart_lock:
+                                captures = self.chart_requests if kind == "chart" else self.catalog_requests
+                                captures.append(copy.deepcopy(message))
                 target.sendall(frame)
         except (EOFError, OSError):
             pass

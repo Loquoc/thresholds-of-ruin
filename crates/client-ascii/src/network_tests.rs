@@ -1025,6 +1025,7 @@ async fn silent_chart_continuation_timeout_notifies_ui_without_disconnecting_or_
                 context: initial.reply_context(),
                 request_id,
                 page: Box::new(ChartPage {
+                    player: None,
                     context: query.context.clone(),
                     branch: query.branch.clone(),
                     base: query.base.clone(),
@@ -1277,5 +1278,159 @@ async fn rogue_quit_ignores_interim_picture_and_retries_after_storage_failure() 
         RogueQuitReply::Confirmed,
     );
     assert!(pending.is_none());
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn saved_map_catalog_reply_correlates_before_older_chart_request() {
+    use chart_pages::*;
+    use tor_client_common::charts::ChartPages;
+
+    let initial = timeout_chart_snapshot();
+    let expected = initial.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        assert!(matches!(
+            receive(&mut socket).await,
+            ClientMessage::Hello { .. }
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Welcome {
+                protocol: PROTOCOL_VERSION,
+                capabilities: ServerCapabilities::new(MAX_RESPONSE_BYTES as u32, 16),
+                user: "test".into(),
+                actors: vec![initial.actor],
+                role: AccessRole::Spectator,
+            },
+        )
+        .await;
+        assert!(
+            matches!(receive(&mut socket).await, ClientMessage::Request { request, .. }
+            if matches!(*request, Request::Attach { .. }))
+        );
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id: "attach".into(),
+                snapshot: Box::new(initial.clone()),
+            },
+        )
+        .await;
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = receive(&mut socket).await
+        else {
+            panic!("saved map catalog request")
+        };
+        let Request::SavedMappings { query } = *request else {
+            panic!("expected read-only catalog request")
+        };
+        for (id, token) in [
+            ("previous-catalog".to_owned(), "ignored-map"),
+            (request_id, "older-map"),
+        ] {
+            send(
+                &mut socket,
+                ServerMessage::SavedMappings {
+                    context: initial.reply_context(),
+                    request_id: id,
+                    catalog: Box::new(SavedMappingCatalog {
+                        request: query.clone(),
+                        entries: vec![SavedMappingEntry {
+                            chart: token.into(),
+                            acquired_at: 0,
+                            label: None,
+                        }],
+                    }),
+                },
+            )
+            .await;
+        }
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = receive(&mut socket).await
+        else {
+            panic!("saved chart request")
+        };
+        let Request::Chart { query } = *request else {
+            panic!("expected saved chart geometry request")
+        };
+        assert_eq!(query.chart, "older-map");
+        send(
+            &mut socket,
+            ServerMessage::ChartPage {
+                context: initial.reply_context(),
+                request_id,
+                page: Box::new(ChartPage {
+                    player: None,
+                    context: query.context,
+                    branch: query.branch,
+                    base: query.base,
+                    chart: query.chart,
+                    kind: ChartKind::Mapping,
+                    mode: ChartMode::Historical,
+                    acquired_at: 0,
+                    total_components: 1,
+                    total_records: 2,
+                    start: 0,
+                    next: None,
+                    records: vec![
+                        ChartRecord::Component(ChartComponent {
+                            component: 0,
+                            alignment: ChartAlignment::Aligned,
+                        }),
+                        ChartRecord::Row(ChartRow {
+                            component: 0,
+                            position: Some([1, 0, 0]),
+                            mark: ChartMark::Mapping {
+                                fact: MappingMark::Doorway,
+                            },
+                        }),
+                    ],
+                }),
+            },
+        )
+        .await;
+        if let Some(Ok(Message::Text(text))) = next_non_map_frame(&mut socket).await {
+            panic!("catalog and selection are read only: {text}");
+        }
+    });
+    let mut connection = Connection::connect(address, "token".into(), expected.actor, "test")
+        .await
+        .unwrap();
+    let query = ChartPages::saved_mapping_query(&connection.state);
+    let (tx, _rx) = mpsc::sync_channel(32);
+    let mut shown = (None, false);
+    let catalog = read_saved_maps(&mut connection, &mut shown, &query, &tx)
+        .await
+        .unwrap();
+    assert_eq!(catalog.entries[0].chart, "older-map");
+    let geometry = ChartQuery {
+        context: query.context,
+        branch: query.branch,
+        base: query.base,
+        chart: catalog.entries[0].chart.clone(),
+        cursor: None,
+    };
+    connection
+        .request(Request::Chart { query: geometry })
+        .await
+        .unwrap();
+    assert!(matches!(
+        next(&mut connection, &mut shown, &tx).await.unwrap(),
+        ServerMessage::ChartPage { .. }
+    ));
+    assert_eq!(
+        connection.charts.display().unwrap().rows[0].position,
+        Some([1, 0, 0])
+    );
+    assert_eq!(connection.state.reset_snapshot().unwrap(), expected);
+    connection.close().await.unwrap();
     server.await.unwrap();
 }

@@ -53,6 +53,7 @@ fn reply(
         },
         request_id: "request-1".into(),
         page: ChartPage {
+            player: None,
             context: StreamContext {
                 stream: crate::StreamId("attachment-1".into()),
                 epoch: 2,
@@ -642,6 +643,15 @@ fn conservative_envelope_and_records_cover_actual_serde_at_all_scalar_extremes()
     assert_eq!(serde_json::to_vec(&skeleton).unwrap().len(), 772);
     assert_eq!(772 + 7 * (6 * 128) + 128, 6276);
     const { assert!(6276 <= CHART_ENVELOPE_BYTES) };
+    let mut with_player = skeleton;
+    with_player["page"]["player"] = json!({
+        "component": u64::MAX.to_string(),
+        "position": [i64::MIN.to_string(), i64::MIN.to_string(), i64::MIN.to_string()],
+    });
+    assert!(
+        serde_json::to_vec(&with_player).unwrap().len() + 7 * (6 * 128) + 128
+            <= CHART_ENVELOPE_BYTES
+    );
     let keys: Vec<_> = serde_json::to_value(&value).unwrap()["page"]
         .as_object()
         .unwrap()
@@ -1141,4 +1151,76 @@ fn required_mapping_support_is_separate_from_historical_sample_and_four_kind_cat
     observed.validate().unwrap();
     values.swap(2, 3);
     assert!(validate_summaries(&values).is_err());
+}
+
+#[test]
+fn player_marker_requires_the_same_paged_header_and_an_aligned_declaration() {
+    let first = reply(
+        vec![component(0, ChartAlignment::Aligned)],
+        0,
+        2,
+        3,
+        ChartKind::Mapping,
+    );
+    let second = reply(
+        vec![
+            component(1, ChartAlignment::Aligned),
+            ChartRecord::Row(ChartRow {
+                component: 1,
+                position: Some([3, 0, 0]),
+                mark: ChartMark::Mapping {
+                    fact: MappingMark::Passage,
+                },
+            }),
+        ],
+        1,
+        2,
+        3,
+        ChartKind::Mapping,
+    );
+    let encode = |page: &ChartPageReply, component: &str, position: Value| {
+        let mut value = serde_json::to_value(page).unwrap();
+        value["page"]["player"] = json!({"component": component, "position": position});
+        value
+    };
+    let point = json!(["-9223372036854775808", "9223372036854775807", "0"]);
+    let open = |value: &Value| decode_chart_page_reply(&value.to_string());
+    let first = open(&encode(&first, "1", point.clone())).unwrap();
+    assert!(
+        first.page.encoded_reply_size_bound().unwrap() >= serde_json::to_vec(&first).unwrap().len()
+    );
+    let mut stream = ChartStreamValidator::new(crate::ActorId(7), budget());
+    stream
+        .accept(&query(&first), &first.request_id, &first)
+        .unwrap();
+    assert!(
+        !stream.is_complete(),
+        "the marker's declaration has not been sent yet"
+    );
+    let at_first = stream.clone();
+    let second_query = query(&second);
+    let accept_second = |stream: &mut ChartStreamValidator, page: &ChartPageReply| {
+        stream.accept(&second_query, &page.request_id, page)
+    };
+    assert!(
+        accept_second(&mut stream, &second).is_err(),
+        "clearing the marker replaces the header"
+    );
+    let changed = open(&encode(&second, "1", json!(["0", "0", "0"]))).unwrap();
+    assert!(accept_second(&mut stream, &changed).is_err());
+    let witnessed = encode(&second, "1", point.clone());
+    let mut inconsistent = witnessed.clone();
+    inconsistent["page"]["records"][0]["alignment"] = json!("inconsistent");
+    inconsistent["page"]["records"][1]["position"] = Value::Null;
+    let inconsistent = open(&inconsistent).unwrap();
+    assert!(accept_second(&mut stream, &inconsistent).is_err());
+    assert_eq!(stream, at_first, "refused pages never consume the cursor");
+    accept_second(&mut stream, &open(&witnessed).unwrap()).unwrap();
+    assert!(stream.is_complete());
+    assert!(open(&encode(&second, "2", point)).is_err());
+    assert!(open(&encode(&second, "1", json!([0, "0", "0"]))).is_err());
+    let mut wrong_kind = witnessed;
+    wrong_kind["page"]["kind"] = json!("food");
+    wrong_kind["page"]["records"][1]["mark"] = json!({"kind":"food"});
+    assert!(open(&wrong_kind).is_err());
 }

@@ -464,6 +464,7 @@ fn present(connection: &Connection, message: &ServerMessage) -> Result<(), Error
         | ServerMessage::MapPage { .. }
         | ServerMessage::RogueReport { .. }
         | ServerMessage::CommandReceipt { .. }
+        | ServerMessage::SavedMappings { .. }
         | ServerMessage::ChartPage { .. }
         | ServerMessage::Discoveries { .. } => {}
         ServerMessage::Error { code, message, .. } => {

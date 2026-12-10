@@ -252,6 +252,10 @@ impl CachedScene {
         })
     }
 
+    pub(crate) fn eye_cells(&self) -> &[tor_world::SightCell] {
+        &self.sight
+    }
+
     pub(crate) fn has_illuminated_eye_sight(&self, at: Location) -> bool {
         self.sight
             .iter()

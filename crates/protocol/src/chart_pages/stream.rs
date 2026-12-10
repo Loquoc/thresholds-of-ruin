@@ -10,6 +10,7 @@ pub struct ChartAssemblyBudget {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Header {
+    player: Option<ChartPlayerPosition>,
     context: StreamContext,
     branch: BranchId,
     base: ObservationBase,
@@ -23,6 +24,7 @@ struct Header {
 impl Header {
     fn of(page: &ChartPage) -> Self {
         Self {
+            player: page.player.clone(),
             context: page.context.clone(),
             branch: page.branch.clone(),
             base: page.base.clone(),
@@ -110,6 +112,7 @@ impl ChartStreamValidator {
     ///     },
     ///     request_id: "request-1".into(),
     ///     page: ChartPage {
+    ///         player: None,
     ///         context, branch: query.branch.clone(), base, chart: query.chart.clone(),
     ///         kind: ChartKind::Food, mode: ChartMode::Historical, acquired_at: 8,
     ///         total_components: 1, total_records: 3, start: 0,
@@ -197,7 +200,17 @@ impl ChartStreamValidator {
             u64::try_from(self.alignments.len()).map_err(|_| "chart component count overflow")?;
         for record in &page.records {
             match record {
-                ChartRecord::Component(_) => components_added += 1,
+                ChartRecord::Component(component) => {
+                    // A header can name a component declared on a later page.
+                    // Validate its alignment at that declaration, before mutation.
+                    if page.player.as_ref().is_some_and(|player| {
+                        player.component == component.component
+                            && component.alignment != ChartAlignment::Aligned
+                    }) {
+                        return Err("chart player marker requires an aligned component");
+                    }
+                    components_added += 1;
+                }
                 ChartRecord::Row(row) => {
                     let alignment = if row.component < prior_components {
                         // Safe after the less-than comparison against this usize length.

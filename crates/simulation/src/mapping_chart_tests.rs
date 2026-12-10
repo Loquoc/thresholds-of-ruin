@@ -248,7 +248,16 @@ fn an_uncharted_rotated_portal_does_not_join_disclosed_map_panels() {
         "archived physical acquisition stays compatible"
     );
     let render = |known: Option<&Neighbors>| {
-        display_mapping_rows(&world, &scope, &acquisition.source_rows, known, budget()).unwrap()
+        display_mapping_rows(
+            &world,
+            &scope,
+            &acquisition.source_rows,
+            known,
+            None,
+            budget(),
+        )
+        .unwrap()
+        .chart
     };
     let unread = render(None);
     assert_eq!(
@@ -972,4 +981,131 @@ fn foreign_shell_missing_geometry_is_unavailable_and_pending_pin_loads_without_a
     assert_eq!(loaded, [RegionId(1), RegionId(2)].into());
     assert_eq!(active, [RegionId(1)].into());
     assert_eq!(game, before);
+}
+
+#[test]
+fn player_location_requires_current_sight_overlap_and_recovers_after_blind_relocation() {
+    let world = chamber_world(1, [2, 2, 2]);
+    let scope = box_scope(&world);
+    let before = at(1, 0, 0, 0);
+    let after = at(1, 1, 0, 0);
+    let content = crate::perception::contract_fixtures::fixture(&[], &[])
+        .content()
+        .clone();
+    let mut game = Game::new(world, 42, content);
+    assert_eq!(
+        crate::perception::contract_fixtures::spawn(&mut game, "fixture_perception_owner", before),
+        OWNER,
+    );
+    game.register_spatial_scope(
+        scope,
+        &crate::spatial_scope::registry::Budget {
+            scopes: 1,
+            members: 1,
+            rooms: 1,
+            passages: 1,
+            runs: 100,
+            expanded_refs: 1000,
+            label_bytes: 128,
+        },
+    )
+    .unwrap();
+    game.world.set_region_light(RegionId(1), true).unwrap();
+    assert!(game
+        .complete_mapping_chart_with_budget(OWNER, budget())
+        .unwrap()
+        .admitted_nonempty());
+    let read = |game: &Game| {
+        game.saved_mapping_presentation(OWNER, None)
+            .unwrap()
+            .unwrap()
+    };
+    let original = read(&game);
+    assert_eq!(
+        original.player,
+        Some(MappingPlayerPosition {
+            component: 0,
+            position: [0, 0, 0]
+        })
+    );
+    game.world.set_region_light(RegionId(1), false).unwrap();
+    game.teleport(OWNER, after).unwrap();
+    assert!(
+        !game.scene(OWNER).unwrap().is_empty(),
+        "local awareness remains"
+    );
+    let blind = read(&game);
+    assert_eq!(blind.chart, original.chart);
+    assert_eq!(
+        blind.player, None,
+        "same surveyed region is not orientation evidence"
+    );
+    let mut game = crate::hallucination_clock::integration_tests::roundtrip(&game);
+    assert_eq!(
+        read(&game),
+        blind,
+        "checkpoint reload cannot supply missing orientation"
+    );
+    game.world.set_region_light(RegionId(1), true).unwrap();
+    let oriented = read(&game);
+    assert_eq!(oriented.chart, original.chart);
+    assert_eq!(
+        oriented.player,
+        Some(MappingPlayerPosition {
+            component: 0,
+            position: [1, 0, 0]
+        })
+    );
+}
+
+#[test]
+fn player_location_uses_the_chart_frame_and_refuses_ambiguous_or_hidden_landmarks() {
+    let world = chamber_world(1, [2, 2, 2]);
+    let origin = at(1, 0, 0, 0);
+    let landmark = at(1, 1, 0, 0);
+    let sample = crate::scope_projection::Sample {
+        component: 3,
+        position: Some([10, 21, 0]),
+    };
+    let eye = tor_world::SightCell {
+        physical: true,
+        location: landmark,
+        offset: Position { x: 0, y: -1, z: -1 },
+        rotation: 1,
+        wall: false,
+        visible_faces: 0,
+    };
+    let locate = |mark, eyes: &[tor_world::SightCell], frame| {
+        project_player(
+            &world,
+            PlayerSight {
+                origin,
+                orientation: 1,
+                eye_offset: [0, 0, 1],
+                eye_cells: eyes,
+            },
+            &[SourceRow {
+                location: landmark,
+                mark,
+            }],
+            &[sample],
+            &[frame],
+            budget(),
+        )
+    };
+    assert_eq!(
+        locate(SourceMark::Passage, &[eye], Some(1)),
+        Some(MappingPlayerPosition {
+            component: 3,
+            position: [10, 20, 0]
+        })
+    );
+    assert_eq!(locate(SourceMark::SecretDoor, &[eye], Some(1)), None);
+    assert_eq!(locate(SourceMark::TrapPresence, &[eye], Some(1)), None);
+    assert_eq!(locate(SourceMark::Passage, &[eye], None), None);
+    let alias = tor_world::SightCell {
+        offset: Position { x: 1, y: 0, z: 0 },
+        ..eye
+    };
+    assert_eq!(locate(SourceMark::Passage, &[eye, alias], Some(1)), None);
 }

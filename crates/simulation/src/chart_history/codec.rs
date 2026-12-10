@@ -39,12 +39,14 @@ struct SlotRef {
     #[serde(deserialize_with = "crate::bounded::required_option")]
     attempt: Option<Attempt>,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Slots {
     food: SlotRef,
     magic: SlotRef,
     mapping: SlotRef,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    earlier_mappings: Vec<usize>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -421,6 +423,33 @@ impl Pool {
                 {
                     return Err(Error::Structure);
                 }
+                let earlier = &binding.slots.earlier_mappings;
+                if !earlier.is_empty() {
+                    if earlier.len() >= MAX_MAPPING_SCOPES {
+                        return Err(Error::Capacity);
+                    }
+                    bytes = bytes
+                        .checked_sub(earlier.len() * 16)
+                        .ok_or(Error::Capacity)?;
+                    let latest = binding
+                        .slots
+                        .mapping
+                        .latest
+                        .and_then(|index| self.roots.get(index))
+                        .ok_or(Error::Reference)?;
+                    let mut previous = None;
+                    for &index in earlier {
+                        let root = self.roots.get(index).ok_or(Error::Reference)?;
+                        if root.kind != Kind::Mapping
+                            || root.scope == latest.scope
+                            || root.acquired_tick > latest.acquired_tick
+                            || previous.is_some_and(|scope| scope >= root.scope.as_str())
+                        {
+                            return Err(Error::Reference);
+                        }
+                        previous = Some(root.scope.as_str());
+                    }
+                }
                 for (kind, slot) in [
                     (Kind::Food, binding.slots.food),
                     (Kind::Magic, binding.slots.magic),
@@ -454,77 +483,74 @@ impl Pool {
     ) -> usize {
         let mut directory = Vec::new();
         for (&actor, owner) in owners {
-            let mut slot = |value: &Slot| -> SlotRef {
-                let latest = value.latest.as_ref().map(|root| {
-                    let world = worlds
-                        .iter()
-                        .position(|w| w == &*root.authority.world)
-                        .unwrap_or_else(|| {
-                            worlds.push((*root.authority.world).clone());
-                            worlds.len() - 1
-                        });
-                    // One actual retained reference per distinct history root below,
-                    // not per owner. Avoid adding unbound spatial references here.
-                    if let Some(index) = self
-                        .captured
-                        .iter()
-                        .position(|old| old.shares_storage(root) || old == root)
-                    {
-                        return index;
-                    }
-                    let spatial = spatial.capture(&root.authority.registry);
-                    let stored = Root {
-                        kind: root.kind,
-                        acquired_tick: root.acquired_tick,
-                        scope: root.scope.clone(),
-                        world,
-                        spatial,
-                        components: root
-                            .chart
-                            .components()
-                            .iter()
-                            .map(|c| match c.alignment {
-                                scope_projection::Alignment::Aligned => Alignment::Aligned,
-                                scope_projection::Alignment::Inconsistent => {
-                                    Alignment::Inconsistent
-                                }
-                            })
-                            .collect(),
-                        points: root
-                            .chart
-                            .rows()
-                            .iter()
-                            .enumerate()
-                            .map(|(i, row)| {
-                                let (source, mapping) = match root.source.as_ref() {
-                                    SourceProof::Points(points) => (points[i], None),
-                                    SourceProof::Mapping(points) => (
-                                        points[i].location,
-                                        Some(MappingProof::capture(points[i].mark, &row.mark)),
-                                    ),
-                                };
-                                Point {
-                                    source,
-                                    component: row.component,
-                                    position: row.position,
-                                    mapping,
-                                }
-                            })
-                            .collect(),
-                    };
-                    self.roots.push(stored);
-                    self.captured.push(root.clone());
-                    self.roots.len() - 1
-                });
-                SlotRef {
-                    latest,
-                    attempt: value.attempt,
+            let mut capture_root = |root: &Shared<HistoricalChart>| -> usize {
+                let world = worlds
+                    .iter()
+                    .position(|w| w == &*root.authority.world)
+                    .unwrap_or_else(|| {
+                        worlds.push((*root.authority.world).clone());
+                        worlds.len() - 1
+                    });
+                // One actual retained reference per distinct history root below,
+                // not per owner. Avoid adding unbound spatial references here.
+                if let Some(index) = self
+                    .captured
+                    .iter()
+                    .position(|old| old.shares_storage(root) || old == root)
+                {
+                    return index;
                 }
+                let spatial = spatial.capture(&root.authority.registry);
+                let stored = Root {
+                    kind: root.kind,
+                    acquired_tick: root.acquired_tick,
+                    scope: root.scope.clone(),
+                    world,
+                    spatial,
+                    components: root
+                        .chart
+                        .components()
+                        .iter()
+                        .map(|c| match c.alignment {
+                            scope_projection::Alignment::Aligned => Alignment::Aligned,
+                            scope_projection::Alignment::Inconsistent => Alignment::Inconsistent,
+                        })
+                        .collect(),
+                    points: root
+                        .chart
+                        .rows()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, row)| {
+                            let (source, mapping) = match root.source.as_ref() {
+                                SourceProof::Points(points) => (points[i], None),
+                                SourceProof::Mapping(points) => (
+                                    points[i].location,
+                                    Some(MappingProof::capture(points[i].mark, &row.mark)),
+                                ),
+                            };
+                            Point {
+                                source,
+                                component: row.component,
+                                position: row.position,
+                                mapping,
+                            }
+                        })
+                        .collect(),
+                };
+                self.roots.push(stored);
+                self.captured.push(root.clone());
+                self.roots.len() - 1
+            };
+            let mut slot = |value: &Slot| SlotRef {
+                latest: value.latest.as_ref().map(&mut capture_root),
+                attempt: value.attempt,
             };
             let slots = Slots {
                 food: slot(&owner.food),
                 magic: slot(&owner.magic),
                 mapping: slot(&owner.mapping),
+                earlier_mappings: owner.earlier_mappings.iter().map(capture_root).collect(),
             };
             directory.push(Binding { actor, slots });
         }
@@ -567,6 +593,9 @@ impl Pool {
                         roots.insert(root);
                     }
                 }
+                // Structure already proves extent, kind and tick relative to
+                // the latest Mapping attempt at this retained boundary.
+                roots.extend(b.slots.earlier_mappings.iter().copied());
             }
         }
         owners.len() == self.owners.len() && roots.len() == self.roots.len()
@@ -588,126 +617,116 @@ impl Pool {
             if !actor_exists(binding.actor) {
                 return Err(Error::Reference);
             }
-            let mut slot = |stored: SlotRef| -> Result<Slot, Error> {
-                let latest = if let Some(index) = stored.latest {
-                    if let Some(existing) = cache.roots.get(&index) {
-                        return Ok(Slot {
-                            latest: Some(existing.clone()),
-                            attempt: stored.attempt,
+            let mut restore_root = |index: usize| -> Result<Shared<HistoricalChart>, Error> {
+                if let Some(existing) = cache.roots.get(&index) {
+                    return Ok(existing.clone());
+                }
+                {
+                    let root = self.roots.get(index).ok_or(Error::Reference)?;
+                    if let Some(previous) = cache.mapping_proof(self, root) {
+                        let old = &self.roots[previous];
+                        // Even a memo hit checks this root's complete canonical
+                        // public chart and private occurrence proof, not its ID.
+                        if root.components != old.components || root.points != old.points {
+                            return Err(Error::Projection);
+                        }
+                        let mut value =
+                            (**cache.roots.get(&previous).ok_or(Error::Reference)?).clone();
+                        value.acquired_tick = root.acquired_tick;
+                        cache.roots.insert(index, Shared::new(value));
+                        return Ok(cache.roots[&index].clone());
+                    }
+                    let proof = authority(root.world, root.spatial)?;
+                    if !validated_worlds.contains(&root.world) {
+                        if !proof.world.historical_checkpoint_valid() {
+                            return Err(Error::Source);
+                        }
+                        validated_worlds.insert(root.world);
+                    }
+                    let mut components = Vec::new();
+                    components
+                        .try_reserve_exact(root.components.len())
+                        .map_err(|_| Error::Capacity)?;
+                    components.extend(root.components.iter().map(|a| chart::Component {
+                        alignment: match a {
+                            Alignment::Aligned => scope_projection::Alignment::Aligned,
+                            Alignment::Inconsistent => scope_projection::Alignment::Inconsistent,
+                        },
+                    }));
+                    let mut rows = Vec::new();
+                    rows.try_reserve_exact(root.points.len())
+                        .map_err(|_| Error::Capacity)?;
+                    for p in &root.points {
+                        let mark = match root.kind {
+                            Kind::Food => chart::Mark::Food,
+                            Kind::Magic => chart::Mark::Magic,
+                            Kind::Mapping => {
+                                p.mapping.as_ref().ok_or(Error::Structure)?.decode()?.1
+                            }
+                        };
+                        rows.push(chart::Row {
+                            component: p.component,
+                            position: p.position,
+                            mark,
                         });
                     }
-                    {
-                        let root = self.roots.get(index).ok_or(Error::Reference)?;
-                        if let Some(previous) = cache.mapping_proof(self, root) {
-                            let old = &self.roots[previous];
-                            // Even a memo hit checks this root's complete canonical
-                            // public chart and private occurrence proof, not its ID.
-                            if root.components != old.components || root.points != old.points {
-                                return Err(Error::Projection);
-                            }
-                            let mut value =
-                                (**cache.roots.get(&previous).ok_or(Error::Reference)?).clone();
-                            value.acquired_tick = root.acquired_tick;
-                            cache.roots.insert(index, Shared::new(value));
-                            return Ok(Slot {
-                                latest: Some(cache.roots[&index].clone()),
-                                attempt: stored.attempt,
-                            });
-                        }
-                        let proof = authority(root.world, root.spatial)?;
-                        if !validated_worlds.contains(&root.world) {
-                            if !proof.world.historical_checkpoint_valid() {
-                                return Err(Error::Source);
-                            }
-                            validated_worlds.insert(root.world);
-                        }
-                        let mut components = Vec::new();
-                        components
-                            .try_reserve_exact(root.components.len())
-                            .map_err(|_| Error::Capacity)?;
-                        components.extend(root.components.iter().map(|a| chart::Component {
-                            alignment: match a {
-                                Alignment::Aligned => scope_projection::Alignment::Aligned,
-                                Alignment::Inconsistent => {
-                                    scope_projection::Alignment::Inconsistent
-                                }
-                            },
-                        }));
-                        let mut rows = Vec::new();
-                        rows.try_reserve_exact(root.points.len())
+                    let candidate = chart::Candidate::from_complete(
+                        root.kind.chart_kind(),
+                        components,
+                        rows,
+                        archive_budget().chart,
+                    )
+                    .map_err(|_| Error::Structure)?;
+                    let chart = candidate.shared_chart().cloned().ok_or(Error::Capacity)?;
+                    let value = if root.kind == Kind::Mapping {
+                        let mut points = Vec::new();
+                        points
+                            .try_reserve_exact(root.points.len())
                             .map_err(|_| Error::Capacity)?;
                         for p in &root.points {
-                            let mark = match root.kind {
-                                Kind::Food => chart::Mark::Food,
-                                Kind::Magic => chart::Mark::Magic,
-                                Kind::Mapping => {
-                                    p.mapping.as_ref().ok_or(Error::Structure)?.decode()?.1
-                                }
-                            };
-                            rows.push(chart::Row {
-                                component: p.component,
-                                position: p.position,
-                                mark,
+                            points.push(crate::mapping_chart::SourceRow {
+                                location: p.source,
+                                mark: p.mapping.as_ref().ok_or(Error::Structure)?.decode()?.0,
                             });
                         }
-                        let candidate = chart::Candidate::from_complete(
-                            root.kind.chart_kind(),
-                            components,
-                            rows,
-                            archive_budget().chart,
-                        )
-                        .map_err(|_| Error::Structure)?;
-                        let chart = candidate.shared_chart().cloned().ok_or(Error::Capacity)?;
-                        let value = if root.kind == Kind::Mapping {
-                            let mut points = Vec::new();
-                            points
-                                .try_reserve_exact(root.points.len())
-                                .map_err(|_| Error::Capacity)?;
-                            for p in &root.points {
-                                points.push(crate::mapping_chart::SourceRow {
-                                    location: p.source,
-                                    mark: p.mapping.as_ref().ok_or(Error::Structure)?.decode()?.0,
-                                });
-                            }
-                            #[cfg(test)]
-                            {
-                                cache.mapping_replays += 1;
-                            }
-                            HistoricalChart::mapping_after_world_validation(
-                                root.acquired_tick,
-                                root.scope.clone(),
-                                Shared::new(proof),
-                                chart,
-                                points,
-                                archive_budget(),
-                            )?
-                        } else {
-                            let mut points = Vec::new();
-                            points
-                                .try_reserve_exact(root.points.len())
-                                .map_err(|_| Error::Capacity)?;
-                            points.extend(root.points.iter().map(|p| p.source));
-                            HistoricalChart::checked_after_world_validation(
-                                root.kind,
-                                root.acquired_tick,
-                                root.scope.clone(),
-                                Shared::new(proof),
-                                chart,
-                                points,
-                                archive_budget(),
-                            )?
-                        };
-                        cache.roots.insert(index, Shared::new(value));
-                        if root.kind == Kind::Mapping {
-                            cache.remember_mapping(self, index);
+                        #[cfg(test)]
+                        {
+                            cache.mapping_replays += 1;
                         }
+                        HistoricalChart::mapping_after_world_validation(
+                            root.acquired_tick,
+                            root.scope.clone(),
+                            Shared::new(proof),
+                            chart,
+                            points,
+                            archive_budget(),
+                        )?
+                    } else {
+                        let mut points = Vec::new();
+                        points
+                            .try_reserve_exact(root.points.len())
+                            .map_err(|_| Error::Capacity)?;
+                        points.extend(root.points.iter().map(|p| p.source));
+                        HistoricalChart::checked_after_world_validation(
+                            root.kind,
+                            root.acquired_tick,
+                            root.scope.clone(),
+                            Shared::new(proof),
+                            chart,
+                            points,
+                            archive_budget(),
+                        )?
+                    };
+                    cache.roots.insert(index, Shared::new(value));
+                    if root.kind == Kind::Mapping {
+                        cache.remember_mapping(self, index);
                     }
-                    Some(cache.roots[&index].clone())
-                } else {
-                    None
-                };
+                }
+                Ok(cache.roots[&index].clone())
+            };
+            let mut slot = |stored: SlotRef| -> Result<Slot, Error> {
                 Ok(Slot {
-                    latest,
+                    latest: stored.latest.map(&mut restore_root).transpose()?,
                     attempt: stored.attempt,
                 })
             };
@@ -717,6 +736,13 @@ impl Pool {
                     food: slot(binding.slots.food)?,
                     magic: slot(binding.slots.magic)?,
                     mapping: slot(binding.slots.mapping)?,
+                    earlier_mappings: binding
+                        .slots
+                        .earlier_mappings
+                        .iter()
+                        .copied()
+                        .map(restore_root)
+                        .collect::<Result<_, _>>()?,
                 },
             );
         }
@@ -882,12 +908,15 @@ impl<'de> Deserialize<'de> for Slots {
             food: SlotRef,
             magic: SlotRef,
             mapping: SlotRef,
+            #[serde(default)]
+            earlier_mappings: crate::bounded::Bounded<usize, { MAX_MAPPING_SCOPES - 1 }>,
         }
         let f: Fields = crate::bounded::named_map(d)?;
         Ok(Self {
             food: f.food,
             magic: f.magic,
             mapping: f.mapping,
+            earlier_mappings: f.earlier_mappings.0,
         })
     }
 }
