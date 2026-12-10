@@ -25,7 +25,7 @@ import tomllib
 import unittest
 
 from arena_matrix import toml_source
-from checkpoint_payload import decode_checkpoint_payload
+from checkpoint_payload import decode_checkpoint_payload, read_journal_entries, uncompact_history
 from process_harness import ProcessTestCase, ROOT, settle_rogue_action, hit_die_counts
 from headless_frames import transcript_frames
 from process_work_budget import ProcessBudgetExceeded, ProcessWorkBudget
@@ -48,7 +48,7 @@ DISK_LIMIT = 64 * 1024 * 1024
 
 
 def restoration_package(test, *, blind_drink=False, hidden_attacker=False,
-                        force_miss=False, styled_bite=False):
+                        force_miss=False, styled_bite=False, with_rattlesnake=True):
     """Copy production modules and the actual unspent Warrior preset verbatim."""
     manifest, region = encounter("rattlesnake", character=1, autonomous=True)
     manifest["id"] = "rogue-rattlesnake-restoration"
@@ -57,7 +57,10 @@ def restoration_package(test, *, blind_drink=False, hidden_attacker=False,
         # event or a view mask that would leave the simulation sighted.
         manifest["characters"][0]["loadout"].append({"archetype": "rogue.blindness", "quantity": 1})
     region.update(size=[4, 1, 2], anchors={"start": [1, 0, 0]})
-    region["actors"][0].update(at=[2, 0, 0])
+    if with_rattlesnake:
+        region["actors"][0].update(at=[2, 0, 0])
+    else:
+        region["actors"].clear()
     # This restoration mechanism needs contact and underfoot pickup, not a
     # chase. Seal R's far end without changing production AI; the player's
     # west cell remains available for the original source-free revisit.
@@ -166,6 +169,16 @@ def bite_cues(rows):
 
 def historical_cues(rows):
     return bite_cues((int(row["tick"]), line) for row in rows for line in row.get("narration", []))
+
+
+def live_user_message_lines(player, start):
+    for frame in transcript_frames(player.transcript, start):
+        message = frame.get("message") or {}
+        body = (message.get("update") or {}).get("body") or {}
+        if body.get("type") == "outcome":
+            for fact in body["facts"]["facts"]:
+                if fact["kind"] == "user_message":
+                    yield "".join(segment.get("text", "") for segment in fact["segments"])
 
 
 class RogueRestorationProcesses(ProcessTestCase):
@@ -390,6 +403,52 @@ class RogueRestorationProcesses(ProcessTestCase):
                             for (entry_tick, _), (live_tick, _) in zip(history, expected)),
                         (history, expected))
 
+    def test_full_strength_dose_is_spent_without_discovery_and_replays_one_no_change_cue(self):
+        package = restoration_package(self, with_rattlesnake=False)
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        player, initial = self.client(actor=1)
+        ground, = [row["item"] for row in observation(initial)["ground_items"]
+                   if row["item"]["class"] == "potion" and row["reachable"]]
+        carried = self.execute(player, {"type": "take", "item": ground["id"], "quantity": None})
+        dose, = potions(carried)
+        self.assertEqual((dose["quantity"], dose["identified"]), ("1", False))
+        before = checkpoint(self, player)
+        self.assertEqual(losses(carried)["attributes"].get("strength", 0), 0)
+        self.assertNotIn(POTION_IDENTITY, before["actors"]["1"]["knowledge"])
+        mark = len(player.transcript)
+        after = self.execute(player, {"type": "drink", "item": dose["id"]})
+        self.assertEqual(int(observation(after)["tick"]) - int(observation(carried)["tick"]), 100)
+        self.assertEqual(potions(after), [])
+        self.assertEqual(combat(after)["own_stats"]["attributes"], combat(carried)["own_stats"]["attributes"])
+        self.assertEqual(losses(after), losses(carried))
+        saved = checkpoint(self, player)
+        self.assertNotIn("1000", saved["items"])
+        self.assertNotIn(POTION_IDENTITY, saved["actors"]["1"]["knowledge"])
+
+        cue = "Nothing seems to happen."
+        related = {cue, "You feel your strength return.", f"You recognize the {POTION_NAME}."}
+
+        def dose_cues(lines):
+            return [line for line in lines if line in related]
+
+        def history_cues(client):
+            return dose_cues(line for row in self.history_rows(client) for line in row.get("narration", []))
+
+        self.assertEqual(dose_cues(live_user_message_lines(player, mark)), [cue])
+        self.assertEqual(history_cues(player), [cue])
+        self.stop_case(server, player)
+        shutil.rmtree(package)
+        with closing(sqlite3.connect(self.save)) as database, database:
+            journal = read_journal_entries(database)
+            self.assertTrue(journal)
+            uncompact_history(database)
+            self.assertEqual(database.execute("SELECT count(*) FROM checkpoint").fetchone()[0], 0)
+            self.assertEqual(read_journal_entries(database), journal)
+        self.server("--checkpoint-interval", 0, scenario=ROOT / "scenarios/two-room", seed=None)
+        player, reopened = self.client(actor=1)
+        self.assertDisclosedStateEqual(reopened["state"], after["state"])
+        self.assertEqual(history_cues(player), [cue])
+
     def test_unchanged_warrior_recovers_rattlesnake_loss_with_one_ordinary_potion_and_replays(self):
         package = restoration_package(self)
         server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
@@ -549,18 +608,7 @@ class RogueRestorationProcesses(ProcessTestCase):
         self.assertNotIn(POTION_IDENTITY, saved_after["actors"]["3"]["knowledge"],
                          "Another actor does not inherit the Warrior's observed-use knowledge")
         cues = [f"You recognize the {POTION_NAME}.", "You feel your strength return."]
-        live = []
-        for frame in transcript_frames(player.transcript, start):
-            message = frame.get("message") or {}
-            body = (message.get("update") or {}).get("body") or {}
-            if body.get("type") != "outcome":
-                continue
-            for fact in body["facts"]["facts"]:
-                if fact["kind"] != "user_message":
-                    continue
-                for segment in fact["segments"]:
-                    if segment.get("text") in cues:
-                        live.append(segment["text"])
+        live = [line for line in live_user_message_lines(player, start) if line in cues]
         self.assertEqual(live, cues, "The final ordinary potion announces both new facts once")
         self.assertEqual(self.restoration_history(player), [cues])
         self.stop_case(server, player)
