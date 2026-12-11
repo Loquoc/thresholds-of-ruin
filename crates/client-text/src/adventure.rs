@@ -3,7 +3,10 @@ use crate::engine::scenery::ScenicView;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use tor_client_common::{presentation, surfaces, Palette};
+use tor_client_common::{
+    items::{display_ground_name, ground_charges, with_last_known_charges},
+    presentation, surfaces, Palette,
+};
 use tor_protocol::*;
 
 use crate::{
@@ -258,9 +261,9 @@ pub(crate) fn sights(state: &dyn ScenicView) -> Vec<(String, String, String)> {
     for item in &o.ground_items {
         seen.push((
             format!("item:{}", item.item.id),
-            prose::counted(
-                item.item.quantity,
-                &safe(&tor_client_common::items::display_ground_name(item)),
+            with_last_known_charges(
+                prose::counted(item.item.quantity, &safe(&display_ground_name(item))),
+                ground_charges(o, item),
             ),
             whereabouts(item.position),
         ));
@@ -417,10 +420,10 @@ fn injury_word(injury: Injury) -> Option<&'static str> {
 
 /// Names counted and gathered by where they are, in the order each place
 /// was first named: [("to the east", [("scout", 1), ("rat", 2)], 3)].
-type Gathering = (String, Vec<(String, u64)>, u64);
+type Gathering<T> = (String, Vec<(T, u64)>, u64);
 
-fn gathered(entries: Vec<(String, String, u64)>) -> Vec<Gathering> {
-    let mut counted: Vec<(String, String, u64)> = Vec::new();
+fn gathered<T: Eq>(entries: Vec<(String, T, u64)>) -> Vec<Gathering<T>> {
+    let mut counted: Vec<(String, T, u64)> = Vec::new();
     for (place, name, count) in entries {
         match counted
             .iter_mut()
@@ -430,7 +433,7 @@ fn gathered(entries: Vec<(String, String, u64)>) -> Vec<Gathering> {
             None => counted.push((place, name, count)),
         }
     }
-    let mut groups: Vec<Gathering> = Vec::new();
+    let mut groups: Vec<Gathering<T>> = Vec::new();
     for (place, name, count) in counted {
         match groups.iter_mut().find(|(p, ..)| *p == place) {
             Some((_, names, total)) => {
@@ -533,22 +536,25 @@ fn things_sentences(state: &dyn ScenicView, place: &Place) -> Vec<String> {
             };
             (
                 place,
-                safe(&tor_client_common::items::display_ground_name(item)),
+                (safe(&display_ground_name(item)), ground_charges(o, item)),
                 item.item.quantity,
             )
         })
         .collect();
-    let mut told: BTreeSet<String> = BTreeSet::new();
+    let mut told = BTreeSet::new();
     let clauses: Vec<String> = gathered(entries)
         .into_iter()
         .map(|(place, names, count)| {
             // Things named before in another place are "another" or "more".
             let phrases: Vec<String> = names
                 .iter()
-                .map(|(name, n)| match (told.insert(name.clone()), n) {
-                    (true, _) => prose::counted(*n, name),
-                    (false, 1) => format!("another {name}"),
-                    (false, n) => format!("{} more {}", prose::number(*n), prose::plural(name)),
+                .map(|((name, charges), n)| {
+                    let phrase = match (told.insert((name.clone(), *charges)), n) {
+                        (true, _) => prose::counted(*n, name),
+                        (false, 1) => format!("another {name}"),
+                        (false, n) => format!("{} more {}", prose::number(*n), prose::plural(name)),
+                    };
+                    with_last_known_charges(phrase, *charges)
                 })
                 .collect();
             let list = prose::and_list(&phrases);

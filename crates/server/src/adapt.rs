@@ -1054,6 +1054,16 @@ pub(crate) fn observation_keyed(
         .map(|stats| stats.rules().clone());
     let mut visible_cells = Vec::new();
     let mut ground_items = Vec::new();
+    let remembered_charges: std::collections::BTreeMap<_, _> =
+        view.remembered_charge_facts.iter().copied().collect();
+    let mut remembered_charge_facts = std::collections::BTreeMap::new();
+    if !remembered_charges.is_empty() {
+        for item in view.inventory.iter().filter(|item| item.identified) {
+            if let Some(&charges) = remembered_charges.get(&item.id) {
+                remembered_charge_facts.insert(targets.item(item.id), charges);
+            }
+        }
+    }
     let mut visible_actors = Vec::new();
     // 3D scenes hold about a thousand cells; index them once instead of
     // scanning every visible cell for each scene cell.
@@ -1164,6 +1174,12 @@ pub(crate) fn observation_keyed(
             .iter()
             .filter(|item| item.location == cell.location)
         {
+            let id = targets.item(item.id);
+            if item.identified && item.presentation.is_none() {
+                if let Some(&charges) = remembered_charges.get(&item.id) {
+                    remembered_charge_facts.insert(id, charges);
+                }
+            }
             ground_items.push(p::GroundItemView {
                 presentation: item.presentation.as_ref().map(object_presentation),
                 item: p::ItemView {
@@ -1195,7 +1211,7 @@ pub(crate) fn observation_keyed(
                         name: value.name.clone(),
                     }),
                     description: item.description.clone(),
-                    id: targets.item(item.id),
+                    id,
                     name: item.name.clone(),
                     asset: item.asset.clone(),
                 },
@@ -1348,6 +1364,10 @@ pub(crate) fn observation_keyed(
         position: p::Position { x: 0, y: 0, z: 0 },
         ready,
         visible_cells,
+        remembered_charge_facts: remembered_charge_facts
+            .into_iter()
+            .map(|(item, charges)| p::RememberedChargeFact { item, charges })
+            .collect(),
         ground_items,
         visible_actors,
         inventory: view

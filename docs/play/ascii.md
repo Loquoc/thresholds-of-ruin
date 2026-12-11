@@ -615,7 +615,8 @@ Escape declines this paid choice without refund; Escape in an ordinary item or
 direction picker before submission is free. The choice is restored from server
 state on reconnect. Selection clears on changed observations or control loss.
 Only the owning player sees the choice and explicitly learned instance charges;
-spectators see neither. `#release` gives up actor control, `R` removes an accessory,
+spectators see neither. Floor and inventory labels show a last learned count
+for that item, not a new reading when the item is picked up. `#release` gives up actor control, `R` removes an accessory,
 and `Z` opens the ability menu.
 
 ### Saved screenshot acceptance

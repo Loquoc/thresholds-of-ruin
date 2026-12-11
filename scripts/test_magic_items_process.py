@@ -229,6 +229,13 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
 
     @non_graphical
     def test_adventure_inventory_reports_disclosed_wand_charges(self):
+        self.check_adventure_inventory_reports_disclosed_wand_charges(3)
+
+    @non_graphical
+    def test_adventure_inventory_reports_disclosed_zero_after_paid_use(self):
+        self.check_adventure_inventory_reports_disclosed_wand_charges(0)
+
+    def check_adventure_inventory_reports_disclosed_wand_charges(self, count):
         server = self.server("--checkpoint-interval", 0, scenario=self.package())
         player, first = self.client()
         carried = self.collect(player, first)
@@ -242,15 +249,169 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNone(learned["error"])
         self.assertEqual(charges(learned, wand["id"]), 3)
         self.assertIsNone(charges(learned, other["id"]))
+        for remaining in range(2, count - 1, -1):
+            self.recorded_action(player, {"type": "zap", "item": wand["id"],
+                                          "aim": {"kind": "direction", "direction": "east"}})
+            self.assertEqual(charges(self.snapshot(player), wand["id"]), remaining)
+        dropped = self.act(player, {"type": "drop", "item": wand["id"]})
+        self.assertIsNone(dropped["error"])
+        self.assertTrue(any(row["item"]["id"] == wand["id"]
+                            for row in observation(dropped)["ground_items"]))
+        spectator, watched = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertTrue(any(row["item"]["class"] == "wand"
+                            for row in observation(watched)["ground_items"]))
+        self.assertNotIn("remembered_charge_facts", observation(watched))
+        spectator.stop(save=False)
         player.stop(save=False)
 
         text, _ = self.adventure()
+        floor = self.say(text, "look")
+        self.assertIn(f"wand of embers [last known charges: {count}]", floor)
+        self.assertIn("You pick up ", self.say(text, "take wand of embers"))
         report = self.say(text, "inventory")
-        self.assertIn("a wand of embers [charges: 3]", report)
+        self.assertIn(f"a wand of embers [last known charges: {count}]", report)
         self.assertIn("and a wand of embers", report)
-        self.assertEqual(report.count("[charges: 3]"), 1)
+        self.assertEqual(report.count(f"[last known charges: {count}]"), 1)
+        self.assertNotIn(f"has {count} charges", report)
         text.stop(save=False)
         server.stop(save=False)
+
+    def check_named_charge_receipts(self, adventure):
+        scenario = self.package()
+        server = self.server("--checkpoint-interval", 1, scenario=scenario)
+        player, first = self.client()
+        full = self.collect(player, first)
+        known, twin = items(full, "wand")
+        scroll, = items(full, "scroll")
+        pending = interactions(self.act(player, {"type": "read", "item": scroll["id"]}))["identification"]
+        learned = self.act(player, {"type": "identify", "choice": pending["choice"], "item": known["id"]})
+        self.assertEqual(charges(learned, known["id"]), 3)
+        self.assertIsNone(charges(learned, twin["id"]))
+        self.assertIsNone(self.act(player, {"type": "drop", "item": twin["id"]})["error"])
+        player.stop(save=False)
+        probe, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        out_start = len(probe.transcript)
+        text, _ = self.adventure() if adventure else self.text_client()
+        send = (lambda line: self.say(text, line)) if adventure else text.command
+        unknown = send("take wand of embers")
+        self.assertIn("You pick up", unknown)
+        self.assertNotIn("charges:", unknown)
+        if adventure:
+            text.stop(save=False)
+            player, _ = self.client()
+            self.assertIsNone(self.act(player, {"type": "drop", "item": known["id"]})["error"])
+            player.stop(save=False)
+            text, _ = self.adventure()
+            send = lambda line: self.say(text, line)
+            dropped = None
+        else:
+            dropped = send("drop #" + known["id"])
+            self.assertIn("You drop", dropped)
+        floor = send("look")
+        self.assertIn("[last known charges: 3]", floor)
+        taken = send("take wand of embers")
+        self.assertIn("You pick up", taken)
+        self.snapshot(probe)
+        actions = []
+        for raw in probe.transcript[out_start:]:
+            if not raw.startswith("{"):
+                continue
+            message = json.loads(raw).get("message") or {}
+            body = (message.get("update") or {}).get("body") or {}
+            event = (body.get("event") or {}).get("content", {}).get("event", {})
+            if body.get("type") == "outcome" and event.get("type") in ("taken","dropped","batch_transferred"):
+                self.assertNotIn("charges", json.dumps(body))
+                actions.append(event.get("type"))
+        self.assertEqual(actions, ["taken", "dropped", "taken"])
+        hist_rows = [entry for entry in self.snapshot(probe)["history"]
+                     if (entry["content"].get("event") or {}).get("type") in ("dropped", "taken")]
+        last_three = hist_rows[-3:]
+        self.assertEqual([entry["content"]["event"]["type"] for entry in last_three], actions)
+        self.assertTrue(all(not entry.get("narration") for entry in last_three))
+        text.stop(save=False)
+        probe.stop(save=False)
+        player, reopened_live = self.client()
+        self.assertEqual(charges(reopened_live, known["id"]), 3)
+        paid = self.recorded_action(player, {"type": "zap", "item": known["id"],
+                                              "aim": {"kind": "direction", "direction": "east"}})
+        self.assertEqual(charges(paid, known["id"]), 2)
+        self.assertIsNone(charges(paid, twin["id"]))
+        self.flush_save()
+        player.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(scenario)
+        restart = self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        player, reopened = self.client()
+        self.assertEqual(charges(reopened, known["id"]), 2)
+        self.assertIsNone(charges(reopened, twin["id"]))
+        original_entries = {entry["id"]:entry for entry in reopened["history"]}
+        for entry in last_three:
+            self.assertEqual(original_entries[entry["id"]], entry)
+        identified_lines = [line for entry in reopened["history"] for line in entry.get("narration", [])
+                            if "You identify" in line]
+        self.assertEqual(len(identified_lines), 1)
+        self.assertIn("[charges: 3]", identified_lines[0])
+        player.stop(save=False)
+        restart.stop(save=False)
+        pickup = next(line for line in taken.splitlines() if line.startswith("You pick up "))
+        drop = None if dropped is None else next(line for line in dropped.splitlines() if line.startswith("You drop "))
+        self.assertIn("[last known charges: 3]", pickup)
+        if drop is not None:
+            self.assertIn("[last known charges: 3]", drop)
+
+    @non_graphical
+    def test_owner_receives_known_zero_but_spectator_never_does(self):
+        self.server("--checkpoint-interval", 0, scenario=self.package())
+        player, first = self.client()
+        peer, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        full = self.collect(player, first)
+        known, twin = items(full, "wand")
+        scroll, = items(full, "scroll")
+        pending = interactions(self.act(player, {"type": "read", "item": scroll["id"]}))["identification"]
+        self.assertIsNone(self.act(player, {"type": "identify", "choice": pending["choice"],
+                                             "item": known["id"]})["error"])
+        self.snapshot(peer)
+        own_at, peer_at = len(player.transcript), len(peer.transcript)
+        for count in (2, 1, 0):
+            paid = self.recorded_action(player, {"type": "zap", "item": known["id"],
+                                                 "aim": {"kind": "direction", "direction": "east"}})
+            self.assertEqual(charges(paid, known["id"]), count)
+        self.assertIsNone(charges(paid, twin["id"]))
+        self.snapshot(peer)  # Consume the preparation outcomes before the transfer outcomes.
+        self.assertIsNone(self.act(player, {"type": "drop", "item": known["id"]})["error"])
+        self.assertIsNone(self.act(player, {"type": "take", "item": known["id"]})["error"])
+        self.snapshot(peer)
+        self.snapshot(player)
+
+        def item_receipts(client, start):
+            result = []
+            for raw in client.transcript[start:]:
+                if not raw.startswith("{"):
+                    continue
+                message = json.loads(raw).get("message") or {}
+                body = (message.get("update") or {}).get("body") or {}
+                if body.get("type") != "outcome":
+                    continue
+                for fact in body["facts"]["facts"]:
+                    if fact.get("kind") == "own_action" and fact["event"].get("type") in ("item_started", "dropped", "taken"):
+                        result.append((message, fact["event"]["type"],
+                                       (fact["name"] or {}).get("last_known_charges")))
+            return result
+        owner_messages = item_receipts(player, own_at)
+        # A real prepared Zap carries its name but not a transfer charge label.
+        starts = [("item_started", None)] * 3
+        self.assertEqual([row[1:] for row in owner_messages], starts + [("dropped", 0), ("taken", 0)])
+        self.assertEqual([row[1:] for row in item_receipts(peer, peer_at)],
+                         starts + [("dropped", None), ("taken", None)])
+        self.known_zero_pickup_sample = owner_messages[-1][0]
+
+    @non_graphical
+    def test_script_named_wand_receipts(self):
+        self.check_named_charge_receipts(False)
+
+    @non_graphical
+    def test_adventure_named_wand_receipts(self):
+        self.check_named_charge_receipts(True)
 
     @non_graphical
     def test_text_ordinary_pickup_drink_read_identify_and_zap(self):
@@ -293,7 +454,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(history.count(cue), 1, history)
         self.assertEqual(charges(learned, first["id"]), 3)
         self.assertIsNone(charges(learned, second["id"]), "type knowledge must not invent another instance's charges")
-        self.assertIn("3 charges", text.command("inventory"))
+        self.assertIn("[last known charges: 3]", text.command("inventory"))
         reply = text.command("zap #" + first["id"] + " east")
         self.assertIn("You zap the ", reply)
         self.assertNotIn("You finish zapping", reply)

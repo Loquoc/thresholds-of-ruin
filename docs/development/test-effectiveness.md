@@ -57,6 +57,16 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Named action receipts need their own item-knowledge witness
+
+A known wand's label could retain its charges while both Text pickup paths
+omitted them. Inspect the committed singleton transfer and the rendered receipt,
+not only the floor view or a compact outcome field. The same witness keeps
+spectator and unknown-item output unannotated, and reopens the save after the
+charge count changes to distinguish the old Identify entry from live knowledge.
+The Adventure grouping check keeps quantities and known counts separate;
+the crumble control ensures a failed transfer does not narrate as a pickup.
+
 ## Natural melee presentation is not effect evidence
 
 The seed-42 Aquator encounter disclosed a neutral flash even on a miss.
@@ -2712,3 +2722,21 @@ captures diagnostics to a separate file. A harness regression splits a large
 JSON frame around a large diagnostic write and checks both streams before the
 child exits; the native test still requires the same request ID, durable
 completion, and the same result after reopening.
+
+### Remembered charges across pickup
+
+A matched paid Take exposed one missing presentation fact: the floor's
+remembered balance disappeared when the item became carried. The device
+authority test still exercises a real third-party payment. The isolated
+projection test contrasts unchanged and privately changed balances, requiring
+the same remembered count in both floor and carried views. It asserts the
+different exact interaction counts separately so a presentation change cannot
+quietly change action offers. ASCII and Text cover the corresponding rendered
+inventory labels, and the real process witness covers paid pickup.
+
+Two setup failures were separate from that first-red result. The wire negative
+fixture must use a valid unknown identity before it can test rejection of a
+remembered fact about an unidentified item. The process fixture must not reuse
+an opaque target issued to a prior attachment. Drop the known device before
+ending that attachment, then verify an ordinary Text Look and Take after
+reconnecting.

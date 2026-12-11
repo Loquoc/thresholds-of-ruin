@@ -127,6 +127,22 @@ pub struct KnownItemUse {
     pub launch_range: Option<ProjectileRangeView>,
 }
 
+/// An identified physical floor or carried item's last disclosed count, not a live reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RememberedChargeFact {
+    pub item: ItemTarget,
+    pub charges: u16,
+}
+
+pub const MAX_REMEMBERED_CHARGE_FACTS: usize = 4096;
+
+pub(crate) fn read_remembered_charge_facts<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<RememberedChargeFact>, D::Error> {
+    crate::bounded::bounded::<_, RememberedChargeFact, MAX_REMEMBERED_CHARGE_FACTS>(d)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Observation {
     /// Scenario-authored name of the observer's current level, never a region ID.
@@ -138,6 +154,13 @@ pub struct Observation {
     pub level_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_item_uses: Vec<KnownItemUse>,
+    /// Owner-only facts keyed once per physical item, even if it has several rows.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_remembered_charge_facts"
+    )]
+    pub remembered_charge_facts: Vec<RememberedChargeFact>,
     /// Read-only chart catalog; never sight, ordinary map memory or action offers.
     #[serde(deserialize_with = "crate::chart_pages::read_summaries")]
     pub charts: Vec<crate::chart_pages::ChartSummary>,

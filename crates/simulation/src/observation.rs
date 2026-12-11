@@ -821,6 +821,9 @@ pub struct Observation {
     /// Immutable raw cells may share storage; edits detach this view's copy.
     pub visible_cells: tor_world::Shared<Vec<CellView>>,
     pub ground_items: Vec<GroundItemView>,
+    /// Last known per-instance balances for disclosed floor and own carried items.
+    /// These private facts are not part of the map-learning projection.
+    pub remembered_charge_facts: Vec<(ItemId, u16)>,
     pub apparent_objects: Vec<crate::perception::ApparentObjectView>,
     pub inventory: Vec<ItemView>,
     pub visible_actors: Vec<ActorView>,
@@ -1461,6 +1464,7 @@ impl Game {
                 .ok_or(GameError::InvalidLocation)?
                 .clone(),
             ground_items,
+            remembered_charge_facts: Vec::new(),
             apparent_objects: perceived
                 .iter()
                 .filter_map(|(subject, perceived)| {
@@ -1554,6 +1558,26 @@ impl Game {
             }
         }
         self.apply_hallucinated_presentation(&mut view, sight)?;
+        if !actor.known_charges.is_empty() {
+            view.remembered_charge_facts = view
+                .ground_items
+                .iter()
+                .filter(|item| item.identified && item.presentation.is_none())
+                .map(|item| item.id)
+                .chain(
+                    view.inventory
+                        .iter()
+                        .filter(|item| item.identified)
+                        .map(|item| item.id),
+                )
+                .filter_map(|item| {
+                    actor
+                        .known_charges
+                        .remembered(item)
+                        .map(|count| (item, count))
+                })
+                .collect();
+        }
         Ok(view)
     }
 

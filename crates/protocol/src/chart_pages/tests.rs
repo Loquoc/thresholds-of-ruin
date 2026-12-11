@@ -763,6 +763,7 @@ fn state() -> crate::StateView {
             ],
             level_name: None,
             known_item_uses: Vec::new(),
+            remembered_charge_facts: Vec::new(),
             self_appearance: None,
             interactions: None,
             combat: None,

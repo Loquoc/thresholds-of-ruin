@@ -1069,14 +1069,17 @@ pub fn action(event: &Event, view: &Observation) -> String {
 fn action_with_name(event: &Event, name: Option<&OutcomeName>) -> String {
     let named = || {
         name.map(|name| {
-            label(
-                &name.text,
-                match name.fallback {
-                    OutcomeNameFallback::Item => "item",
-                    OutcomeNameFallback::Object => "object",
-                    OutcomeNameFallback::Stairs => "stairs",
-                    OutcomeNameFallback::Door => "door",
-                },
+            crate::items::with_last_known_charges(
+                label(
+                    &name.text,
+                    match name.fallback {
+                        OutcomeNameFallback::Item => "item",
+                        OutcomeNameFallback::Object => "object",
+                        OutcomeNameFallback::Stairs => "stairs",
+                        OutcomeNameFallback::Door => "door",
+                    },
+                ),
+                name.last_known_charges,
             )
         })
     };

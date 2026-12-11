@@ -355,11 +355,44 @@ fn inventory_displays_only_disclosed_exact_instance_charges_and_modal_renders() 
         .unwrap()
         .inventory[2]
         .charges = Some(0);
-    app.set_state(ClientState::from_snapshot(known).unwrap());
+    app.set_state(ClientState::from_snapshot(known.clone()).unwrap());
     let entries = inventory_entries(&app, &app.state.as_ref().unwrap().state().observation);
     assert!(!entries[1].long().contains("charge"));
     assert!(entries[2].long().contains("charges: 0"));
     assert!(!entries[1].short().contains("charge"));
+
+    let o = &mut Arc::make_mut(&mut known.state).observation;
+    o.remembered_charge_facts
+        .push(tor_protocol::RememberedChargeFact {
+            item: o.inventory[2].id,
+            charges: 0,
+        });
+    let mut spent = known.clone();
+    Arc::make_mut(&mut spent.state)
+        .observation
+        .interactions
+        .as_mut()
+        .unwrap()
+        .inventory[2]
+        .charges = None;
+    let render = |snapshot| {
+        let mut app = self::app(false);
+        app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+        let entries = inventory_entries(&app, &app.state.as_ref().unwrap().state().observation);
+        assert!(entries[2].long().contains("[last known charges: 0]"));
+        assert!(!entries[1].long().contains("charge"));
+        app.input(Input::Key { key: Key::Drop });
+        let rows = app.item_rows();
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.contains("[last known charges: 0]"))
+                .count(),
+            1
+        );
+        (entries.iter().map(|e| e.long()).collect::<Vec<_>>(), rows)
+    };
+    assert_eq!(render(known), render(spent));
+
     let mut canvas = tor_client_ascii::render::Canvas::default();
     canvas.draw(&app);
     let normal = canvas.pixels.clone();

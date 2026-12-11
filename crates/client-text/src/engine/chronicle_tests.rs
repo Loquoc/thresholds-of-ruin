@@ -166,6 +166,7 @@ fn own_action_names_keep_text_case_blank_and_cosmetic_fallback_rules() {
         open: true,
     };
     let name = |text: &str, fallback| OutcomeName {
+        last_known_charges: None,
         text: text.into(),
         fallback,
     };
@@ -802,6 +803,8 @@ fn dropped_object_narration_captures_cosmetic_name_without_true_sibling() {
     let entry = action(event);
     let beats = Chronicler::default().observe(&before, &after, Some(&entry), &Palette::default());
     assert!(beats.contains(&Beat::Dropped {
+        source: id,
+        last_known_charges: None,
         name: "silver flask".into(),
         quantity: 1
     }));

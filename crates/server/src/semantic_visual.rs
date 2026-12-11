@@ -39,6 +39,7 @@ pub(crate) fn same_picture_inputs(before: PictureInputs<'_>, after: PictureInput
         worn,
         visible_cells,
         ground_items,
+        remembered_charge_facts,
         apparent_objects,
         inventory,
         visible_actors,
@@ -53,6 +54,7 @@ pub(crate) fn same_picture_inputs(before: PictureInputs<'_>, after: PictureInput
         && worn == &after.worn
         && visible_cells == &after.visible_cells
         && ground_items == &after.ground_items
+        && remembered_charge_facts == &after.remembered_charge_facts
         && apparent_objects == &after.apparent_objects
         && inventory == &after.inventory
         && visible_actors == &after.visible_actors

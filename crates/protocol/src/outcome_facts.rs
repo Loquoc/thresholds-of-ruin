@@ -78,6 +78,9 @@ pub enum OutcomeNameFallback {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutcomeName {
+    /// Private transfer label captured at commit, not the actual charge balance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_charges: Option<u16>,
     pub text: String,
     pub fallback: OutcomeNameFallback,
 }
@@ -430,6 +433,7 @@ pub struct OutcomeActorName {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeItemName {
     pub id: ItemTarget,
+    pub last_known_charges: Option<u16>,
     pub name: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -504,6 +508,7 @@ impl From<&Observation> for OutcomeObservation {
                 .iter()
                 .map(|item| OutcomeItemName {
                     id: item.id,
+                    last_known_charges: observation_charge(view, item.id),
                     name: item.name.clone(),
                 })
                 .collect(),
@@ -512,7 +517,7 @@ impl From<&Observation> for OutcomeObservation {
                 .iter()
                 .map(|item| OutcomeGroundName {
                     id: item.item.id,
-                    name: ground_outcome_name(item),
+                    name: ground_outcome_name(view, item),
                 })
                 .collect(),
             motion: view.motion.as_ref().map(|motion| OutcomeMotion {
@@ -553,9 +558,16 @@ impl From<&Observation> for OutcomeObservation {
 }
 
 /// Cosmetic item fallback is shared with the full-view compatibility adapter.
-fn ground_outcome_name(item: &GroundItemView) -> OutcomeName {
+fn observation_charge(view: &Observation, id: ItemTarget) -> Option<u16> {
+    let facts = &view.remembered_charge_facts;
+    let at = facts.binary_search_by_key(&id, |fact| fact.item).ok()?;
+    Some(facts[at].charges)
+}
+
+fn ground_outcome_name(view: &Observation, item: &GroundItemView) -> OutcomeName {
     match &item.presentation {
         Some(p) if p.name.trim().is_empty() => OutcomeName {
+            last_known_charges: None,
             text: String::new(),
             fallback: match p.kind {
                 ObjectPresentationKind::Item { .. } => OutcomeNameFallback::Object,
@@ -563,10 +575,12 @@ fn ground_outcome_name(item: &GroundItemView) -> OutcomeName {
             },
         },
         Some(p) => OutcomeName {
+            last_known_charges: None,
             text: p.name.clone(),
             fallback: OutcomeNameFallback::Item,
         },
         None => OutcomeName {
+            last_known_charges: observation_charge(view, item.item.id),
             text: item.item.name.clone(),
             fallback: OutcomeNameFallback::Item,
         },
@@ -576,30 +590,35 @@ fn ground_outcome_name(item: &GroundItemView) -> OutcomeName {
 /// Preserve the exact name source used by own-action narration. No labels or
 /// fallback words are rendered here; absence is distinct from an empty name.
 pub fn outcome_action_name(event: &Event, view: &Observation) -> Option<OutcomeName> {
-    let inventory = |id, fallback| {
+    let inventory = |id, include_charge: bool| {
         view.inventory
             .iter()
             .find(|item| item.id == id)
             .map(|item| OutcomeName {
+                last_known_charges: include_charge
+                    .then(|| observation_charge(view, item.id))
+                    .flatten(),
                 text: item.name.clone(),
-                fallback,
+                fallback: OutcomeNameFallback::Item,
             })
     };
     match event {
-        Event::ItemStarted { action } => ItemWorkKind::from_action(action)
-            .and_then(|(_, item)| inventory(item, OutcomeNameFallback::Item)),
-        Event::Taken { result, .. } => inventory(*result, OutcomeNameFallback::Item),
+        Event::ItemStarted { action } => {
+            ItemWorkKind::from_action(action).and_then(|(_, item)| inventory(item, false))
+        }
+        Event::Taken { result, .. } => inventory(*result, true),
         Event::Dropped { result, .. } => view
             .ground_items
             .iter()
             .find(|item| item.item.id == *result)
-            .map(ground_outcome_name),
+            .map(|item| ground_outcome_name(view, item)),
         Event::DoorChanged { door, .. } => view
             .visible_cells
             .iter()
             .filter_map(|cell| cell.door.as_ref())
             .find(|value| value.id == *door)
             .map(|value| OutcomeName {
+                last_known_charges: None,
                 text: value.name.clone(),
                 fallback: OutcomeNameFallback::Door,
             }),
@@ -608,19 +627,21 @@ pub fn outcome_action_name(event: &Event, view: &Observation) -> Option<OutcomeN
 }
 
 fn compact_action_name(event: &Event, view: &OutcomeObservation) -> Option<OutcomeName> {
-    let inventory = |id, fallback| {
+    let inventory = |id, include_charge: bool| {
         view.inventory
             .iter()
             .find(|item| item.id == id)
             .map(|item| OutcomeName {
+                last_known_charges: include_charge.then_some(item.last_known_charges).flatten(),
                 text: item.name.clone(),
-                fallback,
+                fallback: OutcomeNameFallback::Item,
             })
     };
     match event {
-        Event::ItemStarted { action } => ItemWorkKind::from_action(action)
-            .and_then(|(_, item)| inventory(item, OutcomeNameFallback::Item)),
-        Event::Taken { result, .. } => inventory(*result, OutcomeNameFallback::Item),
+        Event::ItemStarted { action } => {
+            ItemWorkKind::from_action(action).and_then(|(_, item)| inventory(item, false))
+        }
+        Event::Taken { result, .. } => inventory(*result, true),
         Event::Dropped { result, .. } => view
             .ground_items
             .iter()
@@ -632,6 +653,7 @@ fn compact_action_name(event: &Event, view: &OutcomeObservation) -> Option<Outco
             .filter_map(|cell| cell.door.as_ref())
             .find(|value| value.id == *door)
             .map(|value| OutcomeName {
+                last_known_charges: None,
                 text: value.name.clone(),
                 fallback: OutcomeNameFallback::Door,
             }),
@@ -927,6 +949,17 @@ impl OutcomeFacts {
                     event: CombatEventView::Condition { condition },
                     ..
                 } if !condition.valid() => return Err(InvalidState::InvalidCombat),
+                OutcomeFact::OwnAction {
+                    event,
+                    name:
+                        Some(OutcomeName {
+                            last_known_charges: Some(_),
+                            ..
+                        }),
+                    ..
+                } if !matches!(event, Event::Taken { .. } | Event::Dropped { .. }) => {
+                    return Err(InvalidState::InvalidCombat);
+                }
                 OutcomeFact::OwnAction {
                     event,
                     basic_attack: true,
@@ -1436,6 +1469,7 @@ impl OutcomeFacts {
         let Observation {
             level_name: _,
             known_item_uses,
+            remembered_charge_facts,
             charts,
             self_appearance,
             interactions: old_interactions,
@@ -1458,6 +1492,7 @@ impl OutcomeFacts {
             cell_styles,
         } = before;
         known_item_uses != &after.known_item_uses
+            || remembered_charge_facts != &after.remembered_charge_facts
             || charts != &after.charts
             || self_appearance != &after.self_appearance
             || interactions(old_interactions) != interactions(&after.interactions)
@@ -1492,6 +1527,7 @@ mod tests {
             charts: vec![],
             level_name: None,
             known_item_uses: Vec::new(),
+            remembered_charge_facts: Vec::new(),
             self_appearance: None,
             interactions: None,
             combat: Some(CombatView {
@@ -1891,6 +1927,42 @@ mod tests {
                 .facts
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn remembered_charge_annotation_requires_a_transfer() {
+        let before = observation();
+        let mut exam = OutcomeFacts::capture(&before, &before, Some(&Event::Waited));
+        let OutcomeFact::OwnAction { name, .. } = &mut exam.facts[0] else {
+            panic!("expected own action");
+        };
+        *name = Some(OutcomeName {
+            text: "oak wand".into(),
+            fallback: OutcomeNameFallback::Item,
+            last_known_charges: Some(0),
+        });
+        assert_eq!(exam.validate(), Err(InvalidState::InvalidCombat));
+
+        let item = ItemTarget::from_digest([1; 32]);
+        let OutcomeFact::OwnAction { event, .. } = &mut exam.facts[0] else {
+            unreachable!();
+        };
+        *event = Event::ItemStarted {
+            action: Action::Zap {
+                item,
+                aim: DeviceAim::SelfTarget {},
+            },
+        };
+        assert_eq!(exam.validate(), Err(InvalidState::InvalidCombat));
+        let OutcomeFact::OwnAction { event, .. } = &mut exam.facts[0] else {
+            unreachable!();
+        };
+        *event = Event::Taken {
+            item,
+            result: item,
+            quantity: 1,
+        };
+        assert!(exam.validate().is_ok());
     }
 
     #[test]

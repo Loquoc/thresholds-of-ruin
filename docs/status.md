@@ -22,12 +22,13 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **88**, save format **93**, scenario format **38**,
+**Current formats:** protocol **89**, save format **93**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Protocol 88 and save
-format 93 retain the private reason a queued manual pickup failed because the
-inventory stack could not hold it. Update client and server together. Finish
-existing format-92 saves with the
+Unsupported identities are rejected rather than migrated. Protocol 89 adds
+last-known charge counts to item labels and pickup/drop messages. Update client
+and server together. Existing save format 93 games still work. Save format 93
+retains the private reason a queued manual pickup failed because the inventory
+stack could not hold it. Finish existing format-92 saves with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/d86377c80b720fe2125b75026f03d7a15d0e97ec/README.md#play-from-source).
 Save format 92 recorded queued
 auto-pickup batches and ownership of recoverable shots and throws.
