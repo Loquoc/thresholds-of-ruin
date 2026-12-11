@@ -453,6 +453,8 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         previous = 2
         cue = "Your ring mail rusts."
         confirmed_history = set()
+        wearer_primary = {"miss": [], "rust": [], "at_floor": []}
+        false_flashes = []
 
         def rust_notices(client, start):
             for frame in disclosed_frames(client, start):
@@ -464,6 +466,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
                                 and fact["segments"] == [{"text": cue}])
 
         for _ in range(32):
+            wearer_before = self.snapshot(player)
             before = self.snapshot(foe)
             start = len(foe.transcript)
             wearer_start = len(player.transcript)
@@ -502,11 +505,31 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
                 else:
                     self.assertEqual(row["content"], {"type": "narration"})
                 confirmed_history.add(row["id"])
-            previous = remaining
             events = list(resolved_events(disclosed_frames(foe, start), before,
                                           "rogue.corrode", target))
-            self.assertTrue(events, "The actual completed contact must be disclosed")
-            if remaining == 0 and any(event["outcome"] != "miss" for event in events):
+            self.assertEqual(len(events), 1, "One primary per paid contact")
+            wearer_events = list(ordered_combat_events(
+                disclosed_frames(player, wearer_start), after=wearer_before))
+            false_flashes.extend(event for event in wearer_events
+                                 if event["type"] == "effect"
+                                 and event["delivery"] == "target"
+                                 and event["presentation"]["form"] == "flash"
+                                 and (event.get("ability") or {}).get("id") == "rogue.corrode")
+            wearer_event, = [
+                event for event in wearer_events
+                if event["type"] == "ability" and event["ability"]["id"] == "rogue.corrode"
+            ]
+            self.assertEqual(wearer_event["target"], observation(wearer_before)["self_target"])
+            self.assertEqual(wearer_event["outcome"], events[0]["outcome"])
+            if wearer_event["outcome"] == "miss":
+                self.assertEqual(remaining, previous)
+                wearer_primary["miss"].append(wearer_event)
+            elif notices:
+                wearer_primary["rust"].append(wearer_event)
+            elif remaining == 0:
+                wearer_primary["at_floor"].append(wearer_event)
+            previous = remaining
+            if remaining == 0 and wearer_event["outcome"] != "miss":
                 # Include the success which reaches zero, then require another
                 # successful zero-damage contact at the exhausted armor floor.
                 floor_contacts += 1
@@ -516,7 +539,16 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
             self.fail("Fixed-seed production contacts did not reach and retain the armor floor")
         self.assertEqual(seen, {0, 1, 2})
         self.assertEqual(len(confirmed_history), 2)
+        # These receipts describe the primary only. A rusting contact and a
+        # contact at the armor floor have identical primary data; the wearable
+        # effect is established by the actual change and its private cue.
+        misses, rust, at_floor = (wearer_primary[key] for key in ("miss", "rust", "at_floor"))
+        self.assertTrue(misses, "Need a real miss, not a zero-damage contact")
+        floor_event, = at_floor
+        self.assertEqual(floor_event["outcome"], "unaffected")
+        self.assertEqual(rust, [floor_event, floor_event])
         self.reopen_without_source(package, server, clients)
+        self.assertEqual(len(false_flashes), 0, "Unstyled natural strikes must not create a flash")
 
 
     def test_production_dragon_breath_returns_then_hits_and_reopens(self):

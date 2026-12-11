@@ -9,6 +9,20 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ## Server fixes
 
+### Unstyled natural attacks show a false flash
+
+[Issue #127](https://github.com/Loquoc/thresholds-of-ruin/issues/127). On
+`28773dc0`, the ordinary seed-42 Aquator encounter shows a flash even on a
+miss. The strike has no authored flash. The wearer independently receives a
+rust notice only when corrosion changes the armor.
+
+Suppress the default neutral target flash for unstyled hostile natural melee
+when presenting the event, not when recording it. Keep authored visuals and
+committed effects. The paid regression checks a real miss, actual rust,
+and a later contact at the corrosion floor. The last two have the same
+primary result; neither proves a resisted rider. Plain-language attack
+wording is separate.
+
 ### Retired device records blocked otherwise useful Identify choices
 
 A full private charge ledger kept records for permanently removed devices.

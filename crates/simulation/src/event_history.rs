@@ -2,8 +2,8 @@
 //! from today's senses. Transient witnesses are discarded on checkpoint restore.
 pub(crate) use crate::combat::SourceAbilityDisclosure;
 use crate::combat::{
-    CombatEvent, DisclosedCombatEvent, EffectCue, EffectDelivery, EffectTiming, SpatialEffect,
-    SpatialEffectSource, TeleportEndpoint,
+    CombatEvent, DisclosedCombatEvent, EffectAppearance, EffectCue, EffectDelivery, EffectTiming,
+    SpatialEffect, SpatialEffectSource, TeleportEndpoint,
 };
 use crate::content_ids::{AbilityId, ConditionId};
 use crate::perception::ActorReferenceKind;
@@ -1890,10 +1890,21 @@ impl Game {
             let primary = (|| match event {
                 CombatEvent::Effect { effect } => {
                     let frozen = receipt.spatial.as_ref()?;
-                    let snapshot = self.scene_snapshot_shared(observer).ok()?;
                     let (caster, visual, style, point) = match &effect.source {
                         SpatialEffectSource::Ability(id) => {
                             let definition = self.content.rules.ability(id)?;
+                            // A default flash is not a perceptible effect of plain contact.
+                            // Keep the frozen event and its receipt for deterministic replay.
+                            if effect.delivery == EffectDelivery::Target
+                                && effect.appearance == EffectAppearance::Flash
+                                && effect.cue == EffectCue::Neutral
+                                && effect.object_origin.is_none()
+                                && definition.effect_style.is_none()
+                                && definition.effect_visual == crate::rules::EffectVisual::Neutral
+                                && definition.is_hostile_natural_melee()
+                            {
+                                return None;
+                            }
                             (
                                 receipt.source,
                                 definition.effect_visual,
@@ -1908,9 +1919,6 @@ impl Game {
                             let [point] = segment.as_slice() else {
                                 return None;
                             };
-                            if !snapshot.has_illuminated_eye_sight(*point) {
-                                return None;
-                            }
                             (
                                 None,
                                 crate::rules::EffectVisual::Radiance,
@@ -1919,6 +1927,10 @@ impl Game {
                             )
                         }
                     };
+                    let snapshot = self.scene_snapshot_shared(observer).ok()?;
+                    if point.is_some_and(|point| !snapshot.has_illuminated_eye_sight(point)) {
+                        return None;
+                    }
                     let mut cells = BTreeMap::new();
                     for cell in snapshot.shared_cells().iter().filter(|cell| {
                         cell.physical && point.is_none_or(|point| cell.location == point)

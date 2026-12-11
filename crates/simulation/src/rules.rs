@@ -719,6 +719,13 @@ pub struct AbilityDef {
     pub strikes: StrikeSource,
     pub ai: AiHints,
 }
+impl AbilityDef {
+    pub(crate) fn is_hostile_natural_melee(&self) -> bool {
+        self.interaction == Interaction::HostileToTarget
+            && matches!(self.reach, Reach::Melee)
+            && matches!(self.strikes, StrikeSource::NaturalMelee { .. })
+    }
+}
 impl<'de> serde::Deserialize<'de> for AbilityDef {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
