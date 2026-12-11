@@ -79,3 +79,90 @@ class TransferCapacityServiceContracts(UtilityServiceHarness):
         accepted = observation(self.act(1, {"type": "take_batch", "selection": rows}))
         self.assertEqual([row["quantity"] for row in accepted["inventory"]], [str((1 << 64) - 1)])
         self.assertEqual([row["item"]["quantity"] for row in accepted["ground_items"]], ["1"])
+
+    def test_handoff_history_follows_the_resumer_not_the_new_current_controller(self):
+        first = self.peers[1]
+
+        def query(peer, request, *, allow_error=False):
+            self.serial += 1
+            self.host.request(case=self.case, connection=peer, request_id=f"handoff-{self.serial}",
+                              request=request)
+            return drain(peer, allow_error=allow_error)
+
+        def drain(peer, *, allow_error=False):
+            result = self.host.call("drain", case=self.case, connection=peer)
+            self.assertTrue(result["live"])
+            rows = [json.loads(raw) for raw in result["frames"]]
+            if not allow_error:
+                self.assertFalse([row for row in rows if row["type"] == "error"], rows)
+            return rows
+
+        def connect(user, role):
+            peer = self.host.call("connect", case=self.case, role=role, user=user,
+                                  actors=[1])["connection"]
+            query(peer, {"type": "attach", "actor": "1"})
+            return peer
+
+        def snapshot(peer):
+            current, = self.snapshots_from_rows(query(peer, {"type": "snapshot"}))
+            return current
+
+        def page(peer, branch=None, before=None):
+            req = {"type": "history", "limit": 1, "before": before}
+            if branch is not None:
+                req.update(type="history_branch", branch=branch)
+            rows = query(peer, req, allow_error=True)
+            row, = [r for r in rows if r["type"] in ("history", "error")]
+            return row["page"] if row["type"] == "history" else (row["code"], row["message"])
+
+        current = self.act(1, {"type": "move", "direction": "east"})
+        for _ in range(16):
+            if current["readiness"]["admission"] and observation(current)["ready"]:
+                break
+            self.assertEqual(self.step_and_drain(1)[0], {"status": "progress"})
+            current = self.snapshot()
+        self.assertTrue(current["readiness"]["admission"])
+        state = observation(current)
+        stock = [row["item"] for row in state["ground_items"] if row["reachable"]]
+        self.assertEqual([item["quantity"] for item in stock], [str(LARGE_PILE)] * 2)
+        rows = query(first, self.command(current, {
+            "type": "take_batch",
+            "selection": [{"item": item["id"], "quantity": None} for item in stock],
+        }))
+        queued, = [m["receipt"] for m in rows if m["type"] == "ack"]
+        self.assertEqual(queued["phase"], "queued")
+        query(first, {"type": "release_control"})
+
+        second = connect("resumer", "player")
+        watcher = connect("resumer", "spectator")
+        query(second, {"type": "acquire_control"})
+        current = snapshot(second)
+        self.assertIn(queued["intention"], current["readiness"]["resume"])
+        resume = self.command(current, {"type": "wait"})
+        resume["command"] = {"type": "resume_intention", "intention": queued["intention"]}
+        query(second, resume)
+        self.assertEqual(self.host.call("step", case=self.case), {"status": "progress"})
+        for peer in (first, second, watcher):
+            errors = [row["message"] for row in drain(peer, allow_error=True) if row["type"] == "error"]
+            self.assertEqual(errors, [CAPACITY_MESSAGE] if peer == second else [])
+        after = observation(snapshot(second))
+        for field in ("position", "tick", "inventory", "ground_items"):
+            self.assertEqual(state[field], after[field], field)
+
+        # Switch current authority back: neither the original requester nor a
+        # same-account spectator gains the private durable explanation.
+        query(second, {"type": "release_control"})
+        query(first, {"type": "acquire_control"})
+        for branch in (None, current["branch"]):
+            owner = page(second, branch)
+            refusal, = owner["entries"]
+            self.assertEqual(refusal.get("narration"), [CAPACITY_MESSAGE])
+            self.assertEqual(refusal["content"], {"type": "private_narration", "recipient": "resumer"})
+            self.assertEqual(owner["older_before"], refusal["id"])
+            older = page(second, branch, refusal["id"])
+            self.assertIsNone(older["older_before"])
+            self.assertEqual(older["entries"][0]["content"]["action"]["type"], "move")
+            for peer in (first, watcher):
+                self.assertEqual(page(peer, branch), older)
+                invalid = page(peer, branch, refusal["id"])
+                self.assertIsInstance(invalid, tuple)

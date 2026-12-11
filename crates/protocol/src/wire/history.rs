@@ -122,6 +122,10 @@ pub enum Event {
 pub enum HistoryContent {
     /// A disclosed perception without access to the action that triggered it.
     Narration {},
+    /// Backend narration disclosed only to the authenticated player who acted.
+    PrivateNarration {
+        recipient: String,
+    },
     PlaceRenamed {
         key: String,
         name: String,
@@ -190,6 +194,12 @@ pub(crate) fn read_history_narration<'de, D: serde::Deserializer<'de>>(
 
 impl HistoryEntry {
     pub fn visible_to(&self, actor: ActorId, user: &str) -> bool {
+        if let HistoryContent::PrivateNarration { recipient } = &self.content {
+            return self.actor == actor
+                && self.audience == Audience::Private
+                && matches!(self.author, Author::Backend { .. })
+                && recipient == user;
+        }
         self.actor == actor
             && (self.audience == Audience::Actor
                 || match &self.author {

@@ -991,3 +991,31 @@ fn recorded_scripted_user_message_preserves_text_and_control_segments() {
         "recorded scripted tutorial message is missing or changed"
     );
 }
+
+#[test]
+fn recorded_pickup_refusal_round_trips_as_owner_private_history() {
+    let book = samples();
+    let (page, refusal) = book["server"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|sample| sample["type"] == "history")
+        .find_map(|page| {
+            page["page"]["entries"]
+                .as_array()?
+                .iter()
+                .find(|row| row["content"]["type"] == "private_narration")
+                .map(|row| (page, row))
+        })
+        .expect("recorded pickup refusal after save and reopen");
+    round_trip::<ServerMessage>(page);
+    assert_eq!(refusal["audience"], "private");
+    assert_eq!(refusal["author"]["component"], "scheduler");
+    assert_eq!(refusal["content"]["recipient"], "local");
+    assert_eq!(
+        refusal["narration"],
+        serde_json::json!([
+            "The destination stack cannot hold the selected amount. Try a smaller amount."
+        ])
+    );
+}

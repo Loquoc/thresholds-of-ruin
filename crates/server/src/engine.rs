@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 92;
+pub(crate) const ARCHIVE_VERSION: u32 = 93;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -848,7 +848,7 @@ impl Failure {
                 "A selected quantity is unavailable. Check the amounts and try again."
             }
             tor_simulation::GameError::StackQuantityOverflow => {
-                "The destination stack cannot hold the selected amount. Try a smaller amount."
+                crate::journal::RecordedRefusal::PickupStackCapacity.player_message()
             }
             tor_simulation::GameError::ItemUnavailable => {
                 "A selected item is unavailable. Refresh the selection and try again."
@@ -1571,7 +1571,12 @@ impl Record {
                 } => {
                     original_action.is_some_and(|action| executed == action && action.is_prepared())
                 }
-                JournalContent::IntentionFailed { .. } => true,
+                JournalContent::IntentionFailed { cause, refusal, .. } => {
+                    refusal.is_none_or(|detail| {
+                        *cause == crate::journal::FailureCause::Simulation
+                            && detail.applies_to(work)
+                    })
+                }
                 JournalContent::IntentionContinuationFailed { .. } => {
                     original_action.is_some_and(|action| action.is_prepared())
                 }
@@ -4264,21 +4269,26 @@ impl Engine {
         before: Option<&EntryId>,
         limit: usize,
     ) -> Result<HistoryPage, Failure> {
-        self.history_branch_with_item_details(actor, user, branch, before, limit, false)
+        self.history_for_session(actor, user, branch, before, limit, AccessRole::Spectator)
     }
 
-    /// The service explicitly grants the same item disclosure used for
-    /// observations. This only affects wording, never history admission.
-    pub(crate) fn history_branch_with_item_details(
+    /// The trusted attachment role governs player-only histories and item wording.
+    pub(crate) fn history_for_session(
         &self,
         actor: ActorId,
         user: &str,
         branch: &BranchId,
         before: Option<&EntryId>,
         limit: usize,
-        read_private_items: bool,
+        role: AccessRole,
     ) -> Result<HistoryPage, Failure> {
         self.causal_boundary(actor)?;
+        let player = role != AccessRole::Spectator;
+        let viewer = crate::history_index::Viewer {
+            actor,
+            user,
+            player,
+        };
         if limit == 0 || limit > MAX_HISTORY_PAGE {
             return Err(Failure::new(
                 ErrorCode::InvalidRequest,
@@ -4294,7 +4304,8 @@ impl Engine {
                 HISTORY_RECORD_VISITS.with(|visits| visits.set(visits.get() + 1));
                 if &entry.branch != branch
                     || !(entry.visible_to(actor, user)
-                        || record.extra_history_cue_visible_to(actor))
+                        || record.extra_history_cue_visible_to(actor)
+                        || self.history_index.has_refusal(viewer, branch, position))
                 {
                     return Err(invalid_anchor());
                 }
@@ -4302,7 +4313,7 @@ impl Engine {
             }
             None => self.archive.records.len(),
         };
-        let (positions, older) = self.history_index.page(actor, user, branch, end, limit);
+        let (positions, older) = self.history_index.page(viewer, branch, end, limit);
         #[cfg(test)]
         HISTORY_RECORD_VISITS.with(|visits| visits.set(visits.get() + positions.len()));
         Ok(HistoryPage {
@@ -4310,8 +4321,30 @@ impl Engine {
                 .iter()
                 .filter_map(|&position| {
                     let record = &self.archive.records[position];
+                    if let JournalContent::IntentionFailed {
+                        refusal: Some(detail),
+                        ..
+                    } = record.entry.content
+                    {
+                        if self.history_index.has_refusal(viewer, branch, position) {
+                            return Some(HistoryEntry {
+                                id: record.entry.id.clone(),
+                                branch: record.entry.branch.clone(),
+                                actor,
+                                tick: record.after_tick,
+                                author: Author::Backend {
+                                    component: "scheduler".into(),
+                                },
+                                audience: Audience::Private,
+                                content: HistoryContent::PrivateNarration {
+                                    recipient: user.to_owned(),
+                                },
+                                narration: vec![detail.player_message().into()],
+                            });
+                        }
+                    }
                     let narration: Vec<String> = record
-                        .historic_cues_with_item_details(read_private_items)
+                        .historic_cues_with_item_details(player)
                         .filter(|(recipient, _)| *recipient == actor)
                         .take(tor_protocol::MAX_HISTORY_NARRATION_LINES)
                         .map(|(_, line)| line.to_owned())
@@ -5724,7 +5757,8 @@ impl Engine {
     fn append_record(&mut self, record: Record) {
         let position = self.archive.records.len();
         debug_assert_eq!(record.entry.id, self.archive.entry_keys.id(position as u64));
-        self.history_index.append_record(&record, position);
+        self.history_index
+            .append_record(&record, &self.archive.records);
         if let Some(receipt) = &record.receipt {
             self.receipts
                 .insert((receipt.user.clone(), receipt.request_id.clone()), position);

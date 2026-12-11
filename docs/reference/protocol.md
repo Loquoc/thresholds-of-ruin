@@ -346,7 +346,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":87,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":88,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -392,7 +392,10 @@ observe without controlling the actor. `acquire_control` and `release_control`
 transfer exclusive control; acquisition fails while another connection controls
 the actor. Disconnecting releases control. Switching actors requires reconnecting.
 
-Protocol 87 adds `set_auto_pickup` for the current controller. It takes the
+Protocol 88 adds controller-private pickup refusal History, represented by
+`private_narration` with recipient `local`. Update both the client and server.
+
+The `set_auto_pickup` request is for the current controller. It takes the
 current input context and branch, a nonzero increasing settings revision
 (encoded as a decimal string), and a policy with `categories` (item classes)
 and `recover_own` (whether to retrieve the controller's shots and throws).
@@ -1421,6 +1424,13 @@ for the entry's actor. These are the words disclosed at the action's original
 resolution, not a new description based on the actor's current senses.
 A perception caused by another actor can appear as a narration-only entry.
 It discloses neither that actor's command nor its private history payload.
+
+A queued manual pickup refused for insufficient stack capacity records the same
+explanation in `private_narration` for the player who made the attempt. The entry
+is backend-authored and does not include the action or selected items. If control
+changed and the pending pickup was explicitly resumed, the resumer receives the
+entry. The account and attached actor must match, and spectator sessions never
+receive the entry or its cursor. These entries cannot anchor annotations.
 
 ```json client-message
 {"type":"request","request_id":"history-1","request":{"type":"history","before":null,"limit":50}}

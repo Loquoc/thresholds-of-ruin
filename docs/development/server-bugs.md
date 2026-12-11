@@ -33,6 +33,22 @@ reclaims records only for IDs absent from both loaded items and the detached
 region directory. Viewing the picker does not modify memory, and a full
 ledger of existing devices still permits updates to remembered counts.
 
+### A queued pickup refusal does not appear in History
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
+`d86377c8`, the pickup-capacity fixture (seed 42) gives the player a two-unit
+stack and two matching piles of 2⁶³ − 1 units each. Walk east, then attempt
+to pick up both entire piles. The accepted batch fails atomically and the
+live client says the destination stack cannot hold the amount. History only
+shows the walk, including after a save and source-free restart.
+
+Record the typed capacity refusal at execution and project the same wording
+in private History for the executing account. If the batch was explicitly
+resumed after a control handoff, the resumer receives the explanation.
+The test checks both recovery modes, a same-account spectator, another
+controller, and paging and annotation anchors. A command rejected before
+admission still creates no History entry.
+
 ### Visible melee interruptions do not explain why the attack failed
 
 [Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
