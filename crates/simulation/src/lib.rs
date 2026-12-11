@@ -112,6 +112,7 @@ mod region_contributions;
 pub mod scope_projection;
 mod scroll_narration;
 mod search_clock;
+mod settle_memo;
 pub mod spatial_scope;
 mod traps;
 pub use traps::{trap_kind_valid, TrapRegionBoundary, TrapRegionPhase};

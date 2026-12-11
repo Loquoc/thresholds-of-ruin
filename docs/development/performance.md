@@ -2255,6 +2255,34 @@ that changed are the ones the follow-ups skip. The median player cycle is now
 under the 200 ms a 5 Hz move allows; the p95 is not. These results are not in
 the [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Planning settle reuse, linked-region cache and incremental walks
+
+Three follow-ups to the
+[pin settling findings](../plans/affected-observers.md#pin-settling-findings)
+were compared with
+`scripts/perf_compare.py db263dc --case active-mobs --rounds 5 --order balanced`
+on December 11, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| Player cycle | 320 | 207.6 / 240.1 ms | 194.1 / 225.5 ms (−6.5% / −6.1%) |
+| AI command | 63,500 | 0.840 / 1.326 ms | 0.768 / 1.240 ms (−8.6% / −6.5%) |
+| Workload | 5 | 13,310 / 13,651 ms | 12,333 / 12,683 ms (−7.3% / −7.1%) |
+
+Gameplay outcome counts (moves, strikes, saved bytes) matched. Of 12,764
+planning settles whose proposed sets matched the previous ones, 12,674 reused
+its result; contribution bucket visits fell from 765,840 to 1,800. Each such
+check takes a mutation frame, so `mutation_frames` doubled. In this measured window every linked-region lookup
+hit the per-world cache.
+
+On the 16-step bench under callgrind (3,156 planning settles), the run fell
+from 18.22B to 17.28B instructions, and planning from 1.92B to 0.92B. Only 27
+planning settles ran. The reuse checks cost about 290K instructions each,
+against about 610K for a settle. Recomputing the supplemental closure was
+0.33B of that, the mutation frame 0.19B, refreshing the contribution index
+0.17B, comparing buckets 0.10B and reference points 0.04B. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
 ### Population checkpoint size regression
 
 The deterministic

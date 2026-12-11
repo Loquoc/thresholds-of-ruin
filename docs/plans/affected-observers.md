@@ -320,16 +320,26 @@ On the 16-step active-mob bench (3,116 commands), `Game::settle` was 2.22B of
   actor visits from 13,023 to 6,752, map-disclosure examinations from 24,704
   to 16,181 and observer receipts from 63,598 to 56,310.
 
-Remaining per-command costs, not changed here:
+Three follow-ups then removed most of the per-command settle
+([measurements](../development/performance.md#planning-settle-reuse-linked-region-cache-and-incremental-walks)):
 
-- linked-region closures, 0.25B: each settle recomputes about 20 regions' links
-  from the world, cached only within one settle. A cache keyed by world identity,
-  with the preparation policy applied afterwards, would remove most of it;
-- the relocation closure, about 0.21B, visits every actor in an active region
-  each settle. Its preparation regions trace rays through other actors' bodies,
-  so an incremental form needs a witness covering those bodies;
-- the contribution index's bucket walk, 0.21B over three requirement passes per
-  settle;
+- **Settle reuse.** A command's planning settle returns the previous result
+  when nothing it reads has changed (see
+  [streaming performance](../architecture/streaming.md#performance) for the
+  witness). On the 16-step bench, 27 of 3,156 planning settles ran and
+  planning fell from 1.92B to 0.92B instructions.
+- **Linked regions per world.** Each region's required and optional links are
+  built once per world identity and filtered by the preparation policy at use.
+- **Incremental walks.** Later requirement passes of one settle visit only the
+  source regions the sets gained.
+
+Remaining per-command costs:
+
+- the supplemental closure, 0.33B, recomputed by every reuse check. Its
+  relocation part traces rays through other actors' bodies, so skipping it
+  needs a witness covering those bodies;
+- the reuse check's mutation frame, 0.19B, and contribution index refresh,
+  0.17B;
 - duplicate cold-open geometry: each actor's streaming regions were computed
   twice per witness during setup. A geometry cache that does not need a scene
   would halve that open-time cost.

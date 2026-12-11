@@ -147,6 +147,10 @@ work_counters! {
     region_contribution_item_rebuilds => region_contribution_item_rebuild(),
     region_contribution_bucket_visits => region_contribution_bucket_visit(),
     region_contribution_cold_refreshes => region_contribution_cold_refresh(),
+    /// Planning settlements answered from the previous one under a complete witness.
+    region_settle_reuses => region_settle_reuse(),
+    /// Linked-region sets computed for a world allocation, before the prepare policy.
+    linked_region_builds => linked_region_build(),
     mutation_publications => mutation_publication(),
     mutation_frames => mutation_frame(),
     mutation_frame_unknowns => mutation_frame_unknown(),

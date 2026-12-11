@@ -509,6 +509,15 @@ pub enum PopulationEntity {
     },
 }
 
+/// What the floor-activation load closure reads, as non-owning identities.
+#[derive(Clone)]
+pub(crate) struct ActivationClosureWitness {
+    members: tor_world::SharedIdentity<BTreeMap<RegionId, String>>,
+    floors: tor_world::SharedIdentity<BTreeMap<String, Shared<FloorActivationRecord>>>,
+    scopes: tor_world::SharedIdentity<BTreeMap<String, Shared<PreparedScope>>>,
+    retrieval: Option<tor_world::SharedIdentity<crate::unique_retrieval::UniqueRetrievalPolicy>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ActivationState {
@@ -1946,6 +1955,42 @@ impl Game {
         }
         Ok(())
     }
+    /// Non-owning identities of everything [`Self::activation_loaded_closure`]
+    /// reads besides its argument. Any mutable access to one of them gives it
+    /// a new identity.
+    pub(crate) fn activation_closure_witness(&self) -> Option<ActivationClosureWitness> {
+        let state = self.floor_activation.as_ref()?;
+        Some(ActivationClosureWitness {
+            members: state.members.weak_identity(),
+            floors: state.floors.weak_identity(),
+            scopes: state.scopes.weak_identity(),
+            retrieval: self
+                .unique_retrieval
+                .as_ref()
+                .map(|state| state.policy.weak_identity()),
+        })
+    }
+
+    pub(crate) fn activation_closure_matches(
+        &self,
+        witness: &Option<ActivationClosureWitness>,
+    ) -> bool {
+        match (witness, &self.floor_activation) {
+            (None, None) => true,
+            (Some(witness), Some(state)) => {
+                witness.members.matches(&state.members)
+                    && witness.floors.matches(&state.floors)
+                    && witness.scopes.matches(&state.scopes)
+                    && match (&witness.retrieval, &self.unique_retrieval) {
+                        (None, None) => true,
+                        (Some(policy), Some(state)) => policy.matches(&state.policy),
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+
     /// Extend the normal load closure only. Entries into any reachable scope
     /// then have every bounded member ready before simulation can continue.
     pub(crate) fn activation_loaded_closure(&self, loaded: &mut BTreeSet<RegionId>) {

@@ -643,6 +643,10 @@ pub(crate) struct Lifecycle {
     pub(crate) preparation_passes: Derived<crate::preparation_validity::PreparationPasses>,
     #[serde(skip)]
     pub(crate) region_contributions: Derived<crate::region_contributions::ContributionCache>,
+    #[serde(skip)]
+    pub(crate) linked_regions: Derived<crate::settle_memo::LinkedRegionCache>,
+    #[serde(skip)]
+    pub(crate) settled: Derived<crate::settle_memo::SettleMemo>,
     /// Construction-only gate; never persisted into a published game.
     #[serde(skip)]
     pub(crate) initial_awareness_deferred: bool,
@@ -677,6 +681,8 @@ impl Default for Lifecycle {
             awareness_contexts: Default::default(),
             preparation_passes: Default::default(),
             region_contributions: Default::default(),
+            linked_regions: Default::default(),
+            settled: Default::default(),
             initial_awareness_deferred: false,
             discovery_started: false,
             points: BTreeMap::new(),
@@ -734,17 +740,43 @@ impl Lifecycle {
 
 /// Pins computed for one game state, reused while proposed sets grow.
 #[derive(Default)]
-struct PinCache {
-    contributions: Option<crate::region_contributions::RegionContributions>,
+pub(crate) struct PinCache {
+    pub(crate) contributions: Option<crate::region_contributions::RegionContributions>,
     force_cold: bool,
     force_index: bool,
-    points: Option<RegionTransition>,
+    pub(crate) points: Option<RegionTransition>,
     live: BTreeMap<ActorId, BTreeSet<RegionId>>,
     /// An active actor's reach and the regions its view reads.
     reach: BTreeMap<ActorId, (BTreeSet<RegionId>, Vec<RegionId>)>,
     linked: BTreeMap<RegionId, BTreeSet<RegionId>>,
-    hold_owners: BTreeMap<ActorId, Vec<ActorId>>,
-    hold_regions: BTreeMap<RegionId, Vec<ActorId>>,
+    pub(crate) hold_owners: BTreeMap<ActorId, Vec<ActorId>>,
+    pub(crate) hold_regions: BTreeMap<RegionId, Vec<ActorId>>,
+    /// What the indexed requirement passes have added so far.
+    walk: IndexedWalk,
+    /// The ordinary sets and the supplemental load-only closure added to them.
+    pub(crate) supplemental: Option<(RegionTransition, BTreeSet<RegionId>)>,
+}
+
+impl PinCache {
+    /// Settle with a contribution index already refreshed for this state.
+    pub(crate) fn with_contributions(
+        contributions: crate::region_contributions::RegionContributions,
+    ) -> Self {
+        Self {
+            contributions: Some(contributions),
+            ..Self::default()
+        }
+    }
+}
+
+/// The indexed requirements accumulated while one settlement's sets grow.
+/// A pass whose sets are not a superset of the previous pass starts over.
+#[derive(Default)]
+struct IndexedWalk {
+    from: RegionTransition,
+    index: crate::region_contributions::Walk,
+    linked_sources: BTreeSet<RegionId>,
+    linked: BTreeSet<RegionId>,
 }
 
 /// Axis steps covering movement (a diagonal is two), melee (up to three)
@@ -1080,73 +1112,90 @@ impl Game {
             let contributions = cache
                 .contributions
                 .get_or_insert_with(|| self.region_contributions());
-            let indexed = contributions.requirements(self, active, loaded);
-            need.active.extend(indexed.active);
-            need.loaded.extend(indexed.loaded);
-        } else {
-            for (id, actor) in self.actors.iter() {
-                let region = actor.location.region;
-                let is_active = active.contains(&region);
-                if !is_active && !loaded.contains(&region) {
-                    continue;
-                }
-                let live = cache
-                    .live
-                    .entry(*id)
-                    .or_insert_with(|| self.live_regions(*id));
-                if !is_active {
-                    need.loaded.extend(live.iter().copied());
-                    continue;
-                }
-                need.active.extend(live.iter().copied());
-                if actor.alive() {
-                    if !cache.reach.contains_key(id) {
-                        cache.reach.insert(*id, self.streaming_actor_regions(*id));
-                    }
-                    let (reach, view) = &cache.reach[id];
-                    need.active.extend(reach.iter().copied());
-                    need.loaded.extend(view.iter().copied());
+            let walk = &mut cache.walk;
+            if !(walk.from.active.is_subset(active) && walk.from.loaded.is_subset(loaded)) {
+                *walk = IndexedWalk::default();
+            }
+            walk.from = RegionTransition {
+                active: active.clone(),
+                loaded: loaded.clone(),
+            };
+            contributions.extend_requirements(self, active, loaded, &mut walk.index);
+            need.active.extend(walk.index.need.active.iter().copied());
+            need.loaded.extend(walk.index.need.loaded.iter().copied());
+            // Linked regions of every active source, each added once.
+            for &region in active.iter().chain(need.active.iter()) {
+                if walk.linked_sources.insert(region) {
+                    self.prepared_linked_regions(region, can_prepare, &mut walk.linked);
                 }
             }
-            // A pending physical fall needs its original XP owner available for
-            // atomic credit. This is deliberately load-only: credit must not thaw
-            // the owner's region, grant elapsed time, or become a horizon root.
-            for id in self.actors.active_fall_owners() {
-                let actor = &self.actors[&id];
-                if active.contains(&actor.location.region) {
-                    if let Some(owner) = actor
-                        .motion
-                        .active_fall
-                        .and_then(|fall| self.actor_region(fall.owner))
-                    {
-                        need.loaded.insert(owner);
-                    }
-                }
+            need.loaded.extend(walk.linked.iter().copied());
+            need.loaded.extend(need.active.iter().copied());
+            return need;
+        }
+        // The unindexed reference path, kept independent of the index.
+        for (id, actor) in self.actors.iter() {
+            let region = actor.location.region;
+            let is_active = active.contains(&region);
+            if !is_active && !loaded.contains(&region) {
+                continue;
             }
-            // Item-owned claims provide the reverse edge. It has the same active
-            // strength as its source region, independent of endpoint attach order.
-            for (_, item) in self.items.claimed() {
-                let source_region = match item.location {
-                    ItemLocation::Ground(at) => at.region,
-                    ItemLocation::Carried(actor) => match self.actor_region(actor) {
-                        Some(region) => region,
-                        None => continue,
-                    },
-                };
-                let is_active = active.contains(&source_region);
-                if !is_active && !loaded.contains(&source_region) {
-                    continue;
+            let live = cache
+                .live
+                .entry(*id)
+                .or_insert_with(|| self.live_regions(*id));
+            if !is_active {
+                need.loaded.extend(live.iter().copied());
+                continue;
+            }
+            need.active.extend(live.iter().copied());
+            if actor.alive() {
+                if !cache.reach.contains_key(id) {
+                    cache.reach.insert(*id, self.streaming_actor_regions(*id));
                 }
-                for owner in item
-                    .holds
-                    .iter()
-                    .filter_map(|hold| self.actor_region(hold.key.lineage.actor))
+                let (reach, view) = &cache.reach[id];
+                need.active.extend(reach.iter().copied());
+                need.loaded.extend(view.iter().copied());
+            }
+        }
+        // A pending physical fall needs its original XP owner available for
+        // atomic credit. This is deliberately load-only: credit must not thaw
+        // the owner's region, grant elapsed time, or become a horizon root.
+        for id in self.actors.active_fall_owners() {
+            let actor = &self.actors[&id];
+            if active.contains(&actor.location.region) {
+                if let Some(owner) = actor
+                    .motion
+                    .active_fall
+                    .and_then(|fall| self.actor_region(fall.owner))
                 {
-                    if is_active {
-                        need.active.insert(owner);
-                    } else {
-                        need.loaded.insert(owner);
-                    }
+                    need.loaded.insert(owner);
+                }
+            }
+        }
+        // Item-owned claims provide the reverse edge. It has the same active
+        // strength as its source region, independent of endpoint attach order.
+        for (_, item) in self.items.claimed() {
+            let source_region = match item.location {
+                ItemLocation::Ground(at) => at.region,
+                ItemLocation::Carried(actor) => match self.actor_region(actor) {
+                    Some(region) => region,
+                    None => continue,
+                },
+            };
+            let is_active = active.contains(&source_region);
+            if !is_active && !loaded.contains(&source_region) {
+                continue;
+            }
+            for owner in item
+                .holds
+                .iter()
+                .filter_map(|hold| self.actor_region(hold.key.lineage.actor))
+            {
+                if is_active {
+                    need.active.insert(owner);
+                } else {
+                    need.loaded.insert(owner);
                 }
             }
         }
@@ -1170,7 +1219,10 @@ impl Game {
 
     /// Pins that don't depend on the proposed sets: reference points, what
     /// observing points see, and actors awaiting controller input.
-    fn point_requirements(&self, can_prepare: &dyn Fn(RegionId) -> bool) -> RegionTransition {
+    pub(crate) fn point_requirements(
+        &self,
+        can_prepare: &dyn Fn(RegionId) -> bool,
+    ) -> RegionTransition {
         let mut need = RegionTransition::default();
         for point in self.lifecycle.points.values() {
             let Some(region) = self.target_region(point.target) else {
@@ -1404,15 +1456,24 @@ impl Game {
         // cannot recursively promote their saved floor policies into roots.
         let ordinary = self.settle_pins(proposed, cache, can_prepare, true);
         let mut t = self.settle_dependencies(ordinary, cache, can_prepare);
-        let ordinary_active = t.active.clone();
-        let ordinary_loaded = t.loaded.clone();
-        self.relocation_loaded_closure(&ordinary_active, &mut t.loaded);
-        self.trap_loaded_closure(&ordinary_loaded, &mut t.loaded);
-        t.loaded.extend(self.light_required_regions());
-        if let Some(source) = self.retrieval_source_region() {
-            t.loaded.insert(source);
-        }
+        let supplemental = self.supplemental_loaded(&t);
+        let ordinary = t.clone();
+        t.loaded.extend(supplemental.iter().copied());
+        cache.supplemental = Some((ordinary, supplemental));
         self.settle_dependencies(t, cache, can_prepare)
+    }
+
+    /// Load-only regions rooted in the complete ordinary sets: relocation,
+    /// traps, lights and the retrieval source.
+    pub(crate) fn supplemental_loaded(&self, ordinary: &RegionTransition) -> BTreeSet<RegionId> {
+        let mut loaded = BTreeSet::new();
+        self.relocation_loaded_closure(&ordinary.active, &mut loaded);
+        self.trap_loaded_closure(&ordinary.loaded, &mut loaded);
+        loaded.extend(self.light_required_regions());
+        if let Some(source) = self.retrieval_source_region() {
+            loaded.insert(source);
+        }
+        loaded
     }
 
     fn settle_dependencies(
@@ -1527,13 +1588,15 @@ impl Game {
         self.settle_counted_with(proposed, &|_| true)
     }
 
-    /// The same pure planning query with the source's optional-preparation policy.
+    /// The same pure planning query with the source's optional-preparation
+    /// policy. A host asks it after every command, so it reuses the previous
+    /// answer when nothing that answer read has changed.
     pub fn settle_counted_from_source(
         &self,
         proposed: &RegionTransition,
         records: &dyn RecordStore,
     ) -> (RegionTransition, PinWork) {
-        self.settle_counted_with(proposed, &|region| records.can_prepare(region))
+        self.settle_planned(proposed, &|region| records.can_prepare(region))
     }
 
     fn settle_counted_with(
@@ -1541,8 +1604,16 @@ impl Game {
         proposed: &RegionTransition,
         can_prepare: &dyn Fn(RegionId) -> bool,
     ) -> (RegionTransition, PinWork) {
-        let mut cache = PinCache::default();
-        let t = self.settle(proposed, &mut cache, can_prepare);
+        self.settle_counted_in(proposed, &mut PinCache::default(), can_prepare)
+    }
+
+    pub(crate) fn settle_counted_in(
+        &self,
+        proposed: &RegionTransition,
+        cache: &mut PinCache,
+        can_prepare: &dyn Fn(RegionId) -> bool,
+    ) -> (RegionTransition, PinWork) {
+        let t = self.settle(proposed, cache, can_prepare);
         let (actors, reaches) = cache
             .contributions
             .as_ref()

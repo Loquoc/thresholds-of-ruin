@@ -258,6 +258,8 @@ impl Samples {
             region_contribution_item_rebuilds,
             region_contribution_bucket_visits,
             region_contribution_cold_refreshes,
+            region_settle_reuses,
+            linked_region_builds,
             mutation_publications,
             mutation_frames,
             mutation_frame_unknowns,

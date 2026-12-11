@@ -523,7 +523,7 @@ semantic equality, ordering or RNG. Candidate clones keep independent publicatio
 ABA edits never recover a prior stamp. Global dependencies use non-owning identity
 witnesses rather than retaining authoritative payloads.
 
-Three consumers share those publications:
+Four consumers share those publications:
 
 - An exhaustive effect classification skips only provably empty supplemental
   preparation-residency scans. A matching actor stamp proves ownership of the
@@ -536,6 +536,11 @@ Three consumers share those publications:
   clock, so time alone keeps every row, and test builds compare each reused
   index with a cold rebuild. Active versus loaded
   edges, policy-dependent points/links, and transition behavior remain unchanged.
+- A command's region-residency plan reuses the previous settled sets when a
+  frame since that settle changes neither the world nor a hold endpoint, and
+  the same proposed sets, preparation answers, floor-activation identity,
+  index bucket reads, reference points and supplemental closure come back
+  (see [streaming performance](streaming.md#performance)).
 
 Actor deltas retain touched keys only, not body snapshots. Ordinary observation
 classification retains its exact visibility-epoch path; it does not use generic

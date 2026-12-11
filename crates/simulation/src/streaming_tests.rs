@@ -1415,3 +1415,57 @@ fn observing_points_activate_the_same_cells_as_merged_actor_perception() {
         "dark geometry still needs to be read"
     );
 }
+
+#[test]
+fn indexed_requirement_passes_add_only_new_sources_and_start_over_when_sets_shrink() {
+    let mut game = Game::region_corridor(42, 4, crate::test_creatures::content());
+    let actor = game
+        .spawn_actor(
+            Location {
+                region: RegionId(4),
+                position: Position { x: 5, y: 1, z: 0 },
+            },
+            NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    crate::test_creatures::configure(
+        &mut game,
+        actor,
+        "neutral",
+        crate::test_creatures::species(),
+    );
+    let fresh = |t: &RegionTransition| {
+        game.requirements(&t.active, &t.loaded, &mut PinCache::default(), &|_| true)
+    };
+    let small = sets(&[2], &[2]);
+    let large = sets(&[2, 4], &[2, 3, 4]);
+    assert_ne!(
+        fresh(&small),
+        fresh(&large),
+        "positive fixture: the actor in region 4 adds pins"
+    );
+    let visits = || crate::diagnostics::work_counts().region_contribution_bucket_visits;
+    let mut cache = PinCache::default();
+    assert_eq!(
+        game.requirements(&small.active, &small.loaded, &mut cache, &|_| true),
+        fresh(&small)
+    );
+    assert_eq!(
+        game.requirements(&large.active, &large.loaded, &mut cache, &|_| true),
+        fresh(&large),
+        "a growing pass adds the new sources"
+    );
+    let before = visits();
+    let repeated = game.requirements(&large.active, &large.loaded, &mut cache, &|_| true);
+    assert_eq!(
+        visits(),
+        before,
+        "first-red: an unchanged pass revisits no source it already added"
+    );
+    assert_eq!(repeated, fresh(&large));
+    assert_eq!(
+        game.requirements(&small.active, &small.loaded, &mut cache, &|_| true),
+        fresh(&small),
+        "a shrinking pass starts over"
+    );
+}
