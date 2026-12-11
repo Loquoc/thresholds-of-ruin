@@ -1178,6 +1178,15 @@ condition assertions remain unchanged. A guarded Text-backed mutation fails at
 the ownership boundary; the headless process passes. This corrects one test
 owner, not every historical server test or any presentation-client behavior.
 
+### Arena step acceptance is not preparation completion
+
+A wizard's step schedules AI work. A separate observer could take its snapshot
+before that work started, failing the free-grant lifecycle test before it
+exercised removal, restart or rewind. Match the committed start of the expected
+ability before inspecting preparation. The ordering regression rejects an
+early Ready, stale snapshot, scheduling receipt and unrelated ability start
+without testing the preparation fields the live cases independently assert.
+
 ### PR #11 full-profile Python feedback (2026-11-15)
 
 The first Linux debug Python shard exposed eight distinct failing methods

@@ -3,7 +3,7 @@ import subprocess
 import tomllib
 
 from arena_matrix import toml_source
-from process_harness import ProcessTestCase, WIZARD_TOKEN, content_ids, creature_package
+from process_harness import ProcessTestCase, WIZARD_TOKEN, arena_preparation_frame, content_ids, creature_package
 
 
 class CreatureLifecycleProcesses(ProcessTestCase):
@@ -35,7 +35,8 @@ class CreatureLifecycleProcesses(ProcessTestCase):
         wizard = self.wizard()
         observer, initial = self.client(WIZARD_TOKEN, observe=True)
         self.wizard_command(wizard, "arena step")
-        prepared = self.request(observer, {"type": "snapshot"})
+        prepared = arena_preparation_frame(self, observer, "fixture_focus_fear")
+        self.assertIsNone(prepared["error"])
         self.assertTrue(prepared["state"]["observation"]["combat"]["preparation_active"])
         self.wizard_command(wizard, "creature template 1 borrowed_grant off")
         removed = self.request(observer, {"type": "snapshot"})
