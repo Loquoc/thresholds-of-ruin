@@ -1855,6 +1855,10 @@ impl Game {
                     && corpse.actor.0 != 0
                     && corpse.actor.0 < self.next_actor_id
             })
+            && item.projectile_claims.as_ref().is_none_or(|claims| {
+                matches!(item.location, ItemLocation::Ground(_))
+                    && claims.valid(item.quantity, self.next_actor_id)
+            })
             && item.spec.validate_rules(self.content.rules()).is_ok()
             && item.motion.valid()
             && item.motion.active_fall.is_none()

@@ -575,6 +575,7 @@ mod tests {
             condition: ItemCondition::default(),
             charges: None,
             ward: None,
+            projectile_claims: None,
             relocation_elapsed: None,
             fuel: None,
             motion: Default::default(),

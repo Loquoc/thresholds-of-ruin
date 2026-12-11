@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 91;
+pub(crate) const ARCHIVE_VERSION: u32 = 92;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -1549,7 +1549,8 @@ impl Record {
         };
         let original_action = match work {
             crate::journal::AdmittedWork::Human(action)
-            | crate::journal::AdmittedWork::Travel(action, _) => Some(action),
+            | crate::journal::AdmittedWork::Travel(action, _)
+            | crate::journal::AdmittedWork::AutomaticPickup(action) => Some(action),
             crate::journal::AdmittedWork::AutonomousDecision => None,
         };
         admission == &admitted.entry.id
@@ -1702,6 +1703,33 @@ impl Record {
                         }
             }
             (JournalContent::TravelIntentionAdmitted { .. }, Some(_)) => false,
+            (
+                JournalContent::AutomaticPickupAdmitted {
+                    intention,
+                    movement,
+                    action,
+                    destination,
+                },
+                None,
+            ) => {
+                intention.0 != 0
+                    && uuid::Uuid::parse_str(&movement.0).is_ok()
+                    && destination.region.0 != 0
+                    && matches!(action, Action::TransferBatch(batch) if batch.is_exact_physical_take())
+                    && self.entry.audience == Audience::Private
+                    && self.entry.author
+                        == Author::Backend {
+                            component: "scheduler".into(),
+                        }
+                    && self.entry.tick == self.before_tick
+                    && self.before_tick == self.after_tick
+                    && self.entry.intention_suspensions.is_empty()
+                    && self.entry.intention_ends.is_empty()
+                    && self.activations.is_empty()
+                    && self.hooks.is_none()
+                    && self.retrievals.is_empty()
+            }
+            (JournalContent::AutomaticPickupAdmitted { .. }, Some(_)) => false,
             (JournalContent::AutonomousIntentionAdmitted { intention }, None) => {
                 intention.0 != 0
                     && self.entry.audience == Audience::Private
@@ -1778,6 +1806,8 @@ pub struct CommandResult {
     pub duplicate: bool,
     /// Private live evidence, correlated to the admission and never part of a save.
     pub(crate) intention_failure: Option<(EntryId, OwnerIntentionFailure)>,
+    /// Physical landing from a newly committed player move, never persisted or returned on retry.
+    pub(crate) pickup_landing: Option<tor_simulation::PickupLanding>,
 }
 
 #[derive(Clone, Debug)]
@@ -3269,6 +3299,22 @@ impl Engine {
                         .ok_or_else(invalid_archive)
                         .map(|result| result.entry)
                 }
+            } else if let JournalContent::AutomaticPickupAdmitted {
+                movement,
+                action,
+                destination,
+                ..
+            } = &record.entry.content
+            {
+                engine
+                    .admit_pickup_inner(
+                        record.entry.actor,
+                        movement,
+                        action.clone(),
+                        *destination,
+                        Some(record.entry.id.clone()),
+                    )
+                    .map(|result| result.entry)
             } else if let JournalContent::TravelIntentionAdmitted {
                 journey,
                 step,
@@ -4355,6 +4401,7 @@ impl Engine {
             entry: record.entry.clone(),
             duplicate: true,
             intention_failure: None,
+            pickup_landing: None,
         }))
     }
 
@@ -5524,6 +5571,7 @@ impl Engine {
             entry,
             duplicate: false,
             intention_failure: None,
+            pickup_landing: None,
         })
     }
 

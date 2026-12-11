@@ -157,6 +157,7 @@ impl EffectScope {
             | JournalContent::IntentionAdmitted { .. }
             | JournalContent::AutonomousIntentionAdmitted { .. }
             | JournalContent::TravelIntentionAdmitted { .. }
+            | JournalContent::AutomaticPickupAdmitted { .. }
             | JournalContent::PlaceRenamed { .. }
             | JournalContent::RogueQuit { .. }
             | JournalContent::Travel { .. }
@@ -217,6 +218,7 @@ struct PhaseBoundary {
 
 pub(super) struct JournalLifecycle<'a> {
     roots: BTreeMap<Id, &'a Record>,
+    previous: Option<&'a Record>,
     journeys: BTreeMap<EntryId, &'a JournalEntry>,
     travel_steps: BTreeMap<EntryId, &'a JournalEntry>,
     travel_resolutions: BTreeMap<Id, &'a JournalEntry>,
@@ -235,6 +237,7 @@ impl<'a> JournalLifecycle<'a> {
         }]);
         Self {
             roots: BTreeMap::new(),
+            previous: None,
             journeys: BTreeMap::new(),
             travel_steps: BTreeMap::new(),
             travel_resolutions: BTreeMap::new(),
@@ -348,6 +351,25 @@ impl<'a> JournalLifecycle<'a> {
         if matches!(entry.content, JournalContent::Travel { .. }) {
             self.journeys.insert(entry.id.clone(), entry);
         }
+        if let JournalContent::AutomaticPickupAdmitted {
+            movement,
+            destination,
+            ..
+        } = &entry.content
+        {
+            if self.previous.is_none_or(|previous| {
+                !super::intention::valid_pickup_link(
+                    previous,
+                    entry.actor,
+                    &entry.branch,
+                    movement,
+                    *destination,
+                    |id| self.root(id),
+                )
+            }) {
+                return Err(invalid_archive());
+            }
+        }
         if let JournalContent::TravelIntentionAdmitted { journey, step, .. } = &entry.content {
             let root = self.journeys.get(journey).ok_or_else(invalid_archive)?;
             let previous = match self.travel_steps.get(journey) {
@@ -384,7 +406,8 @@ impl<'a> JournalLifecycle<'a> {
         match &entry.content {
             JournalContent::IntentionAdmitted { intention, .. }
             | JournalContent::AutonomousIntentionAdmitted { intention }
-            | JournalContent::TravelIntentionAdmitted { intention, .. } => {
+            | JournalContent::TravelIntentionAdmitted { intention, .. }
+            | JournalContent::AutomaticPickupAdmitted { intention, .. } => {
                 if self.roots.insert(*intention, record).is_some() {
                     return Err(invalid_archive());
                 }
@@ -540,6 +563,7 @@ impl<'a> JournalLifecycle<'a> {
             });
             retain_boundaries(&mut self.boundaries, |boundary| boundary.selectable);
         }
+        self.previous = Some(record);
         Ok(())
     }
 

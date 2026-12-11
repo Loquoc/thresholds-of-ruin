@@ -1779,6 +1779,7 @@ impl Game {
         actor.motion.active_fall = None;
         let body = Item {
             ward: None,
+            projectile_claims: None,
             relocation_elapsed: None,
             fuel: None,
             condition: crate::armor::ItemCondition::default(),

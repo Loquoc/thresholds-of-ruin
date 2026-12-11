@@ -1,6 +1,61 @@
 //! Durable execution of work selected by the simulation-owned scheduler.
 use super::*;
 
+/// An automatic admission must immediately follow the named, resolved,
+/// player-controlled movement, with the exact physical destination.
+pub(super) fn valid_pickup_link<'a>(
+    previous: &Record,
+    actor: ActorId,
+    branch: &BranchId,
+    movement: &EntryId,
+    destination: tor_world::Location,
+    root: impl FnOnce(tor_simulation::IntentionId) -> Option<&'a Record>,
+) -> bool {
+    let JournalContent::IntentionStarted {
+        intention,
+        action: Action::Move { .. },
+        event: crate::journal::Event::Moved { from, to },
+        ..
+    } = &previous.entry.content
+    else {
+        return false;
+    };
+    &previous.entry.id == movement
+        && previous.entry.actor == actor
+        && &previous.entry.branch == branch
+        && from != to
+        && adapt::location(*to) == destination
+        && root(*intention).is_some_and(|root| {
+            &root.entry.branch == branch
+                && matches!(
+                    root.entry.content.admission(),
+                    Some((
+                        _,
+                        crate::journal::AdmittedWork::Human(_)
+                            | crate::journal::AdmittedWork::Travel(_, _)
+                    ))
+                )
+                && previous.valid_resolution(root)
+        })
+}
+
+pub(super) fn stage_pickup_admission(
+    game: &mut Game,
+    actor: ActorId,
+    action: &Action,
+    destination: tor_world::Location,
+) -> Result<tor_simulation::IntentionId, Failure> {
+    let tor_simulation::Action::TransferBatch(batch) = adapt::action(action) else {
+        return Err(invalid_archive());
+    };
+    game.admit_landing_pickup(SimActor(actor.0), destination, batch)
+        .map_err(|error| {
+            Failure::simulation_failure(error).unwrap_or_else(|| {
+                Failure::new(ErrorCode::InvalidAction, "Automatic pickup is unavailable")
+            })
+        })
+}
+
 pub(super) fn admitted_work_matches(work: tor_simulation::IntentionWork, action: &Action) -> bool {
     crate::journal::AdmittedWork::Human(action).matches(work)
 }
@@ -1214,6 +1269,101 @@ impl Engine {
         }
     }
 
+    /// Live selection only. The caller still owns opt-in, control authority and admission.
+    pub(crate) fn plan_pickup_after_move(
+        &self,
+        movement: &CommandResult,
+        categories: &[tor_simulation::ItemClass],
+        recover_own: bool,
+    ) -> Result<Option<tor_simulation::TransferBatch>, tor_simulation::GameError> {
+        let Some(landing) = movement.pickup_landing else {
+            return Ok(None);
+        };
+        if movement.duplicate
+            || &movement.entry.branch != self.branch()
+            || !self
+                .archive
+                .records
+                .last()
+                .is_some_and(|record| record.entry == movement.entry)
+        {
+            return Ok(None);
+        }
+        self.game
+            .plan_landing_pickup(landing, categories, recover_own)
+    }
+
+    pub(crate) fn admit_planned_landing_pickup(
+        &mut self,
+        movement: &CommandResult,
+        batch: tor_simulation::TransferBatch,
+    ) -> Result<CommandResult, Failure> {
+        let JournalContent::IntentionStarted {
+            event: crate::journal::Event::Moved { to, .. },
+            ..
+        } = &movement.entry.content
+        else {
+            return Err(invalid_archive());
+        };
+        let action = adapt::recorded_action(tor_simulation::Action::TransferBatch(batch))
+            .ok_or_else(invalid_archive)?;
+        self.admit_pickup_inner(
+            movement.entry.actor,
+            &movement.entry.id,
+            action,
+            adapt::location(*to),
+            None,
+        )
+    }
+
+    pub(super) fn admit_pickup_inner(
+        &mut self,
+        actor: ActorId,
+        movement: &EntryId,
+        action: Action,
+        destination: tor_world::Location,
+        recorded_id: Option<EntryId>,
+    ) -> Result<CommandResult, Failure> {
+        let unavailable =
+            || Failure::new(ErrorCode::InvalidAction, "Automatic pickup is unavailable");
+        let previous = self.archive.records.last().ok_or_else(unavailable)?;
+        if !valid_pickup_link(
+            previous,
+            actor,
+            self.branch(),
+            movement,
+            destination,
+            |id| {
+                self.history_index
+                    .intention_admission(id)
+                    .map(|i| &self.archive.records[i])
+            },
+        ) {
+            return Err(unavailable());
+        }
+        let mut candidate = self.capture_command_candidate(None);
+        let intention = stage_pickup_admission(&mut candidate.game, actor, &action, destination)?;
+        let entry = JournalEntry {
+            intention_suspensions: Vec::new(),
+            intention_ends: Vec::new(),
+            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
+            branch: candidate.branch().clone(),
+            actor,
+            tick: self.game.tick(),
+            author: Author::Backend {
+                component: "scheduler".into(),
+            },
+            audience: Audience::Private,
+            content: JournalContent::AutomaticPickupAdmitted {
+                intention,
+                movement: movement.clone(),
+                action,
+                destination,
+            },
+        };
+        self.commit_candidate(candidate, entry, None, None)
+    }
+
     pub fn execute_next_intention(&mut self) -> Result<Option<CommandResult>, Failure> {
         self.execute_intention(None)
     }
@@ -1351,6 +1501,7 @@ impl Engine {
             tor_simulation::IntentionWork::ResumePreparation { .. }
         );
         let mut intention_failure = None;
+        let mut pickup_landing = None;
         let content = match execution.outcome {
             Ok(outcome) => {
                 let action = execution
@@ -1364,6 +1515,13 @@ impl Engine {
                     Some(outcome),
                     profile.as_deref_mut(),
                 )?;
+                if recorded_id.is_none()
+                    && !continuation
+                    && execution.intention.origin != tor_simulation::IntentionOrigin::Autonomous
+                    && matches!(action, Action::Move { .. })
+                {
+                    pickup_landing = tor_simulation::PickupLanding::from_outcome(&outcome);
+                }
                 candidate.transition(self.regions.as_mut(), profile.as_deref_mut())?;
                 if continuation {
                     JournalContent::IntentionContinued {
@@ -1385,7 +1543,11 @@ impl Engine {
                 if let Some(failure) = Failure::simulation_failure(error) {
                     return Err(failure);
                 }
-                if execution.intention.origin == tor_simulation::IntentionOrigin::Human {
+                if matches!(
+                    execution.intention.origin,
+                    tor_simulation::IntentionOrigin::Human
+                        | tor_simulation::IntentionOrigin::AutomaticPickup
+                ) {
                     use tor_simulation::{abilities::RuleError, GameError};
                     let reason = match error {
                         GameError::Rule(RuleError::Unfunded) => {
@@ -1396,10 +1558,21 @@ impl Engine {
                         }
                         _ => Failure::disclosed_action_refusal(error)
                             .or_else(|| match admitted_work {
-                                crate::journal::AdmittedWork::Human(Action::TransferBatch(_)) => {
+                                crate::journal::AdmittedWork::Human(Action::TransferBatch(_))
+                                | crate::journal::AdmittedWork::AutomaticPickup(_) => {
                                     Failure::batch_transfer_refusal(error)
                                 }
                                 _ => None,
+                            })
+                            .or_else(|| {
+                                (execution.intention.origin
+                                    == tor_simulation::IntentionOrigin::AutomaticPickup)
+                                    .then(|| {
+                                        Failure::new(
+                                            ErrorCode::InvalidAction,
+                                            "Automatic pickup could not take the selected items.",
+                                        )
+                                    })
                             })
                             .map(OwnerIntentionFailure::Requirement),
                     };
@@ -1436,6 +1609,13 @@ impl Engine {
         };
         let mut result = self.commit_candidate(candidate, entry, None, profile)?;
         result.intention_failure = intention_failure;
+        if result.entry.intention_ends.iter().any(|end| {
+            end.actor == actor
+                && end.intention == intention
+                && end.kind == IntentionEndKind::Resolved
+        }) {
+            result.pickup_landing = pickup_landing;
+        }
         Ok(Some(result))
     }
 }

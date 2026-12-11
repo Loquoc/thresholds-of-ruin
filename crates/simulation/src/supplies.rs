@@ -732,6 +732,14 @@ impl Game {
                         let charges = item.charges.as_mut().ok_or(GameError::ItemUnavailable)?;
                         *charges = charges.saturating_sub(1);
                     } else {
+                        let (claims, _) = crate::projectile_recovery::ProjectileClaims::split(
+                            &item.projectile_claims,
+                            item.quantity,
+                            quantity,
+                            None,
+                            false,
+                        )?;
+                        item.projectile_claims = claims;
                         item.quantity = item
                             .quantity
                             .checked_sub(quantity)
@@ -931,6 +939,14 @@ impl Game {
             return Err(GameError::ItemUnavailable);
         }
         let mut item = original.clone();
+        let (remaining_claims, _) = crate::projectile_recovery::ProjectileClaims::split(
+            &original.projectile_claims,
+            original.quantity,
+            1,
+            None,
+            false,
+        )?;
+        item.projectile_claims = None;
         let id = if original.quantity == 1 {
             if original.holds.len() != 1 {
                 return Err(GameError::ItemUnavailable);
@@ -945,6 +961,7 @@ impl Game {
             self.items
                 .edit(source, |remaining| {
                     remaining.quantity -= 1;
+                    remaining.projectile_claims = remaining_claims;
                     remaining.holds.remove(index);
                 })
                 .ok_or(GameError::ItemUnavailable)?;

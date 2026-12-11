@@ -1,7 +1,7 @@
 //! Ordered operands for an admitted atomic inventory transfer.
 use crate::{ActorId, ItemId};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, num::NonZeroU64};
 
 pub(crate) const MAX_TRANSFER_ITEMS: usize = 64;
 
@@ -40,6 +40,9 @@ impl<'de> Deserialize<'de> for TransferOperand {
 pub struct TransferBatch {
     taking: bool,
     rows: Vec<TransferOperand>,
+    /// Server-authored row constraints. Not accepted from public client actions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projectile_recovery_rows: Option<NonZeroU64>,
 }
 
 impl TransferBatch {
@@ -62,7 +65,49 @@ impl TransferBatch {
         }) {
             return None;
         }
-        Some(Self { taking, rows })
+        Some(Self {
+            taking,
+            rows,
+            projectile_recovery_rows: None,
+        })
+    }
+
+    /// Apply an internal, durable constraint without freezing the quantity
+    /// actually available when the ordered pickup reaches settlement.
+    pub fn with_projectile_recovery_rows(mut self, rows: Option<NonZeroU64>) -> Option<Self> {
+        if let Some(mask) = rows.map(NonZeroU64::get) {
+            if !self.taking
+                || mask
+                    .checked_shr(self.rows.len() as u32)
+                    .is_some_and(|tail| tail != 0)
+                || self.rows.iter().enumerate().any(|(index, row)| {
+                    !matches!(row.target, TransferTarget::Item(_))
+                        || (mask & (1u64 << index) != 0 && row.quantity.is_none())
+                })
+            {
+                return None;
+            }
+        }
+        self.projectile_recovery_rows = rows;
+        Some(self)
+    }
+
+    pub fn projectile_recovery_rows(&self) -> Option<NonZeroU64> {
+        self.projectile_recovery_rows
+    }
+
+    pub(crate) fn requires_projectile_claim(&self, index: usize) -> bool {
+        self.projectile_recovery_rows
+            .is_some_and(|mask| mask.get() & (1u64 << index) != 0)
+    }
+
+    /// Exact-quantity transfers of physical objects from the floor.
+    pub fn is_exact_physical_take(&self) -> bool {
+        self.taking
+            && self
+                .rows
+                .iter()
+                .all(|row| matches!(row.target, TransferTarget::Item(_)) && row.quantity.is_some())
     }
 
     pub fn taking(&self) -> bool {
@@ -88,8 +133,16 @@ impl<'de> Deserialize<'de> for TransferBatch {
         struct Fields {
             taking: bool,
             rows: crate::bounded::Bounded<TransferOperand, MAX_TRANSFER_ITEMS>,
+            projectile_recovery_rows: Option<NonZeroU64>,
         }
-        let Fields { taking, rows } = crate::bounded::named_map(d)?;
-        Self::new(taking, rows.0).ok_or_else(|| serde::de::Error::custom("invalid transfer batch"))
+        let fields: Fields = crate::bounded::named_map(d)?;
+        let Fields {
+            taking,
+            rows,
+            projectile_recovery_rows,
+        } = fields;
+        Self::new(taking, rows.0)
+            .and_then(|batch| batch.with_projectile_recovery_rows(projectile_recovery_rows))
+            .ok_or_else(|| serde::de::Error::custom("invalid transfer batch"))
     }
 }

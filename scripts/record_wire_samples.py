@@ -337,6 +337,10 @@ CLIENT = [
             {"type": "annotate", "anchor": {"type": "entry", "id": "entry-1"}, "text": "An explanation",
              "source": "frontend", "audience": "actor", "category": "explanation"},
         ]),
+        {"type": "set_auto_pickup", "context": {
+            "stream": {"stream": "sample-attachment", "epoch": "1"}, "readiness_revision": "3"},
+            "branch": "branch-1", "revision": "1",
+            "policy": {"categories": ["potion", "wand"], "recover_own": True}},
     ])),
 ]
 

@@ -216,6 +216,24 @@ fn replay_private_boundary(game: &mut Game, record: &Record) -> Result<(), Failu
                 return Err(invalid_archive());
             }
         }
+        JournalContent::AutomaticPickupAdmitted {
+            intention,
+            action,
+            destination,
+            ..
+        } => {
+            if super::intention::stage_pickup_admission(
+                game,
+                record.entry.actor,
+                action,
+                *destination,
+            )
+            .map_err(|_| invalid_archive())?
+                != *intention
+            {
+                return Err(invalid_archive());
+            }
+        }
         JournalContent::TravelIntentionAdmitted {
             intention,
             action,
@@ -534,6 +552,7 @@ fn index_journal(archive: &Archive) -> Result<JournalIndex<'_>, Failure> {
                     JournalContent::Annotation { .. }
                         | JournalContent::AutonomousIntentionAdmitted { .. }
                         | JournalContent::TravelIntentionAdmitted { .. }
+                        | JournalContent::AutomaticPickupAdmitted { .. }
                 ))
         {
             return Err(invalid_archive());

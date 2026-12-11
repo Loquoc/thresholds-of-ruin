@@ -463,6 +463,7 @@ mod tests {
             condition: crate::armor::ItemCondition::default(),
             charges: None,
             ward: None,
+            projectile_claims: None,
             relocation_elapsed: None,
             fuel: None,
             corpse: None,

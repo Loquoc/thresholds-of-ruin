@@ -120,6 +120,305 @@ mod intention_admission_tests {
         assert_eq!(engine.state(actor).unwrap(), before);
     }
 
+    fn pickup_food(engine: &mut Engine) -> tor_simulation::ItemId {
+        let mut landing = engine.game.observe(SimActor(1)).unwrap().location;
+        landing.position.x += 1;
+        let mut food = tor_simulation::ItemSpec::ordinary(
+            "item.food.landing-test".parse().unwrap(),
+            "landing food".into(),
+        );
+        food.class = tor_simulation::ItemClass::Food;
+        food.stackable = true;
+        engine
+            .game
+            .place_item_stack(9100, landing, None, 2, food)
+            .unwrap()
+    }
+
+    fn pickup_plan(
+        engine: &Engine,
+        result: &CommandResult,
+    ) -> Option<tor_simulation::TransferBatch> {
+        engine
+            .plan_pickup_after_move(result, &[tor_simulation::ItemClass::Food], false)
+            .unwrap()
+    }
+
+    fn check_landing_selection(
+        engine: &Engine,
+        result: &CommandResult,
+        item: tor_simulation::ItemId,
+    ) {
+        use tor_simulation::{TransferOperand, TransferTarget};
+        let before = engine.game.clone();
+        let planned = pickup_plan(engine, result).expect("committed player landing");
+        assert_eq!(
+            planned.rows(),
+            [TransferOperand {
+                target: TransferTarget::Item(item),
+                quantity: Some(2)
+            }]
+        );
+        assert_eq!(engine.game, before, "selection must not take the item");
+    }
+
+    #[test]
+    fn pickup_landing_follows_live_walk_not_receipt_retry_or_later_work() {
+        let actor = ActorId(1);
+        let mut engine = Engine::memory(Scenario::two_room(42)).unwrap();
+        let food = pickup_food(&mut engine);
+        let branch = engine.branch().clone();
+        let command = Command::AdmitIntention {
+            expected_boundary: engine.causal_boundary(actor).unwrap(),
+            action: Action::Move {
+                direction: Direction::East,
+            },
+        };
+        let admit = engine
+            .command("owner", "test", actor, "walk", &branch, command.clone())
+            .unwrap();
+        assert!(pickup_plan(&engine, &admit).is_none());
+
+        let walked = engine.execute_next_intention().unwrap().unwrap();
+        check_landing_selection(&engine, &walked, food);
+        let retry = engine
+            .retry("owner", actor, "walk", &branch, &command)
+            .unwrap()
+            .unwrap();
+        assert!(retry.duplicate && pickup_plan(&engine, &retry).is_none());
+        assert!(pickup_plan(
+            &engine,
+            &CommandResult {
+                duplicate: true,
+                ..walked.clone()
+            }
+        )
+        .is_none());
+
+        let wait = Command::AdmitIntention {
+            expected_boundary: engine.causal_boundary(actor).unwrap(),
+            action: Action::Wait,
+        };
+        engine
+            .command("owner", "test", actor, "wait", &branch, wait)
+            .unwrap();
+        assert!(
+            pickup_plan(&engine, &walked).is_none(),
+            "a later admission invalidates the landing"
+        );
+        let waited = engine.execute_next_intention().unwrap().unwrap();
+        assert!(pickup_plan(&engine, &waited).is_none());
+    }
+
+    #[test]
+    fn pickup_landing_can_follow_travel_without_creating_an_admission() {
+        let actor = ActorId(1);
+        let mut engine = Engine::memory(Scenario::two_room(42)).unwrap();
+        let food = pickup_food(&mut engine);
+        let dest = engine
+            .state(actor)
+            .unwrap()
+            .observation
+            .visible_cells
+            .into_iter()
+            .find(|cell| cell.position == tor_protocol::Position { x: 3, y: 1, z: 0 })
+            .unwrap()
+            .key;
+        let branch = engine.branch().clone();
+        let journey = engine
+            .command(
+                "owner",
+                "test",
+                actor,
+                "travel",
+                &branch,
+                Command::Travel {
+                    display_basis: None,
+                    expected_boundary: engine.causal_boundary(actor).unwrap(),
+                    destination: dest.clone(),
+                },
+            )
+            .unwrap();
+        let steps = engine.travel_route(actor, &dest).unwrap();
+        assert!(steps.len() >= 2);
+        let step = engine
+            .admit_travel(actor, &journey.entry.id, 1, steps[0])
+            .unwrap();
+        assert!(pickup_plan(&engine, &step).is_none());
+        let walked = engine.execute_next_intention().unwrap().unwrap();
+        check_landing_selection(&engine, &walked, food);
+        assert_eq!(
+            engine.archive.records.last().unwrap().entry.id,
+            walked.entry.id
+        );
+        engine
+            .admit_travel(actor, &journey.entry.id, 2, steps[1])
+            .unwrap();
+        assert!(pickup_plan(&engine, &walked).is_none());
+    }
+
+    fn pickup_scenario() -> Scenario {
+        let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/magic-items");
+        crate::scenario_package::load(&package, 42, None, true).unwrap()
+    }
+
+    fn walk_onto_authored_wands(engine: &mut Engine) -> CommandResult {
+        let actor = ActorId(1);
+        let mut result = None;
+        for (key, direction) in [
+            ("leave-wands", Direction::North),
+            ("return-to-wands", Direction::South),
+        ] {
+            engine
+                .command(
+                    "owner",
+                    "test",
+                    actor,
+                    key,
+                    &engine.branch().clone(),
+                    Command::AdmitIntention {
+                        expected_boundary: engine.causal_boundary(actor).unwrap(),
+                        action: Action::Move { direction },
+                    },
+                )
+                .unwrap();
+            let walked = engine.execute_next_intention().unwrap().unwrap();
+            assert!(matches!(
+                walked.entry.content,
+                JournalContent::IntentionStarted {
+                    event: crate::journal::Event::Moved { .. },
+                    ..
+                }
+            ));
+            result = Some(walked);
+        }
+        result.unwrap()
+    }
+
+    fn stage_authored_wand_pickup(engine: &mut Engine, walked: &CommandResult) -> CommandResult {
+        let before = engine.game.tick();
+        let batch = engine
+            .plan_pickup_after_move(walked, &[tor_simulation::ItemClass::Wand], false)
+            .unwrap()
+            .unwrap();
+        let admitted = engine
+            .admit_planned_landing_pickup(walked, batch.clone())
+            .unwrap();
+        let record = engine.archive.records.last().unwrap();
+        assert!(record.receipt.is_none());
+        assert_eq!(engine.game.tick(), before);
+        assert!(matches!(&record.entry.content,
+            JournalContent::AutomaticPickupAdmitted { movement, action: Action::TransferBatch(batch), .. }
+                if movement == &walked.entry.id && batch.rows().len() == 2));
+        assert!(!record.entry.visible_to(ActorId(1), "owner"));
+        assert!(engine
+            .plan_pickup_after_move(walked, &[tor_simulation::ItemClass::Wand], false)
+            .unwrap()
+            .is_none());
+        assert!(engine.admit_planned_landing_pickup(walked, batch).is_err());
+        admitted
+    }
+
+    #[test]
+    fn automatic_pickup_journal_and_checkpoint_preserve_the_exact_admission() {
+        let mut engine = Engine::memory(pickup_scenario()).unwrap();
+        let walked = walk_onto_authored_wands(&mut engine);
+        let only_move = Engine::replay(engine.archive.clone(), None, None).unwrap();
+        assert!(only_move.game.pending_intention(SimActor(1)).is_none());
+
+        let admitted = stage_authored_wand_pickup(&mut engine, &walked);
+        let disk = || {
+            let bytes =
+                serde_json::to_vec(&Checkpoint::capture(&engine).encode("auto-pickup", 1)).unwrap();
+            crate::storage::codec::strict::<DiskCheckpoint>(&bytes).unwrap()
+        };
+        let replayed = Engine::replay(engine.archive.clone(), None, None).unwrap();
+        let restored = disk().restore(engine.archive.clone()).unwrap();
+        for mut recovered in [replayed, restored] {
+            assert_eq!(recovered.game, engine.game);
+            let pickup = recovered.execute_next_intention().unwrap().unwrap();
+            assert!(
+                matches!(pickup.entry.content, JournalContent::IntentionStarted { admission, .. } if admission == admitted.entry.id)
+            );
+            assert!(recovered.game.pending_intention(SimActor(1)).is_none());
+            assert_eq!(
+                recovered
+                    .game
+                    .observe(SimActor(1))
+                    .unwrap()
+                    .ground_items
+                    .iter()
+                    .filter(|row| row.class == tor_simulation::ItemClass::Wand)
+                    .count(),
+                0,
+            );
+            assert!(recovered.execute_next_intention().unwrap().is_none());
+            assert_eq!(
+                Engine::replay(recovered.archive.clone(), None, None)
+                    .unwrap()
+                    .game,
+                recovered.game
+            );
+        }
+        for corrupt in [0, 1, 2] {
+            let mut archive = engine.archive.clone();
+            let JournalContent::AutomaticPickupAdmitted {
+                movement,
+                destination,
+                action,
+                ..
+            } = &mut archive.records.last_mut().unwrap().entry.content
+            else {
+                unreachable!()
+            };
+            match corrupt {
+                0 => *movement = EntryId(uuid::Uuid::new_v4().to_string()),
+                1 => destination.region.0 += 1,
+                _ => *action = Action::Wait,
+            }
+            assert!(Engine::replay(archive.clone(), None, None).is_err());
+            assert!(disk().restore(archive).is_err());
+        }
+    }
+
+    #[test]
+    fn automatic_pickup_reopens_from_sqlite_with_and_without_checkpoint() {
+        for interval in [1, 0] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("pickup.db");
+            let policy = crate::SavePolicy {
+                checkpoint_interval: interval,
+                ..Default::default()
+            };
+            let scenario = pickup_scenario();
+            let mut engine =
+                Engine::open_with_policy(&path, scenario.clone(), policy.clone()).unwrap();
+            let walked = walk_onto_authored_wands(&mut engine);
+            let admitted = stage_authored_wand_pickup(&mut engine, &walked);
+            engine.flush().unwrap();
+            assert_eq!(engine.save_status().checkpoint_sequence > 0, interval == 1);
+            let before = engine.game.clone();
+            drop(engine);
+
+            let mut reopened = Engine::open_with_policy(&path, scenario, policy).unwrap();
+            assert_eq!(
+                reopened.recovery_profile().checkpoint_sequence > 0,
+                interval == 1
+            );
+            assert_eq!(
+                reopened.recovery_profile().records_replayed > 0,
+                interval == 0
+            );
+            assert_eq!(reopened.game, before);
+            let pickup = reopened.execute_next_intention().unwrap().unwrap();
+            assert!(
+                matches!(pickup.entry.content, JournalContent::IntentionStarted { admission, .. } if admission == admitted.entry.id)
+            );
+            assert!(reopened.execute_next_intention().unwrap().is_none());
+        }
+    }
+
     #[test]
     fn native_travel_admission_replays_and_proves_journey_order_and_destination() {
         let actor = ActorId(1);

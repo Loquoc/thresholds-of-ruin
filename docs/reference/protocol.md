@@ -346,7 +346,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":86,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":87,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -391,6 +391,16 @@ branch ID, stream cursor, control status, and recent visible history. A client c
 observe without controlling the actor. `acquire_control` and `release_control`
 transfer exclusive control; acquisition fails while another connection controls
 the actor. Disconnecting releases control. Switching actors requires reconnecting.
+
+Protocol 87 adds `set_auto_pickup` for the current controller. It takes the
+current input context and branch, a nonzero increasing settings revision
+(encoded as a decimal string), and a policy with `categories` (item classes)
+and `recover_own` (whether to retrieve the controller's shots and throws).
+Preferences start off on a new control lease. Retransmitting the same
+revision and policy is safe; an older revision or a conflicting retry cannot
+replace the current settings. The request costs no turn and has no durable
+command entry. An eligible arrival can separately admit an ordinary pickup
+batch, which follows normal payment and saving rules.
 
 An action uses the current branch and input context, not the observation revision:
 

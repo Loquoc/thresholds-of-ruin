@@ -234,6 +234,279 @@ async fn send(socket: &mut WebSocketStream<TcpStream>, message: ServerMessage) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn startup_pickup_preferences_use_the_authority_just_granted_by_the_server() {
+    startup_pickup_preferences(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_startup_pickup_preferences_explain_the_failure_and_allow_movement() {
+    startup_pickup_preferences(true).await;
+}
+
+async fn startup_pickup_preferences(refuse: bool) {
+    let samples = crate::fixture::current(PROTOCOL_VERSION).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_value(
+        samples["server"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|sample| sample["type"] == "snapshot")
+            .unwrap()["snapshot"]
+            .clone(),
+    )
+    .unwrap();
+    snapshot.has_control = false;
+    snapshot.readiness.admission = false;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let policy = AutoPickupPolicy {
+        categories: vec![ItemClass::Wand],
+        recover_own: true,
+    };
+    let (movement_context, move_input) = tokio::sync::oneshot::channel();
+    let expected = policy.clone();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        assert!(matches!(
+            receive(&mut socket).await,
+            ClientMessage::Hello { .. }
+        ));
+        send(
+            &mut socket,
+            ServerMessage::Welcome {
+                protocol: PROTOCOL_VERSION,
+                capabilities: ServerCapabilities::new(MAX_RESPONSE_BYTES as u32, 16),
+                user: "test".into(),
+                actors: vec![snapshot.actor],
+                role: AccessRole::Player,
+            },
+        )
+        .await;
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = receive(&mut socket).await
+        else {
+            panic!("expected attach")
+        };
+        assert!(matches!(*request, Request::Attach { actor } if actor == snapshot.actor));
+        send(
+            &mut socket,
+            ServerMessage::Snapshot {
+                request_id,
+                snapshot: Box::new(snapshot.clone()),
+            },
+        )
+        .await;
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = receive(&mut socket).await
+        else {
+            panic!("expected control")
+        };
+        assert!(matches!(*request, Request::AcquireControl));
+        let mut readiness = snapshot.readiness.clone();
+        readiness.revision += 1;
+        readiness.admission = true;
+        for body in [
+            UpdateBody::Control { has_control: true },
+            UpdateBody::Readiness {
+                readiness: readiness.clone(),
+            },
+        ] {
+            snapshot.cursor.sequence += 1;
+            send(
+                &mut socket,
+                ServerMessage::Update {
+                    update: Box::new(StreamUpdate {
+                        context: snapshot.context.clone(),
+                        actor: snapshot.actor,
+                        branch: snapshot.branch.clone(),
+                        cursor: snapshot.cursor,
+                        body,
+                    }),
+                },
+            )
+            .await;
+        }
+        snapshot.readiness = readiness;
+        let context = snapshot.reply_context();
+        let receipt = RequestReceipt::Immediate {
+            actor: snapshot.actor,
+            branch: snapshot.branch.clone(),
+            entry_id: None,
+        };
+        send(
+            &mut socket,
+            ServerMessage::Ack {
+                context: context.clone(),
+                request_id,
+                receipt: receipt.clone(),
+            },
+        )
+        .await;
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = receive(&mut socket).await
+        else {
+            panic!("expected settings after control")
+        };
+        assert_eq!(
+            *request,
+            Request::SetAutoPickup {
+                context: context.input.clone(),
+                branch: snapshot.branch.clone(),
+                revision: 1,
+                policy: expected,
+            }
+        );
+        let setting_reply = if refuse {
+            ServerMessage::Error {
+                scope: ErrorScope::Attached {
+                    context: context.clone(),
+                },
+                request_id: Some(request_id),
+                code: ErrorCode::StaleContext,
+                message: "Stale input context".into(),
+            }
+        } else {
+            ServerMessage::Ack {
+                context: context.clone(),
+                request_id,
+                receipt: receipt.clone(),
+            }
+        };
+        send(&mut socket, setting_reply).await;
+        movement_context.send(context.clone()).unwrap();
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = receive(&mut socket).await
+        else {
+            panic!("expected movement after configuration completed")
+        };
+        assert_eq!(
+            *request,
+            Request::Command {
+                context: context.input.clone(),
+                branch: context.branch.clone(),
+                command: tor_protocol::Command::Act {
+                    action: Action::Move {
+                        direction: Direction::East
+                    },
+                },
+            }
+        );
+        send(
+            &mut socket,
+            ServerMessage::Ack {
+                context: context.clone(),
+                request_id,
+                receipt: RequestReceipt::Admitted {
+                    actor: context.actor,
+                    branch: context.branch.clone(),
+                    intention: IntentionId("first-movement".into()),
+                    entry_id: EntryId("movement-admission".into()),
+                    phase: IntentionPhase::Queued,
+                },
+            },
+        )
+        .await;
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = receive(&mut socket).await
+        else {
+            panic!("expected ordinary save at shutdown")
+        };
+        assert!(matches!(*request, Request::Save));
+        send(
+            &mut socket,
+            ServerMessage::Ack {
+                context,
+                request_id,
+                receipt,
+            },
+        )
+        .await;
+        if let Ok(Some(Ok(Message::Close(_)))) =
+            timeout(Duration::from_secs(2), next_non_map_frame(&mut socket)).await
+        {
+            let _ = socket.flush().await;
+        }
+    });
+
+    let (commands, rx) = async_mpsc::channel(4);
+    let (events, received) = mpsc::sync_channel(64);
+    let worker = tokio::spawn(async move {
+        run(
+            address,
+            "token".into(),
+            ActorId(1),
+            Startup {
+                observe: false,
+                pace: Duration::ZERO,
+                auto_pickup: policy,
+            },
+            rx,
+            &events,
+        )
+        .await
+    });
+    let move_context = timeout(Duration::from_secs(2), move_input)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut refusal = None;
+    let mut applied = false;
+    loop {
+        match received.recv_timeout(Duration::from_secs(2)).unwrap() {
+            Event::Ready => break,
+            Event::Status(status) if status == "Auto-pickup settings applied." => applied = true,
+            Event::Refused(reason) => assert!(refusal.replace(reason).is_none()),
+            _ => {}
+        }
+    }
+    assert_eq!(applied, !refuse);
+    assert_eq!(
+        refusal.as_deref(),
+        refuse.then_some("Auto-pickup settings were not applied. The game changed. Restart the client to try again.")
+    );
+    commands
+        .send(Command::Request {
+            chart_attempt: None,
+            context: move_context.input.stream.clone(),
+            request: Box::new(Request::Command {
+                context: move_context.input,
+                branch: move_context.branch,
+                command: tor_protocol::Command::Act {
+                    action: Action::Move {
+                        direction: Direction::East,
+                    },
+                },
+            }),
+        })
+        .await
+        .unwrap();
+    loop {
+        match received.recv_timeout(Duration::from_secs(2)).unwrap() {
+            Event::Admission(RequestReceipt::Admitted { intention, .. }) => {
+                assert_eq!(intention, IntentionId("first-movement".into()));
+                break;
+            }
+            Event::Refused(reason) => panic!("{reason}"),
+            _ => {}
+        }
+    }
+    drop(commands);
+    worker.await.unwrap().unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_request_from_before_a_reset_is_refused_without_closing_the_connection() {
     queued_request_after_context_change(QueuedChange::Reset).await;
 }
@@ -515,8 +788,11 @@ async fn queued_request_after_context_change(change: QueuedChange) {
             address,
             "token".into(),
             ActorId(1),
-            true,
-            Duration::ZERO,
+            Startup {
+                observe: true,
+                pace: Duration::ZERO,
+                auto_pickup: AutoPickupPolicy::default(),
+            },
             rx,
             &events,
         )

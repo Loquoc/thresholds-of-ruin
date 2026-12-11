@@ -27,7 +27,26 @@ struct PreparedAction {
     ready_at: u64,
     plan: Option<crate::abilities::Plan>,
     transfer: Option<crate::items::PreparedTransfer>,
-    transfer_tail: Vec<(ItemId, Option<u64>)>,
+    transfer_tail: Vec<TransferStock>,
+}
+
+#[derive(Clone, Copy)]
+struct TransferStock {
+    item: ItemId,
+    quantity: Option<u64>,
+    recovery_only: bool,
+}
+
+impl TransferStock {
+    fn prepare(
+        self,
+        game: &Game,
+        actor: ActorId,
+        taking: bool,
+    ) -> Result<crate::items::PreparedTransfer, GameError> {
+        game.prepare_transfer(actor, self.item, self.quantity, taking)
+            .map(|transfer| transfer.with_recovery_only(self.recovery_only))
+    }
 }
 
 /// Fresh actions never inherit paused respec progress. Only the separately
@@ -41,7 +60,7 @@ enum ActionEntry {
 
 fn validate_additional_transfers(
     first: &OutcomeKind,
-    additional: &[(ItemId, Option<u64>)],
+    additional: &[TransferStock],
 ) -> Result<(), GameError> {
     if additional.is_empty() {
         return Ok(());
@@ -56,7 +75,7 @@ fn validate_additional_transfers(
         return Err(GameError::ItemUnavailable);
     };
     let mut seen = std::collections::BTreeSet::from([*item]);
-    for &(item, quantity) in additional {
+    for &TransferStock { item, quantity, .. } in additional {
         if quantity == Some(0) {
             return Err(GameError::InvalidQuantity);
         }
@@ -378,7 +397,7 @@ impl Game {
         mut prepared: PreparedAction,
         ai: Option<(crate::ai::Ai, crate::behavior::Behavior)>,
         enter_lair_sleep: bool,
-        additional: &[(ItemId, Option<u64>)],
+        additional: &[TransferStock],
     ) -> Result<(ActionOutcome, Vec<OutcomeKind>), GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("commit_action");
         validate_additional_transfers(&prepared.kind, additional)?;
@@ -766,11 +785,16 @@ impl Game {
         let taking = batch.taking();
         let mut items = Vec::new();
         let mut first_touch = None;
-        for row in batch.rows() {
+        for (index, row) in batch.rows().iter().enumerate() {
             match row.target {
                 TransferTarget::Item(item) => {
-                    self.prepare_transfer(id, item, row.quantity, taking)?;
-                    items.push((item, row.quantity));
+                    let stock = TransferStock {
+                        item,
+                        quantity: row.quantity,
+                        recovery_only: batch.requires_projectile_claim(index),
+                    };
+                    stock.prepare(self, id, taking)?;
+                    items.push(stock);
                 }
                 TransferTarget::ApparentObject(subject) => {
                     self.validate_apparent_touch(id, subject, row.quantity)?;
@@ -784,8 +808,8 @@ impl Game {
             // cannot turn a refused action into a paid touch/discovery.
             if !items.is_empty() {
                 let mut scratch = self.clone();
-                for (item, quantity) in items {
-                    let transfer = scratch.prepare_transfer(id, item, quantity, taking)?;
+                for row in items {
+                    let transfer = row.prepare(&scratch, id, taking)?;
                     scratch.apply_action_transfer(id, &transfer, taking)?;
                 }
             }
@@ -797,7 +821,15 @@ impl Game {
                 entry,
             );
         }
-        let Some((&(item, quantity), tail)) = items.split_first() else {
+        let Some((
+            &TransferStock {
+                item,
+                quantity,
+                recovery_only,
+            },
+            tail,
+        )) = items.split_first()
+        else {
             return Err(GameError::ItemUnavailable);
         };
         let action = if taking {
@@ -806,6 +838,9 @@ impl Game {
             Action::Drop { item, quantity }
         };
         let mut prepared = self.prepare_available_action(id, actor, action, None, entry)?;
+        prepared.transfer = prepared
+            .transfer
+            .map(|transfer| transfer.with_recovery_only(recovery_only));
         prepared.transfer_tail.extend_from_slice(tail);
         Ok(prepared)
     }
@@ -1071,7 +1106,7 @@ impl Game {
     fn apply_action_effect(
         &mut self,
         prepared: &PreparedAction,
-        additional: &[(ItemId, Option<u64>)],
+        additional: &[TransferStock],
         additional_outcomes: &mut Vec<OutcomeKind>,
     ) -> Result<(), GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("action_effect");
@@ -1123,8 +1158,8 @@ impl Game {
                 taking,
             )?;
         }
-        for &(item, quantity) in additional {
-            let row = self.prepare_transfer(id, item, quantity, taking)?;
+        for row in additional {
+            let row = row.prepare(self, id, taking)?;
             additional_outcomes.push(self.apply_action_transfer(id, &row, taking)?);
         }
         let new_orientation = prepared.new_orientation;

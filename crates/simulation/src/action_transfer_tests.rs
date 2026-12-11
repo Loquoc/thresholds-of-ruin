@@ -4,6 +4,14 @@ use crate::{ItemLocation, ItemSpec};
 use std::num::NonZeroU64;
 use tor_world::{Location, Position, RegionId};
 
+fn stock(item: ItemId, quantity: Option<u64>) -> TransferStock {
+    TransferStock {
+        item,
+        quantity,
+        recovery_only: false,
+    }
+}
+
 fn fixture() -> (Game, ActorId, Location, ItemSpec) {
     let mut game = Game::region_corridor(42, 1, crate::test_creatures::content());
     let at = Location {
@@ -49,7 +57,7 @@ fn batch_pickup_merges_both_sources_and_charges_once() {
         .prepare_action(actor, initial, None, ActionEntry::Fresh)
         .unwrap();
     let (outcome, rest) = game
-        .commit_action_with_transfers(plan, None, false, &[(second, None)])
+        .commit_action_with_transfers(plan, None, false, &[stock(second, None)])
         .unwrap();
 
     assert_eq!(outcome, single_outcome);
@@ -86,11 +94,11 @@ fn invalid_later_pickup_preserves_entire_state() {
         .unwrap();
     let before = game.clone();
     for (additional, error) in [
-        (vec![(second, None)], GameError::ItemUnavailable),
-        (vec![(first, Some(1))], GameError::ItemUnavailable),
-        (vec![(second, Some(0))], GameError::InvalidQuantity),
+        (vec![stock(second, None)], GameError::ItemUnavailable),
+        (vec![stock(first, Some(1))], GameError::ItemUnavailable),
+        (vec![stock(second, Some(0))], GameError::InvalidQuantity),
         (
-            vec![(second, None); MAX_TRANSFER_ITEMS],
+            vec![stock(second, None); MAX_TRANSFER_ITEMS],
             GameError::InvalidQuantity,
         ),
     ] {
@@ -137,7 +145,7 @@ fn batch_stack_overflow_is_distinct_and_does_not_commit_any_row() {
         .prepare_action(actor, take(first), None, ActionEntry::Fresh)
         .unwrap();
     assert_eq!(
-        game.commit_action_with_transfers(first, None, false, &[(second, None)]),
+        game.commit_action_with_transfers(first, None, false, &[stock(second, None)]),
         Err(GameError::StackQuantityOverflow)
     );
     assert_eq!(game, before);
@@ -170,7 +178,7 @@ fn partial_drops_allocate_consecutive_result_ids() {
         )
         .unwrap();
     let (action, rest) = game
-        .commit_action_with_transfers(plan, None, false, &[(second, Some(2))])
+        .commit_action_with_transfers(plan, None, false, &[stock(second, Some(2))])
         .unwrap();
 
     assert_eq!(
@@ -272,7 +280,7 @@ fn batch_transfer_hooks_observe_all_committed_rows_once_in_action_order() {
             .prepare_action(actor, action.clone(), None, ActionEntry::Fresh)
             .unwrap();
         assert!(game
-            .commit_action_with_transfers(plan, None, false, &[(second, Some(4))])
+            .commit_action_with_transfers(plan, None, false, &[stock(second, Some(4))])
             .is_err());
         assert!(host.0.lock().unwrap().is_empty());
         assert!(game.take_script_report().dispatches.is_empty());
@@ -281,7 +289,7 @@ fn batch_transfer_hooks_observe_all_committed_rows_once_in_action_order() {
             .prepare_action(actor, action, None, ActionEntry::Fresh)
             .unwrap();
         let (outcome, _) = game
-            .commit_action_with_transfers(plan, None, false, &[(second, None)])
+            .commit_action_with_transfers(plan, None, false, &[stock(second, None)])
             .unwrap();
         let calls = host.0.lock().unwrap();
         let [(tick, facts)] = calls.as_slice() else {
@@ -466,4 +474,198 @@ fn batch_pickup_keeps_examined_ammunition_separate_and_merges_unknown_rows_in_or
     assert_eq!(game.known_projectile_bonus_view(actor, carried), known);
     assert_eq!(game.known_projectile_bonus_view(actor, larger), None);
     assert!(game.execute_next_intention().is_none());
+}
+
+#[test]
+fn queued_projectile_recovery_revalidates_both_batch_positions_after_restore() {
+    use crate::checkpoint::SharedState;
+    use crate::projectile_recovery::ProjectileClaims;
+    use crate::{IntentionOrigin, TransferBatch, TransferOperand, TransferTarget};
+
+    for recovery_first in [false, true] {
+        let (mut game, actor, at, spec) = fixture();
+        let peer = game
+            .spawn_actor(
+                Location {
+                    position: Position {
+                        x: 2,
+                        ..at.position
+                    },
+                    ..at
+                },
+                NonZeroU64::new(100).unwrap(),
+            )
+            .unwrap();
+        let other_firer = game
+            .spawn_actor(
+                Location {
+                    position: Position {
+                        x: 3,
+                        ..at.position
+                    },
+                    ..at
+                },
+                NonZeroU64::new(100).unwrap(),
+            )
+            .unwrap();
+        let pile = game
+            .place_item_stack(101, at, None, 2, spec.clone())
+            .unwrap();
+        let regular = game.place_item_stack(102, at, None, 3, spec).unwrap();
+        game.items
+            .edit(pile, |item| {
+                item.projectile_claims = ProjectileClaims::merged(
+                    &ProjectileClaims::landed(actor),
+                    ProjectileClaims::landed(other_firer),
+                )
+                .unwrap();
+            })
+            .unwrap();
+        let own = TransferOperand {
+            target: TransferTarget::Item(pile),
+            quantity: Some(1),
+        };
+        let normal = TransferOperand {
+            target: TransferTarget::Item(regular),
+            quantity: None,
+        };
+        let (rows, bit) = if recovery_first {
+            ([own, normal], 1)
+        } else {
+            ([normal, own], 2)
+        };
+        let batch = TransferBatch::new(true, rows.to_vec())
+            .unwrap()
+            .with_projectile_recovery_rows(NonZeroU64::new(bit))
+            .unwrap();
+        let action = Action::TransferBatch(batch);
+        let intention = game
+            .admit_intention(actor, action.clone(), IntentionOrigin::Human)
+            .unwrap();
+
+        let mut shared = SharedState::default();
+        let snapshot = serde_json::to_vec(&game.checkpoint(&mut shared)).unwrap();
+        let shared = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
+        let restore = || {
+            Game::restore_checkpoint(
+                serde_json::from_slice(&snapshot).unwrap(),
+                &shared,
+                game.content().clone(),
+            )
+            .unwrap()
+        };
+
+        let mut current = restore();
+        assert_eq!(game, current);
+        let executed = current.execute_next_intention().unwrap();
+        assert_eq!(executed.intention.id, intention);
+        assert_eq!(executed.action.as_ref(), Some(&action));
+        let outcome = executed.outcome.unwrap();
+        // A peer is also due now, so the scheduler clock need not advance to
+        // our next turn. The pickup charges this actor's own readiness once.
+        assert_eq!(current.actors[&actor].ready_at - outcome.at_tick, 50);
+        assert_eq!(outcome.additional_transfers.len(), 1);
+        assert_eq!(current.items[&pile].quantity, 1);
+        assert_eq!(
+            ProjectileClaims::quantity(&current.items[&pile].projectile_claims, other_firer),
+            1
+        );
+        assert_ne!(
+            current.items.get(&regular).map(|row| row.location),
+            Some(ItemLocation::Ground(at))
+        );
+
+        let mut stale = restore();
+        // Controlled interleaving: a normal split consumes the former owner's
+        // eligible arrow while preserving the same physical source identity.
+        let result = ItemId(stale.next_item_id);
+        stale
+            .apply_transfer(pile, result, 1, ItemLocation::Carried(peer))
+            .unwrap();
+        assert_eq!(stale.items[&pile].quantity, 1);
+        assert_eq!(
+            ProjectileClaims::quantity(&stale.items[&pile].projectile_claims, actor),
+            0
+        );
+        assert_eq!(
+            ProjectileClaims::quantity(&stale.items[&pile].projectile_claims, other_firer),
+            1
+        );
+        let before_items = stale.items.clone();
+        let before_tick = stale.tick();
+        let before_ready = stale.actors[&actor].ready_at;
+        let executed = stale.execute_next_intention().unwrap();
+        assert_eq!(executed.intention.id, intention);
+        assert_eq!(executed.action.as_ref(), Some(&action));
+        assert_eq!(executed.outcome, Err(GameError::ItemUnavailable));
+        assert_eq!(stale.items, before_items);
+        assert_eq!(stale.tick(), before_tick);
+        assert_eq!(stale.actors[&actor].ready_at, before_ready);
+        assert!(stale.execute_next_intention().is_none());
+
+        // If the private constraint is stripped, those unchanged operands
+        // are still a valid paid ordinary batch and take both ground sources.
+        let ordinary = Action::TransferBatch(TransferBatch::new(true, rows.to_vec()).unwrap());
+        stale
+            .admit_intention(actor, ordinary, IntentionOrigin::Human)
+            .unwrap();
+        let unguarded = stale.execute_next_intention().unwrap().outcome.unwrap();
+        assert_eq!(unguarded.additional_transfers.len(), 1);
+        assert!(stale
+            .items
+            .get(&pile)
+            .is_none_or(|row| row.location != ItemLocation::Ground(at)));
+    }
+}
+
+#[test]
+fn private_projectile_recovery_rows_require_explicit_quantity_and_physical_pickup() {
+    use crate::{TransferBatch, TransferOperand, TransferTarget};
+    let mask = NonZeroU64::new(1);
+    let exact = TransferOperand {
+        target: TransferTarget::Item(ItemId(1)),
+        quantity: Some(1),
+    };
+    let all = TransferOperand {
+        quantity: None,
+        ..exact
+    };
+    let touch = TransferOperand {
+        target: TransferTarget::ApparentObject(ActorId(2)),
+        quantity: Some(1),
+    };
+    assert!(TransferBatch::new(false, vec![exact])
+        .unwrap()
+        .with_projectile_recovery_rows(mask)
+        .is_none());
+    assert!(TransferBatch::new(true, vec![all])
+        .unwrap()
+        .with_projectile_recovery_rows(mask)
+        .is_none());
+    assert!(TransferBatch::new(true, vec![exact, touch])
+        .unwrap()
+        .with_projectile_recovery_rows(mask)
+        .is_none());
+    assert!(TransferBatch::new(true, vec![exact])
+        .unwrap()
+        .with_projectile_recovery_rows(NonZeroU64::new(2))
+        .is_none());
+    let full = (1..=64)
+        .map(|id| TransferOperand {
+            target: TransferTarget::Item(ItemId(id)),
+            ..exact
+        })
+        .collect();
+    let full = TransferBatch::new(true, full)
+        .unwrap()
+        .with_projectile_recovery_rows(NonZeroU64::new(1u64 << 63))
+        .unwrap();
+    assert!(full.requires_projectile_claim(63));
+    assert!(!full.requires_projectile_claim(0));
+
+    let accepted = serde_json::to_value(TransferBatch::new(true, vec![exact]).unwrap()).unwrap();
+    assert!(accepted.get("projectile_recovery_rows").is_none());
+    let mut invalid = accepted;
+    invalid["projectile_recovery_rows"] = serde_json::json!(2);
+    assert!(serde_json::from_value::<TransferBatch>(invalid).is_err());
 }

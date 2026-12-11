@@ -22,13 +22,16 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **86**, save format **91**, scenario format **38**,
+**Current formats:** protocol **87**, save format **92**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 91
-retains earlier floor maps across save and reopen. Protocol 86 adds the saved
-floor map list and a player marker when your character can orient by visible
-landmarks. Update client and server together. Finish existing format-90 saves
-with the [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/c44b094fcd5b944dd54f2d6aa7e2776517c2c70a/README.md#play-from-source).
+Unsupported identities are rejected rather than migrated. Protocol 87 adds
+opt-in auto-pickup settings. Save format 92 records queued auto-pickup batches
+and ownership of recoverable shots and throws. Update client and server together.
+Finish existing format-91 saves with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/28773dc0010487866dcbf7f3db3911dcfdc20c19/README.md#play-from-source).
+Save format 91 began retaining earlier floor maps across save and reopen.
+The saved floor map list shows a player marker when your character can
+orient by visible landmarks.
 Save format 90 reclaims charge knowledge for devices that no longer exist when
 Identify needs space, and records when the caster sees a staff of Light brighten
 the room. Save format 89 records when a visible target leaves melee reach before

@@ -284,9 +284,12 @@ pub(crate) mod saved_batch {
         struct Fields {
             taking: bool,
             rows: Vec<Row>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            projectile_recovery_rows: Option<std::num::NonZeroU64>,
         }
         Fields {
             taking: value.taking(),
+            projectile_recovery_rows: value.projectile_recovery_rows(),
             rows: value
                 .rows()
                 .iter()
@@ -311,8 +314,13 @@ pub(crate) mod saved_batch {
             taking: bool,
             #[serde(deserialize_with = "super::bounded_rows")]
             rows: Vec<Row>,
+            projectile_recovery_rows: Option<std::num::NonZeroU64>,
         }
-        let Fields { taking, rows } = crate::storage::schema::named_map(d)?;
+        let Fields {
+            taking,
+            rows,
+            projectile_recovery_rows,
+        } = crate::storage::schema::named_map(d)?;
         TransferBatch::new(
             taking,
             rows.into_iter()
@@ -327,6 +335,7 @@ pub(crate) mod saved_batch {
                 })
                 .collect(),
         )
+        .and_then(|batch| batch.with_projectile_recovery_rows(projectile_recovery_rows))
         .ok_or_else(|| serde::de::Error::custom("invalid saved transfer operands"))
     }
 }
@@ -335,4 +344,38 @@ fn required_option<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     Option::deserialize(d)
+}
+
+#[cfg(test)]
+mod projectile_recovery_tests {
+    use serde::{Deserialize, Serialize};
+    use std::num::NonZeroU64;
+    use tor_simulation::{ItemId, TransferBatch, TransferOperand, TransferTarget};
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct Saved(#[serde(with = "super::saved_batch")] TransferBatch);
+
+    #[test]
+    fn saved_batch_preserves_private_projectile_recovery_constraint() {
+        let row = TransferOperand {
+            target: TransferTarget::Item(ItemId(9)),
+            quantity: Some(1),
+        };
+        let ordinary = TransferBatch::new(true, vec![row]).unwrap();
+        let legacy = serde_json::to_value(Saved(ordinary.clone())).unwrap();
+        assert!(legacy.get("projectile_recovery_rows").is_none());
+        let guarded = Saved(
+            ordinary
+                .with_projectile_recovery_rows(NonZeroU64::new(1))
+                .unwrap(),
+        );
+        let mut value = serde_json::to_value(&guarded).unwrap();
+        assert_eq!(value["projectile_recovery_rows"], 1);
+        assert_eq!(
+            serde_json::from_value::<Saved>(value.clone()).unwrap(),
+            guarded
+        );
+        value["projectile_recovery_rows"] = serde_json::json!(2);
+        assert!(serde_json::from_value::<Saved>(value).is_err());
+    }
 }

@@ -90,6 +90,7 @@ impl Game {
                 item.quantity = 1;
                 item.condition = condition;
                 item.location = crate::ItemLocation::Carried(actor);
+                item.projectile_claims = None;
             })?;
         }
         let sources = equipment
@@ -176,7 +177,8 @@ impl Game {
             .ok_or(Rejected)?;
         self.items
             .edit(item, |item| {
-                item.location = crate::ItemLocation::Carried(actor)
+                item.location = crate::ItemLocation::Carried(actor);
+                item.projectile_claims = None;
             })
             .ok_or(ItemUnavailable)?;
         self.capture_equip_allocation(actor, item, slot)

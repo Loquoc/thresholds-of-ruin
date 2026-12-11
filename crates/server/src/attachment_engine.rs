@@ -23,6 +23,7 @@ impl Engine {
             entry: record.entry.clone(),
             duplicate: true,
             intention_failure: None,
+            pickup_landing: None,
         }))
     }
 
@@ -128,6 +129,7 @@ impl Engine {
             entry,
             duplicate: false,
             intention_failure: None,
+            pickup_landing: None,
         })
     }
     pub(crate) fn attachment_bytes(
