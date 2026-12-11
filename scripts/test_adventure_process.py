@@ -517,7 +517,7 @@ class AdventureProcesses(ProcessTestCase):
         player, welcome = self.adventure()
         self.assertIn("ruin scout", welcome)
         self.assertEqual(
-            "You set off east, but the ruin scout bars the way.\n> ",
+            "You set off east, but the way is blocked.\n> ",
             self.say(player, "east"),
         )
         fight = []

@@ -1,6 +1,7 @@
 """Backend travel through actual server, text observer, headless and native ASCII."""
 import json
 import os
+import shutil
 import subprocess
 import sqlite3
 from pathlib import Path
@@ -8,10 +9,12 @@ import time
 import threading
 import unittest
 import tempfile
+import tomllib
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from process_harness import ProcessTestCase, SPECTATOR_TOKEN, non_graphical, read_capture
+from arena_matrix import toml_source
+from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, non_graphical, read_capture
 from stream_relay import StreamRelay
 
 
@@ -28,6 +31,51 @@ class TravelJournalProcesses(ProcessTestCase):
         self.assertIsNone(current["error"])
         self.assertEqual(current["travel"], terminal["travel"])
         return current
+
+    def test_adventure_does_not_blame_the_off_route_door_closer(self):
+        package = self.directory / "door-closure-travel"
+        shutil.copytree(ROOT / "scenarios/tests/magic-items", package)
+        manifest = tomllib.loads((package / "scenario.toml").read_text(encoding="utf-8"))
+        region = package / "regions/1.toml"
+        layout = tomllib.loads(region.read_text(encoding="utf-8"))
+        closer = {**manifest["characters"][0]["creature"], "name": "partner",
+                  "corpse_identity": "item.corpse.fixture.partner"}
+        layout["actors"] = [{"id": 2, "at": [2, 3, 0], "turn_ticks": 1000,
+                             "controller": "external", "creature": closer}]
+        layout["doors"] = [{"id": 1, "at": [3, 2, 0], "open": True, "height": 2}]
+        region.write_text(toml_source(layout), encoding="utf-8")
+        checked = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+        self.server(scenario=package)
+        peer, peer_before = self.client(actor=2, omit_memory=True)
+        spectator, before = self.client(SPECTATOR_TOKEN, observe=True, omit_memory=True)
+        door, = [cell["door"] for cell in peer_before["state"]["observation"]["visible_cells"]
+                 if cell.get("door") and cell["door"]["open"] and cell["position"]["z"] == 0]
+        self.assertTrue(door["reachable"])
+        self.assertTrue(any(row["name"] == "partner"
+                            for row in before["state"]["observation"]["visible_actors"]))
+        text, _ = self.adventure()
+        # Player 1 is due first. The partner's normal close runs after the first
+        # Travel step. Their longer recovery lets the traveller's next turn
+        # stop the journey without yielding the Adventure command prematurely.
+        accepted = self.command(peer, {"type": "act", "action": {
+            "type": "set_door", "door": door["id"], "open": False,
+        }})
+        self.assertIsNone(accepted["error"])
+        told = self.say(text, "go east")
+        current = self.terminal(spectator)
+        self.assertEqual(current["travel"]["phase"], "blocked")
+        self.assertEqual(current["travel"]["completed_steps"], "1")
+        final = current["state"]["observation"]
+        self.assertTrue(any(cell.get("door") and not cell["door"]["open"]
+                            for cell in final["visible_cells"]))
+        self.assertTrue(any(row["name"] == "partner" and row["position"]["y"] != 0
+                            for row in final["visible_actors"]))
+        self.assertIn("the way is blocked", told)
+        self.assertIn("door to the east swings shut", told)
+        self.assertNotIn("bars the way", told)
 
     def test_backend_steps_have_private_admission_linked_execution_and_durable_history(self):
         server = self.server(scenario="travel")

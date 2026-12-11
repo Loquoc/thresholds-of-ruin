@@ -172,7 +172,6 @@ fn told(beat: &Beat) -> bool {
             | Beat::ItemBegan(_)
             | Beat::Journey { .. }
             | Beat::Hp { .. }
-            | Beat::Barred(_)
             | Beat::Spotted { .. }
             | Beat::Resync
     )
@@ -665,18 +664,7 @@ fn episode(teller: &mut Teller, e: &Episode) {
                     }
                 }
                 TravelPhase::Blocked => {
-                    // Who's in the way is found once the journey has ended.
-                    let barred = e.beats.iter().find_map(|b| match b {
-                        Beat::Barred(figure) => Some(figure.clone()),
-                        _ => None,
-                    });
-                    match barred {
-                        Some(figure) => {
-                            let who = teller.the(&figure);
-                            teller.say(format!("{intent}, but {who} bars the way"));
-                        }
-                        None => teller.say(format!("{intent}, but the way is blocked")),
-                    }
+                    teller.say(format!("{intent}, but the way is blocked"));
                     tell(teller, travel);
                 }
                 TravelPhase::DecisionRequired => {
@@ -968,7 +956,6 @@ fn tell(teller: &mut Teller, beats: &[Beat]) {
             | Beat::ItemBegan(_)
             | Beat::Journey { .. }
             | Beat::Hp { .. }
-            | Beat::Barred(_)
             | Beat::Spotted { .. }
             | Beat::Resync => {}
         }
@@ -1092,30 +1079,6 @@ mod tests {
                 End::Stopped(TravelPhase::Blocked)
             )]),
             "You head toward the copper token, intent on picking it up, but the way is blocked."
-        );
-    }
-
-    #[test]
-    fn whoever_bars_a_blocked_way_is_named() {
-        // As the turn records them: the journey ends, then who's in the way.
-        let journey = vec![
-            Beat::Journey {
-                phase: TravelPhase::Blocked,
-            },
-            Beat::Barred(scout()),
-        ];
-        assert_eq!(
-            told(vec![episode(
-                Goal::Go {
-                    direction: Direction::West,
-                    destination: "x".into()
-                },
-                "west",
-                true,
-                journey,
-                End::Stopped(TravelPhase::Blocked)
-            )]),
-            "You set off west, but the ruin scout bars the way."
         );
     }
 
