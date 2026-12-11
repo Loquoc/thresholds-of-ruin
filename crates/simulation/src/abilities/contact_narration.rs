@@ -3,13 +3,11 @@ use super::{EffectRecipient, Outcome, ResolvedEffect};
 use crate::attributes::Attribute;
 use crate::lifecycle::PublishedResolution;
 use crate::perception::ActorReferenceKind;
-use crate::rules::{AbilityDef, Interaction, Reach, StrikeSource};
+use crate::rules::AbilityDef;
 use crate::{Game, GameError};
 
 pub(super) fn is_natural_bite(definition: &AbilityDef) -> bool {
-    definition.interaction == Interaction::HostileToTarget
-        && matches!(definition.reach, Reach::Melee)
-        && matches!(definition.strikes, StrikeSource::NaturalMelee { .. })
+    definition.is_hostile_natural_melee()
         && definition
             .tags
             .iter()

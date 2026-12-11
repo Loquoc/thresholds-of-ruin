@@ -57,6 +57,15 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Natural melee presentation is not effect evidence
+
+The seed-42 Aquator encounter disclosed a neutral flash even on a miss.
+Actual armor loss and wearer-only History verify corrosion independently:
+a rusting contact and a zero-damage contact at the armor floor carry
+identical primary results. The regression checks real Outcome frames;
+authored contact visuals must remain. Preserve the private event while
+removing the false public cue, and test source-free reopening separately.
+
 ## Melee interruption is not a miss
 
 The released server gave a generic failed-action update when a visible target

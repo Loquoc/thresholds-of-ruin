@@ -12,6 +12,10 @@ fn at(x: i32, y: i32) -> Location {
     }
 }
 fn fixture() -> Game {
+    fixture_with_abilities(|_| {})
+}
+
+fn fixture_with_abilities(configure: impl FnOnce(&mut Vec<crate::rules::AbilityDef>)) -> Game {
     let species = crate::test_creatures::species();
     let species_id = species.id.clone();
     let mut invisible =
@@ -78,6 +82,7 @@ fn fixture() -> Game {
     flash.basic_attack = false;
     rules.constants.default_abilities.push(flash.id.clone());
     rules.abilities.push(flash);
+    configure(&mut rules.abilities);
     rules.conditions.push(serde_json::from_value(serde_json::json!({
         "id":"event_detecting", "family":"event_detecting", "name":"Detecting",
         "lifecycle":"timed", "timing":{"kind":"actor_active","on_expiry":{"kind":"remove"}},
@@ -2318,6 +2323,114 @@ fn sealed_observation_scene_preserves_geometry_without_actor_classification() {
         game.capture_observation_scene_shared(observer).unwrap(),
         *game.capture_commit_event_facts(observer).unwrap().scene()
     );
+}
+
+#[test]
+fn contact_flash_filter_keeps_frozen_evidence_and_specific_effects() {
+    let mut game = fixture_with_abilities(|abilities| {
+        let base = abilities
+            .iter()
+            .find(|definition| definition.basic_attack)
+            .unwrap()
+            .clone();
+        for (name, style) in [
+            ("plain_contact", None),
+            ("styled_contact", Some("fixture.cold")),
+        ] {
+            let mut definition = base.clone();
+            definition.id = AbilityId::new(name).unwrap();
+            definition.basic_attack = false;
+            definition.interaction = crate::rules::Interaction::HostileToTarget;
+            definition.reach = crate::rules::Reach::Melee;
+            definition.strikes = crate::rules::StrikeSource::NaturalMelee {
+                additional_riders: Vec::new(),
+            };
+            definition.effect_style = style.map(str::to_owned);
+            definition.effect_visual = crate::rules::EffectVisual::Neutral;
+            abilities.push(definition);
+        }
+    });
+
+    for (name, cue, delivery, visible) in [
+        (
+            "plain_contact",
+            EffectCue::Neutral,
+            EffectDelivery::Target,
+            false,
+        ),
+        (
+            "plain_contact",
+            EffectCue::Status,
+            EffectDelivery::Target,
+            true,
+        ),
+        (
+            "plain_contact",
+            EffectCue::Neutral,
+            EffectDelivery::Ray,
+            true,
+        ),
+        (
+            "styled_contact",
+            EffectCue::Neutral,
+            EffectDelivery::Target,
+            true,
+        ),
+        (
+            "event_flash",
+            EffectCue::Neutral,
+            EffectDelivery::Target,
+            true,
+        ),
+    ] {
+        game.host_region_continuation = true;
+        game.begin_event_batch().unwrap();
+        let origin = game.capture_spatial_effect_origin(ActorId(1)).unwrap();
+        game.publish_spatial_effect(
+            SpatialEffect {
+                actor: ActorId(1),
+                target: Some(ActorId(2)),
+                source: SpatialEffectSource::Ability(AbilityId::new(name).unwrap()),
+                source_disclosure: SourceAbilityDisclosure::Public,
+                tick: game.tick,
+                timing: EffectTiming::Instant,
+                appearance: EffectAppearance::Flash,
+                object_origin: None,
+                delivery,
+                cue,
+                segments: vec![vec![at(2, 1)]],
+            },
+            origin,
+        )
+        .unwrap();
+        game.seal_participant_events().unwrap();
+        game.host_region_continuation = false;
+        let witness = game.event_observation_witness();
+        capture(&mut game, ActorId(2), &witness);
+        game.seal_event_observations().unwrap();
+        assert!(game.event_receipts_valid());
+        assert!(matches!(
+            game.event_log.last(),
+            Some(CombatEvent::Effect { .. })
+        ));
+        let row = &game.event_receipts.observers[&ActorId(2)];
+        assert!(row
+            .entries
+            .iter()
+            .any(|receipt| receipt.index + 1 == game.event_log.len()));
+        let disclosed = events(&game, ActorId(2));
+        assert_eq!(
+            disclosed
+                .iter()
+                .any(|event| matches!(event, DisclosedCombatEvent::Effect { .. })),
+            visible,
+            "{name} {cue:?} {delivery:?}"
+        );
+        let reopened = restored(&game);
+        assert_eq!(reopened.event_log, game.event_log);
+        assert_eq!(reopened.event_receipts, game.event_receipts);
+        assert_eq!(events(&reopened, ActorId(2)), disclosed);
+    }
 }
 
 #[test]
