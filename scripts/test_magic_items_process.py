@@ -370,13 +370,14 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         pending = interactions(self.act(player, {"type": "read", "item": scroll["id"]}))["identification"]
         self.assertIsNone(self.act(player, {"type": "identify", "choice": pending["choice"],
                                              "item": known["id"]})["error"])
+        self.snapshot(peer)
+        own_at, peer_at = len(player.transcript), len(peer.transcript)
         for count in (2, 1, 0):
             paid = self.recorded_action(player, {"type": "zap", "item": known["id"],
                                                  "aim": {"kind": "direction", "direction": "east"}})
             self.assertEqual(charges(paid, known["id"]), count)
         self.assertIsNone(charges(paid, twin["id"]))
-        self.snapshot(peer)  # Drain prior collected evidence before isolating the two new receipts.
-        own_at, peer_at = len(player.transcript), len(peer.transcript)
+        self.snapshot(peer)  # Consume the preparation outcomes before the transfer outcomes.
         self.assertIsNone(self.act(player, {"type": "drop", "item": known["id"]})["error"])
         self.assertIsNone(self.act(player, {"type": "take", "item": known["id"]})["error"])
         self.snapshot(peer)
@@ -392,15 +393,17 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                 if body.get("type") != "outcome":
                     continue
                 for fact in body["facts"]["facts"]:
-                    if fact.get("kind") == "own_action" and fact["event"].get("type") in ("dropped", "taken"):
+                    if fact.get("kind") == "own_action" and fact["event"].get("type") in ("item_started", "dropped", "taken"):
                         result.append((message, fact["event"]["type"],
                                        (fact["name"] or {}).get("last_known_charges")))
             return result
         owner_messages = item_receipts(player, own_at)
-        self.assertEqual([row[1:] for row in owner_messages], [("dropped", 0), ("taken", 0)])
+        # A real prepared Zap carries its name but not a transfer charge label.
+        starts = [("item_started", None)] * 3
+        self.assertEqual([row[1:] for row in owner_messages], starts + [("dropped", 0), ("taken", 0)])
         self.assertEqual([row[1:] for row in item_receipts(peer, peer_at)],
-                         [("dropped", None), ("taken", None)])
-        self.known_zero_pickup_sample = owner_messages[1][0]
+                         starts + [("dropped", None), ("taken", None)])
+        self.known_zero_pickup_sample = owner_messages[-1][0]
 
     @non_graphical
     def test_script_named_wand_receipts(self):

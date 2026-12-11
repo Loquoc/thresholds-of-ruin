@@ -78,7 +78,7 @@ pub enum OutcomeNameFallback {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutcomeName {
-    /// Event-time private presentation fact, independent of actual charge balance.
+    /// Private transfer label captured at commit, not the actual charge balance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_known_charges: Option<u16>,
     pub text: String,
@@ -590,20 +590,23 @@ fn ground_outcome_name(view: &Observation, item: &GroundItemView) -> OutcomeName
 /// Preserve the exact name source used by own-action narration. No labels or
 /// fallback words are rendered here; absence is distinct from an empty name.
 pub fn outcome_action_name(event: &Event, view: &Observation) -> Option<OutcomeName> {
-    let inventory = |id, fallback| {
+    let inventory = |id, include_charge: bool| {
         view.inventory
             .iter()
             .find(|item| item.id == id)
             .map(|item| OutcomeName {
-                last_known_charges: observation_charge(view, item.id),
+                last_known_charges: include_charge
+                    .then(|| observation_charge(view, item.id))
+                    .flatten(),
                 text: item.name.clone(),
-                fallback,
+                fallback: OutcomeNameFallback::Item,
             })
     };
     match event {
-        Event::ItemStarted { action } => ItemWorkKind::from_action(action)
-            .and_then(|(_, item)| inventory(item, OutcomeNameFallback::Item)),
-        Event::Taken { result, .. } => inventory(*result, OutcomeNameFallback::Item),
+        Event::ItemStarted { action } => {
+            ItemWorkKind::from_action(action).and_then(|(_, item)| inventory(item, false))
+        }
+        Event::Taken { result, .. } => inventory(*result, true),
         Event::Dropped { result, .. } => view
             .ground_items
             .iter()
@@ -624,20 +627,21 @@ pub fn outcome_action_name(event: &Event, view: &Observation) -> Option<OutcomeN
 }
 
 fn compact_action_name(event: &Event, view: &OutcomeObservation) -> Option<OutcomeName> {
-    let inventory = |id, fallback| {
+    let inventory = |id, include_charge: bool| {
         view.inventory
             .iter()
             .find(|item| item.id == id)
             .map(|item| OutcomeName {
-                last_known_charges: item.last_known_charges,
+                last_known_charges: include_charge.then_some(item.last_known_charges).flatten(),
                 text: item.name.clone(),
-                fallback,
+                fallback: OutcomeNameFallback::Item,
             })
     };
     match event {
-        Event::ItemStarted { action } => ItemWorkKind::from_action(action)
-            .and_then(|(_, item)| inventory(item, OutcomeNameFallback::Item)),
-        Event::Taken { result, .. } => inventory(*result, OutcomeNameFallback::Item),
+        Event::ItemStarted { action } => {
+            ItemWorkKind::from_action(action).and_then(|(_, item)| inventory(item, false))
+        }
+        Event::Taken { result, .. } => inventory(*result, true),
         Event::Dropped { result, .. } => view
             .ground_items
             .iter()
@@ -953,11 +957,7 @@ impl OutcomeFacts {
                             ..
                         }),
                     ..
-                } if !matches!(
-                    event,
-                    Event::Taken { .. } | Event::Dropped { .. } | Event::ItemStarted { .. }
-                ) =>
-                {
+                } if !matches!(event, Event::Taken { .. } | Event::Dropped { .. }) => {
                     return Err(InvalidState::InvalidCombat);
                 }
                 OutcomeFact::OwnAction {
@@ -1930,7 +1930,7 @@ mod tests {
     }
 
     #[test]
-    fn remembered_charge_annotation_requires_an_item_action() {
+    fn remembered_charge_annotation_requires_a_transfer() {
         let before = observation();
         let mut exam = OutcomeFacts::capture(&before, &before, Some(&Event::Waited));
         let OutcomeFact::OwnAction { name, .. } = &mut exam.facts[0] else {
@@ -1944,6 +1944,16 @@ mod tests {
         assert_eq!(exam.validate(), Err(InvalidState::InvalidCombat));
 
         let item = ItemTarget::from_digest([1; 32]);
+        let OutcomeFact::OwnAction { event, .. } = &mut exam.facts[0] else {
+            unreachable!();
+        };
+        *event = Event::ItemStarted {
+            action: Action::Zap {
+                item,
+                aim: DeviceAim::SelfTarget {},
+            },
+        };
+        assert_eq!(exam.validate(), Err(InvalidState::InvalidCombat));
         let OutcomeFact::OwnAction { event, .. } = &mut exam.facts[0] else {
             unreachable!();
         };
