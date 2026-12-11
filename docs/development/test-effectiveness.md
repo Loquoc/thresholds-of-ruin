@@ -2751,3 +2751,12 @@ remembered fact about an unidentified item. The process fixture must not reuse
 an opaque target issued to a prior attachment. Drop the known device before
 ending that attachment, then verify an ordinary Text Look and Take after
 reconnecting.
+
+### Blocked Travel in the fight transcript
+
+Selected Linux process CI caught one stale wording expectation: the fight
+fixture still named the scout as the blocker. The client now keeps an
+unspecified Travel failure neutral. Only that exact line changed in the
+fixture; the ordinary attack, death narration, and corpse pickup checks
+remain. The separate two-player door fixture still proves the off-route
+door closer is not blamed.
