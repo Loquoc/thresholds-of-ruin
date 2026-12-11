@@ -309,8 +309,14 @@ class AsciiInteractionProcesses(ProcessTestCase):
         self.assertEqual(foot_cell(dropped), foot_cell(first))
         waited = press("space", "wait")
         self.assertEqual(stock(waited), (0, 8), "standing still must not pick up the dropped stack")
-        self.assertGreater(int(view(waited)["tick"]), int(view(dropped)["tick"]))
-        self.assertEqual(foot_cell(press("Left", "left")), foot_cell(initial))
+        # A quiet Wait can deliver its committed outcome without a new picture.
+        # Check that outcome rather than the retained picture's clock.
+        self.assertNotIn("Time passes.", dropped["narration"])
+        self.assertEqual(waited["narration"].count("Time passes."), 1)
+        self.assertEqual(foot_cell(waited), foot_cell(dropped))
+        departed = press("Left", "left")
+        self.assertEqual(foot_cell(departed), foot_cell(initial))
+        self.assertEqual(stock(departed), (0, 8), "leaving must not pick up the stack either")
         returned = settled(press("Right", "right"), (8, 0))
         self.assertEqual(foot_cell(returned), foot_cell(first))
 
