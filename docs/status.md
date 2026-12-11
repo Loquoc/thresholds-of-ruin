@@ -22,11 +22,15 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **87**, save format **92**, scenario format **38**,
+**Current formats:** protocol **88**, save format **93**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Protocol 87 adds
-opt-in auto-pickup settings. Save format 92 records queued auto-pickup batches
-and ownership of recoverable shots and throws. Update client and server together.
+Unsupported identities are rejected rather than migrated. Protocol 88 and save
+format 93 retain the private reason a queued manual pickup failed because the
+inventory stack could not hold it. Update client and server together. Finish
+existing format-92 saves with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/d86377c80b720fe2125b75026f03d7a15d0e97ec/README.md#play-from-source).
+Save format 92 recorded queued
+auto-pickup batches and ownership of recoverable shots and throws.
 Finish existing format-91 saves with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/28773dc0010487866dcbf7f3db3911dcfdc20c19/README.md#play-from-source).
 Save format 91 began retaining earlier floor maps across save and reopen.

@@ -523,6 +523,31 @@ pub enum FailureCause {
     HostRollback,
 }
 
+/// Proven, disclosed detail from a committed manual intention failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordedRefusal {
+    PickupStackCapacity,
+}
+
+impl RecordedRefusal {
+    pub(crate) fn player_message(self) -> &'static str {
+        match self {
+            Self::PickupStackCapacity => {
+                "The destination stack cannot hold the selected amount. Try a smaller amount."
+            }
+        }
+    }
+
+    pub(crate) fn applies_to(self, work: AdmittedWork<'_>) -> bool {
+        match self {
+            Self::PickupStackCapacity => {
+                matches!(work, AdmittedWork::Human(Action::TransferBatch(batch)) if batch.taking())
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JournalContent {
@@ -565,6 +590,8 @@ pub enum JournalContent {
         admission: EntryId,
         intention: tor_simulation::IntentionId,
         cause: FailureCause,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refusal: Option<RecordedRefusal>,
     },
     /// A backend decision admitted without an authenticated RPC or chosen action.
     AutonomousIntentionAdmitted {

@@ -537,7 +537,7 @@ impl Service {
                 self.start_travel(caller, result, &destination, visible_entry)?;
             }
             HistoryContent::Wizard { rewind, .. } => self.reset_after_wizard(*rewind),
-            HistoryContent::Narration {} => {
+            HistoryContent::Narration {} | HistoryContent::PrivateNarration { .. } => {
                 unreachable!("history-only records do not become command receipts");
             }
             HistoryContent::Annotation { .. } => self.annotation_update(&visible_entry),

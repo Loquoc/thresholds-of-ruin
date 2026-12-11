@@ -19,17 +19,151 @@ def lifecycle(frame, identity, phase):
             and status.get("intention") == identity and status.get("phase") == phase)
 
 
-def paged_history(test, client, before=None):
+def paged_history(test, client, before=None, *, raw=False):
     client.write(json.dumps({"type": "request", "request": {
         "type": "history", "before": before, "limit": 50}}))
     page = test.frame(client, lambda frame: (frame.get("message") or {}).get("type") == "history")
     # Do not let this request's Ready satisfy the next command's wait.
     ready = test.frame(client, lambda frame: frame["type"] == "ready")
     test.assertIsNone(ready["error"])
-    return page["message"]["page"]["entries"]
+    message = page["message"]
+    return message if raw else message["page"]["entries"]
 
 
 class IntentionProcesses(ProcessTestCase):
+    def test_refusal_is_recorded_and_replays_without_a_checkpoint(self):
+        self.check_refusal(0)
+
+    def test_refusal_is_recorded_and_reopens_from_a_checkpoint(self):
+        self.check_refusal(1)
+
+    def check_refusal(self, interval, *, verify_text=True):
+        from contextlib import closing
+
+        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, LARGE_PILE, fixture
+        from utility_potions_package import observation
+
+        data = fixture()
+        package = self.directory / "pickup-capacity"
+        (package / "regions").mkdir(parents=True)
+        (package / "scenario.toml").write_text(toml_source(data["manifest"]), encoding="utf-8")
+        (package / "regions/1.toml").write_text(toml_source(data["regions"][0]), encoding="utf-8")
+        (package / "rules.toml").write_text(data["rules"], encoding="utf-8")
+        result = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        server = self.server("--checkpoint-interval", interval, scenario=package, seed=42)
+        player, initial = self.client()
+        watcher, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        walked = self.act(player, {"type": "move", "direction": "east"})
+        self.assertIsNone(walked["error"])
+        current = self.request(player, {"type": "observe"})
+        if not (current["readiness"]["admission"] and observation(current)["ready"]):
+            current = self.frame(player, lambda f: f.get("state") is not None
+                                 and f["readiness"]["admission"] and observation(f)["ready"])
+        before = observation(current)
+        self.assertGreater(int(before["tick"]), int(observation(initial)["tick"]))
+        self.assertEqual([i["quantity"] for i in before["inventory"]], ["2"])
+        piles = [r["item"] for r in before["ground_items"] if r["reachable"]]
+        self.assertEqual([i["quantity"] for i in piles], [str(LARGE_PILE)] * 2)
+        before_admission_refusal = paged_history(self, player)
+        denied = self.command(player, {"type": "act", "action": {
+            "type": "take_batch",
+            "selection": [{"item": piles[0]["id"], "quantity": str(LARGE_PILE + 1)}],
+        }})
+        self.assertIn("selected quantity is unavailable", denied["error"])
+        self.assertEqual(denied["intentions"], [])
+        self.assertEqual(paged_history(self, player), before_admission_refusal,
+                         "a command rejected before admission must not create a failed action")
+        start = len(player.transcript)
+        accepted = self.command(player, {"type": "act", "action": {
+            "type": "take_batch", "selection": [{"item": i["id"], "quantity": None} for i in piles],
+        }})
+        self.assertIsNone(accepted["error"])
+        queued, = accepted["intentions"]
+        self.assertEqual(queued["phase"], "queued")
+        failed = self.frame(player, lambda f: lifecycle(f, queued["intention"], "failed"))
+        self.assertEqual(failed["intentions"], [])
+        error = self.frame(player, lambda f: (f.get("message") or {}).get("type") == "error")
+        self.assertEqual(error["message"]["message"], CAPACITY_MESSAGE)
+        after = self.request(player, {"type": "observe"})
+        for field in ("position", "tick", "inventory", "ground_items"):
+            self.assertEqual(observation(after)[field], before[field])
+        owner_history = paged_history(self, player)
+        watched_history = paged_history(self, watcher)
+        self.assertEqual(
+            [row.get("narration") for row in owner_history
+             if CAPACITY_MESSAGE in row.get("narration", [])],
+            [[CAPACITY_MESSAGE]], "the live refusal must appear once in player History",
+        )
+        move, refusal = owner_history
+        self.assertEqual(move["content"]["action"]["type"], "move")
+        self.assertEqual(watched_history, [move])
+        self.assertEqual(refusal["author"], {"type": "backend", "component": "scheduler"})
+        self.assertEqual(refusal["audience"], "private")
+        self.assertEqual(refusal["content"], {"type": "private_narration", "recipient": "local"})
+
+        def page(observer, scope, before):
+            observer.write(json.dumps({"type": "request", "request":
+                scope | {"before": before, "limit": 1}}))
+            result = self.frame(observer, lambda f: (f.get("message") or {}).get("type")
+                                in ("history", "error"))
+            ready = self.frame(observer, lambda f: f["type"] == "ready")
+            message = result["message"]
+            if message["type"] == "error":
+                self.assertIsNotNone(ready["error"])
+                return message["code"], message["message"]
+            self.assertIsNone(ready["error"])
+            return message["page"]
+
+        for scope in ({"type": "history"}, {"type": "history_branch", "branch": after["branch"]}):
+            self.assertEqual(page(player, scope, None),
+                             {"entries": [refusal], "older_before": refusal["id"]})
+            self.assertEqual(page(player, scope, refusal["id"]),
+                             {"entries": [move], "older_before": None})
+            self.assertEqual(page(watcher, scope, None), {"entries": [move], "older_before": None})
+            unrelated = refusal["id"][:-1] + ("a" if refusal["id"][-1] != "a" else "b")
+            self.assertEqual(page(watcher, scope, refusal["id"]), page(watcher, scope, unrelated))
+        note = self.command(player, {"type": "annotate", "audience": "actor",
+                            "anchor": {"type": "entry", "id": refusal["id"]},
+                            "text": "Do not publish a private refusal as an annotation."})
+        self.assertIsNotNone(note["error"])
+        self.assertEqual(paged_history(self, player), owner_history)
+        self.assertNotIn(CAPACITY_MESSAGE, "\n".join(watcher.transcript))
+        self.assertEqual(sum(CAPACITY_MESSAGE in line for line in player.transcript[start:] if
+                             (json.loads(line).get("message") or {}).get("type") == "error"), 1)
+        self.flush_save()
+        player.stop(save=False)
+        watcher.stop(save=False)
+        server.stop(save=False)
+        with closing(sqlite3.connect(self.save)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM checkpoint").fetchone(), (int(interval > 0),))
+            from checkpoint_payload import read_records
+            failure, = [r["entry"]["content"] for r in read_records(db)
+                        if r["entry"]["content"]["type"] == "intention_failed"]
+            self.assertEqual(failure.get("refusal"), "pickup_stack_capacity",
+                             "A paid walk followed by a refused pickup retains one typed cause")
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", interval, scenario="two-room", seed=None)
+        restored, read = self.client()
+        self.assertDisclosedStateEqual(read["state"], after["state"])
+        self.pickup_refusal_history_sample = paged_history(self, restored, raw=True)
+        self.assertEqual(self.pickup_refusal_history_sample["page"]["entries"], owner_history)
+        self.assertEqual(read["history"], owner_history)
+        restored_watcher, watch_read = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertEqual(watch_read["history"], [move])
+        self.assertEqual(paged_history(self, restored_watcher), [move])
+        self.assertFalse(read["state"]["wizard_game"])
+        if not verify_text:
+            return
+        for token, expected in ((None, 1), (SPECTATOR_TOKEN, 0)):
+            args = ["--script", "--observe", "--connect", self.address]
+            text = self.launch("tor-client-text", args, **({"token": token} if token else {}))
+            text.until(lambda line: line == "Ready.")
+            lines = text.command("history")
+            self.assertEqual(lines.count(CAPACITY_MESSAGE), expected)
+            text.stop(save=False)
+
     def test_decimal_readiness_revisions_cross_digit_boundaries_in_real_play(self):
         self.server(scenario="two-room")
         player, initial = self.client()

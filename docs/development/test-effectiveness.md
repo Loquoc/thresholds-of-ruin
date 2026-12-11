@@ -184,6 +184,12 @@ before selecting both piles and checks the refusal on the presented frame.
 Neither the movement nor any item is rolled back or transferred by the
 refusal. This does not qualify automatic pickup or projectile provenance.
 
+The same capacity fixture exposed a separate History gap: both actual-process
+methods failed on the missing line after a genuine queued refusal, not on
+setup or the live message. Independent controls cover pre-admission rejection,
+source-free checkpoint and journal recovery, and a control handoff without
+showing the explanation or its cursor to a same-account spectator.
+
 ## Saved map height and refresh navigation
 
 On a multi-tile chart, changing height jumped from the eastern tile to the

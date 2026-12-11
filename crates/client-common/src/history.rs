@@ -14,7 +14,9 @@ pub fn text(entry: &HistoryEntry) -> String {
         return text;
     }
     match &entry.content {
-        HistoryContent::Narration {} => "No narration was recorded.".into(),
+        HistoryContent::Narration {} | HistoryContent::PrivateNarration { .. } => {
+            "No narration was recorded.".into()
+        }
         HistoryContent::PlaceRenamed { name, .. } => format!("Place named {}.", name),
         HistoryContent::Travel { .. } => "Travel requested.".into(),
         HistoryContent::Wizard { summary, .. } => summary.clone(),

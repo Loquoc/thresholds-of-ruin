@@ -1,6 +1,7 @@
 //! Derived journal lookup and privacy-scoped pagination. The archive remains
 //! authoritative; positions are stable because retained records are append-only.
-use crate::journal::JournalEntry;
+use crate::engine::Record;
+use crate::journal::{IntentionChange, JournalContent, JournalEntry};
 use std::collections::BTreeMap;
 use tor_protocol::{ActorId, Audience, Author, BranchId, EntryId};
 
@@ -8,6 +9,7 @@ use tor_protocol::{ActorId, Audience, Author, BranchId, EntryId};
 struct Scope {
     public: Vec<usize>,
     private: BTreeMap<String, Vec<usize>>,
+    refusals: BTreeMap<String, Vec<usize>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -18,6 +20,14 @@ pub(crate) struct HistoryIndex {
     resolutions: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
     ends: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
     branches: BTreeMap<String, BTreeMap<ActorId, Scope>>,
+    resume_by_branch: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Viewer<'a> {
+    pub actor: ActorId,
+    pub user: &'a str,
+    pub player: bool,
 }
 
 fn branch_mut<'a, V: Default>(map: &'a mut BTreeMap<String, V>, branch: &str) -> &'a mut V {
@@ -40,13 +50,15 @@ impl HistoryIndex {
     pub fn rebuild_records(records: &[crate::engine::Record]) -> Self {
         let mut index = Self::default();
         for (position, record) in records.iter().enumerate() {
-            index.append_record(record, position);
+            index.append_record(record, &records[..position]);
         }
         index
     }
 
-    pub fn append_record(&mut self, record: &crate::engine::Record, position: usize) {
+    pub fn append_record(&mut self, record: &Record, preceding: &[Record]) {
+        let position = preceding.len();
         self.append(&record.entry, position);
+        self.index_player_refusal(record, preceding);
         if record.entry.audience != Audience::Actor {
             return;
         }
@@ -63,6 +75,60 @@ impl HistoryIndex {
             if scope.public.last() != Some(&position) {
                 scope.public.push(position);
             }
+        }
+    }
+
+    fn index_player_refusal(&mut self, record: &Record, preceding: &[Record]) {
+        let entry = &record.entry;
+        match &entry.content {
+            JournalContent::IntentionChanged {
+                intention,
+                change: IntentionChange::Resumed,
+                ..
+            } => {
+                branch_mut(&mut self.resume_by_branch, &entry.branch.0)
+                    .insert(*intention, preceding.len());
+            }
+            JournalContent::IntentionFailed {
+                admission,
+                intention,
+                refusal: Some(_),
+                ..
+            } => {
+                let resume = self
+                    .resume_by_branch
+                    .get_mut(&entry.branch.0)
+                    .and_then(|entries| entries.remove(intention));
+                let Some(position) = resume.or_else(|| self.find(admission)) else {
+                    return;
+                };
+                let Some(receipt) = preceding
+                    .get(position)
+                    .filter(|source| source.entry.actor == entry.actor)
+                    .and_then(|source| source.receipt.as_ref())
+                else {
+                    return;
+                };
+                branch_mut(&mut self.branches, &entry.branch.0)
+                    .entry(entry.actor)
+                    .or_default()
+                    .refusals
+                    .entry(receipt.user.clone())
+                    .or_default()
+                    .push(preceding.len());
+            }
+            JournalContent::IntentionStarted { intention, .. }
+            | JournalContent::IntentionFailed { intention, .. }
+            | JournalContent::IntentionChanged {
+                intention,
+                change: IntentionChange::Cancelled | IntentionChange::Escaped { .. },
+                ..
+            } => {
+                if let Some(entries) = self.resume_by_branch.get_mut(&entry.branch.0) {
+                    entries.remove(intention);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -164,45 +230,64 @@ impl HistoryIndex {
             .copied()
     }
 
+    pub fn has_refusal(&self, viewer: Viewer<'_>, branch: &BranchId, position: usize) -> bool {
+        viewer.player
+            && self
+                .scope(viewer.actor, branch)
+                .and_then(|scope| scope.refusals.get(viewer.user))
+                .is_some_and(|rows| rows.binary_search(&position).is_ok())
+    }
+
+    fn scope(&self, actor: ActorId, branch: &BranchId) -> Option<&Scope> {
+        self.branches.get(&branch.0)?.get(&actor)
+    }
+
     /// Returns chronological positions plus whether an older visible page exists.
     /// A validated anchor supplies its exclusive archive position. Filtering is
     /// established by the scope, before either binary search or pagination.
     pub fn page(
         &self,
-        actor: ActorId,
-        user: &str,
+        viewer: Viewer<'_>,
         branch: &BranchId,
         end: usize,
         limit: usize,
     ) -> (Vec<usize>, bool) {
-        let Some(scope) = self
-            .branches
-            .get(&branch.0)
-            .and_then(|actors| actors.get(&actor))
-        else {
+        let Some(scope) = self.scope(viewer.actor, branch) else {
             return (Vec::new(), false);
         };
-        let private = scope.private.get(user).map(Vec::as_slice).unwrap_or(&[]);
-        let mut public = scope.public[..scope.public.partition_point(|&position| position < end)]
-            .iter()
-            .rev()
-            .peekable();
-        let mut private = private[..private.partition_point(|&position| position < end)]
-            .iter()
-            .rev()
-            .peekable();
-        let mut positions = Vec::with_capacity(limit.min(scope.public.len() + private.len()));
+        let private = scope
+            .private
+            .get(viewer.user)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let refusals = if viewer.player {
+            scope
+                .refusals
+                .get(viewer.user)
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+        } else {
+            &[]
+        };
+        let mut cursors = [scope.public.as_slice(), private, refusals]
+            .map(|rows| &rows[..rows.partition_point(|&position| position < end)]);
+        let mut positions =
+            Vec::with_capacity(limit.min(cursors.iter().map(|rows| rows.len()).sum()));
         while positions.len() < limit {
-            let next = match (public.peek(), private.peek()) {
-                (Some(a), Some(b)) if a >= b => public.next(),
-                (Some(_), Some(_)) => private.next(),
-                (Some(_), None) => public.next(),
-                (None, Some(_)) => private.next(),
-                (None, None) => break,
+            let Some(position) = cursors.iter().filter_map(|rows| rows.last().copied()).max()
+            else {
+                break;
             };
-            positions.push(*next.expect("selected nonempty history bucket"));
+            // A record can contribute a public cue as well as private wording.
+            // Consume the matching position in each lane so it has one cursor.
+            for cursor in &mut cursors {
+                if cursor.last() == Some(&position) {
+                    *cursor = &cursor[..cursor.len() - 1];
+                }
+            }
+            positions.push(position);
         }
-        let older = public.peek().is_some() || private.peek().is_some();
+        let older = cursors.iter().any(|rows| !rows.is_empty());
         positions.reverse();
         (positions, older)
     }
@@ -213,6 +298,58 @@ mod tests {
     use super::*;
     use crate::journal::JournalContent;
     use tor_protocol::AnnotationCategory;
+
+    #[test]
+    fn private_refusals_do_not_change_other_viewers_cursor_or_page() {
+        let branch = BranchId("branch".into());
+        let owner = Viewer {
+            actor: ActorId(1),
+            user: "owner",
+            player: true,
+        };
+        for hidden in [16, 256, 4096] {
+            let mut index = HistoryIndex::default();
+            let scope = index
+                .branches
+                .entry(branch.0.clone())
+                .or_default()
+                .entry(owner.actor)
+                .or_default();
+            scope.public.extend([0, hidden + 1]);
+            scope
+                .refusals
+                .insert(owner.user.into(), (1..=hidden + 1).collect());
+            let end = hidden + 2;
+            // Last position is in two lanes but contributes a single cursor.
+            assert_eq!(
+                index.page(owner, &branch, end, 2),
+                (vec![hidden, hidden + 1], true)
+            );
+            assert!(index.has_refusal(owner, &branch, hidden));
+            for viewer in [
+                Viewer {
+                    player: false,
+                    ..owner
+                },
+                Viewer {
+                    user: "other",
+                    ..owner
+                },
+            ] {
+                assert!(!index.has_refusal(viewer, &branch, hidden));
+                assert_eq!(
+                    index.page(viewer, &branch, end, 2),
+                    (vec![0, hidden + 1], false)
+                );
+            }
+            let other_actor = Viewer {
+                actor: ActorId(2),
+                ..owner
+            };
+            assert_eq!(index.page(other_actor, &branch, end, 2), (vec![], false));
+            assert!(!index.has_refusal(other_actor, &branch, hidden));
+        }
+    }
 
     #[test]
     fn indexed_pages_match_reference_filter_for_every_scope_and_anchor() {
@@ -286,7 +423,16 @@ mod tests {
                             for limit in [1, 2, 7, 100] {
                                 let start = visible.len().saturating_sub(limit);
                                 assert_eq!(
-                                    index.page(actor, user, &branch, end, limit),
+                                    index.page(
+                                        Viewer {
+                                            actor,
+                                            user,
+                                            player: false
+                                        },
+                                        &branch,
+                                        end,
+                                        limit
+                                    ),
                                     (visible[start..].to_vec(), start > 0)
                                 );
                             }

@@ -30,6 +30,7 @@ from supply_package import prepare as supply_package
 from public_plan_package import paid_preparation, public_plan_package
 from nutrition_package import ZERO_WORD_SEED, prepare as nutrition_package, prepare_trigger
 from status_condition_package import combat, observation
+from test_intention_process import IntentionProcesses
 
 PROTOCOL = int(re.search(r"PROTOCOL_VERSION: u32 = (\d+);", (ROOT / "crates/protocol/src/wire/mod.rs").read_text()).group(1))
 
@@ -554,6 +555,11 @@ class TutorialRecordingCase(ProcessTestCase):
             {"text": "Something small lies here. Pick it up with "}, {"control": "pick_up"},
             {"text": "."}]}])
         self.tutorial_sample = copy.deepcopy(caused[0])
+
+
+class PickupRefusalRecordingCase(IntentionProcesses):
+    def runTest(self):
+        self.check_refusal(1, verify_text=False)
 
 
 class Recorder(ProcessTestCase):
@@ -1384,6 +1390,8 @@ class Recorder(ProcessTestCase):
         self.record_physical_projectiles(server_samples)
         self.record_advancement(server_samples)
         self.record_public_plan(server_samples)
+        server_samples["zz.private_pickup_refusal_history"] = run_recording_case(
+            PickupRefusalRecordingCase(), "pickup_refusal_history_sample")
         self.record_nutrition(server_samples)
         self.record_named_levels(server_samples)
         self.record_magic_items(server_samples)

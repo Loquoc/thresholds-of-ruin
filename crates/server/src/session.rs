@@ -768,7 +768,7 @@ impl Service {
             .ok_or_else(|| Failure::new(ErrorCode::NotAttached, "Attach an actor first"))?;
         let user = client.user.clone();
         let frontend = client.frontend.clone();
-        let read_private_items = client.role != AccessRole::Spectator;
+        let role = client.role;
         self.expire_attachments();
         match request {
             request @ (Request::BeginAttachment { .. }
@@ -859,7 +859,7 @@ impl Service {
                         return Err(Failure::new(
                             ErrorCode::ControlTaken,
                             "Another client controls this actor",
-                        ))
+                        ));
                     }
                     Some(_) => {}
                     None => {
@@ -919,24 +919,24 @@ impl Service {
                 before,
                 limit,
             } => {
-                let page = self.engine.history_branch_with_item_details(
+                let page = self.engine.history_for_session(
                     actor,
                     &user,
                     &branch,
                     before.as_ref(),
                     usize::from(limit),
-                    read_private_items,
+                    role,
                 )?;
                 Ok(ProcessedRequest::Reply(RequestReply::History(page)))
             }
             Request::History { before, limit } => {
-                let page = self.engine.history_branch_with_item_details(
+                let page = self.engine.history_for_session(
                     actor,
                     &user,
                     self.engine.branch(),
                     before.as_ref(),
                     usize::from(limit),
-                    read_private_items,
+                    role,
                 )?;
                 Ok(ProcessedRequest::Reply(RequestReply::History(page)))
             }
@@ -1969,13 +1969,13 @@ impl Service {
             },
             state: Arc::new(state),
             has_control: readiness.has_control,
-            history: self.engine.history_branch_with_item_details(
+            history: self.engine.history_for_session(
                 actor,
                 &client.user,
                 self.engine.branch(),
                 None,
                 MAX_HISTORY_PAGE,
-                client.role != AccessRole::Spectator,
+                client.role,
             )?,
         };
         let message = ServerMessage::Snapshot {

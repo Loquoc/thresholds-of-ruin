@@ -488,6 +488,7 @@ mod execution_trace_tests {
         for content in [
             JournalContent::IntentionFailed {
                 cause: crate::host::journal::FailureCause::Simulation,
+                refusal: None,
                 admission: EntryId("failed-admission".into()),
                 intention: tor_simulation::IntentionId(8),
             },
