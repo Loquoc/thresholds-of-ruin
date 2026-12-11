@@ -1,5 +1,7 @@
 #[path = "attachment_session.rs"]
 mod attachment_session;
+#[path = "auto_pickup_session.rs"]
+mod auto_pickup;
 use crate::engine::{valid_label, OwnerIntentionFailure};
 use crate::{Engine, Failure};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -429,6 +431,7 @@ pub struct Service {
     clients: BTreeMap<u64, Client>,
     controllers: BTreeMap<ActorId, u64>,
     control_generations: BTreeMap<ActorId, Option<u64>>,
+    pickup_settings: BTreeMap<ActorId, auto_pickup::Preference>,
     // One admitted layout for the entire service, not one per issued picture.
     last_mapping_layout: Option<(u64, chart_pages::ChartTransfer)>,
     next_client: u64,
@@ -509,6 +512,7 @@ impl Service {
             clients: BTreeMap::new(),
             controllers: BTreeMap::new(),
             control_generations: BTreeMap::new(),
+            pickup_settings: BTreeMap::new(),
             last_mapping_layout: None,
             next_client: 1,
         })
@@ -824,6 +828,18 @@ impl Service {
                 });
                 Ok(ProcessedRequest::SaveQueued)
             }
+            Request::SetAutoPickup {
+                context,
+                branch,
+                revision,
+                policy,
+            } => {
+                self.configure_pickup(id, actor, &context, &branch, revision, policy)?;
+                Ok(self
+                    .session_receipt(id)
+                    .map(|receipt| ProcessedRequest::Reply(RequestReply::Receipt(receipt)))
+                    .unwrap_or(ProcessedRequest::Published))
+            }
             Request::AcquireControl => {
                 self.apply_pending_pauses();
                 if self.pending_pauses.contains(&actor) {
@@ -991,22 +1007,36 @@ impl Service {
                         status: status.clone(),
                     },
                 );
-                // Keep the committed failed status even if the reason can't
-                // be sent. This is private, attachment-scoped guidance, not
-                // a retryable execution error or a second journal outcome.
-                if let Some(OwnerIntentionFailure::Requirement(reason)) = owner_failure {
-                    self.send(
-                        recipient,
-                        ServerMessage::Error {
-                            scope: self.error_scope(recipient),
-                            request_id: None,
-                            code: reason.code,
-                            message: reason.message.clone(),
-                        },
-                    );
+            }
+        }
+        // Owner guidance follows the committed failure, not its public queue
+        // status. Server-origin work does not expose a request/intention slot.
+        if let Some((source, OwnerIntentionFailure::Requirement(reason))) =
+            &result.intention_failure
+        {
+            use crate::journal::JournalContent;
+            let failed = matches!(&result.entry.content,
+                JournalContent::IntentionFailed { admission, .. }
+                | JournalContent::IntentionContinuationFailed { admission, .. } if admission == source
+            );
+            if failed {
+                if let Some(owner) = self.controllers.get(&result.entry.actor).copied() {
+                    self.send_action_refusal(owner, reason);
                 }
             }
         }
+    }
+
+    fn send_action_refusal(&mut self, recipient: u64, failure: &Failure) {
+        self.send(
+            recipient,
+            ServerMessage::Error {
+                scope: self.error_scope(recipient),
+                request_id: None,
+                code: failure.code,
+                message: failure.message.clone(),
+            },
+        );
     }
 
     /// Project a role only when it has private item details to remove. Equal
@@ -1516,9 +1546,10 @@ impl Service {
     /// All due work uses this path, including an AI decision just admitted above.
     fn execute_queued_intention(&mut self, next: ActorId) -> Step {
         let allowed = match self.engine.next_intention_origin() {
-            Some(tor_simulation::IntentionOrigin::Human) => {
-                !self.engine.alive(next) || self.controllers.contains_key(&next)
-            }
+            Some(
+                tor_simulation::IntentionOrigin::Human
+                | tor_simulation::IntentionOrigin::AutomaticPickup,
+            ) => !self.engine.alive(next) || self.controllers.contains_key(&next),
             Some(tor_simulation::IntentionOrigin::Autonomous) => {
                 self.autonomous_enabled && self.ai_has_driver()
             }
@@ -1558,11 +1589,28 @@ impl Service {
             Ok((before_states, Some(result))) => {
                 // Account committed movement before output can disconnect its owner.
                 let travel = self.commit_travel_progress(next, &result);
-                if let Err(error) = self.action_result_update(&before_states, &result) {
-                    self.save_warning = Some(error.to_string());
-                }
+                let pickup = result
+                    .pickup_landing
+                    .and_then(|_| self.pickup_attempt(next));
+                let published = self
+                    .action_result_update(&before_states, &result)
+                    .map_err(|error| {
+                        self.save_warning = Some(error.to_string());
+                    })
+                    .is_ok();
                 if let Some(outcome) = travel {
                     self.finish_travel_execution(next, outcome);
+                }
+                // Let Travel's ordinary pause/hazard policy run before a new
+                // paid action. Arrival is not a pause: the final cell qualifies.
+                if let Some(pickup) = pickup.filter(|_| {
+                    published
+                        && (travel.is_none()
+                            || self.travel_status.get(&next).is_some_and(|status| {
+                                matches!(status.phase, TravelPhase::Active | TravelPhase::Arrived)
+                            }))
+                }) {
+                    self.admit_landing_pickup(pickup, &result);
                 }
                 return Step::Progress;
             }
@@ -2027,6 +2075,7 @@ impl Service {
                 self.controllers.remove(&actor);
             }
         }
+        self.pickup_settings.remove(&actor);
         let generation = self.control_generations.entry(actor).or_insert(Some(0));
         *generation = generation.and_then(|value| value.checked_add(1));
         true
@@ -2038,6 +2087,36 @@ impl Service {
             stream: client.context.clone()?,
             readiness_revision: client.readiness.as_ref()?.permissions.revision,
         })
+    }
+
+    fn require_current_input_context(
+        &self,
+        id: u64,
+        context: &InputContext,
+        branch: &BranchId,
+    ) -> Result<DisclosedReadiness, Failure> {
+        let current = self.current_readiness(id).ok_or_else(|| {
+            Failure::new(
+                ErrorCode::StaleContext,
+                "Input context exhausted; reconnect",
+            )
+        })?;
+        let expected = self
+            .input_context(id)
+            .ok_or_else(|| Failure::new(ErrorCode::NotAttached, "Attach an actor first"))?;
+        if *context != expected || current.permissions.revision != expected.readiness_revision {
+            return Err(Failure::new(
+                ErrorCode::StaleContext,
+                "Input context changed; use the current disclosed state",
+            ));
+        }
+        if branch != self.engine.branch() {
+            return Err(Failure::new(
+                ErrorCode::WrongBranch,
+                "The game branch changed",
+            ));
+        }
+        Ok(current)
     }
 
     fn current_readiness(&self, id: u64) -> Option<DisclosedReadiness> {

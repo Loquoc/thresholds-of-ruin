@@ -231,10 +231,23 @@ enum Reporting {
     Ready,
 }
 
+fn pickup_categories(input: &str) -> Result<Vec<tor_protocol::ItemClass>, Error> {
+    let mut categories = Vec::new();
+    for name in input.split(',') {
+        let class = serde_json::from_value(serde_json::Value::String(name.trim().to_owned()))
+            .map_err(|_| format!("Unknown auto-pickup category: {name}"))?;
+        if !categories.contains(&class) {
+            categories.push(class);
+        }
+    }
+    Ok(categories)
+}
+
 fn run() -> Result<(), Error> {
     let mut address: SocketAddr = "127.0.0.1:4000".parse()?;
     let mut actor = ActorId(1);
     let mut observe = false;
+    let mut auto_pickup = tor_protocol::AutoPickupPolicy::default();
     let mut bump_attacks = tor_client_ascii::BumpAttacks::Hostile;
     let mut pace_ms = tor_client_ascii::DEFAULT_PACE_MS;
     let mut automation = false;
@@ -250,12 +263,18 @@ fn run() -> Result<(), Error> {
                     "Ctrl-X: personal creature stats (Up/Down scroll, PgUp/PgDn page, Esc closes)."
                 );
                 println!("tor-client-ascii [--connect 127.0.0.1:4000] [--actor 1] [--observe] [--pace 75]\nSet TOR_SERVER_TOKEN to the server token. A native graphical display is required.\nNetHack-style non-numpad keys are case-sensitive. # opens TOR's extended commands, including attack, charts, control/release, report, screenshot and journey pace.\nArrows/hjklyubn: move (Shift runs); g/G then direction: run with TOR stop rules; m then direction: move without bump attacking; </>: up/down; Space or .: wait; ,: pick up; d: drop; w/W/P: wield/wear/put on; T/R: take off/remove accessory; q: drink; e: eat; r: read; z: zap; a: apply portable light; s: search; t/f: throw/fire if granted.\ni: inventory; x: swap with the secondary weapon (#secondary); ; or /: look; ?: help; Ctrl-P: earlier messages; o/c then direction: open/close adjacent door; _: select travel destination (< > jump to stairs); left click: travel; F3: acquire control; #release: release control. F8/F9: resume/cancel queued work. Move after a completed strike to cancel the sequence and step; outstanding recovery is still owed.\nF1: save a screenshot of the current game screen; F7: wizard command editor (wizard accounts); F5/Ctrl-O: remembered places (Up/Down select, Enter rename); F4: note (Tab audience, Enter save, Esc cancel); F2: history (Up/Down scroll, PgUp older, PgDn live); F6/F12: read/zap; F10: advancement; F11: escape a hold.\n#slower/#faster: show journey steps more slowly/quickly (--pace <ms>, default 75); any key during a journey shows the rest at once. [/]: previous/next page only inside strike details.\nEsc: cancel or dismiss, never quit. S or the window close button asks before saving and closing. Relaunch to reconnect after a disconnect.
-In a scored Rogue game, #abandon asks before permanently ending the run. Tab switches between end-of-run report panes.\nUnsupported NetHack commands (such as force-fight, two-weapon mode, autopickup and counts) are not implemented.\nProcess tests only: --automation reads JSON input events on stdin and reports presented frames.\n--report-frames reports frames while retaining native keyboard input.\n--report-ready reports only the first connected native presentation.\n--capture <file.ppm> with either diagnostic option saves the last presented framebuffer.");
+In a scored Rogue game, #abandon asks before permanently ending the run. Tab switches between end-of-run report panes.\nAuto-pickup is off unless enabled. --auto-pickup <category,category> picks up selected classes after moving (e.g. wand,potion). --recover-own-projectiles separately retrieves only your own shots and throws.
+Unsupported NetHack commands (such as force-fight, two-weapon mode and counts) are not implemented.\nProcess tests only: --automation reads JSON input events on stdin and reports presented frames.\n--report-frames reports frames while retaining native keyboard input.\n--report-ready reports only the first connected native presentation.\n--capture <file.ppm> with either diagnostic option saves the last presented framebuffer.");
                 return Ok(());
             }
             "--connect" => address = args.next().ok_or("Missing --connect address")?.parse()?,
             "--actor" => actor = ActorId(args.next().ok_or("Missing --actor ID")?.parse()?),
             "--observe" => observe = true,
+            "--auto-pickup" => {
+                let names = args.next().ok_or("Missing --auto-pickup category list")?;
+                auto_pickup.categories = pickup_categories(&names)?;
+            }
+            "--recover-own-projectiles" => auto_pickup.recover_own = true,
             "--pace" => pace_ms = args.next().ok_or("Missing --pace milliseconds")?.parse()?,
             "--bump-attacks" => {
                 bump_attacks = match args.next().as_deref() {
@@ -291,8 +310,11 @@ In a scored Rogue game, #abandon asks before permanently ending the run. Tab swi
             address,
             token,
             actor,
-            observe,
-            Duration::from_millis(pace_ms),
+            network::Startup {
+                observe,
+                pace: Duration::from_millis(pace_ms),
+                auto_pickup,
+            },
         )
     };
     let mut app = App::new();
@@ -1470,5 +1492,22 @@ mod tests {
             assert_eq!(native_input_key(native, true, false, false, true), None);
             assert_eq!(native_input_key(native, false, true, false, true), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod auto_pickup_cli_tests {
+    use super::*;
+    use tor_protocol::ItemClass;
+
+    #[test]
+    fn auto_pickup_uses_wire_category_names_and_deduplicates() {
+        assert_eq!(
+            pickup_categories(" wand,potion,wand ").unwrap(),
+            vec![ItemClass::Wand, ItemClass::Potion]
+        );
+        assert!(pickup_categories("").is_err());
+        assert!(pickup_categories("wand,").is_err());
+        assert!(pickup_categories("weapon,invalid").is_err());
     }
 }

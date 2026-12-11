@@ -165,12 +165,16 @@ class AsciiInteractionProcesses(ProcessTestCase):
         self.assertEqual(elapsed(picked, dropped), single_cost)
         self.assertEqual(len(view(dropped)["ground_items"]), len(view(initial)["ground_items"]))
 
-    def test_pickup_batch_capacity_explains_refusal_and_preserves_walk(self):
+    def pickup_stack_package(self, *, pile_quantity=None, landing_x=2):
         from arena_matrix import toml_source
-        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, fixture
+        from transfer_capacity_service_contracts import fixture
 
         data = fixture()
-        package = self.directory / "ascii-stack-capacity"
+        for pile in data["regions"][0]["items"]:
+            pile["at"][0] = landing_x
+            if pile_quantity is not None:
+                pile["quantity"] = pile_quantity
+        package = self.directory / "ascii-stack-pickup"
         (package / "regions").mkdir(parents=True)
         (package / "scenario.toml").write_text(toml_source(data["manifest"]), encoding="utf-8")
         (package / "regions/1.toml").write_text(toml_source(data["regions"][0]), encoding="utf-8")
@@ -178,6 +182,12 @@ class AsciiInteractionProcesses(ProcessTestCase):
         validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                    capture_output=True, text=True, timeout=30)
         self.assertEqual(validated.returncode, 0, validated.stderr)
+        return package
+
+    def test_pickup_batch_capacity_explains_refusal_and_preserves_walk(self):
+        from transfer_capacity_service_contracts import CAPACITY_MESSAGE
+
+        package = self.pickup_stack_package()
         self.server(scenario=package)
         window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
         initial = self.ascii_frame(window, lambda f: f["state"] and not f["busy"]
@@ -201,6 +211,151 @@ class AsciiInteractionProcesses(ProcessTestCase):
         after = refused["state"]["observation"]
         for field in ("position", "tick", "inventory", "ground_items"):
             self.assertEqual(after[field], before[field], field)
+
+    def test_auto_pickup_capacity_matches_an_independent_opt_out_walk(self):
+        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, LARGE_PILE
+
+        package = self.pickup_stack_package()
+
+        def ready(frame):
+            return (frame["state"] is not None and not frame["busy"]
+                    and frame["observation_current"] and frame["can_admit_intention"])
+
+        def facts(frame):
+            view = frame["state"]["observation"]
+            # Fresh saves use different opaque operand IDs. Compare the
+            # disclosed quantities, names, positions, and reach instead.
+            def item(row):
+                return row["class"], row["name"], int(row["quantity"])
+            return {
+                "position": view["position"], "tick": int(view["tick"]),
+                "inventory": sorted(item(row) for row in view["inventory"]),
+                "floor": sorted((row["position"]["x"], row["position"]["y"],
+                                 row["position"]["z"], row["reachable"], item(row["item"]))
+                                for row in view["ground_items"]),
+            }
+
+        def walk(label, options):
+            self.save = self.directory / (label + ".db")
+            server = self.server(scenario=package)
+            window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames", *options])
+            initial = facts(self.ascii_frame(window, ready))
+            native = self.native_keys(window)
+            frame = self.native_press(window, native, "Right", "right", wait_for_ready=True)
+            if options and frame["status"] != CAPACITY_MESSAGE:
+                frame = self.ascii_frame(window, lambda f: f["status"] == CAPACITY_MESSAGE and ready(f))
+            elif not ready(frame):
+                frame = self.ascii_frame(window, ready)
+            final = facts(frame)
+            window.stop(save=False)
+            server.stop(save=False)
+            return initial, final
+
+        before, baseline = walk("without-auto-pickup", [])
+        with_setting, refused = walk("with-auto-pickup", ["--auto-pickup", "misc"])
+        self.assertEqual(with_setting, before, "configuring auto-pickup spent time or changed stock")
+        self.assertGreater(baseline["tick"], before["tick"], "ordinary walk did not settle")
+        self.assertEqual([row[2] for row in baseline["inventory"]], [2])
+        self.assertEqual([row[-1][-1] for row in baseline["floor"] if row[3]], [LARGE_PILE] * 2)
+        self.assertEqual(refused, baseline, "auto-pickup refusal changed the paid walk boundary")
+
+    def test_auto_pickup_applies_on_the_first_landing_but_not_immediately_after_drop(self):
+        package = self.pickup_stack_package(pile_quantity=3)
+        self.server(scenario=package)
+        window = self.launch("tor-client-ascii", [
+            "--connect", self.address, "--report-frames", "--auto-pickup", "misc",
+        ])
+
+        def ready(frame):
+            return (frame["state"] is not None and not frame["busy"]
+                    and frame["observation_current"] and frame["can_admit_intention"])
+
+        def view(frame):
+            return frame["state"]["observation"]
+
+        def foot_cell(frame):
+            observed = view(frame)
+            return next(cell["key"] for cell in observed["visible_cells"]
+                        if cell["position"] == observed["position"])
+
+        def quantity(rows):
+            return sum(int(row["quantity"]) for row in rows if row["name"] == "stack token")
+
+        def stock(frame):
+            observation = view(frame)
+            return quantity(observation["inventory"]), quantity(
+                row["item"] for row in observation["ground_items"])
+
+        initial = self.ascii_frame(window, ready)
+        self.assertEqual(stock(initial), (2, 6))
+        native = self.native_keys(window)
+
+        def press(name, reported, *, action=True):
+            return self.native_press(window, native, name, reported,
+                                     wait_for_simulation=action, wait_for_ready=action,
+                                     wait_for_admission=action)
+
+        def settled(frame, expected):
+            if ready(frame) and stock(frame) == expected:
+                return frame
+            return self.ascii_frame(window, lambda f: ready(f) and stock(f) == expected)
+
+        first = settled(press("Right", "right"), (8, 0))
+        self.assertNotEqual(foot_cell(first), foot_cell(initial))
+        press("d", "drop", action=False)
+        marked = press("Tab", "tab", action=False)
+        self.assertEqual(marked["transfer_mark_count"], 1)
+        dropped = settled(press("Return", "enter", action=False), (0, 8))
+        self.assertEqual(foot_cell(dropped), foot_cell(first))
+        waited = press("space", "wait")
+        self.assertEqual(stock(waited), (0, 8), "standing still must not pick up the dropped stack")
+        self.assertGreater(int(view(waited)["tick"]), int(view(dropped)["tick"]))
+        self.assertEqual(foot_cell(press("Left", "left")), foot_cell(initial))
+        returned = settled(press("Right", "right"), (8, 0))
+        self.assertEqual(foot_cell(returned), foot_cell(first))
+
+    def test_native_run_uses_the_same_paid_pickup_on_its_second_landing(self):
+        package = self.pickup_stack_package(pile_quantity=3, landing_x=3)
+        self.server(scenario=package)
+        window = self.launch("tor-client-ascii", [
+            "--connect", self.address, "--report-frames", "--auto-pickup", "misc",
+        ])
+
+        def ready(frame):
+            return (frame["state"] is not None and not frame["busy"]
+                    and frame["observation_current"] and frame["can_admit_intention"])
+
+        initial = self.ascii_frame(window, ready)
+        observation = initial["state"]["observation"]
+        self.assertEqual([int(item["quantity"]) for item in observation["inventory"]], [2])
+        self.assertEqual([int(row["item"]["quantity"]) for row in observation["ground_items"]], [3, 3])
+        self.assertFalse(any(row["reachable"] for row in observation["ground_items"]))
+        native = self.native_keys(window)
+        prefix = self.native_press(window, native, "g", "run_prefix", wait_for_simulation=False)
+        self.assertEqual(prefix["state"], initial["state"])
+        self.assertIn("Run in which direction", prefix["status"])
+
+        def run_settled(frame):
+            return (ready(frame) and frame["screen"]["running"] is None
+                    and any(entry["content"].get("action", {}).get("type") == "take_batch"
+                            for entry in frame["history"]))
+
+        # One directional key, no additional movement input. The second step
+        # can only be a continuation of Run, not a manually driven walk.
+        final = self.native_press(window, native, "Right", "right", wait_for_ready=True,
+                                  wait_for_admission=True)
+        if not run_settled(final):
+            final = self.ascii_frame(window, run_settled)
+        actions = [entry["content"]["action"] for entry in final["history"]
+                   if entry["content"].get("action", {}).get("type") in {"move", "take_batch"}]
+        self.assertEqual([action["type"] for action in actions], ["move", "move", "take_batch"])
+        self.assertEqual([action["direction"] for action in actions[:2]], ["east", "east"])
+        self.assertEqual([int(row["quantity"]) for row in actions[-1]["selection"]], [3, 3])
+        after = final["state"]["observation"]
+        self.assertEqual([int(item["quantity"]) for item in after["inventory"]], [8])
+        self.assertEqual(after["ground_items"], [])
+        # This fixture’s ordinary actions cost 125 ticks per step and 50 per pickup.
+        self.assertEqual(int(after["tick"]) - int(observation["tick"]), 300)
 
     def test_fire_quiver_depletion_replacement_and_cancel(self):
         package = self.directory / "rogue-quiver"

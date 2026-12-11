@@ -1952,24 +1952,25 @@ fn worn_views(worn: &[s::WornView]) -> Vec<p::WornView> {
         .collect()
 }
 
-pub(crate) fn item_class(class: s::ItemClass) -> p::ItemClass {
-    match class {
-        s::ItemClass::Misc => p::ItemClass::Misc,
-        s::ItemClass::Weapon => p::ItemClass::Weapon,
-        s::ItemClass::Armor => p::ItemClass::Armor,
-        s::ItemClass::Potion => p::ItemClass::Potion,
-        s::ItemClass::Food => p::ItemClass::Food,
-        s::ItemClass::Corpse => p::ItemClass::Corpse,
-        s::ItemClass::Tool => p::ItemClass::Tool,
-        s::ItemClass::Amulet => p::ItemClass::Amulet,
-        s::ItemClass::Ring => p::ItemClass::Ring,
-        s::ItemClass::Scroll => p::ItemClass::Scroll,
-        s::ItemClass::Spellbook => p::ItemClass::Spellbook,
-        s::ItemClass::Wand => p::ItemClass::Wand,
-        s::ItemClass::Coin => p::ItemClass::Coin,
-        s::ItemClass::Gem => p::ItemClass::Gem,
-    }
+macro_rules! item_class_conversions {
+    ($($class:ident),+ $(,)?) => {
+        pub(crate) fn item_class(class: s::ItemClass) -> p::ItemClass {
+            match class {
+                $(s::ItemClass::$class => p::ItemClass::$class,)+
+            }
+        }
+
+        pub(crate) fn simulation_item_class(class: p::ItemClass) -> s::ItemClass {
+            match class {
+                $(p::ItemClass::$class => s::ItemClass::$class,)+
+            }
+        }
+    };
 }
+item_class_conversions!(
+    Misc, Weapon, Armor, Potion, Food, Corpse, Tool, Amulet, Ring, Scroll, Spellbook, Wand, Coin,
+    Gem,
+);
 
 #[cfg(test)]
 mod ability_journal_tests {

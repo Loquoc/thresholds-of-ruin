@@ -18,6 +18,8 @@ pub enum IntentionOrigin {
     Human,
     Autonomous,
     Travel,
+    /// Internal, independently scheduled pickup following committed movement.
+    AutomaticPickup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,6 +239,15 @@ impl Default for IntentionQueue {
     }
 }
 
+/// A host-origin pickup records exact physical rows, never apparent objects or
+/// the eventually available quantity denoted by an unspecified operand.
+fn automatic_pickup_work(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::TransferBatch(batch) if batch.is_exact_physical_take()
+    )
+}
+
 impl Game {
     /// Validate currently available work without moving time or applying effects.
     /// A later execution can still fail if the actor, target or topology changes.
@@ -275,7 +286,9 @@ impl Game {
             return Err(GameError::Run(crate::run_policy::RunError::Finished));
         }
         let next = self.check_intention_slot(actor)?;
-        if origin == IntentionOrigin::Travel && !matches!(action, Action::Move(_)) {
+        if (origin == IntentionOrigin::Travel && !matches!(action, Action::Move(_)))
+            || (origin == IntentionOrigin::AutomaticPickup && !automatic_pickup_work(&action))
+        {
             return Err(GameError::Schedule(crate::ScheduleError::InvalidIntention));
         }
         let human_operands = if origin == IntentionOrigin::Human {
@@ -976,6 +989,9 @@ impl Game {
                     && (entry.origin != IntentionOrigin::Travel
                         || (entry.state == IntentionState::Queued
                             && matches!(entry.work, IntentionWork::Action(Action::Move(_)))))
+                    && (entry.origin != IntentionOrigin::AutomaticPickup
+                        || (entry.state == IntentionState::Queued
+                            && matches!(&entry.work, IntentionWork::Action(action) if automatic_pickup_work(action))))
                     && match (&entry.work, entry.movement_context, entry.terminal_exit_context) {
                         (IntentionWork::Action(action), None, Some(context)) => {
                             entry.origin != IntentionOrigin::Travel && context.policy_matches(self, *actor, action)

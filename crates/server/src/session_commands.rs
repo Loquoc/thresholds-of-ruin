@@ -205,29 +205,7 @@ impl Service {
         // Ownership and availability can change without an observation
         // revision. Resolve receipts first, then reject fresh input built
         // for another attachment, reset or authority generation.
-        let current = self.current_readiness(id).ok_or_else(|| {
-            Failure::new(
-                ErrorCode::StaleContext,
-                "Input context exhausted; reconnect",
-            )
-        })?;
-        let expected = self
-            .input_context(id)
-            .ok_or_else(|| Failure::new(ErrorCode::NotAttached, "Attach an actor first"))?;
-        if *context != expected || current.permissions.revision != expected.readiness_revision {
-            return Err(Failure::new(
-                ErrorCode::StaleContext,
-                "Input context changed; use the current disclosed state",
-            ));
-        }
-        // Read-only private queries return before Engine::command, so
-        // they must validate the same branch after durable retry lookup.
-        if branch != self.engine.branch() {
-            return Err(Failure::new(
-                ErrorCode::WrongBranch,
-                "The game branch changed",
-            ));
-        }
+        let current = self.require_current_input_context(id, context, branch)?;
         if let DecodedCommand::WizardContext {
             expected_revision,
             text,

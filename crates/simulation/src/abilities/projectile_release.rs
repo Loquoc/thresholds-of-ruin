@@ -205,6 +205,8 @@ impl Game {
         location: Location,
     ) -> Result<(), GameError> {
         released.item.location = ItemLocation::Ground(location);
+        released.item.projectile_claims =
+            crate::projectile_recovery::ProjectileClaims::landed(actor);
         if !self.item_state_valid(released.id, &released.item) {
             return Err(GameError::ItemUnavailable);
         }

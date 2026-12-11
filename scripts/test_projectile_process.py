@@ -714,6 +714,125 @@ class ProjectileProcesses(ProcessTestCase):
                 owner.stop(); self.probe.stop(); self.target.stop(); self.game.stop()
                 shutil.rmtree(self.package)
 
+    def recovery_fixture(self):
+        package = projectile_package(self, short_ranges=True, recovery_piles=True)
+        self.server(scenario=package, seed=42)
+
+    @staticmethod
+    def arrow_piles(frame):
+        return {(row["position"]["x"], row["position"]["y"], row["position"]["z"]):
+                int(row["item"]["quantity"]) for row in view(frame)["ground_items"]
+                if row["item"]["name"] == "arrow"}
+
+    @staticmethod
+    def carried_arrows(frame):
+        return sum(int(row["quantity"]) for row in view(frame)["inventory"]
+                   if row["name"] == "arrow")
+
+    def mixed_arrow_landing(self, before, after):
+        self.assertEqual(self.carried_arrows(before), 6)
+        self.assertEqual(self.carried_arrows(after), 5)
+        old, new = self.arrow_piles(before), self.arrow_piles(after)
+        self.assertEqual(set(old), set(new), "the fired arrow must share an existing pile")
+        self.assertEqual(sorted(old.values()), [3] * 9)
+        landing, = [position for position in new if new[position] == 4]
+        self.assertEqual(new, {**old, landing: 4})
+        return landing
+
+    def relative_steps(self, frame, landing):
+        pos = view(frame)["position"]
+        x, y, z = (landing[i] - pos[axis] for i, axis in enumerate(("x", "y", "z")))
+        self.assertEqual(z, 0, "the authored landing and player must share one floor")
+        return ([("Right", "right", "east") if x > 0 else ("Left", "left", "west")] * abs(x)
+                + [("Down", "down", "south") if y > 0 else ("Up", "up", "north")] * abs(y))
+
+    def assert_mixed_arrow_recovery(self, initial, recovered, landing):
+        self.assertEqual(self.carried_arrows(recovered), 6)
+        current = view(recovered)["position"]
+        shift = tuple(current[axis] - landing[i] for i, axis in enumerate(("x", "y", "z")))
+        # Each observation is centered on the viewer; compare the physical
+        # piles after re-expressing the original coordinates at the landing.
+        expected = {tuple(a + b for a, b in zip(position, shift)): quantity
+                    for position, quantity in self.arrow_piles(initial).items()}
+        self.assertEqual(self.arrow_piles(recovered), expected)
+        self.assertEqual(expected[tuple(current[axis] for axis in ("x", "y", "z"))], 3)
+
+    @non_graphical
+    def test_headless_auto_pickup_recovers_only_the_players_arrow_from_a_mixed_pile(self):
+        self.recovery_fixture()
+        player, initial = self.client()
+        self.assertFalse(initial["state"]["wizard_game"])
+        settings = self.request(player, {
+            "type": "set_auto_pickup", "context": initial["input_context"],
+            "branch": initial["branch"], "revision": "1",
+            "policy": {"categories": [], "recover_own": True},
+        })
+        self.assertIsNone(settings["error"])
+        self.assertEqual(view(settings)["tick"], view(initial)["tick"])
+        launch = {"kind": "launch", "launcher": {"item": item(initial, "shortbow")["id"], "socket": 0},
+                  "ammunition": item(initial, "arrow")["id"]}
+        invocation = {"aim": {"kind": "cell_projectile", "offset": [3, 0, 0], "delivery": launch},
+                      "weapon": {"kind": "default"}}
+        shot = self.act(player, {"type": "use_ability", "id": "rogue.launch", "invocation": invocation})
+        landed = settle_rogue_action(self, player, shot)
+        landing = self.mixed_arrow_landing(initial, landed)
+        steps = self.relative_steps(landed, landing)
+        self.assertTrue(steps)
+        for _, _, direction in steps:
+            ready = settle_rogue_action(self, player, self.act(player, {"type": "move", "direction": direction}))
+
+        def pickup_settled(frame):
+            return (frame.get("state") is not None and frame["readiness"]["admission"]
+                    and view(frame)["ready"] and self.carried_arrows(frame) == 6)
+
+        if not pickup_settled(ready):
+            ready = self.frame(player, pickup_settled)
+        self.assert_mixed_arrow_recovery(initial, ready, landing)
+
+    def test_native_auto_pickup_recovers_only_the_players_arrow_from_a_mixed_pile(self):
+        self.recovery_fixture()
+        window = self.launch("tor-client-ascii", [
+            "--connect", self.address, "--report-frames", "--recover-own-projectiles",
+        ])
+
+        def ready(frame):
+            return (frame["state"] is not None and not frame["busy"]
+                    and frame["observation_current"] and frame["can_admit_intention"])
+
+        def press(key, reported, *, action=False):
+            return self.native_press(window, native, key, reported,
+                                     wait_for_simulation=action, wait_for_ready=action,
+                                     wait_for_admission=action)
+
+        initial = self.ascii_frame(window, ready)
+        native = self.native_keys(window)
+        aimed = press("f", "fire")
+        if not aimed["projectile_prompt"]:
+            self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
+        press("Tab", "tab")
+        for _ in range(3):
+            selected = press("Right", "right")
+        pos = view(initial)["position"]
+        self.assertEqual(selected["projectile_cursor"][0], {**pos, "x": pos["x"] + 3})
+
+        def shot_settled(frame):
+            return (ready(frame) and not frame["effect_glyphs"]
+                    and self.carried_arrows(frame) == 5
+                    and 4 in self.arrow_piles(frame).values())
+
+        landed = press("Return", "enter")
+        if not shot_settled(landed):
+            landed = self.ascii_frame(window, shot_settled)
+        landing = self.mixed_arrow_landing(initial, landed)
+        steps = self.relative_steps(landed, landing)
+        self.assertTrue(steps)
+        for key, reported, _ in steps:
+            recovered = press(key, reported, action=True)
+        if not (ready(recovered) and self.carried_arrows(recovered) == 6):
+            recovered = self.ascii_frame(window, lambda f: ready(f)
+                                         and self.carried_arrows(f) == 6)
+        self.assert_mixed_arrow_recovery(initial, recovered, landing)
+
     def test_native_direction_aims_at_the_visible_elevated_kestrel(self):
         owner, before = self.prepare_elevated_kestrel()
         owner.stop()

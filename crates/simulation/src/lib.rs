@@ -179,7 +179,10 @@ pub use armor::{ArmorMaterial, ArmorSpec};
 mod equipment_generation;
 mod item_transfer;
 pub use item_transfer::{TransferBatch, TransferOperand, TransferTarget};
+mod auto_pickup;
+pub use auto_pickup::PickupLanding;
 mod items;
+mod projectile_recovery;
 pub use equipment_generation::EquipmentGeneration;
 mod equipment_magic;
 pub use equipment_magic::{
@@ -682,6 +685,8 @@ enum ItemLocation {
 struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     ward: Option<items::GroundWard>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projectile_claims: projectile_recovery::Claims,
     /// Captured at death; authored item properties cannot create this provenance.
     corpse: Option<CorpseAppearance>,
     condition: armor::ItemCondition,
@@ -705,6 +710,7 @@ impl<'de> serde::Deserialize<'de> for Item {
         #[serde(deny_unknown_fields)]
         struct Fields {
             ward: Option<items::GroundWard>,
+            projectile_claims: projectile_recovery::Claims,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             corpse: Option<CorpseAppearance>,
             condition: armor::ItemCondition,
@@ -725,6 +731,7 @@ impl<'de> serde::Deserialize<'de> for Item {
         let fields: Fields = crate::bounded::named_map(deserializer)?;
         Ok(Self {
             ward: fields.ward,
+            projectile_claims: fields.projectile_claims,
             corpse: fields.corpse,
             condition: fields.condition,
             charges: fields.charges,
@@ -1130,6 +1137,7 @@ impl Game {
                 condition: crate::armor::ItemCondition::default(),
                 charges: None,
                 ward: None,
+                projectile_claims: None,
                 relocation_elapsed: None,
                 fuel: None,
                 corpse: None,

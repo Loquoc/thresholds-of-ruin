@@ -1198,6 +1198,7 @@ pub fn disclose_entry(
         | JournalContent::IntentionAdmitted { .. }
         | JournalContent::AutonomousIntentionAdmitted { .. }
         | JournalContent::TravelIntentionAdmitted { .. }
+        | JournalContent::AutomaticPickupAdmitted { .. }
         | JournalContent::IntentionFailed { .. }
         | JournalContent::IntentionContinuationFailed { .. }
         | JournalContent::IntentionChanged { .. } => return None,

@@ -15,7 +15,7 @@ from rogue_roster_package import PRODUCTION, encounter
 def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed_dagger=False,
                        offhand_mace=False, off_axis_target=False, occupied_landing=False,
                        miss_kestrel=False, ground_arrows=0, elevated_kestrel=False, unexamined_carried_arrows=False,
-                       flyby_lit=None):
+                       flyby_lit=None, recovery_piles=False):
     flyby = flyby_lit is not None
     species_id = "kestrel" if miss_kestrel or elevated_kestrel or flyby else "emu"
     height = 3 if flyby else 6 if short_ranges or elevated_kestrel else 2
@@ -37,6 +37,14 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
             {"id": 30 + x + 7 * y, "at": [x, y, 0], "archetype": "rogue.gold"}
             for x in range(3, 6) for y in range(2, 5)
         ]
+    if recovery_piles:
+        # A three-cell eastbound shot from start ends at (4, 2). Give
+        # each possible neighboring landing one identical unowned pile.
+        region["actors"] = []
+        region["items"] = [
+            {"id": 60 + x + 7 * y, "at": [x, y, 0], "archetype": "rogue.arrow", "quantity": 3}
+            for x in range(3, 6) for y in range(1, 4)
+        ]
     if ground_arrows:
         region.setdefault("items", []).append(
             {"id": 51, "at": [1, 2, 0], "archetype": "rogue.arrow", "quantity": ground_arrows}
@@ -56,9 +64,8 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
         region.setdefault("items", []).append(
             {"id": 52, "at": [1, 2, 0], "archetype": "rogue.arrow", "quantity": 6}
         )
-    if elevated_kestrel or flyby:
-        # Equip the launcher at setup so both externally controlled actors
-        # begin the elevation witness at the same ordinary action boundary.
+    if elevated_kestrel or flyby or recovery_piles:
+        # Start at the ordinary firing boundary without unrelated equip work.
         character["loadout"] = [
             {"archetype": "rogue.shortbow", "quantity": 1, "equipped_slot": 0},
             {"archetype": "rogue.arrow", "quantity": 6},

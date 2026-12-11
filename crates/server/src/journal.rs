@@ -580,6 +580,15 @@ pub enum JournalContent {
         action: Action,
         destination: tor_world::Location,
     },
+    /// A private pickup bound to the immediately preceding committed move.
+    AutomaticPickupAdmitted {
+        intention: tor_simulation::IntentionId,
+        #[serde(with = "crate::storage::schema::entry_ref")]
+        movement: EntryId,
+        #[serde(with = "crate::storage::schema::Action")]
+        action: Action,
+        destination: tor_world::Location,
+    },
     /// Receipt of accepted work, before its simulation effect. Not a history event.
     IntentionAdmitted {
         intention: tor_simulation::IntentionId,
@@ -625,6 +634,7 @@ pub(crate) enum AdmittedWork<'a> {
     Human(&'a Action),
     AutonomousDecision,
     Travel(&'a Action, tor_world::Location),
+    AutomaticPickup(&'a Action),
 }
 
 impl AdmittedWork<'_> {
@@ -633,6 +643,7 @@ impl AdmittedWork<'_> {
             Self::Human(_) => tor_simulation::IntentionOrigin::Human,
             Self::AutonomousDecision => tor_simulation::IntentionOrigin::Autonomous,
             Self::Travel(_, _) => tor_simulation::IntentionOrigin::Travel,
+            Self::AutomaticPickup(_) => tor_simulation::IntentionOrigin::AutomaticPickup,
         }
     }
 
@@ -655,7 +666,7 @@ impl AdmittedWork<'_> {
                     || matches!(work, tor_simulation::IntentionWork::ResumePreparation { work } if work.action() == original)
             }
             Self::AutonomousDecision => work == tor_simulation::IntentionWork::AiDecision,
-            Self::Travel(action, _) => {
+            Self::Travel(action, _) | Self::AutomaticPickup(action) => {
                 work == tor_simulation::IntentionWork::Action(crate::adapt::action(action))
             }
         }
@@ -694,6 +705,9 @@ impl JournalContent {
                 destination,
                 ..
             } => Some((*intention, AdmittedWork::Travel(action, *destination))),
+            Self::AutomaticPickupAdmitted {
+                intention, action, ..
+            } => Some((*intention, AdmittedWork::AutomaticPickup(action))),
             Self::AutonomousIntentionAdmitted { intention } => {
                 Some((*intention, AdmittedWork::AutonomousDecision))
             }
@@ -705,6 +719,7 @@ impl JournalContent {
             Self::IntentionAdmitted { .. }
             | Self::AutonomousIntentionAdmitted { .. }
             | Self::TravelIntentionAdmitted { .. }
+            | Self::AutomaticPickupAdmitted { .. }
             | Self::IntentionFailed { .. }
             | Self::IntentionContinuationFailed { .. }
             | Self::IntentionChanged {
@@ -785,6 +800,7 @@ impl JournalEntry {
                 JournalContent::IntentionAdmitted { .. }
                     | JournalContent::AutonomousIntentionAdmitted { .. }
                     | JournalContent::TravelIntentionAdmitted { .. }
+                    | JournalContent::AutomaticPickupAdmitted { .. }
                     | JournalContent::IntentionFailed { .. }
                     | JournalContent::IntentionContinuationFailed { .. }
                     | JournalContent::IntentionChanged { .. }

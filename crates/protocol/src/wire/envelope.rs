@@ -91,6 +91,23 @@ pub enum ClientMessage {
     },
 }
 
+/// Owner-selectable categories; default off, scoped to the current control lease.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutoPickupPolicy {
+    #[serde(deserialize_with = "read_auto_pickup_categories")]
+    pub categories: Vec<crate::ItemClass>,
+    pub recover_own: bool,
+}
+
+pub const MAX_AUTO_PICKUP_CATEGORIES: usize = 14;
+
+fn read_auto_pickup_categories<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::ItemClass>, D::Error> {
+    crate::bounded::bounded::<D, crate::ItemClass, MAX_AUTO_PICKUP_CATEGORIES>(d)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
@@ -130,6 +147,14 @@ pub enum Request {
     },
     AcquireControl,
     ReleaseControl,
+    /// Change non-gameplay preferences without a turn or a durable command.
+    SetAutoPickup {
+        context: InputContext,
+        branch: BranchId,
+        #[serde(with = "crate::integers::unsigned")]
+        revision: u64,
+        policy: AutoPickupPolicy,
+    },
     Snapshot,
     /// Request a fresh visual snapshot without resetting attachment or input authority.
     Observe,
@@ -605,4 +630,46 @@ pub enum TravelPhase {
     ControlLost,
     WorldChanged,
     Failed,
+}
+
+#[cfg(test)]
+mod auto_pickup_tests {
+    use super::*;
+
+    #[test]
+    fn auto_pickup_policy_decodes_with_a_bounded_category_list() {
+        let rows = serde_json::json!([
+            "misc",
+            "weapon",
+            "armor",
+            "potion",
+            "food",
+            "corpse",
+            "tool",
+            "amulet",
+            "ring",
+            "scroll",
+            "spellbook",
+            "wand",
+            "coin",
+            "gem"
+        ]);
+        let mut value = serde_json::json!({"categories": rows, "recover_own": true});
+        let accepted: AutoPickupPolicy = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(accepted.categories.len(), MAX_AUTO_PICKUP_CATEGORIES);
+        assert!(accepted.recover_own);
+        assert_eq!(serde_json::to_value(accepted).unwrap(), value);
+
+        value["categories"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!("food"));
+        assert!(serde_json::from_value::<AutoPickupPolicy>(value).is_err());
+        assert!(
+            serde_json::from_value::<AutoPickupPolicy>(serde_json::json!({
+                "categories": ["not_a_category"], "recover_own": false
+            }))
+            .is_err()
+        );
+    }
 }

@@ -1243,6 +1243,7 @@ impl Game {
                     condition,
                     charges,
                     ward,
+                    projectile_claims,
                     relocation_elapsed,
                     fuel,
                     motion,
@@ -1256,6 +1257,7 @@ impl Game {
                     && condition == &old.condition
                     && charges == &old.charges
                     && ward == &old.ward
+                    && projectile_claims == &old.projectile_claims
                     && relocation_elapsed == &old.relocation_elapsed
                     && motion == &old.motion
                     && orientation == &old.orientation

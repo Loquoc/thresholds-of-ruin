@@ -1,3 +1,4 @@
+use crate::projectile_recovery::ProjectileClaims;
 use crate::{ActorId, Game, GameError, Item, ItemId, ItemLocation, OutcomeKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -83,9 +84,15 @@ pub(crate) struct PreparedTransfer {
     expected_next_item_id: u64,
     condition_after: crate::armor::ItemCondition,
     crumble: bool,
+    recovery_only: bool,
 }
 
 impl PreparedTransfer {
+    pub(crate) fn with_recovery_only(mut self, required: bool) -> Self {
+        self.recovery_only = required;
+        self
+    }
+
     pub(crate) fn result(&self) -> ItemId {
         self.result
     }
@@ -739,6 +746,7 @@ impl Game {
             expected_next_item_id: self.next_item_id,
             condition_after,
             crumble: false,
+            recovery_only: false,
         })
     }
     pub(crate) fn apply_prepared_transfer(
@@ -755,6 +763,9 @@ impl Game {
         }
         let removal = self.held_light_drop(plan.source, plan.destination)?;
         if plan.crumble {
+            if plan.recovery_only {
+                return Err(GameError::ItemUnavailable);
+            }
             if plan.expected_source.spec.ground_scare.is_none()
                 || !plan.expected_source.condition.cursed
                 || !matches!(plan.expected_source.location, ItemLocation::Ground(_))
@@ -775,8 +786,18 @@ impl Game {
             if remainder == 0 {
                 self.items.remove(&plan.source);
             } else {
+                let (claims, _) = ProjectileClaims::split(
+                    &plan.expected_source.projectile_claims,
+                    plan.expected_source.quantity,
+                    plan.quantity,
+                    None,
+                    false,
+                )?;
                 self.items
-                    .edit(plan.source, |item| item.quantity = remainder)
+                    .edit(plan.source, |item| {
+                        item.quantity = remainder;
+                        item.projectile_claims = claims;
+                    })
                     .ok_or(GameError::ItemUnavailable)?;
             }
             return Ok(());
@@ -799,6 +820,7 @@ impl Game {
             plan.quantity,
             plan.destination,
             plan.condition_after,
+            plan.recovery_only,
         )?;
         if let Some(destination) = plan.merge.filter(|_| conditioned) {
             if plan.result == destination || matches!(plan.destination, ItemLocation::Ground(_)) {
@@ -1098,6 +1120,7 @@ impl Game {
                 expected_next_item_id: self.next_item_id,
                 condition_after: source.condition,
                 crumble: true,
+                recovery_only: false,
             });
         }
         let mut transferred = source.clone();
@@ -1164,7 +1187,9 @@ impl Game {
             .get(&source)
             .ok_or(GameError::ItemUnavailable)?
             .condition;
-        self.apply_transfer_with_condition(source, result, merge, quantity, location, condition)
+        self.apply_transfer_with_condition(
+            source, result, merge, quantity, location, condition, false,
+        )
     }
     fn apply_transfer_with_condition(
         &mut self,
@@ -1174,6 +1199,7 @@ impl Game {
         quantity: u64,
         location: ItemLocation,
         condition: crate::armor::ItemCondition,
+        recovery_only: bool,
     ) -> Result<(), GameError> {
         let item = self.items.get(&source).ok_or(GameError::ItemUnavailable)?;
         let mut transferred = item.clone();
@@ -1213,6 +1239,27 @@ impl Game {
                     .ok_or(GameError::InvalidQuantity)
             })
             .transpose()?;
+        let recipient = match location {
+            ItemLocation::Carried(owner) => Some(owner),
+            ItemLocation::Ground(_) => None,
+        };
+        if recovery_only && recipient.is_none() {
+            return Err(GameError::ItemUnavailable);
+        }
+        let (remaining_claims, moved_claims) = ProjectileClaims::split(
+            &item.projectile_claims,
+            item.quantity,
+            quantity,
+            recipient,
+            recovery_only,
+        )?;
+        let result_claims = match (recipient, merge) {
+            (Some(_), _) => None,
+            (None, Some(id)) => {
+                ProjectileClaims::merged(&self.items[&id].projectile_claims, moved_claims)?
+            }
+            (None, None) => moved_claims,
+        };
         if source == result && merge.is_some() {
             return Err(GameError::ItemUnavailable);
         }
@@ -1253,6 +1300,7 @@ impl Game {
                     item.motion = motion;
                     item.orientation = orientation;
                     item.location = location;
+                    item.projectile_claims = result_claims;
                     item.condition = condition;
                     if matches!(location, ItemLocation::Carried(_)) {
                         if let Some(fuel) = item.fuel.as_mut() {
@@ -1301,13 +1349,17 @@ impl Game {
             self.items.remove(&source);
         } else {
             self.items
-                .edit(source, |item| item.quantity = remainder)
+                .edit(source, |item| {
+                    item.quantity = remainder;
+                    item.projectile_claims = remaining_claims;
+                })
                 .ok_or(GameError::ItemUnavailable)?;
         }
         if merge == Some(result) {
             self.items
                 .edit(result, |existing| {
-                    existing.quantity = destination_quantity.expect("validated merge")
+                    existing.quantity = destination_quantity.expect("validated merge");
+                    existing.projectile_claims = result_claims;
                 })
                 .ok_or(GameError::ItemUnavailable)?;
         } else {
@@ -1320,6 +1372,7 @@ impl Game {
                     condition,
                     charges,
                     ward: None,
+                    projectile_claims: result_claims,
                     relocation_elapsed,
                     fuel,
                     corpse: None,

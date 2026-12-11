@@ -113,14 +113,15 @@ pub struct Network {
     worker: JoinHandle<Result<(), String>>,
 }
 
+/// Initial live-client preferences, applied only after control is acquired.
+pub struct Startup {
+    pub observe: bool,
+    pub pace: Duration,
+    pub auto_pickup: AutoPickupPolicy,
+}
+
 impl Network {
-    pub fn start(
-        address: SocketAddr,
-        token: String,
-        actor: ActorId,
-        observe: bool,
-        pace: Duration,
-    ) -> Self {
+    pub fn start(address: SocketAddr, token: String, actor: ActorId, startup: Startup) -> Self {
         let (commands, rx) = async_mpsc::channel(4);
         let (tx, events) = mpsc::sync_channel(64);
         let worker = std::thread::spawn(move || {
@@ -128,9 +129,7 @@ impl Network {
                 .enable_all()
                 .build()
                 .map_err(|e| -> Error { e.into() })
-                .and_then(|runtime| {
-                    runtime.block_on(run(address, token, actor, observe, pace, rx, &tx))
-                });
+                .and_then(|runtime| runtime.block_on(run(address, token, actor, startup, rx, &tx)));
             if let Err(error) = &result {
                 let _=tx.try_send(Event::Fatal(format!("Connection ended: {error}. Relaunch to reconnect; inspect history before retrying.")));
             }
@@ -175,14 +174,13 @@ async fn run(
     address: SocketAddr,
     token: String,
     actor: ActorId,
-    observe: bool,
-    pace: Duration,
+    startup: Startup,
     mut rx: async_mpsc::Receiver<Command>,
     tx: &SyncSender<Event>,
 ) -> Result<(), Error> {
     let mut connection = Connection::connect(address, token, actor, "ascii").await?;
     connection.use_external_advancement_presentation();
-    connection.set_pace(pace);
+    connection.set_pace(startup.pace);
     publish(
         tx,
         Event::Session {
@@ -203,11 +201,18 @@ async fn run(
             tx,
             Event::Status("Spectator access is read-only. F2: history; S: close.".into()),
         )?;
-    } else if !observe {
+    } else if !startup.observe {
         transact(
             &mut connection,
             &mut shown_palette,
             Request::AcquireControl,
+            tx,
+        )
+        .await?;
+        configure_auto_pickup(
+            &mut connection,
+            &mut shown_palette,
+            &startup.auto_pickup,
             tx,
         )
         .await?;
@@ -452,7 +457,18 @@ async fn run(
                         connection.cancel_charts();
                         connection.charts.set_local_attempt(attempt);
                     }
+                    let acquiring = matches!(request.as_ref(), Request::AcquireControl)
+                        && !connection.state.has_control();
                     transact(&mut connection, &mut shown_palette, *request, tx).await?;
+                    if acquiring {
+                        configure_auto_pickup(
+                            &mut connection,
+                            &mut shown_palette,
+                            &startup.auto_pickup,
+                            tx,
+                        )
+                        .await?;
+                    }
                     publish(tx, Event::Ready)?;
                 }
                 Some(Command::CancelCharts) => connection.cancel_charts(),
@@ -782,6 +798,26 @@ fn publish_palette_change(
     Ok(())
 }
 
+async fn configure_auto_pickup(
+    connection: &mut Connection,
+    shown_palette: &mut (Option<u64>, bool),
+    policy: &AutoPickupPolicy,
+    tx: &SyncSender<Event>,
+) -> Result<(), Error> {
+    if !connection.state.has_control() || (policy.categories.is_empty() && !policy.recover_own) {
+        return Ok(());
+    }
+    // Startup preferences are constant for the connection. The server starts
+    // each new lease disabled, so send the first revision only after acquire.
+    let request = Request::SetAutoPickup {
+        context: connection.state.input_context(),
+        branch: connection.state.branch().clone(),
+        revision: 1,
+        policy: policy.clone(),
+    };
+    transact(connection, shown_palette, request, tx).await
+}
+
 async fn transact(
     connection: &mut Connection,
     shown_palette: &mut (Option<u64>, bool),
@@ -801,6 +837,7 @@ async fn transact_observation_result(
     tx: &SyncSender<Event>,
 ) -> Result<bool, Error> {
     let gameplay = tor_client_ascii::new_play_command(&request).is_some();
+    let auto_pickup_settings = matches!(&request, Request::SetAutoPickup { .. });
     let advancement_query = matches!(
         &request,
         Request::Command {
@@ -863,7 +900,19 @@ async fn transact_observation_result(
             let stale_preview = refresh_preview && complete && matches!(&message, ServerMessage::Error {
                 code: ErrorCode::StaleRevision | ErrorCode::StaleContext | ErrorCode::WrongBranch, ..
             });
-            present(message, tx)?;
+            let settings_reply = auto_pickup_settings && match &message {
+                ServerMessage::Ack { request_id, .. }
+                | ServerMessage::Error { request_id: Some(request_id), .. } => request_id == &id,
+                _ => false,
+            };
+            if !settings_reply {
+                present(message, tx)?;
+            }
+            if auto_pickup_settings {
+                if let Some(result) = completion {
+                    present_auto_pickup_result(result, tx)?;
+                }
+            }
             if stale_preview {
                 refresh_preview = false;
                 let id = connection.request(Request::Snapshot).await?;
@@ -871,7 +920,7 @@ async fn transact_observation_result(
                 publish(tx, Event::Status("Observation changed; refreshing before you choose the exact action again.".into()))?;
                 continue;
             }
-            if unknown {
+            if unknown && !auto_pickup_settings {
                 publish(tx, Event::Status("State resynchronized; the previous request may have completed. Inspect history before retrying.".into()))?;
             }
             if complete { return Ok::<(), Error>(()); }
@@ -880,6 +929,29 @@ async fn transact_observation_result(
     .await
     .map_err(|_| "Response timed out; the last request may have committed")??;
     Ok(observed)
+}
+
+fn present_auto_pickup_result(
+    result: tor_client_common::RequestCompletion<'_>,
+    tx: &SyncSender<Event>,
+) -> Result<(), Error> {
+    use tor_client_common::{ConfirmedReply, RequestCompletion};
+    let event = match result {
+        RequestCompletion::Reply(ConfirmedReply::Receipt(
+            tor_protocol::RequestReceipt::Immediate { entry_id: None, .. },
+        )) => Event::Status("Auto-pickup settings applied.".into()),
+        RequestCompletion::Reply(ConfirmedReply::Rejected { code, message }) => {
+            let reason = match code {
+                ErrorCode::StaleRevision | ErrorCode::StaleContext | ErrorCode::WrongBranch => {
+                    "The game changed. Restart the client to try again.".into()
+                }
+                _ => tor_client_ascii::plain_error(*code, message),
+            };
+            Event::Refused(format!("Auto-pickup settings were not applied. {reason}"))
+        }
+        _ => Event::Refused("Could not confirm that auto-pickup settings were applied.".into()),
+    };
+    publish(tx, event)
 }
 
 fn present(message: ServerMessage, tx: &SyncSender<Event>) -> Result<(), Error> {

@@ -205,6 +205,19 @@ does not prevent observation; press F3 once that client releases control. The
 server address must be a numeric loopback socket address (IPv4 or IPv6).
 Automatic server launch and packaged builds are not available; see [status](../status.md).
 
+Auto-pickup is off by default. To turn it on for specific item classes, launch
+the ASCII client with `--auto-pickup wand,potion`. Use
+`--recover-own-projectiles` independently to recover only ammunition you
+fired or items you threw. The client applies these preferences when it acquires
+control; attaching to observe does not change another player's settings. The
+client reports whether the settings were applied; a refusal does not prevent
+you from playing.
+
+A successful move can queue one ordinary pickup for the matching items on the
+landing square. It costs the usual pickup time, not an extra Travel step. If
+the batch cannot be picked up, all items stay put and your move still counts.
+Dropping an item does not trigger pickup on the square where you stand.
+
 `?` opens the Play help page. Use Left and Right to browse Combat and items,
 Map symbols, and History and reports. Press Esc or `?` to close help.
 

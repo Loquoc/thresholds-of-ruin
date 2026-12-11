@@ -2350,6 +2350,109 @@ fn projectile_recoverable_launch_merges_fresh_identity_without_consumption() {
 }
 
 #[test]
+fn projectile_private_claims_keep_one_public_pile_and_guard_ordinary_take() {
+    use crate::{projectile_recovery::ProjectileClaims, ItemLocation};
+    let (mut game, plan, _, ammo) =
+        paid_launch_fixture(crate::projectile_profiles::HitRecovery::Recoverable);
+    let a = ActorId(1);
+    let b = ActorId(2);
+    let at = game.actors[&b].location;
+    let spec = (*game.items[&ammo].spec).clone();
+    let condition = game.items[&ammo].condition;
+    let original = game.spawn_item_stack(at, None, 3, spec).unwrap();
+    game.items
+        .edit(original, |item| {
+            item.condition = condition;
+            item.projectile_claims = ProjectileClaims::landed(b);
+        })
+        .unwrap();
+
+    start_plan(&mut game, &plan);
+    finish_fixture_preparation(&mut game);
+    let mut shared = crate::checkpoint::SharedState::default();
+    let snap = game.checkpoint(&mut shared);
+    let decoded = serde_json::from_value(serde_json::to_value(shared).unwrap()).unwrap();
+    let snap = serde_json::from_value(serde_json::to_value(snap).unwrap()).unwrap();
+    let mut game = Game::restore_checkpoint(snap, &decoded, game.content().clone()).unwrap();
+
+    let ids = game.items.at(ItemLocation::Ground(at)).collect::<Vec<_>>();
+    assert_eq!(ids.len(), 1);
+    let pile = ids[0];
+    assert_eq!(game.items[&pile].quantity, 4);
+    assert_eq!(
+        ProjectileClaims::quantity(&game.items[&pile].projectile_claims, a),
+        1
+    );
+    assert_eq!(
+        ProjectileClaims::quantity(&game.items[&pile].projectile_claims, b),
+        1
+    );
+    let view = game.observe(b).unwrap();
+    let public = view
+        .ground_items
+        .iter()
+        .filter(|item| item.location == at)
+        .collect::<Vec<_>>();
+    assert_eq!(public.len(), 1);
+    assert_eq!(public[0].quantity, 4);
+
+    // An ordinary take spends the two loose units, not the booked projectiles.
+    let loose = game.prepare_transfer(b, pile, Some(2), true).unwrap();
+    game.apply_prepared_transfer(&loose).unwrap();
+    assert_eq!(game.items[&pile].quantity, 2);
+    assert_eq!(
+        ProjectileClaims::quantity(&game.items[&pile].projectile_claims, a),
+        1
+    );
+    assert_eq!(
+        ProjectileClaims::quantity(&game.items[&pile].projectile_claims, b),
+        1
+    );
+
+    // The normal paid transfer machinery still takes an exact number of units.
+    let own = game
+        .prepare_transfer(b, pile, Some(1), true)
+        .unwrap()
+        .with_recovery_only(true);
+    let carried = own.result();
+    game.apply_prepared_transfer(&own).unwrap();
+    assert_eq!(game.items[&pile].quantity, 1);
+    assert_eq!(
+        ProjectileClaims::quantity(&game.items[&pile].projectile_claims, a),
+        1
+    );
+    assert_eq!(
+        ProjectileClaims::quantity(&game.items[&pile].projectile_claims, b),
+        0
+    );
+    assert!(game.items[&carried].projectile_claims.is_none());
+
+    // Same physical item ID and quantity valid, but the claim is now stale.
+    let wrong = game
+        .prepare_transfer(b, pile, Some(1), true)
+        .unwrap()
+        .with_recovery_only(true);
+    let before = game.clone();
+    assert_eq!(
+        game.apply_prepared_transfer(&wrong),
+        Err(crate::GameError::ItemUnavailable)
+    );
+    assert_eq!(game, before);
+    let drop = game.prepare_transfer(b, carried, Some(1), false).unwrap();
+    let floor = drop.result();
+    game.apply_prepared_transfer(&drop).unwrap();
+    assert_eq!(game.items[&floor].quantity, 2);
+    assert_eq!(
+        ProjectileClaims::quantity(&game.items[&floor].projectile_claims, a),
+        1
+    );
+    assert_eq!(
+        ProjectileClaims::quantity(&game.items[&floor].projectile_claims, b),
+        0
+    );
+}
+
+#[test]
 fn projectile_landing_merge_overflow_rolls_back_payment_damage_items_and_rng() {
     let (mut game, plan, _, ammo) =
         paid_launch_fixture(crate::projectile_profiles::HitRecovery::Recoverable);
