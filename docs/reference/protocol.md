@@ -346,7 +346,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":88,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":89,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -392,8 +392,10 @@ observe without controlling the actor. `acquire_control` and `release_control`
 transfer exclusive control; acquisition fails while another connection controls
 the actor. Disconnecting releases control. Switching actors requires reconnecting.
 
-Protocol 88 adds controller-private pickup refusal History, represented by
-`private_narration` with recipient `local`. Update both the client and server.
+Protocol 89 adds last-known charge counts to item labels and pickup/drop
+messages. Update both the client and server. The save format remains 93.
+Controller-private pickup refusal History uses `private_narration` with
+recipient `local`.
 
 The `set_auto_pickup` request is for the current controller. It takes the
 current input context and branch, a nonzero increasing settings revision
@@ -1886,6 +1888,19 @@ collision paths or outcomes. Each item interaction row includes `readable`, `zap
 explicit nullable `charges` count. Unknown loaded and empty devices have identical
 affordances. Charges are present only for the owner's current exact-instance
 knowledge. They do not represent quantity, free units or reservations.
+
+The owner-only `remembered_charge_facts` section is presentation data for
+identified physical floor items in view and the player's own carried items.
+Each row is an opaque item target and its last learned count, including zero.
+Rows are sorted by target, at most one per instance and at most 4,096 total.
+They do not claim the current balance or decide which actions are available.
+There are no entries for map memory, apparent objects, or spectators. Moving
+a still-disclosed item from the floor to inventory does not clear its fact.
+As with other delta sections, omission keeps the previous list and an explicit
+empty list clears it. A committed single-item pickup or drop can also carry
+`last_known_charges` in its outcome name, scoped to the controller and frozen
+when that transfer commits. Omission means no charge label. This does not
+change saved History.
 
 An explicit nullable `identification` carries one opaque `choice`, its physical
 `class`, and at most 64 unique opaque current carried `items`. It appears only

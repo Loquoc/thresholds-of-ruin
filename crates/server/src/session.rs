@@ -49,6 +49,7 @@ pub struct Account {
 /// Presence, including a known false curse/protection fact, is private knowledge.
 fn has_private_item_disclosure(state: &StateView) -> bool {
     !state.observation.known_item_uses.is_empty()
+        || !state.observation.remembered_charge_facts.is_empty()
         || state
             .observation
             .inventory
@@ -76,6 +77,7 @@ fn has_private_item_disclosure(state: &StateView) -> bool {
 fn restrict_item_disclosure(state: &mut StateView, role: AccessRole) {
     if role == AccessRole::Spectator {
         state.observation.known_item_uses.clear();
+        state.observation.remembered_charge_facts.clear();
         // Machine identity and learned instance facts are observer-owned. Keep
         // legacy public names, identified flags and currency/supply affordances;
         // identified does not imply a disclosed concrete machine identity.
@@ -1183,6 +1185,16 @@ impl Service {
                 events,
             )
             .and_then(|mut facts| {
+                if role == AccessRole::Spectator {
+                    for fact in &mut facts.facts {
+                        if let OutcomeFact::OwnAction {
+                            name: Some(name), ..
+                        } = fact
+                        {
+                            name.last_known_charges = None;
+                        }
+                    }
+                }
                 if let Some(result) = result {
                     facts.facts.extend(self.engine.transaction_user_messages(
                         result,

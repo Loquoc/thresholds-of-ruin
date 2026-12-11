@@ -41,12 +41,16 @@ pub enum Beat {
         quantity: u64,
     },
     Took {
+        source: ItemTarget,
         name: String,
         quantity: u64,
+        last_known_charges: Option<u16>,
     },
     Dropped {
+        source: ItemTarget,
         name: String,
         quantity: u64,
+        last_known_charges: Option<u16>,
     },
     /// The character opened or closed a door.
     SetDoor {
@@ -269,17 +273,22 @@ impl Chronicler {
                     basic_attack,
                     ..
                 } => {
+                    let last_known_charges = name.as_ref().and_then(|name| name.last_known_charges);
                     let name = own_action_name(event, name.as_ref());
                     match event {
                         Event::Moved { direction } => beats.push(Beat::Stepped(*direction)),
                         Event::Waited => beats.push(Beat::Waited),
-                        Event::Taken { quantity, .. } => beats.push(Beat::Took {
+                        Event::Taken { item, quantity, .. } => beats.push(Beat::Took {
+                            source: *item,
                             name,
                             quantity: *quantity,
+                            last_known_charges,
                         }),
-                        Event::Dropped { quantity, .. } => beats.push(Beat::Dropped {
+                        Event::Dropped { item, quantity, .. } => beats.push(Beat::Dropped {
+                            source: *item,
                             name,
                             quantity: *quantity,
+                            last_known_charges,
                         }),
                         Event::Crumbled { quantity, .. } => beats.push(Beat::Crumbled {
                             quantity: *quantity,
@@ -448,14 +457,24 @@ impl Chronicler {
                     quantity: *quantity,
                 }),
                 Event::Taken {
-                    result, quantity, ..
+                    item,
+                    result,
+                    quantity,
                 } => beats.push(Beat::Took {
+                    source: *item,
                     name: item_name(&a.inventory, *result),
                     quantity: *quantity,
+                    last_known_charges: outcome_action_name(event, a)
+                        .and_then(|name| name.last_known_charges),
                 }),
                 Event::Dropped {
-                    result, quantity, ..
+                    item,
+                    result,
+                    quantity,
                 } => beats.push(Beat::Dropped {
+                    source: *item,
+                    last_known_charges: outcome_action_name(event, a)
+                        .and_then(|name| name.last_known_charges),
                     name: a
                         .ground_items
                         .iter()

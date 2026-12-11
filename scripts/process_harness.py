@@ -1131,6 +1131,7 @@ class ProcessTestCase(unittest.TestCase):
         """
         expected = copy.deepcopy(player_observation)
         expected.pop("known_item_uses", None)
+        expected.pop("ground_charge_facts", None)
         items = list(expected.get("inventory", [])) + [row["item"] for row in expected.get("ground_items", [])]
         for item in items:
             # Real wire items require both fields; no legacy-shape fallback.

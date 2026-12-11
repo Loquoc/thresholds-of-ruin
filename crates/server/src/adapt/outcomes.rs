@@ -105,6 +105,9 @@ pub(crate) fn outcome_observation_keyed(
         .collect();
     let mut visible_cells = Vec::new();
     let mut ground_items = Vec::new();
+    // Lookup physical facts once; existing projected rows own the target handles.
+    let charges: std::collections::BTreeMap<_, _> =
+        view.remembered_charge_facts.iter().copied().collect();
     let mut underfoot = p::OutcomeUnderfoot::default();
     let mut underfoot_cell_seen = false;
     let mut visible_actors = Vec::new();
@@ -168,7 +171,14 @@ pub(crate) fn outcome_observation_keyed(
             }
             ground_items.push(p::OutcomeGroundName {
                 id: targets.item(item.id),
-                name: ground_name(item.presentation.as_ref(), &item.name),
+                name: p::OutcomeName {
+                    last_known_charges: item
+                        .presentation
+                        .is_none()
+                        .then(|| charges.get(&item.id).copied())
+                        .flatten(),
+                    ..ground_name(item.presentation.as_ref(), &item.name)
+                },
             });
         }
         for object in rows.objects.get(&cell.location).into_iter().flatten() {
@@ -237,6 +247,7 @@ pub(crate) fn outcome_observation_keyed(
             .iter()
             .map(|item| p::OutcomeItemName {
                 id: targets.item(item.id),
+                last_known_charges: charges.get(&item.id).copied(),
                 name: item.name.clone(),
             })
             .collect(),
@@ -343,6 +354,7 @@ fn ground_name(
 ) -> p::OutcomeName {
     match presentation {
         Some(value) if value.name.trim().is_empty() => p::OutcomeName {
+            last_known_charges: None,
             text: String::new(),
             fallback: match value.kind {
                 s::appearance_catalog::ObjectPresentationKind::Item { .. } => {
@@ -354,10 +366,12 @@ fn ground_name(
             },
         },
         Some(value) => p::OutcomeName {
+            last_known_charges: None,
             text: value.name.to_string(),
             fallback: p::OutcomeNameFallback::Item,
         },
         None => p::OutcomeName {
+            last_known_charges: None,
             text: item_name.into(),
             fallback: p::OutcomeNameFallback::Item,
         },

@@ -611,10 +611,24 @@ pub fn parse(line: &str, state: &StateView) -> Result<Input, String> {
                             i.quantity,
                             safe(&i.name),
                             i.id,
-                            tor_client_common::items::charges(&state.observation, i.id)
-                                .map_or_else(String::new, |charges| format!(
-                                    " [{charges} charges]"
-                                ))
+                            if verb == "drop" {
+                                carried_charge_suffix(&state.observation, i.id)
+                            } else {
+                                state
+                                    .observation
+                                    .ground_items
+                                    .iter()
+                                    .find(|row| row.reachable && row.item.id == i.id)
+                                    .map_or_else(String::new, |row| {
+                                        tor_client_common::items::with_last_known_charges(
+                                            String::new(),
+                                            tor_client_common::items::ground_charges(
+                                                &state.observation,
+                                                row,
+                                            ),
+                                        )
+                                    })
+                            }
                         ))
                         .collect::<Vec<_>>()
                         .join(", ")
@@ -759,7 +773,10 @@ pub fn describe(state: &StateView) -> String {
         lines.push(format!(
             "You see {} x {} (#{}), at offset ({}, {}, {}).{}",
             item.item.quantity,
-            safe(&tor_client_common::items::display_ground_name(item)),
+            tor_client_common::items::with_last_known_charges(
+                safe(&tor_client_common::items::display_ground_name(item)),
+                tor_client_common::items::ground_charges(o, item),
+            ),
             item.item.id,
             item.position.x,
             item.position.y,
@@ -854,6 +871,14 @@ fn item_name_matches(noun: &str, target: ItemTarget, name: &str) -> bool {
             || format!("{name}s").ends_with(&format!(" {noun}")))
 }
 
+fn carried_charge_suffix(view: &tor_protocol::Observation, id: ItemTarget) -> String {
+    use tor_client_common::items::{carried_charge_label, label_with_charges, ChargeLabel};
+    match carried_charge_label(view, id) {
+        Some(ChargeLabel::Current(charges)) => format!(" [{charges} charges]"),
+        other => label_with_charges(String::new(), other),
+    }
+}
+
 pub fn inventory(state: &StateView) -> String {
     let prompt = tor_client_common::items::identification_prompt(&state.observation);
     let suffix = prompt.map_or_else(String::new, |prompt| format!("\n{prompt}"));
@@ -871,8 +896,7 @@ pub fn inventory(state: &StateView) -> String {
                 i.quantity,
                 safe(&tor_client_common::items::display_item_name(i, None)),
                 i.id,
-                tor_client_common::items::charges(&state.observation, i.id)
-                    .map_or_else(String::new, |charges| format!(" [{charges} charges]")),
+                carried_charge_suffix(&state.observation, i.id),
                 tor_client_common::items::equipment_details(&state.observation, i.id)
                     .map_or_else(String::new, |details| format!(" [known: {details}]"))
             ))

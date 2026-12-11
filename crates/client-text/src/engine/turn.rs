@@ -833,6 +833,7 @@ pub async fn run_goal(
         goal: goal.clone(),
         object,
         counted,
+        last_known_charges: None,
         approached: false,
         beats: Vec::new(),
         end: End::Done,
@@ -880,13 +881,55 @@ pub async fn run_goal(
                 break;
             }
             Step::Act(action) => {
+                // Ignore resumed and prior-goal effects. Bind the detail only to
+                // this admitted action's own committed physical transfer.
+                let first = reader.beats.len();
+                let transfer = match &action {
+                    Action::Take { item, .. } => Some((*item, false)),
+                    Action::Drop { item, .. } => Some((*item, true)),
+                    _ => None,
+                };
                 let request = Request::Command {
                     context: link.client().input_context(),
                     branch,
                     command: Command::Act { action },
                 };
                 match settle(link, &mut reader, request, Until::Acted).await? {
-                    Settled::Done | Settled::Journey(_) => acted = true,
+                    Settled::Done | Settled::Journey(_) => {
+                        acted = true;
+                        if let Some((item, drop)) = transfer {
+                            if let Some((name, quantity, charges)) = reader
+                                .beats
+                                .get(first..)
+                                .unwrap_or_default()
+                                .iter()
+                                .find_map(|beat| match beat {
+                                    Beat::Took {
+                                        source,
+                                        quantity,
+                                        last_known_charges,
+                                        name,
+                                    } if !drop && *source == item => {
+                                        Some((name, *quantity, *last_known_charges))
+                                    }
+                                    Beat::Dropped {
+                                        source,
+                                        quantity,
+                                        last_known_charges,
+                                        name,
+                                    } if drop && *source == item => {
+                                        Some((name, *quantity, *last_known_charges))
+                                    }
+                                    _ => None,
+                                })
+                            {
+                                episode.last_known_charges = charges;
+                                if charges.is_some() {
+                                    episode.counted = Some((quantity, name.clone()));
+                                }
+                            }
+                        }
+                    }
                     Settled::Waiting(_) => episode.end = End::Waiting,
                     Settled::Pending => episode.end = End::Pending,
                     Settled::Deferred => episode.end = End::Deferred,

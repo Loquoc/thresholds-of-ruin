@@ -625,6 +625,7 @@ fn ordered_strikes_legitimate_large_snapshot_keeps_its_independent_32_mib_assemb
             atmosphere: None,
             cell_styles: Vec::new(),
             known_item_uses: Vec::new(),
+            remembered_charge_facts: Vec::new(),
             self_appearance: None,
             actor: ActorId(1),
             self_target: ActorTarget::from_digest([1; 32]),

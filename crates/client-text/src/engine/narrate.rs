@@ -1,6 +1,7 @@
 //! Everything that happened between two prompts, as one passage.
 use std::collections::BTreeSet;
 
+use tor_client_common::items::with_last_known_charges;
 use tor_protocol::*;
 
 use super::{
@@ -37,6 +38,8 @@ pub struct Episode {
     /// Things taken or dropped: how many, and their singular name, so alike
     /// things are counted together ("the 17 arrows").
     pub counted: Option<(u64, String)>,
+    /// Known instance count from this command's committed transfer, if any.
+    pub last_known_charges: Option<u16>,
     /// Whether the character set off on a journey for it.
     pub approached: bool,
     pub beats: Vec<Beat>,
@@ -244,6 +247,7 @@ struct Object {
     /// As named when it began: "the copper token".
     named: String,
     counted: Option<(u64, String)>,
+    last_known_charges: Option<u16>,
 }
 
 impl Object {
@@ -251,6 +255,7 @@ impl Object {
         Object {
             named: e.object.clone(),
             counted: e.counted.clone(),
+            last_known_charges: e.last_known_charges,
         }
     }
 }
@@ -258,34 +263,59 @@ impl Object {
 /// Alike things counted together: three stacks of arrows are "the 17
 /// arrows", two copper tokens taken one by one "the two copper tokens".
 fn alike(objects: &[Object]) -> Vec<String> {
-    let mut counted: Vec<(&str, u64, Option<&str>)> = Vec::new();
+    struct Group<'a> {
+        named: &'a str,
+        count: u64,
+        singular: Option<&'a str>,
+        last_known_charges: Option<u16>,
+    }
+    let mut counted: Vec<Group<'_>> = Vec::new();
     for object in objects {
         let (n, name) = match &object.counted {
             Some((n, name)) => (*n, Some(name.as_str())),
             None => (1, None),
         };
-        let same = |(named, _, singular): &&mut (&str, u64, Option<&str>)| match name {
-            Some(name) => *singular == Some(name),
-            None => *named == object.named,
+        let same = |group: &&mut Group<'_>| {
+            group.last_known_charges == object.last_known_charges
+                && match name {
+                    Some(name) => group.singular == Some(name),
+                    None => group.named == object.named,
+                }
         };
-        match counted.iter_mut().find(same) {
-            Some((_, total, _)) => *total += n,
-            None => counted.push((&object.named, n, name)),
+        if let Some(group) = counted.iter_mut().find(same) {
+            group.count += n;
+        } else {
+            counted.push(Group {
+                named: &object.named,
+                count: n,
+                singular: name,
+                last_known_charges: object.last_known_charges,
+            });
         }
     }
     counted
         .into_iter()
-        .map(|(named, n, singular)| match singular {
-            // Some of a stack is "two arrows"; a whole one "the two arrows".
-            Some(name) if named.starts_with("the ") => prose::counted_definite(n, name),
-            Some(name) => prose::counted(n, name),
-            None => match named.strip_prefix("the ") {
-                Some(name) if n > 1 => {
-                    format!("the {} {}", prose::number(n), prose::plural(name))
-                }
-                _ => named.to_owned(),
+        .map(
+            |Group {
+                 named,
+                 count: n,
+                 singular,
+                 last_known_charges,
+             }| {
+                let noun = match singular {
+                    // Some of a stack is "two arrows"; a whole one "the two arrows".
+                    Some(name) if named.starts_with("the ") => prose::counted_definite(n, name),
+                    Some(name) => prose::counted(n, name),
+                    None => match named.strip_prefix("the ") {
+                        Some(name) if n > 1 => {
+                            format!("the {} {}", prose::number(n), prose::plural(name))
+                        }
+                        _ => named.to_owned(),
+                    },
+                };
+                with_last_known_charges(noun, last_known_charges)
             },
-        })
+        )
         .collect()
 }
 
@@ -338,7 +368,11 @@ fn simple_verb(e: &Episode) -> Option<&'static str> {
         // committed result, rather than the requested verb, is narrated.
         return None;
     }
-    match e.goal {
+    transfer_verb(&e.goal)
+}
+
+fn transfer_verb(goal: &Goal) -> Option<&'static str> {
+    match goal {
         Goal::Take { .. } => Some("pick up"),
         Goal::Drop { .. } => Some("drop"),
         _ => None,
@@ -426,6 +460,19 @@ fn plural(object: &str) -> bool {
         )
 }
 
+/// The starting noun remains available for intent and refusals. On a
+/// committed charged transfer the receipt owns its noun and quantity.
+fn completed_transfer_object(e: &Episode) -> String {
+    let noun = match (&e.counted, e.last_known_charges) {
+        (Some((count, noun)), Some(_)) if e.object.starts_with("the ") => {
+            prose::counted_definite(*count, noun)
+        }
+        (Some((count, noun)), Some(_)) => prose::counted(*count, noun),
+        _ => e.object.clone(),
+    };
+    with_last_known_charges(noun, e.last_known_charges)
+}
+
 fn episode(teller: &mut Teller, e: &Episode) {
     let object = &e.object;
     let them = plural(object);
@@ -497,6 +544,12 @@ fn episode(teller: &mut Teller, e: &Episode) {
                     teller.say(format!("you close in on {who}"));
                     tell(teller, travel);
                 }
+                Goal::Take { .. } | Goal::Drop { .. } if e.last_known_charges.is_some() => {
+                    teller.say(format!("you walk over to {object}"));
+                    tell(teller, travel);
+                    let verb = transfer_verb(&e.goal).expect("transfer goal");
+                    teller.say(format!("you {verb} {}", completed_transfer_object(e)));
+                }
                 goal => match finish(goal, them) {
                     Some(finish) if !noted_on_the_way => {
                         teller.say(format!("you walk over to {object} and {finish}"));
@@ -516,8 +569,10 @@ fn episode(teller: &mut Teller, e: &Episode) {
         }
         (End::Done, false) => {
             match &e.goal {
-                Goal::Take { .. } => teller.say(format!("you pick up {object}")),
-                Goal::Drop { .. } => teller.say(format!("you drop {object}")),
+                Goal::Take { .. } | Goal::Drop { .. } => {
+                    let verb = transfer_verb(&e.goal).expect("transfer goal");
+                    teller.say(format!("you {verb} {}", completed_transfer_object(e)));
+                }
                 Goal::Door { open, .. } => teller.say(format!(
                     "you {} {object}",
                     if *open { "open" } else { "close" }
@@ -737,12 +792,24 @@ fn own_actions(teller: &mut Teller, beats: &[Beat]) {
                     ))
                 }
             }
-            Beat::Took { name, quantity } => {
-                teller.say(format!("you pick up {}", prose::counted(*quantity, name)))
-            }
-            Beat::Dropped { name, quantity } => {
-                teller.say(format!("you drop {}", prose::counted(*quantity, name)))
-            }
+            Beat::Took {
+                name,
+                quantity,
+                last_known_charges,
+                ..
+            } => teller.say(format!(
+                "you pick up {}",
+                with_last_known_charges(prose::counted(*quantity, name), *last_known_charges)
+            )),
+            Beat::Dropped {
+                name,
+                quantity,
+                last_known_charges,
+                ..
+            } => teller.say(format!(
+                "you drop {}",
+                with_last_known_charges(prose::counted(*quantity, name), *last_known_charges)
+            )),
             Beat::SetDoor { name, open } => teller.say(format!(
                 "you {} the {name}",
                 if *open { "open" } else { "close" }
@@ -920,11 +987,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mixed_charge_knowledge_groups_only_matching_items_and_inflects_the_noun() {
+        let object = |last_known_charges| Object {
+            named: "the oak wand".into(),
+            counted: Some((1, "oak wand".into())),
+            last_known_charges,
+        };
+        assert_eq!(
+            alike(&[
+                object(Some(0)),
+                object(None),
+                object(Some(0)),
+                object(Some(3))
+            ]),
+            [
+                "the two oak wands [last known charges: 0]",
+                "the oak wand",
+                "the oak wand [last known charges: 3]",
+            ],
+        );
+    }
+
     fn episode(goal: Goal, object: &str, approached: bool, beats: Vec<Beat>, end: End) -> Entry {
         Entry::Episode(Box::new(Episode {
             goal,
             object: object.into(),
             counted: None,
+            last_known_charges: None,
             approached,
             beats,
             end,

@@ -483,7 +483,8 @@ Choose a currently carried item with `identify <name or #id>`, or decline with
 `identify cancel`; declining does not restore the scroll. The choice survives
 reconnection and blocks another Read until resolved. Device names and charge
 knowledge are separate: learning a device type does not reveal every instance's
-charges. `zap <name or #id> <direction>` works at rank zero and spends a charge
+charges. Floor and inventory labels show the last learned count, not a new
+reading; picking up the item does not refresh it. `zap <name or #id> <direction>` works at rank zero and spends a charge
 when it resolves, even if the ray misses or is resisted. Empty devices still take
 time. See [item authority and knowledge](../reference/magic-items.md#reading-identification-and-charged-devices).
 

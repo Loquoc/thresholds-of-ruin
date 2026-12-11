@@ -403,7 +403,6 @@ impl ChargeKnowledge {
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -413,9 +412,12 @@ impl ChargeKnowledge {
     pub(crate) fn contains(&self, item: &ItemId) -> bool {
         self.index(*item).is_ok()
     }
+    /// This actor’s last learned count, without testing the hidden balance.
+    pub(crate) fn remembered(&self, item: ItemId) -> Option<u16> {
+        Some(self.0[self.index(item).ok()?].charges)
+    }
     pub(crate) fn observed(&self, item: ItemId, actual: Option<u16>) -> Option<u16> {
-        let fact = &self.0[self.index(item).ok()?];
-        actual.filter(|balance| *balance == fact.charges)
+        self.remembered(item).filter(|known| actual == Some(*known))
     }
     fn needs_space_for(&self, item: ItemId) -> bool {
         self.len() >= MAX_KNOWN_CHARGES && !self.contains(&item)
@@ -734,3 +736,7 @@ mod identification_format_tests {
         assert!(error.to_string().contains("collection exceeds limit"));
     }
 }
+
+#[cfg(test)]
+#[path = "remembered_charge_tests.rs"]
+mod remembered_charge_tests;

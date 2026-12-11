@@ -1459,8 +1459,10 @@ impl App {
 
     /// Item picker rows use only this exact instance's disclosed charge count.
     pub fn item_rows(&self) -> Vec<String> {
-        use std::borrow::Cow;
-        use tor_client_common::items::{charges, display_ground_name, display_item_name};
+        use tor_client_common::items::{
+            carried_charge_label, display_ground_name, display_item_name, ground_charges,
+            label_with_charges, with_last_known_charges,
+        };
 
         let observation = self.state.as_ref().map(|state| &state.state().observation);
         let picking_up = !self.dropping && self.item_operation.is_none() && !self.applying;
@@ -1468,14 +1470,26 @@ impl App {
             .iter()
             .enumerate()
             .map(|(index, item)| {
-                let name = if picking_up {
+                let mut label = if picking_up {
                     observation
-                        .and_then(|view| view.ground_items.iter().find(|g| g.item.id == item.id))
-                        .map_or_else(|| Cow::Borrowed(item.name.as_str()), display_ground_name)
+                        .and_then(|view| {
+                            let ground = view
+                                .ground_items
+                                .iter()
+                                .find(|g| g.reachable && g.item.id == item.id)?;
+                            Some(with_last_known_charges(
+                                item_phrase(&display_ground_name(ground), item.quantity),
+                                ground_charges(view, ground),
+                            ))
+                        })
+                        .unwrap_or_else(|| item_phrase(&item.name, item.quantity))
                 } else {
-                    display_item_name(item, observation.and_then(|view| charges(view, item.id)))
+                    let name = display_item_name(item, None);
+                    label_with_charges(
+                        item_phrase(&name, item.quantity),
+                        observation.and_then(|view| carried_charge_label(view, item.id)),
+                    )
                 };
-                let mut label = item_phrase(&name, item.quantity);
                 let mark = self
                     .transfer_marks
                     .rows()
@@ -4650,8 +4664,8 @@ pub struct InventoryEntry {
     pub equipped: Option<String>,
     /// Known equipment numbers, when the server discloses them.
     pub stats: Option<String>,
-    /// Exact charge count only when disclosed for this carried instance.
-    pub charges: Option<u16>,
+    /// Presentation count only when disclosed for this carried instance.
+    pub charges: Option<tor_client_common::items::ChargeLabel>,
 }
 
 impl InventoryEntry {
@@ -4679,10 +4693,7 @@ impl InventoryEntry {
         if let Some(stats) = &self.stats {
             text.push_str(&format!("  [{stats}]"));
         }
-        if let Some(charges) = self.charges {
-            text.push_str(&format!("  [charges: {charges}]"));
-        }
-        text
+        tor_client_common::items::label_with_charges(text, self.charges)
     }
 }
 
@@ -4801,7 +4812,7 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
                 quantity: item.quantity,
                 equipped,
                 stats,
-                charges: affordance.and_then(|affordance| affordance.charges),
+                charges: tor_client_common::items::carried_charge_label(o, item.id),
             }
         })
         .collect()
@@ -4921,9 +4932,12 @@ pub fn describe(
                         && (-2..=0).contains(&(i.position.z - o.position.z))
                 })
                 .map(|i| {
-                    item_phrase(
-                        &tor_client_common::items::display_ground_name(i),
-                        i.item.quantity,
+                    use tor_client_common::items::{
+                        display_ground_name, ground_charges, with_last_known_charges,
+                    };
+                    with_last_known_charges(
+                        item_phrase(&display_ground_name(i), i.item.quantity),
+                        ground_charges(o, i),
                     )
                 });
             let remembered = state
@@ -6060,6 +6074,68 @@ mod rogue_summary_tests {
                 key: Key::OlderHistory
             })),
             first
+        );
+    }
+}
+
+#[cfg(test)]
+mod floor_charge_tests {
+    use super::*;
+
+    #[test]
+    fn pickup_menu_preserves_known_zero_without_labelling_unknown_twins() {
+        let mut observation = tor_client_common::test_support::observation();
+        for n in 1..=2 {
+            let id = ItemTarget::from_digest([n; 32]);
+            observation.ground_items.push(tor_protocol::GroundItemView {
+                item: ItemView {
+                    id,
+                    name: "mahogany staff".into(),
+                    class: ItemClass::Wand,
+                    appearance: "mahogany staff".into(),
+                    identified: true,
+                    identity: "item.wand.fixture".parse().unwrap(),
+                    knowledge: Default::default(),
+                    quantity: 1,
+                    corpse: None,
+                    asset: None,
+                    description: String::new(),
+                    known_currency: None,
+                    known_supply: None,
+                },
+                position: observation.position,
+                reachable: true,
+                supply_reachable: false,
+                presentation: None,
+            });
+        }
+        observation
+            .remembered_charge_facts
+            .push(tor_protocol::RememberedChargeFact {
+                item: observation.ground_items[0].item.id,
+                charges: 0,
+            });
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "readiness":{"revision":"0","admission":true,"resume":[],"cancel":[]},
+            "context":{"stream":"fixture-attachment","epoch":"0"},"actor":"1","branch":"main",
+            "cursor":{"sequence":"0","tick":"0"},"has_control":true,"intentions":[],
+            "history":{"entries":[],"older_before":null},
+            "state":{"snapshot":"fixture-snapshot","wizard_game":false,"revision":"1","observation":observation}
+        })).unwrap();
+        let mut app = App::new();
+        app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+        app.role = AccessRole::Player;
+        app.ready();
+        assert!(matches!(
+            app.input(Input::Key { key: Key::Pickup }),
+            Effect::None
+        ));
+        assert_eq!(
+            app.item_rows(),
+            [
+                "> a - a mahogany staff [last known charges: 0]",
+                "  b - a mahogany staff",
+            ]
         );
     }
 }
