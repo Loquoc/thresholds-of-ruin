@@ -1105,7 +1105,8 @@ async fn a_yielded_blocked_journey_does_not_attack_a_reachable_figure() {
         yielded_journey(east(now.clone(), 3), TravelPhase::Blocked, Waiting::Others)
     });
     let text = play(&mut link, &mut Engine::default(), "attack scout, then wait").await;
-    assert!(text.contains("ruin scout bars the way"), "{text}");
+    assert!(text.contains("the way is blocked"), "{text}");
+    assert!(!text.contains("bars the way"), "{text}");
     assert_eq!(link.sent.len(), 1);
     assert!(link.queue.is_empty());
 }
@@ -2231,9 +2232,9 @@ async fn a_figure_that_backs_away_keeps_out_of_reach() {
 }
 
 #[tokio::test]
-async fn a_creature_in_the_way_is_named() {
-    // Regression: the creature barring a journey was found after the journey
-    // ended but looked for before, so it was never named.
+async fn generic_blockage_does_not_name_a_possible_obstruction_or_attempt_pickup() {
+    // A visible figure may appear to be in the way, but the generic terminal
+    // status does not identify an attempted next step or what blocked it.
     let mut start = state();
     start
         .observation
@@ -2249,8 +2250,10 @@ async fn a_creature_in_the_way_is_named() {
     let mut engine = Engine::default();
     assert_eq!(
         play(&mut link, &mut engine, "take tablet").await,
-        "You head toward the stone tablet, intent on picking it up, but the ruin guard bars the way."
+        "You head toward the stone tablet, intent on picking it up, but the way is blocked."
     );
+    assert_eq!(link.sent.len(), 1, "blocked travel must not send a pickup");
+    assert!(link.client.state().observation.inventory.is_empty());
 }
 
 /// A server for walks across open ground: each journey goes six cells east

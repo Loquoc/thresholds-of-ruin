@@ -67,6 +67,17 @@ charge count changes to distinguish the old Identify entry from live knowledge.
 The Adventure grouping check keeps quantities and known counts separate;
 the crumble control ensures a failed transfer does not narrate as a pickup.
 
+## A reachable figure is not evidence of a Travel obstruction
+
+An ordinary second player closed a door after one Travel step in the seed-42
+magic-items fixture. Adventure Text blamed the nearby door closer even
+though that figure stood beside the route. The end-to-end test now checks
+the actual sentence, the visible door event, and the unchanged one-step
+terminal status. A separate yielded-journey test still requires the client
+to stop the command chain without starting an attack. A scripted possible
+obstruction also keeps its no-pickup check; generic Blocked carries no
+evidence that identifies the blocker.
+
 ## Natural melee presentation is not effect evidence
 
 The seed-42 Aquator encounter disclosed a neutral flash even on a miss.
