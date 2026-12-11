@@ -87,6 +87,17 @@ pub(crate) struct PreparedTransfer {
     recovery_only: bool,
 }
 
+/// Inputs to the stack update after the caller checks its transfer witnesses.
+struct TransferMutation {
+    source: ItemId,
+    result: ItemId,
+    merge: Option<ItemId>,
+    quantity: u64,
+    destination: ItemLocation,
+    condition: crate::armor::ItemCondition,
+    recovery_only: bool,
+}
+
 impl PreparedTransfer {
     pub(crate) fn with_recovery_only(mut self, required: bool) -> Self {
         self.recovery_only = required;
@@ -813,15 +824,15 @@ impl Game {
                 return Err(GameError::ItemUnavailable);
             }
         }
-        self.apply_transfer_with_condition(
-            plan.source,
-            plan.result,
-            plan.merge,
-            plan.quantity,
-            plan.destination,
-            plan.condition_after,
-            plan.recovery_only,
-        )?;
+        self.apply_transfer_mutation(TransferMutation {
+            source: plan.source,
+            result: plan.result,
+            merge: plan.merge,
+            quantity: plan.quantity,
+            destination: plan.destination,
+            condition: plan.condition_after,
+            recovery_only: plan.recovery_only,
+        })?;
         if let Some(destination) = plan.merge.filter(|_| conditioned) {
             if plan.result == destination || matches!(plan.destination, ItemLocation::Ground(_)) {
                 self.reconcile_merge_memories(plan.source_knowledge, destination, plan.result);
@@ -1187,20 +1198,26 @@ impl Game {
             .get(&source)
             .ok_or(GameError::ItemUnavailable)?
             .condition;
-        self.apply_transfer_with_condition(
-            source, result, merge, quantity, location, condition, false,
-        )
+        self.apply_transfer_mutation(TransferMutation {
+            source,
+            result,
+            merge,
+            quantity,
+            destination: location,
+            condition,
+            recovery_only: false,
+        })
     }
-    fn apply_transfer_with_condition(
-        &mut self,
-        source: ItemId,
-        result: ItemId,
-        merge: Option<ItemId>,
-        quantity: u64,
-        location: ItemLocation,
-        condition: crate::armor::ItemCondition,
-        recovery_only: bool,
-    ) -> Result<(), GameError> {
+    fn apply_transfer_mutation(&mut self, mutation: TransferMutation) -> Result<(), GameError> {
+        let TransferMutation {
+            source,
+            result,
+            merge,
+            quantity,
+            destination: location,
+            condition,
+            recovery_only,
+        } = mutation;
         let item = self.items.get(&source).ok_or(GameError::ItemUnavailable)?;
         let mut transferred = item.clone();
         transferred.ward = None;
