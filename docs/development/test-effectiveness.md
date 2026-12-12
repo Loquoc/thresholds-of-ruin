@@ -158,6 +158,11 @@ not imply a change in armor: the independently disclosed rust notice appears
 only when armor actually changes. The target's visible natural fallback
 must not replace authored effects or let a hidden source acquire a name.
 
+Adventure compacted distinct natural attacks when identical sentences arrived
+in one passage. A grouped-passage regression preserves both misses while
+still compacting repeated ambient time notices. Compare real Text output
+against counted combat outcomes rather than the number of wakeups or prompts.
+
 ## Melee interruption is not a miss
 
 The released server gave a generic failed-action update when a visible target
