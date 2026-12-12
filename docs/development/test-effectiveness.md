@@ -170,6 +170,13 @@ in one passage. A grouped-passage regression preserves both misses while
 still compacting repeated ambient time notices. Compare real Text output
 against counted combat outcomes rather than the number of wakeups or prompts.
 
+A third character could still see an internal ability label while the target
+received plain wording. The three-character process witness compares actual
+Script output for the separate observer, including a real miss and contact,
+with the target's private rust or felt-bite cue. Both disclosed event-time
+references are required; a visible part of a creature cannot stand in for its
+hidden reference cell. The public primary does not report private riders.
+
 ## Melee interruption is not a miss
 
 The released server gave a generic failed-action update when a visible target

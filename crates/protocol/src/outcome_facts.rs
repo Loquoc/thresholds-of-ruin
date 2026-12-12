@@ -2355,7 +2355,7 @@ mod tests {
         assert_eq!(facts.validate(), Err(InvalidState::InvalidCombat));
     }
     #[test]
-    fn visible_natural_strike_prose_is_only_for_a_known_incoming_attacker() {
+    fn visible_natural_strike_prose_requires_the_right_combatant_references() {
         use crate::{ContentRef, StrikeProse};
 
         let observer = ActorTarget::from_digest([1; 32]);
@@ -2366,38 +2366,51 @@ mod tests {
             AbilityOutcome::Unaffected,
             AbilityOutcome::Miss,
         ] {
-            for (caster, target, permitted) in [
-                (Some(attacker), Some(observer), true),
-                (None, Some(observer), false),
-                (Some(observer), Some(observer), false),
-                (Some(observer), Some(bystander), false),
-                (Some(attacker), Some(bystander), false),
-                (Some(attacker), None, false),
+            let miss = outcome == AbilityOutcome::Miss;
+            for (caster, target, natural, attempt, bite, private) in [
+                (Some(attacker), Some(observer), true, miss, false, !miss),
+                (None, Some(observer), false, false, false, !miss),
+                (Some(observer), Some(observer), false, false, false, false),
+                (Some(observer), Some(bystander), false, false, false, false),
+                (Some(attacker), Some(bystander), true, miss, !miss, false),
+                (Some(attacker), Some(attacker), false, false, false, false),
+                (Some(attacker), None, false, false, false, false),
+                (None, Some(bystander), false, false, false, false),
             ] {
-                let facts = OutcomeFacts {
-                    self_target: observer,
-                    status: None,
-                    actor_names: vec![],
-                    facts: vec![OutcomeFact::Combat {
-                        event: CombatEventView::Ability {
-                            caster,
-                            target,
-                            outcome,
-                            strike: Some(2),
-                            ability: ContentRef {
-                                id: "alien.rust".into(),
-                                name: "Rule Label".into(),
+                for (prose, permitted) in [
+                    (StrikeProse::NaturalAttack, natural),
+                    (StrikeProse::BiteAttempt, attempt),
+                    (StrikeProse::ObservedBite, bite),
+                    (StrikeProse::DescribedContact, private),
+                ] {
+                    let facts = OutcomeFacts {
+                        self_target: observer,
+                        status: None,
+                        actor_names: vec![],
+                        facts: vec![OutcomeFact::Combat {
+                            event: CombatEventView::Ability {
+                                caster,
+                                target,
+                                outcome,
+                                strike: Some(2),
+                                ability: ContentRef {
+                                    id: "alien.rust".into(),
+                                    name: "Rule Label".into(),
+                                },
+                                prose: Some(prose),
                             },
-                            prose: Some(StrikeProse::NaturalAttack),
-                        },
-                        basic_attack: false,
-                    }],
-                };
-                assert_eq!(
-                    facts.validate().is_ok(),
-                    permitted,
-                    "{outcome:?} {caster:?} {target:?}"
-                );
+                            basic_attack: false,
+                        }],
+                    };
+                    let wire = serde_json::to_vec(&facts).unwrap();
+                    let decoded: OutcomeFacts = serde_json::from_slice(&wire).unwrap();
+                    assert_eq!(decoded, facts);
+                    assert_eq!(
+                        decoded.validate().is_ok(),
+                        permitted,
+                        "{prose:?} {outcome:?} {caster:?} {target:?}"
+                    );
+                }
             }
         }
         let unseen = CombatEventView::UnseenAbility {
@@ -2407,16 +2420,22 @@ mod tests {
             prose: Some(StrikeProse::NaturalAttack),
         };
         assert!(!unseen.valid_strike_prose(observer));
-        let anonymous = CombatEventView::AnonymousAbility {
-            caster: Some(attacker),
-            target: Some(observer),
-            outcome: AbilityOutcome::Unaffected,
-            prose: Some(StrikeProse::NaturalAttack),
-        };
-        assert!(!anonymous.valid_strike_prose(observer));
-        assert!(serde_json::from_value::<CombatEventView>(
-            serde_json::to_value(anonymous).unwrap()
-        )
-        .is_err());
+        for prose in [
+            StrikeProse::NaturalAttack,
+            StrikeProse::BiteAttempt,
+            StrikeProse::ObservedBite,
+        ] {
+            let anonymous = CombatEventView::AnonymousAbility {
+                caster: Some(attacker),
+                target: Some(observer),
+                outcome: AbilityOutcome::Unaffected,
+                prose: Some(prose),
+            };
+            assert!(!anonymous.valid_strike_prose(observer));
+            assert!(serde_json::from_value::<CombatEventView>(
+                serde_json::to_value(anonymous).unwrap()
+            )
+            .is_err());
+        }
     }
 }
