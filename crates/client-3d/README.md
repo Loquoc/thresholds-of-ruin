@@ -262,6 +262,11 @@ and stops it on exit. Other options:
   and rendering (including submission and presentation). Rendering can overlap
   main work. These durations include waits and must not be summed as CPU time.
   The probes are only installed with frame statistics enabled.
+  `asset_work` totals extracted mesh and image counts and raw vertex, index
+  and image bytes over its reported frames. Divide by those frames for means.
+  The data excludes padding and does not measure actual bus traffic.
+  `allocator_ms` brackets Bevy's mesh allocation and upload system within
+  `assets`. It includes scheduling gaps and can overlap other asset work.
   `frustum_creatures` reports the minimum/maximum distinct actors with generated
   body geometry in the sole active 3D camera over all timed frames. It excludes
   held props, decorations and deliberately oversized hair/cloth culling bounds.

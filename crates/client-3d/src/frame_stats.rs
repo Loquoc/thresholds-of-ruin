@@ -324,6 +324,7 @@ pub(crate) fn frame_stats(
             "hair_ms_per_frame": per_frame(stats.hair_ms),
             "passes_ms": passes(&diagnostics),
             "pipeline_ms": stats.pipeline.report(),
+            "asset_work": stats.pipeline.asset_work(),
         })
     );
     exit.write(AppExit::Success);

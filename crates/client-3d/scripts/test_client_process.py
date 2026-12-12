@@ -1828,6 +1828,15 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(window.child.wait(timeout=40), 0)
         self.assertEqual(report["creatures"], 101)
         self.assertEqual(report["posed_rigs"], 101)
+        uploads = report["asset_work"]
+        self.assertEqual(uploads["frames"], report["frames"])
+        self.assertGreater(uploads["mesh_count"], 0)
+        self.assertGreater(uploads["vertex_bytes"], 0)
+        self.assertGreater(uploads["index_bytes"], 0)
+        self.assertGreaterEqual(uploads["image_count"], 0)
+        self.assertGreaterEqual(uploads["image_bytes"], 0)
+        self.assertGreater(uploads["allocator_ms"]["mean_ms"], 0)
+        self.assertLessEqual(uploads["allocator_ms"]["max_ms"], report["pipeline_ms"]["assets"]["max_ms"])
         if check_shared:
             lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
             keys = [line for line in lines if line.startswith('3d_model_build_begin key="creature/equine/')]
