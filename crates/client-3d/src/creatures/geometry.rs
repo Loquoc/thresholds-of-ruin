@@ -932,6 +932,10 @@ impl Kit<'_, '_, '_> {
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
         let model = self.part(part, build);
+        self.attach_joint(j, parent, at, model)
+    }
+
+    fn attach_joint(&mut self, j: J, parent: Entity, at: Vec3, model: Model) -> Entity {
         let e = self
             .commands
             .spawn((Transform::from_translation(at), Visibility::default()))

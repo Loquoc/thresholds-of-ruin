@@ -216,11 +216,41 @@ pub(super) fn equine_hide(base: Vec3, style: Style, normal: Vec3) -> Vec3 {
     }
 }
 
+impl Kit<'_, '_, '_> {
+    /// Equine limbs and features share rigid geometry, never pose entities.
+    /// Each call supplies just the inputs baked into that mesh. The barrel
+    /// and rider still need the full look for proportions and markings.
+    fn equine_joint(
+        &mut self,
+        joint: J,
+        parent: Entity,
+        at: Vec3,
+        key: String,
+        build: impl FnOnce(&mut Parts),
+    ) -> Entity {
+        debug_assert!(!self.ghost);
+        let model = self
+            .library
+            .get(format!("creature/equine/{key}"), self.meshes, || {
+                let mut parts = Parts::default();
+                parts.soften();
+                build(&mut parts);
+                parts
+            });
+        self.attach_joint(joint, parent, at, model)
+    }
+}
+
 /// Horses and their kin; with `centaur`, a rider's torso rises from the withers.
 pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool) {
     let l = look.clone();
     let style = l.style;
     let quagga = style == Style::Quagga;
+    let mane = if style == Style::Unicorn {
+        l.cloth
+    } else {
+        l.trim
+    };
     // All four unposed soles meet the floor; movement crouches this linked
     // rest height rather than inheriting unrelated horse-length dimensions.
     let equine = super::anatomy::EquineBody::resolve(&l);
@@ -463,7 +493,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             },
         );
     } else {
-        let neck = kit.joint(J::Neck, body, neck_at, "neck", |p| {
+        let coat = if quagga { l.cloth } else { l.skin };
+        let key = format!("{style:?}:{coat:?}:{mane:?}/neck");
+        let neck = kit.equine_joint(J::Neck, body, neck_at, key, |p| {
             let top = Vec3::new(0.0, 0.36, 0.3);
             let neck_coat = |dir: Vec3, at: Vec3| -> Vec3 {
                 if quagga {
@@ -507,11 +539,6 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     }
                 },
             );
-            let mane = if style == Style::Unicorn {
-                l.cloth
-            } else {
-                l.trim
-            };
             // The mane: locks along the crest. A unicorn's falls long and
             // sweeps to one side; a quagga's stands up in a short brush.
             let locks = if style == Style::Unicorn { 20 } else { 18 };
@@ -561,7 +588,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 }
             }
         });
-        kit.joint(J::Snout, neck, Vec3::new(0.0, 0.4, 0.31), "head", |p| {
+        let key = format!("{style:?}:{coat:?}:{mane:?}:{:?}:{:?}/head", l.skin, l.eyes);
+        let snout_at = Vec3::new(0.0, 0.4, 0.31);
+        kit.equine_joint(J::Snout, neck, snout_at, key, |p| {
             let face = |normal: Vec3, at: Vec3| -> Vec3 {
                 if quagga && (at.z * 30.0 - at.y * 20.0).sin() > 0.35 && at.z < 0.2 {
                     Vec3::new(0.38, 0.21, 0.11)
@@ -667,18 +696,13 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 );
             }
             // The forelock spills over the brow.
-            let lock = if style == Style::Unicorn {
-                l.cloth
-            } else {
-                l.trim
-            };
             hair_tufts(
                 p,
                 Vec3::new(0.0, 0.1, 0.0),
                 0.05,
                 5,
                 Vec3::new(0.0, -0.3, 1.0),
-                lock,
+                mane,
                 11,
             );
             animal_eyes(
@@ -720,12 +744,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             }
         });
     }
-    kit.joint(J::Tail, body, Vec3::new(0.0, 0.1, -0.50), "tail", |p| {
-        let c = if style == Style::Unicorn {
-            l.cloth
-        } else {
-            l.trim
-        };
+    let key = format!("{style:?}:{:?}:{mane:?}/tail", l.skin);
+    let tail_at = Vec3::new(0.0, 0.1, -0.50);
+    kit.equine_joint(J::Tail, body, tail_at, key, |p| {
         tube(
             &mut p.matte,
             &[
@@ -750,31 +771,17 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     Vec3::new(a * 0.32 + sway, -0.56, -0.12),
                 ],
                 &[(0.034, 0.034), (0.034, 0.03), (0.024, 0.02), (0.002, 0.002)],
-                c * (0.8 + 0.4 * rand(13, k)),
+                mane * (0.8 + 0.4 * rand(13, k)),
             );
         }
     });
     let legs = [
-        (J::FL, J::FLs, J::HoofFL, equine.hip(1.0, true), "fl", true),
-        (J::FR, J::FRs, J::HoofFR, equine.hip(-1.0, true), "fr", true),
-        (
-            J::BL,
-            J::BLs,
-            J::HoofBL,
-            equine.hip(1.0, false),
-            "bl",
-            false,
-        ),
-        (
-            J::BR,
-            J::BRs,
-            J::HoofBR,
-            equine.hip(-1.0, false),
-            "br",
-            false,
-        ),
+        (J::FL, J::FLs, J::HoofFL, equine.hip(1.0, true), true),
+        (J::FR, J::FRs, J::HoofFR, equine.hip(-1.0, true), true),
+        (J::BL, J::BLs, J::HoofBL, equine.hip(1.0, false), false),
+        (J::BR, J::BRs, J::HoofBR, equine.hip(-1.0, false), false),
     ];
-    for (thigh, shin, hoof, at, tag, front) in legs {
+    for (thigh, shin, hoof, at, front) in legs {
         let leg_color = if quagga { l.cloth } else { l.skin };
         let upper_at = super::anatomy::EquineBody::upper(front);
         let ankle_at = super::anatomy::EquineBody::lower(front);
@@ -789,7 +796,8 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             + 0.0015;
         let joint_radii = Vec3::splat(joint_radius) / upper_scale;
         let root_overlap = lower_root.min_element() * 0.25;
-        let upper = kit.joint(thigh, body, at, &format!("leg{tag}"), |p| {
+        let key = format!("{front}:{:?}:{upper_scale:?}:{joint_radii:?}/leg", l.skin);
+        let upper = kit.equine_joint(thigh, body, at, key, |p| {
             // A muscled upper leg tapering to a bony knee.
             let (top, mid) = if front { (0.125, 0.092) } else { (0.15, 0.11) };
             let path = [
@@ -825,7 +833,8 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 l.skin,
             );
         });
-        let lower = kit.joint(shin, upper, upper_at, &format!("shin{tag}"), |p| {
+        let key = format!("{front}:{:?}:{leg_color:?}:{lower_scale:?}/shin", l.skin);
+        let lower = kit.equine_joint(shin, upper, upper_at, key, |p| {
             // Keep the hidden overlap separate: tube paint uses arc length,
             // so inserting it into the cannon would shift the stocking fade.
             p.matte.tube(
@@ -856,7 +865,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 &|_, _, t| l.skin.lerp(leg_color, ease((t - 0.08) / 0.28)),
             );
         });
-        kit.joint(hoof, lower, ankle_at, &format!("hoof{tag}"), |p| {
+        kit.equine_joint(hoof, lower, ankle_at, "hoof".into(), |p| {
             equine_parts::hoof(&mut p.chitin, DARK * 2.4);
         });
     }

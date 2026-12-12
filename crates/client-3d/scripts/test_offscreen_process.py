@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 CLIENT = Path(__file__).resolve().parents[1]
 ROOT = CLIENT.parents[1]
@@ -78,6 +79,34 @@ class Offscreen3DProcesses(ProcessTestCase):
             finally:
                 receipt.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         return result.returncode, log_path.read_text(encoding="utf-8", errors="replace")
+
+    def test_quaggas_share_meshes_but_keep_independent_motion_and_coats(self):
+        value = scene()
+        value["actors"] = [
+            {"id": name, "model": "Quagga", "seed": 14,
+             "body": {"build": i, "pattern": i, "shade": 2},
+             "outfit": "native", "equipment": [],
+             "position": [i * 1.4 - 0.7, -0.5, 0], "yaw": 0}
+            for i, name in enumerate(("walker", "idle"))
+        ]
+        value["events"] = [{"tick": 1, "actor": "walker",
+                            "operation": {"type": "velocity", "value": [0, 0, 1]}}]
+        value["captures"] = [{"tick": 6, "name": "herd", "camera": "front"}]
+        output = self.directory / "herd"
+        with patch.dict(os.environ, TOR_3D_PROFILE_BUILD="1"):
+            code, log = self.invoke("herd", ["--scene-script", self.source(value),
+                                              "--offscreen", "--capture", output], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        actors = {a["id"]: a for a in manifest["captures"][0]["actors"]}
+        self.assertGreater(actors["walker"]["position"][2], 0.1)
+        self.assertAlmostEqual(actors["idle"]["position"][2], 0)
+        self.assertNotEqual(actors["walker"]["resolved_key"], actors["idle"]["resolved_key"])
+        parts = [line.rsplit("/", 1)[-1].rstrip('"') for line in log.splitlines()
+                 if line.startswith('3d_model_build_begin key="creature/')]
+        self.assertEqual(parts.count("body"), 2, parts)
+        for part in ("neck", "head", "tail", "hoof"):
+            self.assertEqual(parts.count(part), 1, parts)
 
     def test_odd_sized_image_and_repeated_capture_without_display(self):
         source = self.source()

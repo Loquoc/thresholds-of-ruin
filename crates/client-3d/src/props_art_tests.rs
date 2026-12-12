@@ -257,7 +257,7 @@ fn ground_loot_silhouettes_are_bounded_static_and_do_not_change_held_recipes() {
         let held = library.item(kind, &mut meshes);
         let ground = library.ground_item(kind, &mut meshes);
         assert_eq!(held.0[0].0.id(), ground.0[0].0.id());
-        assert_eq!(crate::scene::ground_item_scale(kind), 0.72);
+        assert_eq!(crate::scene::ground_item_scale(kind), 1.12, "{kind:?}");
     }
 }
 

@@ -7,6 +7,7 @@
 //! parts: matte, metal, and its glowing accent.
 use bevy::{
     math::Affine3A,
+    platform::collections::HashMap as MeshMap,
     prelude::*,
     render::{
         mesh::{
@@ -2335,17 +2336,29 @@ impl Builder {
                 (p[2] * 2000.0).round() as i32,
             )
         };
-        let mut groups: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
-        for (i, p) in self.positions.iter().enumerate() {
-            groups.entry(key(*p)).or_default().push(i);
+        // One link per triangle corner replaces a separate allocation per
+        // position. Prepend in reverse so traversal keeps the original order.
+        let count = self.positions.len();
+        let mut heads = MeshMap::with_capacity(count / 6);
+        let mut next = vec![count; count];
+        for (i, p) in self.positions.iter().enumerate().rev() {
+            if let Some(previous) = heads.insert(key(*p), i) {
+                next[i] = previous;
+            }
         }
-        let faces: Vec<Vec3> = self.normals.iter().map(|n| Vec3::from_array(*n)).collect();
         let crease = 0.55;
+        let mut members = Vec::with_capacity(8);
         let mut softened: Vec<([u32; 3], [f32; 3])> = Vec::with_capacity(8);
-        for members in groups.values() {
+        for &head in heads.values() {
+            // Copy just this group's inputs before overwriting its normals.
+            members.clear();
+            let mut corner = head;
+            while corner != count {
+                members.push((corner, Vec3::from_array(self.normals[corner])));
+                corner = next[corner];
+            }
             softened.clear();
-            for &i in members {
-                let own = faces[i];
+            for &(i, own) in &members {
                 let bits = own.to_array().map(f32::to_bits);
                 if let Some((_, normal)) = softened.iter().find(|(input, _)| *input == bits) {
                     self.normals[i] = *normal;
@@ -2356,7 +2369,7 @@ impl Builder {
                 // weighting duplicates would change float accumulation.
                 let sum: Vec3 = members
                     .iter()
-                    .map(|&j| faces[j])
+                    .map(|&(_, face)| face)
                     .filter(|n| n.dot(own) > crease)
                     .sum();
                 let normal = sum.normalize_or(own).to_array();
@@ -2880,7 +2893,7 @@ impl Builder {
         // cannot identify a vertex: creases and painted edges need distinct
         // normals or colours even when they occupy the same point.
         let count = self.positions.len();
-        let mut unique: HashMap<[u32; 10], u32> = HashMap::with_capacity(count / 3);
+        let mut unique: MeshMap<[u32; 10], u32> = MeshMap::with_capacity(count / 5);
         let mut indices = Vec::with_capacity(count);
         let mut unique_count = 0usize;
         for i in 0..count {
@@ -2959,6 +2972,45 @@ pub(crate) fn compact_indices(indices: Vec<u32>, vertices: usize) -> Indices {
 #[cfg(test)]
 mod scoped_opacity_tests {
     use super::*;
+
+    #[test]
+    fn smoothing_preserves_ordered_corner_weights_and_crease_boundaries() {
+        let mut b = Builder::default();
+        // Interleave groups, straddle rounding boundaries, and include a
+        // high-valence fan with repeated normals and a hard back face.
+        for i in 0..137 {
+            let x = [-0.00026, -0.00024, 0.00024, 0.00026, 0.00051][i % 5];
+            let n = match i % 7 {
+                0 => Vec3::NEG_Y,
+                1 | 2 => Vec3::Y,
+                3 => Vec3::new(0.835_164_67, 0.55, 0.0),
+                _ => Vec3::new((i as f32).sin(), 1.0, 0.3).normalize(),
+            };
+            b.positions.push([x, 0.0, 0.0]);
+            b.normals.push(n.to_array());
+        }
+        b.positions.push([0.0, 0.0, 1.0]);
+        b.normals.push(Vec3::ZERO.to_array());
+        let original = b.normals.clone();
+        b.soften();
+        let key = |p: [f32; 3]| p.map(|v| (v * 2000.0).round() as i32);
+        for (i, &normal) in original.iter().enumerate() {
+            let own = Vec3::from_array(normal);
+            let sum: Vec3 = b
+                .positions
+                .iter()
+                .zip(&original)
+                .filter(|(p, _)| key(**p) == key(b.positions[i]))
+                .map(|(_, n)| Vec3::from_array(*n))
+                .filter(|n| n.dot(own) > 0.55)
+                .sum();
+            assert_eq!(
+                b.normals[i].map(f32::to_bits),
+                sum.normalize_or(own).to_array().map(f32::to_bits),
+                "corner {i}"
+            );
+        }
+    }
 
     #[test]
     fn upload_uses_the_smallest_lossless_index_width_after_vertex_sharing() {
