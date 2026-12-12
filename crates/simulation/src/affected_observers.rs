@@ -92,7 +92,7 @@ impl FootprintIndex {
         observers
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     fn assert_inverse(&self) {
         let mut expected: BTreeMap<RegionId, BTreeSet<ActorId>> = BTreeMap::new();
         for (observer, entry) in &self.entries {
