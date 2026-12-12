@@ -1997,13 +1997,20 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
         // planted until takeoff and tuck beneath it in the air.
         let (gather, rise, tuck) = jump_profile(t);
         let scale = rig.humanoid.map_or(1.0, |body| body.build);
+        let standing_y = p.off[J::Lift as usize].y;
         p.off[J::Lift as usize].y += (rise - 0.16 * gather) * scale;
         let mut contacts = biped_rest_contacts(rig);
         for contact in &mut contacts {
             contact.y += (rise + 0.09 * tuck) * scale;
         }
         fit_biped_support(p, rig, &contacts, 1.0);
-        solve_biped_contacts(p, rig, &contacts, 1.0);
+        // Compute the reachable target at full crouch, then blend the knees
+        // from the incoming pose. Near a straight leg the height lost to a
+        // bend is proportional to angle squared. A linear drop here would
+        // drive the ankles through the floor during entry and recovery.
+        solve_biped_contacts(p, rig, &contacts, weight);
+        let lift = &mut p.off[J::Lift as usize].y;
+        *lift = standing_y + (*lift - standing_y) * weight * weight;
         p.r(J::FootL, bow(-0.5 * tuck));
         p.r(J::FootR, bow(-0.5 * tuck));
         return;
@@ -4920,6 +4927,69 @@ mod support_tests {
                         .any(|(&e, t)| *world.get::<Transform>(e).unwrap() != t),
                     "a different requested phase must still publish its changed pose"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn jump_returns_to_the_authored_stance_without_a_knee_snap() {
+        for woman in [false, true] {
+            let (_, rig, _, _) = spawn_one(&Look::with_choice(
+                CreatureModel::Human,
+                7,
+                Some(Variant { woman, ..default() }),
+            ));
+            let anim = Anim::new(7, Vec3::ZERO);
+            let legs = walk_legs(&rig, &anim);
+            assert_eq!(legs.iter().flatten().count(), 2);
+            let sample = |phase: Option<f32>| {
+                let mut p = Pose::new();
+                biped_pose(
+                    &mut p,
+                    &rig,
+                    0.0,
+                    0.0,
+                    0.0,
+                    phase.map(|t| (Move::Jump, t)),
+                    WalkingCarriage::Native,
+                );
+                if let Some(t) = phase {
+                    grounded_action(&mut p, &rig, &anim, Move::Jump, t);
+                }
+                p
+            };
+            let rest = sample(None);
+            for t in [0., 0.0001, 0.9999, 1.] {
+                let p = sample(Some(t));
+                for leg in legs.into_iter().flatten() {
+                    for joint in [leg.thigh, leg.shin, leg.foot] {
+                        let angle = p.rot[joint as usize].angle_between(rest.rot[joint as usize]);
+                        assert!(
+                            angle < 0.003,
+                            "woman={woman} t={t} joint={joint:?} angle={angle}"
+                        );
+                    }
+                    let displacement =
+                        posed_ankle(&p, &rig, leg).distance(posed_ankle(&rest, &rig, leg));
+                    assert!(displacement < 0.0001, "ankle moved {displacement} at {t}");
+                }
+            }
+            let scale = rig.humanoid.unwrap().build;
+            for tick in 0..=200 {
+                let t = tick as f32 / 200.0;
+                let p = sample(Some(t));
+                for leg in legs.into_iter().flatten() {
+                    let height = posed_ankle(&p, &rig, leg).y - leg.rest.y;
+                    if t <= JUMP_TAKEOFF || t >= JUMP_LANDING {
+                        assert!(
+                            height.abs() < 0.004 * scale,
+                            "woman={woman} t={t} ankle height={height}"
+                        );
+                    } else if tick == 100 {
+                        assert!((height - 0.39 * scale).abs() < 0.001);
+                        assert!((p.off[J::Lift as usize].y - 0.30 * scale).abs() < 0.001);
+                    }
+                }
             }
         }
     }

@@ -1982,7 +1982,7 @@ class Native3DProcesses(ProcessTestCase):
     @model_generation.local
     def test_scripted_jump_hands_do_not_snap_at_flight_boundaries(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
-        ticks = [16, 17, 18, 19, 39, 40, 41, 42]
+        ticks = [0, 1, 16, 17, 18, 19, 39, 40, 41, 42, 58, 59]
         script = {
             "version": 1, "hz": 50, "viewport": [640, 480],
             "actors": [{"id": "jumper", "model": "Human", "seed": 7,
@@ -2009,6 +2009,13 @@ class Native3DProcesses(ProcessTestCase):
         for first, second in zip(shots, shots[1:]):
             if second["tick"] != first["tick"] + 1:
                 continue
+            if second["tick"] in (1, 59):
+                for joint in ("ShinL", "ShinR", "FootL", "FootR"):
+                    start = first["actors"][0]["joints"][joint][12:15]
+                    end = second["actors"][0]["joints"][joint][12:15]
+                    distance = sum((x - y) ** 2 for x, y in zip(start, end)) ** 0.5
+                    self.assertLess(distance, 0.005,
+                                    f"{joint} snaps {distance} at tick {second['tick']}")
             for hand in ["HandL", "HandR"]:
                 a = first["actors"][0]["joints"][hand][12:15]
                 b = second["actors"][0]["joints"][hand][12:15]
