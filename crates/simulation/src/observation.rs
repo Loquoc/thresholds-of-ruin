@@ -1045,6 +1045,9 @@ impl Game {
         perceived.disclosure.reference()
     }
 
+    /// Release builds read alerts through [`Self::attack_sound_alert_in`]; this
+    /// whole-scene form remains for tests and the debug footprint witness.
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn attack_sound_alert(
         &self,
         listener: ActorId,
@@ -1055,7 +1058,7 @@ impl Game {
         Ok(self.attack_sound_alert_in(&snapshot, source, impact))
     }
 
-    /// [`Self::attack_sound_alert`] at a caller's current scene of the listener.
+    /// The listener's attack alert, read from a caller's current scene of it.
     pub(crate) fn attack_sound_alert_in(
         &self,
         snapshot: &CachedScene,
