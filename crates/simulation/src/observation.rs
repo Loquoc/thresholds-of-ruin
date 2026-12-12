@@ -284,6 +284,11 @@ impl CachedScene {
         &self.sight
     }
 
+    /// The disclosed scene cells, shared rather than copied.
+    pub(crate) fn disclosed_cells(&self) -> &[tor_world::SightCell] {
+        &self.cells
+    }
+
     pub(crate) fn has_illuminated_eye_sight(&self, at: Location) -> bool {
         self.sight
             .iter()

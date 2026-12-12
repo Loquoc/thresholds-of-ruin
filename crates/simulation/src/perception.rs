@@ -627,12 +627,28 @@ pub(crate) struct PerceivedActor {
 struct DisclosureInputs<'a> {
     observer: ActorId,
     scene: &'a [SightCell],
-    eyes: &'a BTreeSet<Location>,
+    eyes: Eyes<'a>,
     capabilities: &'a PerceptionCapabilities,
     placement: Option<crate::abilities::Placement>,
     contact: &'a OnceCell<BTreeSet<Location>>,
 }
 pub(crate) type PerceptionProjection = BTreeMap<ActorId, PerceivedActor>;
+
+/// Eye-sight membership: an index a projection shares, or the cells
+/// themselves for a single subject, whose few body cells a scan answers.
+#[derive(Clone, Copy)]
+enum Eyes<'a> {
+    Indexed(&'a BTreeSet<Location>),
+    Cells(&'a [SightCell]),
+}
+impl Eyes<'_> {
+    fn contains(self, at: &Location) -> bool {
+        match self {
+            Self::Indexed(locations) => locations.contains(at),
+            Self::Cells(cells) => cells.iter().any(|cell| cell.location == *at),
+        }
+    }
+}
 
 /// Exact physical-location index for one immutable projection input.
 /// Scene occurrences and illuminated eye cells remain separate inputs.
@@ -785,8 +801,13 @@ impl Game {
         observer: ActorId,
         subject: ActorId,
     ) -> Result<ActorDisclosure, GameError> {
-        let (scene, sight) = self.scene_snapshot(observer)?;
-        self.actor_disclosure_in_scene(observer, subject, &scene, &sight)
+        let snapshot = self.scene_snapshot_shared(observer)?;
+        self.actor_disclosure_in_scene(
+            observer,
+            subject,
+            snapshot.disclosed_cells(),
+            snapshot.eye_cells(),
+        )
     }
     pub(crate) fn actor_disclosure_in_scene(
         &self,
@@ -817,13 +838,12 @@ impl Game {
         {
             return Ok(ActorDisclosure::Hidden);
         }
-        let eyes = sight.iter().map(|cell| cell.location).collect();
         let capabilities = owner.perception();
         let contact = OnceCell::new();
         let inputs = DisclosureInputs {
             observer,
             scene,
-            eyes: &eyes,
+            eyes: Eyes::Cells(sight),
             capabilities,
             placement: None,
             contact: &contact,
@@ -945,7 +965,7 @@ impl Game {
                 let inputs = DisclosureInputs {
                     observer,
                     scene,
-                    eyes,
+                    eyes: Eyes::Indexed(eyes),
                     capabilities,
                     placement,
                     contact: &contact,

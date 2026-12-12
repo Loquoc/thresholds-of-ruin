@@ -2557,6 +2557,18 @@ owners a pass may skip. With it the loop ran 5.87B instructions, a further
 for all ten steps rather than once per step and side, which took route search
 from 0.450B to 0.424B and the loop from 5.870B to 5.845B (−0.4%).
 
+### Single-subject disclosure without scene copies
+
+A single-subject disclosure, used by event-origin capture for each strike and
+by `actor_disclosure`, copied the observer's cached scene and eye sight into
+fresh vectors, then built an ordered set of the eye-sight locations to test the
+subject's few body cells against it. Both callers now read the shared cached
+scene, and the eye test scans the eye-sight cells directly; a full projection
+still shares its index. Under callgrind on the 16-step bench the per-command
+AI loop fell from 5.845B to 5.705B instructions (−2.4%). The single-subject
+disclosure path had cost about 0.15B inclusive and now falls below the
+profile's reporting threshold. The scene copy counter falls with it.
+
 Merging each ledger node's sorted keys with the standard library's stable
 sort, which detects sorted runs, was also tried. It raised the changed-actor
 list from 0.115B to 0.138B instructions and was reverted: these runs are
