@@ -2666,6 +2666,52 @@ only these top-level figures add up: 2.60B, 0.57B, 0.53B and 0.51B make up the
 4.28B of intention execution. Freeing the retired snapshots is the work the
 background reclamation prototype moved off the step.
 
+### Allocator on merged `main`, December 12, 2026
+
+At `main` `6f06b91`, the prototype's mimalloc global allocator, alone and with
+background reclamation of replaced boundaries and games, was rebuilt from the
+uncommitted patch and compared with the system allocator. Four balanced rounds
+of the `r20-ai100-s64` benchmark gave:
+
+| Build | Workload p50 | Player cycle p50 / p95 | AI command p50 / p95 |
+| --- | ---: | ---: | ---: |
+| System allocator | 8,658 ms | 133.3 / 156.9 ms | 0.516 / 0.924 ms |
+| mimalloc | −12.4% | −12.2% / −11.8% | −12.8% / −10.2% |
+| mimalloc and reclamation | −19.2% | −18.9% / −18.7% | −21.6% / −16.0% |
+
+Every gameplay count matched. The state digest and checkpoint size differ
+between any two runs, including two runs of one build, so they don't compare
+allocators. Peak process memory in one benchmark run was 196 MiB with the
+system allocator, 262 MiB with mimalloc and 247 MiB with reclamation.
+
+The real-client driver alternated system-allocator and mimalloc-with-reclamation
+servers, two runs each, with a headless client freshly built from the same
+`main`:
+
+| Server | Paced Hz | Next ready p50 / p95 / p99 | Burst headroom | Server RSS peak / end |
+| --- | ---: | ---: | ---: | ---: |
+| System allocator | 5.00, 5.00 | 169–170 / 195–199 / 202–209 ms | 1.27, 1.26 | 315 / 315 MiB |
+| mimalloc and reclamation | 5.00, 5.00 | 142–144 / 162–163 / 171 ms | 1.46, 1.50 | 358 / 325–328 MiB |
+
+Both sustain 5 Hz. Neither meets the provisional target, whose next-ready p95
+bound is 100 ms; with the allocator, the p99 bound of 200 ms is met. Server
+memory grew by about 255 MiB over each run with either allocator.
+
+The two runs at `1c4f4d5` above used a headless client built at the start of
+that day's work: the build that refreshed their server didn't rebuild the
+client. The provenance of the client in the `main` / `5e35f0f` pair wasn't
+recorded. Each pair shared one client, but absolute rates from those runs don't
+compare with these. The
+`r20-ai100-s64` benchmark itself was unchanged from `b38ae0b`: every gameplay
+count matched, and its timings differed by about 2%. Which later `main` change
+moved the real-client rate hasn't been isolated.
+
+Adopting the allocator still needs a decision on the new dependency. The
+prototype declares it in the server library, so it would apply to every binary
+and test linking that library; the `tor-server` binary alone may be the better
+scope. Windows has not been built or tested with it. Both crates are MIT
+licensed, which the dependency policy allows.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 work. None has a measurement
@@ -2688,10 +2734,8 @@ or prototype yet.
 - **AI admission.** Admitting the 2,300 AI intentions in the 12-move server run
   cost 0.40B. It's measured but not yet broken down.
 
-The allocator change has an earlier measurement (see
-[real-server session costs](#real-server-session-costs-and-the-allocator)) and
-is next: a fuller test on current `main`, including memory use and Windows,
-before any decision on the new dependency.
+The allocator change is measured on merged `main` above. Its Windows build and
+the scope of its declaration remain open with the dependency decision.
 
 ### Population checkpoint size regression
 
