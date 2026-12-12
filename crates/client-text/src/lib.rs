@@ -220,13 +220,23 @@ pub fn magic_input(line: &str, state: &StateView) -> Option<Result<Input, String
             .strip_prefix("the ")
             .or_else(|| noun.strip_prefix("my "))
             .unwrap_or(&noun);
-        let matches: Vec<_> = view
-            .inventory
-            .iter()
-            .filter(|item| item_matches(noun, item))
-            .collect();
+        let matches: Vec<_> = if verb == "identify" {
+            tor_client_common::items::identification_items(view)?
+                .filter(|item| item_matches(noun, item))
+                .collect()
+        } else {
+            view.inventory
+                .iter()
+                .filter(|item| item_matches(noun, item))
+                .collect()
+        };
         let item = match matches.as_slice() {
             [item] => item.id,
+            [] if verb == "identify"
+                && view.inventory.iter().any(|item| item_matches(noun, item)) =>
+            {
+                return Err("That item is not an available identification choice.".into());
+            }
             [] => return Err("No carried item matches that name.".into()),
             _ => {
                 return Err(format!(
@@ -238,7 +248,7 @@ pub fn magic_input(line: &str, state: &StateView) -> Option<Result<Input, String
                     },
                     matches
                         .iter()
-                        .map(|item| format!("{} (#{})", safe(&item.name), item.id))
+                        .map(|item| carried_choice(view, item))
                         .collect::<Vec<_>>()
                         .join(", ")
                 ));
@@ -428,7 +438,7 @@ pub fn parse(line: &str, state: &StateView) -> Result<Input, String> {
                     operation.verb(),
                     matches
                         .iter()
-                        .map(|item| format!("{} (#{})", safe(&item.name), item.id))
+                        .map(|item| carried_choice(&state.observation, item))
                         .collect::<Vec<_>>()
                         .join(", ")
                 )),
@@ -869,6 +879,15 @@ fn item_name_matches(noun: &str, target: ItemTarget, name: &str) -> bool {
             || name.ends_with(&format!(" {noun}"))
             || format!("{name}s") == noun
             || format!("{name}s").ends_with(&format!(" {noun}")))
+}
+
+fn carried_choice(view: &tor_protocol::Observation, item: &tor_protocol::ItemView) -> String {
+    use tor_client_common::items::{carried_charge_label, display_item_name, label_with_charges};
+    let label = label_with_charges(
+        display_item_name(item, None).into_owned(),
+        carried_charge_label(view, item.id),
+    );
+    format!("{} (#{})", safe(&label), item.id)
 }
 
 fn carried_charge_suffix(view: &tor_protocol::Observation, id: ItemTarget) -> String {

@@ -4682,27 +4682,26 @@ impl InventoryEntry {
         crate::messages::word_wrap(&self.long(), crate::item_pages::DETAIL_WIDTH)
     }
 
-    pub fn short(&self) -> String {
-        format!(
-            "{} - {}",
-            self.letter,
-            item_phrase(&self.name, self.quantity)
+    fn label(&self) -> String {
+        tor_client_common::items::label_with_charges(
+            item_phrase(&self.name, self.quantity),
+            self.charges,
         )
     }
+
+    pub fn short(&self) -> String {
+        format!("{} - {}", self.letter, self.label())
+    }
+
     pub fn long(&self) -> String {
-        let mut text = format!(
-            "{} - {} {}",
-            self.letter,
-            self.glyph,
-            item_phrase(&self.name, self.quantity)
-        );
+        let mut text = format!("{} - {} {}", self.letter, self.glyph, self.label());
         if let Some(slot) = &self.equipped {
             text.push_str(&format!(" ({})", slot));
         }
         if let Some(stats) = &self.stats {
             text.push_str(&format!("  [{stats}]"));
         }
-        tor_client_common::items::label_with_charges(text, self.charges)
+        text
     }
 }
 
@@ -4793,22 +4792,10 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
             if let Some(light) = tor_client_common::items::portable_light_details(o, item.id) {
                 parts.push(light);
             }
-            if let Some(cursed) = affordance.and_then(|value| value.known_cursed) {
-                parts.push(if cursed { "cursed" } else { "uncursed" }.into());
+            // Positive protection, curse and wear are already in the name.
+            if item.knowledge.condition.protected == Some(false) {
+                parts.push("not rust protected".into());
             }
-            if let Some(protected) = affordance.and_then(|value| value.known_protected) {
-                parts.push(
-                    if protected {
-                        "rust protected"
-                    } else {
-                        "not rust protected"
-                    }
-                    .into(),
-                );
-            }
-            parts.extend(
-                tor_client_common::items::disclosed_wear(item.knowledge).map(str::to_owned),
-            );
             let stats = (!parts.is_empty()).then(|| parts.join(", "));
             let appearance = crate::map::item(&app.palette, item);
             InventoryEntry {
@@ -4817,7 +4804,7 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
                 letter: app.letters.get(&item.id).copied().unwrap_or('?'),
                 glyph: appearance.glyph,
                 color: appearance.color,
-                name: item.name.clone(),
+                name: tor_client_common::items::display_item_name(item, None).into_owned(),
                 quantity: item.quantity,
                 equipped,
                 stats,

@@ -80,12 +80,26 @@ exact because charges only decrease; even direct selection must leave the
 choice intact for an unexamined twin. Keep the positive-balance return
 control to guard against inferring a hidden use.
 
+Some client labels still dropped facts already present in the observation.
+The ASCII inventory checks compare the name shown there with the picker and
+keep known zero distinct from no charge fact. A Script process test prompts
+for two same-name wands, checks the known count stays with the right handle,
+and verifies that ambiguity spends nothing. Explicitly selecting the other
+handle then spends a charge only on that device.
+
 A separate move witness steps off and back onto a known-empty device and its
 unexamined twin. Same-actor spectator receipts keep the public noun but omit
 the count. The ASCII coalesced-move test checks the count captured at commitment,
 including zero, and confirms a later picture does not rewrite it. Compact/full
 projection tests distinguish a real device at the feet from a remote device or
 cosmetic guise while retaining the same scene iteration.
+
+The returned-wand fixture also exposed inconsistent Script selection after
+reload: the prompt listed only the offered twin, but the same noun produced
+an ambiguity with both wands. The test now submits the rejected handle and
+then the shared noun. The first leaves the paid choice pending; the second
+learns only the offered twin's charges and spends no additional turn. Parser
+controls retain true ambiguity and leave ordinary Zap matching unchanged.
 
 The recorded label belongs to the character: a successful handoff keeps the
 same History row and wording for both authorized player attachments, never for

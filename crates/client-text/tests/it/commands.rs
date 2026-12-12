@@ -613,6 +613,61 @@ fn staff_zap_names_retain_device_capability_and_aim_authority() {
 }
 
 #[test]
+fn scripted_ambiguity_labels_show_each_disclosed_item_fact_once() {
+    let mut view = magic_state();
+    let observation = &mut view.observation;
+    let mut twin = observation.inventory[1].clone();
+    twin.id = ItemTarget::from_digest([127; 32]);
+    let item = &mut observation.inventory[1];
+    item.identified = true;
+    item.identity = "item.wand.fixture".parse().unwrap();
+    item.knowledge.buc = BucStatus::Cursed;
+    let known = item.id;
+    observation
+        .remembered_charge_facts
+        .push(RememberedChargeFact {
+            item: known,
+            charges: 0,
+        });
+    let unknown = twin.id;
+    observation.inventory.push(twin);
+    let interactions = observation.interactions.as_mut().unwrap();
+    let mut twin_offer = interactions.inventory[1].clone();
+    twin_offer.item = unknown;
+    interactions.inventory.push(twin_offer);
+    interactions.identification = Some(IdentificationChoiceView {
+        choice: IntentionId("paid-owner-choice".into()),
+        classes: vec![ItemClass::Wand],
+        items: vec![known, unknown],
+    });
+
+    for command in [
+        "identify ivory wand",
+        "zap ivory wand east",
+        "equip ivory wand",
+    ] {
+        let Err(message) = parse(command, &view) else {
+            panic!("duplicate bare item names must still require disambiguation");
+        };
+        assert!(
+            message.contains(&format!(
+                "cursed ivory wand [last known charges: 0] (#{known})"
+            )),
+            "{command}: {message}"
+        );
+        assert!(
+            message.contains(&format!("ivory wand (#{unknown})")),
+            "{message}"
+        );
+        assert_eq!(
+            message.matches("last known charges").count(),
+            1,
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn identification_commands_bind_current_choice_and_exact_category() {
     let mut view = magic_state();
     let wand = view.observation.inventory[1].id;
@@ -652,6 +707,60 @@ fn identification_commands_bind_current_choice_and_exact_category() {
         .unwrap()
         .identification = None;
     assert!(parse("identify cancel", &view).is_err());
+}
+
+#[test]
+fn script_identify_resolves_names_only_among_offered_candidates() {
+    let mut view = magic_state();
+    let known = view.observation.inventory[0].id;
+    let twin = view.observation.inventory[1].id;
+    let mut copy = view.observation.inventory[1].clone();
+    copy.id = known;
+    view.observation.inventory[0] = copy;
+    assert_eq!(
+        parse("identify ivory wand", &view).unwrap_err(),
+        "There is no identification choice waiting."
+    );
+
+    let choice = IntentionId("paid-owner-choice".into());
+    view.observation
+        .interactions
+        .as_mut()
+        .unwrap()
+        .identification = Some(IdentificationChoiceView {
+        choice: choice.clone(),
+        classes: vec![ItemClass::Wand],
+        items: vec![twin],
+    });
+    assert_eq!(
+        parse("identify the ivory wand", &view).unwrap(),
+        Input::Command(Command::Act {
+            action: Action::Identify {
+                choice,
+                item: Some(twin),
+            },
+        })
+    );
+    assert_eq!(
+        parse(&format!("identify #{known}"), &view).unwrap_err(),
+        "That item is not an available identification choice."
+    );
+    let zap = parse("zap ivory wand east", &view).unwrap_err();
+    assert!(zap.starts_with("Which item?"), "{zap}");
+    assert!(zap.contains(&format!("#{known}")) && zap.contains(&format!("#{twin}")));
+
+    view.observation
+        .interactions
+        .as_mut()
+        .unwrap()
+        .identification
+        .as_mut()
+        .unwrap()
+        .items
+        .push(known);
+    let ambiguity = parse("identify ivory wand", &view).unwrap_err();
+    assert!(ambiguity.starts_with("Which item?"), "{ambiguity}");
+    assert!(ambiguity.contains(&format!("#{known}")) && ambiguity.contains(&format!("#{twin}")));
 }
 
 #[test]
