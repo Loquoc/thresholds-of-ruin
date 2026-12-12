@@ -97,7 +97,11 @@ must retain the same committed action row. Windows process tests caught the
 new description in History queries but not in the original streamed entry;
 compare the complete live row to the loaded row before and after restart.
 The streaming save test separately compares controller and spectator rows:
-only the expected character-only pebble encounters differ. Item preparation and
+only the expected character-only pebble encounters differ. The native stream
+recovery tests and WebSocket lifecycle test had the same stale cross-role
+expectation at delay, repair, and reattach boundaries. Assert the exact player
+line and compare all fields against the expected spectator row, with only that
+line absent. Item preparation and
 completion keep the same ordinary noun, so the ASCII compositor does not
 infer a false identification from a description change. The observer-work
 test counts across commit and broadcast: capturing the committed picture

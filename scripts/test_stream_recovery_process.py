@@ -18,6 +18,17 @@ class StreamRecoveryFixture:
         return client, initial
 
 
+    def expected_spectator_history(self, player_frame):
+        """Project only the fixture's character-owned west-landing description."""
+        projected = []
+        for entry in player_frame['history']:
+            if entry['content'].get('event') == {'type': 'moved', 'direction': 'west'}:
+                self.assertEqual(entry.get('narration'), ['You move west. You notice the copper token.'])
+                entry = {key: value for key, value in entry.items() if key != 'narration'}
+            projected.append(entry)
+        return projected
+
+
     def exercise(self, kind):
         self.server()
         player, _ = self.client()
@@ -44,7 +55,7 @@ class StreamRecoveryFixture:
         if kind == 'ascii':
             caught_up = self.ascii_frame(slow, lambda f: f['state']['observation']['tick'] == '400')
             self.assertSpectatorStateEqual(caught_up['state'], final['state'])
-            self.assertEqual(caught_up['history'], final['history'])
+            self.assertEqual(caught_up['history'], self.expected_spectator_history(final))
             actions = [entry for entry in caught_up['history']
                        if entry['content']['type'] == 'action']
             self.assertEqual([entry['content']['event'] for entry in actions],
@@ -82,7 +93,7 @@ class StreamRecoveryFixture:
         replacement, initial = self.playable(kind, self.address)
         if kind == 'ascii':
             self.assertSpectatorStateEqual(initial['state'], final['state'])
-            self.assertEqual(initial['history'], final['history'])
+            self.assertEqual(initial['history'], self.expected_spectator_history(final))
             self.assertFalse(initial['has_control'])
             self.assertEqual(initial['narration'], [])
         else:
@@ -105,7 +116,7 @@ class StreamRecoveryFixture:
             self.assertTrue(held['connected'])
             self.assertEqual(held['state'], initial['state'])
             # The valid Outcome preceding the rejected picture is not rolled back.
-            self.assertEqual(held['history'], committed['history'])
+            self.assertEqual(held['history'], self.expected_spectator_history(committed))
         else:
             # The repair is held at the relay. An actual local command creates
             # an output barrier and must present the recovery refusal, never
@@ -125,8 +136,10 @@ class StreamRecoveryFixture:
 
     def assert_recovered(self, kind, client, final):
         if kind == 'ascii':
+            expected_history = self.expected_spectator_history(final)
+            expected_picture = self.spectatorObservation(final['state']['observation'])
             recovered = self.ascii_frame(client, lambda f:
-                f['connected'] and f['state']['observation'] == self.spectatorObservation(final['state']['observation']) and f['history'] == final['history'])
+                f['connected'] and f['state']['observation'] == expected_picture and f['history'] == expected_history)
             self.assertSpectatorStateEqual(recovered['state'], final['state'])
             self.assertFalse(recovered['has_control'])
         else:
@@ -161,7 +174,7 @@ class StreamRecoveryFixture:
         if kind == 'ascii':
             continued = self.ascii_frame(spectator, lambda f: f['state']['observation'] == self.spectatorObservation(final['state']['observation']))
             self.assertSpectatorStateEqual(continued['state'], final['state'])
-            self.assertEqual(continued['history'], final['history'])
+            self.assertEqual(continued['history'], self.expected_spectator_history(final))
             self.assertTrue(continued['connected'])
         else:
             passage = spectator.until(lambda line: line == '> ')
@@ -172,7 +185,7 @@ class StreamRecoveryFixture:
         replacement, recovered = self.playable(kind, self.address)
         if kind == 'ascii':
             self.assertSpectatorStateEqual(recovered['state'], final['state'])
-            self.assertEqual(recovered['history'], final['history'])
+            self.assertEqual(recovered['history'], self.expected_spectator_history(final))
         else:
             replacement.child.stdin.write('history\n')
             replacement.child.stdin.flush()
