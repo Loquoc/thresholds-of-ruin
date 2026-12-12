@@ -57,6 +57,9 @@ mod outcome_activity;
 #[path = "rogue_loot_survey.rs"]
 mod rogue_loot_survey;
 use input_basis_generation::InputGenerations;
+#[cfg(test)]
+#[path = "engine_reclaim_tests.rs"]
+mod engine_reclaim_tests;
 #[path = "intention_lifecycle.rs"]
 mod intention_lifecycle;
 #[cfg(test)]
@@ -2418,8 +2421,9 @@ impl Candidate {
     /// likely to need.
     fn publish(self, engine: &mut Engine) -> Option<crate::regions::PreloadWork> {
         engine.current_branch = self.current_branch;
-        engine.boundaries = self.boundaries;
-        engine.game = self.game;
+        let boundaries = std::mem::replace(&mut engine.boundaries, self.boundaries);
+        let game = std::mem::replace(&mut engine.game, self.game);
+        engine.reclaimer.retire((boundaries, game));
         engine
             .game
             .set_combat_diagnostics(engine.combat_diagnostics_enabled);
@@ -2855,6 +2859,15 @@ pub struct Engine {
     store: Option<crate::storage::Store>,
     /// Region records, for games that stream.
     regions: Option<crate::regions::Regions>,
+    /// Frees the history and game each publication replaces.
+    reclaimer: crate::reclaim::Reclaimer<Retired>,
+}
+
+/// What a publication replaces: freed off the command thread, never read again.
+type Retired = (VecDeque<Arc<Boundary>>, Game);
+
+fn reclaimer() -> crate::reclaim::Reclaimer<Retired> {
+    crate::reclaim::Reclaimer::new("engine-reclaim", crate::reclaim::background_reclaim())
 }
 
 #[cfg(test)]
@@ -3023,6 +3036,7 @@ impl Engine {
             lock: None,
             store: None,
             regions,
+            reclaimer: reclaimer(),
             archive: Archive {
                 view_salt: Uuid::new_v4().to_string(),
                 wizard_game: false,
@@ -5969,6 +5983,7 @@ impl Engine {
             lock: self.lock.clone(),
             store: self.store.clone(),
             regions: self.regions.clone(),
+            reclaimer: reclaimer(),
         }
     }
 

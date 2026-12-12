@@ -847,6 +847,7 @@ impl DiskCheckpoint {
             lock: None,
             store: None,
             regions,
+            reclaimer: super::reclaimer(),
         })
     }
 }

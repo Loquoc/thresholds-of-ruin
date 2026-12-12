@@ -26,6 +26,7 @@ bench = false
 workspace = true
 
 [dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
 flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
 zstd = { version = "0.14", default-features = false }
 sha1 = "0.11"

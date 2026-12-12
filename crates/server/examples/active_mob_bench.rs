@@ -24,6 +24,10 @@ use tor_server::{CommandProfile, Engine, SavePolicy, Scenario};
 use tor_simulation::diagnostics::{work_counts, WorkCounts};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Measure with the allocator and reclamation the `tor-server` binary uses.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 const PLAYER: ActorId = ActorId(1);
 const FORMAT: &str = "active-mobs-v1";
 
@@ -607,6 +611,7 @@ fn measure(steps: usize) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    host::use_background_reclaim();
     let options = Options::parse(std::env::args().skip(1))?;
     if options.help {
         println!("active_mob_bench [--smoke | --steps N] | --bootstrap NEW_SAVE | --inspect CLOSED_SAVE [--trace-executions N]");

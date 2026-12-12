@@ -2622,9 +2622,9 @@ The observation's SHA-256 target digests look larger under callgrind than they a
 cannot see the SHA instructions the release build uses.
 
 Allocation is spread across all of these. A different global allocator (about
-13–14% on its own, and about 19% with background reclamation) remains the
-largest single measured option, pending the maintainer's decision on a new
-dependency.
+13–14% on its own, and about 19% with background reclamation) was the largest
+single measured option; it was later adopted (see
+[allocator on merged `main`](#allocator-on-merged-main-december-12-2026)).
 
 
 ### Real-client acceptance, December 12, 2026
@@ -2706,11 +2706,12 @@ compare with these. The
 count matched, and its timings differed by about 2%. Which later `main` change
 moved the real-client rate hasn't been isolated.
 
-Adopting the allocator still needs a decision on the new dependency. The
-prototype declares it in the server library, so it would apply to every binary
-and test linking that library; the `tor-server` binary alone may be the better
-scope. Windows has not been built or tested with it. Both crates are MIT
-licensed, which the dependency policy allows.
+The maintainer then approved the dependency. The `tor-server` binary and the
+`active_mob_bench` example declare mimalloc as their global allocator and opt
+in to background reclamation; tests and other tools keep the system allocator
+and free inline. Both crates are MIT licensed, which the dependency policy
+allows. Results measured from `active_mob_bench` from here on include the
+allocator, so compare them only with other measurements that do.
 
 ### Not yet investigated
 
@@ -2734,8 +2735,7 @@ or prototype yet.
 - **AI admission.** Admitting the 2,300 AI intentions in the 12-move server run
   cost 0.40B. It's measured but not yet broken down.
 
-The allocator change is measured on merged `main` above. Its Windows build and
-the scope of its declaration remain open with the dependency decision.
+The allocator change is measured and adopted above.
 
 ### Population checkpoint size regression
 
