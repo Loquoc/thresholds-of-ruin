@@ -587,6 +587,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         (
             demo,
             portrait::update.after(lighting::lamps),
+            creatures::detail::update.after(portrait::update),
             autoplay::run,
             autoplay::hunt,
             minimap::toggle.after(inventory::typing),

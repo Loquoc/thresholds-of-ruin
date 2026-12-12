@@ -6,6 +6,7 @@ fn full_keeps_every_effect_and_the_original_rock() {
     assert_eq!(
         RenderProfile::full(),
         RenderProfile {
+            lod: true,
             scale: 1.0,
             adaptive_scale: false,
             rock_noise: RockNoise::Hashed,
@@ -75,9 +76,10 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             false,
             "low, scale=0.67, adaptive=off, noise=hashed, lighting=full, occlusion=on, \
              bloom=1, antialiasing=false, shadows=true, cascades=2, \
-             scheduling=parallel, cloaks=3, pin=0"
+             scheduling=parallel, cloaks=3, pin=0, lod=off"
         ),
         Ok(RenderProfile {
+            lod: false,
             scale: 0.67,
             adaptive_scale: false,
             rock_noise: RockNoise::Hashed,
@@ -116,6 +118,7 @@ fn unknown_or_malformed_choices_are_rejected() {
         "cascades=two",
         "scheduling=fast",
         "cloaks=-1",
+        "lod=small",
     ] {
         assert!(RenderProfile::parse(false, text).is_err(), "{text}");
     }

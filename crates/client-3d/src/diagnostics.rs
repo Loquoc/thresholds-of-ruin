@@ -236,6 +236,7 @@ pub(super) fn capture(
             serde_json::json!({
                 "target": target, "is_self": is_self, "hostile": body.hostile,
                 "label_bounds": label_bounds,
+                "distant_meshes": rig.is_some_and(|r| r.detail.distant()),
                 "world": transform.translation().to_array(),
                 "screen": project_world(transform.translation() + Vec3::Y * body.height * 0.5),
                 "motion": anim.action.map(|(action, _)| format!("{action:?}")),

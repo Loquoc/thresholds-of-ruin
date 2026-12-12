@@ -1209,6 +1209,7 @@ pub fn spawn(
         meshes,
         rig: Rig {
             plan: look.plan,
+            detail: default(),
             humanoid: (look.plan == Plan::Biped).then(|| HumanoidBody::resolve(look)),
             joints: [None; JOINTS],
             rest: [Vec3::ZERO; JOINTS],

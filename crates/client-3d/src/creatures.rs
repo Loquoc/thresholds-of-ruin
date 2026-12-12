@@ -1151,6 +1151,7 @@ pub(crate) struct AuthoredCentaurSpear;
 #[derive(Component)]
 pub struct Rig {
     pub plan: Plan,
+    pub(crate) detail: detail::Levels,
     /// Resolved anatomy; shared by mesh generation, fitting and support.
     humanoid: Option<anatomy::HumanoidBody>,
     joints: [Option<Entity>; JOINTS],
@@ -1311,6 +1312,7 @@ impl Rig {
     pub(crate) fn clone_standin(&self, entity: impl Fn(Entity) -> Entity) -> Self {
         Self {
             plan: self.plan,
+            detail: default(),
             humanoid: self.humanoid,
             joints: self.joints.map(|j| j.map(&entity)),
             rest: self.rest,
@@ -1845,6 +1847,7 @@ pub use effects::{
     effects, public_effect, stage, stage_authoritative, Bolt, Fade, MISSILE_CELLS_PER_SECOND,
 };
 pub use geometry::spawn;
+pub(crate) mod detail;
 pub(crate) mod loading;
 pub(crate) use hair_budget::HairSolving;
 pub(crate) use outfit::Equipment;

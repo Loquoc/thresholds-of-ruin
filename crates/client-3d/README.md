@@ -359,6 +359,25 @@ position per vertex (12 bytes on either profile). Rigid and skinned parts reuse
 their existing positions. Detail fades between 0.4 and 1 noise cell per pixel
 to reduce shimmer. The diffuse profile skips this shader work.
 
+Live rigs use `lod=on` by default. The generation worker clusters vertices of
+large, opaque rigid body meshes on a 0.026-unit grid. Each part keeps its
+original bounds and material. A reduced mesh must remove at least two thirds
+of the vertices and triangles. The live rigs share at most 32 MiB of additional
+raw vertex and index data. Parts without budget stay at full resolution.
+This limit excludes the worker's temporary buffers and renderer overhead.
+The switch uses the projected size of one grid cell at the body center.
+Below 1.25 physical pixels it selects reduced detail. At 1.6 pixels it restores
+the original. The player and open portrait owner retain full resolution.
+Skinned and deforming surfaces, stand-ins and offline studies are unchanged.
+Use `full,lod=off` or `low,lod=off` for the respective reference.
+
+The last sampled exploration view reports `mesh_detail` in frame stats.
+`full_triangles` and `selected_triangles` count the original and active meshes
+for eligible visible parts, once per instance. `reduced_parts` counts active
+replacements. `resident_bytes` counts each live reduced asset once across rigs,
+including offscreen rigs. These are mesh counts before clipping and exclude
+additional depth and shadow submissions.
+
 In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
 than ten body heights from the camera (at least ten world units). It skips
 at most two consecutive frames and fits again once 100 ms has elapsed.

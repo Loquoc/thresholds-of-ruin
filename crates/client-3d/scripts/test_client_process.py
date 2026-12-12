@@ -1835,8 +1835,67 @@ class Native3DProcesses(ProcessTestCase):
         return report
 
     @model_generation.local
+    def test_touch_zoom_restores_full_rigid_meshes_and_reuses_distance_detail(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix),
+            "--scenario", CLIENT / "scenarios/crowd", "--seed", "7", "--distance", "30",
+            "--save-root", self.directory / "detail-saves", "--capture", self.directory / "detail",
+            "--capture-every", "0.6", "--touch-controls", "--quit-after", "240",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "full,lod=on"})
+        started = self.frame(window, lambda f: f.get("type") == "local_server", seconds=90)
+        self.own_private_backend_cleanup(started["pid"])
+        settled = self.captured(window, lambda f: f["has_control"] and f["pending_models"] == 0)
+        self.assertEqual(settled["failed_models"], 0)
+        mouse = self.native_mouse(window)
+
+        def reduced(frame):
+            player = next(a for a in frame["actors"] if a["is_self"])
+            self.assertFalse(player["distant_meshes"])
+            return {a["target"] for a in frame["actors"] if a["distant_meshes"]}
+
+        def zoom(frame, action):
+            point = next(b["screen"] for b in frame["hud"]["buttons"] if b["action"] == action and b["visible"])
+            mouse(point)
+            self.captured(window)
+            try:
+                mouse(point, True)
+                self.captured(window, lambda f: "Left" in f["mouse"])
+            finally:
+                mouse(point, False)
+            return self.captured(window, lambda f: "Left" not in f["mouse"])
+
+        original = reduced(settled)
+        self.assertTrue(original)
+        current = settled
+        for steps in range(1, 12):
+            current = zoom(current, "Zoom(-2.5)")
+            restored = original - reduced(current)
+            if restored:
+                break
+        self.assertTrue(restored, "zooming in must restore at least one detailed actor")
+        for _ in range(steps):
+            current = zoom(current, "Zoom(2.5)")
+        self.assertTrue(restored.intersection(reduced(current)), "zooming out must reuse distant geometry")
+        self.assertEqual(current["revision"], settled["revision"])
+        native = self.native_keys(window)
+        native("Escape", True)
+        try:
+            self.assertEqual(window.child.wait(timeout=40), 0)
+        finally:
+            if window.child.poll() is None:
+                native("Escape", False)
+
+    @model_generation.local
     def test_two_cascades_keep_the_whole_crowd(self):
         report = self.hundred_crowd_stats(profile="full,cascades=2")
+        detail = report["mesh_detail"]
+        self.assertGreater(detail["reduced_parts"], 0)
+        self.assertGreater(detail["full_triangles"], 0)
+        self.assertGreater(detail["selected_triangles"], 0)
+        self.assertLess(detail["selected_triangles"], detail["full_triangles"])
+        self.assertGreater(detail["resident_bytes"], 0)
+        self.assertLessEqual(detail["resident_bytes"], 32 * 1024 * 1024)
         self.assertGreater(report["hair_chain_solves"], 0)
         shadows = report["directional_casters"]
         self.assertEqual(len(shadows), 2)

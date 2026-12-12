@@ -98,7 +98,8 @@ type UnfinishedModel = Or<(
 pub(crate) struct Drawn<'w, 's> {
     unfinished: Query<'w, 's, (), UnfinishedModel>,
     bodies: Query<'w, 's, &'static ActorBody>,
-    meshes: Query<'w, 's, (), With<Mesh3d>>,
+    meshes: Query<'w, 's, &'static Mesh3d>,
+    rigs: Query<'w, 's, &'static creatures::Rig>,
     skinned: Query<'w, 's, (), With<SkinnedMesh>>,
     lamps: Query<'w, 's, &'static PointLight>,
     keys: Query<
@@ -120,6 +121,19 @@ pub(crate) struct Drawn<'w, 's> {
 }
 
 impl Drawn<'_, '_> {
+    fn mesh_detail(&self) -> Option<serde_json::Value> {
+        let mut views = self.views.iter().filter(|(_, camera, _)| camera.is_active);
+        let (_, _, visible) = views.next()?;
+        if views.next().is_some() {
+            return None;
+        }
+        Some(creatures::detail::report(
+            &self.rigs,
+            &self.meshes,
+            visible.get(std::any::TypeId::of::<Mesh3d>()),
+        ))
+    }
+
     /// Last visibility update for the single active exploration camera.
     /// Report the number of body mesh candidates per directional shadow map.
     fn directional_casters(&self) -> Option<Vec<usize>> {
@@ -280,6 +294,7 @@ pub(crate) fn frame_stats(
                 "unavailable_frames": stats.frustum.unavailable,
             },
             "mesh_entities": drawn.meshes.iter().count(),
+            "mesh_detail": drawn.mesh_detail(),
             "directional_casters": drawn.directional_casters(),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),

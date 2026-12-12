@@ -46,6 +46,57 @@ fn generator(world: &World) -> Generator {
 }
 
 #[test]
+fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_bounds() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    for _ in 0..500 {
+        world.spawn_empty();
+    }
+    let mut prepared = generator.prepare(&Look::of(CreatureModel::Hobgoblin, 22));
+    prepared.detail = detail::prepare(&prepared.world, &prepared.meshes, &prepared.models);
+    assert!(!prepared.detail.is_empty());
+    let root = world.spawn_empty().id();
+    let mut rig = prepared.install(&mut world, root);
+    assert!(!rig.detail.distant());
+    let before: Vec<_> = world
+        .iter_entities()
+        .filter_map(|node| {
+            Some((
+                node.id(),
+                node.get::<Mesh3d>()?.0.id(),
+                node.get::<Aabb>().copied(),
+            ))
+        })
+        .collect();
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    rig.detail.select(25., &mut state.get_mut(&mut world));
+    let mut changed = 0;
+    for &(entity, source, bounds) in &before {
+        let node = world.entity(entity);
+        let selected = node.get::<Mesh3d>().unwrap().0.id();
+        if selected != source {
+            assert!(node.contains::<BodySurface>());
+            assert!(!node.contains::<SkinnedMesh>());
+            assert!(!node.contains::<crate::picking::LooseBounds>());
+            let current = node.get::<Aabb>().unwrap();
+            assert_eq!(current.center, bounds.unwrap().center);
+            assert_eq!(current.half_extents, bounds.unwrap().half_extents);
+            let assets = world.resource::<Assets<Mesh>>();
+            assert!(
+                assets.get(selected).unwrap().count_vertices()
+                    < assets.get(source).unwrap().count_vertices()
+            );
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    rig.detail.select(150., &mut state.get_mut(&mut world));
+    for (entity, source, _) in before {
+        assert_eq!(world.get::<Mesh3d>(entity).unwrap().0.id(), source);
+    }
+}
+
+#[test]
 fn worker_moves_private_vertex_buffers_and_keeps_cached_siblings() {
     use bevy::render::mesh::VertexAttributeValues;
     fn positions(mesh: &Mesh) -> *const [f32; 3] {

@@ -333,6 +333,7 @@ struct Finished {
 }
 
 struct Prepared {
+    detail: Vec<detail::Candidate>,
     world: World,
     root: Entity,
     meshes: Vec<(AssetId<Mesh>, Mesh)>,
@@ -448,6 +449,7 @@ impl Generator {
         let models = self.library.prepared_models(&used);
         let meshes = self.export_meshes(used, &models);
         let prepared = Prepared {
+            detail: Vec::new(),
             world,
             root,
             meshes,
@@ -568,6 +570,7 @@ impl Prepared {
             .take::<Rig>()
             .expect("prepared rig");
         rig.map_render_references(map, |h| meshes[&h.id()].clone());
+        rig.detail.install(world, self.detail, &entities, &meshes);
         rig
     }
 }
@@ -669,13 +672,23 @@ pub(crate) fn poll(world: &mut World) {
             Some((Job::Generic { model, base_scale }, look))
         });
         if let Some((job, look)) = next {
+            let reduce = matches!(job, Job::Live { entity, .. }
+                if world.get::<crate::ActorBody>(entity).is_some_and(|b| !b.own))
+                && world
+                    .get_resource::<crate::render_profile::RenderProfile>()
+                    .is_some_and(|profile| profile.lod);
             let generator = loading.generator.take();
             let materials = world.resource::<PropLibrary>().materials.clone();
             let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
             loading.task = Some(pool.spawn(async move {
                 let mut generator = generator.unwrap_or_else(|| Generator::new(materials));
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    generator.prepare(&look)
+                    let mut prepared = generator.prepare(&look);
+                    if reduce {
+                        prepared.detail =
+                            detail::prepare(&prepared.world, &prepared.meshes, &prepared.models);
+                    }
+                    prepared
                 }))
                 .map_err(|panic| {
                     panic
