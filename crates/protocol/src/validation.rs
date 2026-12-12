@@ -225,20 +225,25 @@ impl StateView {
                         || ((combat.dead || combat.hp == combat.max_hp)
                             && stats.health_recovery.elapsed_ticks != 0)
                 })
-                || combat.events.iter().any(|event| match event {
-                    crate::CombatEventView::Effect { .. } => !event.valid_effect(o.tick),
-                    crate::CombatEventView::Ability {
-                        ability, strike, ..
-                    } => {
-                        !ability.valid()
-                            || strike.is_some_and(|ordinal| ordinal >= crate::MAX_SEQUENCE_STRIKES)
-                    }
-                    crate::CombatEventView::Condition { condition } => !condition.valid(),
-                    crate::CombatEventView::UnseenAbility { .. }
-                    | crate::CombatEventView::AnonymousAbility { .. }
-                    | crate::CombatEventView::Interrupted { .. }
-                    | crate::CombatEventView::EscapeResolved { .. }
-                    | crate::CombatEventView::Died { .. } => false,
+                || combat.events.iter().any(|event| {
+                    !event.valid_strike_prose(o.self_target)
+                        || match event {
+                            crate::CombatEventView::Effect { .. } => !event.valid_effect(o.tick),
+                            crate::CombatEventView::Ability {
+                                ability, strike, ..
+                            } => {
+                                !ability.valid()
+                                    || strike.is_some_and(|ordinal| {
+                                        ordinal >= crate::MAX_SEQUENCE_STRIKES
+                                    })
+                            }
+                            crate::CombatEventView::Condition { condition } => !condition.valid(),
+                            crate::CombatEventView::UnseenAbility { .. }
+                            | crate::CombatEventView::AnonymousAbility { .. }
+                            | crate::CombatEventView::Interrupted { .. }
+                            | crate::CombatEventView::EscapeResolved { .. }
+                            | crate::CombatEventView::Died { .. } => false,
+                        }
                 })
         }) {
             return Err(InvalidState::InvalidCombat);

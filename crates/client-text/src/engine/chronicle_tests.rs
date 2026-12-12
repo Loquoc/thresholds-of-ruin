@@ -74,6 +74,7 @@ fn current_anonymous_appearance_and_prior_common_name_keep_distinct_policies() {
         },
         outcome: AbilityOutcome::Applied,
         strike: None,
+        prose: None,
     }];
     let mut palette = Palette::default();
     palette.apply(&PaletteUpdate {
@@ -308,6 +309,7 @@ fn outcome_keeps_legacy_combat_wounds_plan_progress_and_objective_order() {
         },
         outcome: AbilityOutcome::Applied,
         strike: Some(1),
+        prose: None,
     });
     combat.actors[0].injury = Injury::Wounded;
     combat.public_plan = Some(PublicPlanObservationView {
@@ -401,6 +403,7 @@ fn anonymous_effect_feedback_never_becomes_a_named_ability_beat() {
         caster: Some(after.observation.self_target),
         target: Some(target),
         outcome: AbilityOutcome::Unaffected,
+        prose: None,
     }];
     let beats = Chronicler::default().observe(&before, &after, None, &Palette::default());
     assert!(beats.contains(&Beat::EscapeHold(
@@ -423,6 +426,7 @@ fn ability_starts_and_effects_become_distinct_narrative_beats() {
         target: Some(target),
         ability: tor_client_common::test_support::content("fear"),
         outcome: AbilityOutcome::Applied,
+        prose: None,
     }];
     let entry = action(Event::AbilityStarted {
         ability: tor_client_common::test_support::content("fear"),
@@ -541,6 +545,7 @@ fn attack_names_and_ids_do_not_override_own_source_semantics() {
             ability: ability.clone(),
             outcome: AbilityOutcome::Applied,
             strike: None,
+            prose: None,
         }];
         let entry = action(Event::AbilityStarted {
             ability: ability.clone(),
@@ -590,6 +595,7 @@ fn a_basic_flag_classifies_only_the_disclosed_source_without_binding_its_weapon(
             },
             outcome: AbilityOutcome::Applied,
             strike: None,
+            prose: None,
         }];
         let started = caster_is_me.then(|| {
             action(Event::AbilityStarted {
@@ -630,6 +636,7 @@ fn a_deadly_blow_names_the_dead_after_they_vanish() {
             caster: Some(tor_protocol::ActorTarget::from_digest([1; 32])),
             target: Some(tor_protocol::ActorTarget::from_digest([2; 32])),
             outcome: AbilityOutcome::Applied,
+            prose: None,
         },
         CombatEventView::Died {
             actor: tor_protocol::ActorTarget::from_digest([2; 32]),

@@ -1112,6 +1112,7 @@ fn assert_participation_disclosure(case: ParticipationFixture, expected: bool) {
                 caster: None,
                 target: SimActor(2),
                 outcome: outcome.result,
+                prose: None,
             }
         );
     }
@@ -1279,6 +1280,7 @@ fn public_plan_previously_learned_technique_survives_anonymous_target_sensation(
                 caster: None,
                 target: SimActor(2),
                 outcome: OutcomeStatus::Unaffected,
+                prose: None,
             },
         ],
         "prior technique knowledge cannot attribute a new hidden action"
@@ -1497,6 +1499,7 @@ fn assert_committed_rider_disclosure_with_visibility(
                     caster: None,
                     target: SimActor(2),
                     outcome: OutcomeStatus::Applied,
+                    prose: None,
                 },
                 "rider sensation preserves primary status without naming the technique"
             );

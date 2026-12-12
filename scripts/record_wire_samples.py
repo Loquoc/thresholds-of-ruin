@@ -1403,6 +1403,11 @@ class Recorder(ProcessTestCase):
         self.record_polymorph(server_samples)
         self.record_drain_refusal(server_samples)
         self.record_first_contact(server_samples)
+        from test_rogue_restoration_process import RogueRestorationProcesses
+        server_samples["zz.anonymous_bite_contact"] = run_recording_case(
+            RogueRestorationProcesses("test_blind_warrior_feels_hidden_bite_without_learning_attacker"),
+            "blind_bite_wire_sample",
+        )
         self.record_torch(server_samples)
         self.record_haste(server_samples)
         self.record_growth(server_samples)

@@ -22,7 +22,8 @@ from process_work_budget import ProcessWorkBudget
 from rogue_roster_package import PRODUCTION, encounter_sources, unrelated_fallback
 from scalar_wire import u64
 from status_condition_package import combat, observation
-from rogue_test_support import disclosed_frames, resolved_events, decision_boundary, ordered_combat_events
+from rogue_test_support import (combat_text, disclosed_frames, resolved_events, decision_boundary,
+                                ordered_combat_events, text_observers_for_combat)
 
 
 def mechanism_package(test, species, *, size=None, start=None, foe=None, unexamined_armor=False):
@@ -455,6 +456,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         confirmed_history = set()
         wearer_primary = {"miss": [], "rust": [], "at_floor": []}
         false_flashes = []
+        text_clients = text_observers_for_combat(self)
 
         def rust_notices(client, start):
             for frame in disclosed_frames(client, start):
@@ -547,8 +549,16 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         floor_event, = at_floor
         self.assertEqual(floor_event["outcome"], "unaffected")
         self.assertEqual(rust, [floor_event, floor_event])
+        rendered_modes = combat_text(text_clients)
         self.reopen_without_source(package, server, clients)
         self.assertEqual(len(false_flashes), 0, "Unstyled natural strikes must not create a flash")
+        for mode, rendered in zip(("script", "adventure"), rendered_modes, strict=True):
+            with self.subTest(mode=mode):
+                rendered = rendered.lower()
+                self.assertEqual(rendered.count("the aquator strikes at you, but misses."), len(misses))
+                self.assertEqual(rendered.count("the aquator attacks you."), len(rust) + len(at_floor))
+                self.assertEqual(rendered.count(cue.lower()), len(rust))
+                self.assertNotIn("corrode", rendered)
 
 
     def test_production_dragon_breath_returns_then_hits_and_reopens(self):

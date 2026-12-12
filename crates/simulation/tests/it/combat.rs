@@ -374,6 +374,7 @@ fn combat_views_carry_events_and_injury_as_data() {
                 caster: Some(ActorId(2)),
                 target: Some(ActorId(1)),
                 outcome: OutcomeStatus::Applied,
+                prose: None,
             },
             DisclosedCombatEvent::Interrupted { actor: ActorId(1) },
         ]
@@ -428,6 +429,7 @@ fn a_resisted_blow_is_no_injury_and_a_landed_one_wounds() {
         caster: Some(ActorId(2)),
         target: Some(ActorId(1)),
         outcome: OutcomeStatus::Unaffected,
+        prose: None,
     }));
     assert!(view.events.contains(&DisclosedCombatEvent::Ability {
         caster_reference: Some(tor_simulation::perception::ActorReferenceKind::Creature),
@@ -438,6 +440,7 @@ fn a_resisted_blow_is_no_injury_and_a_landed_one_wounds() {
         caster: Some(ActorId(1)),
         target: Some(ActorId(2)),
         outcome: OutcomeStatus::Applied,
+        prose: None,
     }));
     // Resisted zero-damage contact still provokes the recipient; the later
     // landed counterstrike separately determines the attacker's visible injury.
@@ -489,6 +492,7 @@ fn a_death_is_an_event_naming_the_dead() {
                 caster: Some(ActorId(2)),
                 target: Some(ActorId(1)),
                 outcome: OutcomeStatus::Applied,
+                prose: None,
             },
             DisclosedCombatEvent::Died {
                 actor: ActorId(1),

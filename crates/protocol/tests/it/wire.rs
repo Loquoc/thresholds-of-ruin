@@ -55,7 +55,7 @@ fn history_actions_preserve_the_tagged_wire_shape_and_validate_event_payload() {
 
 #[test]
 fn current_wire_protocol_revision_is_explicitly_pinned() {
-    assert_eq!(PROTOCOL_VERSION, 91);
+    assert_eq!(PROTOCOL_VERSION, 92);
 }
 
 #[test]
@@ -328,6 +328,7 @@ fn combat_facts_are_data_not_prose() {
                 target: None,
                 outcome: AbilityOutcome::Unaffected,
                 strike: None,
+                prose: None,
             },
             CombatEventView::Interrupted {
                 actor: ActorTarget::from_digest([1; 32])

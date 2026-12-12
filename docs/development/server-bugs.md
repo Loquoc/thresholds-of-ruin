@@ -9,6 +9,19 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ## Server fixes
 
+### Natural bite narration repeats the same contact
+
+[Issue #127](https://github.com/Loquoc/thresholds-of-ruin/issues/127). In the
+ordinary seed-7 restoration encounter on `d86377c8`, both Text modes show the
+ability label and a separate bite sentence for the same landed strike. A
+blind player who cannot identify the snake sees a generic attack line before
+the felt bite. A visible miss uses the label instead of describing the attempt.
+
+The committed primary marks whether it emitted a contact message. The target
+sees that message once; another attack in the same update still receives its
+own description. Only visible, disclosed misses name the bite attempt. Venom
+feedback still requires committed Strength loss and is independent of HP loss.
+
 ### Unstyled natural attacks show a false flash
 
 [Issue #127](https://github.com/Loquoc/thresholds-of-ruin/issues/127). On

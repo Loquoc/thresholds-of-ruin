@@ -19,6 +19,7 @@ fn receipt_fixture() -> Observation {
         ability: crate::test_support::content("basic_melee"),
         outcome: AbilityOutcome::Miss,
         strike: None,
+        prose: None,
     }];
     view
 }
@@ -437,6 +438,7 @@ fn outcome_facts_round_trip_without_visual_views_and_retain_order() {
         ability: crate::test_support::content("basic_melee"),
         outcome: AbilityOutcome::Applied,
         strike: None,
+        prose: None,
     }];
     let event = Event::ItemStarted {
         action: Action::Ignite { item },
@@ -862,6 +864,7 @@ fn ability_lines_describe_only_disclosed_participants_and_qualitative_results() 
                 target: Some(view.self_target),
                 ability: crate::test_support::content("fear"),
                 outcome: AbilityOutcome::Applied,
+                prose: None,
             },
             &view,
             &view
@@ -876,6 +879,7 @@ fn ability_lines_describe_only_disclosed_participants_and_qualitative_results() 
                 target: None,
                 ability: crate::test_support::content("power_strike"),
                 outcome: AbilityOutcome::Unaffected,
+                prose: None,
             },
             &view,
             &view
@@ -890,6 +894,7 @@ fn ability_lines_describe_only_disclosed_participants_and_qualitative_results() 
                 target: None,
                 ability: crate::test_support::content("magic_bolt"),
                 outcome: AbilityOutcome::Miss,
+                prose: None,
             },
             &view,
             &view
@@ -919,6 +924,7 @@ fn combat_lines_are_written_from_events_and_disclosed_names() {
             caster: Some(tor_protocol::ActorTarget::from_digest([1; 32])),
             target: Some(tor_protocol::ActorTarget::from_digest([2; 32])),
             outcome: AbilityOutcome::Applied,
+            prose: None,
         }),
         "You used Basic Melee on the ruin scout."
     );
@@ -929,6 +935,7 @@ fn combat_lines_are_written_from_events_and_disclosed_names() {
             caster: None,
             target: Some(tor_protocol::ActorTarget::from_digest([1; 32])),
             outcome: AbilityOutcome::Miss,
+            prose: None,
         }),
         "Something used Basic Melee on you, but missed."
     );
@@ -1024,6 +1031,7 @@ fn every_line_says_what_it_reports_and_matches_the_plain_text() {
         caster: Some(me),
         target: Some(scout),
         outcome: AbilityOutcome::Applied,
+        prose: None,
     };
     after.combat = Some(CombatView {
         public_plan: None,
@@ -1101,6 +1109,7 @@ fn compact_basic_attacks_require_the_current_disclosed_flag() {
         ability,
         outcome: AbilityOutcome::Applied,
         strike: None,
+        prose: None,
     };
     for (current_flag, expected) in [(true, true), (false, false)] {
         let mut after = before.clone();
@@ -1175,6 +1184,7 @@ fn unaffected_primary_keeps_neutral_narration_with_visible_or_concealed_riders()
             target: Some(after.self_target),
             ability: crate::test_support::content(ability),
             outcome: AbilityOutcome::Unaffected,
+            prose: None,
         };
         after.combat.as_mut().unwrap().events = vec![event.clone()];
         let expected = if ability == "basic_melee" {
@@ -1244,6 +1254,7 @@ fn anonymous_effect_feedback_stays_neutral_and_has_no_basic_attack_identity() {
                 caster,
                 target,
                 outcome,
+                prose: None,
             };
             after.combat.as_mut().unwrap().events = vec![event.clone()];
             let expected = if outcome == AbilityOutcome::Miss {
@@ -1269,6 +1280,7 @@ fn anonymous_effect_feedback_stays_neutral_and_has_no_basic_attack_identity() {
         caster: None,
         target: Some(after.self_target),
         outcome: AbilityOutcome::Applied,
+        prose: None,
     };
     after.visible_actors[0].name = "later identified figure".into();
     assert_eq!(
@@ -1308,6 +1320,7 @@ fn rattling_blow_reports_contact_without_inventing_rattled() {
                 },
                 outcome,
                 strike: None,
+                prose: None,
             };
             assert_eq!(combat_event(&event, &before, &after), expected);
         }
@@ -1329,6 +1342,7 @@ fn unseen_attack_history_never_acquires_a_later_visible_name() {
                 caster,
                 target: after.self_target,
                 outcome,
+                prose: None,
             };
             after.combat.as_mut().unwrap().events = vec![event.clone()];
             assert_eq!(combat_event(&event, &before, &after), expected);
@@ -1337,5 +1351,93 @@ fn unseen_attack_history_never_acquires_a_later_visible_name() {
                 line.topic == Topic::Combat(event.clone()) && line.text == expected
             }));
         }
+    }
+}
+
+#[test]
+fn described_contact_skips_only_its_own_event_in_a_shared_passage() {
+    let player = ActorTarget::from_digest([1; 32]);
+    let other = ActorTarget::from_digest([2; 32]);
+    let landing = CombatEventView::UnseenAbility {
+        caster: None,
+        target: player,
+        outcome: AbilityOutcome::Unaffected,
+        prose: Some(StrikeProse::DescribedContact),
+    };
+    let miss = CombatEventView::UnseenAbility {
+        caster: Some(other),
+        target: player,
+        outcome: AbilityOutcome::Miss,
+        prose: None,
+    };
+    let facts = OutcomeFacts {
+        self_target: player,
+        status: None,
+        actor_names: vec![],
+        facts: vec![
+            OutcomeFact::Combat {
+                event: landing,
+                basic_attack: false,
+            },
+            OutcomeFact::Combat {
+                event: miss.clone(),
+                basic_attack: false,
+            },
+            OutcomeFact::UserMessage {
+                style: UserMessageStyle::Narration,
+                segments: vec![UserMessageSegment::Text("You feel a sharp bite.".into())],
+            },
+        ],
+    };
+    let lines = outcome_lines(&facts);
+    assert_eq!(lines.len(), 2);
+    assert!(lines
+        .iter()
+        .any(|line| line.topic == Topic::Combat(miss.clone())
+            && line.text == "Something attacks you, but misses."));
+    assert!(lines
+        .iter()
+        .any(|line| line.text == "You feel a sharp bite."));
+}
+
+#[test]
+fn disclosed_plain_natural_strikes_do_not_label_hidden_riders_or_number_flurries() {
+    let mut view = crate::test_support::observation();
+    view.visible_actors[0].name = "aquator".into();
+    for (outcome, expected) in [
+        (AbilityOutcome::Applied, "The aquator attacks you."),
+        (AbilityOutcome::Unaffected, "The aquator attacks you."),
+        (
+            AbilityOutcome::Miss,
+            "The aquator strikes at you, but misses.",
+        ),
+    ] {
+        let event = CombatEventView::Ability {
+            strike: Some(2),
+            caster: Some(view.visible_actors[0].id),
+            target: Some(view.self_target),
+            ability: crate::test_support::content("alien.rust"),
+            outcome,
+            prose: Some(StrikeProse::NaturalAttack),
+        };
+        assert_eq!(combat_event(&event, &view, &view), expected);
+        let facts = OutcomeFacts {
+            self_target: view.self_target,
+            status: None,
+            actor_names: vec![tor_protocol::DisclosedActorName {
+                actor: view.visible_actors[0].id,
+                name: "aquator".into(),
+                asset: None,
+                current_disclosed_appearance: None,
+            }],
+            facts: vec![OutcomeFact::Combat {
+                event: event.clone(),
+                basic_attack: false,
+            }],
+        };
+        let lines = outcome_lines(&facts);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, expected);
+        assert_eq!(lines[0].topic, Topic::Combat(event));
     }
 }

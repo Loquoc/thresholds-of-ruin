@@ -725,6 +725,12 @@ impl AbilityDef {
             && matches!(self.reach, Reach::Melee)
             && matches!(self.strikes, StrikeSource::NaturalMelee { .. })
     }
+
+    pub(crate) fn is_unstyled_hostile_natural_melee(&self) -> bool {
+        self.effect_style.is_none()
+            && self.effect_visual == EffectVisual::Neutral
+            && self.is_hostile_natural_melee()
+    }
 }
 impl<'de> serde::Deserialize<'de> for AbilityDef {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

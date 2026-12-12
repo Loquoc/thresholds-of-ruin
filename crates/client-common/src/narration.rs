@@ -572,6 +572,11 @@ pub fn outcome_line(outcomes: &OutcomeFacts, fact: &OutcomeFact) -> Option<Line>
         OutcomeFact::PublicPlan { record } => {
             Line::new(Topic::PublicPlan, crate::public_plan::line(record))
         }
+        OutcomeFact::Combat { event, .. }
+            if event.strike_prose() == Some(StrikeProse::DescribedContact) =>
+        {
+            return None
+        }
         OutcomeFact::Combat { event, .. } => Line::new(
             Topic::Combat(event.clone()),
             combat_event_with_names(event, outcomes.self_target, &actor_name),
@@ -645,6 +650,9 @@ fn observation_lines_legacy(
                     .iter()
                     .enumerate()
                     .filter_map(|(index, event)| {
+                        if event.strike_prose() == Some(StrikeProse::DescribedContact) {
+                            return None;
+                        }
                         if combat.events.get(index + 1).is_some_and(|next| {
                             redundant_magic_missile_flight(after.self_target, event, next)
                         }) {
@@ -741,6 +749,7 @@ fn combat_event_with_names(
             caster,
             target,
             outcome,
+            ..
         } => {
             let (subject, object) = (subject(*caster), object(*target));
             match outcome {
@@ -758,7 +767,23 @@ fn combat_event_with_names(
             ability,
             outcome,
             strike,
+            prose,
         } => {
+            if *prose == Some(StrikeProse::BiteAttempt) {
+                return format!(
+                    "{} tries to bite {}, but misses.",
+                    subject(*caster),
+                    object(*target)
+                );
+            }
+            if *prose == Some(StrikeProse::NaturalAttack) {
+                let (subject, object) = (subject(*caster), object(*target));
+                return if *outcome == AbilityOutcome::Miss {
+                    format!("{subject} strikes at {object}, but misses.")
+                } else {
+                    format!("{subject} attacks {object}.")
+                };
+            }
             let incoming_basic_attack = ability.id == "basic_melee"
                 && *target == Some(observer)
                 && caster.is_some_and(|id| id != observer);
@@ -1596,6 +1621,7 @@ mod authoritative_effect_tests {
                 ability: ability.clone(),
                 outcome,
                 strike: Some(0),
+                prose: None,
             };
             after.combat.as_mut().unwrap().events = vec![flight.clone(), result.clone()];
             let lines = observation_lines(&before, &after, None);
@@ -1640,6 +1666,7 @@ mod authoritative_effect_tests {
                 target: None,
                 ability: crate::test_support::content("magic_bolt"),
                 outcome,
+                prose: None,
             };
             after.combat.as_mut().unwrap().events = vec![effect.clone(), ability.clone()];
             let lines = observation_lines(&before, &after, None);

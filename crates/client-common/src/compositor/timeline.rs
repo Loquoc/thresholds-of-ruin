@@ -320,6 +320,7 @@ impl Timeline {
                 outcome,
                 strike,
                 ability,
+                ..
             } => {
                 if let Some(caster) = caster {
                     if let Some(span) = self
@@ -343,6 +344,7 @@ impl Timeline {
                 caster,
                 target,
                 outcome,
+                ..
             } => {
                 let linked = flight(&self.flights, *caster, None);
                 self.react(*target, tick, outcome_kind(*outcome), linked, frame);
@@ -351,6 +353,7 @@ impl Timeline {
                 caster,
                 target: Some(target),
                 outcome,
+                ..
             } => {
                 let linked = flight(&self.flights, *caster, None);
                 self.react(*target, tick, outcome_kind(*outcome), linked, frame);

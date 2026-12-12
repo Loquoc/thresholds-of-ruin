@@ -136,8 +136,13 @@ class RogueSpearProcesses(ProcessTestCase):
         text.stop()
         paused = self.snapshot()
         if not any(row["phase"] == "paused" for row in paused["intentions"]):
-            paused = self.frame(self.probe, lambda frame: any(
+            self.frame(self.probe, lambda frame: any(
                 row["phase"] == "paused" for row in frame["intentions"]))
+        # An intention update can precede the paused preparation picture.
+        # Request an authoritative view after observing the lifecycle change.
+        paused = self.snapshot()
+        self.assertTrue(any(row["phase"] == "paused" for row in paused["intentions"]))
+        self.assertFalse(observation(paused)["combat"]["preparation_active"])
         saved_paused = checkpoint(self, self.probe)
         retained = saved_paused["actors"]["1"]["pending"]
         self.assertFalse(retained["active"])

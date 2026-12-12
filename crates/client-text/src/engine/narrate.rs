@@ -135,9 +135,18 @@ impl Teller {
     }
 
     fn say(&mut self, text: impl AsRef<str>) {
-        let text = sentence(text.as_ref());
-        // The same thing twice in a row is told once: "Time passes."
-        if !text.is_empty() && self.sentences.last() != Some(&text) {
+        self.record_sentence(text.as_ref(), false);
+    }
+
+    /// Text can repeat even when the committed combat occurrences are distinct.
+    fn say_occurrence(&mut self, text: &str) {
+        self.record_sentence(text, true);
+    }
+
+    fn record_sentence(&mut self, text: &str, preserve_repeat: bool) {
+        let text = sentence(text);
+        // Ambient sentences such as "Time passes." can still be compacted.
+        if !text.is_empty() && (preserve_repeat || self.sentences.last() != Some(&text)) {
             self.sentences.push(text);
         }
         self.last = self.next_last.take();
@@ -875,6 +884,7 @@ fn tell(teller: &mut Teller, beats: &[Beat]) {
             | Beat::BatchTransferred(text)
             | Beat::PlaneReturned(text)
             | Beat::EscapeHold(text) => teller.say(text.trim_end_matches('.')),
+            Beat::CombatDescription(text) => teller.say_occurrence(text.trim_end_matches('.')),
             Beat::AbilityResolved {
                 ability,
                 attacker,
@@ -1360,6 +1370,22 @@ mod tests {
         );
         assert_eq!(told(vec![Entry::Beats(vec![gone, back])]), "");
     }
+    #[test]
+    fn distinct_combat_occurrences_survive_one_passage_with_identical_prose() {
+        let line = "The aquator strikes at you, but misses.";
+        let repeated = Beat::CombatDescription(line.into());
+        let passage = told(vec![Entry::Beats(vec![
+            Beat::Waited,
+            Beat::Waited,
+            repeated.clone(),
+            repeated,
+        ])]);
+        assert_eq!(
+            passage,
+            "Time passes. The aquator strikes at you, but misses. The aquator strikes at you, but misses."
+        );
+    }
+
     #[test]
     fn unaffected_primary_keeps_neutral_narration_with_visible_or_concealed_riders() {
         for (ability, displaced) in [

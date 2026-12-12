@@ -67,6 +67,19 @@ charge count changes to distinguish the old Identify entry from live knowledge.
 The Adventure grouping check keeps quantities and known counts separate;
 the crumble control ensures a failed transfer does not narrate as a pickup.
 
+Two named-wand receipt tests still expected an exact count after dropping
+and retaking the device. The shared fixture now distinguishes the retained
+last-known count from a confirmed balance, before and after a paid use and
+after reload. A separate checkpoint check proves the use really spent one
+charge without revealing the balance or teaching anything about the twin.
+
+The same custody rule initially reoffered a returned, fully known empty wand.
+An ordinary process fixture exhausts the wand, drops and retakes it, and
+reopens the paid Identify choice from the journal. A known zero is still
+exact because charges only decrease; even direct selection must leave the
+choice intact for an unexamined twin. Keep the positive-balance return
+control to guard against inferring a hidden use.
+
 A separate move witness steps off and back onto a known-empty device and its
 unexamined twin. Same-actor spectator receipts keep the public noun but omit
 the count. The ASCII coalesced-move test checks the count captured at commitment,
@@ -118,6 +131,17 @@ to stop the command chain without starting an attack. A scripted possible
 obstruction also keeps its no-pickup check; generic Blocked carries no
 evidence that identifies the blocker.
 
+## Duplicate natural bite prose in the two Text modes
+
+Three fixed real-process cases failed in both scripted and Adventure Text:
+visible contact repeated the ability label, a visible miss omitted the plain
+attempt, and blind play with a hidden attacker repeated the generic
+attack before the felt bite. The independent oracle retains one resisted
+and two applied poison riders, including one applied rider without HP damage.
+Assertions cover the final passage rather than filtering out other lines on
+the transport. A separate shared narration test keeps an unrelated attack
+when the contact is already described.
+
 ## Natural melee presentation is not effect evidence
 
 The seed-42 Aquator encounter disclosed a neutral flash even on a miss.
@@ -126,6 +150,18 @@ a rusting contact and a zero-damage contact at the armor floor carry
 identical primary results. The regression checks real Outcome frames;
 authored contact visuals must remain. Preserve the private event while
 removing the false public cue, and test source-free reopening separately.
+
+Both Text modes also used the rule label for the visible attack. Reuse that
+same production encounter and count real misses, contacts, and armor changes
+before comparing rendered prose. A miss is an attempted strike. Contact does
+not imply a change in armor: the independently disclosed rust notice appears
+only when armor actually changes. The target's visible natural fallback
+must not replace authored effects or let a hidden source acquire a name.
+
+Adventure compacted distinct natural attacks when identical sentences arrived
+in one passage. A grouped-passage regression preserves both misses while
+still compacting repeated ambient time notices. Compare real Text output
+against counted combat outcomes rather than the number of wakeups or prompts.
 
 ## Melee interruption is not a miss
 
@@ -2600,10 +2636,13 @@ redundant picture. A socket-level regression failed at the intended assertion
 client now defers pictures until the snapshot reply or its refusal. 0 of 8
 repeated process runs failed afterwards.
 
-An unrepeated mismatch in `test_text_spear_expertise_pending_source_free_reopen_and_exact_recoverable_hit`
-(a pending action's `active` flag after restart) occurred once under three
-parallel workers and passed in isolation; it remains unresolved, not explained
-by the fixes above.
+The spear recovery test also compared a transient picture against a saved
+one. A failing process transcript showed the `paused` intention update while
+the old picture still marked preparation active; the following observation
+updated the preparation flags and readiness. Request a fresh snapshot after
+observing the pause and assert the preparation is inactive before checking
+the exact saved and reopened states. A lifecycle announcement alone is not
+a complete picture.
 
 ### A missing `lit` no longer means unknown
 

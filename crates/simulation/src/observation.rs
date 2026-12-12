@@ -1339,7 +1339,7 @@ impl Game {
                     crate::DeviceActivation::Direction
                 }
             }),
-            charges: actor.known_charges.observed(item_id, item.charges),
+            charges: actor.known_charges.exact_balance(item_id),
             edible: item.spec.edible.is_some(),
         })
     }

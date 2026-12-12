@@ -663,6 +663,7 @@ fn happening(e: &CombatEventView) -> Option<Happening> {
             ability,
             outcome,
             strike,
+            ..
         } => Some(Happening::Ability {
             caster: *caster,
             target: *target,

@@ -185,10 +185,13 @@ including known equipment condition, enchantments, and charges. Finding another
 copy does not carry over those instance facts. Identifying one device learns its
 type for matching instances, but only that
 selected device's charges. A charged elemental launch recognizes its type even
-without a target, but does not reveal its remaining charges. A known owner observes
-their own charge payment. Ownership transfer does not give the recipient another
-actor's knowledge, and another actor's hidden use cannot refresh an old charge
-fact. Spectator responses omit charge balances and identification choices. Identify
+without a target, but does not reveal its remaining charges. A character tracks
+their own payments against a confirmed balance. Letting the device leave their
+inventory does not erase the last learned count, but that count is no longer
+confirmed, even if no one else used it. Upon getting it back, the character can
+deliberately Identify it to confirm the count. This option does not hint at what
+anyone did out of sight. Taking custody never transfers the previous carrier's
+knowledge. Spectator responses omit charge balances and identification choices. Identify
 History shows the player the details learned when they made the choice, not
 later changes to the item. Spectators following that actor get only the generic
 identification line. Queries and client selection never identify anything.

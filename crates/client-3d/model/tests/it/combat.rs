@@ -54,6 +54,7 @@ fn projected_techniques_keep_their_disclosed_id_separate_from_the_display_name()
         ability,
         outcome: AbilityOutcome::Applied,
         strike: None,
+        prose: None,
     }];
     assert!(
         matches!(&happenings(&observed)[0], tor_client_3d_model::Happening::Ability { id, name, .. }
@@ -70,6 +71,7 @@ fn unaffected_ability_retains_its_non_applied_outcome() {
         ability: content("basic_melee"),
         outcome: AbilityOutcome::Unaffected,
         strike: None,
+        prose: None,
     }];
     let events = happenings(&observed);
     assert_eq!(
@@ -93,11 +95,46 @@ fn applied_outcomes_remain_distinct_from_misses() {
             ability: content("arbitrary_authored_ability"),
             outcome,
             strike: Some(2),
+            prose: None,
         }];
         assert_eq!(
             happenings(&observed)[0].is_applied(),
             outcome == AbilityOutcome::Applied
         );
+    }
+}
+
+#[test]
+fn strike_prose_leaves_visible_contact_and_attempt_animation_outcomes_intact() {
+    use tor_client_3d_model::Happening;
+    use tor_protocol::StrikeProse;
+
+    let mut observed = observation();
+    let attacker = observed.visible_actors[0].id;
+    let target = observed.self_target;
+    for (outcome, prose) in [
+        (AbilityOutcome::Applied, StrikeProse::DescribedContact),
+        (AbilityOutcome::Miss, StrikeProse::BiteAttempt),
+        (AbilityOutcome::Unaffected, StrikeProse::NaturalAttack),
+    ] {
+        observed.combat.as_mut().unwrap().events = vec![CombatEventView::Ability {
+            caster: Some(attacker),
+            target: Some(target),
+            ability: content("fixture_technique"),
+            outcome,
+            strike: Some(2),
+            prose: Some(prose),
+        }];
+        assert!(matches!(
+            happenings(&observed).as_slice(),
+            [Happening::Ability {
+                caster: Some(disclosed_attacker),
+                target: Some(disclosed_target),
+                outcome: disclosed_outcome,
+                strike: Some(2),
+                ..
+            }] if *disclosed_attacker == attacker && *disclosed_target == target && *disclosed_outcome == outcome
+        ));
     }
 }
 
@@ -262,6 +299,7 @@ fn ordered_outcome_keeps_ordinary_ability_animation_without_spatial_effect() {
                 },
                 outcome: AbilityOutcome::Miss,
                 strike: None,
+                prose: None,
             },
             basic_attack: false,
         }],

@@ -2060,7 +2060,7 @@ fn canonical_wraith_earned_regrowth_survives_source_free_service_reopen() {
         if actual_hd == 2 {
             assert!(events.iter().any(|event| matches!(event,
                 CombatEventView::Ability { caster: Some(caster), target: Some(target), ability,
-                    outcome: AbilityOutcome::Unaffected, strike: Some(0) }
+                    outcome: AbilityOutcome::Unaffected, strike: Some(0), .. }
                     if *caster == w_target && *target == owner_view.self_target && ability.id == DRAIN)),
                 "ring mail absorbs this contact's damage without preventing its rider");
             let drained = progress(&case.service, 160, 0, 1);

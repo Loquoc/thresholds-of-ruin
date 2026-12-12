@@ -1311,6 +1311,17 @@ impl Game {
             ),
             _ => (crate::MotionState::default(), 0),
         };
+        if item.charges.is_some() {
+            // Devices are singleton instances: a custody transition keeps the ID.
+            if source != result || merge.is_some() {
+                return Err(GameError::ItemUnavailable);
+            }
+            if let ItemLocation::Carried(owner) = item.location {
+                if location != item.location {
+                    self.charge_custody_lost(owner, source);
+                }
+            }
+        }
         if source == result {
             self.items
                 .edit(source, |item| {

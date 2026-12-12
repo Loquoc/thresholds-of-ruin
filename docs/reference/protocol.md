@@ -150,8 +150,16 @@ ability events require nullable `strike`, and cancellation commands require
 nullable `step`; omitting any of these fields is not equivalent to `null`.
 An `anonymous_ability` combat event requires nullable `caster` and `target`
 references and an exact `applied`, `unaffected` or `miss` outcome. It has no ability,
-item, strike or diagnostic operands; extra fields and positional forms reject.
+item, strike or diagnostic operands. Unknown fields and positional forms reject.
 Its neutral narration does not classify the activity as an attack or infer a source.
+
+A strike's optional `prose` field affects narration only. `bite_attempt` describes
+a visible missed bite. `natural_attack` uses plain strike language instead of the
+ability label for a visible unstyled attack. Neither describes a rider's effect.
+`described_contact` tells the target's client that the same committed strike has
+a separate sensory message. Skip only that strike's generic line, not its
+mechanical result, other attacks or their visuals. Anonymous contact permits
+only `described_contact`; it exposes no ability or source identity.
 Private inspection uses typed natural/weapon selections and authored strike sources.
 There is no fallback from older attack, inspection or cancellation shapes.
 Actions, finite-supply selections and ability reach/range values require named
@@ -346,7 +354,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":91,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":92,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -392,9 +400,11 @@ observe without controlling the actor. `acquire_control` and `release_control`
 transfer exclusive control; acquisition fails while another connection controls
 the actor. Disconnecting releases control. Switching actors requires reconnecting.
 
-Protocol 91 carries the character's known item details in committed underfoot,
-pickup and drop messages. Update both the client and server. Save format 94
-retains these labels in the character's History.
+Protocol 92 adds disclosure-scoped combat wording to strike facts; it does not
+make anonymous attacks identify their source. Save format 95 records charge
+certainty and committed bite-contact feedback. Update client and server together.
+Committed underfoot, pickup and drop messages still carry the character's
+known item details. History retains these labels.
 Controller-private pickup refusal History uses `private_narration` with
 recipient `local`.
 
@@ -1895,8 +1905,12 @@ current disclosed observation, never global locations or hidden actor identities
 The backend rechecks physical visibility, bounds and range; clients do not supply
 collision paths or outcomes. Each item interaction row includes `readable`, `zappable`, and an
 explicit nullable `charges` count. Unknown loaded and empty devices have identical
-affordances. Charges are present only for the owner's current exact-instance
-knowledge. They do not represent quantity, free units or reservations.
+affordances. Charges are present only when the character knows the exact
+balance of that particular device. A positive count remains exact only with
+uninterrupted custody or a new examination. A returned device can retain a
+last-known positive count in labels without revealing an out-of-sight use.
+A known zero remains exact after return because existing devices can only
+lose charges. Charges do not represent quantity, free units or reservations.
 
 The owner-only `remembered_charge_facts` section is presentation data for
 identified physical floor items in view and the player's own carried items.
@@ -1906,13 +1920,13 @@ They do not claim the current balance or decide which actions are available.
 There are no entries for map memory, apparent objects, or spectators. Moving
 a still-disclosed item from the floor to inventory does not clear its fact.
 As with other delta sections, omission keeps the previous list and an explicit
-empty list clears it. A committed single-item pickup or drop can also carry
-`last_known_charges` in its outcome name, scoped to the controller and frozen
-when that transfer commits. Omission means no charge label. This does not
-change saved History.
+empty list clears it. A committed underfoot or single-item transfer label may
+carry `last_known_charges` in its outcome name. Live narration and History
+retain the same event-time wording for authorized player attachments to that
+character. Omission means no charge label.
 
 An explicit nullable `identification` carries one opaque `choice`, its physical
-`class`, and at most 64 unique opaque current carried `items`. It appears only
+`classes`, and at most 64 unique opaque current carried `items`. It appears only
 after the identifying scroll has been consumed. `identify` submits that `choice`
 and an explicit nullable `item` (null means decline without refund). Tokens are
 observer-scoped and cannot be substituted across actors, branches or stale reply

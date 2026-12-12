@@ -1202,6 +1202,7 @@ async fn an_exchange_of_blows_is_told_in_order_and_a_death_ends_it() {
                                 caster: Some(super::actor_target(2)),
                                 target: Some(super::actor_target(1)),
                                 outcome: AbilityOutcome::Applied,
+                                prose: None,
                             },
                             CombatEventView::Interrupted {
                                 actor: super::actor_target(1),
@@ -1222,6 +1223,7 @@ async fn an_exchange_of_blows_is_told_in_order_and_a_death_ends_it() {
                         caster: Some(super::actor_target(1)),
                         target: Some(super::actor_target(2)),
                         outcome: AbilityOutcome::Applied,
+                        prose: None,
                     },
                     CombatEventView::Died {
                         actor: super::actor_target(2),
@@ -2202,6 +2204,7 @@ async fn a_figure_that_steps_up_to_meet_an_attack_is_attacked() {
                         caster: Some(super::actor_target(1)),
                         target: Some(super::actor_target(2)),
                         outcome: AbilityOutcome::Applied,
+                        prose: None,
                     },
                     CombatEventView::Died {
                         actor: super::actor_target(2),
@@ -3046,6 +3049,7 @@ fn sparring(kill: usize) -> impl FnMut(&Request, &StateView) -> Vec<Frame> {
             } else {
                 AbilityOutcome::Miss
             },
+            prose: None,
         }];
         let mut after = combat(now.clone(), 50, vec![]);
         if dies {

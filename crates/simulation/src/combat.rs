@@ -375,6 +375,14 @@ pub struct SpatialEffect {
     pub segments: Vec<Vec<tor_world::Location>>,
 }
 
+/// Presentation of a disclosed strike without changing its mechanical result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StrikeProse {
+    DescribedContact,
+    BiteAttempt,
+    NaturalAttack,
+}
+
 /// One disclosed event for every data-defined ability, including the basic attack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DisclosedCombatEvent {
@@ -400,12 +408,14 @@ pub enum DisclosedCombatEvent {
         target: Option<ActorId>,
         target_reference: Option<crate::perception::ActorReferenceKind>,
         outcome: crate::abilities::OutcomeStatus,
+        prose: Option<StrikeProse>,
     },
     /// Personally experienced activity whose source identity/technique is hidden.
     UnseenAbility {
         caster: Option<ActorId>,
         target: ActorId,
         outcome: crate::abilities::OutcomeStatus,
+        prose: Option<StrikeProse>,
     },
     EscapeResolved {
         hold: crate::linked_hold::HoldId,
@@ -420,6 +430,7 @@ pub enum DisclosedCombatEvent {
         name: String,
         outcome: crate::abilities::OutcomeStatus,
         strike: Option<u16>,
+        prose: Option<StrikeProse>,
     },
     /// A personally experienced standalone condition, without hidden provenance.
     Condition {
@@ -448,6 +459,13 @@ pub enum SequenceEnd {
     Completed,
     Abandoned,
 }
+/// Sensation described to the actual target by a separate committed message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactCue {
+    Bite,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum CombatEvent {
@@ -475,6 +493,8 @@ pub enum CombatEvent {
         #[serde(deserialize_with = "crate::bounded::required_option")]
         strike: Option<u16>,
         source_disclosure: SourceAbilityDisclosure,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        contact_cue: Option<ContactCue>,
     },
     SequenceEnded {
         actor: ActorId,
@@ -511,16 +531,17 @@ pub enum CombatEvent {
     },
 }
 
+// Serde supplies the named variant's fields in declaration order.
+type ResolvedStrikeFields = (
+    crate::abilities::Outcome,
+    Option<u16>,
+    SourceAbilityDisclosure,
+    Option<ContactCue>,
+);
+
 fn deserialize_resolved<'de, D: serde::Deserializer<'de>>(
     d: D,
-) -> Result<
-    (
-        crate::abilities::Outcome,
-        Option<u16>,
-        SourceAbilityDisclosure,
-    ),
-    D::Error,
-> {
+) -> Result<ResolvedStrikeFields, D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Fields {
@@ -528,6 +549,8 @@ fn deserialize_resolved<'de, D: serde::Deserializer<'de>>(
         #[serde(deserialize_with = "crate::bounded::required_option")]
         strike: Option<u16>,
         source_disclosure: SourceAbilityDisclosure,
+        #[serde(default)]
+        contact_cue: Option<ContactCue>,
     }
     let f: Fields = crate::bounded::named_map(d)?;
     if f.outcome.ability.is_none() && f.source_disclosure != SourceAbilityDisclosure::Public {
@@ -535,7 +558,17 @@ fn deserialize_resolved<'de, D: serde::Deserializer<'de>>(
             "source disclosure requires an ability",
         ));
     }
-    Ok((f.outcome, f.strike, f.source_disclosure))
+    if f.contact_cue.is_some()
+        && (f.strike.is_none()
+            || f.outcome.ability.is_none()
+            || f.outcome.actor == f.outcome.target
+            || f.outcome.result == crate::abilities::OutcomeStatus::Miss)
+    {
+        return Err(serde::de::Error::custom(
+            "contact cue requires a hostile primary",
+        ));
+    }
+    Ok((f.outcome, f.strike, f.source_disclosure, f.contact_cue))
 }
 
 fn deserialize_curse_blocked<'de, D: serde::Deserializer<'de>>(
