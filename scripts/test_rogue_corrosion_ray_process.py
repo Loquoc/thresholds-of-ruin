@@ -414,6 +414,117 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
             client.stop()
         server.stop()
 
+    def test_visible_third_character_sees_aquator_attack_not_private_rust(self):
+        self.check_natural_attack_as_bystander("aquator", "rogue.corrode")
+
+    def test_visible_third_character_sees_bite_not_victims_private_sensations(self):
+        self.check_natural_attack_as_bystander("rattlesnake", "rogue.venomous_bite")
+
+    def test_visible_third_character_sees_freezing_touch_without_losing_frost_visual(self):
+        self.check_natural_attack_as_bystander("ice_monster", "rogue.freezing_touch")
+
+    def check_natural_attack_as_bystander(self, species, ability):
+        package = mechanism_package(self, species)
+        path = package / "regions/1.toml"
+        region = tomllib.loads(path.read_text(encoding="utf-8"))
+        region["actors"].append({"id": 4, "at": [2, 3, 0],
+                                 "archetype": "rogue.snake", "controller": "external"})
+        path.write_text(toml_source(region), encoding="utf-8", newline="\n")
+        validation = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                    capture_output=True, text=True, timeout=30)
+        self.assertEqual(validation.returncode, 0, validation.stdout + validation.stderr)
+        server = self.server("--checkpoint-interval", 0, scenario=package, seed=42)
+        player, _ = self.client(actor=1)
+        attacker, _ = self.client(actor=3)
+        witness, _ = self.client(actor=4)
+        clients = (player, attacker, witness)
+        self.advance_until(clients, lambda frames: observation(frames[1])["ready"])
+
+        script = self.launch("tor-client-text", ["--script", "--observe", "--actor", "4",
+                                                 "--connect", self.address])
+        script.until(lambda line: line == "Ready.")
+        target = next(row["id"] for row in observation(self.snapshot(attacker))["visible_actors"]
+                      if row["name"] == "Warrior")
+        before = self.snapshot(witness)
+        observer = observation(before)
+        visible = {row["name"].lower(): row["id"] for row in observer["visible_actors"]}
+        species_name = species.replace("_", " ")
+        self.assertNotIn(observer["self_target"], (visible[species_name], visible["warrior"]))
+        completed_contact = False
+        starts = len(witness.transcript), len(player.transcript)
+        for _ in range(12):
+            self.advance_until(clients, lambda frames: observation(frames[1])["ready"])
+            self.assertIsNone(self.command(attacker, {"type": "act", "action": {
+                "type": "use_ability", "id": ability,
+                "invocation": {"aim": {"kind": "actor_target", "target": target},
+                               "weapon": {"kind": "default"}},
+                "supplies": {"kind": "carried"}}})["error"])
+            self.advance_until(clients, lambda frames: not frames[1]["intentions"])
+            self.snapshot(witness)
+            events = [event for event in ordered_combat_events(disclosed_frames(witness, starts[0]), after=before)
+                      if event["type"] == "ability" and event["ability"]["id"] == ability]
+            completed_contact = any(event["outcome"] != "miss" for event in events)
+            if completed_contact:
+                break
+        self.assertTrue(completed_contact, "fixture needs a real contact")
+        self.assertTrue(any(event["outcome"] == "miss" for event in events), "fixture needs a real miss")
+        self.assertTrue(all((event["caster"], event["target"]) == (visible[species_name], visible["warrior"])
+                            for event in events))
+        expected_prose = {
+            "miss": "bite_attempt" if species == "rattlesnake" else "natural_attack",
+            "contact": "observed_bite" if species == "rattlesnake" else "natural_attack",
+        }
+        self.assertEqual([event.get("prose") for event in events],
+                         [expected_prose["miss" if event["outcome"] == "miss" else "contact"]
+                          for event in events])
+        script.command("sync")
+        rendered = script.transcript.path.read_text(encoding="utf-8").lower()
+        if species == "rattlesnake":
+            miss = "the rattlesnake tries to bite the warrior, but misses."
+            contact = "the rattlesnake bites the warrior."
+            private = "The rattlesnake bites you."
+            label = "venomous bite"
+        elif species == "ice_monster":
+            miss = "the ice monster strikes at the warrior, but misses."
+            contact = "the ice monster attacks the warrior."
+            private = None
+            label = "freezing touch"
+            effects = [event for event in ordered_combat_events(
+                disclosed_frames(witness, starts[0]), after=before
+            ) if event["type"] == "effect" and (event.get("ability") or {}).get("id") == ability]
+            self.assertTrue(effects, "production Freezing Touch must disclose its frost effect")
+            self.assertTrue(all(event["presentation"]["style"] == "contact.frost"
+                                and event["presentation"]["visual"] == "frost" for event in effects))
+        else:
+            miss = "the aquator strikes at the warrior, but misses."
+            contact = "the aquator attacks the warrior."
+            private = "Your ring mail rusts."
+            label = "corrode"
+
+        def private_lines(client, start):
+            for frame in disclosed_frames(client, start):
+                body = (frame.get("message") or {}).get("update", {}).get("body", {})
+                if body.get("type") == "outcome":
+                    yield from ("".join(segment.get("text", "") for segment in fact["segments"])
+                                for fact in body["facts"]["facts"] if fact["kind"] == "user_message")
+
+        self.snapshot(player)
+        witness_lines = list(private_lines(witness, starts[0]))
+        if private is not None:
+            self.assertIn(private, list(private_lines(player, starts[1])),
+                          "the target must actually receive the private effect cue")
+            self.assertNotIn(private, witness_lines)
+            self.assertNotIn(private.lower(), rendered)
+        self.assertNotIn("You feel weaker.", witness_lines)
+        self.assertNotIn("you feel weaker.", rendered)
+        self.assertEqual(rendered.count(miss), sum(event["outcome"] == "miss" for event in events))
+        self.assertEqual(rendered.count(contact), 1)
+        self.assertNotIn(label, rendered)
+        script.stop(save=False)
+        for client in clients:
+            client.stop(save=False)
+        server.stop(save=False)
+
     def test_production_aquator_rusts_owned_armor_to_floor_without_changing_defense(self):
         package = mechanism_package(self, "aquator", unexamined_armor=True)
         server = self.server("--checkpoint-interval", 4096, scenario=package, seed=42)

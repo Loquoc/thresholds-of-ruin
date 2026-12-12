@@ -22,11 +22,12 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **92**, save format **95**, scenario format **38**,
+**Current formats:** protocol **93**, save format **95**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Protocol 92 carries
-disclosed combat wording so clients can distinguish a missed bite from contact
-without repeating the felt-bite message. Save format 95 preserves character-owned
+Unsupported identities are rejected rather than migrated. Protocol 93 carries
+plain combat wording for witnesses who could perceive both combatants, without
+exposing private contact effects. Visual effects remain independent. Save format
+95 is unchanged and preserves character-owned
 charge certainty across recovery and the committed distinction between a bite
 and its felt feedback. Update client and server together. Finish existing
 format-94 games with the

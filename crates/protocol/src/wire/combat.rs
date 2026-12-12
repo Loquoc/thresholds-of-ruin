@@ -168,8 +168,20 @@ pub enum StrikeProse {
     DescribedContact,
     /// The visible blow was a bite attempt, not felt contact.
     BiteAttempt,
+    /// A nonparticipant saw the contact between both disclosed creatures.
+    ObservedBite,
     /// Plain, visible natural melee: describe the attack, not the rule label.
     NaturalAttack,
+}
+
+impl StrikeProse {
+    /// Render the primary itself instead of deferring to a private contact cue.
+    pub fn is_primary_description(self) -> bool {
+        match self {
+            Self::DescribedContact => false,
+            Self::BiteAttempt | Self::ObservedBite | Self::NaturalAttack => true,
+        }
+    }
 }
 
 /// A combat event as the observer knows it. An absent participant is one
@@ -298,15 +310,18 @@ impl CombatEventView {
                 prose: Some(prose),
                 ..
             } => {
-                *target == Some(observer)
-                    && *caster != Some(observer)
-                    && match prose {
-                        StrikeProse::BiteAttempt => {
-                            caster.is_some() && *outcome == AbilityOutcome::Miss
-                        }
-                        StrikeProse::DescribedContact => *outcome != AbilityOutcome::Miss,
-                        StrikeProse::NaturalAttack => caster.is_some(),
+                let incoming = *target == Some(observer) && *caster != Some(observer);
+                let witnessed = matches!((*caster, *target), (Some(source), Some(target))
+                    if source != observer && target != observer && source != target);
+                match prose {
+                    StrikeProse::BiteAttempt => {
+                        ((incoming && caster.is_some()) || witnessed)
+                            && *outcome == AbilityOutcome::Miss
                     }
+                    StrikeProse::DescribedContact => incoming && *outcome != AbilityOutcome::Miss,
+                    StrikeProse::ObservedBite => witnessed && *outcome != AbilityOutcome::Miss,
+                    StrikeProse::NaturalAttack => (incoming && caster.is_some()) || witnessed,
+                }
             }
             Self::UnseenAbility {
                 target,
@@ -406,10 +421,10 @@ fn read_anonymous_ability<'de, D: serde::Deserializer<'de>>(
             ))
         }
     };
-    if matches!(
-        fields.prose,
-        Some(StrikeProse::BiteAttempt | StrikeProse::NaturalAttack)
-    ) {
+    if fields
+        .prose
+        .is_some_and(StrikeProse::is_primary_description)
+    {
         return Err(serde::de::Error::custom(
             "anonymous ability cannot name the attack",
         ));
