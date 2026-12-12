@@ -174,10 +174,10 @@ pub(super) fn emit(
     );
     match item {
         Item::Leather | Item::StuddedLeather => {
-            plate.mesh(&mut p.matte, min, max, 0.008, &|at, _| stitched(at, BOILED));
+            plate.mesh(&mut p.satin, min, max, 0.008, &|at, _| stitched(at, BOILED));
         }
         Item::RingMail | Item::SplintMail => {
-            plate.mesh(&mut p.matte, min, max, 0.008, &|at, _| {
+            plate.mesh(&mut p.satin, min, max, 0.008, &|at, _| {
                 stitched(at, BACKING)
             });
         }
@@ -238,7 +238,7 @@ pub(super) fn emit(
                     IRON * 1.25,
                 );
                 // Each ring is sewn on by a leather tab across its top.
-                p.matte.cuboid(
+                p.satin.cuboid(
                     site.at + site.normal * 0.006 + Vec3::Y * 0.012,
                     Vec3::new(0.0045, 0.006, 0.0035),
                     rotation(&site),
@@ -289,7 +289,7 @@ pub(super) fn emit(
                     }
                 }
             }
-            fitted_band(&mut p.matte, plate, 0.11, 0.135, 0.012, LEATHER);
+            fitted_band(&mut p.satin, plate, 0.11, 0.135, 0.012, LEATHER);
         }
         Item::BandedMail => {
             // Overlapping horizontal bands below the neckline, brass-riveted.
@@ -322,7 +322,7 @@ pub(super) fn emit(
         }
         Item::ChainMail => {
             fitted_band(
-                &mut p.matte,
+                &mut p.satin,
                 plate,
                 BOTTOM + 0.004,
                 BOTTOM + 0.016,
@@ -417,7 +417,7 @@ fn side_straps(p: &mut Parts, plate: &crate::sdf::Sculpt, opening: Option<&crate
             let normal = sculpt_surface_normal(plate, at, outward);
             let around = Vec3::Y.cross(normal).normalize_or(Vec3::X);
             let site = Site { at, normal, around };
-            p.matte.cuboid(
+            p.satin.cuboid(
                 at + normal * 0.004,
                 Vec3::new(0.034, 0.008, 0.003),
                 rotation(&site),
@@ -448,6 +448,48 @@ mod tests {
                 ..default()
             }),
         ))
+    }
+
+    #[test]
+    fn leather_shells_bindings_and_tabs_use_leather_grain_instead_of_wool() {
+        use super::super::super::outfit::BodyItem as Item;
+        let body = woman(1);
+        let plate = shell(body, None, true, 0.0);
+        for item in [
+            Item::Leather,
+            Item::StuddedLeather,
+            Item::RingMail,
+            Item::SplintMail,
+            Item::ChainMail,
+        ] {
+            let mut parts = Parts::default();
+            emit(&mut parts, &plate, body, item);
+            assert!(
+                parts.satin.surface_triangles().next().is_some(),
+                "{item:?} leather"
+            );
+            assert!(
+                parts.matte.surface_triangles().next().is_none(),
+                "{item:?} wool"
+            );
+            assert!(
+                parts.metal.surface_triangles().next().is_some(),
+                "{item:?} hardware"
+            );
+            if let Some(finish) = shoulder_finish(item) {
+                let mut shoulder = Parts::default();
+                biped_pauldron(&mut shoulder, 1.0, body, finish);
+                assert!(
+                    shoulder.satin.surface_triangles().next().is_some(),
+                    "{item:?} cap"
+                );
+                assert!(shoulder.matte.surface_triangles().next().is_none());
+            }
+        }
+        let mut steel = Parts::default();
+        emit(&mut steel, &plate, body, Item::SteelBreastplate);
+        assert!(steel.satin.surface_triangles().next().is_none());
+        assert!(steel.metal.surface_triangles().next().is_some());
     }
 
     #[test]

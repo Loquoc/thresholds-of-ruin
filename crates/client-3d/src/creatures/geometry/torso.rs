@@ -309,7 +309,7 @@ impl PauldronFinish {
 
 pub(super) fn biped_pauldron(p: &mut Parts, side: f32, body: HumanoidBody, finish: PauldronFinish) {
     let layer = if finish.leather {
-        &mut p.matte
+        &mut p.satin
     } else {
         &mut p.metal
     };

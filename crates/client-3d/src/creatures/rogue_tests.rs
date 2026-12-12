@@ -828,6 +828,96 @@ fn flying_bodies_carry_the_last_wing_stroke_into_the_fall() {
 }
 
 #[test]
+fn slow_walk_turns_the_wearer_and_swings_the_cloak_at_each_frame_rate() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    for hz in [30, 60, 120] {
+        let (mut app, root) = animate_along(CreatureModel::Human, 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / hz as f64,
+        )));
+        let cloak = app
+            .world()
+            .get::<Rig>(root)
+            .unwrap()
+            .drapes
+            .iter()
+            .find(|(_, kind)| *kind == Drape::Cloak)
+            .unwrap()
+            .0;
+        let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+        anim.yaw = 0.0;
+        anim.target_yaw = None;
+        let mut swing = 0.0_f32;
+        for frame in 1..=hz / 2 {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation = Vec3::X * (0.1 * frame as f32 / hz as f32);
+            app.update();
+            let down = app.world().get::<Transform>(cloak).unwrap().rotation * Vec3::NEG_Y;
+            swing = swing.max(down.x);
+        }
+        let yaw = app.world().get::<Anim>(root).unwrap().yaw;
+        assert!(
+            (yaw - std::f32::consts::FRAC_PI_2).abs() < 0.01,
+            "{hz} Hz: yaw {yaw}"
+        );
+        assert!(swing > 0.05, "{hz} Hz: cloak swing {swing}");
+    }
+}
+
+#[test]
+fn jitter_and_travel_during_an_action_preserve_aim() {
+    let (mut app, root) = animate_along(CreatureModel::Human, 2, |_| Vec3::ZERO);
+    app.world_mut().get_mut::<Anim>(root).unwrap().target_yaw = Some(-0.8);
+    for (distance, action) in [(0.00016, None), (0.03, Some(Move::Strike))] {
+        if let Some(action) = action {
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+        }
+        app.world_mut()
+            .get_mut::<Transform>(root)
+            .unwrap()
+            .translation
+            .x += distance;
+        app.update();
+        assert_eq!(
+            app.world().get::<Anim>(root).unwrap().target_yaw,
+            Some(-0.8)
+        );
+    }
+}
+
+#[test]
+fn long_frames_do_not_accelerate_a_steady_walk() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let speed = |ms: u64| {
+        let (mut app, root) = animate_along(CreatureModel::Human, 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            ms,
+        )));
+        for frame in 1..=500 / ms {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z = 0.5 * (ms * frame) as f32 / 1000.0;
+            app.update();
+        }
+        app.world().get::<Anim>(root).unwrap().speed
+    };
+    let steady = speed(20);
+    let slow = speed(100);
+    assert!(
+        steady > 0.0 && (steady - slow).abs() < 1e-5,
+        "{steady} vs {slow}"
+    );
+}
+
+#[test]
 fn a_long_frame_inside_one_timed_step_keeps_walking() {
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;

@@ -1074,6 +1074,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             top,
             quilted,
             underbust,
+            leather,
+            opening,
+            sleeveless,
             ..
         }),
     ) = (shell, outfit.outer)
@@ -1082,11 +1085,22 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         let c = color;
         // Padded cloth is matte; leather and fine cloth keep their sheen.
         let builder = if quilted { &mut p.matte } else { &mut p.satin };
+        // A plain vest can use a coarser grid. Center one column of surface
+        // cells on the painted seam regardless of the wearer's build.
+        let mut min = Vec3::new(-0.36, -0.03, -0.2) * b.max(1.0);
+        let step =
+            if leather && sleeveless && !quilted && !underbust && opening == ShellOpening::Closed {
+                let spacing = 0.009;
+                min.x = ((min.x / spacing).floor() - 0.5) * spacing;
+                spacing
+            } else {
+                0.0075
+            };
         shell.mesh(
             builder,
-            Vec3::new(-0.36, -0.03, -0.2) * b.max(1.0),
+            min,
             Vec3::new(0.36, top + 0.03, 0.22) * b.max(1.0),
-            0.0075,
+            step,
             &move |at, n| {
                 // Seams darken the front opening and the edges.
                 let seam = if at.x.abs() < 0.006 && n.z > 0.5 {

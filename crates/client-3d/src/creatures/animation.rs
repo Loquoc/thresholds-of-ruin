@@ -274,9 +274,12 @@ pub fn animate(
         } else {
             distance
         };
-        let target_speed = (step / dt.max(1e-4) / (4.0 * rig.scale.max(0.2))).clamp(0.0, 1.0);
-        anim.speed += (target_speed - anim.speed) * (1.0 - (-dt * 10.0).exp());
-        let moving = step > dt * 0.04 * rig.scale.max(0.2);
+        // The displacement spans the whole frame, even when the contact
+        // solver bounds its own step. Facing and footing share one threshold.
+        let travel_speed = step / elapsed.max(1e-4) / rig.scale.max(0.2);
+        let target_speed = (travel_speed / 4.0).min(1.0);
+        anim.speed += (target_speed - anim.speed) * (1.0 - (-elapsed * 10.0).exp());
+        let moving = travel_speed > 0.04;
         // The attack has already landed. If the Hobgoblin moves during
         // the final support fade, start world footing there and carry it
         // forward instead of rebuilding it when the action clock expires.
@@ -309,7 +312,7 @@ pub fn animate(
             1.0
         };
         anim.walk += step * TAU * 0.9 * rig.stride / (rig.scale.max(0.2) * stride);
-        if step > 0.002 && anim.action.is_none() {
+        if moving && anim.action.is_none() {
             anim.target_yaw = Some(moved.x.atan2(moved.z));
         }
         // Scene death chooses a corridor-aware heading during the negative
@@ -325,7 +328,7 @@ pub fn animate(
             } else if d < -PI {
                 d += TAU;
             }
-            anim.yaw += d * (1.0 - (-dt * 12.0).exp());
+            anim.yaw += d * (1.0 - (-elapsed * 12.0).exp());
             d
         } else {
             0.0
@@ -2430,13 +2433,16 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                 // left hand comes to rest on that hip.
                 let mood = ease(((time * 0.045 + seed * 1.7).sin() - 0.1) / 0.4);
                 let hand = side.max(0.0) * mood * k;
+                // Let the elbow travel outward. The forearm already has a
+                // resting bend from biped_pose, so leave room for the hand
+                // to wrap forward over the belt instead of through the ribs.
                 p.r(
                     J::ArmL,
-                    Quat::from_rotation_z(0.52 * hand)
-                        * fwd(-0.32 * hand)
-                        * Quat::from_rotation_y(-1.25 * hand),
+                    Quat::from_rotation_z(0.59 * hand)
+                        * fwd(-0.13 * hand)
+                        * Quat::from_rotation_y(-1.19 * hand),
                 );
-                p.r(J::ForeL, fwd(1.75 * hand));
+                p.r(J::ForeL, fwd(1.35 * hand));
                 // Every so often she tosses her head back and aside; long
                 // hair, hung as its own drape, swings with it.
                 let beat = (time / 11.0 + seed * 0.37).fract();
@@ -2451,7 +2457,7 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                     Quat::from_rotation_y(0.4 * aside * toss) * bow(-0.22 * toss),
                 );
                 p.r(J::Torso, Quat::from_rotation_y(-0.08 * aside * toss));
-                p.r(J::HandL, Quat::from_rotation_z(-0.4 * hand));
+                p.r(J::HandL, Quat::from_rotation_z(0.55 * hand));
             }
             p.r(J::LegL, Quat::from_rotation_z(sway * 0.03 * k));
             p.r(J::LegR, Quat::from_rotation_z(sway * 0.03 * k));
@@ -4140,6 +4146,48 @@ mod support_tests {
                     sole_up.dot(Vec3::Y) > 0.998,
                     "{foot:?} tips off the floor while pecking at {time:.2}s"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn idle_hand_sweeps_outside_the_waist_and_settles_above_the_belt() {
+        for build in 0..3 {
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                7,
+                Some(Variant {
+                    woman: true,
+                    build,
+                    ..default()
+                }),
+            );
+            let (_, rig, _, _) = spawn_one(&look);
+            let [arm, fore, hand] = [J::ArmL, J::ForeL, J::HandL].map(|j| j as usize);
+            for frame in 0..=20 {
+                let mut pose = Pose::new();
+                // Full leftward weight shift and hand gesture at this phase.
+                idle(&mut pose, &rig, 0.0, 1.0, frame as f32 / 20.0);
+                biped_pose(
+                    &mut pose,
+                    &rig,
+                    0.0,
+                    0.0,
+                    0.0,
+                    None,
+                    WalkingCarriage::Native,
+                );
+                let elbow = rig.rest[arm] + pose.rot[arm] * rig.rest[fore];
+                let lower = pose.rot[arm] * pose.rot[fore];
+                let wrist = elbow + lower * rig.rest[hand];
+                let tip = wrist + lower * pose.rot[hand] * (Vec3::NEG_Y * 0.09);
+                for point in [wrist, tip] {
+                    assert!(point.xz().length() > 0.15, "{build}/{frame}: {point:?}");
+                }
+                if frame == 20 {
+                    assert!((0.05..0.14).contains(&wrist.y), "{wrist:?}");
+                    assert!(tip.z > wrist.z && tip.y < wrist.y, "{tip:?}");
+                }
             }
         }
     }

@@ -977,6 +977,54 @@ class Offscreen3DProcesses(ProcessTestCase):
         self.assertGreater(crowns, samples // 100, "raised tread crowns must catch light")
         self.assertGreater(plate, samples // 20, "bare plate must separate neighboring treads")
 
+    def test_idle_hand_rests_outside_studded_leather(self):
+        value = json.loads((CLIENT / "review-scripts" / "rogue-armor-closeup.json").read_text(encoding="utf-8"))
+        value.update(viewport=[640, 640], events=value["events"][:2],
+                     captures=[dict(tick=5, name="hip", camera="three-quarter")])
+        output = self.directory / "hip"
+        code, log = self.invoke("render", ["--scene-script", self.source(value), "--offscreen",
+                                           "--capture", output], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        shot, = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        actor, = shot["actors"]
+        joints = actor["joints"]
+        torso, hand = joints["Torso"], joints["HandL"]
+        # Project the grip and a point down the fingers into the torso frame.
+        # This camera catches the idle pose with the left arm fully bent.
+        def local(distance):
+            delta = [hand[12+i] - distance * hand[4+i] - torso[12+i] for i in range(3)]
+            return [sum(a*b for a, b in zip(axis, delta)) / sum(a*a for a in axis)
+                    for axis in (torso[0:3], torso[4:7], torso[8:11])]
+
+        x, y, z = local(0)
+        self.assertTrue(0.14 < x < 0.21 and 0.05 < y < 0.15 and z > 0.065, (x, y, z))
+        self.assertGreater(local(0.09)[2], 0.12, "fingers should wrap around the front of the waist")
+
+    def test_slow_walk_turns_the_rendered_torso_at_high_frame_rates(self):
+        value = scene()
+        value["hz"] = 100
+        value["actors"] = [
+            dict(id="vest", model="Hobgoblin", body={"build": 2}, seed=22,
+                 outfit="native", equipment=[], position=[-0.55, -0.5, 0], yaw=0),
+            dict(id="armor", model="Human", body={"woman": True}, seed=7,
+                 outfit="adventurer", equipment=["studded-leather"], position=[0.55, -0.5, 0], yaw=0),
+        ]
+        value["events"] = [dict(tick=1, actor=a["id"], operation=dict(type="velocity", value=[0.1, 0, 0]))
+                           for a in value["actors"]]
+        value["captures"][1].update(tick=51, name="turned")
+        output = self.directory / "slow-walk"
+        code, log = self.invoke("render", ["--scene-script", self.source(value), "--offscreen",
+                                           "--capture", output], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        start, end = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual(len(end["actors"]), 2)
+        for before, after in zip(start["actors"], end["actors"], strict=True):
+            self.assertEqual(before["id"], after["id"])
+            self.assertAlmostEqual(after["position"][0] - before["position"][0], 0.05, delta=0.002)
+            # The forward column of each posed torso should point along travel.
+            x, _, z = after["joints"]["Torso"][8:11]
+            self.assertGreater(x, 0.9 * math.hypot(x, z), after["id"])
+
     def test_tick_zero_rig_honors_authored_yaw(self):
         value = scene()
         forward = value["actors"][0]
