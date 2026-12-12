@@ -84,6 +84,14 @@ that the scroll cue was the only narrated entry: assert both exact new pickup
 lines and the original cue, then compare their saved History IDs and wording
 after reopening.
 
+The full Text suite exposed two independent failures in the same candidate.
+Two approach tests caught an ordinary pickup losing its single-sentence
+wording; retain the pronoun when the committed description is unchanged, but
+state new facts explicitly. Two stack tests exposed a stale scripted server
+that moved whole stacks but always reported one transferred unit. The fixture
+must move and report the same quantity, including for a partial transfer.
+The client should trust the committed count, not reconstruct it from intent.
+
 ## A reachable figure is not evidence of a Travel obstruction
 
 An ordinary second player closed a door after one Travel step in the seed-42

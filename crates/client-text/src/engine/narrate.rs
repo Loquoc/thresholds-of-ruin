@@ -553,11 +553,18 @@ fn episode(teller: &mut Teller, e: &Episode) {
                     teller.say(format!("you close in on {who}"));
                     tell(teller, travel);
                 }
-                Goal::Take { .. } | Goal::Drop { .. } if e.committed_transfer.is_some() => {
-                    teller.say(format!("you walk over to {object}"));
-                    tell(teller, travel);
-                    let verb = transfer_verb(&e.goal).expect("transfer goal");
-                    teller.say(format!("you {verb} {}", completed_transfer_object(e)));
+                goal @ (Goal::Take { .. } | Goal::Drop { .. }) => {
+                    let committed = completed_transfer_object(e);
+                    let verb = transfer_verb(goal).expect("transfer goal");
+                    let same_object = finish(goal, them).filter(|_| committed == *object);
+                    if let Some(finish) = same_object.as_deref().filter(|_| !noted_on_the_way) {
+                        teller.say(format!("you walk over to {object} and {finish}"));
+                    } else {
+                        teller.say(format!("you walk over to {object}"));
+                        tell(teller, travel);
+                        let finish = same_object.unwrap_or_else(|| format!("{verb} {committed}"));
+                        teller.say(format!("you {finish}"));
+                    }
                 }
                 goal => match finish(goal, them) {
                     Some(finish) if !noted_on_the_way => {
@@ -1026,6 +1033,37 @@ mod tests {
         item: tor_protocol::ItemTarget::from_digest([1; 32]),
         quantity: None,
     };
+
+    #[test]
+    fn approached_pickup_preserves_any_new_committed_description() {
+        let pickup = |name: &str, count, charges| {
+            told(vec![Entry::Episode(Box::new(Episode {
+                goal: TOKEN,
+                object: "the oak wand".into(),
+                counted: Some((1, "oak wand".into())),
+                committed_transfer: Some(CommittedTransfer {
+                    quantity: count,
+                    name: name.into(),
+                    last_known_charges: charges,
+                }),
+                approached: true,
+                beats: Vec::new(),
+                end: End::Done,
+            }))])
+        };
+        assert_eq!(
+            pickup("oak wand", 1, None),
+            "You walk over to the oak wand and pick it up."
+        );
+        assert_eq!(
+            pickup("oak wand", 1, Some(0)),
+            "You walk over to the oak wand. You pick up the oak wand [last known charges: 0]."
+        );
+        assert_eq!(
+            pickup("ash wand", 2, None),
+            "You walk over to the oak wand. You pick up the two ash wands."
+        );
+    }
 
     #[test]
     fn completed_take_narrates_committed_crumble_instead_of_transfer() {
