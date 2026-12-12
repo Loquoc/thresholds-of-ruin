@@ -2610,7 +2610,7 @@ learned about each:
 | Route search | 0.42B | The row table hits and fresh rows' cell lookups remain. |
 | History drops | 0.30B | Retired games free their own dirty-actor sets and contribution caches. Under glibc, freeing them on another thread was slower; see the allocator results above. |
 | Journal admission | 0.24B | Encoding is 0.16B, and admission needs the encoded size synchronously. |
-| AI ability choice | 0.25B | Not yet examined. |
+| AI ability choice | 0.25B | Its strike plan makes the same reach check (0.08B). Across both callers, projecting a target's actor to its clock costs 0.13B over 38,262 calls, half of it cloning the actor. A memo would also have to depend on sensed hostility, which the projection reads when an engagement expires. |
 
 Allocation is spread across all of these. A different global allocator (about
 13–14% on its own, and about 19% with background reclamation) remains the
