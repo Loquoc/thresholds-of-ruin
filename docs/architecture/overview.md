@@ -79,6 +79,12 @@ chooses no action and advances neither time nor RNG; execution decides once.
 Private AI/travel records have no authenticated RPC receipt. Retrying or reopening
 queued work preserves the original intention identity.
 
+Publication replaces the engine's game and rewind history. A process that opts
+in, such as the `tor-server` binary, frees the replaced values on a bounded
+reclaim thread, falling back to the command thread when the queue is full.
+Freeing has no gameplay effect. Other engines free inline. The `tor-server`
+binary and the active-mob benchmark use the mimalloc allocator.
+
 Journal admission normally does not wait for a disk flush. Explicit save and other
 durability barriers do. Never describe in-memory publication as durable commit.
 See [simulation and scheduling](simulation.md) and
