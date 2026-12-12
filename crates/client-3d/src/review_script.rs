@@ -609,7 +609,7 @@ pub(crate) fn animation_schedule() -> Schedule {
             bevy::transform::systems::mark_dirty_trees,
             bevy::transform::systems::sync_simple_transforms,
             bevy::transform::systems::propagate_parent_transforms,
-            creatures::soften,
+            creatures::soften::<true>,
         )
             .chain(),
     );

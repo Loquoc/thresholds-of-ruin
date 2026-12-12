@@ -117,12 +117,20 @@ pub struct HairScheduling<'w, 's> {
     cloaks: Option<ResMut<'w, CloakPacing>>,
 }
 
-/// Advance timers and pose every creature.
+type AnimatedRig<'a> = (
+    &'a mut Rig,
+    &'a mut Anim,
+    &'a Transform,
+    Option<&'a crate::ActorBody>,
+    Has<Parked>,
+);
+
+/// Advance all timers, but only pose creatures in the current presentation.
 pub fn animate(
     (time, pace): (Res<Time>, Option<Res<crate::playback::Pace>>),
     bored: Option<Res<Boredom>>,
     mut profile: Option<ResMut<MotionProfile>>,
-    mut rigs: Query<(&mut Rig, &mut Anim, &Transform, Option<&crate::ActorBody>)>,
+    mut rigs: Query<AnimatedRig<'_>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut joints: Query<&mut Transform, Without<Rig>>,
     mut scheduling: HairScheduling,
@@ -155,7 +163,8 @@ pub fn animate(
     // distance from the camera; solved together once every pose is set.
     let mut wearers = Vec::new();
     let mut cloaked = 0;
-    for (mut rig, mut anim, root, body) in &mut rigs {
+    let mut parked_jobs = 0;
+    for (mut rig, mut anim, root, body, parked) in &mut rigs {
         // Actor roots are unparented. Their current Transform already includes
         // this Update's interpolation; GlobalTransform still describes last frame.
         let at = root.translation;
@@ -266,6 +275,16 @@ pub fn animate(
             // A revived creature gets up over most of a second.
             anim.fallen = (anim.fallen - elapsed / 0.8).max(0.0);
         }
+        // Keep reaction clocks moving, but don't consume pose or cloth slots.
+        // Reclaim finished jobs without publishing a hidden frame. Re-entry
+        // resets presentation, including any solve still away at that point.
+        if parked {
+            if let Some(hair) = rig.hair.as_mut().filter(|hair| hair.is_away()) {
+                let _ = hair.receive(false);
+                parked_jobs += usize::from(hair.is_away());
+            }
+            continue;
+        }
         let fit_cloaks = rig.cloaks.is_empty()
             || scheduling.cloaks.as_ref().is_none_or(|pacing| {
                 cloaked += 1;
@@ -296,7 +315,13 @@ pub fn animate(
     if let Some(pacing) = scheduling.cloaks.as_deref_mut() {
         pacing.finish_frame(cloaked);
     }
-    solve_hair(wearers, dt, &mut meshes, profile.as_deref_mut());
+    solve_hair(
+        wearers,
+        parked_jobs,
+        dt,
+        &mut meshes,
+        profile.as_deref_mut(),
+    );
 }
 
 /// Whether a pose fits its hair at once or leaves it to the frame's budget.
@@ -310,6 +335,7 @@ enum HairWork {
 /// wearers that waited longest to the free workers (see `hair_budget`).
 fn solve_hair(
     mut wearers: Vec<(Mut<Rig>, Affine3A, f32)>,
+    mut busy: usize,
     dt: f32,
     meshes: &mut Assets<Mesh>,
     mut profile: Option<&mut MotionProfile>,
@@ -318,7 +344,6 @@ fn solve_hair(
         return;
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
-    let mut busy = 0;
     let waiting: Vec<_> = wearers
         .iter_mut()
         .map(|(rig, _, distance)| {
@@ -3833,31 +3858,82 @@ const SOFT_DAMPING: f32 = 10.0;
 /// The furthest a soft region strays from rest, in model units.
 const SOFT_REACH: f32 = 0.02;
 
-/// Soft regions lag and settle as the body carrying them moves: each is a
-/// damped spring driven by its frame's own acceleration, so every motion
-/// that moves the body moves them too, without per-animation keys.
-pub fn soften(
+/// Velocities are averages over intervals. Their midpoints are half the
+/// sum of the intervals apart, even when the display cadence varies.
+fn sample_acceleration(
+    history: &mut Option<crate::props::SoftSample>,
+    position: Vec3,
+    interval: f32,
+) -> Vec3 {
+    let mut sample = crate::props::SoftSample {
+        position,
+        velocity: Vec3::ZERO,
+        interval: 0.0,
+    };
+    let mut acceleration = Vec3::ZERO;
+    if let Some(last) = history.filter(|_| interval > 0.0) {
+        sample.interval = interval;
+        sample.velocity = (position - last.position) / interval;
+        if last.interval > 0.0 {
+            acceleration = (sample.velocity - last.velocity) * (2.0 / (interval + last.interval));
+        }
+    }
+    *history = Some(sample);
+    acceleration
+}
+
+/// Live Update reads the previous frame's global transforms. Review playback
+/// propagates transforms before this system, so its sample is already current.
+pub fn soften<const PROPAGATED: bool>(
     time: Res<Time>,
+    mut previous_dt: Local<f32>,
+    mut resumed: RemovedComponents<Parked>,
     frames: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
-    owners: Query<&Anim>,
+    owners: Query<(&Anim, Has<Parked>)>,
     mut bones: Query<(&mut crate::props::SoftBone, &mut Transform, &ChildOf)>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
+    let sample_dt = if PROPAGATED {
+        dt
+    } else {
+        std::mem::replace(&mut *previous_dt, dt)
+    };
+    let waking: Vec<_> = resumed.read().collect();
     let dt = dt.min(0.05);
-    for (mut bone, mut transform, parent) in &mut bones {
+    'bones: for (mut bone, mut transform, parent) in &mut bones {
+        // Resolve ownership after asynchronous model transfer. Corpses still
+        // respond passively. Parked frames and the stale transform on wake
+        // must never feed a discontinuity into the spring.
+        let mut ancestor = parent.parent();
+        let breathing = loop {
+            if let Ok((owner, parked)) = owners.get(ancestor) {
+                if parked || waking.contains(&ancestor) {
+                    if bone.history.is_some() {
+                        bone.history = None;
+                        bone.offset = Vec3::ZERO;
+                        bone.velocity = Vec3::ZERO;
+                    }
+                    if !parked {
+                        transform.translation = bone.rest;
+                    }
+                    continue 'bones;
+                }
+                break owner.dead.is_none();
+            }
+            let Ok(parent) = parents.get(ancestor) else {
+                break true;
+            };
+            ancestor = parent.parent();
+        };
         let Ok(frame) = frames.get(parent.parent()) else {
             continue;
         };
         let world = frame.transform_point(bone.rest);
-        let accel = match bone.history {
-            Some((last, before)) => (world - 2.0 * last + before) / (dt * dt),
-            None => Vec3::ZERO,
-        };
-        bone.history = Some((world, bone.history.map_or(world, |(last, _)| last)));
+        let accel = sample_acceleration(&mut bone.history, world, sample_dt);
         // Teleports and spawns are not motion the flesh should answer.
         let accel = accel.clamp_length_max(40.0);
         let (scale, rotation, _) = frame.to_scale_rotation_translation();
@@ -3870,20 +3946,6 @@ pub fn soften(
             let next = bone.offset + bone.velocity * h;
             bone.offset = next.clamp_length_max(SOFT_REACH);
         }
-        // Soft frames sit below the rig's joints. Resolve their current owner
-        // through the hierarchy, including after asynchronous model transfer.
-        // Death stops only breathing; the passive spring above still settles.
-        let mut ancestor = parent.parent();
-        let breathing = loop {
-            if let Ok(owner) = owners.get(ancestor) {
-                break owner.dead.is_none();
-            }
-            let Ok(parent) = parents.get(ancestor) else {
-                // Standalone soft models retain their independent breathing.
-                break true;
-            };
-            ancestor = parent.parent();
-        };
         // A slow breath lifts a chest a little forward and up, each body on
         // its own rhythm.
         let phase = parent.parent().index() as f32 * 1.37;
@@ -5252,6 +5314,37 @@ mod cloak_pacing_tests {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn uneven_samples_recover_constant_acceleration_after_two_intervals() {
+        let mut history = None;
+        let mut t = 0.0;
+        for (i, dt) in [0.0, 0.016, 0.033, 0.022, 0.016].into_iter().enumerate() {
+            t += dt;
+            let a = sample_acceleration(&mut history, Vec3::X * (t * t), dt);
+            let expected = if i < 2 { 0.0 } else { 2.0 };
+            assert!((a.x - expected).abs() < 1e-4, "{a:?}");
+        }
+    }
+
+    #[test]
+    fn parked_rig_ages_reactions_without_publishing_poses_then_resumes() {
+        let (mut app, root) =
+            crate::creatures::rogue_tests::animate_look(Look::of(CreatureModel::Orc, 9), 2, |_| {
+                Vec3::ZERO
+            });
+        app.init_resource::<MotionProfile>();
+        app.update();
+        assert_eq!(app.world().resource::<MotionProfile>().rigs, 1);
+        app.world_mut().get_mut::<Anim>(root).unwrap().hurt = Some(0.39);
+        app.world_mut().entity_mut(root).insert(Parked);
+        app.update();
+        assert_eq!(app.world().resource::<MotionProfile>().rigs, 0);
+        assert!(app.world().get::<Anim>(root).unwrap().hurt.is_none());
+        app.world_mut().entity_mut(root).remove::<Parked>();
+        app.update();
+        assert_eq!(app.world().resource::<MotionProfile>().rigs, 1);
+    }
 
     #[test]
     fn held_frame_clears_profile_and_profile_is_optional() {

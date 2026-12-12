@@ -357,7 +357,7 @@ pub fn run(diagnostics: Diagnostics) {
             lineup_jumps,
             redress,
             creatures::animate,
-            creatures::soften,
+            creatures::soften::<false>,
             creatures::snuff,
             creatures::effects,
             camera,

@@ -3212,13 +3212,48 @@ class Native3DProcesses(ProcessTestCase):
             native('h', False)
         self.escape_window(window, native)
 
-    def launch_observing(self, captures, *, distance=None):
+    def launch_observing(self, captures, *, distance=None, frame_stats=False):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         return self.launch("tor-client-3d", [
             "--connect", self.address, "--actor", "1", "--observe", "--capture", self.directory / captures,
-            "--capture-every", "0.15",
+            "--capture-every", "0.5" if frame_stats else "0.15",
+            *(["--frame-stats", "300"] if frame_stats else []),
             *(["--distance", str(distance)] if distance is not None else []),
         ], executable=executable, token=SPECTATOR_TOKEN, extra_env={"TOR_3D_DEBUG": "1"})
+
+    def test_hidden_living_rig_stops_posing_then_resumes_on_reentry(self):
+        package = self.directory / "parked"
+        shutil.copytree(ROOT / "scenarios/tests/sight-3d", package, ignore=shutil.ignore_patterns(".compiled"))
+        path = package / "regions/1.toml"
+        region = tomllib.loads(path.read_text(encoding="utf-8"))
+        region["actors"][0]["at"] = [7, 1, 1]
+        region["doors"][0]["open"] = True
+        region["lit"] = True
+        path.write_text(toml_source(region), encoding="utf-8", newline="\n")
+        self.validate_package(package)
+        self.server(scenario=package, seed=7)
+        window = self.launch_observing("parked-frames", frame_stats=True)
+
+        def check(parked):
+            frame = self.captured(window, lambda f: (
+                not f["pending_models"] and f["doors"] and f["doors"][0]["open"] == (parked == 0)
+            ))
+            self.assertEqual(len(frame["actors"]), 2)
+            self.assertEqual(sum(a["target"] is None for a in frame["actors"]), parked)
+            self.assertEqual(frame["failed_models"], 0)
+            self.assertEqual(frame["parked_rigs"], parked)
+            self.assertEqual(frame["posed_rigs"], 2 - parked)
+
+        check(0)
+        # Keep the same observation stream while the tall door hides the actor.
+        player, seen = self.client(actor=1)
+        other, _ = self.client(actor=2)
+        for opened in (False, True):
+            waiting = self.command(other, {"type": "act", "action": {"type": "wait"}})
+            self.assertIsNone(waiting["error"])
+            seen = self.act(player, {"type": "set_door", "door": door(seen)["id"], "open": opened})
+            self.assertIsNone(seen["error"])
+            check(int(not opened))
 
     def walk_understone(self, player, steps):
         for direction in steps:

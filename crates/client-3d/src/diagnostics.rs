@@ -17,6 +17,7 @@ type ConfirmationButton = (
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct RenderEvidence<'w, 's> {
     game: Option<Res<'w, Game>>,
+    motion: Option<Res<'w, creatures::MotionProfile>>,
     bodies: Query<
         'w,
         's,
@@ -116,6 +117,7 @@ pub(super) fn capture(
 ) {
     let RenderEvidence {
         game,
+        motion,
         bodies,
         lamps,
         pending_models,
@@ -346,6 +348,8 @@ pub(super) fn capture(
         "lit_cells": view.map_or(0, |view| view.visible.iter().filter(|cell| cell.lit).count()),
         "active_point_lights": lamps.iter().filter(|light| light.intensity > 0.0).count(),
         "pending_models": pending_models.iter().count(),
+        "posed_rigs": motion.as_deref().map(|profile| profile.rigs),
+        "parked_rigs": game.as_deref().map(|game| game.dormant_actors.len()),
         "failed_models": failed_models.iter().count(),
         "fatal": game.as_ref().is_some_and(|game| game.fatal),
         "busy": game.as_ref().is_some_and(|game| game.busy),

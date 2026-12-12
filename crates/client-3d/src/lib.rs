@@ -561,7 +561,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             update_cave_params,
             follow_actors,
             creatures::animate,
-            creatures::soften,
+            creatures::soften::<false>,
             creatures::snuff,
             creatures::effects,
             tend_the_dead,

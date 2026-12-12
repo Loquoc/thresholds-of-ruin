@@ -276,8 +276,15 @@ pub(crate) struct SoftBone {
     pub breath: f32,
     pub offset: Vec3,
     pub velocity: Vec3,
-    /// The rest point's last two world positions, for the frame's acceleration.
-    pub history: Option<(Vec3, Vec3)>,
+    pub history: Option<SoftSample>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SoftSample {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// Zero until two consecutive positions supply a velocity.
+    pub interval: f32,
 }
 
 /// A soft mass of a model: flesh attached on one side, free on the other.

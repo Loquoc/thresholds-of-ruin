@@ -1114,7 +1114,7 @@ fn build_actors(
                     body.walk = Default::default();
                     commands
                         .entity(*entity)
-                        .insert(Visibility::Hidden)
+                        .insert((Visibility::Hidden, creatures::Parked))
                         .remove::<crate::picking::Pick>();
                     commands.entity(body.label).insert(Visibility::Hidden);
                     commands.entity(body.ring).insert(Visibility::Hidden);
@@ -1218,7 +1218,10 @@ fn build_actors(
                         crate::picking::Pick(tor_client_3d_model::Focus::Actor(actor.id)),
                     ));
                     if let Some(hand) = dormant_hand {
-                        commands.entity(entity).insert(Visibility::Inherited);
+                        commands
+                            .entity(entity)
+                            .remove::<creatures::Parked>()
+                            .insert(Visibility::Inherited);
                         game.actors.insert(actor.id, entity);
                         if let Some(hand) = hand {
                             game.hands.insert(entity, hand);
@@ -2432,6 +2435,8 @@ mod residency_tests {
             world.get::<crate::picking::Pick>(mob_entity).is_none(),
             "dormant mob must not remain pickable"
         );
+        assert!(world.get::<creatures::Parked>(mob_entity).is_some());
+        assert!(world.get::<creatures::Parked>(player_entity).is_none());
 
         // Return to Material plane: both player and Orc reuse their exact entities!
         let mut back = crate::test_support::view(3);
@@ -2447,6 +2452,7 @@ mod residency_tests {
             "returning mob must reactivate its parked entity in O(1)"
         );
         assert!(game.dormant_actors.is_empty());
+        assert!(world.get::<creatures::Parked>(mob_entity).is_none());
         assert_eq!(
             world.get::<Visibility>(mob_entity),
             Some(&Visibility::Inherited)

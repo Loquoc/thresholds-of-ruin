@@ -1827,6 +1827,10 @@ mod visual_contact;
 pub use animation::{animate, soften, Boredom, WalkingCarriage, BORED_AFTER};
 pub(crate) use animation::{refresh_pose, PoseRefresh};
 pub(crate) use animation::{CloakPacing, MotionProfile};
+
+/// A living rig retained for reuse after leaving the disclosed view.
+#[derive(Component)]
+pub(crate) struct Parked;
 pub use corpse::{snuff, spawn_corpse, Snuffed};
 pub(crate) use effects::is_authoritative_missile;
 pub use effects::{
