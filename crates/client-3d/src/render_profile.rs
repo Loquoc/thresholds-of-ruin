@@ -73,6 +73,8 @@ pub(crate) enum CloakPolicy {
 pub(crate) struct RenderProfile {
     /// Allow reduced rigid creature meshes at small projected sizes.
     pub lod: bool,
+    /// Stagger the hip panels of distant resting NPCs.
+    pub pace_hips: bool,
     /// The fraction of the screen's width and height that is drawn; the rest
     /// is made up by stretching. Applied on Android only so far.
     pub scale: f32,
@@ -99,6 +101,7 @@ impl RenderProfile {
     pub(crate) const fn full() -> Self {
         Self {
             lod: true,
+            pace_hips: true,
             scale: 1.0,
             adaptive_scale: false,
             rock_noise: RockNoise::Hashed,
@@ -118,6 +121,7 @@ impl RenderProfile {
     pub(crate) const fn low() -> Self {
         Self {
             lod: true,
+            pace_hips: true,
             scale: 0.5,
             adaptive_scale: true,
             rock_noise: RockNoise::Baked,
@@ -171,6 +175,7 @@ impl RenderProfile {
                 }
                 "adaptive" => profile.adaptive_scale = switch()?,
                 "lod" => profile.lod = switch()?,
+                "pace_hips" => profile.pace_hips = switch()?,
                 "noise" => {
                     profile.rock_noise = match value {
                         "hashed" => RockNoise::Hashed,

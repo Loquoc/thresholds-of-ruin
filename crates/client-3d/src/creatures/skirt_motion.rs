@@ -75,6 +75,9 @@ impl Panel {
     pub fn last_relief(&self) -> Option<ReliefLegs> {
         self.relief_last
     }
+    pub fn fitted(&self) -> bool {
+        self.last.is_some()
+    }
     pub fn invalidate(&mut self) {
         self.last = None;
         self.relief_last = None;
@@ -459,6 +462,114 @@ mod tests {
                 "{model:?} hip decorations still use their original retained surface"
             );
         }
+    }
+
+    #[test]
+    fn idle_distance_budget_keeps_panels_together_and_rejoins_full_motion() {
+        use crate::render_profile::RenderProfile;
+        let setup = |pace| {
+            let (mut app, root) = rogue_tests::animate_look(look(), 2, |_| Vec3::ZERO);
+            app.init_resource::<animation::MotionProfile>();
+            app.insert_resource(RenderProfile {
+                pace_hips: pace,
+                ..RenderProfile::full()
+            });
+            let world = app.world_mut();
+            let camera = world
+                .spawn((Camera3d::default(), GlobalTransform::from_xyz(0., 0., 34.)))
+                .id();
+            let label = world.spawn_empty().id();
+            let ring = world.spawn_empty().id();
+            world.entity_mut(root).insert(crate::ActorBody {
+                appearance_seed: None,
+                appearance_key: String::new(),
+                model: CreatureModel::Human,
+                wearing: default(),
+                hostile: false,
+                goal: Vec3::ZERO,
+                walk: default(),
+                own: false,
+                label,
+                ring,
+                name: String::new(),
+                height: 1.8,
+            });
+            (app, root, camera)
+        };
+        let (mut paced, actor, camera) = setup(true);
+        let (mut reference, other, _) = setup(false);
+        let points = |app: &App, actor| {
+            let world = app.world();
+            let meshes = world.resource::<Assets<Mesh>>();
+            world
+                .get::<Rig>(actor)
+                .unwrap()
+                .hip_garments
+                .iter()
+                .flat_map(|panel| positions(meshes, &panel.mesh))
+                .collect::<Vec<_>>()
+        };
+        let mut skipped = 0;
+        let mut peak = 0.0_f32;
+        for step in 0..96 {
+            for (app, id) in [(&mut paced, actor), (&mut reference, other)] {
+                if step == 60 {
+                    app.world_mut()
+                        .get_mut::<Anim>(id)
+                        .unwrap()
+                        .snap(Vec3::ZERO);
+                }
+                if step >= 80 {
+                    app.world_mut()
+                        .get_mut::<Transform>(id)
+                        .unwrap()
+                        .translation
+                        .z += 0.03;
+                }
+                app.update();
+            }
+            let profile = paced.world().resource::<animation::MotionProfile>();
+            assert_eq!(profile.hip_wearers, 1);
+            let shown = points(&paced, actor);
+            let full = points(&reference, other);
+            assert!(!shown.is_empty());
+            assert_eq!(shown.len(), full.len());
+            if profile.hip_fits == 0 {
+                assert!((1..60).contains(&step), "skipped frame {step}");
+                skipped += 1;
+                for (a, b) in shown.iter().zip(full) {
+                    peak = peak.max(Vec3::from_array(*a).distance(Vec3::from_array(b)));
+                }
+            } else {
+                assert_eq!(shown, full, "all layers must catch up together");
+            }
+            if step == 60 {
+                *paced
+                    .world_mut()
+                    .get_mut::<GlobalTransform>(camera)
+                    .unwrap() = GlobalTransform::IDENTITY;
+            }
+            if step == 70 {
+                *paced
+                    .world_mut()
+                    .get_mut::<GlobalTransform>(camera)
+                    .unwrap() = GlobalTransform::from_xyz(0., 0., 34.);
+                paced
+                    .world_mut()
+                    .get_mut::<crate::ActorBody>(actor)
+                    .unwrap()
+                    .own = true;
+            }
+            if step == 79 {
+                paced
+                    .world_mut()
+                    .get_mut::<crate::ActorBody>(actor)
+                    .unwrap()
+                    .own = false;
+            }
+        }
+        assert!(skipped >= 36, "only skipped {skipped} idle frames");
+        assert!(peak < 0.01, "idle panel drift {peak}");
     }
 
     #[test]

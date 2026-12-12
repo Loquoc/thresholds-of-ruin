@@ -262,6 +262,12 @@ and stops it on exit. Other options:
   and rendering (including submission and presentation). Rendering can overlap
   main work. These durations include waits and must not be summed as CPU time.
   The probes are only installed with frame statistics enabled.
+  `hip_fit_frames` counts scheduled fits across `hip_wearer_frames` actor
+  samples. The drapes timer includes the hip panel deformation work.
+  Both profiles stagger distant resting NPCs across three frames with a
+  100 ms refresh deadline. Joints still move every frame. The player, nearby
+  figures, portraits, moving actors and dependent robe or apron layers keep
+  full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
   `asset_work` totals extracted mesh and image counts and raw vertex, index
   and image bytes over its reported frames. Divide by those frames for means.
   The data excludes padding and does not measure actual bus traffic.

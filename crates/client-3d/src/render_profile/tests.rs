@@ -7,6 +7,7 @@ fn full_keeps_every_effect_and_the_original_rock() {
         RenderProfile::full(),
         RenderProfile {
             lod: true,
+            pace_hips: true,
             scale: 1.0,
             adaptive_scale: false,
             rock_noise: RockNoise::Hashed,
@@ -32,6 +33,7 @@ fn the_desktop_default_keeps_full_effects_and_automatic_cloak_fitting() {
 #[test]
 fn android_defaults_to_the_low_profile() {
     let low = RenderProfile::for_platform(true);
+    assert!(low.pace_hips);
     assert_eq!(low.cloaks, CloakPolicy::Interval(2));
     assert_eq!(
         RenderProfile::parse(true, "low,cloaks=priority")
@@ -76,10 +78,11 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             false,
             "low, scale=0.67, adaptive=off, noise=hashed, lighting=full, occlusion=on, \
              bloom=1, antialiasing=false, shadows=true, cascades=2, \
-             scheduling=parallel, cloaks=3, pin=0, lod=off"
+             scheduling=parallel, cloaks=3, pin=0, lod=off, pace_hips=off"
         ),
         Ok(RenderProfile {
             lod: false,
+            pace_hips: false,
             scale: 0.67,
             adaptive_scale: false,
             rock_noise: RockNoise::Hashed,

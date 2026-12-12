@@ -33,6 +33,8 @@ pub(crate) struct FrameStats {
     hair_chain_solves: u64,
     hair_distant_solves: u64,
     rigs: usize,
+    hip_wearer_frames: u64,
+    hip_fit_frames: u64,
     cloak_wearer_frames: u64,
     cloak_fit_frames: u64,
 }
@@ -52,6 +54,8 @@ impl FrameStats {
             hair_chain_solves: 0,
             hair_distant_solves: 0,
             rigs: 0,
+            hip_wearer_frames: 0,
+            hip_fit_frames: 0,
             cloak_wearer_frames: 0,
             cloak_fit_frames: 0,
         }
@@ -278,6 +282,8 @@ pub(crate) fn frame_stats(
             stats.rigs = motion.rigs;
             stats.hair_chain_solves += motion.hair_chain_solves;
             stats.hair_distant_solves += motion.hair_distant_solves;
+            stats.hip_wearer_frames += motion.hip_wearers as u64;
+            stats.hip_fit_frames += motion.hip_fits as u64;
             stats.cloak_wearer_frames += motion.cloak_wearers as u64;
             stats.cloak_fit_frames += motion.cloak_fits as u64;
         }
@@ -313,6 +319,8 @@ pub(crate) fn frame_stats(
             "point_lights": drawn.lamps.iter().count(),
             "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadows_enabled).count(),
             "posed_rigs": stats.rigs,
+            "hip_wearer_frames": stats.hip_wearer_frames,
+            "hip_fit_frames": stats.hip_fit_frames,
             "cloak_wearer_frames": stats.cloak_wearer_frames,
             "cloak_fit_frames": stats.cloak_fit_frames,
             "motion_ms_per_frame": {

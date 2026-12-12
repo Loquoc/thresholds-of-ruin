@@ -96,6 +96,8 @@ impl CloakPacing {
 #[derive(Resource, Default, Debug, PartialEq)]
 pub(crate) struct MotionProfile {
     pub rigs: usize,
+    pub hip_wearers: usize,
+    pub hip_fits: usize,
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
@@ -122,23 +124,29 @@ pub struct HairScheduling<'w, 's> {
     cloaks: Option<ResMut<'w, CloakPacing>>,
     render: Option<Res<'w, crate::render_profile::RenderProfile>>,
     idle_slot: Local<'s, u32>,
+    portrait: Option<Res<'w, crate::portrait::Portrait>>,
 }
 
 /// A distant resting figure barely stirs. Stagger the costly mesh fit while
 /// the joint swing and pose continue every frame. Bound the wait even if
 /// adding or removing wearers changes the scheduling order.
-fn fit_idle_cloak(anim: &mut Anim, eligible: bool, slot: bool, elapsed: f32) -> bool {
+fn fit_idle_layer(
+    history: &mut Option<(u8, f32)>,
+    eligible: bool,
+    slot: bool,
+    elapsed: f32,
+) -> bool {
     if !eligible {
-        anim.idle_cloak_wait = None;
+        *history = None;
         return true;
     }
-    if let Some((skips, wait)) = anim.idle_cloak_wait {
+    if let Some((skips, wait)) = *history {
         if !slot && skips < 2 && wait + elapsed < 0.1 {
-            anim.idle_cloak_wait = Some((skips + 1, wait + elapsed));
+            *history = Some((skips + 1, wait + elapsed));
             return false;
         }
     }
-    anim.idle_cloak_wait = Some((0, 0.0));
+    *history = Some((0, 0.0));
     true
 }
 
@@ -233,6 +241,8 @@ pub fn animate(
     // distance from the camera; solved together once every pose is set.
     let mut wearers = Vec::new();
     let mut cloaked = 0;
+    let mut hip_ordinal = 0;
+    let portrait = scheduling.portrait.as_deref().and_then(|p| p.owner);
     use crate::render_profile::CloakPolicy;
     let policy = scheduling.render.as_deref().map(|p| p.cloaks);
     let mut slots = CloakSlots::default();
@@ -378,6 +388,39 @@ pub fn animate(
             }
             continue;
         }
+        let eligible = (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty())
+            && portrait != Some(entity)
+            && body.zip(eye).is_some_and(|(body, eye)| {
+                !body.own && eye.distance_squared(at) > (10.0 * body.height.max(1.0)).powi(2)
+            })
+            && !placed
+            && !moving
+            && delta.y.abs() <= 0.001
+            && turn.abs() < 0.01
+            && anim.speed < 0.005
+            && anim.contacts.blend < 0.01
+            && anim.action.is_none()
+            && anim.hurt.is_none()
+            && anim.dodge.is_none()
+            && anim.dead.is_none()
+            && anim.fallen == 0.0
+            && anim.rest > 0.99
+            && (fun == 0.0 || antic(&anim).0 == 0.0);
+
+        // Schedule the whole outfit together. Overlays with a dependent
+        // contact solve must always receive this frame's baseline.
+        let fit_hips = if rig.hip_garments.is_empty() {
+            true
+        } else {
+            let can_wait = eligible
+                && scheduling.render.as_deref().is_some_and(|p| p.pace_hips)
+                && rig.robe.is_none()
+                && rig.aprons.is_empty()
+                && rig.hip_garments.iter().all(skirt_motion::Panel::fitted);
+            let due = hip_ordinal % 3 == slot;
+            hip_ordinal += 1;
+            fit_idle_layer(&mut anim.idle_hip_wait, can_wait, due, elapsed)
+        };
         let fit_cloaks = if rig.cloaks.is_empty() {
             true
         } else {
@@ -394,22 +437,12 @@ pub fn animate(
                 };
                 fit
             } else if policy == Some(CloakPolicy::Auto) {
-                let eligible = body.zip(eye).is_some_and(|(body, eye)| {
-                    !body.own && eye.distance_squared(at) > (10.0 * body.height.max(1.0)).powi(2)
-                }) && !placed
-                    && !moving
-                    && delta.y.abs() <= 0.001
-                    && turn.abs() < 0.01
-                    && anim.speed < 0.005
-                    && anim.contacts.blend < 0.01
-                    && anim.action.is_none()
-                    && anim.hurt.is_none()
-                    && anim.dodge.is_none()
-                    && anim.dead.is_none()
-                    && anim.fallen == 0.0
-                    && anim.rest > 0.99
-                    && (fun == 0.0 || antic(&anim).0 == 0.0);
-                fit_idle_cloak(&mut anim, eligible, ordinal % 3 == slot, elapsed)
+                fit_idle_layer(
+                    &mut anim.idle_cloak_wait,
+                    eligible,
+                    ordinal % 3 == slot,
+                    elapsed,
+                )
             } else {
                 true
             }
@@ -424,7 +457,10 @@ pub fn animate(
             &mut meshes,
             &mut joints,
             profile.as_deref_mut(),
-            fit_cloaks,
+            ClothFits {
+                hips: fit_hips,
+                cloaks: fit_cloaks,
+            },
             if background {
                 HairWork::Defer
             } else {
@@ -541,11 +577,19 @@ pub(crate) fn refresh_pose(
             &mut meshes,
             &mut joints,
             None,
-            true,
+            ClothFits {
+                hips: true,
+                cloaks: true,
+            },
             HairWork::Now,
         );
         commands.entity(entity).remove::<PoseRefresh>();
     }
+}
+
+struct ClothFits {
+    hips: bool,
+    cloaks: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -559,14 +603,18 @@ fn present_pose(
     meshes: &mut Assets<Mesh>,
     joints: &mut Query<&mut Transform, Without<Rig>>,
     mut profile: Option<&mut MotionProfile>,
-    fit_cloaks: bool,
+    fits: ClothFits,
     hair_work: HairWork,
 ) -> Option<Affine3A> {
     if let Some(profile) = profile.as_deref_mut() {
         profile.rigs += 1;
+        if !rig.hip_garments.is_empty() {
+            profile.hip_wearers += 1;
+            profile.hip_fits += usize::from(fits.hips);
+        }
         if !rig.cloaks.is_empty() {
             profile.cloak_wearers += 1;
-            profile.cloak_fits += usize::from(fit_cloaks);
+            profile.cloak_fits += usize::from(fits.cloaks);
         }
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
@@ -628,8 +676,7 @@ fn present_pose(
     if !rig.ghost_cloth.is_empty() {
         super::ghost_motion::swing(&rig.ghost_cloth, anim, dt, joints);
     }
-    record_phase(&mut profile, 2, started);
-    if !rig.hip_garments.is_empty() {
+    if fits.hips && !rig.hip_garments.is_empty() {
         let roots = [rig.rest[J::LegL as usize], rig.rest[J::LegR as usize]];
         let legs = [J::LegL, J::LegR].map(|j| {
             Affine3A::from_rotation_translation(
@@ -690,6 +737,7 @@ fn present_pose(
             meshes,
         );
     }
+    record_phase(&mut profile, 2, started);
     let has_apron = !rig.aprons.is_empty();
     let has_lower_cloth = rig.robe.is_some() || has_apron;
     let Rig { rest, robe, .. } = rig;
@@ -716,6 +764,7 @@ fn present_pose(
     }
     record_phase(&mut profile, 1, started);
     let started = profile.as_ref().map(|_| std::time::Instant::now());
+    let fit_cloaks = fits.cloaks;
     let needs_cloth_contacts = fit_cloaks && rig.cloaks.iter().any(|cloak| cloak.needs_contacts());
     let contacts = if rig.hair.is_some() || needs_cloth_contacts {
         super::visual_contact::posed(&rig.visual_contacts, |joint| {
@@ -5467,7 +5516,8 @@ mod cloak_pacing_tests {
     #[test]
     fn idle_fit_deadlines_survive_slot_churn_and_slow_frames() {
         let mut anim = super::Anim::new(3, bevy::prelude::Vec3::ZERO);
-        let mut advance = |eligible, dt| super::fit_idle_cloak(&mut anim, eligible, false, dt);
+        let mut advance =
+            |eligible, dt| super::fit_idle_layer(&mut anim.idle_cloak_wait, eligible, false, dt);
         assert!(advance(true, 0.016));
         assert!(!advance(true, 0.016));
         assert!(!advance(true, 0.016));
@@ -5686,6 +5736,8 @@ mod profile_tests {
             .init_resource::<Assets<Mesh>>()
             .insert_resource(MotionProfile {
                 rigs: 9,
+                hip_wearers: 1,
+                hip_fits: 1,
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,

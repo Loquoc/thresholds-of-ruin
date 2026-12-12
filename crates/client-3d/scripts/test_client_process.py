@@ -1828,6 +1828,9 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(window.child.wait(timeout=40), 0)
         self.assertEqual(report["creatures"], 101)
         self.assertEqual(report["posed_rigs"], 101)
+        self.assertGreater(report["hip_wearer_frames"], 0)
+        self.assertGreater(report["hip_fit_frames"], 0)
+        self.assertLessEqual(report["hip_fit_frames"], report["hip_wearer_frames"])
         uploads = report["asset_work"]
         self.assertEqual(uploads["frames"], report["frames"])
         self.assertGreater(uploads["mesh_count"], 0)
