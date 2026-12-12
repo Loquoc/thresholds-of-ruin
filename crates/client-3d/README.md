@@ -320,12 +320,19 @@ An unknown name, setting or value stops the client with an error.
 | --- | --- | --- |
 | `scale` | 0.25 to 1 | Fraction of the screen's width and height that is drawn. Applied on Android only so far |
 | `adaptive` | `on`, `off` | Lower the scale by up to a fifth while frames miss thirty a second, and restore it afterwards |
-| `noise` | `hashed`, `baked` | Compute the rock's surface noise for every pixel, or read it from two textures baked at start-up |
-| `lighting` | `full`, `diffuse` | Light the rock with the engine's full model, or as a matte surface without highlights |
+| `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
+| `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and base model materials |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
 | `cloaks` | `auto` or a nonnegative integer | Desktop uses `auto`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
+
+Detailed models sample grain and weave at each vertex's original position,
+interpolated across the visible surface. The pattern follows moving parts,
+including skinned meshes. CPU-deformed hair and garments retain a three-float
+position per vertex (12 bytes on either profile). Rigid and skinned parts reuse
+their existing positions. Detail fades between 0.4 and 1 noise cell per pixel
+to reduce shimmer. The diffuse profile skips this shader work.
 
 In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
 than ten body heights from the camera (at least ten world units). It skips

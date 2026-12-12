@@ -1128,6 +1128,7 @@ pub(super) fn spawn(
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(Indices::U32(indices));
     write(&mut mesh, &points, &normals);
+    super::geometry::capture_rest_positions(&mut mesh);
     let mesh = meshes.add(mesh);
     let entity = commands
         .spawn((
@@ -9429,6 +9430,12 @@ mod tests {
                         place(&mut first, rotation, &mut meshes);
                         let mesh = meshes.get(&first.mesh).unwrap();
                         let points = positions(mesh);
+                        let rest = mesh
+                            .attribute(crate::surface::REST_POSITION)
+                            .and_then(VertexAttributeValues::as_float3)
+                            .expect("the cloth pattern follows the neutral cloak");
+                        assert_eq!(rest.len(), untouched.len());
+                        assert!(rest.iter().zip(&untouched).all(|(p, q)| *p == q.to_array()));
                         for i in 0..(COLUMNS + 1) * 2 {
                             let middle = rotation * (points[i] + points[GRID + i]) * 0.5;
                             assert!(

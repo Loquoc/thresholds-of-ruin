@@ -873,6 +873,16 @@ mod art_contract_tests {
 // ---------------------------------------------------------------------------
 // Building rigs.
 
+/// Only private meshes whose positions are rewritten on the CPU need a
+/// separate material frame. Rigid and GPU-skinned parts use vertex.position.
+pub(super) fn capture_rest_positions(mesh: &mut Mesh) {
+    let positions = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .expect("a deforming surface has positions")
+        .clone();
+    mesh.insert_attribute(crate::surface::REST_POSITION, positions);
+}
+
 struct Kit<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     library: &'a mut PropLibrary,
@@ -1070,6 +1080,7 @@ impl Kit<'_, '_, '_> {
         for (handle, _) in &mut model.0 {
             let mut private = super::retained_mesh(self.meshes, handle).clone();
             private.asset_usage |= bevy::asset::RenderAssetUsages::MAIN_WORLD;
+            capture_rest_positions(&mut private);
             *handle = self.meshes.add(private);
         }
     }

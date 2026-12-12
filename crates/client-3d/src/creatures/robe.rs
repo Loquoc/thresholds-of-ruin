@@ -147,6 +147,16 @@ mod art_contract_tests {
         let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
         let robe = rig.robe.as_mut().unwrap();
         assert!(robe.waist.is_none(), "native topology is unchanged");
+        let native = meshes.get(&robe.mesh).unwrap();
+        assert_eq!(
+            native
+                .attribute(crate::surface::REST_POSITION)
+                .and_then(VertexAttributeValues::as_float3),
+            native
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+        );
         assert!(robe.retained.is_empty() && robe.overlays.is_empty());
         let seam = (0..COLUMNS)
             .map(|col| robe.rest[col].with_y(0.16))
@@ -167,6 +177,15 @@ mod art_contract_tests {
             assert_eq!(values[waist.start + i], point.to_array());
             assert!(point.length() > 0.1, "no collapsed first-frame join");
         }
+        assert_eq!(
+            meshes
+                .get(&robe.mesh)
+                .unwrap()
+                .attribute(crate::surface::REST_POSITION)
+                .and_then(VertexAttributeValues::as_float3),
+            Some(values.as_slice()),
+            "the rest stream must include both sides of the fitted waist"
+        );
     }
 
     fn retained_skirt_fixture() -> Vec<[Vec3; 3]> {
@@ -1073,20 +1092,24 @@ impl RobeRig {
     /// are registered, before the first rendered frame. Authored leg joints are
     /// not needed here; place() still initializes its neutral body budget later.
     pub(super) fn refresh_layers(&mut self, meshes: &mut Assets<Mesh>) {
-        if self.retained.is_empty() && self.overlays.is_empty() && self.waist.is_none() {
-            return;
+        if !self.retained.is_empty() || !self.overlays.is_empty() || self.waist.is_some() {
+            self.candidate.copy_from_slice(self.rest.as_ref());
+            fit_retained_layers(self, false);
+            self.points.copy_from_slice(self.candidate.as_ref());
+            surface_normals(&self.points, &mut self.normals);
+            place_trim(&mut self.trim, &self.points, &self.normals);
+            if let Some(mesh) = meshes.get_mut(&self.mesh) {
+                write_attributes(mesh, &self.points, &self.normals, &self.trim);
+            }
+            place_waist(self, meshes);
+            place_overlays(self, meshes);
+            self.dirty = true;
         }
-        self.candidate.copy_from_slice(self.rest.as_ref());
-        fit_retained_layers(self, false);
-        self.points.copy_from_slice(self.candidate.as_ref());
-        surface_normals(&self.points, &mut self.normals);
-        place_trim(&mut self.trim, &self.points, &self.normals);
+        // The optional waist adds vertices after spawn. Capture only once the
+        // final topology and neutral contact positions are available.
         if let Some(mesh) = meshes.get_mut(&self.mesh) {
-            write_attributes(mesh, &self.points, &self.normals, &self.trim);
+            super::geometry::capture_rest_positions(mesh);
         }
-        place_waist(self, meshes);
-        place_overlays(self, meshes);
-        self.dirty = true;
     }
 
     /// Invoke after publishing this frame's synchronized skirt rotations and

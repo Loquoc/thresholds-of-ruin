@@ -124,6 +124,38 @@ class Offscreen3DProcesses(ProcessTestCase):
         # Exact pixels are intentionally not compared across frames/adapters;
         # deterministic state and decoded nonblank images are separate contracts.
 
+    def test_surface_detail_follows_translated_actor(self):
+        spec = scene()
+        spec["viewport"] = [640, 640]
+        model = dict(spec["actors"][0], model="Human", outfit="native")
+        spec["actors"], spec["cameras"] = [], []
+        # Translate perpendicular to the key light to avoid mutual shadows.
+        for name, x, z in (("front", 0, 0), ("moved", 3.4375, -2.578125)):
+            spec["actors"].append(dict(model, id=name, position=[x, -0.5, z]))
+            spec["cameras"].append(dict(id=name, position=[x, 0.3, z + 1.4],
+                                        target=[x, 0.3, z], fov_degrees=30))
+        spec["captures"].append(dict(name="moved", tick=0, camera="moved"))
+        output = self.directory / "translated"
+        code, log = self.invoke("translate", ["--scene-script", self.source(spec),
+                                             "--offscreen", "--capture", output], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        shots = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual([s["clock_ns"] for s in shots], ["0"] * 3)
+
+        def pixels(name):
+            _, _, stride, rows = decode_png((output / f"{name}.png").read_bytes())
+            return [tuple(row[x * stride:x * stride + 3])
+                    for row in rows[160:480] for x in range(230, 410)]
+
+        first, repeat, moved = map(pixels, ("first", "repeat", "moved"))
+        self.assertGreater(len(set(first)), 256)
+
+        def drift(frame):
+            return sum(any(abs(a - b) >= 3 for a, b in zip(p, q))
+                       for p, q in zip(first, frame)) / len(first)
+
+        self.assertLess(drift(moved), drift(repeat) + 0.05)
+
     def test_forge_deck_tread_survives_basalt_encroachment(self):
         spec = json.loads((CLIENT / "review-scripts" / "mine-geode.json").read_text(encoding="utf-8"))
         spec["viewport"] = [480, 320]

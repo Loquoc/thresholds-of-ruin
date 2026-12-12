@@ -572,6 +572,15 @@ mod tests {
         }
         for (panel, expected) in rig.hip_garments.iter().zip(&topology) {
             assert_eq!(
+                meshes
+                    .get(&panel.mesh)
+                    .unwrap()
+                    .attribute(crate::surface::REST_POSITION)
+                    .and_then(VertexAttributeValues::as_float3),
+                Some(before[&panel.mesh.id()].as_slice()),
+                "the fitted panel moves without sliding its pattern"
+            );
+            assert_eq!(
                 &meshes
                     .get(&panel.mesh)
                     .unwrap()

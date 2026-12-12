@@ -332,7 +332,8 @@ pub(super) fn spawn(
             .collect();
         let deforming = influence.iter().any(|&weight| weight > 0.0);
         let handle = if deforming {
-            let private = mesh.clone();
+            let mut private = mesh.clone();
+            super::geometry::capture_rest_positions(&mut private);
             meshes.add(private)
         } else {
             source.clone()
@@ -974,6 +975,13 @@ mod tests {
 
         let mut rigid = 0;
         for a in &first_hair.meshes {
+            assert!(
+                !meshes
+                    .get(&a.source)
+                    .unwrap()
+                    .contains_attribute(crate::surface::REST_POSITION),
+                "cached hair and rigid locks need no duplicate rest stream"
+            );
             if a.influence.iter().all(|&weight| weight == 0.0) {
                 rigid += 1;
                 assert_eq!(a.handle, a.source, "rigid lock must reuse its source mesh");
@@ -1008,6 +1016,17 @@ mod tests {
             "paused presentation must preserve controls"
         );
         let animated = positions(&meshes);
+        for part in first_hair.meshes.iter().filter(|part| part.deforming) {
+            assert_eq!(
+                meshes
+                    .get(&part.handle)
+                    .unwrap()
+                    .attribute(crate::surface::REST_POSITION)
+                    .and_then(VertexAttributeValues::as_float3),
+                Some(after[&part.source.id()].as_slice()),
+                "contact must not displace the surface pattern"
+            );
+        }
         let mut changed = 0;
         for (id, points) in &after {
             if first_hair
