@@ -2666,6 +2666,33 @@ only these top-level figures add up: 2.60B, 0.57B, 0.53B and 0.51B make up the
 4.28B of intention execution. Freeing the retired snapshots is the work the
 background reclamation prototype moved off the step.
 
+### Not yet investigated
+
+These follow-ups remain open after the December 12 work. None has a measurement
+or prototype yet.
+
+- **Speculative AI choices.** Choose the next few AI actions on other threads
+  against the current state, and keep a choice only if the actions committed in
+  between left everything it read unchanged. AI choice was about 18% of each
+  action, plus its route searches. The footprint and change-tracking records
+  could decide whether a choice still holds. Open questions are whether the game
+  state can be read safely from several threads, whether work counters and
+  random draws stay identical for saves and replays, whether a kept choice
+  matches the sequential one exactly, and what 4 shared cores actually gain.
+- **Parallel per-observer checks.** Awareness, attack awareness, reach and
+  affected-observer checks read per observer. Any random draws would still
+  have to be made one by one in their original order, and each chunk is only
+  50–200 µs, so this needs a persistent thread pool.
+- **Parallel regions.** Unlinked regions rarely interact, but running them in
+  parallel would mean redesigning the game state's single time order.
+- **AI admission.** Admitting the 2,300 AI intentions in the 12-move server run
+  cost 0.40B. It's measured but not yet broken down.
+
+The allocator change has an earlier measurement (see
+[real-server session costs](#real-server-session-costs-and-the-allocator)) and
+is next: a fuller test on current `main`, including memory use and Windows,
+before any decision on the new dependency.
+
 ### Population checkpoint size regression
 
 The deterministic
