@@ -2636,10 +2636,13 @@ redundant picture. A socket-level regression failed at the intended assertion
 client now defers pictures until the snapshot reply or its refusal. 0 of 8
 repeated process runs failed afterwards.
 
-An unrepeated mismatch in `test_text_spear_expertise_pending_source_free_reopen_and_exact_recoverable_hit`
-(a pending action's `active` flag after restart) occurred once under three
-parallel workers and passed in isolation; it remains unresolved, not explained
-by the fixes above.
+The spear recovery test also compared a transient picture against a saved
+one. A failing process transcript showed the `paused` intention update while
+the old picture still marked preparation active; the following observation
+updated the preparation flags and readiness. Request a fresh snapshot after
+observing the pause and assert the preparation is inactive before checking
+the exact saved and reopened states. A lifecycle announcement alone is not
+a complete picture.
 
 ### A missing `lit` no longer means unknown
 
