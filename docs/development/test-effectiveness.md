@@ -92,6 +92,17 @@ that moved whole stacks but always reported one transferred unit. The fixture
 must move and report the same quantity, including for a partial transfer.
 The client should trust the committed count, not reconstruct it from intent.
 
+A fresh attachment and a continuously attached client with the same scope
+must retain the same committed action row. Windows process tests caught the
+new description in History queries but not in the original streamed entry;
+compare the complete live row to the loaded row before and after restart.
+The streaming save test separately compares controller and spectator rows:
+only the expected character-only pebble encounters differ. Item preparation and
+completion keep the same ordinary noun, so the ASCII compositor does not
+infer a false identification from a description change. The observer-work
+test counts across commit and broadcast: capturing the committed picture
+earlier must not add a second observation for that actor.
+
 ## A reachable figure is not evidence of a Travel obstruction
 
 An ordinary second player closed a door after one Travel step in the seed-42

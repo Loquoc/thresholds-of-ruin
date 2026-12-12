@@ -1177,20 +1177,25 @@ impl Service {
                 HistoryContent::Action { event, .. } => Some(event.as_ref()),
                 _ => None,
             });
-            let recorded_item = own_entry.and_then(|entry| {
-                self.engine
-                    .committed_item_presentation(&entry.id, actor, role)
-            });
-            let recorded_item = recorded_item.map(|(kind, label)| match kind {
-                crate::engine::ItemPresentationKind::Operand => {
-                    CommittedItemPresentation::Operand(label)
+            let recorded_item = own_entry
+                .and_then(|entry| self.engine.committed_item_presentation(entry, actor, role));
+            let (recorded_item, recorded_narration) = match recorded_item {
+                Some(item) => {
+                    let presentation = match item.kind {
+                        crate::engine::ItemPresentationKind::Operand => {
+                            CommittedItemPresentation::Operand(item.label)
+                        }
+                        crate::engine::ItemPresentationKind::Landing { quantity } => {
+                            CommittedItemPresentation::Landing(OutcomeUnderfootItem::from_label(
+                                &item.label,
+                                quantity,
+                            ))
+                        }
+                    };
+                    (Some(presentation), Some(item.narration))
                 }
-                crate::engine::ItemPresentationKind::Landing { quantity } => {
-                    CommittedItemPresentation::Landing(OutcomeUnderfootItem::from_label(
-                        &label, quantity,
-                    ))
-                }
-            });
+                None => (None, None),
+            };
             let facts = OutcomeFacts::capture_compact_causal_with_item_presentation(
                 &previous_facts,
                 &current_facts,
@@ -1283,7 +1288,13 @@ impl Service {
                     UpdateBody::Outcome {
                         visual_changed,
                         facts,
-                        event: own_entry.map(|entry| Box::new(entry.clone())),
+                        event: own_entry.map(|entry| {
+                            let mut entry = entry.clone();
+                            if let Some(narration) = recorded_narration {
+                                entry.narration = narration;
+                            }
+                            Box::new(entry)
+                        }),
                     },
                     Some(current_facts.tick),
                 );

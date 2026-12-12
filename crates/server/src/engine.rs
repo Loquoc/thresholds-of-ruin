@@ -1236,6 +1236,12 @@ pub(crate) enum ItemPresentationKind {
     Landing { quantity: u64 },
 }
 
+pub(crate) struct CommittedItemView {
+    pub(crate) kind: ItemPresentationKind,
+    pub(crate) label: OutcomeName,
+    pub(crate) narration: Vec<String>,
+}
+
 /// Archive-owned operand presentation. Its role gate is independent of the
 /// viewer's current knowledge and of the public action row's history scope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1341,6 +1347,28 @@ impl Record {
                 }
                 _ => None,
             })
+    }
+
+    fn narration_for_actor(&self, actor: ActorId, player: bool) -> Vec<String> {
+        self.historic_cues_with_item_details(player)
+            .filter(|(recipient, _)| *recipient == actor)
+            .take(tor_protocol::MAX_HISTORY_NARRATION_LINES)
+            .map(|(_, line)| line.to_owned())
+            .collect()
+    }
+
+    fn add_recorded_item_line(
+        narration: &mut Vec<String>,
+        event: &tor_protocol::Event,
+        kind: ItemPresentationKind,
+        label: &OutcomeName,
+    ) {
+        if narration.len() == tor_protocol::MAX_HISTORY_NARRATION_LINES {
+            return;
+        }
+        if let Some(line) = crate::adapt::recorded_item_line(event, kind, label) {
+            narration.insert(0, line);
+        }
     }
 
     /// A failed intention can add literal narration without making its
@@ -4392,12 +4420,7 @@ impl Engine {
                             });
                         }
                     }
-                    let mut narration: Vec<String> = record
-                        .historic_cues_with_item_details(player)
-                        .filter(|(recipient, _)| *recipient == actor)
-                        .take(tor_protocol::MAX_HISTORY_NARRATION_LINES)
-                        .map(|(_, line)| line.to_owned())
-                        .collect();
+                    let mut narration = record.narration_for_actor(actor, player);
                     let visible = record.entry.visible_to(actor, user);
                     let disclosed = visible
                         .then(|| self.disclose_entry(&record.entry))
@@ -4434,12 +4457,7 @@ impl Engine {
                         &entry.content,
                     ) {
                         let name = recorded.disclose(true);
-                        let line = crate::adapt::recorded_item_line(event, recorded.kind, &name);
-                        if let Some(line) = line
-                            .filter(|_| narration.len() < tor_protocol::MAX_HISTORY_NARRATION_LINES)
-                        {
-                            narration.insert(0, line);
-                        }
+                        Record::add_recorded_item_line(&mut narration, event, recorded.kind, &name);
                     }
                     entry.narration = narration;
                     Some(entry)
@@ -5589,21 +5607,36 @@ impl Engine {
         Some(RecordedItemPresentation::new(kind, label))
     }
 
+    /// Disclose the committed physical label and the canonical History row's
+    /// narration together, so a live attachment retains the same action.
     pub(crate) fn committed_item_presentation(
         &self,
-        entry: &EntryId,
+        entry: &HistoryEntry,
         actor: ActorId,
         role: AccessRole,
-    ) -> Option<(ItemPresentationKind, OutcomeName)> {
-        let record = self.archive.records.get(self.history_index.find(entry)?)?;
+    ) -> Option<CommittedItemView> {
+        let record = self
+            .archive
+            .records
+            .get(self.history_index.find(&entry.id)?)?;
         if record.entry.actor != actor {
             return None;
         }
         let presentation = record.item_presentation.as_ref()?;
-        Some((
-            presentation.kind,
-            presentation.disclose(role != AccessRole::Spectator),
-        ))
+        let HistoryContent::Action { event, .. } = &entry.content else {
+            return None;
+        };
+        let player = role != AccessRole::Spectator;
+        let label = presentation.disclose(player);
+        let mut narration = record.narration_for_actor(actor, player);
+        if player {
+            Record::add_recorded_item_line(&mut narration, event, presentation.kind, &label);
+        }
+        Some(CommittedItemView {
+            kind: presentation.kind,
+            label,
+            narration,
+        })
     }
 
     fn commit_candidate_with_resolution(

@@ -639,12 +639,24 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.assertEqual(len(landings), 2)
             return sorted([*transfers[1:], *landings], key=lambda row: int(row["tick"]))
 
+        live_start = len(owner.transcript)
         transfer_and_cross()
         choice = interactions(self.act(owner, {"type": "read", "item": scroll["id"]}))["identification"]
         self.assertIsNone(self.act(owner, {"type": "identify", "choice": choice["choice"],
                                           "item": ring["id"]})["error"])
         transfer_and_cross()
         original = committed_cues(owner)
+        # Existing attachments retain the stream entry. Verify it carries the
+        # same description even before making the snapshot/History request.
+        live = {}
+        for raw in owner.transcript[live_start:]:
+            if raw.startswith("{"):
+                body = ((json.loads(raw).get("message") or {}).get("update") or {}).get("body", {})
+                if body.get("type") == "outcome" and body.get("event") is not None:
+                    entry = body["event"]
+                    live[entry["id"]] = entry
+        for row in original:
+            self.assertEqual(live[row["id"]], row)
         self.assertIsNone(self.request(owner, {"type": "save"})["error"])
         owner.stop(save=False)
         game.stop(save=False)

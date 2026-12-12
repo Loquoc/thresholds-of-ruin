@@ -683,8 +683,10 @@ fn inventory_outcome_name(view: &Observation, item: &ItemView) -> OutcomeName {
     )
 }
 
-fn without_charge(mut label: OutcomeName) -> OutcomeName {
-    label.last_known_charges = None;
+fn item_work_name(mut label: OutcomeName) -> OutcomeName {
+    // Preparations use the ordinary noun, matching their completion.
+    // Learned item details belong to the committed transfer, not its intent.
+    label.clear_private_facts();
     label
 }
 
@@ -700,7 +702,7 @@ pub fn outcome_action_name(event: &Event, view: &Observation) -> Option<OutcomeN
                 if include_charge {
                     label
                 } else {
-                    without_charge(label)
+                    item_work_name(label)
                 }
             })
     };
@@ -734,7 +736,7 @@ fn compact_action_name(event: &Event, view: &OutcomeObservation) -> Option<Outco
                 if include_charge {
                     label
                 } else {
-                    without_charge(label)
+                    item_work_name(label)
                 }
             })
     };
