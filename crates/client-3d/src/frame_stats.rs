@@ -6,6 +6,8 @@
 use super::*;
 use bevy::render::{mesh::skinning::SkinnedMesh, view::VisibleEntities};
 
+pub(crate) mod pipeline;
+
 /// Seconds without a stall before frames are timed.
 pub(crate) const SETTLE_SECS: f32 = 5.0;
 /// A frame this long restarts the settling wait.
@@ -21,6 +23,7 @@ pub(crate) struct FrameStats {
     timing_since: Option<f32>,
     worst_settling_ms: f32,
     frames_ms: Vec<f32>,
+    pipeline: pipeline::Window,
     frustum: FrustumWindow,
     /// Animation work summed over the timed frames: pose/joints, robe
     /// fitting, drapes/segments and hair/contact fitting, then hair's own
@@ -42,6 +45,7 @@ impl FrameStats {
             timing_since: None,
             worst_settling_ms: 0.0,
             frames_ms: Vec::new(),
+            pipeline: pipeline::Window::default(),
             frustum: FrustumWindow::default(),
             motion_ms: [0.0; 4],
             hair_ms: [0.0; 4],
@@ -223,6 +227,7 @@ pub(crate) fn frame_stats(
     game: Res<Game>,
     stats: Option<ResMut<FrameStats>>,
     motion: Option<Res<creatures::MotionProfile>>,
+    pipeline: Option<ResMut<pipeline::MainClock>>,
     drawn: Drawn,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut exit: EventWriter<AppExit>,
@@ -254,6 +259,9 @@ pub(crate) fn frame_stats(
     let timing_since = stats.timing_since.expect("timing began");
     if now < timing_since + stats.measure_secs {
         stats.frames_ms.push(frame_ms);
+        if let Some(mut clock) = pipeline {
+            stats.pipeline.record(&mut clock);
+        }
         stats.frustum.record(drawn.frustum_creatures());
         if let Some(motion) = motion {
             for (sum, phase) in stats.motion_ms.iter_mut().zip(motion.phases) {
@@ -310,6 +318,7 @@ pub(crate) fn frame_stats(
             "hair_distant_solves": stats.hair_distant_solves,
             "hair_ms_per_frame": per_frame(stats.hair_ms),
             "passes_ms": passes(&diagnostics),
+            "pipeline_ms": stats.pipeline.report(),
         })
     );
     exit.write(AppExit::Success);

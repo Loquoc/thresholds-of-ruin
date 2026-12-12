@@ -615,6 +615,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     // Timing frames also attributes the animation work in them.
     if app.world().resource::<Diagnostics>().frame_stats.is_some() {
         app.insert_resource(creatures::MotionProfile::default());
+        frame_stats::pipeline::install(&mut app);
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     load_internal_asset!(app, cave::SHADER, "cave.wgsl", Shader::from_wgsl);

@@ -1800,6 +1800,16 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(report["p99_ms"], report["max_ms"])
         self.assertAlmostEqual(report["fps"], 1000.0 / report["mean_ms"], places=3)
         self.assertEqual(set(report["motion_ms_per_frame"]), {"pose", "robes", "drapes", "hair"})
+        stages = report["pipeline_ms"]
+        self.assertEqual(set(stages), {
+            "main", "handoff", "extract", "commands", "assets", "meshes", "views",
+            "queue_sort", "prepare", "render",
+        })
+        for name, stage in stages.items():
+            self.assertEqual(stage["frames"], report["frames"], name)
+            self.assertGreater(stage["mean_ms"], 0, name)
+            self.assertLessEqual(stage["p50_ms"], stage["p95_ms"], name)
+            self.assertLessEqual(stage["p95_ms"], stage["max_ms"], name)
 
     def hundred_crowd_stats(self, *, profile=None, seconds=2, check_shared=False):
         environment = {"TOR_RENDER_PROFILE": profile} if profile else {}

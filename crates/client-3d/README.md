@@ -253,6 +253,15 @@ and stops it on exit. Other options:
   skinned meshes, point and shadowed lights, posed rigs; per-frame animation work
   on the main thread (pose, robes, drapes, hair) and hair's own stages; and each
   render pass's recent GPU and CPU time where the device can time passes.
+  `pipeline_ms` reports wall-clock samples per stage (frames, mean, p50, p95
+  and max in milliseconds). Main runs from First to Last. Handoff spans the
+  end marker in Last to entry into render extraction, including any wait for
+  the render world. Extract wraps the existing extraction callback. The prior
+  render schedule is split into extracted commands, assets, meshes, views
+  (including acquiring the window surface), queue and sort, preparation,
+  and rendering (including submission and presentation). Rendering can overlap
+  main work. These durations include waits and must not be summed as CPU time.
+  The probes are only installed with frame statistics enabled.
   `frustum_creatures` reports the minimum/maximum distinct actors with generated
   body geometry in the sole active 3D camera over all timed frames. It excludes
   held props, decorations and deliberately oversized hair/cloth culling bounds.
