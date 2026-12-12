@@ -350,7 +350,7 @@ impl Game {
         let mut dirty = BTreeSet::new();
         if reusable {
             let frame = frame.as_ref().expect("certified mutation frame");
-            for &id in frame.actors.keys() {
+            for &id in &frame.actors {
                 dirty.insert(Owner::Actor(id));
                 if let Some(users) = index.actor_users.get(&id) {
                     dirty.extend(users.iter().copied());

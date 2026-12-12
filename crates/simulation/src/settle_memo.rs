@@ -187,7 +187,7 @@ impl Game {
             return false;
         }
         // An edited actor may have joined, left or moved within the hold graph.
-        if frame.actors.keys().any(|id| {
+        if frame.actors.iter().any(|id| {
             record.holds.contains(id)
                 || self
                     .actors

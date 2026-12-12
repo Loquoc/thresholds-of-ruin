@@ -315,6 +315,13 @@ impl ActorStore {
     ) -> Option<BTreeMap<ActorId, ActorMutation>> {
         self.mutations.changes_since(cursor)
     }
+    /// Which actors changed since `cursor`, sorted, without their changes.
+    pub(crate) fn changed_since(
+        &self,
+        cursor: &MutationCursor<ActorId, ActorMutation>,
+    ) -> Option<Vec<ActorId>> {
+        self.mutations.keys_since(cursor)
+    }
     pub(crate) fn certifies_since(&self, cursor: &MutationCursor<ActorId, ActorMutation>) -> bool {
         self.mutations.certifies_since(cursor)
     }

@@ -484,6 +484,11 @@ impl Game {
     ) -> Option<Vec<(Location, u8)>> {
         resolve_body(&self.world, at, frame, body)
     }
+    /// Whether `body_cells` would resolve, without building the cell list. A
+    /// single-cell body always resolves, to its anchor alone.
+    pub(crate) fn body_resolves(&self, at: Location, frame: u8, body: &BodySpec) -> bool {
+        body.cells.as_slice() == [[0; 3]] || self.body_cells(at, frame, body).is_some()
+    }
     pub(crate) fn body_fits(&self, id: ActorId, at: Location, frame: u8, body: &BodySpec) -> bool {
         self.body_cells(at, frame, body).is_some_and(|cells| {
             cells.iter().all(|(at, _)| {

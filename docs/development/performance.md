@@ -2451,6 +2451,39 @@ which needs the maintainer's authorization, and the reclaim thread only pays
 with such an allocator. jemalloc does not support the MSVC Windows target, so
 a portable choice would be mimalloc, which needs its own measurement.
 
+### Control contacts and changed-actor frames
+
+Two exact engine changes were compared with
+`scripts/perf_compare.py 17939c6 --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.739 / 1.450 ms | 0.718 / 1.388 ms (−2.9% / −4.3%) |
+| Player cycle | 320 | 188.0 / 246.1 ms | 185.0 / 231.3 ms (−1.6% / −6.0%) |
+| Workload | 5 | 12,254 / 12,854 ms | 12,067 / 12,145 ms (−1.5% / −5.5%) |
+
+Every gameplay and work count matched except body-cell resolutions, which fell
+from 1,892,567 to 567,367. The changes are:
+
+- **Control contacts without a ground scare.** After every action the engine
+  reconciled scare-scroll contacts for every actor. With no ground scare loaded
+  it only clears obsolete receipts, but it still resolved each actor's body
+  into a cell list to keep reporting an unresolvable body. That pass now visits
+  only AI actors, in the same id order, and checks whether a body resolves
+  without building the list; a single-cell body always resolves.
+- **Changed actors only.** The settle memo and the contribution index read a
+  mutation frame's changed actor ids, never their composed placements. The
+  frame now carries the sorted ids from the publication ledger, without merging
+  each change along the chain. Item changes, whose locations the contribution
+  index reads, are still composed.
+
+Under callgrind on the 16-step bench with only the per-command AI loop
+collected, the loop fell from 6.67B to 6.46B instructions (−3.2%): control
+contacts from 0.24B to 0.14B, the mutation frame from 0.19B to 0.12B and the
+settle step from 0.56B to 0.46B. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
 ### Population checkpoint size regression
 
 The deterministic
