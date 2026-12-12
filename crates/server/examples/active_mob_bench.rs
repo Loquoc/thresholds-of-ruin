@@ -226,6 +226,7 @@ impl Samples {
             actor_disclosures,
             body_cells,
             contact_neighborhoods,
+            contact_neighborhood_reuses,
             contact_route_probes,
             item_ground_probes,
             control_contact_neighbor_probes,

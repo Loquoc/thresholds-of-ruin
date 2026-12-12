@@ -46,10 +46,16 @@ pub(crate) struct CachedScene {
 }
 
 /// Geometric endpoints only: current combat/life and target body remain live.
+/// Besides the world and the scene, the endpoints read only the source's body
+/// and the bodies standing beside it, so a visibility change elsewhere keeps
+/// them.
 #[derive(Debug)]
 struct SourceContactGeometry {
     world: tor_world::SharedIdentity<tor_world::World>,
     visibility: u64,
+    source: Option<u64>,
+    sides: Vec<Location>,
+    occupants: Vec<(ActorId, Option<u64>)>,
     locations: Arc<BTreeSet<Location>>,
 }
 
@@ -130,23 +136,45 @@ impl CachedScene {
         source: ActorId,
     ) -> Arc<BTreeSet<Location>> {
         let visibility = game.actors.visibility_epoch();
-        if let Some(locations) = self
-            .contact
-            .lock()
-            .expect("contact geometry")
-            .as_ref()
-            .filter(|entry| entry.world.matches(&game.world) && entry.visibility == visibility)
-            .map(|entry| entry.locations.clone())
+        let version = game.actors.visibility_version(source);
         {
-            return locations;
+            let mut cache = self.contact.lock().expect("contact geometry");
+            if let Some(entry) = cache
+                .as_mut()
+                .filter(|entry| entry.world.matches(&game.world))
+            {
+                if entry.visibility == visibility {
+                    return entry.locations.clone();
+                }
+                if entry.source == version
+                    && entry.occupants == game.contact_side_occupants(source, &entry.sides)
+                {
+                    crate::diagnostics::contact_neighborhood_reuse();
+                    #[cfg(debug_assertions)]
+                    crate::diagnostics::uncounted(|| {
+                        assert_eq!(
+                            *entry.locations,
+                            game.melee_contact_locations_in_scene(source, &self.cells, None),
+                            "retained contact endpoints match a fresh computation"
+                        );
+                    });
+                    entry.visibility = visibility;
+                    return entry.locations.clone();
+                }
+            }
         }
         // Physical contact may depend on World facts narrower perception does
         // not track. Nonowning identity prevents retaining entire old Worlds;
         // one payload per bounded scene replaces, rather than accumulates, versions.
         let locations = Arc::new(game.melee_contact_locations_in_scene(source, &self.cells, None));
+        let sides = game.contact_side_cells(source);
+        let occupants = game.contact_side_occupants(source, &sides);
         *self.contact.lock().expect("contact geometry") = Some(SourceContactGeometry {
             world: game.world.weak_identity(),
             visibility,
+            source: version,
+            sides,
+            occupants,
             locations: locations.clone(),
         });
         locations
@@ -2157,6 +2185,10 @@ mod awareness_tests;
 #[cfg(test)]
 #[path = "observation_body_tests.rs"]
 mod body_tests;
+
+#[cfg(test)]
+#[path = "observation_contact_tests.rs"]
+mod contact_tests;
 
 /// Shared identity disclosure rule. The caller determines whether the
 /// observer owns or can see a corpse at the relevant instant.

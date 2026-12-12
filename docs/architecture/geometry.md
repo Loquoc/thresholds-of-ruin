@@ -143,6 +143,13 @@ with at most six component orders of three hops per candidate. Orders that diffe
 only in where zero components fall take the same path, so each distinct order is
 walked once: one for a single-axis delta, two for a two-axis delta.
 
+An observer's cached scene keeps the endpoints it computed. Besides the World
+and the scene, they read only the source's own body and the living bodies on
+the cells beside it that a diagonal step checks. A visibility change anywhere
+else keeps them: they are reused while the World, the source's visibility
+version and the occupants of those side cells, with their visibility versions,
+all match. Debug builds compare every such reuse with a fresh computation.
+
 Push size is separate content data: Tiny, Small, Medium, Large, Huge and Colossal
 have ordinals 0 through 5. Both participants require an explicit displacement
 profile; the target must not be anchored or more than one size above the source.

@@ -333,11 +333,21 @@ Three follow-ups then removed most of the per-command settle
 - **Incremental walks.** Later requirement passes of one settle visit only the
   source regions the sets gained.
 
+Three more follow-ups then cut the per-command AI loop from 8.08B to 7.31B
+instructions
+([measurements](../development/performance.md#contact-endpoint-reuse-relocation-index-and-borrowed-perception)):
+
+- **Contact endpoints** are reused while the source and the bodies beside it
+  are unchanged; 6,817 of 6,937 recomputations were avoided.
+- **The relocation closure** visits only indexed actors whose state can add a
+  region. It is still recomputed by every reuse check, but no longer scans
+  every actor.
+- **Perception capabilities** are borrowed rather than cloned.
+
 Remaining per-command costs:
 
-- the supplemental closure, 0.33B, recomputed by every reuse check. Its
-  relocation part traces rays through other actors' bodies, so skipping it
-  needs a witness covering those bodies;
+- awareness reconciliation, 0.67B: scene snapshots for each listener and the
+  observer and subject lists it collects per call;
 - the reuse check's mutation frame, 0.19B, and contribution index refresh,
   0.17B;
 - duplicate cold-open geometry: each actor's streaming regions were computed

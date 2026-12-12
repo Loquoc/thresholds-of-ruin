@@ -335,6 +335,59 @@ impl Game {
         })
     }
 
+    /// Cells a diagonal melee step from `source` checks for other bodies: the
+    /// horizontal movement neighbours of each of its body cells. Contact
+    /// endpoints read no other actor.
+    pub(crate) fn contact_side_cells(&self, source: ActorId) -> Vec<Location> {
+        let Some(body) = ContactBody::capture_at(self, source, None) else {
+            return Vec::new();
+        };
+        let mut sides: Vec<_> = body
+            .cells
+            .iter()
+            .flat_map(|cell| {
+                [
+                    tor_world::Direction::North,
+                    tor_world::Direction::East,
+                    tor_world::Direction::South,
+                    tor_world::Direction::West,
+                ]
+                .into_iter()
+                .filter_map(|direction| self.world.movement_neighbor(cell.location, direction))
+                .map(|(side, _)| side)
+            })
+            .collect();
+        sides.sort_unstable();
+        sides.dedup();
+        sides
+    }
+
+    /// Every other actor whose body covers one of `sides`, with the
+    /// visibility version that changes with its body, place and life.
+    pub(crate) fn contact_side_occupants(
+        &self,
+        source: ActorId,
+        sides: &[Location],
+    ) -> Vec<(ActorId, Option<u64>)> {
+        let mut occupants: Vec<_> = sides
+            .iter()
+            .flat_map(|side| {
+                self.actors
+                    .at(&self.world, *side)
+                    .keys()
+                    .copied()
+                    .collect::<Vec<_>>()
+            })
+            .filter(|id| *id != source)
+            .collect();
+        occupants.sort_unstable();
+        occupants.dedup();
+        occupants
+            .into_iter()
+            .map(|id| (id, self.actors.visibility_version(id)))
+            .collect()
+    }
+
     pub(crate) fn physical_contact_locations_in_scene(
         &self,
         source: ActorId,

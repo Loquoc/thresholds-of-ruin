@@ -475,6 +475,12 @@ regions, never the whole world:
   world, shared by every copy of the game and rebuilt when the world's
   identity changes. The preparation policy filters the optional links at each
   use;
+- the supplemental relocation closure visits only actors whose own state can
+  add a region: a pending polymorph return, a timed monster-detection
+  condition (its expiry is still checked live) or an active preparation whose
+  plan is a ray or carries an effect that needs regions. The actor store keeps
+  that set as each actor changes. Debug builds compare it with a scan of every
+  actor, and assert that a plan outside it requires no region;
 - which regions an observer sees comes from the scene cache without copying
   the scene;
 - an actor's reach (every region within three steps) comes from its

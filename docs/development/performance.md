@@ -2283,6 +2283,45 @@ against about 610K for a settle. Recomputing the supplemental closure was
 0.17B, comparing buckets 0.10B and reference points 0.04B. These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Contact endpoint reuse, relocation index and borrowed perception
+
+Three follow-ups to the
+[remaining per-command costs](../plans/affected-observers.md#pin-settling-findings)
+were compared with
+`scripts/perf_compare.py d50860a --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.769 / 1.235 ms | 0.733 / 1.244 ms (−4.6% / +0.7%) |
+| Player command | 320 | 2.416 / 10.165 ms | 2.076 / 7.304 ms (−14.1% / −28.1%) |
+| Player cycle | 320 | 194.7 / 220.5 ms | 188.7 / 218.5 ms (−3.1% / −0.9%) |
+| Workload | 5 | 12,447 / 12,503 ms | 12,003 / 12,303 ms (−3.6% / −1.6%) |
+
+Every gameplay and work count matched except contact endpoints: of 6,937
+recomputations, 6,817 now reuse the cached result because the source and the
+bodies beside it are unchanged (`contact_neighborhood_reuses`). The changes are:
+
+- **Contact endpoints.** An observer's cached endpoints are keyed by the source's
+  visibility version and the occupants of the cells beside its body, rather
+  than the global visibility epoch (see
+  [geometry](../architecture/geometry.md)). Each recomputation cost about 200K
+  instructions.
+- **Relocation index.** The supplemental relocation closure visits only actors
+  the actor store indexes as able to add a region, instead of every actor (see
+  [streaming performance](../architecture/streaming.md#performance)).
+- **Borrowed perception.** `Actor::perception` returns a reference, so
+  awareness and disclosure no longer clone perception capabilities per call.
+
+Under callgrind on the 16-step bench with only the per-command AI loop
+collected, the loop fell from 8.08B to 7.31B instructions (−9.5%). Before,
+contact endpoints cost 0.33B, the relocation closure 0.21B and perception
+clones 0.14B. Afterwards, the closure and the clones each fall below
+callgrind's 0.1% listing threshold. The two profiles come from builds with
+different debug information, so per-function attribution is approximate.
+These results are not in the [ledger](../../perf/ledger.jsonl): a ledger line
+needs an uploaded raw bundle.
+
 ### Population checkpoint size regression
 
 The deterministic

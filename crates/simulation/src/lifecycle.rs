@@ -1547,7 +1547,7 @@ impl Game {
             .disclosure_origin
             .take()
             .or_else(|| (!outcome.events.is_empty()).then(|| self.capture_event_origin(id, id)));
-        let perception = outcome.state.perception();
+        let perception = outcome.state.perception().clone();
         outcome
             .state
             .guise

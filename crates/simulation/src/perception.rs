@@ -216,20 +216,22 @@ pub struct PerceptionCapabilities {
     pub continual_stealth: Option<u32>,
     pub aggravation: Option<AggravationPolicy>,
 }
+/// What an actor without a creature perceives with.
+const NO_CREATURE_PERCEPTION: PerceptionCapabilities = PerceptionCapabilities {
+    invisible: false,
+    see_invisible: false,
+    sight: true,
+    object_guise: None,
+    object_guise_check: None,
+    ambush_from_guise: false,
+    readied_touch_ambush: false,
+    search_interval: None,
+    continual_stealth: None,
+    aggravation: None,
+};
 impl Default for PerceptionCapabilities {
     fn default() -> Self {
-        Self {
-            invisible: false,
-            see_invisible: false,
-            sight: true,
-            object_guise: None,
-            object_guise_check: None,
-            ambush_from_guise: false,
-            readied_touch_ambush: false,
-            search_interval: None,
-            continual_stealth: None,
-            aggravation: None,
-        }
+        NO_CREATURE_PERCEPTION
     }
 }
 impl PerceptionCapabilities {
@@ -640,11 +642,12 @@ pub(crate) fn projection_locations(scene: &[SightCell]) -> BTreeSet<Location> {
 }
 
 impl crate::Actor {
-    pub(crate) fn perception(&self) -> PerceptionCapabilities {
+    /// Borrowed, so reading one capability copies none of the others.
+    pub(crate) fn perception(&self) -> &PerceptionCapabilities {
         self.combat
             .as_ref()
-            .map_or_else(PerceptionCapabilities::default, |combat| {
-                combat.creature().derived().perception.clone()
+            .map_or(&NO_CREATURE_PERCEPTION, |combat| {
+                &combat.creature().derived().perception
             })
     }
 }
@@ -681,7 +684,7 @@ impl Game {
         self.apply_outcome(outcome)
     }
     pub fn actor_perception(&self, id: ActorId) -> Option<PerceptionCapabilities> {
-        self.actors.get(&id).map(crate::Actor::perception)
+        self.actors.get(&id).map(crate::Actor::perception).cloned()
     }
 
     /// Exact visual eligibility, independent of tactile/stair disclosure. A seen
@@ -821,7 +824,7 @@ impl Game {
             observer,
             scene,
             eyes: &eyes,
-            capabilities: &capabilities,
+            capabilities,
             placement: None,
             contact: &contact,
         };
@@ -943,7 +946,7 @@ impl Game {
                     observer,
                     scene,
                     eyes,
-                    capabilities: &capabilities,
+                    capabilities,
                     placement,
                     contact: &contact,
                 };

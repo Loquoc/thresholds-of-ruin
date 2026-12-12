@@ -209,6 +209,9 @@ work_counters! {
     actor_disclosures => actor_disclosure(),
     /// Lazy observer contact neighborhoods, independent of concealed target count.
     contact_neighborhoods => contact_neighborhood(),
+    /// Retained contact neighborhoods reused after unrelated visibility
+    /// changes, because the source and the bodies beside it are unchanged.
+    contact_neighborhood_reuses => contact_neighborhood_reuse(),
     /// Bounded physical contact endpoint probes (at most 26 per source body cell).
     contact_route_probes => contact_route_probe(),
     /// Historical compact bindings actually inspected for committed disclosure.
