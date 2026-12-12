@@ -42,7 +42,9 @@ pub(crate) struct MutationGlobals {
 pub(crate) struct EntityMutationFrame {
     pub from: EntityMutationIdentity,
     pub to: EntityMutationIdentity,
-    pub actors: BTreeMap<ActorId, ActorMutation>,
+    /// The actors changed in the interval, sorted. Readers of a frame need
+    /// only which ones; their placements are not composed.
+    pub actors: Vec<ActorId>,
     pub items: BTreeMap<ItemId, ItemMutation>,
     pub globals: MutationGlobals,
 }
@@ -81,7 +83,7 @@ impl Game {
         identity: &EntityMutationIdentity,
     ) -> Option<EntityMutationFrame> {
         crate::diagnostics::mutation_frame();
-        let Some(actors) = self.actors.changes_since(&identity.entities.actors) else {
+        let Some(actors) = self.actors.changed_since(&identity.entities.actors) else {
             crate::diagnostics::mutation_frame_unknown();
             return None;
         };

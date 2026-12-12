@@ -1072,6 +1072,69 @@ mod tests {
         assert!(Game::restore_checkpoint(saved, &shared, game.content().clone()).is_err());
     }
     #[test]
+    fn planning_reuse_rereads_hold_owners_and_their_peers() {
+        let mut game = fixture(5);
+        // Two boundary portals out of region 1: east into region 3 and west
+        // into region 2. Each pair of actors meets across one of them.
+        for (holder, held, from, direction, to) in [
+            (1, 2, at(1, 1599), tor_world::Direction::East, at(3, 0)),
+            (3, 4, at(1, 0), tor_world::Direction::West, at(2, 1599)),
+        ] {
+            game.teleport(ActorId(holder), from).unwrap();
+            game.teleport(ActorId(held), to).unwrap();
+            game.connect_portal_area(
+                tor_world::Passage {
+                    from,
+                    direction,
+                    to,
+                },
+                0,
+                1,
+                1,
+            )
+            .unwrap();
+        }
+        let id = game
+            .apply_linked_hold(ActorId(1), ActorId(2), policy())
+            .unwrap()
+            .unwrap();
+        // A load-only frontier: no region is active, so only holds reach out.
+        let proposed = RegionTransition {
+            active: BTreeSet::new(),
+            loaded: BTreeSet::from([RegionId(1)]),
+        };
+        let source = MemoryRecords::default();
+        let reuses = || crate::diagnostics::work_counts().region_settle_reuses;
+        let plan = |game: &Game| {
+            let before = reuses();
+            let (settled, _) = game.settle_counted_from_source(&proposed, &source);
+            assert_eq!(settled, game.settle_region_transition_cold(&proposed));
+            (settled, reuses() > before)
+        };
+        let (first, _) = plan(&game);
+        assert!(
+            first.loaded.contains(&RegionId(3)),
+            "the held peer is loaded"
+        );
+        assert!(!first.loaded.contains(&RegionId(2)));
+        game.teleport(ActorId(5), at(1, 9)).unwrap();
+        let (unrelated, reused) = plan(&game);
+        assert!(reused, "an actor outside the hold graph moved no hold pin");
+        assert_eq!(unrelated, first);
+        game.apply_linked_hold(ActorId(3), ActorId(4), policy())
+            .unwrap()
+            .unwrap();
+        let (joined, reused) = plan(&game);
+        assert!(
+            !reused,
+            "first-red: actors that join the hold graph add pins"
+        );
+        assert!(joined.loaded.contains(&RegionId(2)));
+        game.escape_linked_hold(ActorId(2), id).unwrap();
+        let (_, reused) = plan(&game);
+        assert!(!reused, "first-red: a released peer is reread");
+    }
+    #[test]
     fn linked_hold_component_exceeds_slot_budget_and_index_stays_sparse() {
         let mut game = fixture(130);
         for actor in 1..130 {

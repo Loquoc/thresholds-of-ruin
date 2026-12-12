@@ -275,3 +275,126 @@ fn an_observer_seeing_beyond_hearing_is_affected() {
         .unwrap();
     assert_eq!(later.affected_observers(&game, &[watcher]), vec![watcher]);
 }
+
+fn regions(ids: &[u64]) -> BTreeSet<RegionId> {
+    ids.iter().copied().map(RegionId).collect()
+}
+
+#[test]
+fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
+    let (game, actors) = corridor(&[(1, 2), (1, 6)]);
+    let (a, b) = (actors[0], actors[1]);
+    let stamp = game.actors.mutation_stamp(&a).unwrap();
+    let footprint = |ids: &[u64]| Footprint {
+        stamp,
+        selected: false,
+        regions: Arc::new(regions(ids)),
+    };
+    let mut index = FootprintIndex::default();
+    index.insert(a, footprint(&[1, 2]));
+    index.insert(b, footprint(&[2, 3]));
+    index.assert_inverse();
+    assert_eq!(index.touching(&regions(&[2])), vec![a, b]);
+    assert_eq!(index.touching(&regions(&[3, 4])), vec![b]);
+    assert_eq!(index.touching(&regions(&[1, 3])), vec![a, b], "once each");
+
+    // A refresh over the same regions keeps the index and takes the new stamp.
+    let renewed = game.actors.mutation_stamp(&b).unwrap();
+    assert_ne!(renewed, stamp);
+    index.insert(
+        a,
+        Footprint {
+            stamp: renewed,
+            selected: true,
+            regions: Arc::new(regions(&[1, 2])),
+        },
+    );
+    index.assert_inverse();
+    assert_eq!(index.entries[&a].stamp, renewed);
+    assert!(index.entries[&a].selected);
+    assert_eq!(index.touching(&regions(&[1])), vec![a]);
+
+    // A refreshed footprint leaves its old regions and joins its new ones.
+    index.insert(a, footprint(&[3]));
+    index.assert_inverse();
+    assert_eq!(index.touching(&regions(&[1])), vec![]);
+    assert_eq!(index.touching(&regions(&[3])), vec![a, b]);
+
+    index.remove(b);
+    index.assert_inverse();
+    assert_eq!(index.touching(&regions(&[2, 3])), vec![a]);
+    assert!(!index.by_region.contains_key(&RegionId(2)), "no empty sets");
+
+    index.clear();
+    index.assert_inverse();
+    assert_eq!(index.touching(&regions(&[3])), vec![]);
+}
+
+#[test]
+fn an_ordered_probe_finds_dense_and_sparse_keys() {
+    let map: BTreeMap<ActorId, u64> = (0..40).step_by(2).map(|n| (ActorId(n), n)).collect();
+    let mut dense = OrderedProbe::new(&map);
+    for n in 0..40 {
+        assert_eq!(dense.get(ActorId(n)), (n % 2 == 0).then_some(&n), "key {n}");
+    }
+    // Gaps far beyond the forward steps seek afresh.
+    let mut sparse = OrderedProbe::new(&map);
+    for (n, expected) in [
+        (0, Some(&0)),
+        (21, None),
+        (30, Some(&30)),
+        (38, Some(&38)),
+        (99, None),
+    ] {
+        assert_eq!(sparse.get(ActorId(n)), expected, "key {n}");
+    }
+}
+
+#[test]
+fn batched_exclusion_matches_each_check_in_any_candidate_order() {
+    let places: Vec<_> = (0..12)
+        .map(|n| (if n < 4 { 1 } else { 5 }, 1 + n % 8))
+        .collect();
+    let (mut game, actors) = corridor(&places);
+    // Only some observers have footprints; the others are never excluded.
+    note_all(&game, &actors[..10]);
+    let changed = regions(&[1]);
+    let check = |game: &Game, candidates: &[ActorId]| {
+        let view = game.footprint_view();
+        let excluded = view.excluded(candidates.iter().copied(), &changed);
+        let expected: BTreeSet<ActorId> = candidates
+            .iter()
+            .copied()
+            .filter(|id| view.excludes(*id, &changed))
+            .collect();
+        assert_eq!(excluded.iter().collect::<BTreeSet<_>>(), expected);
+        for id in candidates {
+            assert_eq!(excluded.contains(*id), expected.contains(id));
+        }
+        expected
+    };
+    let far: BTreeSet<_> = actors[4..10].iter().copied().collect();
+    assert_eq!(
+        check(&game, &actors),
+        far,
+        "near and unnoted observers stay"
+    );
+    let mut shuffled: Vec<_> = actors.iter().rev().copied().collect();
+    shuffled.extend([actors[5], actors[5], ActorId(9_999)]);
+    assert_eq!(check(&game, &shuffled), far, "order, repeats and strangers");
+    let sparse = [actors[0], actors[4], actors[9], actors[11]];
+    assert_eq!(
+        check(&game, &sparse),
+        BTreeSet::from([actors[4], actors[9]])
+    );
+
+    // A republished observer no longer matches its footprint's stamp.
+    drop(game.actors.get_mut(&actors[6]));
+    let mut expected = far.clone();
+    expected.remove(&actors[6]);
+    assert_eq!(check(&game, &actors), expected);
+    // Selection is part of the footprint.
+    game.combat.selected = Some(actors[7]);
+    expected.remove(&actors[7]);
+    assert_eq!(check(&game, &actors), expected);
+}

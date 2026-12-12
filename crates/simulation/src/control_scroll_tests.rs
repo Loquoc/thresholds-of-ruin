@@ -1211,6 +1211,26 @@ fn absent_ground_scare_clears_only_eligible_receipts_and_preserves_earned_flee()
 }
 
 #[test]
+fn absent_ground_scare_leaves_a_frozen_recipients_receipts_until_it_thaws() {
+    let mut game = game();
+    let item = scare(&mut game);
+    game.teleport(ActorId(2), at(2)).unwrap();
+    game.reconcile_control_contacts().unwrap();
+    assert_eq!(game.actors[&ActorId(2)].control.scare_contacts.len(), 1);
+    let region = game.actors[&ActorId(2)].location.region;
+    game.freeze_region_for_body_return_test(region).unwrap();
+    assert!(game.actor_frozen(ActorId(2)));
+    game.items.remove(&item).unwrap();
+    let frozen = game.clone();
+    game.reconcile_control_contacts().unwrap();
+    assert_eq!(game, frozen, "a frozen recipient's receipts wait for it");
+    game.thaw_region_for_test(region).unwrap();
+    assert!(!game.actor_frozen(ActorId(2)));
+    game.reconcile_control_contacts().unwrap();
+    assert!(game.actors[&ActorId(2)].control.scare_contacts.is_empty());
+}
+
+#[test]
 fn unchanged_present_scare_contact_does_not_copy_shared_actors() {
     let mut game = game();
     scare(&mut game);
@@ -1250,6 +1270,13 @@ fn absent_ground_scare_still_rejects_unresolvable_recipient_body() {
     assert!(game
         .body_cells(actor.location, actor.orientation, &actor.body)
         .is_none());
+    assert!(!game.body_resolves(actor.location, actor.orientation, &actor.body));
+    // A single-cell body resolves to its anchor even where no region is loaded.
+    let single = crate::BodySpec::default();
+    assert!(game
+        .body_cells(actor.location, actor.orientation, &single)
+        .is_some());
+    assert!(game.body_resolves(actor.location, actor.orientation, &single));
     assert!(!game
         .items
         .values()

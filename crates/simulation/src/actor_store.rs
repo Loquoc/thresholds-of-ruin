@@ -71,7 +71,7 @@ impl PerceptionInputs {
     fn capture(actor: &Actor) -> Self {
         crate::diagnostics::perception_witness_capture();
         Self {
-            perception: actor.perception(),
+            perception: actor.perception().clone(),
             nonvisual_range: actor.nonvisual_range(),
             guise: actor.guise.clone(),
             recognized_guises: actor.discovery.recognized_guises(),
@@ -89,7 +89,7 @@ impl PerceptionInputs {
         }
     }
     fn matches(&self, actor: &Actor) -> bool {
-        self.perception == actor.perception()
+        self.perception == *actor.perception()
             && self.nonvisual_range == actor.nonvisual_range()
             && self.guise == actor.guise
             && self.recognized_guises == actor.discovery.recognized_guises()
@@ -253,6 +253,8 @@ pub(crate) struct ActorStore {
     suspended_hunger: Shared<BTreeSet<ActorId>>,
     pending_searches: Shared<BTreeSet<ActorId>>,
     pending_relocations: Shared<BTreeSet<ActorId>>,
+    /// Actors whose own state lets the relocation closure add regions.
+    relocation_footprints: Shared<BTreeSet<ActorId>>,
     pending_aggravation: Shared<BTreeSet<ActorId>>,
     guised_owners: Shared<BTreeSet<ActorId>>,
     /// Actors carrying a hallucination clock. Their projections can change
@@ -299,11 +301,26 @@ impl ActorStore {
     pub(crate) fn mutation_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
         self.mutations.stamp(id)
     }
+    /// Every present actor's publication stamp, in identity order.
+    pub(crate) fn mutation_stamp_table(&self) -> &BTreeMap<ActorId, MutationStamp> {
+        self.mutations.stamp_table()
+    }
+    /// Names the latest actor publication; see the mutation ledger's head.
+    pub(crate) fn publication_head(&self) -> Option<MutationStamp> {
+        self.mutations.head()
+    }
     pub(crate) fn changes_since(
         &self,
         cursor: &MutationCursor<ActorId, ActorMutation>,
     ) -> Option<BTreeMap<ActorId, ActorMutation>> {
         self.mutations.changes_since(cursor)
+    }
+    /// Which actors changed since `cursor`, sorted, without their changes.
+    pub(crate) fn changed_since(
+        &self,
+        cursor: &MutationCursor<ActorId, ActorMutation>,
+    ) -> Option<Vec<ActorId>> {
+        self.mutations.keys_since(cursor)
     }
     pub(crate) fn certifies_since(&self, cursor: &MutationCursor<ActorId, ActorMutation>) -> bool {
         self.mutations.certifies_since(cursor)
@@ -371,6 +388,7 @@ impl ActorStore {
         let mut suspended_hunger = BTreeSet::new();
         let mut pending_searches = BTreeSet::new();
         let mut pending_relocations = BTreeSet::new();
+        let mut relocation_footprints = BTreeSet::new();
         let mut pending_aggravation = BTreeSet::new();
         let mut guised_owners = BTreeSet::new();
         let mut hallucination_clocks = BTreeSet::new();
@@ -388,6 +406,9 @@ impl ActorStore {
             }
             if actor.periodic_relocations.pending() {
                 pending_relocations.insert(id);
+            }
+            if crate::theft::relocation_footprint_possible(actor) {
+                relocation_footprints.insert(id);
             }
             if hunger_suspended(actor) {
                 suspended_hunger.insert(id);
@@ -425,6 +446,7 @@ impl ActorStore {
             suspended_hunger: Shared::new(suspended_hunger),
             pending_searches: Shared::new(pending_searches),
             pending_relocations: Shared::new(pending_relocations),
+            relocation_footprints: Shared::new(relocation_footprints),
             pending_aggravation: Shared::new(pending_aggravation),
             guised_owners: Shared::new(guised_owners),
             hallucination_clocks: Shared::new(hallucination_clocks),
@@ -465,6 +487,12 @@ impl ActorStore {
 
     pub(crate) fn pending_relocations(&self) -> impl Iterator<Item = ActorId> + '_ {
         self.pending_relocations.iter().copied()
+    }
+
+    /// Every actor whose relocation-closure contribution may be nonempty;
+    /// every other actor's is empty whatever the rest of the game holds.
+    pub(crate) fn relocation_footprints(&self) -> impl Iterator<Item = ActorId> + '_ {
+        self.relocation_footprints.iter().copied()
     }
 
     /// Lifecycle-derived index state; never changes the actor's raw clock.
@@ -643,6 +671,11 @@ impl ActorStore {
             id,
             actor.periodic_relocations.pending(),
         );
+        update_pending_search(
+            &mut self.relocation_footprints,
+            id,
+            crate::theft::relocation_footprint_possible(&actor),
+        );
         let visibility_changed = self
             .entries
             .get(&id)
@@ -717,6 +750,7 @@ impl ActorStore {
         self.suspended_hunger.remove(id);
         self.pending_searches.remove(id);
         self.pending_relocations.remove(id);
+        self.relocation_footprints.remove(id);
         self.pending_aggravation.remove(id);
         self.guised_owners.remove(id);
         self.hallucination_clocks.remove(id);
@@ -766,6 +800,7 @@ impl ActorStore {
             suspended_hunger: &mut self.suspended_hunger,
             pending_searches: &mut self.pending_searches,
             pending_relocations: &mut self.pending_relocations,
+            relocation_footprints: &mut self.relocation_footprints,
             pending_aggravation: &mut self.pending_aggravation,
             guised_owners: &mut self.guised_owners,
             hallucination_clocks: &mut self.hallucination_clocks,
@@ -794,6 +829,7 @@ pub(crate) struct ActorEdit<'a> {
     suspended_hunger: &'a mut Shared<BTreeSet<ActorId>>,
     pending_searches: &'a mut Shared<BTreeSet<ActorId>>,
     pending_relocations: &'a mut Shared<BTreeSet<ActorId>>,
+    relocation_footprints: &'a mut Shared<BTreeSet<ActorId>>,
     pending_aggravation: &'a mut Shared<BTreeSet<ActorId>>,
     guised_owners: &'a mut Shared<BTreeSet<ActorId>>,
     hallucination_clocks: &'a mut Shared<BTreeSet<ActorId>>,
@@ -836,6 +872,11 @@ impl Drop for ActorEdit<'_> {
             self.pending_relocations,
             self.id,
             self.actor.periodic_relocations.pending(),
+        );
+        update_pending_search(
+            self.relocation_footprints,
+            self.id,
+            crate::theft::relocation_footprint_possible(self.actor),
         );
         let visibility_changed = self.before_visibility != VisibilityInputs::capture(self.actor);
         if visibility_changed {

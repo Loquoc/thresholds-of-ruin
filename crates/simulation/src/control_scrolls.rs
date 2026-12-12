@@ -864,6 +864,9 @@ impl Game {
                 && item.spec.ground_scare.is_some()
                 && item.spec.drop_ward_ticks.is_none()
         });
+        if !has_ground_scare {
+            return self.clear_absent_control_contacts();
+        }
         let recipients: Vec<_> = self.actors.keys().copied().collect();
         for recipient in recipients {
             if !self.alive(recipient)
@@ -881,21 +884,6 @@ impl Game {
             let cells = self
                 .body_cells(actor.location, actor.orientation, &actor.body)
                 .ok_or(GameError::InvalidLocation)?;
-            // Retain body validation even on this fast path: absence of a
-            // feature must not mask the existing InvalidLocation error.
-            if !has_ground_scare {
-                if !actor.control.scare_contacts.is_empty() {
-                    self.actors
-                        .get_mut(&recipient)
-                        .ok_or(GameError::UnknownActor)?
-                        .control
-                        .scare_contacts
-                        .clear();
-                }
-                // Earned flee/hold/confusion ownership is independent of these
-                // approach receipts and must survive removal of the scroll.
-                continue;
-            }
             let mut contacts = BTreeMap::new();
             for (cell, _) in cells {
                 for direction in Direction::HORIZONTAL {
@@ -976,6 +964,43 @@ impl Game {
                     break;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// With no ground scare loaded, only clear obsolete approach receipts. The
+    /// recipients and their order match the full pass: AI actors, by id.
+    fn clear_absent_control_contacts(&mut self) -> Result<(), GameError> {
+        let recipients: Vec<_> = self
+            .combat
+            .ai
+            .keys()
+            .copied()
+            .filter(|id| self.actors.contains_key(id))
+            .collect();
+        for recipient in recipients {
+            if !self.alive(recipient) || self.actor_frozen(recipient) {
+                continue;
+            }
+            let actor = &self.actors[&recipient];
+            if actor.perception().readied_touch_ambush && actor.guise.appearance().is_some() {
+                continue;
+            }
+            // Retain body validation even on this fast path: absence of a
+            // feature must not mask the existing InvalidLocation error.
+            if !self.body_resolves(actor.location, actor.orientation, &actor.body) {
+                return Err(GameError::InvalidLocation);
+            }
+            if !actor.control.scare_contacts.is_empty() {
+                self.actors
+                    .get_mut(&recipient)
+                    .ok_or(GameError::UnknownActor)?
+                    .control
+                    .scare_contacts
+                    .clear();
+            }
+            // Earned flee/hold/confusion ownership is independent of these
+            // approach receipts and must survive removal of the scroll.
         }
         Ok(())
     }

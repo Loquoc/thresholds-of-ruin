@@ -109,9 +109,11 @@ mod preparation_facts;
 mod preparation_validity;
 pub mod projectile_profiles;
 mod region_contributions;
+mod scheduler_memo;
 pub mod scope_projection;
 mod scroll_narration;
 mod search_clock;
+mod settle_memo;
 pub mod spatial_scope;
 mod traps;
 pub use traps::{trap_kind_valid, TrapRegionBoundary, TrapRegionPhase};
@@ -1510,6 +1512,12 @@ impl Game {
         if self.run_outcome().terminal {
             return None;
         }
+        self.memoized_next_scheduled_actor()
+    }
+
+    /// The canonical scan behind [`Game::next_scheduled_actor`].
+    fn scan_next_scheduled_actor(&self) -> Option<ActorId> {
+        crate::diagnostics::scheduler_scan();
         if let Some(id) = self.combat.input_boundaries.keys().find(|id| {
             self.actors
                 .get(id)

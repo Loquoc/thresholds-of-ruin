@@ -31,6 +31,56 @@ mod tests {
     use std::num::NonZeroU64;
     use tor_world::{Location, Position};
 
+    fn eat(effects: Vec<crate::abilities::PlannedEffect>) -> crate::abilities::Plan {
+        crate::abilities::Plan::Eat {
+            actor: ActorId(1),
+            item: crate::ItemId(1),
+            preparation: 1,
+            effects,
+        }
+    }
+
+    #[test]
+    fn plans_carrying_region_effects_keep_their_owner_in_the_relocation_index() {
+        use crate::abilities::PlannedEffect as E;
+        let condition = crate::content_ids::ConditionId::new("detecting").unwrap();
+        for effect in [
+            E::TeleportRandom,
+            E::BalefulPolymorph { forms: vec![] },
+            E::CancelSpecials,
+            E::DetectMonsters {
+                id: condition,
+                turn_ticks: 1,
+            },
+            E::DetectFood,
+            E::MapTopology,
+            E::DetectMagic,
+            E::RoomLight,
+            E::DrainLife,
+        ] {
+            assert!(
+                plan_may_require_regions(&eat(vec![effect.clone()])),
+                "{effect:?}"
+            );
+        }
+        for effect in [
+            E::DrainLatestHitDie,
+            E::RestoreHitDie,
+            E::TeleportToRayOrigin,
+            E::GainStrength,
+            E::RaiseLevel,
+            E::ArrestDescent,
+            E::StepSelfOneCell,
+            E::ObservePublicPlan,
+        ] {
+            assert!(
+                !plan_may_require_regions(&eat(vec![effect.clone()])),
+                "{effect:?}"
+            );
+        }
+        assert!(!plan_may_require_regions(&eat(vec![])));
+    }
+
     fn at(x: i32) -> Location {
         Location {
             region: RegionId(1),
@@ -742,6 +792,10 @@ impl Game {
                 }
             }
         }
+        debug_assert!(
+            members.is_empty() || plan_may_require_regions(plan),
+            "a plan the relocation index skips requires no region"
+        );
         Ok(members)
     }
 
@@ -801,16 +855,41 @@ impl Game {
         active: &BTreeSet<RegionId>,
         loaded: &mut BTreeSet<RegionId>,
     ) {
-        for (id, actor) in self
-            .actors
-            .iter()
+        #[cfg(debug_assertions)]
+        let expected = crate::diagnostics::uncounted(|| {
+            let mut expected = loaded.clone();
+            self.relocation_loaded_from(self.actors.keys().copied(), active, &mut expected);
+            if let Some(boundary) = &self.preparation_region_boundary {
+                expected.extend(boundary.members.iter().copied());
+            }
+            expected
+        });
+        self.relocation_loaded_from(self.actors.relocation_footprints(), active, loaded);
+        if let Some(boundary) = &self.preparation_region_boundary {
+            loaded.extend(boundary.members.iter().copied());
+        }
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            *loaded, expected,
+            "indexed relocation owners match a scan of every actor"
+        );
+    }
+
+    fn relocation_loaded_from(
+        &self,
+        owners: impl Iterator<Item = ActorId>,
+        active: &BTreeSet<RegionId>,
+        loaded: &mut BTreeSet<RegionId>,
+    ) {
+        for (id, actor) in owners
+            .filter_map(|id| self.actors.get(&id).map(|actor| (id, actor)))
             .filter(|(_, actor)| active.contains(&actor.location.region))
         {
-            loaded.extend(self.pending_body_return_regions(*id));
+            loaded.extend(self.pending_body_return_regions(id));
             // Supplemental scope members remain load-only. Never add them to
             // live_regions, whose active owner would activate their residents.
-            if self.monster_detection_active(*id) {
-                if let Ok(members) = self.detection_required_regions(*id) {
+            if self.monster_detection_active(id) {
+                if let Ok(members) = self.detection_required_regions(id) {
                     loaded.extend(members);
                 }
             }
@@ -823,9 +902,6 @@ impl Game {
                     loaded.extend(members);
                 }
             }
-        }
-        if let Some(boundary) = &self.preparation_region_boundary {
-            loaded.extend(boundary.members.iter().copied());
         }
     }
 
@@ -1148,5 +1224,96 @@ impl<'de> Deserialize<'de> for PlannedTheft {
             return Err(serde::de::Error::custom("invalid planned theft"));
         }
         Ok(value)
+    }
+}
+
+/// Whether `actor`'s own state can make [`Game::relocation_loaded_closure`]
+/// add a region: a pending polymorph return, a timed monster-detection
+/// condition (its expiry is checked live), or an active preparation whose plan
+/// may require regions. Every other actor adds nothing, whatever the rest of
+/// the game holds.
+pub(crate) fn relocation_footprint_possible(actor: &crate::Actor) -> bool {
+    let Some(creature) = actor.combat.as_ref().map(|combat| combat.creature()) else {
+        return false;
+    };
+    creature.polymorph_return_pending()
+        || creature.conditions().instances().any(|instance| {
+            instance.phase == crate::conditions::ConditionPhase::Active
+                && instance.remaining.is_some()
+                && creature
+                    .build()
+                    .ruleset()
+                    .condition(&instance.condition)
+                    .is_some_and(|definition| definition.detecting_monsters)
+        })
+        || actor.pending.as_ref().is_some_and(|preparation| {
+            preparation.active && plan_may_require_regions(&preparation.plan)
+        })
+}
+
+/// Whether [`Game::preparation_required_regions`] can return a region for
+/// `plan`: rays, and plans carrying any effect whose branch there adds one.
+/// A superset, decided from the plan alone.
+pub(crate) fn plan_may_require_regions(plan: &crate::abilities::Plan) -> bool {
+    plan.as_ray().is_some()
+        || plan.on_success().iter().any(effect_may_require_regions)
+        || plan.as_ability().is_some_and(|ability| {
+            ability.strikes.iter().any(|strike| {
+                strike
+                    .on_success
+                    .iter()
+                    .chain(&strike.on_failure)
+                    .chain(strike.riders.iter().flat_map(|rider| &rider.effects))
+                    .any(effect_may_require_regions)
+            })
+        })
+}
+
+/// The match is exhaustive, so a new effect must choose explicitly.
+fn effect_may_require_regions(effect: &crate::abilities::PlannedEffect) -> bool {
+    use crate::abilities::PlannedEffect as E;
+    match effect {
+        E::Theft { theft } => theft.relocation.is_some(),
+        // Scroll teleport levels, body footprints, monster detection and
+        // charts, lit rooms and drained scopes are regions beyond the actor.
+        E::TeleportRandom
+        | E::BalefulPolymorph { .. }
+        | E::CancelSpecials
+        | E::DetectMonsters { .. }
+        | E::DetectFood
+        | E::MapTopology
+        | E::DetectMagic
+        | E::RoomLight
+        | E::DrainLife => true,
+        E::AlterEquipment { .. }
+        | E::CorrodeArmor { .. }
+        | E::ApplyLinkedHold { .. }
+        | E::HoldDamage { .. }
+        | E::DrainLatestHitDie
+        | E::RestoreHitDie
+        | E::TeleportToRayOrigin
+        | E::PlaneShift { .. }
+        | E::GainStrength
+        | E::RaiseLevel
+        | E::HasteDose { .. }
+        | E::ArrestDescent
+        | E::StepSelfOneCell
+        | E::PushTargetOneCell { .. }
+        | E::Damage { .. }
+        | E::Heal { .. }
+        | E::HealPerHitDie { .. }
+        | E::Nourish { .. }
+        | E::LoseAttribute { .. }
+        | E::RestoreAttribute { .. }
+        | E::LoseMaximumHealth { .. }
+        | E::RestoreMaximumHealth { .. }
+        | E::ApplyCondition { .. }
+        | E::ApplyPersistentCondition { .. }
+        | E::ApplyConditionForTurns { .. }
+        | E::RemoveCondition { .. }
+        | E::Restore { .. }
+        | E::SearchAdjacentGuises { .. }
+        | E::ObservePublicPlan
+        | E::ApplyQualifiedConditionToSource { .. } => false,
     }
 }

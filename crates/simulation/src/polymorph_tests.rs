@@ -717,6 +717,28 @@ fn pending_contact_fixture(
 }
 
 #[test]
+fn relocation_closure_visits_a_pending_body_return() {
+    let (mut game, actor, target, _) = pending_contact_fixture(false, false);
+    assert!(
+        game.actors.relocation_footprints().any(|id| id == actor),
+        "first-red: a pending return is indexed"
+    );
+    game.actors.get_mut(&actor).unwrap().location = target;
+    let mut loaded = std::collections::BTreeSet::new();
+    game.relocation_loaded_closure(
+        &std::collections::BTreeSet::from([RegionId(1)]),
+        &mut loaded,
+    );
+    assert!(
+        loaded.contains(&RegionId(2)),
+        "the return may land across the join"
+    );
+    game.finish_pending_body_return(actor).unwrap();
+    assert!(!game.creature(actor).unwrap().polymorph_return_pending());
+    assert!(!game.actors.relocation_footprints().any(|id| id == actor));
+}
+
+#[test]
 fn pending_return_moves_and_contacts_in_old_form_before_residency_independent_return() {
     for lethal in [false, true] {
         let (mut loaded, actor, target, base) = pending_contact_fixture(lethal, false);

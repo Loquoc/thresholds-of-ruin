@@ -1080,9 +1080,10 @@ impl Game {
                         return None;
                     }
                 }
-                let (scene, sight) = self.scene_snapshot(observer).ok()?;
+                let snapshot = self.scene_snapshot_shared(observer).ok()?;
+                let scene = snapshot.disclosed_cells();
                 let classified = self
-                    .actor_disclosure_in_scene(observer, subject, &scene, &sight)
+                    .actor_disclosure_in_scene(observer, subject, scene, snapshot.eye_cells())
                     .ok()?
                     .reference();
                 self.event_reference_in_scene(observer, subject, classified, |at| {

@@ -1573,6 +1573,9 @@ cover the ASCII weapon handoff and finite supply claims. The
 [preparation availability model](../../specs/tla/preparation-validity/README.md)
 checks witnessed reuse across clones and rewinds; it led to recording only
 available answers and to the clock and region-freeze regression cases.
+The [scheduler reuse model](../../specs/tla/scheduler-memo/README.md) checks
+the next-actor witness the same way. Dropping the clock, the frozen actors or
+the input-boundary actors from that witness each produces a counterexample.
 
 TLC is optional and is not a required CI check. Keep the implementation
 regressions in their existing test suites; a passing model does not replace
