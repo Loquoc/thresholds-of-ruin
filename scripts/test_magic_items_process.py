@@ -284,6 +284,53 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
 
 
     @non_graphical
+    def test_returned_known_empty_wand_does_not_waste_identify(self):
+        package = self.starting_wand_package()
+        server = self.server("--checkpoint-interval", 0, scenario=package)
+        player, initial = self.client()
+        device, = items(initial, "wand")
+        known = device["id"]
+        ground = [row["item"] for row in observation(initial)["ground_items"]]
+        twin = next(item["id"] for item in ground if item["class"] == "wand")
+        scroll = next(item["id"] for item in ground if item["class"] == "scroll")
+        for item in (twin, scroll):
+            self.assertIsNone(self.act(player, {"type": "take", "item": item, "quantity": "1"})["error"])
+        for remaining in (2, 1, 0):
+            spent = self.recorded_action(player, {"type": "zap", "item": known,
+                                                  "aim": {"kind": "direction", "direction": "east"}})
+            self.assertEqual(charges(spent, known), remaining)
+            self.assertIsNone(charges(spent, twin))
+        self.assertIsNone(self.act(player, {"type": "drop", "item": known})["error"])
+        self.assertIsNone(self.act(player, {"type": "take", "item": known})["error"])
+        recalled = self.snapshot(player)
+        self.assertEqual(observation(recalled)["remembered_charge_facts"],
+                         [{"item": known, "charges": 0}])
+        witness, viewed = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertNotIn("remembered_charge_facts", observation(viewed))
+        witness.stop(save=False)
+        carried_scroll, = items(recalled, "scroll")
+        self.assertIsNone(self.act(player, {"type": "read", "item": carried_scroll["id"]})["error"])
+        self.flush_save()
+        player.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+
+        self.server("--checkpoint-interval", 0, seed=None)
+        player, waiting = self.client()
+        choice = interactions(waiting)["identification"]
+        self.assertEqual(choice["items"], [twin], "the returned known zero teaches nothing")
+        self.assertEqual(charges(waiting, known), 0)
+        self.assertIsNone(charges(waiting, twin))
+        refused = self.act(player, {"type": "identify", "choice": choice["choice"], "item": known})
+        self.assertIsNotNone(refused["error"])
+        self.assertEqual(interactions(self.snapshot(player))["identification"], choice)
+        self.assertIsNone(self.act(player, {"type": "identify", "choice": choice["choice"], "item": twin})["error"])
+        result = self.snapshot(player)
+        self.assertIsNone(interactions(result)["identification"])
+        self.assertEqual(charges(result, twin), 3)
+        self.assertEqual(observation(result)["tick"], observation(waiting)["tick"])
+
+    @non_graphical
     def test_rogue_starting_equipped_gear_discloses_actual_enchantments_and_condition(self):
         self.server(scenario="rogue")
         _, initial = self.client()

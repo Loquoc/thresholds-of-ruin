@@ -73,6 +73,13 @@ last-known count from a confirmed balance, before and after a paid use and
 after reload. A separate checkpoint check proves the use really spent one
 charge without revealing the balance or teaching anything about the twin.
 
+The same custody rule initially reoffered a returned, fully known empty wand.
+An ordinary process fixture exhausts the wand, drops and retakes it, and
+reopens the paid Identify choice from the journal. A known zero is still
+exact because charges only decrease; even direct selection must leave the
+choice intact for an unexamined twin. Keep the positive-balance return
+control to guard against inferring a hidden use.
+
 A separate move witness steps off and back onto a known-empty device and its
 unexamined twin. Same-actor spectator receipts keep the public noun but omit
 the count. The ASCII coalesced-move test checks the count captured at commitment,

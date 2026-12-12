@@ -1905,11 +1905,12 @@ current disclosed observation, never global locations or hidden actor identities
 The backend rechecks physical visibility, bounds and range; clients do not supply
 collision paths or outcomes. Each item interaction row includes `readable`, `zappable`, and an
 explicit nullable `charges` count. Unknown loaded and empty devices have identical
-affordances. Charges are present only for a balance the character confirmed for
-that particular device and kept current through uninterrupted custody. A returned
-device can retain a last-known count in labels without displaying a confirmed
-balance or revealing an out-of-sight use. Charges do not represent quantity,
-free units or reservations.
+affordances. Charges are present only when the character knows the exact
+balance of that particular device. A positive count remains exact only with
+uninterrupted custody or a new examination. A returned device can retain a
+last-known positive count in labels without revealing an out-of-sight use.
+A known zero remains exact after return because existing devices can only
+lose charges. Charges do not represent quantity, free units or reservations.
 
 The owner-only `remembered_charge_facts` section is presentation data for
 identified physical floor items in view and the player's own carried items.

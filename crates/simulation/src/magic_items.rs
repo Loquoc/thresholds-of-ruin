@@ -424,6 +424,13 @@ impl ChargeKnowledge {
         let fact = &self.0[self.index(item).ok()?];
         fact.confirmed.then_some(fact.charges)
     }
+    /// An unobserved payment can only decrease a device's charge balance.
+    /// After custody breaks, zero is the only remembered count that still
+    /// proves an exact balance. Do not consult the device's hidden state.
+    pub(crate) fn exact_balance(&self, item: ItemId) -> Option<u16> {
+        let fact = &self.0[self.index(item).ok()?];
+        (fact.confirmed || fact.charges == 0).then_some(fact.charges)
+    }
     fn lose_custody(&mut self, item: ItemId) {
         if let Ok(index) = self.index(item) {
             self.0[index].confirmed = false;
@@ -533,7 +540,7 @@ fn identification_can_add_facts(owner: &crate::Actor, id: ItemId, item: &crate::
     // accounts for public items and the owner's ability to inspect a corpse.
     !crate::observation::item_identity_known(owner, item, true)
         || (item.spec.has_instance_condition() && !owner.known_equipment.has_all_fields(id))
-        || (item.charges.is_some() && owner.known_charges.confirmed_balance(id).is_none())
+        || (item.charges.is_some() && owner.known_charges.exact_balance(id).is_none())
 }
 
 impl Game {
