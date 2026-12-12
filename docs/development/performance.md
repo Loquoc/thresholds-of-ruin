@@ -2656,6 +2656,16 @@ instructions at `5fb1efa`, 6.08B after `17939c6`, and 5.36B at `b38ae0b`. Of
 the last, simulation execution is 2.60B and per-client action updates are
 0.72B.
 
+The rest is engine work around each intention. Committing each player
+candidate was 0.57B. That covers about 0.17B dropping retired boundary
+snapshots, 0.16B admission and 0.15B region preloading. Resolving each action's
+transition was another 0.53B, and staging region transitions 0.51B, mostly
+per-intention settling (0.35B) and horizon planning (0.08B). Admitting the 2,300 AI
+intentions was 0.40B. Callgrind attributes shared callees to every caller, so
+only these top-level figures add up: 2.60B, 0.57B, 0.53B and 0.51B make up the
+4.28B of intention execution. Freeing the retired snapshots is the work the
+background reclamation prototype moved off the step.
+
 ### Population checkpoint size regression
 
 The deterministic
