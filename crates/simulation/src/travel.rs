@@ -339,9 +339,11 @@ impl<'a> RouteSearch<'a> {
         if self.stationary {
             return;
         }
+        // Every step leaves from this node's own row: read it once.
+        let row = self.row(node.0);
         for index in 0..self.steps.len() {
             let (direction, duration) = self.steps[index];
-            if let Some(next) = self.step(node, direction) {
+            if let Some(next) = self.step_from(&row, node, direction) {
                 if !allows(node, direction, next) {
                     continue;
                 }
@@ -362,10 +364,23 @@ impl<'a> RouteSearch<'a> {
         if self.stationary {
             return None;
         }
+        self.step_from(&self.row(node.0), node, direction)
+    }
+
+    /// [`Self::step`] given `node`'s own row, as [`Self::row`] reads it.
+    fn step_from(&self, row: &Row, node: Node, direction: Direction) -> Option<Node> {
+        if self.stationary {
+            return None;
+        }
+        let own =
+            |direction: Direction| match DIRECTIONS.iter().position(|known| *known == direction) {
+                Some(index) => row[index],
+                None => self.read_edge(node.0, direction),
+            };
         let local = direction.rotated(node.1);
         let edge = if let Some((a, b)) = local.components() {
             let path = |first, second: Direction| {
-                let side = self.edge(node.0, first).filter(|side| side.open)?;
+                let side = own(first).filter(|side| side.open)?;
                 let end = self.edge(side.to, second.rotated(side.rotation))?;
                 Some(RowEdge {
                     rotation: tor_world::compose_rotation(side.rotation, end.rotation),
@@ -378,7 +393,7 @@ impl<'a> RouteSearch<'a> {
                 _ => None,
             }
         } else {
-            self.edge(node.0, local)
+            own(local)
         };
         // Both orders must agree before the shared end is checked for being open.
         let edge = edge.filter(|edge| edge.open)?;
@@ -390,12 +405,17 @@ impl<'a> RouteSearch<'a> {
         let Some(index) = DIRECTIONS.iter().position(|known| *known == direction) else {
             return self.read_edge(at, direction);
         };
+        self.row(at)[index]
+    }
+
+    /// `at`'s row, read from the knowledge maps on its first use in this search.
+    fn row(&self, at: Location) -> Row {
         if let Some(row) = self.rows.borrow().get(&at) {
-            return row[index];
+            return *row;
         }
         let row = self.read_row(at);
         self.rows.borrow_mut().insert(at, row);
-        row[index]
+        row
     }
 
     /// Every [`DIRECTIONS`] edge leaving `at`, as [`Self::read_edge`] reads

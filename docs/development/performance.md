@@ -2552,12 +2552,31 @@ from 0.63B to 0.45B. The changes are:
 
 A fourth change, in the same commit and not in that comparison, finds a
 waiting preparation's owner once rather than three times when deciding which
-owners a pass may skip.
+owners a pass may skip. With it the loop ran 5.87B instructions, a further
+−1.0%. A route search's expansion now also reads the expanded node's row once
+for all ten steps rather than once per step and side, which took route search
+from 0.450B to 0.424B and the loop from 5.870B to 5.845B (−0.4%).
 
 Merging each ledger node's sorted keys with the standard library's stable
 sort, which detects sorted runs, was also tried. It raised the changed-actor
 list from 0.115B to 0.138B instructions and was reverted: these runs are
 short, and the stable sort pays for a scratch buffer.
+
+### Real-client acceptance, December 12, 2026
+
+The [real-client driver](#active-mob-workload) ran 60-second paced and burst
+phases at 5 Hz against release builds of `main` (`db263dc`) and `5e35f0f`,
+alternated as main, head, head, main in one Linux cloud container:
+
+| Build | Paced completed Hz | Request to next ready p50 / p95 | Burst headroom |
+| --- | ---: | ---: | ---: |
+| `main` | 3.64, 3.41 | 275 / 318 ms, 287 / 353 ms | 0.71, 0.76 |
+| `5e35f0f` | 4.47, 4.60 | 220 / 276 ms, 216 / 256 ms | 0.95, 0.90 |
+
+Neither meets the provisional load target. Sustained 5 Hz needs a burst
+headroom above 1 and a next-ready time under the 200 ms each move allows, so
+the head is 5–10% short of the rate. The target's latency bounds (p95 under
+100 ms, p99 under 200 ms) remain about 2.5 times away.
 
 ### Population checkpoint size regression
 
