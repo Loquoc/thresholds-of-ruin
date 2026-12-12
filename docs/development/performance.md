@@ -2522,6 +2522,43 @@ Actor reference vectors fell from 283,575 to 36,220 and their rows from
   over the cell's region bucket now replaces six lookups through the region
   and chunk directories.
 
+### Route search tables and repeated lookups
+
+Three more exact changes were compared with
+`scripts/perf_compare.py f7b949d --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.666 / 1.175 ms | 0.635 / 1.186 ms (−4.6% / +1.0%) |
+| Player cycle | 320 | 169.1 / 206.7 ms | 163.5 / 201.7 ms (−3.3% / −2.4%) |
+| Workload | 5 | 10,735 / 11,307 ms | 10,500 / 11,329 ms (−2.2% / +0.2%) |
+
+Every work count was equal. The tails moved within their round-to-round
+ranges, so the instruction count is the steadier figure: under callgrind on
+the 16-step bench, with only the per-command AI loop collected, the same two
+binaries ran 6.21B and 5.93B instructions (−4.5%). Route search alone fell
+from 0.63B to 0.45B. The changes are:
+
+- **Route search tables.** A search's row, distance, predecessor and settled
+  tables are only probed by key; the ordered queue alone decides the search.
+  They are now hash maps with the unkeyed identity hasher, which also hashes
+  fixed-width integers directly. A regression test keeps nearby route nodes
+  apart and spread across a table's low bits.
+- **One scene per attack listener.** The sound check and the attacker's
+  reference now share the listener's scene instead of validating it twice.
+- **One actor lookup per eligibility check.** Awareness eligibility reads the
+  voluntary-input restriction from the actor it has already looked up.
+
+A fourth change, in the same commit and not in that comparison, finds a
+waiting preparation's owner once rather than three times when deciding which
+owners a pass may skip.
+
+Merging each ledger node's sorted keys with the standard library's stable
+sort, which detects sorted runs, was also tried. It raised the changed-actor
+list from 0.115B to 0.138B instructions and was reverted: these runs are
+short, and the stable sort pays for a scratch buffer.
+
 ### Population checkpoint size regression
 
 The deterministic

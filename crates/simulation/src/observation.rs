@@ -1047,12 +1047,22 @@ impl Game {
         impact: Option<Location>,
     ) -> Result<Option<Location>, GameError> {
         let snapshot = self.scene_snapshot_shared(listener)?;
+        Ok(self.attack_sound_alert_in(&snapshot, source, impact))
+    }
+
+    /// [`Self::attack_sound_alert`] at a caller's current scene of the listener.
+    pub(crate) fn attack_sound_alert_in(
+        &self,
+        snapshot: &CachedScene,
+        source: Location,
+        impact: Option<Location>,
+    ) -> Option<Location> {
         let heard = snapshot.hearing_locations(self);
-        Ok(if heard.contains(&source) {
+        if heard.contains(&source) {
             Some(source)
         } else {
             impact.filter(|at| heard.contains(at))
-        })
+        }
     }
 
     /// Internal dependency membership includes apparent objects and concealed

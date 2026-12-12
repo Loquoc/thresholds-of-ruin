@@ -281,12 +281,18 @@ impl Game {
     }
 
     fn awareness_eligible(&self, id: ActorId) -> bool {
+        // One actor lookup serves the voluntary input check as well.
         self.actors.get(&id).is_some_and(|a| {
             a.alive()
                 && a.combat.is_some()
                 && !(a.perception().readied_touch_ambush && a.guise.appearance().is_some())
-        }) && !self.actor_frozen(id)
-            && self.condition_allows_voluntary_input(id)
+                && !self.actor_frozen(id)
+                && !self.actor_condition_restricts(
+                    id,
+                    a,
+                    crate::rules::ConditionRestriction::VoluntaryActions,
+                )
+        })
     }
     pub(crate) fn awareness_valid(&self, id: ActorId, actor: &crate::Actor) -> bool {
         actor.awareness.valid_for(actor)
@@ -868,10 +874,10 @@ impl Game {
             }
             // Prefer the heard source point; an impact-only witness learns just
             // that point, never the remote attacker's current position.
-            let alert = self.attack_sound_alert(listener, source_at, impact_at)?;
+            let snapshot = self.scene_snapshot_shared(listener)?;
+            let alert = self.attack_sound_alert_in(&snapshot, source_at, impact_at);
             // The source's own reference decides whether this listener has a
             // cue; only a cued listener needs its whole reference view.
-            let snapshot = self.scene_snapshot_shared(listener)?;
             let projection = snapshot.classified_actors(self, listener)?;
             let reference = self.projected_actor_reference(
                 listener,

@@ -89,6 +89,9 @@ pub struct TravelStep {
 }
 
 type Node = (Location, u8);
+/// A search-local table probed by key: deterministic and unkeyed, since
+/// nothing observable depends on its iteration order.
+type SearchMap<K, V> = crate::content_ids::IdMap<K, V>;
 
 type Offset = (i32, i32, i32);
 type ProjectedCell = (Location, u8, bool);
@@ -222,12 +225,15 @@ pub(crate) struct RouteSearch<'a> {
     steps: Vec<(Direction, Option<u64>)>,
     /// Each visited cell's row, read from the knowledge maps once per search.
     /// A diagonal step reads its own row and both side cells' rows.
-    rows: RefCell<BTreeMap<Location, Row>>,
+    ///
+    /// These maps are only probed by key, never iterated: the queue alone
+    /// orders the search, so they need no ordered keys.
+    rows: RefCell<SearchMap<Location, Row>>,
     start: Node,
     queue: BTreeSet<(u128, u64, Node)>,
-    distances: BTreeMap<Node, u128>,
-    previous: BTreeMap<Node, (Node, Direction)>,
-    settled: BTreeMap<Location, Node>,
+    distances: SearchMap<Node, u128>,
+    previous: SearchMap<Node, (Node, Direction)>,
+    settled: SearchMap<Location, Node>,
     order: u64,
     started: bool,
 }
@@ -251,9 +257,9 @@ impl<'a> RouteSearch<'a> {
             rows: RefCell::default(),
             start,
             queue: BTreeSet::from([(0, 0, start)]),
-            distances: BTreeMap::from([(start, 0)]),
-            previous: BTreeMap::new(),
-            settled: BTreeMap::new(),
+            distances: SearchMap::from_iter([(start, 0)]),
+            previous: SearchMap::default(),
+            settled: SearchMap::default(),
             order: 0,
             started: false,
         }
@@ -1543,6 +1549,35 @@ mod row_tests {
             region: RegionId(region),
             position: Position { x, y: 1, z: 0 },
         }
+    }
+
+    #[test]
+    fn route_search_keys_hash_apart_and_spread_across_low_bits() {
+        use std::hash::BuildHasher;
+        let hasher = std::hash::BuildHasherDefault::<crate::content_ids::IdHasher>::default();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut buckets = std::collections::BTreeSet::new();
+        for region in 1..=3 {
+            for x in -6..=6 {
+                for y in -6..=6 {
+                    for z in -1..=1 {
+                        let location = Location {
+                            region: RegionId(region),
+                            position: Position { x, y, z },
+                        };
+                        assert!(seen.insert(hasher.hash_one(location)), "{location:?}");
+                        for orientation in 0..24u8 {
+                            let hash = hasher.hash_one((location, orientation));
+                            assert!(seen.insert(hash), "{location:?} {orientation}");
+                            buckets.insert(hash & 1023);
+                        }
+                    }
+                }
+            }
+        }
+        // 36,504 nodes over 1,024 low-bit buckets leave none empty when the
+        // hasher spreads them; a hasher that ignores a field fills few.
+        assert_eq!(buckets.len(), 1024);
     }
 
     #[test]

@@ -206,6 +206,20 @@ impl Game {
         owner: ActorId,
         preparation: &Preparation,
     ) -> Option<Scope> {
+        // The stamp proves the owner's record, so the work must be that record's.
+        let recorded = self.preparation(owner)?;
+        if !std::ptr::eq(recorded, preparation) {
+            return None;
+        }
+        self.recorded_preparation_scope(owner, preparation)
+    }
+
+    /// [`Self::preparation_validity_scope`] for `owner`'s own recorded work.
+    fn recorded_preparation_scope(
+        &self,
+        owner: ActorId,
+        preparation: &Preparation,
+    ) -> Option<Scope> {
         let ability = match &preparation.plan {
             Plan::Ability(ability) => ability,
             Plan::Ray(_)
@@ -235,10 +249,7 @@ impl Game {
             crate::abilities::FrozenWeaponSelection::Unselected
             | crate::abilities::FrozenWeaponSelection::Natural => None,
         };
-        // The stamp proves the owner's record, so the work must be that record's.
-        let recorded = self.preparation(owner)?;
         (ability.actor == owner
-            && std::ptr::eq(recorded, preparation)
             && preparation.item_payment.refs().is_empty()
             && self.planes.is_none())
         .then_some(Scope {
@@ -283,8 +294,7 @@ impl Game {
     fn contextual_health_recovery(&self, id: ActorId) -> bool {
         self.actors
             .get(&id)
-            .and_then(|actor| actor.combat.as_ref())
-            .is_some_and(|combat| combat.creature().derived().contextual_health_recovery())
+            .is_some_and(actor_contextual_health_recovery)
     }
 
     /// Begin an ordered pass, measured against the previous pass when it
@@ -350,11 +360,13 @@ impl Game {
     /// long as the inputs of its eligible check are unchanged. Its due time
     /// is part of the owner's record, so it stays not due at this tick.
     fn waiting_preparation_target(&self, owner: ActorId) -> Option<ActorId> {
-        let preparation = self.preparation(owner)?;
-        let target = self.preparation_validity_scope(owner, preparation)?.target;
+        // One lookup of the owner serves its record, scope and recovery.
+        let actor = self.actors.get(&owner)?;
+        let preparation = actor.pending.as_ref()?;
+        let target = self.recorded_preparation_scope(owner, preparation)?.target;
         (!self.physics.displaced.contains(&owner)
             && !self.actor_frozen(target)
-            && !self.contextual_health_recovery(owner)
+            && !actor_contextual_health_recovery(actor)
             && !self.contextual_health_recovery(target))
         .then_some(target)
     }
@@ -366,4 +378,11 @@ impl Game {
         }
         rows.insert(owner, entry);
     }
+}
+
+fn actor_contextual_health_recovery(actor: &crate::Actor) -> bool {
+    actor
+        .combat
+        .as_ref()
+        .is_some_and(|combat| combat.creature().derived().contextual_health_recovery())
 }
