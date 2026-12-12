@@ -231,7 +231,7 @@ impl Kit<'_, '_, '_> {
         debug_assert!(!self.ghost);
         let model = self
             .library
-            .get(format!("creature/equine/{key}"), self.meshes, || {
+            .get_shared(format!("creature/equine/{key}"), self.meshes, || {
                 let mut parts = Parts::default();
                 parts.soften();
                 build(&mut parts);

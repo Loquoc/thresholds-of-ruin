@@ -410,11 +410,68 @@ fn observed_position(at: Vec3, goal: Vec3, dt: f32) -> Vec3 {
     }
 }
 
+struct Nameplate {
+    label: Entity,
+    top_left: Vec2,
+    reserved: Rect,
+    hovered: bool,
+    hostile: bool,
+    distance: f32,
+}
+
+#[derive(Default)]
+pub(super) struct Nameplates {
+    candidates: Vec<Nameplate>,
+    occupied: Vec<Rect>,
+}
+
+impl Nameplates {
+    fn place(
+        &mut self,
+        obstacles: impl IntoIterator<Item = Rect>,
+        mut update: impl FnMut(Entity, Option<Vec2>),
+    ) {
+        // Prefer the requested name, then danger, then nearby actors. Stable
+        // ties keep ECS iteration order from changing which names are shown.
+        self.candidates
+            .sort_unstable_by_key(|p| (!p.hovered, !p.hostile, p.distance.floor() as u32, p.label));
+        self.occupied.clear();
+        self.occupied.extend(obstacles);
+        for p in self.candidates.drain(..) {
+            let free = self
+                .occupied
+                .iter()
+                .all(|r| r.intersect(p.reserved).is_empty());
+            if free {
+                self.occupied.push(p.reserved);
+            }
+            update(p.label, free.then_some(p.top_left));
+        }
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct NameplateUi<'w, 's> {
+    hover: Option<Res<'w, interact::Hover>>,
+    dock: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static GlobalTransform,
+            &'static InheritedVisibility,
+        ),
+        With<crate::hud::DockFootprint>,
+    >,
+}
+
 pub(super) fn follow_actors(
     time: Res<Time>,
     game: Option<Res<crate::Game>>,
+    ui: NameplateUi,
+    mut layout: Local<Nameplates>,
     mut bodies: Query<(&mut ActorBody, &mut Transform, Option<&Visibility>)>,
-    mut labels: Query<(&mut Node, &mut Visibility), ActorLabelFilter>,
+    mut labels: Query<(&mut Node, &mut Visibility, &ComputedNode), ActorLabelFilter>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
 ) {
     let smooth = 1.0 - (-time.delta_secs() * 12.0).exp();
@@ -433,11 +490,13 @@ pub(super) fn follow_actors(
         .as_ref()
         .and_then(|game| game.view.as_ref())
         .map(|view| view.picture_sequence);
+    let hovered = ui.hover.and_then(|h| h.cell);
+    let viewport = camera.logical_viewport_size().unwrap_or_default();
     for (mut body, mut transform, body_visibility) in &mut bodies {
         // Parked dormant actors stay hidden; never project or unhide their labels.
         if matches!(body_visibility, Some(Visibility::Hidden)) {
-            if let Ok((_, mut visibility)) = labels.get_mut(body.label) {
-                *visibility = Visibility::Hidden;
+            if let Ok((_, mut visibility, _)) = labels.get_mut(body.label) {
+                visibility.set_if_neq(Visibility::Hidden);
             }
             continue;
         }
@@ -461,18 +520,61 @@ pub(super) fn follow_actors(
                 }
             }
         }
-        if let Ok((mut node, mut visibility)) = labels.get_mut(body.label) {
+        if let Ok((_, mut visibility, measured)) = labels.get_mut(body.label) {
             let head = transform.translation + Vec3::Y * (body.height + 0.15);
-            match camera.world_to_viewport(eye, head) {
-                Ok(at) if !body.name.is_empty() => {
-                    node.left = Val::Px(at.x - body.name.len() as f32 * 3.6);
-                    node.top = Val::Px(at.y - 10.0);
-                    *visibility = Visibility::Visible;
-                }
-                _ => *visibility = Visibility::Hidden,
-            }
+            // Layout sizes are physical pixels, projections are logical.
+            // Wait for first layout rather than guessing from UTF-8 length.
+            let size = measured.size() * measured.inverse_scale_factor();
+            let at = camera.world_to_viewport(eye, head).ok().filter(|at| {
+                !body.own
+                    && !body.name.is_empty()
+                    && size.min_element() > 0.0
+                    && at.cmpge(Vec2::ZERO).all()
+                    && at.cmple(viewport).all()
+            });
+            let Some(at) = at else {
+                visibility.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            let distance = eye.translation().distance(head);
+            let top_left = (at - Vec2::new(size.x * 0.5, size.y))
+                .round()
+                .clamp(Vec2::ZERO, (viewport - size).max(Vec2::ZERO));
+            let gap = if distance > 10.0 * body.height.max(1.0) {
+                Vec2::new(32.0, 20.0)
+            } else {
+                Vec2::new(4.0, 2.0)
+            };
+            let cell = (body.goal.xzy() + Vec3::Z * 0.5).round().as_ivec3();
+            layout.candidates.push(Nameplate {
+                label: body.label,
+                top_left,
+                reserved: Rect::from_corners(top_left - gap, top_left + size + gap),
+                hovered: hovered == Some(cell),
+                hostile: body.hostile,
+                distance,
+            });
         }
     }
+    let obstacles = ui.dock.iter().filter_map(|(node, frame, visible)| {
+        let scale = node.inverse_scale_factor();
+        (visible.get() && node.size().min_element() > 0.0).then(|| {
+            Rect::from_center_size(frame.translation().truncate() * scale, node.size() * scale)
+        })
+    });
+    layout.place(obstacles, |label, position| {
+        if let Ok((mut node, mut visibility, _)) = labels.get_mut(label) {
+            if let Some(at) = position {
+                if node.left != Val::Px(at.x) || node.top != Val::Px(at.y) {
+                    node.left = Val::Px(at.x);
+                    node.top = Val::Px(at.y);
+                }
+                visibility.set_if_neq(Visibility::Visible);
+            } else {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
+        }
+    });
 }
 
 pub(super) fn torch_flicker(

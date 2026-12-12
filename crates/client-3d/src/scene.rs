@@ -1283,6 +1283,7 @@ fn build_actors(
             .spawn((
                 Label,
                 Text::new(name.clone()),
+                TextLayout::new_with_no_wrap(),
                 TextFont {
                     font_size: 14.0,
                     ..default()

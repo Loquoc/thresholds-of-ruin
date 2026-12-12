@@ -12,6 +12,8 @@ use bevy::render::{mesh::VertexAttributeValues, primitives::Aabb};
 pub(super) enum ContactDetail {
     Surface,
     Chains,
+    /// Far silhouettes keep swept contacts with fewer relaxation passes.
+    Distant,
 }
 
 /// A wearer's loose hair. Its solver state normally lives here; while a
@@ -517,9 +519,16 @@ pub(super) fn solve(
                     })
                     .collect();
                 let target = super::deformation::hanging_targets(rest, &posed, pinned);
-                chain::advance(points, &target, rest, dt, &radii, pinned, |p| {
-                    hair.support.distance(p)
-                })
+                let distance = |p| hair.support.distance(p);
+                if detail == ContactDetail::Distant {
+                    chain::advance::<{ chain::DISTANT }>(
+                        points, &target, rest, dt, &radii, pinned, distance,
+                    )
+                } else {
+                    chain::advance::<{ chain::FULL }>(
+                        points, &target, rest, dt, &radii, pinned, distance,
+                    )
+                }
             } else {
                 let rest = super::deformation::fit_surface_controls(
                     targets,
@@ -825,6 +834,35 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn far_silhouettes_keep_sockets_and_track_the_full_chain_through_turns() {
+        let look = long_haired_woman();
+        let (_, mut near, _, _) = super::super::rogue_tests::spawn_one(&look);
+        let (_, mut far, _, _) = super::super::rogue_tests::spawn_one(&look);
+        let full = near.hair.as_mut().unwrap();
+        let hair = far.hair.as_mut().unwrap();
+        let frame = hair.rest_frame.unwrap();
+        for tilt in [0.12, 0.25, -0.15, 0.0] {
+            let pose = frame * Affine3A::from_rotation_x(tilt);
+            solve(full, pose, 0.06, false, ContactDetail::Chains).unwrap();
+            let solved = solve(hair, pose, 0.06, true, ContactDetail::Distant).unwrap();
+            assert_eq!(solved.detail, ContactDetail::Distant);
+            assert_eq!(solved.stages()[2], std::time::Duration::ZERO);
+            assert!(!hair.fitted.is_empty());
+            for ((curve, actual), exact) in hair.controls.iter().zip(&hair.fitted).zip(&full.fitted)
+            {
+                for ((a, b), fixed) in actual.iter().zip(exact).zip(&curve.attached) {
+                    if *fixed {
+                        assert_eq!(a, b);
+                    }
+                    assert!(a.distance(*b) < 0.04, "tilt {tilt}: {a:?} vs {b:?}");
+                }
+            }
+        }
+        let returned = solve(hair, frame, 0.06, false, ContactDetail::Surface).unwrap();
+        assert_eq!(returned.detail, ContactDetail::Surface);
     }
 
     #[test]

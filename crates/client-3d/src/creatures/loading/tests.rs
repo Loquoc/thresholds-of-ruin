@@ -46,6 +46,47 @@ fn generator(world: &World) -> Generator {
 }
 
 #[test]
+fn worker_moves_private_vertex_buffers_and_keeps_cached_siblings() {
+    use bevy::render::mesh::VertexAttributeValues;
+    fn positions(mesh: &Mesh) -> *const [f32; 3] {
+        let Some(VertexAttributeValues::Float32x3(data)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("expected positions")
+        };
+        assert!(!data.is_empty());
+        data.as_ptr()
+    }
+    let mut generator = generator(&world());
+    let private = generator.meshes.add(Mesh::from(Cuboid::default()));
+    let original = positions(generator.meshes.get(&private).unwrap());
+    let model = generator
+        .library
+        .get("siblings".into(), &mut generator.meshes, || {
+            let mut parts = Parts::default();
+            for builder in [&mut parts.matte, &mut parts.metal] {
+                builder.tri([Vec3::ZERO, Vec3::X, Vec3::Y], Vec3::ONE);
+            }
+            parts
+        });
+    assert_eq!(model.0.len(), 2);
+    let used = HashSet::from([private.id(), model.0[0].0.id()]);
+    let models = generator.library.prepared_models(&used);
+    let exported = generator.export_meshes(used, &models);
+    assert_eq!(exported.len(), 3);
+    for (id, mesh) in exported {
+        if id == private.id() {
+            assert!(!generator.meshes.contains(id));
+            assert_eq!(positions(&mesh), original);
+        } else {
+            assert_ne!(
+                positions(&mesh),
+                positions(generator.meshes.get(id).unwrap())
+            );
+        }
+    }
+}
+
+#[test]
 fn worker_collection_drains_asset_bookkeeping_and_preserves_cached_sources() {
     use bevy::asset::AssetEvent;
     let world = world();

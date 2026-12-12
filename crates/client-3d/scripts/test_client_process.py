@@ -1727,7 +1727,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(loading["failed_models"], 0)
         native = self.native_keys(window)
         before = next(actor["world"] for actor in loading["actors"] if actor["is_self"])
-        moved = self.tap(window, native, "a", lambda frame: frame["world_feet"] != loading["world_feet"] and any(
+        moved = self.tap(window, native, "Left", lambda frame: frame["world_feet"] != loading["world_feet"] and any(
             actor["is_self"] and actor["world"] != before for actor in frame["actors"]))
         self.assertGreater(moved["pending_models"], 0, "both server movement and the presented player must advance while models load")
         opened = self.tap(window, native, "i", lambda frame: frame["panel_open"])
@@ -1739,6 +1739,14 @@ class Native3DProcesses(ProcessTestCase):
         replaced = [actor for actor in ready["actors"] if actor["target"] in eggs]
         self.assertEqual(len(replaced), len(eggs))
         self.assertTrue(all(actor["model_ready"] and actor["presented_plan"] != "Marker" for actor in replaced))
+        labels = [actor["label_bounds"] for actor in ready["actors"] if actor["label_bounds"]]
+        self.assertTrue(labels, "the loaded crowd must still have visible names")
+        for i, (left, top, right, bottom) in enumerate(labels):
+            self.assertLess(left, right)
+            self.assertLess(top, bottom)
+            for x0, y0, x1, y1 in labels[:i]:
+                self.assertTrue(right <= x0 or x1 <= left or bottom <= y0 or y1 <= top,
+                                f"overlapping crowd labels {labels[i]} and {[x0, y0, x1, y1]}")
         self.assertNotEqual(Path(ready["png"]).read_bytes(), Path(loading["png"]).read_bytes())
         native("Escape", True)
         try:
@@ -1793,20 +1801,30 @@ class Native3DProcesses(ProcessTestCase):
         self.assertAlmostEqual(report["fps"], 1000.0 / report["mean_ms"], places=3)
         self.assertEqual(set(report["motion_ms_per_frame"]), {"pose", "robes", "drapes", "hair"})
 
-    def hundred_crowd_stats(self, *, profile=None, seconds=2):
+    def hundred_crowd_stats(self, *, profile=None, seconds=2, check_shared=False):
+        environment = {"TOR_RENDER_PROFILE": profile} if profile else {}
+        if check_shared:
+            environment["TOR_3D_PROFILE_BUILD"] = "1"
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
             "--server-bin", self.bin / ("tor-server" + self.suffix),
             "--scenario", CLIENT / "scenarios/crowd-hundred",
             "--save-root", self.directory / "hundred-crowd-saves", "--seed", "7",
             "--distance", "34", "--frame-stats", str(seconds),
-        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": profile} if profile else None)
+        ], executable=executable, extra_env=environment or None)
         started = self.frame(window, lambda frame: frame.get("type") == "local_server", seconds=90)
         self.own_private_backend_cleanup(started["pid"])
         report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=480)
         self.assertEqual(window.child.wait(timeout=40), 0)
         self.assertEqual(report["creatures"], 101)
         self.assertEqual(report["posed_rigs"], 101)
+        if check_shared:
+            lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
+            keys = [line for line in lines if line.startswith('3d_model_build_begin key="creature/equine/')]
+            self.assertTrue(any(key.endswith('/head"') for key in keys))
+            self.assertEqual(len(keys), len(set(keys)), "shared equine parts rebuilt in this crowd")
+            self.assertGreater(report["hair_distant_solves"], 0)
+            self.assertLessEqual(report["hair_distant_solves"], report["hair_chain_solves"])
         self.assertGreater(report["cloak_wearer_frames"], 0)
         self.assertGreater(report["cloak_fit_frames"], 0)
         self.assertLessEqual(report["cloak_fit_frames"], report["cloak_wearer_frames"])
@@ -1827,7 +1845,7 @@ class Native3DProcesses(ProcessTestCase):
 
     @model_generation.local
     def test_frame_stats_measure_one_hundred_visible_creatures(self):
-        report = self.hundred_crowd_stats()
+        report = self.hundred_crowd_stats(check_shared=True)
         if not os.environ.get("TOR_RENDER_PROFILE"):
             self.assertLess(report["cloak_fit_frames"], report["cloak_wearer_frames"])
 

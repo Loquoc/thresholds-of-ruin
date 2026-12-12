@@ -28,6 +28,7 @@ pub(crate) struct FrameStats {
     motion_ms: [f64; 4],
     hair_ms: [f64; 4],
     hair_chain_solves: u64,
+    hair_distant_solves: u64,
     rigs: usize,
     cloak_wearer_frames: u64,
     cloak_fit_frames: u64,
@@ -45,6 +46,7 @@ impl FrameStats {
             motion_ms: [0.0; 4],
             hair_ms: [0.0; 4],
             hair_chain_solves: 0,
+            hair_distant_solves: 0,
             rigs: 0,
             cloak_wearer_frames: 0,
             cloak_fit_frames: 0,
@@ -248,6 +250,7 @@ pub(crate) fn frame_stats(
             }
             stats.rigs = motion.rigs;
             stats.hair_chain_solves += motion.hair_chain_solves;
+            stats.hair_distant_solves += motion.hair_distant_solves;
             stats.cloak_wearer_frames += motion.cloak_wearers as u64;
             stats.cloak_fit_frames += motion.cloak_fits as u64;
         }
@@ -289,6 +292,7 @@ pub(crate) fn frame_stats(
                 "drapes": per_frame(stats.motion_ms)[2], "hair": per_frame(stats.motion_ms)[3],
             },
             "hair_chain_solves": stats.hair_chain_solves,
+            "hair_distant_solves": stats.hair_distant_solves,
             "hair_ms_per_frame": per_frame(stats.hair_ms),
             "passes_ms": passes(&diagnostics),
         })

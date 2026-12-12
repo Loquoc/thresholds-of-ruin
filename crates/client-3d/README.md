@@ -267,10 +267,13 @@ and stops it on exit. Other options:
   go to the wearers that have waited longest, sooner the nearer they are to the
   camera. Beyond six body heights (minimum six world units), other characters
   keep scalp pins and body-aware lock motion but skip per-face correction.
+  Beyond ten body heights (minimum ten units), motion keeps swept contact
+  and up to four relaxation passes per lock instead of 48.
   At most one distant fit starts per frame, chosen by wait and proximity.
   Minor clipping is possible. The player, close views and initial fits keep
   full contact. Frame stats count completed simplified fits in
-  `hair_chain_solves`. Offline reviews and model benchmarks keep full contact
+  `hair_chain_solves`, including the subset with a four-pass limit in
+  `hair_distant_solves`. Offline reviews and model benchmarks keep full contact
   inline. In the stage timings, constraint setup counts toward contact time.
 - `TOR_3D_CURSORS=DIR` saves the cursor icons, enlarged, for inspection
 - `TOR_3D_PROFILE_BUILD=1` enables local startup timings for model cache misses
@@ -494,13 +497,18 @@ These focused commands are not substitutes for the independent maintenance gate 
 
 ## Controls
 
-WASD, arrows or numpad move relative to the camera (two keys make a diagonal;
-holding repeats). Q/E turn the camera in 45-degree steps, the mouse wheel zooms.
-Space waits, R/F (or `<`/`>`, PageUp/PageDown) climb and descend, P requests a
-return to your home plane when available, M opens
-the map and journal, Tab takes control, Esc closes
-the pack or quits. Stepping into
-a hostile creature attacks it, as in the ASCII client.
+Arrows, numpad or vi keys (`hjklyubn`) move relative to the camera. Combine
+two arrows for a diagonal or hold to repeat. F2/F3 turn the camera in
+45-degree steps. The mouse wheel zooms. Space waits, and PageUp/PageDown
+or `<`/`>` climb and descend. F7 requests a return to your home plane when
+available. M opens the map and journal, I opens the pack, and A opens the
+usable items filter. F6 or Ctrl+Tab takes control. Esc closes the pack or
+quits. Stepping into a hostile creature attacks it, as in the ASCII client.
+
+Creature names share screen space. If names overlap, the hovered cell takes
+priority, followed by hostile creatures and then nearer ones. At long range
+the layout leaves extra space between names to keep silhouettes visible.
+The Loot switch applies to ground items independently of creature names.
 
 What already happened plays out before the next action. An action counts as
 done only once the server has run everything due before your next turn, not
@@ -872,7 +880,10 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   results are discarded after disappearance or appearance replacement. Each
   ready figure replaces its egg on the next update, without waiting for the
   remaining queue. One job runs at a time; the worker and render caches each
-  retain the existing idle bounds and collect dropped assets. A failed job
+  retain the existing idle bounds and collect dropped assets. Within those
+  bounds the worker favors recently used shared equine parts up to a quarter
+  of the idle byte and key budgets. Unique deformation meshes move directly
+  to the prepared rig, while cached sources remain available for reuse. A failed job
   retains its egg and reports an error. Offline art reviews and the model
   workload retain synchronous construction for deterministic evidence. Frame
   timing waits for all live models to finish and settle; eggs and failed jobs

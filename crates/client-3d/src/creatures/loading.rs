@@ -394,7 +394,7 @@ impl Generator {
             .remove_resource::<Assets<Mesh>>()
             .expect("worker meshes");
         Self {
-            library: PropLibrary::new(materials),
+            library: PropLibrary::worker(materials),
             meshes,
             maintenance: std::mem::take(app.world_mut()),
         }
@@ -446,13 +446,7 @@ impl Generator {
         );
         world.entity_mut(root).insert(rig);
         let models = self.library.prepared_models(&used);
-        for (_, model) in &models {
-            used.extend(model.0.iter().map(|(h, _)| h.id()));
-        }
-        let meshes = used
-            .into_iter()
-            .map(|id| (id, self.meshes.get(id).expect("prepared mesh").clone()))
-            .collect();
+        let meshes = self.export_meshes(used, &models);
         let prepared = Prepared {
             world,
             root,
@@ -461,6 +455,30 @@ impl Generator {
         };
         self.collect();
         prepared
+    }
+
+    fn export_meshes(
+        &mut self,
+        mut used: HashSet<AssetId<Mesh>>,
+        models: &[(String, crate::props::Model)],
+    ) -> Vec<(AssetId<Mesh>, Mesh)> {
+        // A cached model must travel with all of its sibling meshes. Private
+        // deformations, on the other hand, leave the worker exactly once.
+        let cached: HashSet<_> = models
+            .iter()
+            .flat_map(|(_, model)| model.0.iter().map(|(h, _)| h.id()))
+            .collect();
+        used.extend(cached.iter().copied());
+        used.into_iter()
+            .map(|id| {
+                let mesh = if cached.contains(&id) {
+                    self.meshes.get(id).expect("cached source").clone()
+                } else {
+                    self.meshes.remove(id).expect("private deformation")
+                };
+                (id, mesh)
+            })
+            .collect()
     }
 }
 

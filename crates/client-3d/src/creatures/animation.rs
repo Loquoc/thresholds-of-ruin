@@ -98,6 +98,7 @@ pub(crate) struct MotionProfile {
     pub rigs: usize,
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
+    pub hair_distant_solves: u64,
     pub cloak_fits: usize,
     pub phases: [std::time::Duration; 4],
     pub hair_phases: [std::time::Duration; 4],
@@ -432,10 +433,10 @@ pub fn animate(
         );
         if let Some(frame) = hair {
             let distance = eye.map_or(0.0, |eye| eye.distance(root.translation));
-            let detail = if body.is_some_and(|b| !b.own && distance > 6.0 * b.height.max(1.0)) {
-                ContactDetail::Chains
-            } else {
-                ContactDetail::Surface
+            let detail = match body {
+                Some(b) if !b.own && distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
+                Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
+                _ => ContactDetail::Surface,
             };
             wearers.push((rig, frame, distance, detail));
         }
@@ -478,7 +479,9 @@ fn solve_hair(
             let hair = rig.hair.as_mut().expect("only wearers of hair wait");
             if let Some(Some(solved)) = hair.receive(false) {
                 if let Some(profile) = profile.as_deref_mut() {
-                    profile.hair_chain_solves += u64::from(solved.detail == ContactDetail::Chains);
+                    profile.hair_chain_solves += u64::from(solved.detail != ContactDetail::Surface);
+                    profile.hair_distant_solves +=
+                        u64::from(solved.detail == ContactDetail::Distant);
                     for (total, stage) in profile.hair_phases.iter_mut().zip(solved.stages()) {
                         *total += stage;
                     }
@@ -491,7 +494,7 @@ fn solve_hair(
             super::hair_budget::Waiting {
                 wait,
                 distance: *distance,
-                distant: *detail == ContactDetail::Chains,
+                distant: *detail != ContactDetail::Surface,
             }
         })
         .collect();
@@ -5685,6 +5688,7 @@ mod profile_tests {
                 rigs: 9,
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
+                hair_distant_solves: 1,
                 cloak_fits: 1,
                 phases: [std::time::Duration::from_secs(1); 4],
                 hair_phases: [std::time::Duration::from_secs(1); 4],

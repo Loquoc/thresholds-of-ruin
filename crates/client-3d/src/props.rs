@@ -604,6 +604,7 @@ struct CachedModel {
     model: Model,
     payload_bytes: usize,
     last_used: u64,
+    shared_source: bool,
 }
 
 impl CachedModel {
@@ -631,6 +632,7 @@ struct CacheUsage {
 #[derive(Resource)]
 pub struct PropLibrary {
     pub materials: PropMaterials,
+    worker: bool,
     cache: HashMap<String, CachedModel>,
     ascent_heights: HashMap<crate::cave::CaveSurface, f32>,
     payload_bytes: usize,
@@ -704,6 +706,7 @@ impl PropLibrary {
                     model,
                     payload_bytes,
                     last_used: self.clock,
+                    shared_source: false,
                 },
             );
         }
@@ -729,12 +732,20 @@ impl PropLibrary {
     pub fn new(materials: PropMaterials) -> Self {
         Self {
             materials,
+            worker: false,
             cache: HashMap::new(),
             ascent_heights: HashMap::new(),
             payload_bytes: 0,
             clock: 0,
             evicted_models: 0,
             last_report: None,
+        }
+    }
+
+    pub(crate) fn worker(materials: PropMaterials) -> Self {
+        Self {
+            worker: true,
+            ..Self::new(materials)
         }
     }
 
@@ -755,6 +766,28 @@ impl PropLibrary {
         meshes: &mut Assets<Mesh>,
         build: impl FnOnce() -> Parts,
         prepare_mesh: impl Fn(&mut Mesh),
+    ) -> Model {
+        self.get_source(key, meshes, build, prepare_mesh, false)
+    }
+
+    /// A small family of reusable parts spans many distinct appearances.
+    /// Only the generator prioritizes these sources over one-off recipes.
+    pub(crate) fn get_shared(
+        &mut self,
+        key: String,
+        meshes: &mut Assets<Mesh>,
+        build: impl FnOnce() -> Parts,
+    ) -> Model {
+        self.get_source(key, meshes, build, |_| {}, self.worker)
+    }
+
+    fn get_source(
+        &mut self,
+        key: String,
+        meshes: &mut Assets<Mesh>,
+        build: impl FnOnce() -> Parts,
+        prepare_mesh: impl Fn(&mut Mesh),
+        shared_source: bool,
     ) -> Model {
         self.clock += 1;
         if let Some(entry) = self.cache.get_mut(&key) {
@@ -793,6 +826,7 @@ impl PropLibrary {
                 model: model.clone(),
                 payload_bytes,
                 last_used: self.clock,
+                shared_source,
             },
         );
         self.payload_bytes += payload_bytes;
@@ -827,21 +861,43 @@ impl PropLibrary {
                 .cache
                 .iter()
                 .filter(|(_, entry)| entry.last_used != self.clock)
-                .map(|(key, entry)| (entry.last_used, key.clone()))
+                .map(|(key, entry)| (key, entry, false))
                 .collect();
-            idle.sort_unstable();
-            for (_, key) in idle {
+            idle.sort_unstable_by_key(|&(key, entry, _)| (entry.last_used, key));
+            // Reserve at most a quarter of each existing idle limit for the
+            // newest shared sources. This is a preference, never a pin.
+            if self.worker {
+                let mut remaining = WARM_PAYLOAD_LIMIT / 4;
+                for (_, entry, protected) in idle
+                    .iter_mut()
+                    .rev()
+                    .filter(|(_, e, _)| e.shared_source)
+                    .take(WARM_MODEL_LIMIT / 4)
+                {
+                    if entry.payload_bytes <= remaining {
+                        remaining -= entry.payload_bytes;
+                        *protected = true;
+                    }
+                }
+            }
+            // Clone keys only for entries we actually evict.
+            let mut victims = Vec::new();
+            for (key, entry, protected) in idle {
                 if usage.warm_payload_bytes <= WARM_PAYLOAD_LIMIT
                     && usage.warm_models <= WARM_MODEL_LIMIT
                 {
                     break;
                 }
-                if let Some(entry) = self.cache.remove(&key) {
+                if !protected {
+                    victims.push(key.clone());
                     usage.warm_models -= 1;
                     usage.warm_payload_bytes -= entry.payload_bytes;
-                    self.payload_bytes -= entry.payload_bytes;
-                    self.evicted_models += 1;
                 }
+            }
+            for key in victims {
+                let entry = self.cache.remove(&key).expect("selected idle model");
+                self.payload_bytes -= entry.payload_bytes;
+                self.evicted_models += 1;
                 // Dropping handles lets Bevy release unused render assets.
                 // Never remove an asset directly while an entity may own it.
             }

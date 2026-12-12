@@ -1,6 +1,9 @@
 //! Small control chains for hanging geometry. No mesh/material ownership lives here.
 use bevy::prelude::*;
 
+pub(super) const FULL: usize = 48;
+pub(super) const DISTANT: usize = 4;
+
 /// Fit a chain against a distance field while preserving its authored segment
 /// lengths. Pinned controls represent the scalp/socket; radii reserve thickness.
 /// The caller supplies posed targets and a distance field that stays fixed during
@@ -12,13 +15,13 @@ pub(super) fn fit(
     distance: impl Fn(Vec3) -> f32,
 ) -> Vec<Vec3> {
     let distance = memoized(distance);
-    solve(targets, radii, pinned, targets, targets, false, &distance)
+    solve::<FULL>(targets, radii, pinned, targets, targets, false, &distance)
 }
 
 /// The field is fixed for one fit and a sweep often returns to a point it
 /// already measured, so each exact position (by its bits) is queried once.
 fn memoized(distance: impl Fn(Vec3) -> f32) -> impl Fn(Vec3) -> f32 {
-    let known = std::cell::RefCell::new(std::collections::HashMap::new());
+    let known = std::cell::RefCell::new(bevy::platform::collections::HashMap::new());
     move |p: Vec3| {
         let key = p.to_array().map(f32::to_bits);
         if let Some(&value) = known.borrow().get(&key) {
@@ -31,7 +34,7 @@ fn memoized(distance: impl Fn(Vec3) -> f32) -> impl Fn(Vec3) -> f32 {
 }
 
 /// Continue an existing fit; retain its contact side while restoring the target.
-pub(super) fn advance(
+pub(super) fn advance<const PASSES: usize>(
     previous: &[Vec3],
     targets: &[Vec3],
     rest: &[Vec3],
@@ -60,7 +63,7 @@ pub(super) fn advance(
         .map(|((&from, &to), &fixed)| if fixed { to } else { from.lerp(to, blend) })
         .collect();
     let predicted = transport(previous, &destinations, radii, pinned, &distance);
-    solve(targets, radii, pinned, &predicted, rest, true, &distance)
+    solve::<PASSES>(targets, radii, pinned, &predicted, rest, true, &distance)
 }
 
 /// Carry free controls with an attachment while retaining their contact side.
@@ -93,6 +96,42 @@ pub(super) fn transport(
 #[cfg(test)]
 mod transport_tests {
     use super::*;
+
+    #[test]
+    fn distant_lock_limits_field_queries_but_still_sweeps_the_predicted_motion() {
+        let rest: Vec<_> = (0..9).map(|i| Vec3::NEG_Y * (i as f32 * 0.06)).collect();
+        let mut targets = rest.clone();
+        targets[0].x = 0.06;
+        let mut pinned = [false; 9];
+        pinned[0] = true;
+        let count = std::cell::Cell::new(0);
+        let field = |_: Vec3| {
+            count.set(count.get() + 1);
+            10.0
+        };
+        let far = advance::<DISTANT>(&rest, &targets, &rest, 0.04, &[0.01; 9], &pinned, field);
+        let cheap = count.replace(0);
+        let full = advance::<FULL>(&rest, &targets, &rest, 0.04, &[0.01; 9], &pinned, field);
+        assert!(
+            cheap > 0 && cheap * 2 < count.get(),
+            "{cheap} vs {}",
+            count.get()
+        );
+        assert_eq!(far[0], targets[0]);
+        for (a, b) in far.iter().zip(full) {
+            assert!(a.distance(b) < 0.02);
+        }
+        let free = advance::<DISTANT>(
+            &[Vec3::NEG_X],
+            &[Vec3::X],
+            &[Vec3::NEG_X],
+            0.1,
+            &[0.1],
+            &[false],
+            |p| p.length() - 0.25,
+        );
+        assert!(free[0].x <= -0.349, "tunneled through support");
+    }
     #[test]
     fn attachment_transport_cannot_cross_an_obstacle_with_clear_endpoints() {
         let previous = [Vec3::new(-1.0, 2.0, 0.0), Vec3::NEG_X];
@@ -114,7 +153,7 @@ mod transport_tests {
         let rest = [Vec3::ZERO, Vec3::Y, Vec3::Y * 2.0];
         for animated in [false, true] {
             let queries = Cell::new(0usize);
-            let fitted = solve(
+            let fitted = solve::<FULL>(
                 &rest,
                 &[0.02; 3],
                 &[true, false, false],
@@ -139,7 +178,7 @@ mod transport_tests {
     fn stationary_overlapping_control_is_still_depenetrated() {
         for animated in [false, true] {
             let rest = [Vec3::ZERO];
-            let fitted = solve(&rest, &[0.02], &[false], &rest, &rest, animated, &|p| {
+            let fitted = solve::<FULL>(&rest, &[0.02], &[false], &rest, &rest, animated, &|p| {
                 p.x - 1.0
             });
             assert!(fitted[0].x >= 1.02, "overlap remained: {fitted:?}");
@@ -171,7 +210,7 @@ mod transport_tests {
             }
             p.distance(Vec3::new(0.0, 0.35, 0.0)) - 0.12
         };
-        advance(
+        advance::<FULL>(
             &previous,
             &rest,
             &rest,
@@ -209,7 +248,7 @@ mod transport_tests {
     }
 }
 
-fn solve(
+fn solve<const PASSES: usize>(
     targets: &[Vec3],
     radii: &[f32],
     pinned: &[bool],
@@ -224,7 +263,7 @@ fn solve(
     let mut points = initial.to_vec();
     let lengths: Vec<_> = rest.windows(2).map(|p| p[0].distance(p[1])).collect();
     let mut before = points.clone();
-    for _ in 0..48 {
+    for _ in 0..PASSES {
         before.copy_from_slice(&points);
         // A few inexpensive length sweeps distribute contact along the lock.
         for _ in 0..4 {
@@ -448,7 +487,7 @@ mod tests {
     fn recovery_targets_cannot_change_rest_segment_lengths() {
         let rest = [Vec3::ZERO, Vec3::NEG_Y];
         let targets = [Vec3::ZERO, Vec3::NEG_Y * 2.0];
-        let fitted = advance(
+        let fitted = advance::<FULL>(
             &rest,
             &targets,
             &rest,
@@ -470,7 +509,7 @@ mod tests {
         let run = |hz: usize| {
             let mut points = start.to_vec();
             for _ in 0..hz / 10 {
-                points = advance(
+                points = advance::<FULL>(
                     &points,
                     &targets,
                     &targets,
@@ -503,7 +542,7 @@ mod tests {
     fn zero_elapsed_time_preserves_existing_controls() {
         let previous = [Vec3::X];
         assert_eq!(
-            advance(
+            advance::<FULL>(
                 &previous,
                 &[Vec3::ZERO],
                 &[Vec3::ZERO],
@@ -521,7 +560,7 @@ mod tests {
         let targets = [Vec3::new(0.3, 0.0, 0.0)];
         let radii = [0.02];
         let pinned = [false];
-        let pose = advance(&previous, &targets, &targets, 0.016, &radii, &pinned, |p| {
+        let pose = advance::<FULL>(&previous, &targets, &targets, 0.016, &radii, &pinned, |p| {
             p.length() - 0.1
         });
         assert!(
@@ -531,7 +570,7 @@ mod tests {
         );
         let mut released = pose;
         for _ in 0..12 {
-            released = advance(
+            released = advance::<FULL>(
                 &released,
                 &targets,
                 &targets,

@@ -30,6 +30,16 @@ pub(super) struct RenderEvidence<'w, 's> {
         ),
     >,
     lamps: Query<'w, 's, &'static PointLight>,
+    labels: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static GlobalTransform,
+            &'static InheritedVisibility,
+        ),
+        With<Label>,
+    >,
     torch: Query<'w, 's, &'static ViewVisibility, With<Torch>>,
     pending_models: Query<'w, 's, (), With<creatures::loading::PendingModel>>,
     failed_models: Query<'w, 's, (), With<creatures::loading::LoadFailed>>,
@@ -120,6 +130,7 @@ pub(super) fn capture(
         game,
         motion,
         bodies,
+        labels,
         lamps,
         torch,
         pending_models,
@@ -207,8 +218,24 @@ pub(super) fn capture(
                             .any(|actor| actor.id == id && actor.is_self)
                     })
             });
+            let label_bounds = labels
+                .get(body.label)
+                .ok()
+                .and_then(|(node, frame, visible)| {
+                    visible.get().then(|| {
+                        let center = frame.translation().truncate();
+                        let half = node.size() * 0.5;
+                        [
+                            center.x - half.x,
+                            center.y - half.y,
+                            center.x + half.x,
+                            center.y + half.y,
+                        ]
+                    })
+                });
             serde_json::json!({
                 "target": target, "is_self": is_self, "hostile": body.hostile,
+                "label_bounds": label_bounds,
                 "world": transform.translation().to_array(),
                 "screen": project_world(transform.translation() + Vec3::Y * body.height * 0.5),
                 "motion": anim.action.map(|(action, _)| format!("{action:?}")),

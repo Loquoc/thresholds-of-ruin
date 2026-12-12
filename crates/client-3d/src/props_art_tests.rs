@@ -15,6 +15,36 @@ fn triangle() -> Parts {
 }
 
 #[test]
+fn only_workers_prefer_shared_sources_within_the_existing_idle_limits() {
+    for worker in [false, true] {
+        let (mut library, mut meshes) = fixture();
+        if worker {
+            library = PropLibrary::worker(library.materials);
+        }
+        drop(library.get_shared("shared".into(), &mut meshes, triangle));
+        drop(library.get("newer".into(), &mut meshes, triangle));
+        library.cache.get_mut("newer").unwrap().payload_bytes = WARM_PAYLOAD_LIMIT;
+        library.payload_bytes = WARM_PAYLOAD_LIMIT + library.cache["shared"].payload_bytes;
+        let usage = library.trim();
+        assert_eq!(library.cache.contains_key("shared"), worker);
+        assert_eq!(usage.warm_models, 1);
+        assert_eq!(library.payload_bytes, usage.warm_payload_bytes);
+        assert!(usage.warm_payload_bytes <= WARM_PAYLOAD_LIMIT);
+    }
+    let (library, mut meshes) = fixture();
+    let mut worker = PropLibrary::worker(library.materials);
+    for i in 0..=WARM_MODEL_LIMIT {
+        drop(worker.get_shared(format!("shared-{i}"), &mut meshes, triangle));
+    }
+    assert_eq!(worker.trim().warm_models, WARM_MODEL_LIMIT);
+    assert!(!worker.cache.contains_key("shared-0"));
+    worker.cache.get_mut("shared-1").unwrap().payload_bytes += WARM_PAYLOAD_LIMIT;
+    worker.payload_bytes += WARM_PAYLOAD_LIMIT;
+    assert!(worker.trim().warm_payload_bytes <= WARM_PAYLOAD_LIMIT);
+    assert!(!worker.cache.contains_key("shared-1"));
+}
+
+#[test]
 fn art_contract_idle_cache_is_bounded_without_evicting_visible_geometry() {
     let (mut library, mut meshes) = fixture();
     let visible = library.get("visible".into(), &mut meshes, triangle);

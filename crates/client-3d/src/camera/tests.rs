@@ -160,6 +160,62 @@ fn portrait_camera_never_drives_the_cave_cutaway() {
 }
 
 #[test]
+fn overlapping_names_prefer_hover_then_hostility_and_release_space_each_frame() {
+    let mut world = World::new();
+    let [neutral, hostile, remote, separate] = std::array::from_fn(|_| world.spawn_empty().id());
+    let mut layout = Nameplates::default();
+    for (hovered, expected) in [(true, neutral), (false, hostile)] {
+        for reverse in [false, true] {
+            for label in [neutral, hostile, remote, separate] {
+                let top_left = if label == separate {
+                    Vec2::X * 140.0
+                } else {
+                    Vec2::ZERO
+                };
+                layout.candidates.push(Nameplate {
+                    label,
+                    top_left,
+                    reserved: Rect::from_corners(top_left, top_left + Vec2::new(130., 25.)),
+                    hovered: hovered && label == neutral,
+                    hostile: label == hostile || label == remote,
+                    distance: if label == remote { 14.0 } else { 3.0 },
+                });
+            }
+            if reverse {
+                layout.candidates.reverse();
+            }
+            let mut shown = Vec::new();
+            let mut hidden = Vec::new();
+            layout.place([], |id, at| {
+                if at.is_some() {
+                    shown.push(id)
+                } else {
+                    hidden.push(id)
+                }
+            });
+            assert_eq!(shown.len(), 2);
+            assert!(shown.contains(&expected) && shown.contains(&separate));
+            assert_eq!(hidden.len(), 2);
+            assert!(hidden.contains(&remote));
+            assert!(layout.candidates.is_empty());
+
+            let dock = Rect::from_corners(Vec2::new(20., 5.), Vec2::new(90., 30.));
+            layout.candidates.push(Nameplate {
+                label: neutral,
+                top_left: Vec2::ZERO,
+                reserved: Rect::from_corners(Vec2::ZERO, Vec2::new(130., 25.)),
+                hovered: true,
+                hostile: true,
+                distance: 1.0,
+            });
+            let mut result = Vec::new();
+            layout.place([dock], |id, pos| result.push((id, pos)));
+            assert_eq!(result, [(neutral, None)]);
+        }
+    }
+}
+
+#[test]
 fn actor_following_uses_the_world_camera_even_with_an_offscreen_camera() {
     let mut app = App::new();
     let mut time = Time::<()>::default();

@@ -603,9 +603,9 @@ pub(crate) fn draw(
                     row,
                     DockButton::ToggleLootLabels,
                     if loot_latched {
-                        "Labels: ON [F4]"
+                        "Loot: ON [F4]"
                     } else {
-                        "Labels: OFF [F4]"
+                        "Loot: OFF [F4]"
                     },
                     if loot_latched {
                         chrome::HOT
