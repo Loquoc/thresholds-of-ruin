@@ -2634,6 +2634,13 @@ headroom above 1 and a next-ready time under the 200 ms each move allows, so
 the head is 5–10% short of the rate. The target's latency bounds (p95 under
 100 ms, p99 under 200 ms) remain about 2.5 times away.
 
+The same 12-move real-server callgrind run as in
+[real-server session costs](#real-server-session-costs-and-the-allocator),
+with 2,312 executed intentions each time, put `Service::step` at 6.33B
+instructions at `5fb1efa`, 6.08B after `17939c6`, and 5.36B at `b38ae0b`. Of
+the last, simulation execution is 2.60B and per-client action updates are
+0.72B.
+
 ### Population checkpoint size regression
 
 The deterministic
