@@ -222,12 +222,17 @@ impl FrustumWindow {
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Timings<'w> {
+    motion: Option<Res<'w, creatures::MotionProfile>>,
+    pipeline: Option<ResMut<'w, pipeline::MainClock>>,
+}
+
 pub(crate) fn frame_stats(
     time: Res<Time<Real>>,
     game: Res<Game>,
     stats: Option<ResMut<FrameStats>>,
-    motion: Option<Res<creatures::MotionProfile>>,
-    pipeline: Option<ResMut<pipeline::MainClock>>,
+    timings: Timings,
     drawn: Drawn,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut exit: EventWriter<AppExit>,
@@ -259,11 +264,11 @@ pub(crate) fn frame_stats(
     let timing_since = stats.timing_since.expect("timing began");
     if now < timing_since + stats.measure_secs {
         stats.frames_ms.push(frame_ms);
-        if let Some(mut clock) = pipeline {
+        if let Some(mut clock) = timings.pipeline {
             stats.pipeline.record(&mut clock);
         }
         stats.frustum.record(drawn.frustum_creatures());
-        if let Some(motion) = motion {
+        if let Some(motion) = timings.motion {
             for (sum, phase) in stats.motion_ms.iter_mut().zip(motion.phases) {
                 *sum += phase.as_secs_f64() * 1000.0;
             }
