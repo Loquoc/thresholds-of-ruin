@@ -2596,6 +2596,27 @@ driver's paced next-ready time, which also includes the network client and
 journal, is not; see the
 [real-client results](#real-client-acceptance-december-12-2026).
 
+### Remaining AI-loop costs
+
+At `b38ae0b`, callgrind on the 16-step bench put the per-command AI loop at
+5.71B instructions. These are the largest remaining parts, with what was
+learned about each:
+
+| Part | Instructions | Notes |
+| --- | ---: | --- |
+| Preparation passes | 1.32B | Two passes per action each visit about 48 owners. Strikes are 0.49B of it, and the availability check is 0.26B, a third of which projects the target's whole actor to its clock to test death. An exact cheaper death test would need a second copy of the actor-clock rules. |
+| Awareness reconciliation | 0.59B | Mostly scene validation (321,148 witnesses, 0.12B) and fresh illuminated scenes; eligibility is now one actor lookup. |
+| Region settle | 0.46B | Region contributions 0.16B, the changed-actor frame 0.12B and contribution reads 0.09B. |
+| Route search | 0.42B | The row table hits and fresh rows' cell lookups remain. |
+| History drops | 0.30B | Retired games free their own dirty-actor sets and contribution caches. Under glibc, freeing them on another thread was slower; see the allocator results above. |
+| Journal admission | 0.24B | Encoding is 0.16B, and admission needs the encoded size synchronously. |
+| AI ability choice | 0.25B | Not yet examined. |
+
+Allocation is spread across all of these. A different global allocator (about
+13–14% on its own, and about 19% with background reclamation) remains the
+largest single measured option, pending the maintainer's decision on a new
+dependency.
+
 
 ### Real-client acceptance, December 12, 2026
 
