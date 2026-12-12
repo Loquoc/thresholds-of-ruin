@@ -2612,6 +2612,13 @@ learned about each:
 | Journal admission | 0.24B | Encoding is 0.16B, and admission needs the encoded size synchronously. |
 | AI ability choice | 0.25B | Its strike plan makes the same reach check (0.08B). Across both callers, projecting a target's actor to its clock costs 0.13B over 38,262 calls, half of it cloning the actor. A memo would also have to depend on sensed hostility, which the projection reads when an engagement expires. |
 
+On the real-server path, the per-client action update was 0.72B of the 5.36B
+`Service::step` in the 12-move run. Its semantic observation was 0.35B, mostly
+the keyed outcome observation (0.25B over 2,313 builds). Each build keys about
+94 cells, and each key is returned as a cloned string (0.07B in all). Its SHA-256
+target digests look larger under callgrind than they are, because callgrind
+cannot see the SHA instructions the release build uses.
+
 Allocation is spread across all of these. A different global allocator (about
 13–14% on its own, and about 19% with background reclamation) remains the
 largest single measured option, pending the maintainer's decision on a new
