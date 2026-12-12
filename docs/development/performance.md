@@ -2713,10 +2713,58 @@ and free inline. Both crates are MIT licensed, which the dependency policy
 allows. Results measured from `active_mob_bench` from here on include the
 allocator, so compare them only with other measurements that do.
 
+### AI admission and region plan reuse, December 12, 2026
+
+The 12-move real-server callgrind run was repeated on `main` `52133ed`, which
+includes the allocator and background reclamation. `Service::step` was 4.85B
+instructions for 2,312 executed intentions and 2,300 AI admissions. The largest
+parts were AI choice (0.59B), awareness reconciliation (0.59B) and the
+per-client action updates after both of each AI turn's commits (0.64B).
+
+Admitting the AI intentions was 0.35B, about 7% of the step:
+
+| Part | Instructions | Notes |
+| --- | ---: | --- |
+| Admission commit | 0.20B | Region preload planning 0.07B, journal admission 0.03B and map disclosure 0.02B. |
+| Client update | 0.09B | Rebuilds each attached observer's semantic view after the commit. |
+| Entry identity | 0.03B | |
+| Candidate capture | 0.02B | |
+
+An admission changes only the intention queue, yet it repeated the region
+planning of the commit before it. Every commit asks for the same few horizon
+plans: one per reference point at each radius, and the loaded set's one-hop
+preload. A plan depends only on the region catalog, which never changes once
+built, and on its roots, hop count and active set. The engine now keeps up to
+256 walked plans by those inputs and returns a kept plan, with its work counts,
+for equal inputs. Tests compare every kept plan with a fresh walk, including
+inputs that differ only in hops or the active set, and check that the memo
+starts over when full.
+
+On the same 12 moves `Service::step` fell from 4.85B to 4.68B (−3.5%).
+Admission fell from 0.35B to 0.30B, preload planning from 0.14B to 0.05B and
+horizon planning from 0.08B to 0.02B; plan walks themselves fell from 0.18B
+to almost nothing. Four balanced rounds of the `r20-ai100-s64` benchmark
+against `52133ed` gave:
+
+| Metric | p50 | p95 |
+| --- | ---: | ---: |
+| Workload | −3.3% | −3.1% |
+| Player cycle | −4.6% | −2.3% |
+| AI command | −3.8% | −3.5% |
+
+Every gameplay and work count matched. The benchmark doesn't start the
+preloader, so its gain is horizon planning alone.
+
+Most of the rest of admission is a second commit for each AI turn: one admits
+the decision and one executes it, each with its own journal entry, rewind
+boundary and client update. Merging them would change the journal format, so it
+needs the maintainer's decision.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 work. None has a measurement
-or prototype yet.
+or prototype yet. AI admission is broken down
+[above](#ai-admission-and-region-plan-reuse-december-12-2026).
 
 - **Speculative AI choices.** Choose the next few AI actions on other threads
   against the current state, and keep a choice only if the actions committed in
@@ -2732,8 +2780,6 @@ or prototype yet.
   50–200 µs, so this needs a persistent thread pool.
 - **Parallel regions.** Unlinked regions rarely interact, but running them in
   parallel would mean redesigning the game state's single time order.
-- **AI admission.** Admitting the 2,300 AI intentions in the 12-move server run
-  cost 0.40B. It's measured but not yet broken down.
 
 The allocator change is measured and adopted above.
 

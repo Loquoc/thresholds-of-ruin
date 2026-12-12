@@ -46,6 +46,7 @@ mod map_memory;
 mod wizard_position;
 pub use map_memory::PreparedMapProjection;
 mod outbound;
+mod plan_memo;
 pub mod procedural_world;
 mod wizard_actor;
 mod wizard_conditions;

@@ -95,6 +95,10 @@ The planner is read-only. Runtime streaming uses horizon planning through the
 reference-point and pin contracts below; the authoring command does not itself
 load, freeze or persist regions.
 
+A plan depends only on the catalog, which never changes once built, and on its
+roots, hop count and active set. The engine keeps the plans it has walked and
+returns a kept plan, with its work counts, for equal inputs.
+
 ## Region lifecycle contract
 
 This is the contract that disk streaming is built on. The code is in
