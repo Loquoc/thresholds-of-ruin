@@ -495,7 +495,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         Update,
         (
             (
-                receive,
+                receive.run_if(startup::ready_for_scene),
                 creatures::loading::poll,
                 scene::evict_dormant,
                 startup::fit_window,

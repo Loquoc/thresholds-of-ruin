@@ -1640,7 +1640,7 @@ class Native3DProcesses(ProcessTestCase):
             "--scenario", CLIENT / "scenarios/crowd-hundred", "--seed", "7", "--distance", "34",
             "--save-root", self.directory / "startup-saves", "--capture", self.directory / "startup-captures",
             "--capture-every", "0.4", "--quit-after", "120",
-        ], executable=executable)
+        ], executable=executable, extra_env={"TOR_3D_PROFILE_BUILD": "1"}, capture_stderr=True)
         shown = self.frame(window, lambda frame: frame.get("type") == "startup_splash" and frame.get("event") == "presented", seconds=45)
         self.own_private_backend_cleanup(shown["pid"])
         self.assertNotEqual(shown["pid"], window.child.pid)
@@ -1678,6 +1678,11 @@ class Native3DProcesses(ProcessTestCase):
         reports = [json.loads(line) for line in window.stdout_path.read_text(encoding="utf-8").splitlines() if line.startswith("{")]
         self.assertTrue(any(report.get("type") == "startup_splash" and report.get("event") == "closed"
                             and report["pid"] == shown["pid"] for report in reports))
+        trace = window.stderr_path.read_text(encoding="utf-8")
+        first_render = trace.find("3d_first_render")
+        self.assertGreaterEqual(first_render, 0)
+        self.assertGreater(trace.find("3d_scene_build "), first_render,
+                           "give the environment maps a render frame before building the cave")
 
     def test_closing_the_startup_splash_cancels_the_client_and_owned_world(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))

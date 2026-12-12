@@ -67,6 +67,10 @@ outside the checkout. Its progress bar counts completed startup milestones:
 connection setup, graphics initialization, the first dungeon view, and entry
 into play. Status text and a camera-control tip accompany the bar; it does not
 invent an estimated time or count unfinished creature models as a startup block.
+The live client leaves the first dungeon view queued for one render frame.
+This lets the renderer upload the cavern light maps before it selects terrain
+shaders. With `TOR_3D_PROFILE_BUILD=1`, the `3d_first_render` marker precedes
+the first `3d_scene_build` timing.
 The game window opens after its first scene frames are prepared. You can then
 move while remaining creatures use their egg stand-ins. Escape or closing the
 splash cancels startup and cleans up its owned processes. Small and high-DPI

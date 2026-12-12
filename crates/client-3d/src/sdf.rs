@@ -780,9 +780,12 @@ impl Sculpt {
                     }
                 }
             }
-            refinement::repair_quad_diagonals(&points, &mut faces, |p| self.normal(p, &all));
-            let mut converged =
-                refinement::refine(&mut points, &mut faces, PROJECTED_ERROR, error, |p| {
+            let converged = refinement::refine_projected(
+                &mut points,
+                &mut faces,
+                PROJECTED_ERROR,
+                error,
+                |p| {
                     self.project_in_cell(
                         p,
                         p - Vec3::splat(step),
@@ -790,16 +793,9 @@ impl Sculpt {
                         &all,
                         sampling.placement,
                     )
-                });
-            let outward = faces.iter().all(|face| {
-                let [a, b, c] = face.map(|index| points[index]);
-                let outward = (b - a).cross(c - a);
-                outward.is_finite() && outward.dot(self.normal((a + b + c) / 3.0, &all)) > 0.0
-            });
-            if !outward && crate::props::profile_builds() {
-                eprintln!("3d_sdf_refinement_failed reason=face_orientation");
-            }
-            converged &= outward;
+                },
+                |p| self.normal(p, &all),
+            );
             if !converged {
                 if sampling.placement == VertexPlacement::Analytic {
                     if crate::props::profile_builds() {

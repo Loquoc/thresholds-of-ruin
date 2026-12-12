@@ -4,18 +4,49 @@ use std::collections::{BTreeMap, HashMap};
 
 const MAX_ROUNDS: usize = 4;
 
+pub(super) fn refine_projected(
+    points: &mut Vec<Vec3>,
+    faces: &mut Vec<[usize; 3]>,
+    tolerance: f32,
+    error: impl Fn(Vec3) -> f32,
+    project: impl Fn(Vec3) -> Vec3,
+    normal: impl Fn(Vec3) -> Vec3,
+) -> bool {
+    let original_points = points.len();
+    let all_outward = repair_quad_diagonals(points, faces, &normal);
+    if !refine(points, faces, tolerance, error, project) {
+        return false;
+    }
+    // Refinement only appends points. Each split child uses at least one
+    // new midpoint, so faces with only original indices are unchanged.
+    let outward = faces.iter().all(|&face| {
+        (all_outward && face.iter().all(|&i| i < original_points))
+            || is_outward(points, face, &normal)
+    });
+    if !outward && crate::props::profile_builds() {
+        eprintln!("3d_sdf_refinement_failed reason=face_orientation");
+    }
+    outward
+}
+
+fn is_outward(points: &[Vec3], face: [usize; 3], normal: &impl Fn(Vec3) -> Vec3) -> bool {
+    let [a, b, c] = face.map(|i| points[i]);
+    let outward = (b - a).cross(c - a);
+    outward.is_finite() && outward.dot(normal((a + b + c) / 3.0)) > 0.0
+}
+
 /// Projection can make a grid quad concave. Keep its boundary, but replace an
 /// inward diagonal when the other diagonal gives two outward faces.
-pub(super) fn repair_quad_diagonals(
+/// Returns true only if every resulting face was checked and points outward.
+fn repair_quad_diagonals(
     points: &[Vec3],
     faces: &mut [[usize; 3]],
     normal: impl Fn(Vec3) -> Vec3,
-) {
-    let outward = |face: [usize; 3]| {
-        let [a, b, c] = face.map(|i| points[i]);
-        (b - a).cross(c - a).dot(normal((a + b + c) / 3.0)) > 0.0
-    };
-    for pair in faces.as_chunks_mut::<2>().0 {
+) -> bool {
+    let outward = |face| is_outward(points, face, &normal);
+    let (pairs, remainder) = faces.as_chunks_mut::<2>();
+    let mut all_outward = remainder.is_empty();
+    for pair in pairs {
         if pair.iter().copied().all(&outward) {
             continue;
         }
@@ -24,12 +55,15 @@ pub(super) fn repair_quad_diagonals(
         let alternative = [[a, b, d], [b, c, d]];
         if alternative.into_iter().all(&outward) {
             pair.copy_from_slice(&alternative);
+        } else {
+            all_outward = false;
         }
     }
+    all_outward
 }
 
 /// Returns false when the bounded refinement budget cannot meet the tolerance.
-pub(super) fn refine(
+fn refine(
     points: &mut Vec<Vec3>,
     faces: &mut Vec<[usize; 3]>,
     tolerance: f32,
@@ -170,6 +204,64 @@ pub(super) fn refine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orientation_reuses_unchanged_faces_and_checks_every_split_child() {
+        for split in [false, true] {
+            let mut points = vec![Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y];
+            let mut faces = vec![[0, 1, 2], [0, 2, 3]];
+            let calls = std::cell::Cell::new(0);
+            assert!(refine_projected(
+                &mut points,
+                &mut faces,
+                0.01,
+                |p| if split && p == Vec3::X * 0.5 {
+                    1.0
+                } else {
+                    0.0
+                },
+                |p| p + Vec3::Z * 0.1,
+                |_| {
+                    calls.set(calls.get() + 1);
+                    Vec3::Z
+                },
+            ));
+            assert_eq!(faces.len(), if split { 3 } else { 2 });
+            assert_eq!(calls.get(), if split { 4 } else { 2 });
+        }
+    }
+
+    #[test]
+    fn a_projected_midpoint_that_inverts_a_child_rejects_the_mesh() {
+        let mut points = vec![Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y];
+        let mut faces = vec![[0, 1, 2], [0, 2, 3]];
+        assert!(!refine_projected(
+            &mut points,
+            &mut faces,
+            0.01,
+            |p| if p == Vec3::X * 0.5 { 1.0 } else { 0.0 },
+            |p| p + Vec3::Y * 0.8,
+            |_| Vec3::Z,
+        ));
+        assert_eq!(faces.len(), 3);
+    }
+
+    #[test]
+    fn unrepaired_or_unpaired_inward_faces_reject_the_mesh() {
+        for count in [1, 2] {
+            let mut points = vec![Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y];
+            let mut faces = vec![[0, 1, 2], [0, 2, 3]];
+            faces.truncate(count);
+            assert!(!refine_projected(
+                &mut points,
+                &mut faces,
+                0.01,
+                |_| 0.0,
+                |p| p,
+                |_| Vec3::NEG_Z,
+            ));
+        }
+    }
 
     #[test]
     fn the_last_allowed_refinement_round_can_complete_the_surface() {
