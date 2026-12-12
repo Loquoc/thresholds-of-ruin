@@ -126,7 +126,8 @@ pub(crate) fn outcome_observation_keyed(
             underfoot.feature =
                 if let Some(value) = &visible.object_presentation {
                     Some(p::OutcomeUnderfootFeature::Object {
-                        name: underfoot_name(Some(value), ""),
+                        name: p::OutcomeUnderfootItem::from_label(&ground_name(Some(value), ""), 1)
+                            .name,
                     })
                 } else if view.exits.iter().any(|exit| {
                     exit.location == cell.location && exit.direction == w::Direction::Down
@@ -163,35 +164,29 @@ pub(crate) fn outcome_observation_keyed(
         for item in rows.items.get(&cell.location).into_iter().flatten() {
             #[cfg(test)]
             record_work(|work| work.emitted_rows += 1);
-            let last_known_charges = remembered_ground_charge(&charges, item);
+            let label = ground_item_label(item, charges.get(&item.id).copied());
             if at_feet {
-                underfoot.items.push(p::OutcomeUnderfootItem {
-                    name: underfoot_name(item.presentation.as_ref(), &item.name),
-                    quantity: item.quantity,
-                    last_known_charges,
-                });
+                underfoot
+                    .items
+                    .push(p::OutcomeUnderfootItem::from_label(&label, item.quantity));
             }
             ground_items.push(p::OutcomeGroundName {
                 id: targets.item(item.id),
-                name: p::OutcomeName {
-                    last_known_charges,
-                    ..ground_name(item.presentation.as_ref(), &item.name)
-                },
+                name: label,
             });
         }
         for object in rows.objects.get(&cell.location).into_iter().flatten() {
             #[cfg(test)]
             record_work(|work| work.emitted_rows += 1);
+            let label = ground_name(object.presentation.as_ref(), &object.appearance.name);
             if at_feet {
-                underfoot.items.push(p::OutcomeUnderfootItem {
-                    name: underfoot_name(object.presentation.as_ref(), &object.appearance.name),
-                    quantity: 1,
-                    last_known_charges: None,
-                });
+                underfoot
+                    .items
+                    .push(p::OutcomeUnderfootItem::from_label(&label, 1));
             }
             ground_items.push(p::OutcomeGroundName {
                 id: targets.apparent_object(object.subject),
-                name: ground_name(object.presentation.as_ref(), &object.appearance.name),
+                name: label,
             });
         }
         for actor in rows.actors.get(&cell.location).into_iter().flatten() {
@@ -246,8 +241,7 @@ pub(crate) fn outcome_observation_keyed(
             .iter()
             .map(|item| p::OutcomeItemName {
                 id: targets.item(item.id),
-                last_known_charges: charges.get(&item.id).copied(),
-                name: item.name.clone(),
+                name: carried_item_label(item, charges.get(&item.id).copied()),
             })
             .collect(),
         motion: view.motion.as_ref().map(|motion| p::OutcomeMotion {
@@ -347,12 +341,105 @@ pub(crate) fn outcome_observation_keyed(
     }
 }
 
+fn carried_item_label(item: &s::ItemView, charges: Option<u16>) -> p::OutcomeName {
+    p::OutcomeName::physical(item.name.clone(), item_knowledge(item.knowledge), charges)
+}
+
+fn ground_item_label(item: &s::GroundItemView, charges: Option<u16>) -> p::OutcomeName {
+    if item.presentation.is_some() {
+        ground_name(item.presentation.as_ref(), &item.name)
+    } else {
+        p::OutcomeName::physical(
+            item.name.clone(),
+            item_knowledge(item.knowledge),
+            if item.identified { charges } else { None },
+        )
+    }
+}
+
+pub(crate) fn transfer_label(
+    view: &s::Observation,
+    event: &crate::journal::Event,
+) -> Option<p::OutcomeName> {
+    use crate::journal::Event;
+    let charge = |id| {
+        view.remembered_charge_facts
+            .iter()
+            .find_map(|&(item, charges)| (item == id).then_some(charges))
+    };
+    match *event {
+        Event::Taken { result, .. } => view
+            .inventory
+            .iter()
+            .find(|item| item.id.0 == result)
+            .map(|item| carried_item_label(item, charge(item.id))),
+        Event::Dropped { result, .. } => view
+            .ground_items
+            .iter()
+            .find(|item| item.id.0 == result)
+            .map(|item| ground_item_label(item, charge(item.id))),
+        _ => None,
+    }
+}
+
+pub(crate) fn singular_landing_label(view: &s::Observation) -> Option<(p::OutcomeName, u64)> {
+    let mut at_feet = view
+        .ground_items
+        .iter()
+        .filter(|row| row.location == view.location);
+    let item = at_feet.next()?;
+    if at_feet.next().is_some()
+        || view
+            .apparent_objects
+            .iter()
+            .any(|row| row.location == view.location)
+    {
+        return None;
+    }
+    let charges = view
+        .remembered_charge_facts
+        .iter()
+        .find_map(|&(id, charges)| (id == item.id).then_some(charges));
+    Some((ground_item_label(item, charges), item.quantity))
+}
+
+pub(crate) fn recorded_item_line(
+    event: &p::Event,
+    kind: crate::engine::ItemPresentationKind,
+    label: &p::OutcomeName,
+) -> Option<String> {
+    use crate::engine::ItemPresentationKind;
+    let (verb, quantity) = match (kind, event) {
+        (ItemPresentationKind::Operand, p::Event::Taken { quantity, .. }) => {
+            ("You pick up".to_owned(), *quantity)
+        }
+        (ItemPresentationKind::Operand, p::Event::Dropped { quantity, .. }) => {
+            ("You drop".to_owned(), *quantity)
+        }
+        (ItemPresentationKind::Landing { quantity }, p::Event::Moved { direction }) => (
+            format!("You move {}. You notice", p::direction_name(*direction)),
+            quantity,
+        ),
+        _ => return None,
+    };
+    let name = p::disclosed_item_name(label.bare_name(), label.knowledge.unwrap_or_default(), None);
+    let object = if quantity == 1 {
+        format!("the {name}")
+    } else {
+        format!("{quantity} x {name}")
+    };
+    let object = p::annotate_last_known_charges(object, label.last_known_charges);
+    let line = format!("{verb} {object}.");
+    p::valid_history_narration_line(&line).then_some(line)
+}
+
 fn ground_name(
     presentation: Option<&s::appearance_catalog::ObjectPresentation>,
     item_name: &str,
 ) -> p::OutcomeName {
     match presentation {
         Some(value) if value.name.trim().is_empty() => p::OutcomeName {
+            knowledge: None,
             last_known_charges: None,
             text: String::new(),
             fallback: match value.kind {
@@ -365,11 +452,13 @@ fn ground_name(
             },
         },
         Some(value) => p::OutcomeName {
+            knowledge: None,
             last_known_charges: None,
             text: value.name.to_string(),
             fallback: p::OutcomeNameFallback::Item,
         },
         None => p::OutcomeName {
+            knowledge: None,
             last_known_charges: None,
             text: item_name.into(),
             fallback: p::OutcomeNameFallback::Item,
@@ -378,21 +467,6 @@ fn ground_name(
 }
 
 /// Match the full-view underfoot label without exposing item identity or class.
-fn underfoot_name(
-    presentation: Option<&s::appearance_catalog::ObjectPresentation>,
-    item_name: &str,
-) -> String {
-    match presentation {
-        Some(value) if value.name.trim().is_empty() => match value.kind {
-            s::appearance_catalog::ObjectPresentationKind::Item { .. } => "object",
-            s::appearance_catalog::ObjectPresentationKind::Stairs => "stairs",
-        }
-        .into(),
-        Some(value) => value.name.to_string(),
-        None => item_name.into(),
-    }
-}
-
 #[cfg(test)]
 #[path = "outcomes_work_tests.rs"]
 mod work_tests;

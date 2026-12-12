@@ -1127,6 +1127,17 @@ impl Game {
         Some(name.to_owned())
     }
 
+    /// Fast, non-disclosing prefilter for recording a move's item encounter.
+    /// Actual presentation must still use the disclosed committed view.
+    pub fn has_physical_items_underfoot(&self, observer: ActorId) -> bool {
+        self.actors.get(&observer).is_some_and(|actor| {
+            self.items
+                .at(ItemLocation::Ground(actor.location))
+                .next()
+                .is_some()
+        })
+    }
+
     fn project_ground_item(
         &self,
         id: ActorId,

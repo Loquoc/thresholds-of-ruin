@@ -166,6 +166,7 @@ fn own_action_names_keep_text_case_blank_and_cosmetic_fallback_rules() {
         open: true,
     };
     let name = |text: &str, fallback| OutcomeName {
+        knowledge: None,
         last_known_charges: None,
         text: text.into(),
         fallback,

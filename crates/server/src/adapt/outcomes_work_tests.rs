@@ -279,7 +279,12 @@ fn underfoot_carries_only_the_disclosed_physical_items_last_known_count() {
         item.presentation = None;
         item.name = "wand of embers".into();
     }
+    view.ground_items[4].knowledge = s::ItemKnowledge::default();
     view.ground_items[8].identified = true;
+    for index in [0, 1, 8] {
+        view.ground_items[index].knowledge.buc = s::BucStatus::Cursed;
+        view.ground_items[index].knowledge.enchantments.potency = Some(0);
+    }
     view.remembered_charge_facts = vec![(remote, 7), (disguised, 9), (known, 0)];
     let (compact, work) = measured("underfoot-device-facts", &view, &scene);
     assert_eq!(work, initial_work, "reuse the existing projected item pass");
@@ -288,16 +293,26 @@ fn underfoot_carries_only_the_disclosed_physical_items_last_known_count() {
         .items
         .iter()
         .filter(|item| item.name == "wand of embers")
-        .map(|item| item.last_known_charges)
+        .map(|item| (item.last_known_charges, item.knowledge))
         .collect();
-    assert_eq!(labels, [Some(0), None], "known device and unexamined twin");
+    assert_eq!(
+        labels,
+        [
+            (
+                Some(0),
+                Some(item_knowledge(view.ground_items[0].knowledge))
+            ),
+            (None, None)
+        ],
+        "known device and unexamined twin"
+    );
     assert!(
         compact
             .underfoot
             .items
             .iter()
             .filter(|item| item.name != "wand of embers")
-            .all(|item| item.last_known_charges.is_none()),
+            .all(|item| item.last_known_charges.is_none() && item.knowledge.is_none()),
         "guises never share device facts"
     );
     assert!(

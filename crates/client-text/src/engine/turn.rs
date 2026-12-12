@@ -833,7 +833,7 @@ pub async fn run_goal(
         goal: goal.clone(),
         object,
         counted,
-        last_known_charges: None,
+        committed_transfer: None,
         approached: false,
         beats: Vec::new(),
         end: End::Done,
@@ -923,10 +923,12 @@ pub async fn run_goal(
                                     _ => None,
                                 })
                             {
-                                episode.last_known_charges = charges;
-                                if charges.is_some() {
-                                    episode.counted = Some((quantity, name.clone()));
-                                }
+                                episode.committed_transfer =
+                                    Some(super::narrate::CommittedTransfer {
+                                        quantity,
+                                        name: name.clone(),
+                                        last_known_charges: charges,
+                                    });
                             }
                         }
                     }

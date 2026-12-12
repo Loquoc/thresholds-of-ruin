@@ -78,6 +78,9 @@ pub enum OutcomeNameFallback {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutcomeName {
+    /// The observer's item facts at commit, never authoritative item state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge: Option<ItemKnowledge>,
     /// Private transfer label captured at commit, not the actual charge balance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_known_charges: Option<u16>,
@@ -97,12 +100,93 @@ pub struct OutcomeUnderfoot {
 #[serde(deny_unknown_fields)]
 pub struct OutcomeUnderfootItem {
     pub name: String,
+    /// Controller-disclosed facts captured when the move committed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge: Option<ItemKnowledge>,
     /// Last-known count for this physical item at the moment of the move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_known_charges: Option<u16>,
     #[serde(with = "crate::integers::unsigned")]
     pub quantity: u64,
 }
+/// A direction as a lower-case English word, as every client words it.
+pub fn direction_name(direction: Direction) -> &'static str {
+    match direction {
+        Direction::North => "north",
+        Direction::East => "east",
+        Direction::South => "south",
+        Direction::West => "west",
+        Direction::NorthEast => "northeast",
+        Direction::SouthEast => "southeast",
+        Direction::SouthWest => "southwest",
+        Direction::NorthWest => "northwest",
+        Direction::Up => "up",
+        Direction::Down => "down",
+    }
+}
+
+/// Attach a remembered, not necessarily current, device charge count.
+pub fn annotate_last_known_charges(mut label: String, charges: Option<u16>) -> String {
+    use std::fmt::Write as _;
+    if let Some(charges) = charges {
+        let _ = write!(label, " [last known charges: {charges}]");
+    }
+    label
+}
+
+impl OutcomeName {
+    pub fn physical(
+        text: String,
+        knowledge: ItemKnowledge,
+        last_known_charges: Option<u16>,
+    ) -> Self {
+        Self {
+            text,
+            fallback: OutcomeNameFallback::Item,
+            knowledge: (knowledge != ItemKnowledge::default()).then_some(knowledge),
+            last_known_charges,
+        }
+    }
+
+    pub fn bare(text: String, fallback: OutcomeNameFallback) -> Self {
+        Self {
+            text,
+            fallback,
+            knowledge: None,
+            last_known_charges: None,
+        }
+    }
+
+    pub fn bare_name(&self) -> &str {
+        if self.text.trim().is_empty() {
+            match self.fallback {
+                OutcomeNameFallback::Object => "object",
+                OutcomeNameFallback::Stairs => "stairs",
+                _ => &self.text,
+            }
+        } else {
+            &self.text
+        }
+    }
+
+    pub fn clear_private_facts(&mut self) {
+        self.knowledge = None;
+        self.last_known_charges = None;
+    }
+}
+
+impl OutcomeUnderfootItem {
+    pub fn from_label(label: &OutcomeName, quantity: u64) -> Self {
+        let name = label.bare_name().to_owned();
+        Self {
+            name,
+            quantity,
+            knowledge: label.knowledge,
+            last_known_charges: label.last_known_charges,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OutcomeUnderfootFeature {
@@ -136,13 +220,11 @@ impl From<&Observation> for OutcomeUnderfoot {
             .ground_items
             .iter()
             .filter(|item| item.position == view.position)
-            .map(|item| OutcomeUnderfootItem {
-                name: item
-                    .presentation
-                    .as_ref()
-                    .map_or_else(|| item.item.name.clone(), object_name),
-                quantity: item.item.quantity,
-                last_known_charges: ground_observation_charge(view, item),
+            .map(|item| {
+                OutcomeUnderfootItem::from_label(
+                    &ground_outcome_name(view, item),
+                    item.item.quantity,
+                )
             })
             .collect();
         let feature = view
@@ -437,8 +519,7 @@ pub struct OutcomeActorName {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeItemName {
     pub id: ItemTarget,
-    pub last_known_charges: Option<u16>,
-    pub name: String,
+    pub name: OutcomeName,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeGroundName {
@@ -512,8 +593,7 @@ impl From<&Observation> for OutcomeObservation {
                 .iter()
                 .map(|item| OutcomeItemName {
                     id: item.id,
-                    last_known_charges: observation_charge(view, item.id),
-                    name: item.name.clone(),
+                    name: inventory_outcome_name(view, item),
                 })
                 .collect(),
             ground_items: view
@@ -577,25 +657,35 @@ fn ground_observation_charge(view: &Observation, item: &GroundItemView) -> Optio
 
 fn ground_outcome_name(view: &Observation, item: &GroundItemView) -> OutcomeName {
     match &item.presentation {
-        Some(p) if p.name.trim().is_empty() => OutcomeName {
-            last_known_charges: None,
-            text: String::new(),
-            fallback: match p.kind {
+        Some(p) if !p.name.trim().is_empty() => {
+            OutcomeName::bare(p.name.clone(), OutcomeNameFallback::Item)
+        }
+        Some(p) => OutcomeName::bare(
+            p.name.clone(),
+            match p.kind {
                 ObjectPresentationKind::Item { .. } => OutcomeNameFallback::Object,
                 ObjectPresentationKind::Stairs => OutcomeNameFallback::Stairs,
             },
-        },
-        Some(p) => OutcomeName {
-            last_known_charges: None,
-            text: p.name.clone(),
-            fallback: OutcomeNameFallback::Item,
-        },
-        None => OutcomeName {
-            last_known_charges: ground_observation_charge(view, item),
-            text: item.item.name.clone(),
-            fallback: OutcomeNameFallback::Item,
-        },
+        ),
+        None => OutcomeName::physical(
+            item.item.name.clone(),
+            item.item.knowledge,
+            ground_observation_charge(view, item),
+        ),
     }
+}
+
+fn inventory_outcome_name(view: &Observation, item: &ItemView) -> OutcomeName {
+    OutcomeName::physical(
+        item.name.clone(),
+        item.knowledge,
+        observation_charge(view, item.id),
+    )
+}
+
+fn without_charge(mut label: OutcomeName) -> OutcomeName {
+    label.last_known_charges = None;
+    label
 }
 
 /// Preserve the exact name source used by own-action narration. No labels or
@@ -605,12 +695,13 @@ pub fn outcome_action_name(event: &Event, view: &Observation) -> Option<OutcomeN
         view.inventory
             .iter()
             .find(|item| item.id == id)
-            .map(|item| OutcomeName {
-                last_known_charges: include_charge
-                    .then(|| observation_charge(view, item.id))
-                    .flatten(),
-                text: item.name.clone(),
-                fallback: OutcomeNameFallback::Item,
+            .map(|item| inventory_outcome_name(view, item))
+            .map(|label| {
+                if include_charge {
+                    label
+                } else {
+                    without_charge(label)
+                }
             })
     };
     match event {
@@ -628,11 +719,7 @@ pub fn outcome_action_name(event: &Event, view: &Observation) -> Option<OutcomeN
             .iter()
             .filter_map(|cell| cell.door.as_ref())
             .find(|value| value.id == *door)
-            .map(|value| OutcomeName {
-                last_known_charges: None,
-                text: value.name.clone(),
-                fallback: OutcomeNameFallback::Door,
-            }),
+            .map(|value| OutcomeName::bare(value.name.clone(), OutcomeNameFallback::Door)),
         _ => None,
     }
 }
@@ -642,10 +729,13 @@ fn compact_action_name(event: &Event, view: &OutcomeObservation) -> Option<Outco
         view.inventory
             .iter()
             .find(|item| item.id == id)
-            .map(|item| OutcomeName {
-                last_known_charges: include_charge.then_some(item.last_known_charges).flatten(),
-                text: item.name.clone(),
-                fallback: OutcomeNameFallback::Item,
+            .map(|item| item.name.clone())
+            .map(|label| {
+                if include_charge {
+                    label
+                } else {
+                    without_charge(label)
+                }
             })
     };
     match event {
@@ -663,13 +753,16 @@ fn compact_action_name(event: &Event, view: &OutcomeObservation) -> Option<Outco
             .iter()
             .filter_map(|cell| cell.door.as_ref())
             .find(|value| value.id == *door)
-            .map(|value| OutcomeName {
-                last_known_charges: None,
-                text: value.name.clone(),
-                fallback: OutcomeNameFallback::Door,
-            }),
+            .map(|value| OutcomeName::bare(value.name.clone(), OutcomeNameFallback::Door)),
         _ => None,
     }
+}
+
+/// Item wording captured by the accepted action. This host input is not
+/// a second wire schema: it selects how the existing outcome is projected.
+pub enum CommittedItemPresentation {
+    Operand(OutcomeName),
+    Landing(OutcomeUnderfootItem),
 }
 
 #[derive(Clone, Copy)]
@@ -692,6 +785,7 @@ impl OutcomeFacts {
             event,
             None,
             before.combat != after.combat,
+            None,
         )
     }
 
@@ -721,6 +815,26 @@ impl OutcomeFacts {
         event: Option<&Event>,
         before_stamp: EventProvenance,
         after_stamp: EventProvenance,
+    ) -> Result<Self, InvalidState> {
+        Self::capture_compact_causal_with_item_presentation(
+            before,
+            after,
+            event,
+            before_stamp,
+            after_stamp,
+            None,
+        )
+    }
+
+    /// A host's transaction-owned item label supersedes projection-derived
+    /// names. Legacy capture callers still derive from the committed view.
+    pub fn capture_compact_causal_with_item_presentation(
+        before: &OutcomeObservation,
+        after: &OutcomeObservation,
+        event: Option<&Event>,
+        before_stamp: EventProvenance,
+        after_stamp: EventProvenance,
+        committed_item: Option<CommittedItemPresentation>,
     ) -> Result<Self, InvalidState> {
         fn suffix<T: PartialEq>(
             before: &[T],
@@ -799,6 +913,7 @@ impl OutcomeFacts {
             event,
             Some(selected),
             false,
+            committed_item,
         ))
     }
 
@@ -808,12 +923,33 @@ impl OutcomeFacts {
         event: Option<&Event>,
         receipts: Option<ReceiptSelection>,
         legacy_combat_changed: bool,
+        committed_item: Option<CommittedItemPresentation>,
     ) -> Self {
         let mut facts = Vec::new();
         if let Some(event) = event {
-            facts.push(OutcomeFact::OwnAction { event:event.clone(), name:compact_action_name(event, after),
-                underfoot: matches!(event, Event::Moved { .. }).then(|| after.underfoot.clone()),
-                basic_attack:matches!(event, Event::AbilityStarted { ability, .. } if basic_attack(before, after, ability)) });
+            let (name, underfoot) = if matches!(event, Event::Moved { .. }) {
+                let contents = match committed_item {
+                    Some(CommittedItemPresentation::Landing(item)) => OutcomeUnderfoot {
+                        items: vec![item],
+                        feature: after.underfoot.feature.clone(),
+                    },
+                    _ => after.underfoot.clone(),
+                };
+                (None, Some(contents))
+            } else {
+                let name = match committed_item {
+                    Some(CommittedItemPresentation::Operand(label)) => Some(label),
+                    _ => compact_action_name(event, after),
+                };
+                (name, None)
+            };
+            facts.push(OutcomeFact::OwnAction {
+                event: event.clone(),
+                name,
+                underfoot,
+                basic_attack: matches!(event, Event::AbilityStarted { ability, .. }
+                    if basic_attack(before, after, ability)),
+            });
         }
         discovery_facts(before, after, &mut facts);
         motion_facts(before, after, receipts, &mut facts);
@@ -941,7 +1077,10 @@ impl OutcomeFacts {
                     ..
                 } if !matches!(event, Event::Moved { .. })
                     || contents.items.len() > MAX_OUTCOME_FACTS
-                    || contents.items.iter().any(|item| item.quantity == 0) =>
+                    || contents.items.iter().any(|item| {
+                        item.quantity == 0
+                            || item.knowledge.is_some_and(|knowledge| !knowledge.valid())
+                    }) =>
                 {
                     return Err(InvalidState::InvalidCombat);
                 }
@@ -960,6 +1099,19 @@ impl OutcomeFacts {
                     event: CombatEventView::Condition { condition },
                     ..
                 } if !condition.valid() => return Err(InvalidState::InvalidCombat),
+                OutcomeFact::OwnAction {
+                    event,
+                    name: Some(label),
+                    ..
+                } if label.knowledge.is_some_and(|facts| !facts.valid())
+                    || (label.knowledge.is_some()
+                        && !matches!(
+                            event,
+                            Event::Taken { .. } | Event::Dropped { .. } | Event::ItemStarted { .. }
+                        )) =>
+                {
+                    return Err(InvalidState::InvalidCombat);
+                }
                 OutcomeFact::OwnAction {
                     event,
                     name:
@@ -1201,7 +1353,7 @@ fn interaction_facts(
                     .iter()
                     .chain(&after.inventory)
                     .find(|item| item.id == id)
-                    .map(|item| item.name.clone())
+                    .map(|item| item.name.text.clone())
             };
             for action in interactions
                 .completed
@@ -1579,6 +1731,7 @@ mod tests {
         let mut after = before.clone();
         after.underfoot.items.push(OutcomeUnderfootItem {
             name: "apparent fruit".into(),
+            knowledge: None,
             quantity: 3,
             last_known_charges: None,
         });
@@ -1612,6 +1765,29 @@ mod tests {
             encoded["facts"][0]["underfoot"]["items"][0]["quantity"],
             "3"
         );
+        assert!(encoded["facts"][0]["underfoot"]["items"][0]
+            .get("knowledge")
+            .is_none());
+        let mut invalid_knowledge = captured.clone();
+        let OutcomeFact::OwnAction {
+            underfoot: Some(contents),
+            ..
+        } = &mut invalid_knowledge.facts[0]
+        else {
+            panic!("move contents");
+        };
+        contents.items[0].knowledge = Some(ItemKnowledge {
+            enchantments: KnownEnchantments {
+                potency: Some(1_000_001),
+                ..KnownEnchantments::default()
+            },
+            ..ItemKnowledge::default()
+        });
+        assert!(invalid_knowledge.validate().is_err());
+        assert!(serde_json::from_value::<OutcomeFacts>(
+            serde_json::to_value(&invalid_knowledge).unwrap()
+        )
+        .is_err());
         let mut invalid = captured.clone();
         if let OutcomeFact::OwnAction { event, .. } = &mut invalid.facts[0] {
             *event = Event::Waited;
@@ -1942,6 +2118,79 @@ mod tests {
     }
 
     #[test]
+    fn committed_item_label_is_not_reconstructed_from_a_later_picture() {
+        let item = ItemTarget::from_digest([5; 32]);
+        let before = OutcomeObservation::from(&observation());
+        let mut later = before.clone();
+        later.inventory.push(OutcomeItemName {
+            id: item,
+            name: OutcomeName::physical(
+                "ring of increase damage".into(),
+                ItemKnowledge {
+                    buc: BucStatus::Cursed,
+                    ..ItemKnowledge::default()
+                },
+                None,
+            ),
+        });
+        let event = Event::Taken {
+            item,
+            result: item,
+            quantity: 1,
+        };
+        let stamp = EventProvenance {
+            batch: 1,
+            through: 0,
+        };
+        let label = OutcomeName::bare("agate ring".into(), OutcomeNameFallback::Item);
+        let facts = OutcomeFacts::capture_compact_causal_with_item_presentation(
+            &before,
+            &later,
+            Some(&event),
+            stamp,
+            stamp,
+            Some(CommittedItemPresentation::Operand(label.clone())),
+        )
+        .unwrap();
+        assert!(facts.validate().is_ok());
+        assert!(
+            matches!(&facts.facts[0], OutcomeFact::OwnAction { name: Some(name), .. }
+                         if name == &label)
+        );
+    }
+
+    #[test]
+    fn committed_landing_label_and_displayed_feature_are_independent() {
+        let before = OutcomeObservation::from(&observation());
+        let mut later = before.clone();
+        later.underfoot.feature = Some(OutcomeUnderfootFeature::StairsDown);
+        let label = OutcomeUnderfootItem::from_label(
+            &OutcomeName::bare("agate ring".into(), OutcomeNameFallback::Item),
+            1,
+        );
+        let event = Event::Moved {
+            direction: Direction::East,
+        };
+        let stamp = EventProvenance {
+            batch: 1,
+            through: 0,
+        };
+        let facts = OutcomeFacts::capture_compact_causal_with_item_presentation(
+            &before,
+            &later,
+            Some(&event),
+            stamp,
+            stamp,
+            Some(CommittedItemPresentation::Landing(label.clone())),
+        )
+        .unwrap();
+        assert!(facts.validate().is_ok());
+        assert!(matches!(&facts.facts[0], OutcomeFact::OwnAction {
+            underfoot: Some(contents), ..
+        } if contents.items == [label] && contents.feature == Some(OutcomeUnderfootFeature::StairsDown)));
+    }
+
+    #[test]
     fn remembered_charge_annotation_requires_a_transfer() {
         let before = observation();
         let mut exam = OutcomeFacts::capture(&before, &before, Some(&Event::Waited));
@@ -1949,6 +2198,7 @@ mod tests {
             panic!("expected own action");
         };
         *name = Some(OutcomeName {
+            knowledge: None,
             text: "oak wand".into(),
             fallback: OutcomeNameFallback::Item,
             last_known_charges: Some(0),

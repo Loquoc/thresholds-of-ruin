@@ -346,7 +346,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":90,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":91,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -392,9 +392,9 @@ observe without controlling the actor. `acquire_control` and `release_control`
 transfer exclusive control; acquisition fails while another connection controls
 the actor. Disconnecting releases control. Switching actors requires reconnecting.
 
-Protocol 90 carries last-known charge counts in item labels, pickup/drop
-messages, and committed underfoot movement facts. Update both the client and
-server. The save format remains 93.
+Protocol 91 carries the character's known item details in committed underfoot,
+pickup and drop messages. Update both the client and server. Save format 94
+retains these labels in the character's History.
 Controller-private pickup refusal History uses `private_narration` with
 recipient `local`.
 
@@ -873,10 +873,16 @@ changes include the observer-relative position; actor references retain the
 canonical disclosed name and, separately, any current disclosed appearance used
 by palette-based prose. A historical name fallback is not current perception.
 Own movement includes local underfoot display names, quantities and feature
-priority, without targeting handles. An underfoot item may carry the controller’s
-`last_known_charges` at the committed step, including zero. Unknown items, apparent
-objects, and spectators omit it. Multiple moves between pictures therefore retain
-ordered underfoot narration; a later picture must not replay it.
+priority, without targeting handles. When a player character steps onto one
+physical item or completes a single-item transfer, the server records the
+disclosed name and the character's then-known instance facts with the committed
+action. Live messages and History read that record, not a later picture or the
+item's undisclosed state. The label follows the character across controller
+handoffs. Only authorized player attachments to that character receive its
+private item facts; spectators and other characters do not. The action row
+keeps its original History scope. Known zero is preserved, while unknown facts
+and facts behind a false appearance are omitted. Multiple moves between
+pictures retain ordered underfoot narration; a later picture must not replay it.
 
 ### Ability projection
 

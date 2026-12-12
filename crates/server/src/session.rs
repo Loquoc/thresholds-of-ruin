@@ -1177,27 +1177,44 @@ impl Service {
                 HistoryContent::Action { event, .. } => Some(event.as_ref()),
                 _ => None,
             });
-            let facts = OutcomeFacts::capture_compact_causal(
+            let recorded_item = own_entry.and_then(|entry| {
+                self.engine
+                    .committed_item_presentation(&entry.id, actor, role)
+            });
+            let recorded_item = recorded_item.map(|(kind, label)| match kind {
+                crate::engine::ItemPresentationKind::Operand => {
+                    CommittedItemPresentation::Operand(label)
+                }
+                crate::engine::ItemPresentationKind::Landing { quantity } => {
+                    CommittedItemPresentation::Landing(OutcomeUnderfootItem::from_label(
+                        &label, quantity,
+                    ))
+                }
+            });
+            let facts = OutcomeFacts::capture_compact_causal_with_item_presentation(
                 &previous_facts,
                 &current_facts,
                 own_event,
                 before.events,
                 events,
+                recorded_item,
             )
             .and_then(|mut facts| {
-                if role == AccessRole::Spectator {
-                    for fact in &mut facts.facts {
-                        if let OutcomeFact::OwnAction {
-                            name, underfoot, ..
-                        } = fact
-                        {
-                            if let Some(name) = name {
-                                name.last_known_charges = None;
-                            }
-                            if let Some(contents) = underfoot {
-                                for item in &mut contents.items {
-                                    item.last_known_charges = None;
-                                }
+                if let Some(OutcomeFact::OwnAction {
+                    name, underfoot, ..
+                }) = facts
+                    .facts
+                    .iter_mut()
+                    .find(|fact| matches!(fact, OutcomeFact::OwnAction { .. }))
+                {
+                    if role == AccessRole::Spectator {
+                        if let Some(name) = name {
+                            name.clear_private_facts();
+                        }
+                        if let Some(contents) = underfoot {
+                            for item in &mut contents.items {
+                                item.knowledge = None;
+                                item.last_known_charges = None;
                             }
                         }
                     }

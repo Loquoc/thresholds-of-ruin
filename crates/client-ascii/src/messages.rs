@@ -342,13 +342,16 @@ impl Messages {
         use tor_protocol::OutcomeUnderfootFeature;
         match contents.items.as_slice() {
             [] => {}
-            [item] => self.push(format!(
-                "You see here {}.",
-                tor_client_common::items::with_last_known_charges(
-                    crate::item_phrase(&item.name, item.quantity),
-                    item.last_known_charges,
-                )
-            )),
+            [item] => {
+                let name = tor_client_common::items::captured_item_name(&item.name, item.knowledge);
+                self.push(format!(
+                    "You see here {}.",
+                    tor_client_common::items::with_last_known_charges(
+                        crate::item_phrase(&name, item.quantity),
+                        item.last_known_charges,
+                    )
+                ));
+            }
             _ => self.push("There are several objects here."),
         }
         match &contents.feature {

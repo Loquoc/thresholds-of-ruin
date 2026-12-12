@@ -428,7 +428,11 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
             return [(entry["id"], entry["narration"]) for entry in message["page"]["entries"]
                     if entry.get("narration")]
         first = self.raw_history(owner)
-        self.assertEqual([lines for _, lines in wording(first)], [[cue]])
+        self.assertEqual([lines for _, lines in wording(first)], [
+            ["You pick up the blind draught."],
+            ["You pick up the bewildering page."],
+            [cue],
+        ])
         checkpoint(self, owner)  # prove the paid action is durable before source-free reopen
         owner.stop()
         server.stop(save=False)

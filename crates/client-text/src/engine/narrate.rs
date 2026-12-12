@@ -28,6 +28,13 @@ pub enum Entry {
     Beats(Vec<Beat>),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommittedTransfer {
+    pub quantity: u64,
+    pub name: String,
+    pub last_known_charges: Option<u16>,
+}
+
 /// One goal's attempt and what happened during it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Episode {
@@ -38,8 +45,8 @@ pub struct Episode {
     /// Things taken or dropped: how many, and their singular name, so alike
     /// things are counted together ("the 17 arrows").
     pub counted: Option<(u64, String)>,
-    /// Known instance count from this command's committed transfer, if any.
-    pub last_known_charges: Option<u16>,
+    /// Exact result of this command, separate from the attempted object.
+    pub committed_transfer: Option<CommittedTransfer>,
     /// Whether the character set off on a journey for it.
     pub approached: bool,
     pub beats: Vec<Beat>,
@@ -251,10 +258,13 @@ struct Object {
 
 impl Object {
     fn of(e: &Episode) -> Self {
+        let committed = e.committed_transfer.as_ref();
         Object {
             named: e.object.clone(),
-            counted: e.counted.clone(),
-            last_known_charges: e.last_known_charges,
+            counted: committed
+                .map(|fact| (fact.quantity, fact.name.clone()))
+                .or_else(|| e.counted.clone()),
+            last_known_charges: committed.and_then(|fact| fact.last_known_charges),
         }
     }
 }
@@ -459,17 +469,17 @@ fn plural(object: &str) -> bool {
         )
 }
 
-/// The starting noun remains available for intent and refusals. On a
-/// committed charged transfer the receipt owns its noun and quantity.
+/// The attempted noun is only a fallback when there is no committed fact.
 fn completed_transfer_object(e: &Episode) -> String {
-    let noun = match (&e.counted, e.last_known_charges) {
-        (Some((count, noun)), Some(_)) if e.object.starts_with("the ") => {
-            prose::counted_definite(*count, noun)
-        }
-        (Some((count, noun)), Some(_)) => prose::counted(*count, noun),
-        _ => e.object.clone(),
+    let Some(fact) = &e.committed_transfer else {
+        return e.object.clone();
     };
-    with_last_known_charges(noun, e.last_known_charges)
+    let noun = if e.object.starts_with("the ") {
+        prose::counted_definite(fact.quantity, &fact.name)
+    } else {
+        prose::counted(fact.quantity, &fact.name)
+    };
+    with_last_known_charges(noun, fact.last_known_charges)
 }
 
 fn episode(teller: &mut Teller, e: &Episode) {
@@ -543,7 +553,7 @@ fn episode(teller: &mut Teller, e: &Episode) {
                     teller.say(format!("you close in on {who}"));
                     tell(teller, travel);
                 }
-                Goal::Take { .. } | Goal::Drop { .. } if e.last_known_charges.is_some() => {
+                Goal::Take { .. } | Goal::Drop { .. } if e.committed_transfer.is_some() => {
                     teller.say(format!("you walk over to {object}"));
                     tell(teller, travel);
                     let verb = transfer_verb(&e.goal).expect("transfer goal");
@@ -1001,7 +1011,7 @@ mod tests {
             goal,
             object: object.into(),
             counted: None,
-            last_known_charges: None,
+            committed_transfer: None,
             approached,
             beats,
             end,

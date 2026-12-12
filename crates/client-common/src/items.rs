@@ -385,6 +385,14 @@ pub fn ground_name(ground: &tor_protocol::GroundItemView) -> &str {
         .map_or(&ground.item.name, object_name)
 }
 
+/// Format the facts captured by an action, using the live item's naming rules.
+pub fn captured_item_name(
+    name: &str,
+    knowledge: Option<tor_protocol::ItemKnowledge>,
+) -> Cow<'_, str> {
+    disclosed_name(name, knowledge.unwrap_or_default(), None)
+}
+
 /// The current label for a disclosed item instance. Keep matching user commands
 /// against the original name/handle, and never derive a historical label here.
 pub fn display_item_name(item: &ItemView, charges: Option<u16>) -> Cow<'_, str> {
@@ -434,9 +442,7 @@ pub fn carried_charge_label(view: &Observation, item: ItemTarget) -> Option<Char
 pub fn label_with_charges(mut label: String, charges: Option<ChargeLabel>) -> String {
     use std::fmt::Write as _;
     match charges {
-        Some(ChargeLabel::LastKnown(count)) => {
-            let _ = write!(label, " [last known charges: {count}]");
-        }
+        Some(ChargeLabel::LastKnown(count)) => return with_last_known_charges(label, Some(count)),
         Some(ChargeLabel::Current(count)) => {
             let _ = write!(label, " [charges: {count}]");
         }
@@ -445,9 +451,7 @@ pub fn label_with_charges(mut label: String, charges: Option<ChargeLabel>) -> St
     label
 }
 
-pub fn with_last_known_charges(label: String, charges: Option<u16>) -> String {
-    label_with_charges(label, charges.map(ChargeLabel::LastKnown))
-}
+pub use tor_protocol::annotate_last_known_charges as with_last_known_charges;
 
 pub fn map_item_name(item: &tor_protocol::MapItemAppearance) -> &str {
     item.presentation.as_ref().map_or(&item.name, object_name)

@@ -74,6 +74,16 @@ including zero, and confirms a later picture does not rewrite it. Compact/full
 projection tests distinguish a real device at the feet from a remote device or
 cosmetic guise while retaining the same scene iteration.
 
+The recorded label belongs to the character: a successful handoff keeps the
+same History row and wording for both authorized player attachments, never for
+a spectator. Keep the separately private refusal witness, where the resuming
+account did receive an account-specific explanation. Travel across a known
+empty wand confirms the origin of a committed step does not change disclosed
+character knowledge. The blind-scroll recording exposed a stale assumption
+that the scroll cue was the only narrated entry: assert both exact new pickup
+lines and the original cue, then compare their saved History IDs and wording
+after reopening.
+
 ## A reachable figure is not evidence of a Travel obstruction
 
 An ordinary second player closed a door after one Travel step in the seed-42

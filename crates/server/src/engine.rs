@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 93;
+pub(crate) const ARCHIVE_VERSION: u32 = 94;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -1227,6 +1227,52 @@ fn required_retrieval_item<'de, D: serde::Deserializer<'de>>(
     Option::<tor_simulation::ItemId>::deserialize(d)
 }
 
+/// The action's relation to the item, independent of its appearance and
+/// of any current targeting handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum ItemPresentationKind {
+    Operand,
+    Landing { quantity: u64 },
+}
+
+/// Archive-owned operand presentation. Its role gate is independent of the
+/// viewer's current knowledge and of the public action row's history scope.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecordedItemPresentation {
+    kind: ItemPresentationKind,
+    text: String,
+    fallback: OutcomeNameFallback,
+    knowledge: Option<ItemKnowledge>,
+    last_known_charges: Option<u16>,
+}
+
+impl RecordedItemPresentation {
+    fn new(kind: ItemPresentationKind, label: OutcomeName) -> Self {
+        Self {
+            kind,
+            text: label.text,
+            fallback: label.fallback,
+            knowledge: label.knowledge,
+            last_known_charges: label.last_known_charges,
+        }
+    }
+
+    fn disclose(&self, character_knowledge: bool) -> OutcomeName {
+        let mut label = OutcomeName {
+            text: self.text.clone(),
+            fallback: self.fallback.clone(),
+            knowledge: self.knowledge,
+            last_known_charges: self.last_known_charges,
+        };
+        if !character_knowledge {
+            label.clear_private_facts();
+        }
+        label
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Record {
@@ -1241,6 +1287,8 @@ pub(crate) struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) retrieval_after: Option<RetrievalBoundaryState>,
     pub(crate) entry: JournalEntry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) item_presentation: Option<RecordedItemPresentation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) receipt: Option<Receipt>,
     /// Private binding between the original input and admitted work (omitted when unchanged).
@@ -3396,6 +3444,7 @@ impl Engine {
                 || engine.archive.records.last().is_none_or(|actual| {
                     actual.action_resolution != record.action_resolution
                         || actual.hooks != record.hooks
+                        || actual.item_presentation != record.item_presentation
                         || actual.activations != record.activations
                         || actual.retrievals != record.retrievals
                         || actual.retrieval_before != record.retrieval_before
@@ -4343,7 +4392,7 @@ impl Engine {
                             });
                         }
                     }
-                    let narration: Vec<String> = record
+                    let mut narration: Vec<String> = record
                         .historic_cues_with_item_details(player)
                         .filter(|(recipient, _)| *recipient == actor)
                         .take(tor_protocol::MAX_HISTORY_NARRATION_LINES)
@@ -4377,6 +4426,21 @@ impl Engine {
                     } else {
                         return None;
                     };
+                    if let (Some(recorded), HistoryContent::Action { event, .. }) = (
+                        record
+                            .item_presentation
+                            .as_ref()
+                            .filter(|_| player && record.entry.actor == actor),
+                        &entry.content,
+                    ) {
+                        let name = recorded.disclose(true);
+                        let line = crate::adapt::recorded_item_line(event, recorded.kind, &name);
+                        if let Some(line) = line
+                            .filter(|_| narration.len() < tor_protocol::MAX_HISTORY_NARRATION_LINES)
+                        {
+                            narration.insert(0, line);
+                        }
+                    }
                     entry.narration = narration;
                     Some(entry)
                 })
@@ -4785,6 +4849,7 @@ impl Engine {
             };
             let hooks = hook_record(self.game.take_script_report());
             self.append_record(Record {
+                item_presentation: None,
                 attachment: None,
                 retrieval_before,
                 retrieval_after: RetrievalBoundaryState::capture(&self.game),
@@ -5480,6 +5545,67 @@ impl Engine {
         )
     }
 
+    fn capture_item_presentation(
+        entry: &JournalEntry,
+        candidate: &mut Candidate,
+    ) -> Option<RecordedItemPresentation> {
+        use crate::journal::Event;
+        let event = match &entry.content {
+            JournalContent::Action { event, .. }
+            | JournalContent::IntentionStarted { event, .. }
+            | JournalContent::IntentionContinued { event, .. } => event,
+            _ => return None,
+        };
+        let actor = SimActor(entry.actor.0);
+        if candidate.game.is_ai(actor) {
+            return None;
+        }
+        if !matches!(event, Event::Taken { .. } | Event::Dropped { .. })
+            && !(matches!(event, Event::Moved { .. })
+                && candidate.game.has_physical_items_underfoot(actor))
+        {
+            return None;
+        }
+        let view = if let Some(view) = candidate.observations.get(&entry.actor) {
+            Arc::clone(view)
+        } else {
+            // A transfer's exact observer view is retained for subsequent live
+            // delivery; it need not be rebuilt after the journal publishes.
+            let view = Arc::new(revision_view(&candidate.game, entry.actor).ok()?);
+            candidate
+                .observations
+                .insert(entry.actor, Arc::clone(&view));
+            view
+        };
+        let (kind, label) = if matches!(event, Event::Moved { .. }) {
+            let (label, quantity) = crate::adapt::singular_landing_label(&view.observation)?;
+            (ItemPresentationKind::Landing { quantity }, label)
+        } else {
+            (
+                ItemPresentationKind::Operand,
+                crate::adapt::transfer_label(&view.observation, event)?,
+            )
+        };
+        Some(RecordedItemPresentation::new(kind, label))
+    }
+
+    pub(crate) fn committed_item_presentation(
+        &self,
+        entry: &EntryId,
+        actor: ActorId,
+        role: AccessRole,
+    ) -> Option<(ItemPresentationKind, OutcomeName)> {
+        let record = self.archive.records.get(self.history_index.find(entry)?)?;
+        if record.entry.actor != actor {
+            return None;
+        }
+        let presentation = record.item_presentation.as_ref()?;
+        Some((
+            presentation.kind,
+            presentation.disclose(role != AccessRole::Spectator),
+        ))
+    }
+
     fn commit_candidate_with_resolution(
         &mut self,
         mut candidate: Candidate,
@@ -5527,8 +5653,9 @@ impl Engine {
         if candidate.branch() != self.branch() {
             candidate.game.begin_retrieval_transaction();
         }
-        let record = Record {
+        let mut record = Record {
             attachment: None,
+            item_presentation: None,
             retrieval_before: RetrievalBoundaryState::capture(&self.game),
             retrieval_after: RetrievalBoundaryState::capture(&candidate.game),
             retrievals: if matches!(entry.content, JournalContent::Annotation { .. }) {
@@ -5579,6 +5706,7 @@ impl Engine {
             }
         }
         let timer = PhaseTimer::start(&profile);
+        record.item_presentation = Self::capture_item_presentation(&entry, &mut candidate);
         let input_generations = self.prepare_input_generations(&candidate, &entry);
         timer.stop(profile.as_deref_mut(), |p| &mut p.input_generation);
         let copied = self.admit(&record, &candidate, profile.as_deref_mut())?;
@@ -5661,6 +5789,7 @@ impl Engine {
             },
         };
         let record = Record {
+            item_presentation: None,
             attachment: None,
             retrieval_before: RetrievalBoundaryState::capture(&self.game),
             retrieval_after: RetrievalBoundaryState::capture(&self.game),
