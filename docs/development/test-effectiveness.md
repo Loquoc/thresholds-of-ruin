@@ -2712,3 +2712,18 @@ captures diagnostics to a separate file. A harness regression splits a large
 JSON frame around a large diagnostic write and checks both streams before the
 child exits; the native test still requires the same request ID, durable
 completion, and the same result after reopening.
+
+## Debug-only helpers and release test builds
+
+During development, a local release-profile test build of the simulation library
+failed to compile. The footprint region index's inverse check existed only in
+debug builds, but its unit tests also call it directly. The check now compiles
+for tests and debug builds alike. With the fix, the release-profile library tests
+pass and the release library still omits the check. In a related cleanup, a
+whole-scene attack alert used only by tests and a debug footprint witness warned
+as dead code in release builds and is gated the same way. These were caught
+before publication, so they are build defects in unpublished work, not
+production behavior defects. Debug-profile tests and clippy can't see either
+problem. A helper that tests call directly needs `cfg(any(test, debug_assertions))`,
+and changes that add debug-only code need a release-profile test build or
+CI's release lane.
