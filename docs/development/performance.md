@@ -2615,8 +2615,10 @@ learned about each:
 On the real-server path, the per-client action update was 0.72B of the 5.36B
 `Service::step` in the 12-move run. Its semantic observation was 0.35B, mostly
 the keyed outcome observation (0.25B over 2,313 builds). Each build keys about
-94 cells, and each key is returned as a cloned string (0.07B in all). Its SHA-256
-target digests look larger under callgrind than they are, because callgrind
+94 cells, and each key is returned as a cloned string (0.07B in all). The
+protocol's outcome cell owns its key, so removing that clone would mean a
+shared-string field in the protocol type, which wasn't worth 1% of the step.
+The observation's SHA-256 target digests look larger under callgrind than they are, because callgrind
 cannot see the SHA instructions the release build uses.
 
 Allocation is spread across all of these. A different global allocator (about
