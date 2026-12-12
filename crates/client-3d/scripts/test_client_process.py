@@ -2173,6 +2173,34 @@ class Native3DProcesses(ProcessTestCase):
             self.assertEqual(len(re.findall(rf"Lineup individual family={family} index=\d bust=", log)), 5)
 
     @model_generation.local
+    def test_jump_preview_renders_each_actor_without_capture(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--women", "--family", "Warrior", "--outfit", "sylvan-duelist", "--jump",
+            "--capture-warmup", "2",
+        ], executable=executable, extra_env={"RUST_LOG": "info", "TOR_LINEUP_TIMING": "1"})
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        log = window.stdout_path.read_text(encoding="utf-8")
+        samples = self.lineup_timings(log)
+        self.assertFalse(any(s["held"] for s in samples))
+        self.assertTrue(any(s["gap_ms"] for s in samples))
+        if "device_type: Cpu" not in log:
+            self.assert_jump_progress(samples)
+
+    @staticmethod
+    def lineup_timings(log):
+        return [json.loads(line) for line in log.splitlines() if line.startswith("{") and '"3d_lineup_frame"' in line]
+
+    def assert_jump_progress(self, samples):
+        self.assertLessEqual(max(s["step_ms"] for s in samples), 33.334)
+        for actor in range(5):
+            phases = [s["phases"][actor] for s in samples if len(s["phases"]) == 5]
+            self.assertTrue(any(x is not None and 0.4 < x < 0.6 for x in phases), actor)
+            for a, b in zip(phases, phases[1:]):
+                if a is not None and b is not None:
+                    self.assertLessEqual(b - a, 0.03, actor)
+
+    @model_generation.local
     def test_lineup_readback_holds_and_resumes_the_presentation_clock(self):
         self._check_review_clock()
 
@@ -2188,9 +2216,20 @@ class Native3DProcesses(ProcessTestCase):
             "--women", "--family", "Warrior", "--outfit", "leotard",
             "--jump", "--capture-every", "0.5", "--capture", captures,
             "--capture-warmup", "2",
-        ] + ([] if hz is None else ["--review-step-hz", str(hz)]), executable=executable, extra_env={"RUST_LOG": "info"})
+        ] + ([] if hz is None else ["--review-step-hz", str(hz)]), executable=executable,
+            extra_env={"RUST_LOG": "info", "TOR_LINEUP_TIMING": "1"})
         self.assertEqual(window.child.wait(timeout=180), 0)
         log = window.stdout_path.read_text(encoding="utf-8")
+        timings = self.lineup_timings(log)
+        if hz is None and "device_type: Cpu" not in log:
+            self.assert_jump_progress(timings)
+        self.assertTrue(timings, "expected renderer completion and jump phase samples")
+        self.assertTrue(any(row["held"] for row in timings))
+        self.assertTrue(any(not row["held"] and (row["gap_ms"] or 0) > 0 for row in timings))
+        for a, b in zip(timings, timings[1:]):
+            if b["held"]:
+                self.assertEqual(a["phases"], b["phases"])
+                self.assertEqual(b["step_ms"], 0)
         events = re.findall(r"Review capture clock (held|resumed) at (\d+) ns", log)
         self.assertGreaterEqual(len(events), 4, log[-2000:])
         if hz is not None:

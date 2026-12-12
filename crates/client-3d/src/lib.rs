@@ -353,8 +353,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         return Ok(());
     }
     if bestiary {
-        bestiary::run(diagnostics);
-        return Ok(());
+        return bestiary::run(diagnostics);
     }
     let render_profile = render_profile::RenderProfile::from_environment()?;
     let connection = connect

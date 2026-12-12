@@ -173,9 +173,16 @@ and stops it on exit. Other options:
   for side and rear views, and `--jump --capture-every 0.5` for motion.
   These are initial study interpretations: accessory completeness and visual
   fidelity still require review against the supplied studies.
-  Lineup capture deadlines use real time and wait for each GPU readback.
-  Slow frames stop at each camera and family boundary so no view is skipped;
-  creature animation retains its capped timestep.
+  Ordinary lineups use real-time deadlines. Hardware jump previews advance
+  the pose and lineup together by at most 1/30 second per update. A stall
+  stretches the preview so a character cannot miss a jump cue. Explicit
+  review steps and software rendering keep their existing clocks.
+  Each capture holds its pose during GPU readback. A bounded background
+  worker writes lineup PNGs and finishes before the process exits.
+  Set TOR_LINEUP_TIMING=1 to log one 3d_lineup_frame JSON record per render
+  with the renderer completion gap in ms (null on the first frame), animation
+  step, pause flag and each actor's jump phase (null outside a jump). This
+  measures the renderer schedule, not the operating system's display queue.
   Automatic wardrobe cycling follows that same presented lineup clock, so slow
   model rebuilds and readbacks do not skip through outfits between captures.
 - Independent equipment preview: repeat `--wear helm`, `--wear boots`, and

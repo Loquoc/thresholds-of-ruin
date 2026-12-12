@@ -24,6 +24,8 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 mod tests;
+mod timing;
+mod writer;
 
 const PEOPLE: [&str; 10] = [
     "Warrior",
@@ -307,8 +309,11 @@ struct Director {
     study_time: f32,
 }
 
-pub fn run(diagnostics: Diagnostics) {
+pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     let mut app = App::new();
+    let worker = (diagnostics.lineups && diagnostics.capture.is_some())
+        .then(|| writer::Writer::start(&mut app))
+        .transpose()?;
     if let Some(hz) = diagnostics.review_step_hz {
         app.insert_resource(
             crate::review_clock::ReviewStep::new(hz).expect("validated review rate"),
@@ -349,6 +354,7 @@ pub fn run(diagnostics: Diagnostics) {
         },
     )
     .init_resource::<Lineup>()
+    .add_systems(Startup, configure_jump_clock)
     .add_systems(
         Update,
         (
@@ -371,7 +377,19 @@ pub fn run(diagnostics: Diagnostics) {
     app.add_plugins(crate::render_profile::plugin(
         crate::render_profile::RenderProfile::from_environment().expect("render profile"),
     ));
-    app.run();
+    if app.world().resource::<Diagnostics>().lineups
+        && std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1")
+    {
+        timing::install(&mut app);
+    }
+    let exit = app.run();
+    if let Some(worker) = worker {
+        worker.join().map_err(|_| "Lineup PNG worker panicked")??;
+    }
+    if exit.is_error() {
+        return Err("Bestiary exited with an error".into());
+    }
+    Ok(())
 }
 
 fn spot(row: usize, i: usize) -> Vec3 {
@@ -943,6 +961,7 @@ fn perform(
 /// `--fallen-lineups` reuses those individuals in their settled corpse poses.
 #[derive(Resource, Default)]
 struct Lineup {
+    bounded_jump: bool,
     elapsed: f32,
     shown: Option<usize>,
     group: Vec<Entity>,
@@ -951,6 +970,25 @@ struct Lineup {
     fallen_bounds: Vec<(Vec3, Vec3)>,
     /// When the next `--capture-every` motion frame is due.
     next_motion: f32,
+}
+
+/// Use the same bounded step for pose advancement and jump cues. Spending
+/// a startup stall in one step can cross a whole 100 ms launch window.
+/// Keep explicit review steps and slow software capture deadlines unchanged.
+fn configure_jump_clock(
+    diagnostics: Res<Diagnostics>,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
+    mut time: ResMut<Time<Virtual>>,
+    mut state: ResMut<Lineup>,
+) {
+    if diagnostics.lineups
+        && diagnostics.jump
+        && diagnostics.review_step_hz.is_none()
+        && !adapter.is_some_and(|a| a.device_type == wgpu_types::DeviceType::Cpu)
+    {
+        time.set_max_delta(std::time::Duration::from_secs_f64(1.0 / 30.0));
+        state.bounded_jump = true;
+    }
 }
 
 /// Seconds each line-up stands before the next.
@@ -1025,7 +1063,7 @@ fn lineup(
         diagnostics.capture.as_ref().and(diagnostics.capture_every),
     );
     if pending.is_empty() {
-        let delta = if diagnostics.review_step_hz.is_some() {
+        let delta = if state.bounded_jump || diagnostics.review_step_hz.is_some() {
             presentation.delta_secs()
         } else {
             time.delta_secs()
@@ -1196,7 +1234,7 @@ fn lineup(
                 );
                 commands
                     .spawn(Screenshot::primary_window())
-                    .observe(save_to_disk(path));
+                    .observe(writer::save(path));
                 requested_named = true;
             }
         }
@@ -1218,7 +1256,7 @@ fn lineup(
             ));
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(path));
+                .observe(writer::save(path));
         }
     }
 }

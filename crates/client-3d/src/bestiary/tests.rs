@@ -24,6 +24,39 @@ fn lineup_app() -> App {
 }
 
 #[test]
+fn jumping_lineup_keeps_cues_and_pose_steps_together_after_a_stall() {
+    let mut app = lineup_app();
+    {
+        let mut diagnostics = app.world_mut().resource_mut::<Diagnostics>();
+        diagnostics.jump = true;
+        diagnostics.capture = None;
+    }
+    app.add_systems(Startup, configure_jump_clock);
+    app.add_systems(
+        Update,
+        (lineup_jumps, creatures::animate).chain().after(lineup),
+    );
+    let mut seen = [false; 5];
+    for _ in 0..44 {
+        app.update();
+        let world = app.world();
+        let state = world.resource::<Lineup>();
+        let clock = world.resource::<Time<Virtual>>();
+        assert!(clock.delta_secs() <= 0.033334);
+        assert!((state.elapsed - clock.elapsed_secs()).abs() < 1e-5);
+        for (index, actor) in state.group.iter().enumerate() {
+            if let Some((Move::Jump, phase)) = world.get::<Anim>(*actor).unwrap().action {
+                if !seen[index] {
+                    assert!(phase < 0.03, "actor {index} entered at {phase}");
+                }
+                seen[index] = true;
+            }
+        }
+    }
+    assert_eq!(seen, [true; 5]);
+}
+
+#[test]
 fn slow_lineup_frames_request_the_first_view_without_waiting_on_clamped_animation_time() {
     let mut app = lineup_app();
     for _ in 0..3 {
