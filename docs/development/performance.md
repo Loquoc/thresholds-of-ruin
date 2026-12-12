@@ -2397,6 +2397,60 @@ copies are unchanged, and the region map changes only together with the
 entries, under the same lock. These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Real-server session costs and the allocator
+
+The direct `active_mob_bench` does not run the session layer. To see the stock
+server's own costs, the release `tor-server` from `5fb1efa` ran under callgrind
+for 12 real headless moves on the active-mobs workload (a diagnostic driver,
+not the acceptance driver, because callgrind exceeds its 30-second waits).
+`Service::step` took 6.33B instructions: 5.0B in the engine's intention
+execution, matching the direct bench's profile, and 0.96B (15%) in
+`action_result_update`, the per-action client update. Every AI turn commits
+twice, once to admit its decision and once to execute it, and each commit
+rebuilds the connected player's semantic observation (0.41B) and captures
+outcome facts (0.20B). Software SHA-256 also appears prominently, but the
+measurement host has SHA-NI and `sha2` detects it at run time; callgrind hides
+the feature, so that cost is not representative.
+
+Two exact changes reduce the per-action update:
+
+- **Door discovery.** Outcome capture compared each newly visible door with the
+  cell's earlier state through a sorted map of every earlier visible cell,
+  built on every action. It now indexes only the keys of cells that are doors
+  now, keeping the last earlier cell with each key as before. A test pins the
+  previous behavior for known doors, unseen cells, open floor, shared doors and
+  repeated earlier keys.
+- **Cell key memo hashing.** The per-observer memo of opaque cell keys used the
+  keyed default hasher. It now uses an unkeyed multiply-rotate hasher: its keys
+  are the observer's own visible cells, and the memo is only probed and pruned,
+  never iterated into output.
+
+On the same 12 moves `Service::step` fell from 6.33B to 6.08B (−3.9%):
+`action_update` from 0.86B to 0.61B, the semantic observation from 0.41B to
+0.35B and cell keys from 0.15B to 0.08B, while engine execution was unchanged.
+
+The engine's remaining per-command cost is diffuse but allocation-heavy. With
+the release bench binary from `5fb1efa` run alternately under glibc and with
+jemalloc preloaded (`LD_PRELOAD`, no code change; three to four rounds each on
+the same container):
+
+| Variant | AI command p50 | Player cycle p50 | Workload p50 |
+| --- | ---: | ---: | ---: |
+| jemalloc | −12.2% | −10.4% | −11.5% |
+| glibc `tcache_count=4096` | −2.9% | −2.4% | −3.5% |
+| glibc larger mmap/trim thresholds | +0.2% | +1.9% | −0.9% |
+
+Freeing replaced history on a background thread was also tried: each
+publication handed its old rewind history and game to a reclaim thread. Under
+glibc it was slower (AI command p50 +10.9%, player cycle +9.3%, projection
+roughly doubled), because frees from another thread return memory to the
+arena the command thread then cannot reuse locally. With jemalloc the same
+change gave −18.4% AI command and −16.3% player cycle against glibc without it.
+Neither is adopted: a different global allocator is a new runtime dependency,
+which needs the maintainer's authorization, and the reclaim thread only pays
+with such an allocator. jemalloc does not support the MSVC Windows target, so
+a portable choice would be mimalloc, which needs its own measurement.
+
 ### Population checkpoint size regression
 
 The deterministic

@@ -1014,11 +1014,23 @@ fn discovery_facts(
             facts.push(OutcomeFact::TrapDiscovered { family });
         }
     }
-    let old: BTreeMap<_, _> = before
+    // Only cells that are doors now need their earlier state: index just those
+    // keys, keeping the last earlier cell with each, rather than every cell.
+    let wanted: BTreeSet<_> = after
         .visible_cells
         .iter()
-        .map(|cell| (&cell.key, cell))
+        .filter(|cell| cell.door.is_some())
+        .map(|cell| &cell.key)
         .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let mut old = BTreeMap::new();
+    for cell in &before.visible_cells {
+        if wanted.contains(&cell.key) {
+            old.insert(&cell.key, cell);
+        }
+    }
     let mut discovered = BTreeSet::new();
     for cell in &after.visible_cells {
         if let Some(door) = &cell.door {
@@ -1584,6 +1596,74 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_door_is_discovered_only_where_its_cell_was_a_plain_wall() {
+        let cell = |key: &str, wall: bool, door: Option<u8>| OutcomeCell {
+            key: key.into(),
+            wall,
+            door: door.map(|id| OutcomeDoor {
+                position: Position { x: 1, y: 0, z: 0 },
+                id: DoorTarget::from_digest([id; 32]),
+                open: false,
+                name: "door".into(),
+            }),
+            trap: None,
+        };
+        let stamp = EventProvenance {
+            batch: 1,
+            through: 0,
+        };
+        let discoveries = |before: Vec<OutcomeCell>, after: Vec<OutcomeCell>| {
+            let mut old = OutcomeObservation::from(&observation());
+            old.visible_cells = before;
+            let mut new = old.clone();
+            new.visible_cells = after;
+            OutcomeFacts::capture_compact_causal(&old, &new, None, stamp, stamp)
+                .unwrap()
+                .facts
+                .iter()
+                .filter(|fact| matches!(fact, OutcomeFact::DoorDiscovered))
+                .count()
+        };
+        // Already a door, not seen before, and open floor: none is a discovery.
+        assert_eq!(
+            discoveries(
+                vec![cell("known", true, Some(1)), cell("floor", false, None)],
+                vec![
+                    cell("known", true, Some(1)),
+                    cell("unseen", true, Some(2)),
+                    cell("floor", true, Some(3)),
+                ],
+            ),
+            0
+        );
+        // Two plain walls revealing one door count once; another door counts too.
+        assert_eq!(
+            discoveries(
+                vec![
+                    cell("a", true, None),
+                    cell("b", true, None),
+                    cell("c", true, None),
+                ],
+                vec![
+                    cell("a", false, Some(4)),
+                    cell("b", false, Some(4)),
+                    cell("c", false, Some(5)),
+                ],
+            ),
+            2
+        );
+        // The last earlier cell with a key is the one compared.
+        let repeated = |first, last| {
+            discoveries(
+                vec![cell("same", true, first), cell("same", true, last)],
+                vec![cell("same", false, Some(6))],
+            )
+        };
+        assert_eq!(repeated(Some(7), None), 1);
+        assert_eq!(repeated(None, Some(7)), 0);
     }
 
     #[test]

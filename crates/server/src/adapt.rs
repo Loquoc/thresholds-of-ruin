@@ -1659,7 +1659,41 @@ pub(crate) struct CellKeys {
     salt: String,
     actor: u64,
     generation: u64,
-    keys: std::collections::HashMap<w::Location, (u64, String)>,
+    keys: std::collections::HashMap<
+        w::Location,
+        (u64, String),
+        std::hash::BuildHasherDefault<CellHasher>,
+    >,
+}
+
+/// Unkeyed multiply-rotate hashing (the "Fx" scheme) for the cell key memo.
+/// Its keys are one observer's own visible cells, and the memo is only probed
+/// and pruned, never iterated into output, so a keyed hash buys nothing here.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CellHasher(u64);
+impl CellHasher {
+    const SEED: u64 = 0xf135_7aea_2e62_a9c5;
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
+    }
+}
+impl std::hash::Hasher for CellHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.add(u64::from_le_bytes(word));
+        }
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.add(value);
+    }
+    fn write_i32(&mut self, value: i32) {
+        self.add(u64::from(value as u32));
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 #[cfg(test)]
@@ -1765,6 +1799,26 @@ mod cell_key_tests {
         w::Location {
             region: w::RegionId(3),
             position: w::Position { x, y: 2, z: 0 },
+        }
+    }
+
+    #[test]
+    fn the_cell_memo_hash_separates_every_nearby_cell_and_region() {
+        use std::hash::BuildHasher;
+        let hasher = std::hash::BuildHasherDefault::<CellHasher>::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for region in 1..=3 {
+            for x in -6..=6 {
+                for y in -6..=6 {
+                    for z in -1..=1 {
+                        let location = w::Location {
+                            region: w::RegionId(region),
+                            position: w::Position { x, y, z },
+                        };
+                        assert!(seen.insert(hasher.hash_one(location)), "{location:?}");
+                    }
+                }
+            }
         }
     }
 
