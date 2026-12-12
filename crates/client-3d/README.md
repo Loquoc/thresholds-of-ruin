@@ -309,7 +309,7 @@ machinery for one.
 
 | Profile | Used by | What it does |
 | --- | --- | --- |
-| `full` | Desktop, by default | Every effect, drawn exactly as before profiles existed |
+| `full` | Desktop, by default | Every effect, with staggered cloak fitting on distant idle NPCs in play |
 | `low` | The [experimental Android client](android/README.md) | Half-size picture that shrinks further under load, baked rock noise, matte rock lighting, no ambient occlusion, bloom or shadows, serial scheduling, paced cloak fitting |
 
 Developers can pick a profile and override single settings with
@@ -324,8 +324,17 @@ An unknown name, setting or value stops the client with an error.
 | `lighting` | `full`, `diffuse` | Light the rock with the engine's full model, or as a matte surface without highlights |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
-| `cloaks` | 0 or more | 0 fits every cloak every frame; otherwise one wearer is fitted every that many frames, wearers taking turns |
+| `cloaks` | `auto` or a nonnegative integer | Desktop uses `auto`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
+
+In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
+than ten body heights from the camera (at least ten world units). It skips
+at most two consecutive frames and fits again once 100 ms has elapsed.
+The player's cloak, nearby actors, movement, actions and reactions keep
+full-rate fitting. All poses and drape joints still advance every frame.
+The frame report totals wearer-frames in `cloak_wearer_frames` and those
+scheduled for fitting in `cloak_fit_frames`. A scheduled fit may reuse a
+cached result. Use `full,cloaks=0` as the full-rate reference.
 
 `TOR_RENDER_REPORT=5` logs a `render-report` line every five seconds with the
 frame rate, mean and slowest frame, time spent in the game's own update, the

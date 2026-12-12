@@ -1803,6 +1803,11 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(window.child.wait(timeout=40), 0)
         self.assertEqual(report["creatures"], 101)
         self.assertEqual(report["posed_rigs"], 101)
+        self.assertGreater(report["cloak_wearer_frames"], 0)
+        self.assertGreater(report["cloak_fit_frames"], 0)
+        self.assertLessEqual(report["cloak_fit_frames"], report["cloak_wearer_frames"])
+        if not os.environ.get("TOR_RENDER_PROFILE"):
+            self.assertLess(report["cloak_fit_frames"], report["cloak_wearer_frames"])
         self.assertGreater(report["frames"], 0)
         self.assertEqual(report["frustum_creatures"], {
             "min": 101, "max": 101, "sampled_frames": report["frames"], "unavailable_frames": 0,
@@ -2450,6 +2455,7 @@ class Native3DProcesses(ProcessTestCase):
             ], executable=executable)
             frame = self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
             self.assertGreater(frame["visible_cells"], 0, "dark body awareness still discloses geometry")
+            self.assertIs(frame["torch_visible"], lit)
             if lit:
                 self.assertGreater(frame["lit_cells"], 0)
                 self.assertGreater(frame["active_point_lights"], 0, "lit positive control must retain artistic lights")

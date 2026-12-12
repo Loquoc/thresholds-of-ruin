@@ -478,7 +478,7 @@ pub(super) fn follow_actors(
 pub(super) fn torch_flicker(
     time: Res<Time>,
     mut game: ResMut<Game>,
-    mut torch: Query<&mut PointLight, With<Torch>>,
+    mut torch: Query<(&mut PointLight, &mut Visibility), With<Torch>>,
 ) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
@@ -499,11 +499,18 @@ pub(super) fn torch_flicker(
     }
     let red = game.hurt / 0.35;
     let flicker = 1.0 + 0.06 * (t * 11.0).sin() + 0.04 * (t * 23.7).sin() + 0.03 * (t * 5.3).cos();
-    if let Ok(mut light) = torch.single_mut() {
+    if let Ok((mut light, mut visibility)) = torch.single_mut() {
         let lit = game
             .view
             .as_ref()
             .is_some_and(|view| lighting::is_lit(view, view.feet));
+        // A visible point light can still enter clustering and shadow passes
+        // at zero intensity. Keep the profile's shadow policy across relighting.
+        visibility.set_if_neq(if lit {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
         light.intensity = if lit {
             260_000.0 * flicker * (1.0 + red)
         } else {

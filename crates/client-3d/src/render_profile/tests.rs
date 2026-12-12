@@ -15,7 +15,7 @@ fn full_keeps_every_effect_and_the_original_rock() {
             antialiasing: true,
             shadows: true,
             scheduling: Scheduling::Parallel,
-            cloak_interval: 0,
+            cloak_interval: None,
             pin_threads: false,
         }
     );
@@ -23,13 +23,26 @@ fn full_keeps_every_effect_and_the_original_rock() {
 }
 
 #[test]
-fn the_desktop_default_draws_as_it_did_before_profiles() {
+fn the_desktop_default_keeps_full_effects_and_automatic_cloak_fitting() {
     assert_eq!(RenderProfile::for_platform(false), RenderProfile::full());
 }
 
 #[test]
 fn android_defaults_to_the_low_profile() {
     let low = RenderProfile::for_platform(true);
+    assert_eq!(low.cloak_interval, Some(2));
+    assert_eq!(
+        RenderProfile::parse(true, "cloaks=auto")
+            .unwrap()
+            .cloak_interval,
+        None
+    );
+    assert_eq!(
+        RenderProfile::parse(false, "cloaks=0")
+            .unwrap()
+            .cloak_interval,
+        Some(0)
+    );
     assert_eq!(low, RenderProfile::low());
     assert!(low.scale < 1.0 && low.adaptive_scale);
     assert!(!low.ambient_occlusion && !low.bloom && !low.shadows);
@@ -65,7 +78,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             antialiasing: false,
             shadows: true,
             scheduling: Scheduling::Parallel,
-            cloak_interval: 3,
+            cloak_interval: Some(3),
             pin_threads: false,
         })
     );

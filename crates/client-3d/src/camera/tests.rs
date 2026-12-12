@@ -2,6 +2,57 @@ use super::*;
 use bevy::asset::{AssetEvent, AssetPlugin};
 
 #[test]
+fn dark_torch_leaves_light_visibility_and_recovers_without_changing_shadow_policy() {
+    for shadows_enabled in [true, false] {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Game>()
+            .add_systems(Update, torch_flicker);
+        let torch = app
+            .world_mut()
+            .spawn((
+                Torch,
+                PointLight {
+                    shadows_enabled,
+                    ..default()
+                },
+            ))
+            .id();
+        for lit in [true, false, true] {
+            let mut view = crate::test_support::view(1);
+            view.visible.push(tor_protocol::CellView {
+                key: "foot".into(),
+                position: view.feet,
+                wall: false,
+                lit,
+                door: None,
+                trap: None,
+                stairs_up: false,
+                stairs_down: false,
+                material: String::new(),
+                asset: None,
+                object_presentation: None,
+                place_hint: false,
+                style: None,
+                visible_faces: 0,
+                face_overrides: vec![],
+            });
+            app.world_mut().resource_mut::<Game>().view = Some(view);
+            app.update();
+            let light = app.world().get::<PointLight>(torch).unwrap();
+            assert_eq!(light.shadows_enabled, shadows_enabled);
+            assert_eq!(light.intensity > 0.0, lit);
+            let expected = if lit {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            assert_eq!(app.world().get::<Visibility>(torch), Some(&expected));
+        }
+    }
+}
+
+#[test]
 fn observer_interpolates_a_neighbor_and_places_a_coalesced_or_cross_floor_move() {
     let start = stand(IVec3::ZERO);
     let neighbor = stand(IVec3::X);

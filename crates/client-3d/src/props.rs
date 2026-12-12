@@ -2918,6 +2918,13 @@ impl Builder {
         self.positions.shrink_to_fit();
         self.normals.shrink_to_fit();
         self.colors.shrink_to_fit();
+        // First occurrences are numbered densely from zero. Choose the width
+        // after sharing vertices, even when the triangle stream itself is long.
+        let indices = if unique_count <= usize::from(u16::MAX) + 1 {
+            Indices::U16(indices.into_iter().map(|index| index as u16).collect())
+        } else {
+            Indices::U32(indices)
+        };
         let reuse_ms = started
             .map(|time| time.elapsed().as_secs_f64() * 1000.0 - color_done_ms.unwrap_or(0.0));
         let mesh = Mesh::new(
@@ -2927,15 +2934,16 @@ impl Builder {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
-        .with_inserted_indices(Indices::U32(indices));
+        .with_inserted_indices(indices);
         if let Some(started) = started {
             let total_ms = started.elapsed().as_secs_f64() * 1000.0;
             eprintln!(
-                "3d_mesh_finish vertices={count} unique_vertices={unique_count} smooth={} ms={total_ms:.3} soften_ms={:.3} reuse_ms={:.3} color_mesh_ms={:.3}",
+                "3d_mesh_finish vertices={count} unique_vertices={unique_count} smooth={} ms={total_ms:.3} soften_ms={:.3} reuse_ms={:.3} color_mesh_ms={:.3} index_bytes={}",
                 self.smooth,
                 soften_ms.unwrap_or(0.0),
                 reuse_ms.unwrap_or(0.0),
                 total_ms - soften_ms.unwrap_or(0.0) - reuse_ms.unwrap_or(0.0),
+                mesh.get_index_buffer_bytes().unwrap().len(),
             );
         }
         Some(mesh)
@@ -2945,6 +2953,26 @@ impl Builder {
 #[cfg(test)]
 mod scoped_opacity_tests {
     use super::*;
+
+    #[test]
+    fn upload_uses_the_smallest_lossless_index_width_after_vertex_sharing() {
+        for distinct in [65_537usize, 65_536, 3] {
+            let mut b = Builder::default();
+            let count = 65_538;
+            for i in 0..count {
+                b.positions.push([(i % distinct) as f32, 0., 0.]);
+                b.normals.push(Vec3::Y.to_array());
+                b.colors.push([1.; 4]);
+                b.shades.push(1.);
+            }
+            let mesh = b.finish().unwrap();
+            let indices = mesh.indices().unwrap();
+            assert_eq!(mesh.count_vertices(), distinct);
+            assert!(indices.iter().eq((0..count).map(|i| i % distinct)));
+            let width = if distinct > 65_536 { 4 } else { 2 };
+            assert_eq!(mesh.get_index_buffer_bytes().unwrap().len(), count * width);
+        }
+    }
 
     #[test]
     fn glass_opacity_preserves_other_geometry_and_survives_mesh_upload() {

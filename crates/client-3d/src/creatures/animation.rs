@@ -95,6 +95,8 @@ impl CloakPacing {
 #[derive(Resource, Default, Debug, PartialEq)]
 pub(crate) struct MotionProfile {
     pub rigs: usize,
+    pub cloak_wearers: usize,
+    pub cloak_fits: usize,
     pub phases: [std::time::Duration; 4],
     pub hair_phases: [std::time::Duration; 4],
 }
@@ -115,6 +117,26 @@ pub struct HairScheduling<'w, 's> {
     camera: Query<'w, 's, &'static GlobalTransform, crate::portrait::ExplorationCamera>,
     solving: Option<Res<'w, super::hair_budget::HairSolving>>,
     cloaks: Option<ResMut<'w, CloakPacing>>,
+    render: Option<Res<'w, crate::render_profile::RenderProfile>>,
+    idle_slot: Local<'s, u32>,
+}
+
+/// A distant resting figure barely stirs. Stagger the costly mesh fit while
+/// the joint swing and pose continue every frame. Bound the wait even if
+/// adding or removing wearers changes the scheduling order.
+fn fit_idle_cloak(anim: &mut Anim, eligible: bool, slot: bool, elapsed: f32) -> bool {
+    if !eligible {
+        anim.idle_cloak_wait = None;
+        return true;
+    }
+    if let Some((skips, wait)) = anim.idle_cloak_wait {
+        if !slot && skips < 2 && wait + elapsed < 0.1 {
+            anim.idle_cloak_wait = Some((skips + 1, wait + elapsed));
+            return false;
+        }
+    }
+    anim.idle_cloak_wait = Some((0, 0.0));
+    true
 }
 
 type AnimatedRig<'a> = (
@@ -163,6 +185,12 @@ pub fn animate(
     // distance from the camera; solved together once every pose is set.
     let mut wearers = Vec::new();
     let mut cloaked = 0;
+    let auto = scheduling
+        .render
+        .as_deref()
+        .is_some_and(|p| p.cloak_interval.is_none());
+    let slot = *scheduling.idle_slot;
+    *scheduling.idle_slot = (slot + 1) % 3;
     let mut parked_jobs = 0;
     for (mut rig, mut anim, root, body, parked) in &mut rigs {
         // Actor roots are unparented. Their current Transform already includes
@@ -285,11 +313,34 @@ pub fn animate(
             }
             continue;
         }
-        let fit_cloaks = rig.cloaks.is_empty()
-            || scheduling.cloaks.as_ref().is_none_or(|pacing| {
-                cloaked += 1;
-                pacing.fits(cloaked - 1)
-            });
+        let fit_cloaks = if rig.cloaks.is_empty() {
+            true
+        } else {
+            let ordinal = cloaked;
+            cloaked += 1;
+            if let Some(pacing) = &scheduling.cloaks {
+                pacing.fits(ordinal)
+            } else if auto {
+                let eligible = body.zip(eye).is_some_and(|(body, eye)| {
+                    !body.own && eye.distance_squared(at) > (10.0 * body.height.max(1.0)).powi(2)
+                }) && !placed
+                    && !moving
+                    && delta.y.abs() <= 0.001
+                    && turn.abs() < 0.01
+                    && anim.speed < 0.005
+                    && anim.contacts.blend < 0.01
+                    && anim.action.is_none()
+                    && anim.hurt.is_none()
+                    && anim.dodge.is_none()
+                    && anim.dead.is_none()
+                    && anim.fallen == 0.0
+                    && anim.rest > 0.99
+                    && (fun == 0.0 || antic(&anim).0 == 0.0);
+                fit_idle_cloak(&mut anim, eligible, ordinal % 3 == slot, elapsed)
+            } else {
+                true
+            }
+        };
         let hair = present_pose(
             &mut rig,
             &mut anim,
@@ -431,6 +482,10 @@ fn present_pose(
 ) -> Option<Affine3A> {
     if let Some(profile) = profile.as_deref_mut() {
         profile.rigs += 1;
+        if !rig.cloaks.is_empty() {
+            profile.cloak_wearers += 1;
+            profile.cloak_fits += usize::from(fit_cloaks);
+        }
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let pose = pose(rig, anim, fun, dt, supported, moving);
@@ -5232,6 +5287,20 @@ mod cloak_pacing_tests {
     use super::CloakPacing;
 
     #[test]
+    fn idle_fit_deadlines_survive_slot_churn_and_slow_frames() {
+        let mut anim = super::Anim::new(3, bevy::prelude::Vec3::ZERO);
+        let mut advance = |eligible, dt| super::fit_idle_cloak(&mut anim, eligible, false, dt);
+        assert!(advance(true, 0.016));
+        assert!(!advance(true, 0.016));
+        assert!(!advance(true, 0.016));
+        assert!(advance(true, 0.016));
+        assert!(!advance(true, 0.060));
+        assert!(advance(true, 0.060));
+        assert!(advance(false, 0.016));
+        assert!(advance(true, 0.016));
+    }
+
+    #[test]
     fn an_interval_of_zero_fits_every_wearer_every_frame() {
         let mut pacing = CloakPacing::every(0);
         for _ in 0..5 {
@@ -5316,6 +5385,92 @@ mod profile_tests {
     use super::*;
 
     #[test]
+    fn distant_idle_cloaks_share_work_without_skipping_visible_motion() {
+        let model = CreatureModel::Human;
+        let (mut app, root) =
+            crate::creatures::rogue_tests::animate_look(Look::of(model, 9), 2, |_| Vec3::ZERO);
+        app.init_resource::<MotionProfile>();
+        app.insert_resource(crate::render_profile::RenderProfile::full());
+        let world = app.world_mut();
+        let camera = world
+            .spawn((Camera3d::default(), GlobalTransform::from_xyz(0., 0., 34.)))
+            .id();
+        let label = world.spawn_empty().id();
+        let ring = world.spawn_empty().id();
+        world.entity_mut(root).insert(crate::ActorBody {
+            appearance_seed: None,
+            appearance_key: String::new(),
+            model,
+            wearing: default(),
+            hostile: false,
+            goal: Vec3::ZERO,
+            walk: default(),
+            own: false,
+            label,
+            ring,
+            name: String::new(),
+            height: 1.8,
+        });
+        let fits = |app: &mut App| {
+            app.update();
+            let p = app.world().resource::<MotionProfile>();
+            assert_eq!((p.rigs, p.cloak_wearers), (1, 1));
+            p.cloak_fits
+        };
+        assert_eq!(fits(&mut app), 1, "fit on entering distant idle");
+        let history: Vec<_> = (0..12).map(|_| fits(&mut app)).collect();
+        assert!(
+            history.windows(3).all(|w| w.contains(&1)),
+            "bounded wait: {history:?}"
+        );
+        assert!(
+            history.iter().sum::<usize>() <= 5,
+            "idle budget: {history:?}"
+        );
+        app.insert_resource(
+            crate::render_profile::RenderProfile::parse(false, "full,cloaks=0").unwrap(),
+        );
+        assert!(
+            (0..4).all(|_| fits(&mut app) == 1),
+            "explicit full-rate reference"
+        );
+        app.insert_resource(crate::render_profile::RenderProfile::full());
+        app.world_mut()
+            .get_mut::<Anim>(root)
+            .unwrap()
+            .snap(Vec3::ZERO);
+        assert_eq!(fits(&mut app), 1, "re-entry");
+        app.world_mut()
+            .get_mut::<crate::ActorBody>(root)
+            .unwrap()
+            .own = true;
+        assert!((0..4).all(|_| fits(&mut app) == 1), "player");
+        app.world_mut()
+            .get_mut::<crate::ActorBody>(root)
+            .unwrap()
+            .own = false;
+        *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() = GlobalTransform::IDENTITY;
+        assert!((0..4).all(|_| fits(&mut app) == 1), "close-up");
+        *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
+            GlobalTransform::from_xyz(0., 0., 34.);
+        app.world_mut().get_mut::<Anim>(root).unwrap().hit(0.0);
+        assert!((0..4).all(|_| fits(&mut app) == 1), "hurt");
+        for i in 1..35 {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z = i as f32 * 0.03;
+            assert_eq!(fits(&mut app), 1, "walking");
+        }
+        app.world_mut()
+            .get_mut::<Anim>(root)
+            .unwrap()
+            .die(false, 0.0);
+        assert!((0..4).all(|_| fits(&mut app) == 1), "death");
+    }
+
+    #[test]
     fn uneven_samples_recover_constant_acceleration_after_two_intervals() {
         let mut history = None;
         let mut t = 0.0;
@@ -5353,6 +5508,8 @@ mod profile_tests {
             .init_resource::<Assets<Mesh>>()
             .insert_resource(MotionProfile {
                 rigs: 9,
+                cloak_wearers: 1,
+                cloak_fits: 1,
                 phases: [std::time::Duration::from_secs(1); 4],
                 hair_phases: [std::time::Duration::from_secs(1); 4],
             })

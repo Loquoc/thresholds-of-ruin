@@ -28,6 +28,8 @@ pub(crate) struct FrameStats {
     motion_ms: [f64; 4],
     hair_ms: [f64; 4],
     rigs: usize,
+    cloak_wearer_frames: u64,
+    cloak_fit_frames: u64,
 }
 
 impl FrameStats {
@@ -42,6 +44,8 @@ impl FrameStats {
             motion_ms: [0.0; 4],
             hair_ms: [0.0; 4],
             rigs: 0,
+            cloak_wearer_frames: 0,
+            cloak_fit_frames: 0,
         }
     }
 }
@@ -204,6 +208,8 @@ pub(crate) fn frame_stats(
                 *sum += phase.as_secs_f64() * 1000.0;
             }
             stats.rigs = motion.rigs;
+            stats.cloak_wearer_frames += motion.cloak_wearers as u64;
+            stats.cloak_fit_frames += motion.cloak_fits as u64;
         }
         return;
     }
@@ -235,6 +241,8 @@ pub(crate) fn frame_stats(
             "point_lights": drawn.lamps.iter().count(),
             "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadows_enabled).count(),
             "posed_rigs": stats.rigs,
+            "cloak_wearer_frames": stats.cloak_wearer_frames,
+            "cloak_fit_frames": stats.cloak_fit_frames,
             "motion_ms_per_frame": {
                 "pose": per_frame(stats.motion_ms)[0], "robes": per_frame(stats.motion_ms)[1],
                 "drapes": per_frame(stats.motion_ms)[2], "hair": per_frame(stats.motion_ms)[3],

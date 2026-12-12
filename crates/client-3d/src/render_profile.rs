@@ -74,9 +74,9 @@ pub(crate) struct RenderProfile {
     pub antialiasing: bool,
     pub shadows: bool,
     pub scheduling: Scheduling,
-    /// Zero fits every cloak every frame; otherwise see
-    /// [`CloakPacing`](crate::creatures::CloakPacing).
-    pub cloak_interval: u32,
+    /// None staggers distant idle NPCs. Some(0) forces full-rate fitting.
+    /// Positive intervals share one fit slot across all wearers.
+    pub cloak_interval: Option<u32>,
     /// Keep the game and render threads on the fastest cores, where the host
     /// can and the cores differ.
     pub pin_threads: bool,
@@ -95,7 +95,7 @@ impl RenderProfile {
             antialiasing: true,
             shadows: true,
             scheduling: Scheduling::Parallel,
-            cloak_interval: 0,
+            cloak_interval: None,
             pin_threads: false,
         }
     }
@@ -112,7 +112,7 @@ impl RenderProfile {
             antialiasing: true,
             shadows: false,
             scheduling: Scheduling::Serial,
-            cloak_interval: 2,
+            cloak_interval: Some(2),
             pin_threads: true,
         }
     }
@@ -179,7 +179,12 @@ impl RenderProfile {
                         _ => return Err(invalid()),
                     };
                 }
-                "cloaks" => profile.cloak_interval = value.parse().map_err(|_| invalid())?,
+                "cloaks" => {
+                    profile.cloak_interval = match value {
+                        "auto" => None,
+                        _ => Some(value.parse().map_err(|_| invalid())?),
+                    };
+                }
                 "pin" => profile.pin_threads = switch()?,
                 _ => return Err(format!("Unknown render setting `{key}`")),
             }
@@ -348,8 +353,8 @@ impl Plugin for ProfilePlugin {
                 });
             }
         }
-        if profile.cloak_interval > 0 {
-            app.insert_resource(crate::creatures::CloakPacing::every(profile.cloak_interval));
+        if let Some(interval) = profile.cloak_interval.filter(|&n| n > 0) {
+            app.insert_resource(crate::creatures::CloakPacing::every(interval));
         }
         if !(profile.ambient_occlusion && profile.bloom && profile.antialiasing) {
             app.add_systems(Last, cameras);
