@@ -4,6 +4,7 @@ use super::geometry::{
     snake_fang_rotation, snake_ground_height, snake_link, SnakeLivePath, BIRD_ANKLE, SNAKE,
     SNAKE_WARNING_LIFT,
 };
+use super::hair_contact::ContactDetail;
 use super::*;
 
 mod carriage;
@@ -96,6 +97,7 @@ impl CloakPacing {
 pub(crate) struct MotionProfile {
     pub rigs: usize,
     pub cloak_wearers: usize,
+    pub hair_chain_solves: u64,
     pub cloak_fits: usize,
     pub phases: [std::time::Duration; 4],
     pub hair_phases: [std::time::Duration; 4],
@@ -427,7 +429,12 @@ pub fn animate(
         );
         if let Some(frame) = hair {
             let distance = eye.map_or(0.0, |eye| eye.distance(root.translation));
-            wearers.push((rig, frame, distance));
+            let detail = if body.is_some_and(|b| !b.own && distance > 6.0 * b.height.max(1.0)) {
+                ContactDetail::Chains
+            } else {
+                ContactDetail::Surface
+            };
+            wearers.push((rig, frame, distance, detail));
         }
     }
     if let Some(pacing) = scheduling.cloaks.as_deref_mut() {
@@ -452,7 +459,7 @@ enum HairWork {
 /// Background hair: write the solves that have finished, then send the
 /// wearers that waited longest to the free workers (see `hair_budget`).
 fn solve_hair(
-    mut wearers: Vec<(Mut<Rig>, Affine3A, f32)>,
+    mut wearers: Vec<(Mut<Rig>, Affine3A, f32, ContactDetail)>,
     mut busy: usize,
     dt: f32,
     meshes: &mut Assets<Mesh>,
@@ -464,10 +471,11 @@ fn solve_hair(
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let waiting: Vec<_> = wearers
         .iter_mut()
-        .map(|(rig, _, distance)| {
+        .map(|(rig, _, distance, detail)| {
             let hair = rig.hair.as_mut().expect("only wearers of hair wait");
             if let Some(Some(solved)) = hair.receive(false) {
                 if let Some(profile) = profile.as_deref_mut() {
+                    profile.hair_chain_solves += u64::from(solved.detail == ContactDetail::Chains);
                     for (total, stage) in profile.hair_phases.iter_mut().zip(solved.stages()) {
                         *total += stage;
                     }
@@ -480,6 +488,7 @@ fn solve_hair(
             super::hair_budget::Waiting {
                 wait,
                 distance: *distance,
+                distant: *detail == ContactDetail::Chains,
             }
         })
         .collect();
@@ -487,12 +496,12 @@ fn solve_hair(
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default).thread_num();
     let timing = profile.is_some();
     for index in super::hair_budget::choose(&waiting, workers.saturating_sub(busy)) {
-        let (rig, frame, _) = &mut wearers[index];
+        let (rig, frame, _, detail) = &mut wearers[index];
         let hair = rig.hair.as_mut().expect("chosen wearers have hair");
         // A solve covers all the motion since the last one; the chain's
         // recovery is exponential in time, so it catches up.
         let step = hair.wait.min(super::hair_budget::MAX_STEP);
-        hair.send(*frame, step, timing);
+        hair.send(*frame, step, timing, *detail);
     }
     record_phase(&mut profile, 3, started);
 }
@@ -5627,6 +5636,7 @@ mod profile_tests {
             .insert_resource(MotionProfile {
                 rigs: 9,
                 cloak_wearers: 1,
+                hair_chain_solves: 1,
                 cloak_fits: 1,
                 phases: [std::time::Duration::from_secs(1); 4],
                 hair_phases: [std::time::Duration::from_secs(1); 4],

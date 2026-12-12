@@ -261,8 +261,13 @@ and stops it on exit. Other options:
 - In live play, fitting loose hair against the body runs on background threads:
   each wearer's hair keeps its last fitted shape between solves, and free workers
   go to the wearers that have waited longest, sooner the nearer they are to the
-  camera. Offline reviews, tests and benchmarks fit hair inline every frame, so
-  their results stay exact and deterministic.
+  camera. Beyond six body heights (minimum six world units), other characters
+  keep scalp pins and body-aware lock motion but skip per-face correction.
+  At most one distant fit starts per frame, chosen by wait and proximity.
+  Minor clipping is possible. The player, close views and initial fits keep
+  full contact. Frame stats count completed simplified fits in
+  `hair_chain_solves`. Offline reviews and model benchmarks keep full contact
+  inline. In the stage timings, constraint setup counts toward contact time.
 - `TOR_3D_CURSORS=DIR` saves the cursor icons, enlarged, for inspection
 - `TOR_3D_PROFILE_BUILD=1` enables local startup timings for model cache misses
   and scene construction phases, plus live/idle model-cache payload and evictions;
@@ -323,9 +328,19 @@ An unknown name, setting or value stops the client with an error.
 | `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
 | `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and base model materials |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
+| `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
+
+Live play uses three cascades by default. To isolate the shadow change
+compare `full,cascades=2` with `full` at the same camera distance.
+
+The startup bake reuses adjacent planes of the four-octave noise field.
+An independent reference checks every quantized value and slope byte.
+`directional_casters` in the frame report counts body mesh candidates per
+cascade at the last visibility update. A mesh may occur in multiple maps.
+The field is null without a unique active view and shadow-casting key.
 
 Detailed models sample grain and weave at each vertex's original position,
 interpolated across the visible surface. The pattern follows moving parts,
@@ -921,6 +936,8 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   leaf rosette. Rosette and stalk growths share a closed leaf blade whose
   breadth, arch, droop and rim color belong to the recipe. The rattlesnake rests in an extended S with its head and rattle raised,
   its rattle buzzing. A disguised xeroc remains the item the server discloses.
+- Smooth equine bodies project a coarser grid onto the same sculpt and refine
+  curves locally. Quagga retains dense sampling to resolve the coat stripes.
 - Quagga, Unicorn and Centaur share compact equine support dimensions: shorter
   cannons, distinct fore-knee and hind-hock landmarks, and a standing height
   derived from their broad planar hoof soles. Ribcage and haunch masses balance

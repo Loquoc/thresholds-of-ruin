@@ -40,6 +40,69 @@ pub(super) fn lattice() -> Vec<u8> {
     data
 }
 
+/// Every voxel between two lattice planes uses the same two bilinear
+/// samples. Expand each plane once, preserving the original x, y, z order
+/// of operations so lighting and the quantized slope channels stay identical.
+fn add_octave(field: &mut [f32], octave: usize, amplitude: f32) {
+    let cells = 16 << octave;
+    let offset = Vec3::new(37.0, 11.0, 5.0) * octave as f32;
+    let corner =
+        |x: usize, y: usize, z: usize| hash(Vec3::new(x as f32, y as f32, z as f32) + offset);
+    const PLANE: usize = SUMS * SUMS;
+    if cells == SUMS {
+        // Every final-octave texel lands exactly on a lattice point.
+        for (z, plane) in field.as_chunks_mut::<PLANE>().0.iter_mut().enumerate() {
+            for (y, row) in plane.as_chunks_mut::<SUMS>().0.iter_mut().enumerate() {
+                for (x, value) in row.iter_mut().enumerate() {
+                    *value += amplitude * corner(x, y, z);
+                }
+            }
+        }
+        return;
+    }
+
+    let spacing = SUMS / cells;
+    let axis: [_; SUMS] = std::array::from_fn(|i| {
+        let lo = i / spacing;
+        let t = (i % spacing) as f32 / spacing as f32;
+        (lo, (lo + 1) % cells, t * t * (3.0 - 2.0 * t))
+    });
+    let mut lattice = vec![0.0; cells * cells];
+    let mut expand = |z: usize, plane: &mut [f32]| {
+        for (y, row) in lattice.chunks_exact_mut(cells).enumerate() {
+            for (x, value) in row.iter_mut().enumerate() {
+                *value = corner(x, y, z);
+            }
+        }
+        for (row, &(y0, y1, ty)) in plane.as_chunks_mut::<SUMS>().0.iter_mut().zip(&axis) {
+            for (value, &(x0, x1, tx)) in row.iter_mut().zip(&axis) {
+                let across =
+                    |y: usize| lattice[y * cells + x0] * (1.0 - tx) + lattice[y * cells + x1] * tx;
+                *value = across(y0) * (1.0 - ty) + across(y1) * ty;
+            }
+        }
+    };
+
+    let mut near = vec![0.0; PLANE];
+    let mut far = vec![0.0; PLANE];
+    expand(0, &mut near);
+    let first = near.clone();
+    for (z, slab) in field.chunks_exact_mut(spacing * PLANE).enumerate() {
+        if z + 1 == cells {
+            far.copy_from_slice(&first);
+        } else {
+            expand(z + 1, &mut far);
+        }
+        // Each slab starts at a knot, so the first spacing weights repeat.
+        for (plane, &(_, _, tz)) in slab.as_chunks_mut::<PLANE>().0.iter_mut().zip(&axis) {
+            for ((value, &a), &b) in plane.iter_mut().zip(&near).zip(&far) {
+                *value += amplitude * (a * (1.0 - tz) + b * tz);
+            }
+        }
+        std::mem::swap(&mut near, &mut far);
+    }
+}
+
 /// Four octaves of value noise that repeat across the cube, each texel
 /// holding the sum and then its slope per unit along x, y and z, divided by
 /// [`SLOPE_RANGE`] and centred on a half.
@@ -48,34 +111,7 @@ pub(super) fn sums() -> Vec<u8> {
     let at = |x: usize, y: usize, z: usize| (z * SUMS + y) * SUMS + x;
     let mut amplitude = 0.5;
     for octave in 0..4_usize {
-        // 16, 32, 64 then 128 lattice cells across the cube.
-        let cells = 16 << octave;
-        let step = cells as f32 / SUMS as f32;
-        let corner = |i: [usize; 3]| {
-            hash(Vec3::new(
-                (i[0] % cells) as f32 + 37.0 * octave as f32,
-                (i[1] % cells) as f32 + 11.0 * octave as f32,
-                (i[2] % cells) as f32 + 5.0 * octave as f32,
-            ))
-        };
-        for z in 0..SUMS {
-            for y in 0..SUMS {
-                for x in 0..SUMS {
-                    let p = Vec3::new(x as f32, y as f32, z as f32) * step;
-                    let i = p.floor();
-                    let f = p - i;
-                    let u = f * f * (Vec3::splat(3.0) - 2.0 * f);
-                    let i = [i.x as usize, i.y as usize, i.z as usize];
-                    let c =
-                        |dx: usize, dy: usize, dz: usize| corner([i[0] + dx, i[1] + dy, i[2] + dz]);
-                    let near = (c(0, 0, 0) * (1.0 - u.x) + c(1, 0, 0) * u.x) * (1.0 - u.y)
-                        + (c(0, 1, 0) * (1.0 - u.x) + c(1, 1, 0) * u.x) * u.y;
-                    let far = (c(0, 0, 1) * (1.0 - u.x) + c(1, 0, 1) * u.x) * (1.0 - u.y)
-                        + (c(0, 1, 1) * (1.0 - u.x) + c(1, 1, 1) * u.x) * u.y;
-                    field[at(x, y, z)] += amplitude * (near * (1.0 - u.z) + far * u.z);
-                }
-            }
-        }
+        add_octave(&mut field, octave, amplitude);
         amplitude *= 0.5;
     }
     let mut data = Vec::with_capacity(field.len() * 4);

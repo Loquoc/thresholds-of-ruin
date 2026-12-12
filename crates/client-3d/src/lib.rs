@@ -600,7 +600,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_systems(
         PostUpdate,
         frame_stats::frame_stats
-            .after(bevy::render::view::VisibilitySystems::CheckVisibility)
+            .after(bevy::render::view::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
             .run_if(|diagnostics: Res<Diagnostics>| diagnostics.frame_stats.is_some()),
     )
     .add_systems(
@@ -1174,6 +1174,7 @@ struct Label;
 
 fn setup(
     mut commands: Commands,
+    profile: Res<render_profile::RenderProfile>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cave_materials: ResMut<Assets<CaveMaterial>>,
@@ -1258,7 +1259,7 @@ fn setup(
         },
         Transform::from_xyz(0.0, 1.5, 0.0),
     ));
-    studio_lights(&mut commands);
+    scene::studio_lights_with_cascades(&mut commands, profile.cascades);
 }
 
 /// Observer-frame (x south-positive y, z up) to Bevy (y up, z south).

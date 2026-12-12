@@ -7,6 +7,13 @@ use super::deformation::{ControlCurve, SupportSide, SurfaceBinding};
 use bevy::asset::RenderAssetUsages;
 use bevy::render::{mesh::VertexAttributeValues, primitives::Aabb};
 
+/// Distant locks still follow the same contact-aware control chains.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ContactDetail {
+    Surface,
+    Chains,
+}
+
 /// A wearer's loose hair. Its solver state normally lives here; while a
 /// background solve runs, that state is away on a worker thread, and
 /// contacts or resets meanwhile wait for its return.
@@ -87,11 +94,11 @@ impl HairRig {
     }
 
     /// Start a contact solve on a background thread, sending the state with it.
-    pub(super) fn send(&mut self, frame: Affine3A, dt: f32, timing: bool) {
+    pub(super) fn send(&mut self, frame: Affine3A, dt: f32, timing: bool, detail: ContactDetail) {
         let mut state = self.state.take().expect("one solve at a time");
         let pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         self.away = Some(pool.spawn(async move {
-            let solved = solve(&mut state, frame, dt, timing);
+            let solved = solve(&mut state, frame, dt, timing, detail);
             Returned { state, solved }
         }));
         self.wait = 0.0;
@@ -131,7 +138,7 @@ pub(super) struct HairState {
     support: super::visual_contact::Scene,
     scale: Vec3,
     controls: Vec<ControlCurve>,
-    last_frame: Option<Affine3A>,
+    last_frame: Option<(Affine3A, ContactDetail)>,
     settled: bool,
     rest_frame: Option<Affine3A>,
     fitted: Vec<Vec<Vec3>>,
@@ -403,7 +410,7 @@ pub(super) fn place_profiled(
     if let Some(Some(earlier)) = hair.receive(true) {
         apply(earlier, meshes);
     }
-    let Some(solved) = solve(hair, frame, dt, profile.is_some()) else {
+    let Some(solved) = solve(hair, frame, dt, profile.is_some(), ContactDetail::Surface) else {
         return;
     };
     if let Some(profile) = profile.as_deref_mut() {
@@ -419,6 +426,7 @@ pub(super) fn place_profiled(
 /// One contact solve's result: the new positions of each deforming hair
 /// mesh, and the time its stages took when asked.
 pub(super) struct HairSolve {
+    pub(super) detail: ContactDetail,
     writes: Vec<(Handle<Mesh>, Vec<[f32; 3]>)>,
     stages: [std::time::Duration; 4],
 }
@@ -447,11 +455,19 @@ pub(super) fn solve(
     frame: Affine3A,
     dt: f32,
     timing: bool,
+    detail: ContactDetail,
 ) -> Option<HairSolve> {
+    // Keep a full initial fit for construction and resets at every distance.
+    let detail = if hair.rest_frame.is_none() {
+        ContactDetail::Surface
+    } else {
+        detail
+    };
     assert!(dt.is_finite() && dt >= 0.0);
     // Construction fits once even at zero time. Existing presentation state
     // must hold while capture readback or an explicit pause stops the clock.
-    if (dt == 0.0 && hair.rest_frame.is_some()) || (hair.last_frame == Some(frame) && hair.settled)
+    if (dt == 0.0 && hair.rest_frame.is_some())
+        || (hair.last_frame == Some((frame, detail)) && hair.settled)
     {
         return None;
     }
@@ -549,26 +565,28 @@ pub(super) fn solve(
             }
             points.push(at / anatomy::HIP_SCALE);
         }
-        let rest_points: Vec<_> = part
-            .rest
-            .iter()
-            .map(|p| frame.transform_point3(*p * hair.scale) / anatomy::HIP_SCALE)
-            .collect();
-        let edges: Vec<_> = part
-            .edges
-            .iter()
-            .map(|&[a, b]| (a, b, rest_points[a].distance(rest_points[b])))
-            .collect();
         record_stage(&mut profile, 1, started);
         let started = profile.as_ref().map(|_| std::time::Instant::now());
-        constrain_faces(
-            &mut points,
-            &part.triangles,
-            &edges,
-            &part.influence,
-            &|p| hair.support.distance(p),
-        );
-        record_stage(&mut profile, 2, started);
+        if detail == ContactDetail::Surface {
+            let rest_points: Vec<_> = part
+                .rest
+                .iter()
+                .map(|p| frame.transform_point3(*p * hair.scale) / anatomy::HIP_SCALE)
+                .collect();
+            let edges: Vec<_> = part
+                .edges
+                .iter()
+                .map(|&[a, b]| (a, b, rest_points[a].distance(rest_points[b])))
+                .collect();
+            constrain_faces(
+                &mut points,
+                &part.triangles,
+                &edges,
+                &part.influence,
+                &|p| hair.support.distance(p),
+            );
+            record_stage(&mut profile, 2, started);
+        }
         let started = profile.as_ref().map(|_| std::time::Instant::now());
         let points: Vec<_> = points
             .into_iter()
@@ -587,13 +605,17 @@ pub(super) fn solve(
                     .zip(before)
                     .all(|(a, b)| a.distance_squared(*b) <= 1e-12)
         });
-    hair.last_frame = Some(frame);
+    hair.last_frame = Some((frame, detail));
     if hair.rest_frame.is_none() {
         hair.rest_frame = Some(frame);
         hair.fitted_rest = fitted.clone();
     }
     hair.fitted = fitted;
-    Some(HairSolve { writes, stages })
+    Some(HairSolve {
+        writes,
+        stages,
+        detail,
+    })
 }
 
 /// Resolve face/edge contact on shared vertices after the lock-volume fit.
@@ -806,6 +828,53 @@ mod tests {
     }
 
     #[test]
+    fn distant_motion_keeps_lock_controls_and_skips_face_contacts() {
+        let look = long_haired_woman();
+        let (_, mut near, _, mut reference) = super::super::rogue_tests::spawn_one(&look);
+        let (_, mut far, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+        let full = near.hair.as_mut().unwrap();
+        let hair = far.hair.as_mut().unwrap();
+        let initial = positions(hair, &meshes);
+        let frame = hair.rest_frame.unwrap();
+        for tilt in [0.12, 0.25, -0.15, 0.0] {
+            let pose = frame * Affine3A::from_rotation_x(tilt);
+            place(full, pose, 0.06, &mut reference);
+            hair.send(pose, 0.06, true, ContactDetail::Chains);
+            let solved = hair.receive(true).unwrap().unwrap();
+            assert_eq!(solved.stages()[2], std::time::Duration::ZERO);
+            apply(solved, &mut meshes);
+            assert_eq!(hair.fitted, full.fitted);
+            let moved = positions(hair, &meshes);
+            assert_ne!(moved, initial);
+            let mut max_gap = 0.0_f32;
+            for (points, exact) in moved.iter().zip(positions(full, &reference)) {
+                for (p, q) in points.iter().zip(exact) {
+                    let v = Vec3::from_array(*p);
+                    assert!(v.is_finite());
+                    max_gap = max_gap.max(v.distance(Vec3::from_array(q)));
+                }
+            }
+            assert!(max_gap < 0.04, "lock deviates by {max_gap} at tilt {tilt}");
+        }
+    }
+
+    #[test]
+    fn a_settled_lock_refits_once_when_the_camera_returns() {
+        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_one(&long_haired_woman());
+        let hair = rig.hair.as_mut().unwrap();
+        let frame = hair.rest_frame.unwrap();
+        for _ in 0..100 {
+            if solve(hair, frame, 0.1, false, ContactDetail::Chains).is_none() {
+                break;
+            }
+        }
+        assert!(hair.settled);
+        assert!(solve(hair, frame, 0.0, false, ContactDetail::Surface).is_none());
+        assert!(solve(hair, frame, 0.1, false, ContactDetail::Surface).is_some());
+        assert!(solve(hair, frame, 0.1, false, ContactDetail::Surface).is_none());
+    }
+
+    #[test]
     fn a_background_solve_fits_exactly_as_the_same_solve_inline() {
         let look = long_haired_woman();
         let (_, mut inline_rig, _, mut inline_meshes) = super::super::rogue_tests::spawn_one(&look);
@@ -817,7 +886,7 @@ mod tests {
             * Affine3A::from_rotation_x(0.25)
             * Affine3A::from_rotation_z(0.15);
         place(inline, tipped, 0.1, &mut inline_meshes);
-        away.send(tipped, 0.1, false);
+        away.send(tipped, 0.1, false, ContactDetail::Surface);
         assert!(away.is_away());
         let solved = away
             .receive(true)
@@ -841,7 +910,7 @@ mod tests {
         let (_, mut rig, _, _) = super::super::rogue_tests::spawn_one(&long_haired_woman());
         let hair = rig.hair.as_mut().expect("loose hair fixture");
         let frame = hair.rest_frame.unwrap() * Affine3A::from_rotation_x(0.2);
-        hair.send(frame, 0.1, false);
+        hair.send(frame, 0.1, false, ContactDetail::Surface);
         hair.reset_presentation();
         assert!(
             hair.receive(true).expect("a solve was running").is_none(),
@@ -852,7 +921,7 @@ mod tests {
         assert!(hair.receive(false).is_none());
         // Reset invalidates one result, not the next presentation's solver.
         let new_frame = frame * Affine3A::from_rotation_z(-0.15);
-        hair.send(new_frame, 0.1, false);
+        hair.send(new_frame, 0.1, false, ContactDetail::Surface);
         assert!(hair
             .receive(true)
             .expect("fresh solve was running")

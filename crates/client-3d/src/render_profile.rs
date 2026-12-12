@@ -83,6 +83,8 @@ pub(crate) struct RenderProfile {
     pub bloom: bool,
     pub antialiasing: bool,
     pub shadows: bool,
+    /// Live key light cascades. Both counts cover the same near and far limits.
+    pub cascades: usize,
     pub scheduling: Scheduling,
     pub cloaks: CloakPolicy,
     /// Keep the game and render threads on the fastest cores, where the host
@@ -102,6 +104,7 @@ impl RenderProfile {
             bloom: true,
             antialiasing: true,
             shadows: true,
+            cascades: 3,
             scheduling: Scheduling::Parallel,
             cloaks: CloakPolicy::Auto,
             pin_threads: false,
@@ -119,6 +122,7 @@ impl RenderProfile {
             bloom: false,
             antialiasing: true,
             shadows: false,
+            cascades: 3,
             scheduling: Scheduling::Serial,
             cloaks: CloakPolicy::Interval(2),
             pin_threads: true,
@@ -180,6 +184,13 @@ impl RenderProfile {
                 "bloom" => profile.bloom = switch()?,
                 "antialiasing" => profile.antialiasing = switch()?,
                 "shadows" => profile.shadows = switch()?,
+                "cascades" => {
+                    profile.cascades = match value {
+                        "2" => 2,
+                        "3" => 3,
+                        _ => return Err(invalid()),
+                    };
+                }
                 "scheduling" => {
                     profile.scheduling = match value {
                         "parallel" => Scheduling::Parallel,

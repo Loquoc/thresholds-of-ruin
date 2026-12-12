@@ -142,6 +142,69 @@ fn centaur_forearm_band(b: &mut Builder, width: f32, muscle: f32) {
     .emit(b, &support, LEATHER);
 }
 
+pub(super) fn equine_barrel(breadth: f32) -> crate::sdf::Sculpt {
+    // One continuous hide over the rib cage, scapulae and haunches. The
+    // limbs emerge inside these masses; separate round shoulder patches
+    // make every horse, unicorn and centaur look assembled from toys.
+    use crate::sdf::{Sculpt, Shape::*};
+    let wide = Vec3::new(breadth, 1.0, 1.0);
+    let mut barrel = Sculpt::default();
+    barrel
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, -0.015, -0.015),
+                Vec3::new(0.215, 0.265, 0.43) * wide,
+            ),
+            0.0,
+        )
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, -0.055, 0.30),
+                Vec3::new(0.18, 0.245, 0.20) * wide,
+            ),
+            0.075,
+        )
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, 0.025, -0.36),
+                Vec3::new(0.225, 0.245, 0.215) * wide,
+            ),
+            0.075,
+        )
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, 0.18, 0.25),
+                Vec3::new(0.105, 0.09, 0.19) * wide,
+            ),
+            0.06,
+        );
+    for side in [-1.0f32, 1.0] {
+        barrel
+            .add(
+                Ellipsoid(
+                    Vec3::new(side * 0.09 * breadth, -0.10, 0.34),
+                    Vec3::new(0.11, 0.18, 0.14) * wide,
+                ),
+                0.05,
+            )
+            .add(
+                Ellipsoid(
+                    Vec3::new(side * 0.11 * breadth, 0.015, 0.29),
+                    Vec3::new(0.125, 0.22, 0.17) * wide,
+                ),
+                0.075,
+            )
+            .add(
+                Ellipsoid(
+                    Vec3::new(side * 0.125 * breadth, 0.015, -0.35),
+                    Vec3::new(0.14, 0.24, 0.205) * wide,
+                ),
+                0.075,
+            );
+    }
+    barrel
+}
+
 /// Blue-violet charcoal keeps a black coat readable under ordinary light.
 /// The dorsal planes carry a little more pigment value; this is not emission.
 pub(super) fn equine_hide(base: Vec3, style: Style, normal: Vec3) -> Vec3 {
@@ -198,72 +261,17 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         Vec3::new(0.0, body_height, 0.0),
         "body",
         |p| {
-            // One continuous hide over the rib cage, scapulae and haunches. The
-            // limbs emerge inside these masses; separate round shoulder patches
-            // make every horse, unicorn and centaur look assembled from toys.
-            use crate::sdf::{Sculpt, Shape::*};
-            let wide = Vec3::new(equine.breadth, 1.0, 1.0);
-            let mut barrel = Sculpt::default();
-            barrel
-                .add(
-                    Ellipsoid(
-                        Vec3::new(0.0, -0.015, -0.015),
-                        Vec3::new(0.215, 0.265, 0.43) * wide,
-                    ),
-                    0.0,
-                )
-                .add(
-                    Ellipsoid(
-                        Vec3::new(0.0, -0.055, 0.30),
-                        Vec3::new(0.18, 0.245, 0.20) * wide,
-                    ),
-                    0.075,
-                )
-                .add(
-                    Ellipsoid(
-                        Vec3::new(0.0, 0.025, -0.36),
-                        Vec3::new(0.225, 0.245, 0.215) * wide,
-                    ),
-                    0.075,
-                )
-                .add(
-                    Ellipsoid(
-                        Vec3::new(0.0, 0.18, 0.25),
-                        Vec3::new(0.105, 0.09, 0.19) * wide,
-                    ),
-                    0.06,
-                );
-            for side in [-1.0f32, 1.0] {
-                barrel
-                    .add(
-                        Ellipsoid(
-                            Vec3::new(side * 0.09 * equine.breadth, -0.10, 0.34),
-                            Vec3::new(0.11, 0.18, 0.14) * wide,
-                        ),
-                        0.05,
-                    )
-                    .add(
-                        Ellipsoid(
-                            Vec3::new(side * 0.11 * equine.breadth, 0.015, 0.29),
-                            Vec3::new(0.125, 0.22, 0.17) * wide,
-                        ),
-                        0.075,
-                    )
-                    .add(
-                        Ellipsoid(
-                            Vec3::new(side * 0.125 * equine.breadth, 0.015, -0.35),
-                            Vec3::new(0.14, 0.24, 0.205) * wide,
-                        ),
-                        0.075,
-                    );
+            let barrel = equine_barrel(equine.breadth);
+            let low = Vec3::new(-0.37, -0.38, -0.65);
+            let high = Vec3::new(0.37, 0.34, 0.62);
+            let paint = |at, normal| coat(normal, at);
+            // Project the smooth hide back to the sculpt, refining curved
+            // areas locally. Stripes still need dense pigment samples.
+            if quagga {
+                barrel.mesh(&mut p.matte, low, high, 0.012, &paint);
+            } else {
+                barrel.mesh_projected(&mut p.matte, low, high, 0.0195, &paint);
             }
-            barrel.mesh(
-                &mut p.matte,
-                Vec3::new(-0.37, -0.38, -0.65),
-                Vec3::new(0.37, 0.34, 0.62),
-                0.012,
-                &|at, normal| coat(normal, at),
-            );
         },
     );
     let neck_at = Vec3::new(0.0, 0.12, 0.45);

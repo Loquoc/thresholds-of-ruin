@@ -1812,6 +1812,15 @@ class Native3DProcesses(ProcessTestCase):
         return report
 
     @model_generation.local
+    def test_two_cascades_keep_the_whole_crowd(self):
+        report = self.hundred_crowd_stats(profile="full,cascades=2")
+        self.assertGreater(report["hair_chain_solves"], 0)
+        shadows = report["directional_casters"]
+        self.assertEqual(len(shadows), 2)
+        self.assertGreater(sum(shadows), 0, "the crowd must still cast shadows")
+        self.assertGreater(report["shadowed_lights"], 0, "preserve point-light shadows")
+
+    @model_generation.local
     def test_frame_stats_measure_one_hundred_visible_creatures(self):
         report = self.hundred_crowd_stats()
         if not os.environ.get("TOR_RENDER_PROFILE"):

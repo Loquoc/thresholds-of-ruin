@@ -29,6 +29,7 @@ pub(crate) struct Waiting {
     pub wait: f32,
     /// Distance from the camera.
     pub distance: f32,
+    pub distant: bool,
 }
 
 impl Waiting {
@@ -45,9 +46,6 @@ pub(crate) fn choose(waiting: &[Waiting], free: usize) -> Vec<usize> {
     if free == 0 {
         return Vec::new();
     }
-    let mut order: Vec<usize> = (0..waiting.len())
-        .filter(|&i| waiting[i].wait > 0.0)
-        .collect();
     // Select only the dispatchable prefix before sorting it. An explicit input
     // ordinal tie-break preserves the old stable priority order across partitioning.
     let compare = |&a: &usize, &b: &usize| {
@@ -56,6 +54,18 @@ pub(crate) fn choose(waiting: &[Waiting], free: usize) -> Vec<usize> {
             .total_cmp(&waiting[a].priority())
             .then(a.cmp(&b))
     };
+    // Even cheap solves require normals and a mesh upload on completion.
+    // Admit the best distant job before partitioning so the rest cannot
+    // displace nearby work. Unselected wearers keep accruing wait time.
+    let ready = (0..waiting.len()).filter(|&i| waiting[i].wait > 0.0);
+    let distant = ready
+        .clone()
+        .filter(|&i| waiting[i].distant)
+        .min_by(compare);
+    let mut order: Vec<_> = ready
+        .filter(|&i| !waiting[i].distant)
+        .chain(distant)
+        .collect();
     if free < order.len() {
         order.select_nth_unstable_by(free, compare);
         order.truncate(free);
@@ -69,7 +79,26 @@ mod tests {
     use super::*;
 
     fn waiting(wait: f32, distance: f32) -> Waiting {
-        Waiting { wait, distance }
+        Waiting {
+            wait,
+            distance,
+            distant: false,
+        }
+    }
+
+    #[test]
+    fn only_the_highest_priority_distant_fit_competes_with_nearby_hair() {
+        let far = |wait| Waiting {
+            distant: true,
+            ..waiting(wait, 12.0)
+        };
+        let mut jobs = [far(0.2), far(0.4), waiting(0.01, 0.0), far(0.4)];
+        assert_eq!(choose(&jobs, 3), vec![1, 2]);
+        assert_eq!(choose(&jobs, 1), vec![1]);
+        jobs[1].wait = 0.0;
+        assert_eq!(choose(&jobs, 2), vec![3, 2]);
+        jobs[2].wait = 0.2;
+        assert_eq!(choose(&jobs, 1), vec![2]);
     }
 
     #[test]

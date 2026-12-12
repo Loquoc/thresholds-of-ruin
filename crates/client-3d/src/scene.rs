@@ -2074,6 +2074,13 @@ fn spawn_ground_item_inner(
 /// A warm key sculpts forms; generous cool fill opens their shadow faces while
 /// the backdrop palette, set design and local light contrast carry the mood.
 pub(crate) fn studio_lights(commands: &mut Commands) {
+    studio_lights_with_cascades(
+        commands,
+        crate::render_profile::RenderProfile::full().cascades,
+    );
+}
+
+pub(super) fn studio_lights_with_cascades(commands: &mut Commands, num_cascades: usize) {
     for (color, lux, from, shadows) in [
         (
             Color::srgb(1.0, 0.94, 0.86),
@@ -2108,7 +2115,7 @@ pub(crate) fn studio_lights(commands: &mut Commands) {
             // than the engine's 150-unit outdoor default range.
             light.insert(
                 bevy::pbr::CascadeShadowConfigBuilder {
-                    num_cascades: 3,
+                    num_cascades,
                     first_cascade_far_bound: 12.0,
                     maximum_distance: 48.0,
                     ..default()
