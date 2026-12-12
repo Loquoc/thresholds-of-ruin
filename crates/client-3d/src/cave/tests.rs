@@ -2,6 +2,33 @@ use super::*;
 use bevy::render::mesh::VertexAttributeValues;
 
 #[test]
+fn only_noise_and_lighting_specialize_the_cave_shader() {
+    let mut extension = CaveExtension {
+        params: CaveParams::default(),
+        lattice: None,
+        sums: None,
+    };
+    for (noise, lighting, expected) in [
+        (0.0, 0.0, vec![]),
+        (1.0, 0.0, vec!["CAVE_BAKED_NOISE"]),
+        (0.0, 1.0, vec!["CAVE_DIFFUSE"]),
+        (1.0, 1.0, vec!["CAVE_BAKED_NOISE", "CAVE_DIFFUSE"]),
+    ] {
+        extension.params.light = Vec4::new(0.2, noise, lighting, 0.0);
+        let key = CaveShaderKey::from(&extension);
+        let mut defs = vec!["VERTEX_UVS_B".into()];
+        key.specialize_forward(&mut defs);
+        let mut wanted: Vec<ShaderDefVal> = vec!["VERTEX_UVS_B".into()];
+        wanted.extend(expected.into_iter().map(ShaderDefVal::from));
+        assert_eq!(defs, wanted);
+        extension.params.light.x = 0.9;
+        extension.params.light.w = 15.0;
+        extension.params.mix_meta = Vec4::new(8.0, 1.0, 1.0, 16.0);
+        assert_eq!(CaveShaderKey::from(&extension), key);
+    }
+}
+
+#[test]
 fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
     for mixed in [false, true] {
         let mut rock = if mixed {

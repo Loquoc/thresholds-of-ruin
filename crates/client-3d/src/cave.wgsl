@@ -44,19 +44,15 @@ struct CaveParams {
 }
 
 @group(2) @binding(100) var<uniform> cave: CaveParams;
-// The render profile's two rock switches travel in `cave.light`: `y` above a
-// half reads surface noise from the baked textures below instead of hashing it
-// for every pixel, and `z` above a half lights the rock as a matte surface.
-//
+// CaveShaderKey selects the profile once for the entire forward pipeline.
+#ifdef CAVE_BAKED_NOISE
 // Lattice values of `hash`, one texel per cell, repeating every 32 cells.
 @group(2) @binding(101) var cave_lattice: texture_3d<f32>;
 @group(2) @binding(102) var cave_noise_sampler: sampler;
 // r: four octaves of noise repeating every 16 units; gba: its slope / 3.
 @group(2) @binding(103) var cave_sums: texture_3d<f32>;
 
-fn baked_noise() -> bool {
-    return cave.light.y > 0.5;
-}
+#endif
 
 fn hash(p: vec3<f32>) -> f32 {
     var q = fract(p * 0.3183099 + vec3<f32>(0.71, 0.113, 0.419));
@@ -98,7 +94,20 @@ fn stone_cells(p: vec2<f32>) -> vec3<f32> {
     return nearest_stone(p).distances_and_tint;
 }
 
-fn vnoise_hashed(p: vec3<f32>) -> f32 {
+#ifdef CAVE_BAKED_NOISE
+fn vnoise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    // One filtered read between lattice texels equals the eight-corner mix.
+    return textureSampleLevel(cave_lattice, cave_noise_sampler, (i + u + vec3(0.5)) / 32.0, 0.0).r;
+}
+
+fn fbm(p: vec3<f32>) -> f32 {
+    return textureSampleLevel(cave_sums, cave_noise_sampler, p / 16.0, 0.0).r;
+}
+#else
+fn vnoise(p: vec3<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
@@ -110,21 +119,7 @@ fn vnoise_hashed(p: vec3<f32>) -> f32 {
         u.z);
 }
 
-fn vnoise(p: vec3<f32>) -> f32 {
-    if (baked_noise()) {
-        let i = floor(p);
-        let f = fract(p);
-        let u = f * f * (3.0 - 2.0 * f);
-        // One filtered read between lattice texels equals the eight-corner mix.
-        return textureSampleLevel(cave_lattice, cave_noise_sampler, (i + u + vec3(0.5)) / 32.0, 0.0).r;
-    }
-    return vnoise_hashed(p);
-}
-
 fn fbm(p: vec3<f32>) -> f32 {
-    if (baked_noise()) {
-        return textureSampleLevel(cave_sums, cave_noise_sampler, p / 16.0, 0.0).r;
-    }
     // Runtime-opaque trip count (always 4 since camera.w >= 0) keeps DXC from
     // unrolling 4 octaves x 8 hashes at every fbm call site in the terrain shader.
     let octaves = select(4, 1, cave.camera.w < -1.0);
@@ -132,12 +127,13 @@ fn fbm(p: vec3<f32>) -> f32 {
     var amp = 0.5;
     var q = p;
     for (var i: i32 = 0; i < octaves; i = i + 1) {
-        sum += amp * vnoise_hashed(q);
+        sum += amp * vnoise(q);
         q = q * 2.07 + vec3(13.7, 7.1, 3.3);
         amp *= 0.5;
     }
     return sum;
 }
+#endif
 
 // Row-major visibility mask. The CPU traces the actual camera to disclosed
 // floor, actor and feature targets. Every triangle of a cell uses that cell's
@@ -221,6 +217,7 @@ fn fragment(
 }
 #endif
 #else
+#ifdef CAVE_DIFFUSE
 // Ambient, clustered point lights and directional lights on a matte surface,
 // for GPUs that cannot afford the full model: no highlights, and shadows only
 // from directional lights that cast them.
@@ -261,6 +258,7 @@ fn diffuse_lighting(in: PbrInput) -> vec4<f32> {
     return vec4(lit * view_bindings::view.exposure, 1.0);
 }
 
+#endif
 struct SurfacePalette {
     wall_a: vec4<f32>,
     wall_b: vec4<f32>,
@@ -750,6 +748,10 @@ fn eval_surface(
         let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
         let broad = fbm(wp * 0.70 + vec3(3.1, 1.9, 6.4));
         let grime = vnoise(wp * 15.0);
+        // Soil follows the actual sewer masonry. The stone recipe uses a
+        // different course height, stagger, tile size and weathering field.
+        var wall_height = 0.0;
+        var floor_height = 0.0;
         if (floor_w < 1.0) {
             let u = select(wp.x, wp.z, abs(n.x) > 0.5);
             let course_h = 0.22;
@@ -763,6 +765,7 @@ fn eval_surface(
             let mortar = smoothstep(0.0, 0.055, fu + wobble) * smoothstep(0.0, 0.055, 1.0 - fu - wobble)
                 * smoothstep(0.0, 0.085, fv + wobble) * smoothstep(0.0, 0.085, 1.0 - fv - wobble);
             let brick_id = hash(vec3(col, row, 15.0));
+            wall_height = mix(0.03, mix(0.18, 0.92, brick_id), mortar);
             var brick = mix(pal.wall_a.rgb, pal.wall_b.rgb, 0.20 + 0.65 * brick_id) * (0.86 + 0.24 * grime);
             // Horizontal algae tide-line & vertical weeping seepage streaks from mortar.
             let waterline = cave.player.w + 0.44 + (broad - 0.5) * 0.22;
@@ -792,6 +795,7 @@ fn eval_surface(
             let joint = smoothstep(0.0, 0.055, fx) * smoothstep(0.0, 0.055, 1.0 - fx)
                 * smoothstep(0.0, 0.055, fz) * smoothstep(0.0, 0.055, 1.0 - fz);
             let slab_id = hash(vec3(floor((wp.x + stagger) / tile), 15.0, tz));
+            floor_height = mix(0.03, mix(0.18, 0.92, slab_id), joint);
             var slab = mix(pal.floor_a.rgb, pal.floor_b.rgb, 0.22 + 0.62 * slab_id) * (0.86 + 0.24 * grime);
             // Wet algae, standing sewer runoff puddles, and a dark central drainage gutter + floor grate.
             let puddle = smoothstep(0.47, 0.71, fbm(wp * 0.85 + vec3(9.1, 0.0, 3.4)) + 0.036 * (1.0 - joint));
@@ -825,6 +829,7 @@ fn eval_surface(
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
             reflectance_override = mix(mix(0.32, 0.56, puddle), 0.72, in_gutter);
         }
+        contact_height = mix(wall_height, floor_height, floor_w);
     }
     case 16: {
         // Bioluminescent fungal grotto: damp slate-limestone laced with glowing
@@ -2239,7 +2244,7 @@ fn eval_surface(
 fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
     let face_u = select(wp.x, wp.z, abs(n.x) > 0.5);
     switch (mode) {
-    case 1, 5, 15: {
+    case 1, 5: {
         // Pixel-aligned with eval_surface(mode == 1): coursed stone blocks & flagstones.
         if (floor_w < 0.5) {
             let course_h = 0.25;
@@ -2396,9 +2401,6 @@ fn fragment(
 
     let floor_w = smoothstep(0.55, 0.85, n.y);
     let mode = i32(round(cave.light.w));
-    // Low-frequency macro room variation so large chambers shift naturally
-    // between damper/more eroded zones and drier/cleaner areas.
-    let macro_var = fbm(wp * 0.18 + vec3(3.7, 0.4, 9.1));
     // Most rock is pure wall or pure floor; each is shaded only where it shows.
     let pal_a = SurfacePalette(
         cave.wall_a,
@@ -2442,6 +2444,12 @@ fn fragment(
         }
     }
 #endif
+    // Modes 0 through 7 have no room-scale weathering. Always compute it
+    // for mixed pixels since the deposit itself can use this field.
+    var macro_var = 0.5;
+    if (pass_count > 1 || first_mode >= 8) {
+        macro_var = fbm(wp * 0.18 + vec3(3.7, 0.4, 9.1));
+    }
     // Keep a single call site to eval_surface / surface_height inside a
     // runtime-bounded 1-or-2-pass loop so DXC does not duplicate the full terrain
     // shader body into two giant inlined copies.
@@ -2816,18 +2824,19 @@ fn fragment(
             sample.roughness_override = mix(sample.roughness_override, 0.43, stain);
         }
     }
-    // Convert the final coverage gradient into a slope on this particular face.
-    // Evaluate derivatives outside material branches so neighboring fragments
-    // share a valid footprint even at a material boundary.
-    let dx = dpdx(wp);
-    let dy = dpdy(wp);
-    let tx = cross(dy, n);
-    let ty = cross(n, dx);
-    let area = dot(dx, tx);
-    let slope = (tx * dpdx(contact_height) + ty * dpdy(contact_height))
-        * (sign(area) / max(abs(area), 0.0000001));
-    sample.detail_grad += slope * (1.0 / 0.14) / (1.0 + length(slope) / 0.65)
-        * select(0.0, 1.0, pass_count > 1);
+    // The draw-wide material flag keeps derivatives uniform across pixels.
+    // Endpoints still participate wherever a blend can cross a pixel quad.
+    if (cave.mix_meta.x >= 0.0) {
+        let dx = dpdx(wp);
+        let dy = dpdy(wp);
+        let tx = cross(dy, n);
+        let ty = cross(n, dx);
+        let area = dot(dx, tx);
+        let slope = (tx * dpdx(contact_height) + ty * dpdy(contact_height))
+            * (sign(area) / max(abs(area), 0.0000001));
+        sample.detail_grad += slope * (1.0 / 0.14) / (1.0 + length(slope) / 0.65)
+            * select(0.0, 1.0, pass_count > 1);
+    }
 #endif
     var color = sample.color;
     var fleck = sample.fleck;
@@ -2973,17 +2982,19 @@ fn fragment(
     // (mortar bevels, plank seams, ropy lava ridges, flowstone flutes) so
     // torchlight rakes convincingly across every surface.
     var grad = vec3(0.0);
-    if (baked_noise()) {
-        // The baked slope is per unit of noise; the grain is four times finer.
-        let slope = textureSampleLevel(cave_sums, cave_noise_sampler, wp * 0.25, 0.0).gba;
-        grad = (slope * 2.0 - 1.0) * 12.0;
-    } else if (lit > 0.5 && length(wp - cave.camera.xyz) <= 14.0) {
+#ifdef CAVE_BAKED_NOISE
+    // The baked slope is per unit of noise; the grain is four times finer.
+    let grain_slope = textureSampleLevel(cave_sums, cave_noise_sampler, wp * 0.25, 0.0).gba;
+    grad = (grain_slope * 2.0 - 1.0) * 12.0;
+#else
+    if (lit > 0.5 && length(wp - cave.camera.xyz) <= 14.0) {
         let e = 0.03;
         let h0 = fbm(wp * 4.0);
         grad = vec3(fbm((wp + vec3(e, 0.0, 0.0)) * 4.0) - h0,
                     fbm((wp + vec3(0.0, e, 0.0)) * 4.0) - h0,
                     fbm((wp + vec3(0.0, 0.0, e)) * 4.0) - h0) / e;
     }
+#endif
     let bump_scale = select(mix(0.05, 0.03, floor_w), 0.016,
                             mode == 1 || mode == 2 || mode == 5 || mode == 6 || mode == 7 || mode == 10 || mode == 11);
     let combined_grad = grad * bump_scale + detail_grad * 0.14 + root_slope * (1.0 - cut_top);
@@ -3006,11 +3017,11 @@ fn fragment(
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
-    if (cave.light.z > 0.5) {
-        out.color = diffuse_lighting(pbr_input);
-    } else {
-        out.color = apply_pbr_lighting(pbr_input);
-    }
+#ifdef CAVE_DIFFUSE
+    out.color = diffuse_lighting(pbr_input);
+#else
+    out.color = apply_pbr_lighting(pbr_input);
+#endif
     if (lit < 0.5) {
         // A disclosed dark cell should read close to torchlight at play
         // distance. This is camera fill, not another in-world light source.

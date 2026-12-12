@@ -34,6 +34,7 @@ type FaceGrid = [[Vec3; (N + 1) as usize]; (N + 1) as usize];
 pub type CaveMaterial = ExtendedMaterial<StandardMaterial, CaveExtension>;
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(CaveShaderKey)]
 pub struct CaveExtension {
     #[uniform(100)]
     pub params: CaveParams,
@@ -45,6 +46,35 @@ pub struct CaveExtension {
     pub lattice: Option<Handle<Image>>,
     #[texture(103, dimension = "3d")]
     pub sums: Option<Handle<Image>>,
+}
+
+/// Only the two startup profile choices affect shader code. All biomes,
+/// blends, light levels and cutaway states can share one forward pipeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CaveShaderKey {
+    baked: bool,
+    diffuse: bool,
+}
+
+impl From<&CaveExtension> for CaveShaderKey {
+    fn from(extension: &CaveExtension) -> Self {
+        let light = extension.params.light;
+        Self {
+            baked: light.y > 0.5,
+            diffuse: light.z > 0.5,
+        }
+    }
+}
+
+impl CaveShaderKey {
+    fn specialize_forward(self, defs: &mut Vec<ShaderDefVal>) {
+        if self.baked {
+            defs.push("CAVE_BAKED_NOISE".into());
+        }
+        if self.diffuse {
+            defs.push("CAVE_DIFFUSE".into());
+        }
+    }
 }
 
 mod cutaway;
@@ -99,6 +129,11 @@ impl MaterialExtension for CaveExtension {
                 entry_point: "fragment".into(),
                 targets: Vec::new(),
             });
+        } else if !prepass {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                key.bind_group_data
+                    .specialize_forward(&mut fragment.shader_defs);
+            }
         }
         Ok(())
     }

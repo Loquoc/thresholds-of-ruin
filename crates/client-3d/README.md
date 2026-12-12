@@ -342,6 +342,9 @@ compare `full,cascades=2` with `full` at the same camera distance.
 
 The startup bake reuses adjacent planes of the four-octave noise field.
 An independent reference checks every quantized value and slope byte.
+The terrain shader compiles only the chosen noise and lighting paths. All
+biomes share those settings, including mixed surfaces. Sewer deposits use
+the visible brick courses and paving joints to determine where soil collects.
 `directional_casters` in the frame report counts body mesh candidates per
 cascade at the last visibility update. A mesh may occur in multiple maps.
 The field is null without a unique active view and shadow-casting key.

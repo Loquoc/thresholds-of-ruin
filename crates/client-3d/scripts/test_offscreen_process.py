@@ -494,6 +494,35 @@ class Offscreen3DProcesses(ProcessTestCase):
                              for dy in (-3, 3)) for x, y in ridges)
         self.assertGreater(continuous, 25, "no elongated raised fibres on the clay cutbank")
 
+    def test_soil_follows_visible_sewer_joints(self):
+        spec = json.loads((CLIENT / "review-scripts" / "mine-geode.json").read_text(encoding="utf-8"))
+        spec.update(viewport=[960, 720], biome_mix_study="sewer_earth_gradient")
+        spec["actors"][0]["position"] = [-4.1, -0.5, 0.0]
+        spec["cameras"] = [dict(id="floor", position=[-0.55, 4.5, 0.02],
+                                target=[-0.55, -0.5, 0.0], fov_degrees=50)]
+        spec["captures"] = [dict(tick=0, name="floor", camera="floor")]
+        out = self.directory / "sewer-soil"
+        code, log = self.invoke("sewer-soil", ["--scene-script", self.source(spec, "sewer-soil"),
+                                "--offscreen", "--capture", out], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        _, _, channels, rows = decode_png((out / "floor.png").read_bytes())
+        # Near-vertical camera, 5 units above the floor. The two staggered
+        # courses put joints at multiples of half a 0.52-unit slab. Allow
+        # six pixels for relief, perspective and the width of the mortar.
+        pixels = 360 / (5 * math.tan(math.radians(25)))
+        aligned = strips = 0
+        for y in (*range(55, 271), *range(449, 665)):
+            row = rows[y]
+            warmth = [r - g for r, g in zip(row[::channels], row[1::channels])]
+            for x in range(200, 515):
+                # Thin brown deposits with green paving visible on both sides.
+                if warmth[x] > 8 and warmth[x-7] < 0 and warmth[x+7] < 0:
+                    strips += 1
+                    phase = ((x + 0.5 - 480) / pixels - 0.55) / 0.26
+                    aligned += abs(phase - round(phase)) * 0.26 * pixels < 6
+        self.assertGreater(strips, 500, "expected visible deposits in the paving")
+        self.assertGreater(aligned / strips, 0.80, "soil cuts across intact sewer slabs")
+
     def test_broken_boards_show_recessed_edges_over_sewer_paving(self):
         spec = json.loads((CLIENT / "review-scripts" / "mine-geode.json").read_text(encoding="utf-8"))
         spec.update(viewport=[960, 420], biome_mix_study="wood_sewer_gradient")
