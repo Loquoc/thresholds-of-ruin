@@ -134,9 +134,19 @@ The core scheduler is more specific than “earliest actor first”:
 This is neither FIFO command execution nor simultaneous turn resolution. Stable
 admission order breaks unavailable-work cleanup ties, not ordinary actor turns.
 
+A command asks the scheduler many times. Each copy of the game keeps its last
+answer and reuses it while every input the scan read is unchanged: the actor
+store's publication head (renewed from one process-wide allocator by every
+actor publication, including one that restores a value), the clock, the frozen
+actors and the input-boundary actors. Freezing and thawing need not publish
+an actor, so the frozen actors are compared directly. Debug builds compare
+every reuse with a fresh scan. A [TLA+ model](../../specs/tla/scheduler-memo/README.md)
+checks this witness across clones, commits and rewinds.
+
 Source: [session.rs](../../crates/server/src/session.rs), `step_inner`,
 `execute_queued_intention`; [lib.rs](../../crates/simulation/src/lib.rs),
 `next_actor`, `next_scheduled_actor`;
+[scheduler_memo.rs](../../crates/simulation/src/scheduler_memo.rs);
 [intention.rs](../../crates/simulation/src/intention.rs), `selected_intention`.
 
 ### 5. Revalidate and prepare at the execution boundary

@@ -80,6 +80,10 @@ impl<K, D> Clone for MutationCursor<K, D> {
 pub(crate) struct MutationLedger<K: Ord + Copy, D: MutationChange> {
     stamps: Shared<BTreeMap<K, MutationStamp>>,
     node: Arc<Node<K, D>>,
+    /// A fresh stamp for each publication and each new ledger. Copies share it
+    /// until either publishes, so equal heads certify the same entity state
+    /// without holding a cursor. `None` (an exhausted allocator) never matches.
+    head: Option<MutationStamp>,
 }
 
 impl<K: Ord + Copy, D: MutationChange> Clone for MutationLedger<K, D> {
@@ -87,6 +91,7 @@ impl<K: Ord + Copy, D: MutationChange> Clone for MutationLedger<K, D> {
         Self {
             stamps: self.stamps.clone(),
             node: self.node.clone(),
+            head: self.head,
         }
     }
 }
@@ -96,6 +101,7 @@ impl<K: Ord + Copy, D: MutationChange> Default for MutationLedger<K, D> {
         Self {
             stamps: Shared::new(BTreeMap::new()),
             node: Arc::new(Node::root()),
+            head: allocate_stamp(&NEXT_STAMP),
         }
     }
 }
@@ -104,6 +110,7 @@ impl<K: Ord + Copy, D: MutationChange> MutationLedger<K, D> {
     pub(crate) fn publish(&mut self, id: K, change: D, present: bool) {
         crate::diagnostics::mutation_publication();
         let stamp = present.then(|| allocate_stamp(&NEXT_STAMP)).flatten();
+        self.head = stamp.or_else(|| allocate_stamp(&NEXT_STAMP));
         if let Some(stamp) = stamp {
             self.stamps.insert(id, stamp);
         } else {
@@ -140,6 +147,11 @@ impl<K: Ord + Copy, D: MutationChange> MutationLedger<K, D> {
 
     pub(crate) fn stamp(&self, id: &K) -> Option<MutationStamp> {
         self.stamps.get(id).copied()
+    }
+
+    /// The latest publication's identity, as described on the `head` field.
+    pub(crate) fn head(&self) -> Option<MutationStamp> {
+        self.head
     }
 
     pub(crate) fn cursor(&self) -> MutationCursor<K, D> {
@@ -240,6 +252,31 @@ mod tests {
             fork.changes_since(&shared),
             Some(BTreeMap::from([(1, change(1, 2))]))
         );
+    }
+
+    #[test]
+    fn heads_name_each_publication_and_follow_copies() {
+        let mut original = MutationLedger::<u32, Change>::default();
+        let empty = original.head().unwrap();
+        assert_ne!(
+            MutationLedger::<u32, Change>::default().head(),
+            Some(empty),
+            "every new ledger starts unrelated"
+        );
+        let copy = original.clone();
+        assert_eq!(copy.head(), Some(empty));
+        original.publish(1, change(0, 1), true);
+        let inserted = original.head().unwrap();
+        assert_ne!(inserted, empty);
+        let mut fork = original.clone();
+        fork.publish(1, change(1, 2), true);
+        original.publish(1, change(1, 2), true);
+        assert_ne!(fork.head(), original.head(), "equal values on two branches");
+        let before_removal = original.head();
+        original.publish(1, change(2, 0), false);
+        assert!(original.head().is_some());
+        assert_ne!(original.head(), before_removal, "a removal publishes too");
+        assert_eq!(copy.head(), Some(empty), "a copy keeps its own head");
     }
 
     #[test]

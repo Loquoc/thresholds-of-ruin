@@ -2322,6 +2322,42 @@ different debug information, so per-function attribution is approximate.
 These results are not in the [ledger](../../perf/ledger.jsonl): a ledger line
 needs an uploaded raw bundle.
 
+### Route rows and scheduler reuse
+
+Two follow-ups were compared with
+`scripts/perf_compare.py eaf727e --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.757 / 1.387 ms | 0.736 / 1.296 ms (−2.8% / −6.5%) |
+| Player command | 320 | 2.130 / 8.088 ms | 2.064 / 7.241 ms (−3.1% / −10.5%) |
+| Player cycle | 320 | 193.9 / 242.7 ms | 187.3 / 221.6 ms (−3.4% / −8.7%) |
+| Workload | 5 | 12,709 / 12,838 ms | 11,992 / 12,459 ms (−5.6% / −2.9%) |
+
+The base side's round-to-round spread was wide (workload 11,861 to 12,838 ms),
+so treat the timing deltas as approximate. Every gameplay and work count
+matched. The changes are:
+
+- **Route rows.** A route search reads each cell's six remembered edges, and
+  whether each lands on a known open cell, once per search (see
+  [remembered routing](../architecture/perception.md)). Before, every step
+  re-read them; a diagonal took up to four edge and two cell lookups.
+- **Scheduler reuse.** Each copy of the game keeps its last next-actor answer
+  and reuses it while the actor store's publication head, the clock, the
+  frozen actors and the input-boundary actors match (see the
+  [simulation cycle](../architecture/simulation-cycle.md) and the
+  [TLA+ model](../../specs/tla/scheduler-memo/README.md)). Of 127,320 queries,
+  113,833 reused an answer and 13,487 scanned.
+
+Under callgrind on the 16-step bench with only the per-command AI loop
+collected, the loop fell from 7.31B to 6.86B instructions (−6.1%). Route search
+fell from 0.92B to 0.74B: knowledge-map edge lookups from 0.40B to 0.17B. The
+remaining step cost is mostly the per-search row map itself, about 200
+instructions per lookup over 1.06M lookups. The scheduler fell from 0.33B to
+below callgrind's 0.1% listing threshold. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
 ### Population checkpoint size regression
 
 The deterministic

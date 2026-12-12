@@ -301,6 +301,10 @@ impl ActorStore {
     pub(crate) fn mutation_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
         self.mutations.stamp(id)
     }
+    /// Names the latest actor publication; see the mutation ledger's head.
+    pub(crate) fn publication_head(&self) -> Option<MutationStamp> {
+        self.mutations.head()
+    }
     pub(crate) fn changes_since(
         &self,
         cursor: &MutationCursor<ActorId, ActorMutation>,

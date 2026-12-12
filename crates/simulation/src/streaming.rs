@@ -647,6 +647,8 @@ pub(crate) struct Lifecycle {
     pub(crate) linked_regions: Derived<crate::settle_memo::LinkedRegionCache>,
     #[serde(skip)]
     pub(crate) settled: Derived<crate::settle_memo::SettleMemo>,
+    #[serde(skip)]
+    pub(crate) scheduled: Derived<crate::scheduler_memo::SchedulerMemo>,
     /// Construction-only gate; never persisted into a published game.
     #[serde(skip)]
     pub(crate) initial_awareness_deferred: bool,
@@ -683,6 +685,7 @@ impl Default for Lifecycle {
             region_contributions: Default::default(),
             linked_regions: Default::default(),
             settled: Default::default(),
+            scheduled: Default::default(),
             initial_awareness_deferred: false,
             discovery_started: false,
             points: BTreeMap::new(),
@@ -717,6 +720,11 @@ impl ResidencyWitness {
 }
 
 impl Lifecycle {
+    /// Actors whose clocks are stopped, in identity order.
+    pub(crate) fn frozen_actors(&self) -> impl Iterator<Item = ActorId> + '_ {
+        self.stamps.keys().copied()
+    }
+
     pub(crate) fn dependency_witness(&self) -> ResidencyWitness {
         ResidencyWitness {
             frozen: self.frozen.clone(),
