@@ -2643,6 +2643,12 @@ headroom above 1 and a next-ready time under the 200 ms each move allows, so
 the head is 5–10% short of the rate. The target's latency bounds (p95 under
 100 ms, p99 under 200 ms) remain about 2.5 times away.
 
+Two later runs at `1c4f4d5`, whose simulation work matches `b38ae0b`, completed
+4.52 and 4.53 Hz paced, with next-ready p50 / p95 of 220 / 265 ms and
+218 / 266 ms and burst headroom of 1.01 and 0.93. They weren't alternated with
+`main`, so they show only that the later hot-path changes left the real-client
+rate within this run-to-run spread. The target's latency bounds still fail.
+
 The same 12-move real-server callgrind run as in
 [real-server session costs](#real-server-session-costs-and-the-allocator),
 with 2,312 executed intentions each time, put `Service::step` at 6.33B
