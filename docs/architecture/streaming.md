@@ -462,8 +462,9 @@ regions, never the whole world:
   and no changed actor that held, was held or now holds), the proposed sets,
   every recorded preparation answer, the floor-activation closure's identity,
   and index buckets that read the same: the same regions in each edge map and,
-  where an active region reads it, the same actor geometry. Counts the walk
-  never reads may differ. Reference points and the supplemental relocation,
+  where an active region reads it, the same actor geometry. A settled
+  region's bucket must also keep its actor count, because the settle reports
+  that count as work. Edge multiplicities the walk never reads may differ. Reference points and the supplemental relocation,
   trap, light and retrieval closure read clocks and other bodies, so they are
   recomputed and compared each time. Other global changes reach the settle
   only through those or through the index, which rebuilds on any of them.

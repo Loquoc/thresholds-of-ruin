@@ -2824,3 +2824,32 @@ production behavior defects. Debug-profile tests and clippy can't see either
 problem. A helper that tests call directly needs `cfg(any(test, debug_assertions))`,
 and changes that add debug-only code need a release-profile test build or
 CI's release lane.
+
+## Planning settlement reuse and reported work
+
+Selected debug process CI on the optimization pull request caught a production
+defect before it merged. The planning-settlement memo reused a record after an
+actor left a loaded region whose bucket another actor still kept. No edge key
+changed, so the reuse check passed, but the settlement's reported work counts
+the actors in each settled bucket. The debug witness that compares every reuse
+with a fresh settlement panicked the server: the settled regions were identical,
+and the recorded work named one actor more than a fresh settlement (seed 47:
+7 against 6). Release builds skip the witness and would have reported stale
+pinned-actor work to the engine profile. Residency itself was unaffected.
+
+Three process tests failed on the server panic: the bundled seed-47 bot replay,
+the ordinary Rogue death after reopening (on Linux and Windows), and the Linux
+dark-maze topology route. The first two reproduced locally with the same
+panic, and the death test still failed without the fix. The maze test passed
+with the fix; it wasn't rerun against the unfixed build. A focused unit
+regression removes one of two ordinary actors from a loaded, inactive region and
+requires the planned settlement, including its work, to equal a fresh one. It
+failed with the same assertion before the fix. The reuse check now also compares
+the actor count of every settled bucket, and the bucket comparison test
+distinguishes that count from edge multiplicities, which the walk still doesn't
+read.
+
+The local checkpoint before publication ran the Rust unit and integration
+tests, which never removed an actor from a shared loaded bucket, and left the
+process tests to CI. That gap is what the selected process lanes are for. The
+evidence doesn't show whether other reuse paths have unchecked work counters.
