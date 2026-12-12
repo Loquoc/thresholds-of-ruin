@@ -95,6 +95,38 @@ They leave the traversable cells, door state and stair connection in the
 scenario's control. See the [package](../../scenarios/understone-passage/scenario.toml)
 for the zone declarations and paired stair.
 
+### Rogue geology and material contacts
+
+Rogue chooses a floor material from depth-weighted tables in its
+[region dressing script](../../scenarios/rogue/scripts/biomes.luau). These built-in
+presets are also available to authored zones and areas.
+
+| Preset | Character | Distinctive contact |
+| --- | --- | --- |
+| `cavern.watercourse` | Scoured limestone shelves, shingle and a polished bed | A sewer outfall exposes broken brick lips above the gravel |
+| `civic.root_choked` | Roots descend across split courses and spread through leaf litter | Roots pry apart the joints of civic stone |
+| `cavern.geode` | Chalcedony rings surround pockets of quartz and violet crystal | Pick marks in a mine expose the banded lining |
+| `workings.collapse` | Sheared shale beds and fans of angular scree | Fractured plates bury worked mine ledges |
+| `cavern.geothermal` | Sulfur rims and mineral terraces enclose dark vents | Scalloped ice thins around warm sinter |
+| `ruin.megalith` | Weathered grey uprights carry long capstones above broad paving slabs | Red sandstone shelves and drifts gather around the standing stones |
+
+Megalith halls can surface at depths 3–6 and recur at depths 12–24. Their
+wings meet sandstone, ancient ashlar, or catacombs. Glacier, clay warrens,
+and root-choked ruins can also meet megalith halls from either side. Fractured
+ice rides over the flags, clay banks against their edges, and roots fork across
+the joints. At the far side of a wing transition the lightest blend tapers
+into patches of the room’s original material.
+
+Rogue places a geode in a single small pocket of mine rock, limestone, or basalt.
+A pocket spans nine to eleven floor cells including its rind. Two adjoining
+cells hold the richest crystal exposure. The surrounding host separates the
+pocket from neighboring biomes.
+
+A secondary watercourse winds through three region slots. Its wet bed and
+lighter banks follow a common floor-space curve across the boundaries.
+The stream and vents are dressing for traversable terrain. Creature encounters,
+movement costs and damage continue to use the scenario's gameplay rules.
+
 ## Source resolution and catalog modules
 
 `tor-scenario inspect <directory>` resolves the authoring source closure and

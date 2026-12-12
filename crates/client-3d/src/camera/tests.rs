@@ -395,3 +395,19 @@ fn assert_disclosed_floor_opens_pillar(position: Position, lit: bool, row: usize
     app.update();
     assert_eq!(modifications(&mut app, &material), 0);
 }
+
+#[test]
+fn suspended_mist_requires_disclosed_haze_and_zero_gravity() {
+    let mut atmo = tor_protocol::AtmosphereView {
+        effect: Some("effect.haze".into()),
+        ..Default::default()
+    };
+    assert!(!suspended_mist(None));
+    assert!(!suspended_mist(Some(&atmo)));
+    atmo.gravity = Some([0, 0, -1]);
+    assert!(!suspended_mist(Some(&atmo)));
+    atmo.gravity = Some([0; 3]);
+    assert!(suspended_mist(Some(&atmo)));
+    atmo.effect = None;
+    assert!(!suspended_mist(Some(&atmo)));
+}

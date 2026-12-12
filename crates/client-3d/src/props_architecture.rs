@@ -27,15 +27,21 @@ fn palette(surface: CaveSurface) -> BiomePalette {
         CaveSurface::Sculpted
         | CaveSurface::Stone
         | CaveSurface::Ancient
+        | CaveSurface::Megalith
         | CaveSurface::Granite => (Accent::Teal, Accent::Abyss),
-        CaveSurface::Limestone | CaveSurface::Fungal | CaveSurface::Sewer => {
-            (Accent::Teal, Accent::Teal)
+        CaveSurface::Watercourse
+        | CaveSurface::Limestone
+        | CaveSurface::Fungal
+        | CaveSurface::Sewer => (Accent::Teal, Accent::Teal),
+        CaveSurface::Sinter | CaveSurface::Basalt => (Accent::Ember, Accent::Ember),
+        CaveSurface::Geode | CaveSurface::Threshold | CaveSurface::Obsidian => {
+            (Accent::Violet, Accent::Violet)
         }
-        CaveSurface::Basalt => (Accent::Ember, Accent::Ember),
-        CaveSurface::Threshold | CaveSurface::Obsidian => (Accent::Violet, Accent::Violet),
         CaveSurface::Sandstone
         | CaveSurface::Metal
         | CaveSurface::Wood
+        | CaveSurface::Rootwork
+        | CaveSurface::Talus
         | CaveSurface::MineRock
         | CaveSurface::Earth
         | CaveSurface::Catacomb => (Accent::Amber, Accent::Amber),
@@ -512,10 +518,12 @@ pub(super) fn secret_door_frame(surface: CaveSurface) -> Parts {
         }
         CaveSurface::Stone
         | CaveSurface::Ancient
+        | CaveSurface::Megalith
         | CaveSurface::Threshold
         | CaveSurface::Granite
         | CaveSurface::GreyMist
         | CaveSurface::Catacomb
+        | CaveSurface::Rootwork
         | CaveSurface::Sewer
         | CaveSurface::Obsidian => {
             // Flush coursed ashlar reveal.
@@ -564,6 +572,10 @@ pub(super) fn secret_door_frame(surface: CaveSurface) -> Parts {
         }
         // Natural rock & ice caves: organic faceted jambs and craggy overhanging rock lintel.
         CaveSurface::Sculpted
+        | CaveSurface::Geode
+        | CaveSurface::Sinter
+        | CaveSurface::Watercourse
+        | CaveSurface::Talus
         | CaveSurface::Limestone
         | CaveSurface::Fungal
         | CaveSurface::Basalt
@@ -696,10 +708,12 @@ pub(super) fn secret_door_leaf(surface: CaveSurface) -> Parts {
         }
         CaveSurface::Stone
         | CaveSurface::Ancient
+        | CaveSurface::Megalith
         | CaveSurface::Threshold
         | CaveSurface::Granite
         | CaveSurface::GreyMist
         | CaveSurface::Catacomb
+        | CaveSurface::Rootwork
         | CaveSurface::Sewer
         | CaveSurface::Obsidian => {
             // Pivoting coursed masonry wall-panel (5 courses of staggered blocks).
@@ -755,6 +769,10 @@ pub(super) fn secret_door_leaf(surface: CaveSurface) -> Parts {
         }
         // Natural rock & ice caves: heavy pivoting rock/ice slab with staggered strata.
         CaveSurface::Sculpted
+        | CaveSurface::Geode
+        | CaveSurface::Sinter
+        | CaveSurface::Watercourse
+        | CaveSurface::Talus
         | CaveSurface::Limestone
         | CaveSurface::Fungal
         | CaveSurface::Basalt
@@ -823,6 +841,7 @@ pub(super) fn stairs_up(surface: CaveSurface) -> Parts {
     };
 
     match surface {
+        CaveSurface::Megalith => build_stairs_up_megalith(&mut p, pal),
         CaveSurface::Metal => build_stairs_up_metal(&mut p, pal),
         CaveSurface::Wood | CaveSurface::MineRock | CaveSurface::Earth => {
             build_stairs_up_wood(&mut p, pal)
@@ -833,11 +852,16 @@ pub(super) fn stairs_up(surface: CaveSurface) -> Parts {
         | CaveSurface::Granite
         | CaveSurface::GreyMist
         | CaveSurface::Catacomb
+        | CaveSurface::Rootwork
         | CaveSurface::Sewer
         | CaveSurface::Obsidian => build_stairs_up_masonry(&mut p, surface, pal),
         CaveSurface::Basalt => build_stairs_up_basalt(&mut p, pal),
+        CaveSurface::Sinter => build_stairs_up_sinter(&mut p),
         CaveSurface::Ice => build_stairs_up_ice(&mut p, pal),
-        CaveSurface::Limestone
+        CaveSurface::Geode
+        | CaveSurface::Watercourse
+        | CaveSurface::Talus
+        | CaveSurface::Limestone
         | CaveSurface::Fungal
         | CaveSurface::Sandstone
         | CaveSurface::Sculpted => build_stairs_up_natural(&mut p, surface, pal),
@@ -856,6 +880,7 @@ pub(super) fn stairs_down(surface: CaveSurface) -> Parts {
     };
 
     match surface {
+        CaveSurface::Megalith => build_stairs_down_megalith(&mut p, pal),
         CaveSurface::Metal => build_stairs_down_metal(&mut p, pal),
         CaveSurface::Wood | CaveSurface::MineRock | CaveSurface::Earth => {
             build_stairs_down_wood(&mut p, pal)
@@ -868,9 +893,14 @@ pub(super) fn stairs_down(surface: CaveSurface) -> Parts {
         | CaveSurface::Granite
         | CaveSurface::GreyMist
         | CaveSurface::Catacomb
+        | CaveSurface::Rootwork
         | CaveSurface::Sewer
         | CaveSurface::Obsidian => build_stairs_down_masonry(&mut p, surface, pal),
-        CaveSurface::Limestone
+        CaveSurface::Geode
+        | CaveSurface::Sinter
+        | CaveSurface::Watercourse
+        | CaveSurface::Talus
+        | CaveSurface::Limestone
         | CaveSurface::Fungal
         | CaveSurface::Sandstone
         | CaveSurface::Sculpted => build_stairs_down_natural(&mut p, surface, pal),
@@ -881,6 +911,155 @@ pub(super) fn stairs_down(surface: CaveSurface) -> Parts {
 // ---------------------------------------------------------------------------
 // Ascending stair builders (entry at +Z, rising toward -Z)
 // ---------------------------------------------------------------------------
+
+// Quartered edge, battered shoulder and pitched crown from a single piece of rock.
+fn barrow_slab(
+    p: &mut Parts,
+    foot: Vec3,
+    half: Vec2,
+    height: f32,
+    lean: Vec2,
+    seed: u64,
+    tint: Vec3,
+) {
+    let outline = [
+        Vec2::new(-0.71, -1.0),
+        Vec2::new(0.83, -1.0),
+        Vec2::new(1.0, -0.57),
+        Vec2::new(1.0, 0.69),
+        Vec2::new(0.68, 1.0),
+        Vec2::new(-0.82, 1.0),
+        Vec2::new(-1.0, 0.49),
+        Vec2::new(-1.0, -0.68),
+    ];
+    let mut base = [Vec3::ZERO; 8];
+    let mut lip = base;
+    let mut top = base;
+    for (i, v) in outline.iter().enumerate() {
+        let r = rand(seed, i as u32);
+        let xy = *v * half * (0.96 + 0.07 * r);
+        base[i] = foot + Vec3::new(xy.x, 0.0, xy.y);
+        let shoulder = xy + lean * 0.85;
+        lip[i] = foot
+            + Vec3::new(
+                shoulder.x,
+                height - (0.048 + 0.043 * r).min(height * 0.35),
+                shoulder.y,
+            );
+        let crown = xy * (0.84 + 0.09 * rand(seed, 10 + i as u32)) + lean;
+        top[i] = foot + Vec3::new(crown.x, height - 0.021 * r, crown.y);
+    }
+    let center = foot + Vec3::new(lean.x, height, lean.y);
+    let inside = foot.lerp(center, 0.5);
+    for i in 0..8 {
+        let j = (i + 1) % 8;
+        p.stone.quad_out(
+            [base[i], base[j], lip[j], lip[i]],
+            inside,
+            tint * (0.75 + 0.16 * rand(seed, 30 + i as u32)),
+        );
+        p.stone.quad_out(
+            [lip[i], lip[j], top[j], top[i]],
+            inside,
+            tint * (0.86 + 0.22 * rand(seed, 40 + i as u32)),
+        );
+        p.stone.tri_out([top[i], top[j], center], inside, tint);
+        p.stone
+            .tri_out([base[j], base[i], foot], inside, tint * 0.65);
+    }
+}
+
+fn build_stairs_up_megalith(p: &mut Parts, pal: BiomePalette) {
+    for i in 0..8 {
+        let t = i as f32 / 7.0;
+        let y = 0.12 + 1.80 * t;
+        let foot = Vec3::new(0.03 * (2.8 * t).sin(), 0.0, 0.67 - 1.12 * t);
+        let half = Vec2::new(0.65 - 0.18 * t, 0.15);
+        // Bed the thick lintel tread on a narrower pier, leaving a shadow line.
+        let depth = y.min(0.21);
+        if y > depth {
+            p.stone.cuboid(
+                foot + Vec3::Y * ((y - depth) * 0.5),
+                Vec3::new(half.x * 0.93, (y - depth) * 0.5, 0.131),
+                Quat::IDENTITY,
+                pal.secondary * 0.84,
+            );
+        }
+        let stone = pal.primary.lerp(pal.highlight, 0.10 + 0.27 * rand(137, i));
+        barrow_slab(
+            p,
+            foot + Vec3::Y * (y - depth),
+            half,
+            depth,
+            Vec2::ZERO,
+            41 + i as u64,
+            stone,
+        );
+    }
+    // A narrow inlay remains visible on the front edge of the first tread.
+    p.glow.cuboid(
+        Vec3::new(0.0, 0.044, 0.821),
+        Vec3::new(0.29, 0.008, 0.008),
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    for (x, z, h, lean, seed) in [
+        (-0.58, 0.34, 1.06, 0.064, 71),
+        (0.56, 0.01, 1.56, -0.059, 97),
+    ] {
+        barrow_slab(
+            p,
+            Vec3::new(x, 0.0, z),
+            Vec2::new(0.112, 0.19),
+            h,
+            Vec2::new(lean, -0.045),
+            seed,
+            pal.primary,
+        );
+    }
+}
+
+fn build_stairs_down_megalith(p: &mut Parts, pal: BiomePalette) {
+    barrow_slab(
+        p,
+        Vec3::new(0.0, 0.0, 0.66),
+        Vec2::new(0.66, 0.16),
+        0.09,
+        Vec2::ZERO,
+        62,
+        pal.primary,
+    );
+    for (x, h, seed) in [(-0.51, 1.02, 77), (0.52, 1.04, 83)] {
+        barrow_slab(
+            p,
+            Vec3::new(x, 0.0, -0.33),
+            Vec2::new(0.135, 0.175),
+            h,
+            Vec2::new(-x * 0.08, 0.016),
+            seed,
+            pal.secondary,
+        );
+        barrow_slab(
+            p,
+            Vec3::new(x, 0.0, 0.18),
+            Vec2::new(0.116, 0.33),
+            0.21,
+            Vec2::ZERO,
+            seed + 7,
+            pal.primary,
+        );
+    }
+    barrow_slab(
+        p,
+        Vec3::new(-0.014, 0.99, -0.33),
+        Vec2::new(0.70, 0.18),
+        0.225,
+        Vec2::new(0.024, -0.007),
+        119,
+        pal.primary.lerp(pal.highlight, 0.22),
+    );
+    add_descending_well_core(p, pal.primary, pal.secondary, false, false);
+}
 
 fn build_stairs_up_masonry(p: &mut Parts, surface: CaveSurface, pal: BiomePalette) {
     // Wide flared entry apron spilling into the open approach cell (+Z).
@@ -1013,6 +1192,119 @@ fn build_stairs_up_masonry(p: &mut Parts, surface: CaveSurface, pal: BiomePalett
     }
 }
 
+// A mature umbrella, a younger cap and a pin share a footing in a damp seam.
+fn stair_fungi(p: &mut Parts, foot: Vec3, side: f32, scale: f32) {
+    for (dx, dz, height, radius, lean, color) in [
+        (0.0, 0.0, 0.19, 0.115, 0.028, Vec3::new(0.40, 0.12, 0.32)),
+        (0.08, 0.045, 0.11, 0.073, 0.026, Vec3::new(0.52, 0.20, 0.38)),
+        (
+            -0.068,
+            0.03,
+            0.065,
+            0.036,
+            -0.012,
+            Vec3::new(0.36, 0.16, 0.38),
+        ),
+    ] {
+        let base = foot + Vec3::new(dx * side, -0.006, dz) * scale;
+        let neck = base + Vec3::new(lean * side, height, 0.0) * scale;
+        let rim = neck + Vec3::Y * radius * 0.23 * scale;
+        let crown = rim + Vec3::new(0.012 * side, radius * 0.59, 0.0) * scale;
+        let radius = radius * scale;
+        p.matte.prism(
+            base,
+            neck,
+            radius * 0.25,
+            radius * 0.18,
+            7,
+            Vec3::new(0.56, 0.51, 0.43),
+            dx,
+        );
+        p.matte.prism(
+            neck,
+            rim,
+            radius * 0.18,
+            radius,
+            10,
+            Vec3::new(0.64, 0.39, 0.48),
+            dx,
+        );
+        p.matte
+            .prism(rim, crown, radius, radius * 0.19, 10, color, dx);
+    }
+}
+
+// Spring water leaves a pale projecting rim where it spills over a shelf.
+fn build_stairs_up_sinter(p: &mut Parts) {
+    let chalk = Vec3::new(0.60, 0.49, 0.33);
+    let rust = Vec3::new(0.31, 0.16, 0.088);
+    let water = Vec3::new(0.047, 0.16, 0.15);
+    for step in 0..9 {
+        let t = step as f32 / 8.0;
+        let height = 0.12 + 1.80 * t;
+        let center = Vec3::new(0.085 * (t * 4.4).sin(), height, 0.67 - 1.08 * t);
+        let wet_side = match step {
+            1 | 6 => -0.23,
+            3 | 8 => 0.19,
+            _ => 0.0,
+        };
+        let basin = center + Vec3::new(wet_side, -0.027, 0.005);
+        let seed = 408 + step as u64;
+        let rim_tint = chalk * (0.88 + 0.22 * rand(seed, 45));
+        let phase = TAU * rand(seed, 72);
+        let rings = |k: usize| {
+            let i = k % 32;
+            let angle = TAU * i as f32 / 32.0;
+            let lobe =
+                1.0 + 0.105 * (3.0 * angle + 3.1 * t).sin() + 0.045 * (5.0 * angle + phase).cos();
+            let radial =
+                Vec3::new(angle.cos() * (0.64 - 0.15 * t), 0.0, angle.sin() * 0.215) * lobe;
+            let lip = center + radial + Vec3::Y * (0.019 * (angle * 2.0 + t * 8.0).sin());
+            let base = (center + radial * 0.84).with_y(0.0);
+            // Runoff builds rounded flutes on the apron. The thickest deposits
+            // project furthest and hang lowest below the overflow rim.
+            let flute =
+                (0.5 + 0.5 * (9.0 * angle + phase + 0.75 * (3.0 * angle).sin()).cos()).powf(1.35);
+            let drop = (0.09 + 0.094 * flute).min(height * 0.88);
+            let curtain = center + radial * (0.89 + 0.17 * flute) - Vec3::Y * drop;
+            let rib = center + radial * (0.99 + 0.10 * flute) - Vec3::Y * (drop * 0.42);
+            let inside = (basin + radial * 0.36).with_y(basin.y);
+            (base, curtain, rib, lip, inside, flute)
+        };
+        for k in 0..32 {
+            let (base, skirt, rib, c, d, strength) = rings(k);
+            let (next_base, next_skirt, next_rib, g, h, next_strength) = rings(k + 1);
+            let interior = center - Vec3::Y * (height * 0.5);
+            p.stone.quad_out(
+                [base, next_base, next_skirt, skirt],
+                interior,
+                rust * (0.81 + 0.19 * rand(seed, k as u32)),
+            );
+            let flow = (strength + next_strength) * 0.5;
+            let ochre = rust.lerp(rim_tint, 0.30 + 0.44 * flow);
+            p.stone
+                .quad_out([skirt, next_skirt, next_rib, rib], interior, ochre);
+            p.stone.quad_out(
+                [rib, next_rib, g, c],
+                interior,
+                rim_tint * (0.91 + 0.22 * flow),
+            );
+            if wet_side != 0.0 {
+                let rim = |point: Vec3| basin + (point - basin) * 1.22 + Vec3::Y * 0.032;
+                let (inner_c, inner_g) = (rim(d), rim(h));
+                p.stone
+                    .quad_out([c, g, inner_g, inner_c], interior, rim_tint * 0.83);
+                p.stone
+                    .quad_out([inner_c, inner_g, h, d], interior, rim_tint * 1.08);
+                p.satin.tri_out([d, h, basin], interior, water);
+            } else {
+                p.stone.quad_out([c, g, h, d], interior, rim_tint * 0.83);
+                p.stone.tri_out([d, h, basin], interior, rim_tint * 0.82);
+            }
+        }
+    }
+}
+
 fn build_stairs_up_natural(p: &mut Parts, surface: CaveSurface, pal: BiomePalette) {
     // Sweeping curved natural rock terraces rising from z = +0.76 up to y = 1.92 at z = -0.38.
     let steps = 11;
@@ -1025,7 +1317,10 @@ fn build_stairs_up_natural(p: &mut Parts, surface: CaveSurface, pal: BiomePalett
         let j = (rand(i as u64 + 11, surface.index() as u32) - 0.5) * 0.04;
         let shade = match (surface, i % 3) {
             (CaveSurface::Sandstone, 1) => pal.highlight,
-            (CaveSurface::Limestone, 0) => pal.highlight,
+            (CaveSurface::Limestone, _) => {
+                let bed = 0.16 + 0.14 * (4.1 * t + 0.45).sin() + j;
+                pal.primary.lerp(pal.secondary, bed)
+            }
             (_, 2) => pal.secondary,
             _ => pal.primary,
         };
@@ -1035,14 +1330,65 @@ fn build_stairs_up_natural(p: &mut Parts, surface: CaveSurface, pal: BiomePalett
             Quat::from_rotation_y(j * 1.4 - t * 0.22),
             shade,
         );
-        // Organic rounded lip / flowstone ridge along the front of each terrace.
-        p.stone.blob(
-            Vec3::new(curve_x - half_w * 0.65, y_top - 0.04, z + 0.07),
-            Vec3::new(0.14, 0.065, 0.09),
-            2,
-            0.18,
-            pal.highlight,
-        );
+        if surface == CaveSurface::Fungal {
+            let colony = match i {
+                1 => Some((-1.0, 1.0)),
+                5 => Some((1.0, 0.90)),
+                8 => Some((-1.0, 0.73)),
+                _ => None,
+            };
+            if let Some((side, scale)) = colony {
+                let offset = Quat::from_rotation_y(j * 1.4 - t * 0.22)
+                    * Vec3::new(side * (half_w - 0.045), 0.0, 0.054);
+                stair_fungi(p, Vec3::new(curve_x + j, y_top, z) + offset, side, scale);
+            }
+        } else if surface == CaveSurface::Limestone {
+            // Seepage follows one shoulder for a few treads, then disappears
+            // into a joint. The thinner ends expose the underlying step.
+            let run = match i {
+                1..=4 => Some((-1.0, [0.48, 0.92, 1.0, 0.55][i - 1])),
+                7..=9 => Some((1.0, [0.64, 1.0, 0.40][i - 7])),
+                _ => None,
+            };
+            if let Some((side, extent)) = run {
+                let rotation = Quat::from_rotation_y(j * 1.4 - t * 0.22);
+                let origin = Vec3::new(curve_x + j, y_top, z);
+                let point = |x, y, z| origin + rotation * Vec3::new(side * x, y, z);
+                let outer = half_w * 0.91;
+                let width = 0.11 + 0.18 * extent;
+                let interior = point(outer - width * 0.5, -0.045, 0.09);
+                let calcite = pal.primary.lerp(pal.highlight, 0.75);
+                // A thin scalloped shelf wraps the tread nose and drapes down
+                // its face. Both ends taper back into the rock.
+                let section = |k: usize| {
+                    let u = k as f32 / 6.0;
+                    let arch = (std::f32::consts::PI * u).sin().max(0.0);
+                    let flute = [0.0, 0.55, 0.32, 1.0, 0.42, 0.62, 0.0][k];
+                    let x = outer - width * u;
+                    let nose = 0.115 + 0.025 * arch;
+                    (
+                        point(x, 0.001, 0.10 - 0.085 * arch),
+                        point(x, 0.002 + 0.021 * extent * arch, nose),
+                        point(x, -0.012 - extent * flute * 0.092, nose - 0.008),
+                    )
+                };
+                for k in 0..6 {
+                    let (a, b, c) = section(k);
+                    let (d, e, f) = section(k + 1);
+                    p.satin.quad_out([a, d, e, b], interior, calcite);
+                    p.stone.quad_out([b, e, f, c], interior, calcite * 0.86);
+                }
+            }
+        } else {
+            // Organic rounded lip / flowstone ridge along the front of each terrace.
+            p.stone.blob(
+                Vec3::new(curve_x - half_w * 0.65, y_top - 0.04, z + 0.07),
+                Vec3::new(0.14, 0.065, 0.09),
+                2,
+                0.18,
+                pal.highlight,
+            );
+        }
     }
     // Flanking organic rock buttresses / stalagmites anchoring the ascent.
     for side in [-1.0f32, 1.0] {
@@ -1481,6 +1827,15 @@ fn build_stairs_down_natural(p: &mut Parts, surface: CaveSurface, pal: BiomePale
             Quat::from_rotation_y(-a),
             shade,
         );
+        if surface == CaveSurface::Fungal && matches!(k, 0 | 6 | 7) {
+            let side = a.cos().signum();
+            stair_fungi(
+                p,
+                Vec3::new(a.cos() * r, h, a.sin() * r),
+                side,
+                if k == 7 { 0.65 } else { 0.93 },
+            );
+        }
     }
     // Wide overlapping approach lip on +Z.
     p.stone.cuboid(
@@ -1683,6 +2038,157 @@ mod tests {
             }
         }
         (min_x, max_x, min_z, max_z)
+    }
+
+    #[test]
+    fn megalith_stairs_have_broken_shoulders_and_standing_side_stones() {
+        for parts in [
+            stairs_up(CaveSurface::Megalith),
+            stairs_down(CaveSurface::Megalith),
+        ] {
+            let chipped = parts
+                .stone
+                .normals
+                .iter()
+                .filter(|n| n[1] > 0.16 && n[1] < 0.94 && n[0].abs() + n[2].abs() > 0.35)
+                .count();
+            assert!(
+                chipped >= 30,
+                "expected sloped stone shoulders, found {chipped} vertices"
+            );
+            for side in [-1.0, 1.0] {
+                assert!(parts
+                    .stone
+                    .positions
+                    .iter()
+                    .any(|v| v[0] * side > 0.48 && v[1] > 0.85));
+            }
+        }
+        let down = stairs_down(CaveSurface::Megalith);
+        assert!(
+            down.stone
+                .positions
+                .iter()
+                .all(|p| p[2] < 0.32 || p[0].abs() > 0.3 || p[1] < 0.17),
+            "keep the front approach open"
+        );
+    }
+
+    #[test]
+    fn remembered_and_visible_ascents_share_the_generated_tread_height() {
+        use crate::props::{PropLibrary, PropMaterials, TerrainProp};
+        let mut meshes = Assets::default();
+        let mut materials = Assets::default();
+        let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
+        for surface in [
+            CaveSurface::Wood,
+            CaveSurface::Sinter,
+            CaveSurface::Megalith,
+            CaveSurface::Ice,
+        ] {
+            library.terrain(TerrainProp::StairsUp(surface), true, &mut meshes);
+            let rise = library.ascent_height(surface);
+            assert!(
+                (0.4..1.95).contains(&rise),
+                "{surface:?} central tread is at {rise}"
+            );
+            library.terrain(TerrainProp::StairsUp(surface), false, &mut meshes);
+            assert_eq!(rise, library.ascent_height(surface));
+        }
+    }
+
+    #[test]
+    fn limestone_stairs_have_two_broken_marginal_flowstone_runs() {
+        let p = stairs_up(CaveSurface::Limestone);
+        let mut left = std::collections::BTreeSet::new();
+        let mut right = std::collections::BTreeSet::new();
+        for &[x, y, _] in &p.satin.positions {
+            let step = ((y - 0.12) / 0.18).round() as i32;
+            if x < -0.12 {
+                left.insert(step);
+            }
+            if x > 0.25 {
+                right.insert(step);
+            }
+        }
+        assert!(
+            left.len() >= 3 && right.len() >= 2,
+            "missing marginal flowstone runs"
+        );
+        assert!(left.union(&right).count() < 11, "every tread has a deposit");
+    }
+
+    #[test]
+    fn sinter_risers_have_scalloped_deposits_below_the_lip() {
+        let p = stairs_up(CaveSurface::Sinter);
+        for step in 1..9 {
+            let t = step as f32 / 8.0;
+            let top = 0.12 + 1.80 * t;
+            let front = 0.67 - 1.08 * t;
+            let mut tips: Vec<_> = p
+                .stone
+                .positions
+                .iter()
+                .filter(|v| v[2] > front + 0.08 && (0.08..0.195).contains(&(top - v[1])))
+                .collect();
+            tips.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            tips.dedup_by(|a, b| (a[0] - b[0]).abs() < 0.001);
+            assert!(tips.len() >= 7, "missing mineral curtain on riser {step}");
+            let (low, high) = tips
+                .iter()
+                .map(|v| v[1])
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| {
+                    (lo.min(y), hi.max(y))
+                });
+            assert!(
+                high - low > 0.04,
+                "mineral curtain has a level edge on riser {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn sinter_ascent_has_recessed_pools_on_both_sides_at_multiple_heights() {
+        let p = stairs_up(CaveSurface::Sinter);
+        let mut heights = std::collections::BTreeSet::new();
+        let mut left = false;
+        let mut right = false;
+        for &[x, y, z] in &p.satin.positions {
+            heights.insert((y * 100.0).round() as i32);
+            left |= x < -0.22;
+            right |= x > 0.22;
+            assert!(
+                p.stone.positions.iter().any(|q| (q[0] - x).abs() < 0.26
+                    && (q[2] - z).abs() < 0.16
+                    && q[1] > y + 0.012
+                    && q[1] < y + 0.08),
+                "pool lacks a nearby raised mineral lip"
+            );
+        }
+        assert!(
+            heights.len() >= 3 && left && right,
+            "wet basins must alternate along the ascent"
+        );
+    }
+
+    #[test]
+    fn fungal_stairs_support_colonies_on_both_margins() {
+        for parts in [
+            stairs_up(CaveSurface::Fungal),
+            stairs_down(CaveSurface::Fungal),
+        ] {
+            for side in [-1.0, 1.0] {
+                let margin: Vec<_> = parts
+                    .matte
+                    .positions
+                    .iter()
+                    .filter(|v| side * v[0] > 0.30)
+                    .collect();
+                assert!(margin.len() > 20, "missing fruiting bodies on side {side}");
+                assert!(margin.iter().any(|v| v[1] > 0.24));
+            }
+            assert!(parts.matte.positions.iter().all(|v| v[0].abs() > 0.23));
+        }
     }
 
     #[test]
