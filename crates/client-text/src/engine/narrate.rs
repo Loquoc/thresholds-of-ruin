@@ -63,7 +63,7 @@ pub enum End {
     /// Processing was refused, without completing or cancelling queued work.
     Deferred,
     /// The journey ended before arriving.
-    Stopped(TravelPhase),
+    Stopped(TravelPhase, Option<TravelObstruction>),
     /// Arrived, but a figure came into view, so the rest waits.
     Wary,
     /// What the goal was for is no longer there or within reach.
@@ -611,7 +611,7 @@ fn episode(teller: &mut Teller, e: &Episode) {
             }
             done_beats(teller, e, after);
         }
-        (End::Stopped(phase), _) => {
+        (End::Stopped(phase, obstruction), _) => {
             let intent = match &e.goal {
                 Goal::Go { direction, .. } => {
                     format!("you set off {}", direction_name(*direction))
@@ -681,7 +681,9 @@ fn episode(teller: &mut Teller, e: &Episode) {
                     }
                 }
                 TravelPhase::Blocked => {
-                    teller.say(format!("{intent}, but the way is blocked"));
+                    let reason =
+                        obstruction.map_or("the way is blocked", TravelObstruction::description);
+                    teller.say(format!("{intent}, but {reason}"));
                     tell(teller, travel);
                 }
                 TravelPhase::DecisionRequired => {
@@ -1116,6 +1118,7 @@ mod tests {
             Beat::Stepped(Direction::East),
             Beat::Journey {
                 phase: TravelPhase::Blocked,
+                obstruction: None,
             },
         ];
         assert_eq!(
@@ -1124,7 +1127,7 @@ mod tests {
                 "the copper token",
                 true,
                 journey,
-                End::Stopped(TravelPhase::Blocked)
+                End::Stopped(TravelPhase::Blocked, None)
             )]),
             "You head toward the copper token, intent on picking it up, but the way is blocked."
         );
@@ -1312,6 +1315,7 @@ mod tests {
             },
             Beat::Journey {
                 phase: TravelPhase::Hazard,
+                obstruction: None,
             },
         ];
         assert_eq!(
@@ -1323,7 +1327,7 @@ mod tests {
                 "east",
                 true,
                 journey,
-                End::Stopped(TravelPhase::Hazard)
+                End::Stopped(TravelPhase::Hazard, None)
             )]),
             "You set off east. The ruin scout strikes you. You stop short."
         );

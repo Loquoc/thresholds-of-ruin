@@ -73,7 +73,8 @@ class TravelJournalProcesses(ProcessTestCase):
                             for cell in final["visible_cells"]))
         self.assertTrue(any(row["name"] == "partner" and row["position"]["y"] != 0
                             for row in final["visible_actors"]))
-        self.assertIn("the way is blocked", told)
+        self.assertIn("a closed door blocks the way", told)
+        self.assertNotIn("the way is blocked", told)
         self.assertIn("door to the east swings shut", told)
         self.assertNotIn("bars the way", told)
 

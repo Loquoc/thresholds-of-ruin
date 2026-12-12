@@ -420,9 +420,14 @@ impl Reader<'_> {
                 UpdateBody::Observation { .. } | UpdateBody::ObservationDelta { .. } => {
                     self.chronicler.learn(after, link.palette());
                 }
-                UpdateBody::Travel { status, .. } if status.phase != TravelPhase::Active => {
+                UpdateBody::Travel {
+                    status,
+                    obstruction,
+                    ..
+                } if status.phase != TravelPhase::Active => {
                     self.beats.push(Beat::Journey {
                         phase: status.phase,
+                        obstruction: *obstruction,
                     });
                 }
                 UpdateBody::Control { has_control } => {
@@ -986,7 +991,19 @@ pub async fn run_goal(
                     };
                     episode.approached = true;
                     let mut next = None;
+                    let leg_start = reader.beats.len();
                     let settled = settle(link, &mut reader, request, Until::Journey).await?;
+                    let obstruction = reader.beats[leg_start..].iter().rev().find_map(|beat| {
+                        if let Beat::Journey {
+                            phase: TravelPhase::Blocked,
+                            obstruction,
+                        } = beat
+                        {
+                            *obstruction
+                        } else {
+                            None
+                        }
+                    });
                     let waiting = matches!(settled, Settled::Waiting(_));
                     if !matches!(settled, Settled::Lost | Settled::Deferred)
                         && !link.client().observation_current()
@@ -1060,6 +1077,7 @@ pub async fn run_goal(
                         // you're where you meant to be.
                         Settled::Journey(TravelPhase::Blocked)
                             if !waiting
+                                && obstruction.is_none()
                                 && figure_target(&goal).is_some_and(|target| {
                                     Scene::new(link.client().state(), link.palette())
                                         .get(Key::Actor(target))
@@ -1087,11 +1105,9 @@ pub async fn run_goal(
                             }
                         }
                         Settled::Journey(phase) => {
-                            // Blocked has no route-cause evidence. Reachability
-                            // alone does not put a figure on the attempted path.
-                            episode.end = End::Stopped(phase);
+                            episode.end = End::Stopped(phase, obstruction);
                         }
-                        Settled::Done => episode.end = End::Stopped(TravelPhase::Active),
+                        Settled::Done => episode.end = End::Stopped(TravelPhase::Active, None),
                         Settled::Waiting(_) => episode.end = End::Waiting,
                         Settled::Pending => episode.end = End::Pending,
                         Settled::Deferred => episode.end = End::Deferred,

@@ -526,6 +526,8 @@ pub enum GameError {
     Occupied,
     Blocked,
     StepNeedsSupport,
+    /// Transient admission refusal for a disclosed door on the attempted Travel step.
+    TravelBlockedByClosedDoor,
     /// A plane shift has no counterpart, or the body would not fit there.
     PlaneShiftBlocked,
     /// The actor is not away from home, or its stay offers no return action.

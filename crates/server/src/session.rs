@@ -1437,6 +1437,15 @@ impl Service {
     }
 
     fn travel_update(&mut self, actor: ActorId, entry: Option<HistoryEntry>) {
+        self.publish_travel_update(actor, entry, None);
+    }
+
+    fn publish_travel_update(
+        &mut self,
+        actor: ActorId,
+        entry: Option<HistoryEntry>,
+        obstruction: Option<(u64, TravelObstruction)>,
+    ) {
         let Some(initial) = self.travel_status.get(&actor).cloned() else {
             return;
         };
@@ -1451,11 +1460,23 @@ impl Service {
             // Sending can disconnect a slow controller and stop its job. Never
             // follow that terminal status with an obsolete active status.
             let status = self.travel_status[&actor].clone();
+            let obstruction = obstruction.and_then(|(owner, reason)| {
+                (id == owner
+                    && self.controllers.get(&actor) == Some(&id)
+                    && self
+                        .clients
+                        .get(&id)
+                        .is_some_and(|client| client.role != AccessRole::Spectator)
+                    && status == initial
+                    && status.phase == TravelPhase::Blocked)
+                    .then_some(reason)
+            });
             self.update(
                 id,
                 UpdateBody::Travel {
                     status,
                     entry: entry.clone().map(Box::new),
+                    obstruction,
                 },
             );
         }
@@ -1466,13 +1487,25 @@ impl Service {
     }
 
     fn stop_travel(&mut self, actor: ActorId, phase: TravelPhase) {
-        self.travels.remove(&actor);
+        self.finish_travel(actor, phase, None);
+    }
+
+    fn finish_travel(
+        &mut self,
+        actor: ActorId,
+        phase: TravelPhase,
+        obstruction: Option<TravelObstruction>,
+    ) {
+        let stopped = self.travels.remove(&actor);
         self.cancel_travel_work(actor);
         if let Some(status) = self.travel_status.get_mut(&actor) {
             if status.phase == TravelPhase::Active {
                 status.phase = phase;
                 if !self.broadcasting_travel {
-                    self.travel_update(actor, None);
+                    let obstruction = obstruction
+                        .zip(stopped)
+                        .map(|(reason, job)| (job.owner, reason));
+                    self.publish_travel_update(actor, None, obstruction);
                 }
             }
         }
@@ -1822,18 +1855,19 @@ impl Service {
                     .pending = Some(result.entry.id);
                 Step::Progress
             }
-            Err(error) if error.code == ErrorCode::StorageFailure => {
-                self.save_warning = Some(error.to_string());
+            Err(error) if error.failure.code == ErrorCode::StorageFailure => {
+                self.save_warning = Some(error.failure.to_string());
                 Step::Blocked
             }
             Err(error) => {
-                self.stop_travel(
+                self.finish_travel(
                     actor,
-                    if error.code == ErrorCode::InvalidAction {
+                    if error.failure.code == ErrorCode::InvalidAction {
                         TravelPhase::Blocked
                     } else {
                         TravelPhase::Failed
                     },
+                    error.obstruction,
                 );
                 Step::Progress
             }

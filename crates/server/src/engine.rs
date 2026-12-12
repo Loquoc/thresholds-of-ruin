@@ -807,6 +807,22 @@ mod seed_equivalence_tests {
     }
 }
 
+/// A live route failure may explain an obstruction without changing replay.
+#[derive(Debug)]
+pub(crate) struct TravelAdmissionFailure {
+    pub failure: Failure,
+    pub obstruction: Option<tor_protocol::TravelObstruction>,
+}
+
+impl From<Failure> for TravelAdmissionFailure {
+    fn from(failure: Failure) -> Self {
+        Self {
+            failure,
+            obstruction: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     /// Only deterministic simulation refusals before publication may retire an admission.
@@ -3418,6 +3434,7 @@ impl Engine {
                         },
                         Some(record.entry.id.clone()),
                     )
+                    .map_err(|error| error.failure)
                     .map(|result| result.entry)
             } else if matches!(
                 record.entry.content,

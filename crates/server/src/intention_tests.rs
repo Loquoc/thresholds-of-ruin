@@ -822,9 +822,12 @@ mod intention_admission_tests {
                 let counts = rejected.profile_counts();
                 for _ in 0..2 {
                     let error = match operation {
-                        "admission" => rejected
-                            .admit_travel(actor, &root.entry.id, 1, step)
-                            .unwrap_err(),
+                        "admission" => {
+                            rejected
+                                .admit_travel(actor, &root.entry.id, 1, step)
+                                .unwrap_err()
+                                .failure
+                        }
                         "execution" => rejected.execute_next_intention().unwrap_err(),
                         _ => rejected.cancel_travel(actor).unwrap_err(),
                     };
