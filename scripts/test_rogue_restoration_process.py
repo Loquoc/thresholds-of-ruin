@@ -31,7 +31,8 @@ from headless_frames import transcript_frames
 from process_work_budget import ProcessBudgetExceeded, ProcessWorkBudget
 from restorable_loss_harness import losses
 from rogue_roster_package import PRODUCTION, encounter
-from rogue_test_support import cardinal_melee_candidate, disclosed_actor_candidates
+from rogue_test_support import (cardinal_melee_candidate, disclosed_actor_candidates,
+                                combat_text, text_observers_for_combat)
 from scalar_wire import u64
 from status_condition_package import actor_creature, checkpoint, combat, observation
 from utility_potions_package import condition
@@ -285,12 +286,49 @@ class RogueRestorationProcesses(ProcessTestCase):
         self.assertEqual(overview["advancement_page"]["entries"][0]["value"]["points"],
                          {"earned": "1", "spent": "0", "unspent": "1"})
 
-    def test_missed_bite_does_not_announce_contact_or_flash(self):
-        package = restoration_package(self, force_miss=True)
+    def fight_visible_rattlesnake(self, player, current):
+        attacks = 0
+        for _ in range(24):
+            target = next((row for row in disclosed_actor_candidates(observation(current)["visible_actors"])
+                           if row["name"] == "rattlesnake"), None)
+            if target is None or combat(current)["terminal"]:
+                break
+            self.assertTrue(cardinal_melee_candidate(target))
+            current = self.execute(player, {"type": "use_ability", "id": "basic_melee",
+                "invocation": {"aim": {"kind": "actor_target", "target": target["id"]},
+                               "weapon": {"kind": "default"}}}, survive=False)
+            attacks += 1
+        return current, attacks
+
+    def test_visible_bite_renders_once_without_ability_label_in_both_text_modes(self):
+        package = restoration_package(self)
         server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
         player, current = self.client(actor=1)
-        before = current
+        observers = text_observers_for_combat(self)
         start = len(player.transcript)
+        current, _ = self.fight_visible_rattlesnake(player, current)
+        written = checkpoint(self, player)
+        self.assertTrue(actor_creature(written, 3)["dead"])
+        attempts = bite_resistance_receipts(self)
+        self.assertEqual({rider["resistance"]["success"] for _, _, rider in attempts}, {False, True})
+        self.assertTrue(any(not rider["resistance"]["success"] and not any(
+            effect["kind"] == "damage" and effect["amount"] for effect in primary["effects"])
+            for _, primary, rider in attempts))
+        weakness = sum(not rider["resistance"]["success"] for _, _, rider in attempts)
+        self.assertEqual(len(bite_cues(live_user_cues(player, start))), len(attempts) + weakness)
+        scripted, adventure = combat_text(observers)
+        self.stop_case(server, player)
+
+        # The player's own strike must survive a passage that also carries a bite.
+        self.assertRegex(adventure, r"(?:You strike|You land a blow on|Your attack connects with) "
+                                   r"the rattlesnake\.")
+        for mode, rendered in (("script", scripted), ("adventure", adventure)):
+            with self.subTest(mode=mode):
+                self.assertEqual(rendered.count(BITE_CUE), len(attempts))
+                self.assertEqual(rendered.count(VENOM_CUE), weakness)
+                self.assertNotIn("Venomous Bite", rendered)
+
+    def wait_for_visible_bite(self, player, current):
         misses = []
         for _ in range(4):
             current = self.execute(player, {"type": "wait"})
@@ -298,6 +336,65 @@ class RogueRestorationProcesses(ProcessTestCase):
                       if event["type"] == "ability" and event["ability"]["id"] == BITE]
             if misses:
                 break
+        return current, misses
+
+    def test_visible_bite_miss_uses_an_attempt_not_contact_in_both_text_modes(self):
+        package = restoration_package(self, force_miss=True)
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        player, before = self.client(actor=1)
+        observers = text_observers_for_combat(self)
+        current, misses = self.wait_for_visible_bite(player, before)
+        self.assertEqual([event["outcome"] for event in misses], ["miss"])
+        self.assertEqual(losses(current), losses(before))
+        self.assertEqual(injury(current), injury(before))
+        rendered_modes = combat_text(observers)
+        self.stop_case(server, player)
+        for mode, rendered in zip(("script", "adventure"), rendered_modes):
+            with self.subTest(mode=mode):
+                self.assertNotIn(BITE_CUE, rendered)
+                self.assertNotIn(HIDDEN_BITE_CUE, rendered)
+                self.assertNotIn(VENOM_CUE, rendered)
+                self.assertIn("tries to bite you, but misses.", rendered)
+                self.assertNotIn("Venomous Bite", rendered)
+
+    def test_blind_hidden_bite_keeps_only_felt_contact_and_truthful_miss(self):
+        package = restoration_package(self, blind_drink=True, hidden_attacker=True)
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        player, initial = self.client(actor=1)
+        observers = text_observers_for_combat(self)
+        start = len(player.transcript)
+        potion, = potions(initial)
+        current = self.execute(player, {"type": "drink", "item": potion["id"]})
+        self.assertIsNotNone(condition(current, "rogue.blindness"))
+        for _ in range(4):
+            current = self.execute(player, {"type": "wait"})
+        self.assertIsNotNone(condition(current, "rogue.blindness"))
+        self.assertTrue(all(row["name"] != "rattlesnake" for row in observation(current)["visible_actors"]))
+        checkpoint(self, player)
+        attempts = bite_resistance_receipts(self)
+        held_back = [rider["resistance"]["success"] for _, _, rider in attempts]
+        self.assertEqual(set(held_back), {False, True})
+        expected = [line for _, line in bite_cues(live_user_cues(player, start))]
+        self.assertEqual(expected.count(HIDDEN_BITE_CUE), len(attempts))
+        self.assertEqual(expected.count(VENOM_CUE), held_back.count(False))
+        rendered_modes = combat_text(observers)
+        self.stop_case(server, player)
+        for mode, rendered in zip(("script", "adventure"), rendered_modes):
+            with self.subTest(mode=mode):
+                self.assertEqual(rendered.count(HIDDEN_BITE_CUE), len(attempts))
+                self.assertEqual(rendered.count(VENOM_CUE), held_back.count(False))
+                self.assertIn("Something attacks you, but misses.", rendered)
+                self.assertNotIn("rattlesnake", rendered.lower())
+                self.assertNotIn("venomous bite", rendered.lower())
+                self.assertNotIn("Something attacks you.", rendered)
+
+    def test_missed_bite_does_not_announce_contact_or_flash(self):
+        package = restoration_package(self, force_miss=True)
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        player, current = self.client(actor=1)
+        before = current
+        start = len(player.transcript)
+        current, misses = self.wait_for_visible_bite(player, current)
         self.assertTrue(misses, "The fixture must deliver an actual resolved bite attempt")
         self.assertTrue(all(event["outcome"] == "miss" for event in misses), misses)
         self.assertEqual(losses(current), losses(before))
@@ -383,6 +480,20 @@ class RogueRestorationProcesses(ProcessTestCase):
                                 for event in disclosed), "The delivery must retain only an anonymous source")
             self.assertFalse(any(event["type"] == "ability" and event["ability"]["id"] == BITE
                                  for event in disclosed), "The hidden bite must not disclose the ability label")
+            for frame in transcript_frames(player.transcript, start):
+                message = frame.get("message") or {}
+                body = message.get("update", {}).get("body", {})
+                if body.get("type") != "outcome":
+                    continue
+                if any(fact["kind"] == "combat"
+                       and fact["event"]["type"] == "unseen_ability"
+                       and fact["event"]["caster"] == silhouette
+                       and fact["event"].get("prose") == "described_contact"
+                       for fact in body["facts"]["facts"]):
+                    self.blind_bite_wire_sample = message
+                    break
+            else:
+                self.fail("No committed anonymous bite with its separate contact description")
         else:
             self.assertTrue(any(event["type"] == "ability" and event["caster"] in named
                                 and event["ability"]["id"] == BITE for event in disclosed))
@@ -463,18 +574,9 @@ class RogueRestorationProcesses(ProcessTestCase):
         self.assertNotIn(POTION_NAME, json.dumps(initial))
         foe_id = next(row["id"] for row in observation(initial)["visible_actors"]
                       if row["name"] == "rattlesnake")
-        current, attacks = initial, 0
         self.sample["phase"] = "fight"
         start = len(player.transcript)
-        for _ in range(24):
-            target = next((row for row in disclosed_actor_candidates(observation(current)["visible_actors"])
-                           if row["name"] == "rattlesnake"), None)
-            if target is None or combat(current)["terminal"]:
-                break
-            self.assertTrue(cardinal_melee_candidate(target))
-            current = self.execute(player, {"type": "use_ability", "id": "basic_melee",
-                "invocation": {"aim": {"kind": "actor_target", "target": target["id"]}, "weapon": {"kind": "default"}}}, survive=False)
-            attacks += 1
+        current, attacks = self.fight_visible_rattlesnake(player, initial)
         events = [event for frame in transcript_frames(player.transcript, start)
                   if frame.get("state") is not None
                   and int(frame["state"]["revision"]) > int(initial["state"]["revision"])

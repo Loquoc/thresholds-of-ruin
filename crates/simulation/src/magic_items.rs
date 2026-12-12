@@ -383,6 +383,7 @@ pub(crate) struct ChargeKnowledge(Vec<ChargeFact>);
 struct ChargeFact {
     item: ItemId,
     charges: u16,
+    confirmed: bool,
 }
 impl<'de> Deserialize<'de> for ChargeFact {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -391,11 +392,13 @@ impl<'de> Deserialize<'de> for ChargeFact {
         struct Fields {
             item: ItemId,
             charges: u16,
+            confirmed: bool,
         }
         let f: Fields = crate::bounded::named_map(d)?;
         Ok(Self {
             item: f.item,
             charges: f.charges,
+            confirmed: f.confirmed,
         })
     }
 }
@@ -416,6 +419,17 @@ impl ChargeKnowledge {
     pub(crate) fn remembered(&self, item: ItemId) -> Option<u16> {
         Some(self.0[self.index(item).ok()?].charges)
     }
+    /// The current balance is only known while custody has been uninterrupted.
+    pub(crate) fn confirmed_balance(&self, item: ItemId) -> Option<u16> {
+        let fact = &self.0[self.index(item).ok()?];
+        fact.confirmed.then_some(fact.charges)
+    }
+    fn lose_custody(&mut self, item: ItemId) {
+        if let Ok(index) = self.index(item) {
+            self.0[index].confirmed = false;
+        }
+    }
+    // End-of-run appraisal separately checks the item's actual final balance.
     pub(crate) fn observed(&self, item: ItemId, actual: Option<u16>) -> Option<u16> {
         self.remembered(item).filter(|known| actual == Some(*known))
     }
@@ -441,9 +455,14 @@ impl ChargeKnowledge {
         Ok(())
     }
     fn insert(&mut self, item: ItemId, charges: u16) {
+        let fact = ChargeFact {
+            item,
+            charges,
+            confirmed: true,
+        };
         match self.index(item) {
-            Ok(index) => self.0[index].charges = charges,
-            Err(index) => self.0.insert(index, ChargeFact { item, charges }),
+            Ok(index) => self.0[index] = fact,
+            Err(index) => self.0.insert(index, fact),
         }
     }
 }
@@ -510,9 +529,11 @@ fn learn_identification_facts(
 }
 
 fn identification_can_add_facts(owner: &crate::Actor, id: ItemId, item: &crate::Item) -> bool {
-    !owner.knowledge.contains(&item.spec.identity)
+    // Identify only targets carried items, whose identity disclosure already
+    // accounts for public items and the owner's ability to inspect a corpse.
+    !crate::observation::item_identity_known(owner, item, true)
         || (item.spec.has_instance_condition() && !owner.known_equipment.has_all_fields(id))
-        || (item.charges.is_some() && owner.known_charges.observed(id, item.charges).is_none())
+        || (item.charges.is_some() && owner.known_charges.confirmed_balance(id).is_none())
 }
 
 impl Game {
@@ -624,7 +645,7 @@ impl Game {
             let owner = &self.actors[&actor];
             let item = &self.items[&id];
             let knowledge = identify_display_knowledge(item, owner.known_equipment.disclosed(id));
-            let charges = owner.known_charges.observed(id, item.charges);
+            let charges = owner.known_charges.confirmed_balance(id);
             let label = crate::item_knowledge::disclosed_item_name(&identified, knowledge, charges);
             let learned_no_protection =
                 prior_protection.is_none() && knowledge.condition.protected == Some(false);
@@ -656,6 +677,9 @@ impl Game {
                         item.spec.device.as_ref().is_some_and(|device| {
                             fact.charges <= device.initial_charges.maximum
                                 && item.charges.is_some_and(|balance| balance <= fact.charges)
+                                && (!fact.confirmed
+                                    || (item.location == crate::ItemLocation::Carried(actor)
+                                        && item.charges == Some(fact.charges)))
                                 && a.knowledge.contains(&item.spec.identity)
                         })
                     })
@@ -664,15 +688,42 @@ impl Game {
                 .as_ref()
                 .is_none_or(|p| a.alive() && self.intention_issued(p.choice))
     }
-    /// Update only a balance that the paying actor previously knew. Other
-    /// actors retain their own old facts, never a live reference to hidden use.
-    pub(crate) fn charge_payment_observed(&mut self, actor: ActorId, item: ItemId, before: u16) {
-        let after = self.items.get(&item).and_then(|i| i.charges);
-        let mut owner = self.actors.get_mut(&actor).expect("charge owner");
-        if owner.known_charges.observed(item, Some(before)).is_some() {
-            owner
+    /// Leaving custody changes certainty, not the last learned count.
+    pub(crate) fn charge_custody_lost(&mut self, actor: ActorId, item: ItemId) {
+        if self
+            .actors
+            .get(&actor)
+            .is_some_and(|owner| owner.known_charges.confirmed_balance(item).is_some())
+        {
+            self.actors
+                .get_mut(&actor)
+                .expect("charge owner")
                 .known_charges
-                .insert(item, after.expect("device charge state"));
+                .lose_custody(item);
+        }
+    }
+
+    /// Apply the amount actually paid, after the prepared actor outcome is installed.
+    /// Firing an empty device spends nothing; uncertain balances stay uncertain.
+    pub(crate) fn charge_payment_observed(&mut self, actor: ActorId, item: ItemId, before: u16) {
+        let Some(known) = self.actors[&actor].known_charges.confirmed_balance(item) else {
+            return;
+        };
+        let after = self.items[&item].charges.expect("paid device balance");
+        let spent = before
+            .checked_sub(after)
+            .expect("device payment cannot add charges");
+        if spent != 0 {
+            self.actors
+                .get_mut(&actor)
+                .expect("charge owner")
+                .known_charges
+                .insert(
+                    item,
+                    known
+                        .checked_sub(spent)
+                        .expect("confirmed balance covers payment"),
+                );
         }
     }
 }

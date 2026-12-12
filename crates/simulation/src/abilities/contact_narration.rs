@@ -6,7 +6,7 @@ use crate::perception::ActorReferenceKind;
 use crate::rules::AbilityDef;
 use crate::{Game, GameError};
 
-pub(super) fn is_natural_bite(definition: &AbilityDef) -> bool {
+pub(crate) fn is_natural_bite(definition: &AbilityDef) -> bool {
     definition.is_hostile_natural_melee()
         && definition
             .tags

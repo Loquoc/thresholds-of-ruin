@@ -160,6 +160,18 @@ pub struct GoalView {
     pub cell: Option<String>,
 }
 
+/// Optional presentation for a disclosed strike, independent of its effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrikeProse {
+    /// The actual target receives the contact description separately.
+    DescribedContact,
+    /// The visible blow was a bite attempt, not felt contact.
+    BiteAttempt,
+    /// Plain, visible natural melee: describe the attack, not the rule label.
+    NaturalAttack,
+}
+
 /// A combat event as the observer knows it. An absent participant is one
 /// it couldn't see; the observer itself is `Observation::self_target`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +203,8 @@ pub enum CombatEventView {
         caster: Option<ActorTarget>,
         target: ActorTarget,
         outcome: AbilityOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prose: Option<StrikeProse>,
     },
     /// Observable activity with no licensed ability or item identity.
     #[serde(deserialize_with = "read_anonymous_ability")]
@@ -198,6 +212,8 @@ pub enum CombatEventView {
         caster: Option<ActorTarget>,
         target: Option<ActorTarget>,
         outcome: AbilityOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prose: Option<StrikeProse>,
     },
     /// The observer's own Escape result, with no hidden holder details.
     EscapeResolved { hold: HoldTarget, success: bool },
@@ -209,6 +225,8 @@ pub enum CombatEventView {
         /// Actual zero-based primary ordinal; never an opponent's future total.
         #[serde(deserialize_with = "required_option")]
         strike: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prose: Option<StrikeProse>,
     },
     /// The observer's own standalone status; no hidden causer is disclosed.
     Condition { condition: crate::ContentRef },
@@ -262,6 +280,58 @@ pub(crate) fn read_effect_positions<'de, D: serde::Deserializer<'de>>(
 }
 
 impl CombatEventView {
+    pub fn strike_prose(&self) -> Option<StrikeProse> {
+        match self {
+            Self::Ability { prose, .. }
+            | Self::UnseenAbility { prose, .. }
+            | Self::AnonymousAbility { prose, .. } => *prose,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn valid_strike_prose(&self, observer: ActorTarget) -> bool {
+        match self {
+            Self::Ability {
+                caster,
+                target,
+                outcome,
+                prose: Some(prose),
+                ..
+            } => {
+                *target == Some(observer)
+                    && *caster != Some(observer)
+                    && match prose {
+                        StrikeProse::BiteAttempt => {
+                            caster.is_some() && *outcome == AbilityOutcome::Miss
+                        }
+                        StrikeProse::DescribedContact => *outcome != AbilityOutcome::Miss,
+                        StrikeProse::NaturalAttack => caster.is_some(),
+                    }
+            }
+            Self::UnseenAbility {
+                target,
+                outcome,
+                prose: Some(prose),
+                ..
+            } => {
+                *target == observer
+                    && *outcome != AbilityOutcome::Miss
+                    && *prose == StrikeProse::DescribedContact
+            }
+            Self::AnonymousAbility {
+                target,
+                outcome,
+                prose: Some(prose),
+                ..
+            } => {
+                *target == Some(observer)
+                    && *outcome != AbilityOutcome::Miss
+                    && *prose == StrikeProse::DescribedContact
+            }
+            _ => true,
+        }
+    }
+
     pub fn effect_presentation(&self) -> Option<&crate::EffectPresentation> {
         match self {
             Self::Effect { presentation, .. } => Some(presentation),
@@ -303,9 +373,17 @@ pub enum DeathCause {
     Starvation,
 }
 
-pub(crate) fn read_anonymous_ability<'de, D: serde::Deserializer<'de>>(
+// Serde supplies the named variant's fields in declaration order.
+type AnonymousAbilityFields = (
+    Option<ActorTarget>,
+    Option<ActorTarget>,
+    AbilityOutcome,
+    Option<StrikeProse>,
+);
+
+fn read_anonymous_ability<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<(Option<ActorTarget>, Option<ActorTarget>, AbilityOutcome), D::Error> {
+) -> Result<AnonymousAbilityFields, D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Fields {
@@ -314,6 +392,8 @@ pub(crate) fn read_anonymous_ability<'de, D: serde::Deserializer<'de>>(
         #[serde(deserialize_with = "required_option")]
         target: Option<ActorTarget>,
         outcome: String,
+        #[serde(default)]
+        prose: Option<StrikeProse>,
     }
     let fields: Fields = crate::bounded::named_map(deserializer)?;
     let outcome = match fields.outcome.as_str() {
@@ -326,5 +406,13 @@ pub(crate) fn read_anonymous_ability<'de, D: serde::Deserializer<'de>>(
             ))
         }
     };
-    Ok((fields.caster, fields.target, outcome))
+    if matches!(
+        fields.prose,
+        Some(StrikeProse::BiteAttempt | StrikeProse::NaturalAttack)
+    ) {
+        return Err(serde::de::Error::custom(
+            "anonymous ability cannot name the attack",
+        ));
+    }
+    Ok((fields.caster, fields.target, outcome, fields.prose))
 }

@@ -1899,9 +1899,7 @@ impl Game {
                                 && effect.appearance == EffectAppearance::Flash
                                 && effect.cue == EffectCue::Neutral
                                 && effect.object_origin.is_none()
-                                && definition.effect_style.is_none()
-                                && definition.effect_visual == crate::rules::EffectVisual::Neutral
-                                && definition.is_hostile_natural_melee()
+                                && definition.is_unstyled_hostile_natural_melee()
                             {
                                 return None;
                             }
@@ -1988,8 +1986,12 @@ impl Game {
                     outcome,
                     strike,
                     source_disclosure,
+                    contact_cue,
                 } => {
                     outcome.ability.as_ref()?;
+                    let contact_prose = (*contact_cue == Some(crate::combat::ContactCue::Bite)
+                        && outcome.target == observer)
+                        .then_some(crate::combat::StrikeProse::DescribedContact);
                     if !receipt.participant
                         && (receipt.source != Some(ActorReferenceKind::Creature)
                             || receipt.target != Some(ActorReferenceKind::Creature))
@@ -2013,6 +2015,7 @@ impl Game {
                             target: receipt.target.map(|_| outcome.target),
                             target_reference: receipt.target,
                             outcome: outcome.result,
+                            prose: contact_prose,
                         });
                     }
                     if outcome.actor != observer
@@ -2023,6 +2026,7 @@ impl Game {
                                 caster: receipt.source.map(|_| outcome.actor),
                                 target: observer,
                                 outcome: outcome.result,
+                                prose: contact_prose,
                             });
                     }
                     let Some(ability) = receipt.disclosed_ability.as_ref() else {
@@ -2032,6 +2036,7 @@ impl Game {
                             target: receipt.target.map(|_| outcome.target),
                             target_reference: receipt.target,
                             outcome: outcome.result,
+                            prose: contact_prose,
                         });
                     };
                     let definition = self.content.rules.ability(ability)?;
@@ -2044,6 +2049,29 @@ impl Game {
                         name: definition.name.clone(),
                         outcome: outcome.result,
                         strike: *strike,
+                        prose: contact_prose.or_else(|| {
+                            use crate::combat::StrikeProse;
+                            // Only a disclosed incoming strike can name its attacker.
+                            if outcome.target != observer
+                                || outcome.actor == observer
+                                || *source_disclosure != SourceAbilityDisclosure::Public
+                            {
+                                return None;
+                            }
+                            if outcome.result == crate::abilities::OutcomeStatus::Miss
+                                && crate::abilities::is_natural_bite(definition)
+                            {
+                                Some(StrikeProse::BiteAttempt)
+                            } else if !definition.basic_attack
+                                && definition.is_unstyled_hostile_natural_melee()
+                            {
+                                // The primary does not tell us whether its rider
+                                // changed anything (e.g. already-exhausted armor).
+                                Some(StrikeProse::NaturalAttack)
+                            } else {
+                                None
+                            }
+                        }),
                     })
                 }
                 CombatEvent::EscapeResolved {

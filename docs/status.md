@@ -22,12 +22,18 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **91**, save format **94**, scenario format **38**,
+**Current formats:** protocol **92**, save format **95**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Protocol 91 carries
-the character's known item details in committed messages; save format 94
-retains those details in History through a restart or change of controller.
-Update client and server together. Finish existing format-93 games with the
+Unsupported identities are rejected rather than migrated. Protocol 92 carries
+disclosed combat wording so clients can distinguish a missed bite from contact
+without repeating the felt-bite message. Save format 95 preserves character-owned
+charge certainty across recovery and the committed distinction between a bite
+and its felt feedback. Update client and server together. Finish existing
+format-94 games with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/33767e1b4320dfaa42cdfb22d36251a0dcc7a2f9/README.md#play-from-source).
+Committed messages still carry the character's known item details, and History
+retains them through a restart or change of controller. Finish existing
+format-93 games with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/d69fbb924ed8585502fb67680af1f730f6be973e/README.md#play-from-source).
 The prior charge-label update added last-known counts when stepping onto a
 single device, in addition to labels in pickup and drop messages. Save format 93

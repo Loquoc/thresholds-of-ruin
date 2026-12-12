@@ -37,6 +37,7 @@ pub(crate) use plan_validation::PlanSourceContext;
 mod cancelled_payload;
 mod contact_execution;
 mod contact_narration;
+pub(crate) use contact_narration::is_natural_bite;
 mod contact_policy;
 mod contact_trace;
 mod ray;

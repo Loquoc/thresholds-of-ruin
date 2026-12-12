@@ -118,6 +118,17 @@ to stop the command chain without starting an attack. A scripted possible
 obstruction also keeps its no-pickup check; generic Blocked carries no
 evidence that identifies the blocker.
 
+## Duplicate natural bite prose in the two Text modes
+
+Three fixed real-process cases failed in both scripted and Adventure Text:
+visible contact repeated the ability label, a visible miss omitted the plain
+attempt, and blind play with a hidden attacker repeated the generic
+attack before the felt bite. The independent oracle retains one resisted
+and two applied poison riders, including one applied rider without HP damage.
+Assertions cover the final passage rather than filtering out other lines on
+the transport. A separate shared narration test keeps an unrelated attack
+when the contact is already described.
+
 ## Natural melee presentation is not effect evidence
 
 The seed-42 Aquator encounter disclosed a neutral flash even on a miss.
@@ -126,6 +137,13 @@ a rusting contact and a zero-damage contact at the armor floor carry
 identical primary results. The regression checks real Outcome frames;
 authored contact visuals must remain. Preserve the private event while
 removing the false public cue, and test source-free reopening separately.
+
+Both Text modes also used the rule label for the visible attack. Reuse that
+same production encounter and count real misses, contacts, and armor changes
+before comparing rendered prose. A miss is an attempted strike. Contact does
+not imply a change in armor: the independently disclosed rust notice appears
+only when armor actually changes. The target's visible natural fallback
+must not replace authored effects or let a hidden source acquire a name.
 
 ## Melee interruption is not a miss
 

@@ -507,6 +507,13 @@ impl Game {
                     self.merge_committed_rider_participation(primary_receipt, rider_receipt)?;
             }
         }
+        if felt_bite {
+            self.mark_primary_contact_cue(
+                primary_receipt,
+                &primary.outcome,
+                crate::combat::ContactCue::Bite,
+            )?;
+        }
         self.seal_participant_events()?;
         if felt_bite {
             self.narrate_felt_bite(primary_receipt, &primary.outcome, weakened)?;

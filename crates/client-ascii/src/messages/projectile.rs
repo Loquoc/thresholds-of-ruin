@@ -312,6 +312,7 @@ mod tests {
             ability: test_support::content(ability),
             outcome,
             strike: None,
+            prose: None,
         }
     }
 

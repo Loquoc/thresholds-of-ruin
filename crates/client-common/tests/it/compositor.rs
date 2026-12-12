@@ -152,6 +152,7 @@ fn blow(
             ability: test_support::content("bite"),
             outcome,
             strike,
+            prose: None,
         },
         basic_attack: false,
     }

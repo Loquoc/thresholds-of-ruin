@@ -2043,6 +2043,7 @@ fn anonymous_ability_feedback_survives_validated_snapshot_codec_and_delta() {
             caster: Some(next.observation.self_target),
             target: None,
             outcome: AbilityOutcome::Miss,
+            prose: None,
         }],
         goal: None,
         victory: false,

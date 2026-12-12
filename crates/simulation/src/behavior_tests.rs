@@ -616,13 +616,14 @@ fn paired_hidden_attackers_do_not_become_identified_grudges() {
         let view = state.observe(ActorId(2)).unwrap();
         let events = view.combat.unwrap().events;
         assert!(events.iter().any(|event| matches!(
-            event,
-            crate::combat::DisclosedCombatEvent::UnseenAbility {
-                caster: None,
-                target: ActorId(2),
-                outcome: result,
-            } if *result == outcome.result
-        )));
+                    event,
+                    crate::combat::DisclosedCombatEvent::UnseenAbility {
+                        caster: None,
+                        target: ActorId(2),
+                        outcome: result,
+        ..
+                    } if *result == outcome.result
+                )));
         assert!(!events
             .iter()
             .any(|event| matches!(event, crate::combat::DisclosedCombatEvent::Ability { .. })));
@@ -722,13 +723,14 @@ fn partial_attacker_body_requires_disclosed_caster_for_historical_identity() {
             );
         } else {
             assert!(events.iter().any(|event| matches!(
-                event,
-                crate::combat::DisclosedCombatEvent::UnseenAbility {
-                    caster: None,
-                    target: ActorId(2),
-                    outcome: result,
-                } if *result == outcome.result
-            )));
+                            event,
+                            crate::combat::DisclosedCombatEvent::UnseenAbility {
+                                caster: None,
+                                target: ActorId(2),
+                                outcome: result,
+            ..
+                            } if *result == outcome.result
+                        )));
             assert!(!events
                 .iter()
                 .any(|event| matches!(event, crate::combat::DisclosedCombatEvent::Ability { .. })));

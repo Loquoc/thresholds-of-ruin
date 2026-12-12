@@ -46,15 +46,12 @@ fn device(game: &mut Game, id: u64, charges: u16, owner: Option<ActorId>) -> Ite
 
 fn place_with_owner(game: &mut Game, item: ItemId, carried: bool) {
     let at = game.actors[&OWNER].location;
-    game.items
-        .edit(item, |item| {
-            item.location = if carried {
-                ItemLocation::Carried(OWNER)
-            } else {
-                ItemLocation::Ground(at)
-            };
-        })
-        .unwrap();
+    let destination = if carried {
+        ItemLocation::Carried(OWNER)
+    } else {
+        ItemLocation::Ground(at)
+    };
+    game.apply_transfer(item, item, 1, destination).unwrap();
 }
 
 #[test]
@@ -62,6 +59,10 @@ fn remembered_count_is_private_and_does_not_follow_an_unseen_balance_change() {
     let mut game = fixture();
     let known = device(&mut game, 30, 3, Some(OWNER));
     game.identify_starting_inventory(OWNER).unwrap();
+    assert_eq!(
+        game.observe(OWNER).unwrap().interactions.unwrap().inventory[0].charges,
+        Some(3)
+    );
     let twin = device(&mut game, 31, 3, None);
     place_with_owner(&mut game, known, false);
     let mut changed = game.clone();
@@ -75,7 +76,7 @@ fn remembered_count_is_private_and_does_not_follow_an_unseen_balance_change() {
         game.observe_map_shared_scene(OWNER).unwrap().0,
         changed.observe_map_shared_scene(OWNER).unwrap().0
     );
-    for (game, live) in [(&mut game, Some(3)), (&mut changed, None)] {
+    for game in [&mut game, &mut changed] {
         let floor = game.observe(OWNER).unwrap();
         assert!(floor.ground_items.iter().any(|row| row.id == twin));
         assert_eq!(floor.remembered_charge_facts, vec![(known, 3)]);
@@ -85,7 +86,7 @@ fn remembered_count_is_private_and_does_not_follow_an_unseen_balance_change() {
         place_with_owner(game, known, true);
         let held = game.observe(OWNER).unwrap();
         assert!(held.inventory.iter().any(|row| row.id == known));
-        assert_eq!(held.interactions.unwrap().inventory[0].charges, live);
+        assert_eq!(held.interactions.unwrap().inventory[0].charges, None);
         assert_eq!(held.remembered_charge_facts, vec![(known, 3)]);
     }
 }

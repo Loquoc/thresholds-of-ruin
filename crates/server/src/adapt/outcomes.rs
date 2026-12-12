@@ -551,6 +551,7 @@ mod tests {
                 name: "Fixture Strike".into(),
                 outcome: s::abilities::OutcomeStatus::Miss,
                 strike: Some(1),
+                prose: None,
             }],
             goal: Some(s::scripting::Goal {
                 segments: vec![s::scripting::MessageSegment::Text("Climb out.".into())],

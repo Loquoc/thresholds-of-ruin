@@ -63,6 +63,8 @@ pub enum Beat {
     AbilityBegan(String),
     /// Generic linked-hold progress never carries the holder identity.
     EscapeHold(String),
+    /// An already composed, observer-safe description from the shared formatter.
+    CombatDescription(String),
     AbilityResolved {
         ability: ContentRef,
         attacker: Who,
@@ -314,11 +316,16 @@ impl Chronicler {
                     basic_attack,
                 } => beats.push(match event {
                     CombatEventView::Ability {
+                        prose: Some(StrikeProse::BiteAttempt | StrikeProse::NaturalAttack),
+                        ..
+                    } => Beat::CombatDescription(line.text),
+                    CombatEventView::Ability {
                         caster,
                         target,
                         ability,
                         outcome,
                         strike,
+                        ..
                     } => {
                         self.blows = self.blows.wrapping_add(1);
                         Beat::AbilityResolved {
@@ -521,13 +528,23 @@ impl Chronicler {
                 || b.combat.as_ref().is_none_or(|c| c.events != combat.events);
             if fresh {
                 for e in &combat.events {
+                    if e.strike_prose() == Some(StrikeProse::DescribedContact) {
+                        continue;
+                    }
                     beats.push(match *e {
+                        CombatEventView::Ability {
+                            prose: Some(StrikeProse::BiteAttempt | StrikeProse::NaturalAttack),
+                            ..
+                        } => Beat::CombatDescription(tor_client_common::narration::combat_event(
+                            e, b, a,
+                        )),
                         CombatEventView::Ability {
                             caster,
                             target,
                             ref ability,
                             outcome,
                             strike,
+                            ..
                         } => {
                             let attacker = self.who(caster, a.self_target);
                             let basic = attacker == Who::Me && basic(a, ability);

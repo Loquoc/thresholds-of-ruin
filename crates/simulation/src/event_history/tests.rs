@@ -1164,6 +1164,7 @@ fn source_disclosure_raw_records_require_exact_current_named_fields() {
             outcome: damage(ActorId(1), ActorId(2), 1),
             strike: Some(0),
             source_disclosure: ceiling,
+            contact_cue: None,
         };
         let value = serde_json::to_value(&event).unwrap();
         assert_eq!(value["Resolved"].as_object().unwrap().len(), 3);
@@ -1263,6 +1264,7 @@ fn source_disclosure_ceiling_names_only_licensed_historical_observers() {
                         target: Some(ActorId(2)),
                         target_reference: Some(ActorReferenceKind::Creature),
                         outcome: OutcomeStatus::Applied,
+                        ..
                     }
                 ));
             }
@@ -1511,6 +1513,7 @@ fn raw_source_ceiling_survives_originless_suffix_transfer_without_upgrade() {
             outcome: damage(ActorId(1), ActorId(2), 1),
             strike: Some(0),
             source_disclosure: SourceAbilityDisclosure::Public,
+            contact_cue: None,
         },
         Some(origin),
     )

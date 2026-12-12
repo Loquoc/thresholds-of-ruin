@@ -1869,12 +1869,18 @@ fn exact_charge_facts_follow_only_observed_owner_payments_not_other_actors() {
     );
     assert_eq!(game.items[&item].charges, Some(4));
 
+    assert_eq!(
+        game.actors[&ActorId(1)]
+            .known_charges
+            .confirmed_balance(item),
+        None,
+        "even an untouched item is not confirmed upon regaining custody"
+    );
     // Transfer preserves the physical instance but conveys no observer knowledge.
-    game.items
-        .edit(item, |i| {
-            i.location = crate::ItemLocation::Carried(ActorId(2))
-        })
+    let transfer = game
+        .prepare_owned_transfer_into(item, ActorId(1), ActorId(2), 1, None)
         .unwrap();
+    game.apply_owned_transfer(transfer).unwrap();
     assert_eq!(
         game.observe(ActorId(2))
             .unwrap()
@@ -1906,11 +1912,10 @@ fn exact_charge_facts_follow_only_observed_owner_payments_not_other_actors() {
             .observed(item, Some(4)),
         Some(4)
     );
-    game.items
-        .edit(item, |i| {
-            i.location = crate::ItemLocation::Carried(ActorId(1))
-        })
+    let transfer = game
+        .prepare_owned_transfer_into(item, ActorId(2), ActorId(1), 1, None)
         .unwrap();
+    game.apply_owned_transfer(transfer).unwrap();
     assert_eq!(
         game.observe(ActorId(1))
             .unwrap()
@@ -1921,6 +1926,167 @@ fn exact_charge_facts_follow_only_observed_owner_payments_not_other_actors() {
         None
     );
     assert_eq!(game, roundtrip(&game));
+}
+
+#[test]
+fn identify_offer_does_not_include_an_already_disclosed_unconditioned_tool() {
+    let mut game = fixture();
+    let owner = ActorId(1);
+    let mut gauge = ItemSpec::ordinary(
+        "item.test.brass-gauge".parse().unwrap(),
+        "brass gauge".into(),
+    );
+    gauge.class = ItemClass::Tool;
+    let gauge = game
+        .place_item_stack(10, at(1), Some(owner), 1, gauge)
+        .unwrap();
+    let twin = device(&mut game, 11, 0);
+    let scroll = identify_scroll(&mut game, 12, ItemClass::Tool, 1);
+    let view = game.observe(owner).unwrap();
+    assert!(view
+        .inventory
+        .iter()
+        .any(|item| item.id == gauge && item.identified));
+    let choice = execute(&mut game, Action::Read { item: scroll });
+    let offered = game.identification_view(owner).unwrap().items;
+    assert!(offered.contains(&twin));
+    assert!(game
+        .validate_identification(owner, choice, Some(twin))
+        .is_ok());
+    assert!(
+        !offered.contains(&gauge)
+            && game
+                .validate_identification(owner, choice, Some(gauge))
+                .is_err(),
+        "the public, unconditioned gauge cannot add any facts"
+    );
+}
+
+#[test]
+fn identify_offer_does_not_disclose_an_unobserved_peer_charge_payment() {
+    let mut initial = fixture();
+    let owner = ActorId(1);
+    let peer = ActorId(2);
+    let item = device(&mut initial, 10, 4);
+    let twin = device(&mut initial, 11, 0);
+    let scroll = identify_scroll(&mut initial, 12, ItemClass::Tool, 2);
+    let choice = execute(&mut initial, Action::Read { item: scroll });
+    execute(
+        &mut initial,
+        Action::Identify {
+            choice,
+            item: Some(item),
+        },
+    );
+    assert_eq!(
+        initial.actors[&owner].known_charges.confirmed_balance(item),
+        Some(4)
+    );
+    assert_eq!(initial.actors[&owner].known_charges.remembered(twin), None);
+    let transfer = initial
+        .prepare_owned_transfer_into(item, owner, peer, 1, None)
+        .unwrap();
+    initial.apply_owned_transfer(transfer).unwrap();
+    let known_ground = initial.actors[&owner].known_charges.clone();
+    assert_eq!(known_ground.remembered(item), Some(4));
+    assert_eq!(known_ground.confirmed_balance(item), None);
+    let remote = RegionId(99);
+    initial
+        .add_region(tor_world::Region {
+            id: remote,
+            name: "Disconnected study".into(),
+            bounds: tor_world::Extent::new(4, 3, 1).unwrap(),
+        })
+        .unwrap();
+    initial
+        .teleport(
+            peer,
+            Location {
+                region: remote,
+                ..at(2)
+            },
+        )
+        .unwrap();
+    assert!(!initial
+        .observe(owner)
+        .unwrap()
+        .visible_actors
+        .iter()
+        .any(|row| row.id == peer));
+    let actual_choices = [false, true].map(|spend| {
+        let mut game = initial.clone();
+        game.actors.get_mut(&owner).unwrap().ready_at = game.tick + 5000;
+        game.actors.get_mut(&peer).unwrap().ready_at = game.tick;
+        let action = if spend {
+            Action::Zap {
+                item,
+                aim: crate::DeviceAim::Direction {
+                    direction: StepDirection::South,
+                },
+            }
+        } else {
+            Action::Wait
+        };
+        let admitted = game
+            .admit_intention(peer, action, IntentionOrigin::Human)
+            .unwrap();
+        let done = game.execute_next_intention().unwrap();
+        assert_eq!(done.intention.id, admitted);
+        done.outcome.unwrap();
+        assert_eq!(game.items[&item].charges, Some(if spend { 3 } else { 4 }));
+        assert_eq!(game.actors[&owner].known_charges, known_ground);
+        let transfer = game
+            .prepare_owned_transfer_into(item, peer, owner, 1, None)
+            .unwrap();
+        game.apply_owned_transfer(transfer).unwrap();
+        game.actors.get_mut(&owner).unwrap().ready_at = game.tick;
+        game.actors.get_mut(&peer).unwrap().ready_at = game.tick + 5000;
+        let choice = execute(&mut game, Action::Read { item: scroll });
+        let offered = game.identification_view(owner).unwrap().items;
+        assert!(
+            offered.contains(&twin),
+            "an unexamined identical device remains eligible"
+        );
+        assert!(game
+            .validate_identification(owner, choice, Some(twin))
+            .is_ok());
+        let allowed = game
+            .validate_identification(owner, choice, Some(item))
+            .is_ok();
+        assert_eq!(
+            allowed,
+            offered.contains(&item),
+            "picker and validation agree"
+        );
+        assert_eq!(game.actors[&owner].known_charges.remembered(item), Some(4));
+        assert!(
+            allowed,
+            "there is a reason to refresh after losing the device"
+        );
+        let passive = game.observe(owner).unwrap().interactions.unwrap().inventory;
+        assert_eq!(
+            passive.iter().find(|row| row.item == item).unwrap().charges,
+            None
+        );
+        execute(
+            &mut game,
+            Action::Identify {
+                choice,
+                item: Some(item),
+            },
+        );
+        assert_eq!(
+            game.actors[&owner].known_charges.confirmed_balance(item),
+            Some(if spend { 3 } else { 4 })
+        );
+        assert!(game.identification_view(owner).is_none());
+        assert_eq!(game, roundtrip(&game));
+        (offered, allowed)
+    });
+    assert_eq!(
+        actual_choices[0], actual_choices[1],
+        "an unobserved payment cannot change this character's Identify offer"
+    );
 }
 
 #[test]
@@ -2241,32 +2407,33 @@ fn identification_choices_and_owned_charge_facts_are_bounded_named_records() {
             "{raw}"
         );
     }
-    let named = serde_json::json!({"_facts":[{"item":10,"charges":3}]});
+    let named = serde_json::json!({"_facts":[{"item":10,"charges":3,"confirmed":true}]});
     assert!(serde_json::from_value::<Facts>(named.clone()).is_ok());
     assert!(serde_json::from_slice::<Facts>(&serde_json::to_vec(&named).unwrap()).is_ok());
     let full = serde_json::json!({"_facts":(1..=4096)
-        .map(|id| serde_json::json!({"item":id,"charges":3}))
+        .map(|id| serde_json::json!({"item":id,"charges":3,"confirmed":true}))
         .collect::<Vec<_>>()});
     assert!(serde_json::from_value::<Facts>(full.clone()).is_ok());
     assert!(serde_json::from_slice::<Facts>(&serde_json::to_vec(&full).unwrap()).is_ok());
     for raw in [
-        r#"{"_facts":[{"item":10,"item":11,"charges":3}]}"#,
-        r#"{"_facts":[{"item":10,"charges":3,"charges":4}]}"#,
+        r#"{"_facts":[{"item":10,"item":11,"charges":3,"confirmed":true}]}"#,
+        r#"{"_facts":[{"item":10,"charges":3,"charges":4,"confirmed":true}]}"#,
     ] {
         assert!(serde_json::from_str::<Facts>(raw).is_err(), "{raw}");
     }
     for facts in [
         serde_json::json!([[10, 3]]),
-        serde_json::json!([{"item":10,"charges":3},{"item":10,"charges":2}]),
+        serde_json::json!([{"item":10,"charges":3}]),
+        serde_json::json!([{"item":10,"charges":3,"confirmed":true},{"item":10,"charges":2,"confirmed":true}]),
         serde_json::json!([{"item":10}]),
-        serde_json::json!([{"charges":3}]),
-        serde_json::json!([{"item":0,"charges":3}]),
-        serde_json::json!([{"item":u64::MAX,"charges":3}]),
-        serde_json::json!([{"item":11,"charges":3},{"item":10,"charges":3}]),
-        serde_json::json!([{"item":10,"charges":3,"identity":"hidden"}]),
+        serde_json::json!([{"charges":3,"confirmed":true}]),
+        serde_json::json!([{"item":0,"charges":3,"confirmed":true}]),
+        serde_json::json!([{"item":u64::MAX,"charges":3,"confirmed":true}]),
+        serde_json::json!([{"item":11,"charges":3,"confirmed":true},{"item":10,"charges":3,"confirmed":true}]),
+        serde_json::json!([{"item":10,"charges":3,"confirmed":true,"identity":"hidden"}]),
         serde_json::Value::Array(
             (1..=4097)
-                .map(|id| serde_json::json!({"item":id,"charges":3}))
+                .map(|id| serde_json::json!({"item":id,"charges":3,"confirmed":true}))
                 .collect(),
         ),
     ] {
@@ -3250,7 +3417,7 @@ fn seed_full_charge_ledger(game: &mut Game, facts: Vec<(ItemId, u16)>, identity_
     let identity = game.items[&identity_item].spec.identity.clone();
     let encoded: Vec<_> = facts
         .into_iter()
-        .map(|(id, charges)| serde_json::json!({"item": id.0, "charges": charges}))
+        .map(|(id, charges)| serde_json::json!({"item": id.0, "charges": charges, "confirmed": false}))
         .collect();
     let encoded = serde_json::to_string(&encoded).unwrap();
     let mut decoder = serde_json::Deserializer::from_str(&encoded);

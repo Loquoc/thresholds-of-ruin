@@ -175,6 +175,7 @@ fn own_strike(view: &Observation, outcome: AbilityOutcome) -> CombatEventView {
         },
         outcome,
         strike: None,
+        prose: None,
     }
 }
 
@@ -421,6 +422,7 @@ fn concise_combat_never_infers_anonymous_names_or_unknown_ability_semantics() {
             },
             outcome,
             strike: None,
+            prose: None,
         }];
         let lines = tor_client_common::narration::observation_lines(&before, &after, None);
         let mut messages = Messages::default();
@@ -432,6 +434,7 @@ fn concise_combat_never_infers_anonymous_names_or_unknown_ability_semantics() {
             caster,
             target: after.self_target,
             outcome: AbilityOutcome::Applied,
+            prose: None,
         }];
         let lines = tor_client_common::narration::observation_lines(&before, &after, None);
         let mut messages = Messages::default();
@@ -452,6 +455,7 @@ fn concise_combat_keeps_special_effects_interruptions_and_actionable_feedback() 
             ability: tor_client_common::test_support::content("fear"),
             outcome: AbilityOutcome::Applied,
             strike: None,
+            prose: None,
         },
         CombatEventView::Condition {
             condition: tor_client_common::test_support::content("poisoned"),
@@ -495,6 +499,7 @@ fn routine_lines_are_left_out_and_kills_read_as_one_sentence() {
         caster: Some(me),
         target: Some(scout),
         outcome: AbilityOutcome::Applied,
+        prose: None,
     };
     let mut messages = Messages::default();
     let mut view = view();
@@ -546,6 +551,7 @@ fn item_work_reads_as_one_action_and_repeats_are_counted() {
         caster: Some(super::actor_target(2)),
         target: Some(super::actor_target(1)),
         outcome: AbilityOutcome::Miss,
+        prose: None,
     };
     for _ in 0..3 {
         messages.absorb(
@@ -886,6 +892,7 @@ fn messages_stay_until_the_next_command_and_then_move_to_the_log() {
         caster: Some(super::actor_target(2)),
         target: Some(super::actor_target(1)),
         outcome: AbilityOutcome::Applied,
+        prose: None,
     }];
     outcome(&mut app, 1, &struck, None);
     // Later updates with nothing to say don't clear what was said.

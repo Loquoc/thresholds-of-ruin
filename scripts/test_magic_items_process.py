@@ -104,6 +104,75 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         return package
 
     @non_graphical
+    def test_public_gauge_is_not_an_identify_target(self):
+        package = self.package()
+        manifest_path = package / "scenario.toml"
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["archetypes"]["identify"]["readable"]["identify"] = ["tool"]
+        manifest["archetypes"].update({
+            "gauge": {"name": "brass gauge", "identity": "item.tool.brass-gauge", "class": "tool"},
+            "needle": {"name": "deciphering needle", "identity": "item.tool.deciphering-needle",
+                       "class": "tool", "magical": True, "appearance_pool": "needles"},
+        })
+        manifest["appearance_pools"]["needles"] = {"appearances": [{"name": "sealed tool"}]}
+        manifest_path.write_text(toml_source(manifest), encoding="utf-8")
+        region_path = package / "regions/1.toml"
+        region = tomllib.loads(region_path.read_text(encoding="utf-8"))
+        for occurrence, archetype in zip((90, 91), ("gauge", "needle"), strict=True):
+            region["items"].append({"id": occurrence, "at": [1, 2, 0], "archetype": archetype})
+        region_path.write_text(toml_source(region), encoding="utf-8")
+        checked = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        server = self.server("--checkpoint-interval", 0, scenario=package)
+        player, initial = self.client()
+        ground = {row["item"]["name"]: row["item"] for row in observation(initial)["ground_items"]}
+        gauge, mystery = (ground[name] for name in ("brass gauge", "sealed tool"))
+        self.assertEqual((gauge["identified"], mystery["identified"]), (True, False))
+        scroll, = [item for item in ground.values() if item["class"] == "scroll"]
+        for thing in (gauge, mystery, scroll):
+            move = self.act(player, {"type": "take", "item": thing["id"], "quantity": "1"})
+            self.assertIsNone(move["error"], move["error"])
+        carried = self.snapshot(player)
+        plain = next(thing for thing in items(carried, "tool") if thing["identified"])
+        hidden = next(thing for thing in items(carried, "tool") if not thing["identified"])
+        paid, = items(carried, "scroll")
+        read = self.act(player, {"type": "read", "item": paid["id"]})
+        self.assertIsNone(read["error"], read["error"])
+        active = self.snapshot(player)
+        pending = interactions(active)["identification"]
+        self.assertIsNotNone(pending, "choice must follow actual paid reading")
+        self.assertEqual(pending["classes"], ["tool"])
+        labels = {plain["id"]: plain["name"], hidden["id"]: hidden["name"]}
+        offered = [labels[item] for item in pending["items"]]
+        self.assertEqual(offered, ["sealed tool"], "only the item with a learnable fact ought to be offered")
+        denied = self.act(player, {"type": "identify", "choice": pending["choice"], "item": plain["id"]})
+        self.assertIsNotNone(denied["error"])
+        intact = self.snapshot(player)
+        self.assertEqual(interactions(intact)["identification"], pending)
+        result = self.act(player, {"type": "identify", "choice": pending["choice"], "item": hidden["id"]})
+        self.assertIsNone(result["error"], result["error"])
+        settled = self.snapshot(player)
+        self.assertIsNone(interactions(settled)["identification"])
+        learned, = [thing for thing in items(settled, "tool") if thing["id"] == hidden["id"]]
+        self.assertEqual((learned["identified"], learned["name"]), (True, "deciphering needle"))
+        self.assertEqual(observation(active)["tick"], observation(settled)["tick"])
+        self.flush_save(actor=1)
+        player.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+
+        self.server("--checkpoint-interval", 0, seed=None)
+        _, restored = self.client()
+        self.assertIsNone(interactions(restored)["identification"])
+        self.assertEqual(observation(restored)["tick"], observation(settled)["tick"])
+        self.assertEqual(
+            [(row["id"], row["name"], row["identified"]) for row in items(restored, "tool")],
+            [(row["id"], row["name"], row["identified"]) for row in items(settled, "tool")],
+        )
+
+
+    @non_graphical
     def test_speed_five_walks_in_72_ticks(self):
         package = self.package()
         path = package / "scenario.toml"
@@ -120,8 +189,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNone(moved["error"])
         self.assertEqual(int(observation(moved)["tick"]) - int(observation(start)["tick"]), 72)
 
-    @non_graphical
-    def test_starting_item_facts_are_private_instance_knowledge_and_replay(self):
+    def starting_wand_package(self):
         package = self.package()
         path = package / "scenario.toml"
         manifest = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -130,6 +198,11 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         checked = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                  capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        return package
+
+    @non_graphical
+    def test_starting_item_facts_are_private_instance_knowledge_and_replay(self):
+        package = self.starting_wand_package()
         game = self.server("--checkpoint-interval", 0, scenario=package)
         player, initial = self.client()
         starter, = items(initial, "wand")
@@ -167,6 +240,48 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         restored = [item for item in items(reopened, "wand") if item["identified"]]
         self.assertEqual(len(restored), 2)
         self.assertCountEqual([charges(reopened, item["id"]) for item in restored], [3, None])
+
+    @non_graphical
+    def test_returned_device_can_be_reidentified_without_any_other_actor_using_it(self):
+        package = self.starting_wand_package()
+        game = self.server("--checkpoint-interval", 0, scenario=package)
+        player, initial = self.client()
+        device, = items(initial, "wand")
+        target = device["id"]
+        self.assertEqual(charges(initial, target), 3)
+        scroll, = [row["item"]["id"] for row in observation(initial)["ground_items"]
+                   if row["item"]["class"] == "scroll"]
+        for action in ({"type": "take", "item": scroll, "quantity": "1"},
+                       {"type": "drop", "item": target},
+                       {"type": "take", "item": target}):
+            self.assertIsNone(self.act(player, action)["error"])
+        returned = self.snapshot(player)
+        self.assertIsNone(charges(returned, target))
+        self.assertEqual(observation(returned)["remembered_charge_facts"],
+                         [{"item": target, "charges": 3}])
+        spectator, followed = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertIsNone(charges(followed, target))
+        self.assertNotIn("remembered_charge_facts", observation(followed))
+        inventory_scroll, = items(returned, "scroll")
+        self.assertIsNone(self.act(player, {"type": "read", "item": inventory_scroll["id"]})["error"])
+        self.flush_save()
+        spectator.stop(save=False)
+        player.stop(save=False)
+        game.stop(save=False)
+        shutil.rmtree(package)
+
+        self.server("--checkpoint-interval", 0, seed=None)
+        player, waiting = self.client()
+        pending = interactions(waiting)["identification"]
+        self.assertEqual(pending["items"], [target])
+        self.assertIsNone(charges(waiting, target))
+        self.assertIsNone(self.act(player, {"type": "identify", "choice": pending["choice"],
+                                           "item": target})["error"])
+        result = self.snapshot(player)
+        self.assertEqual(charges(result, target), 3)
+        self.assertIsNone(interactions(result)["identification"])
+        self.assertEqual(observation(result)["tick"], observation(waiting)["tick"])
+
 
     @non_graphical
     def test_rogue_starting_equipped_gear_discloses_actual_enchantments_and_condition(self):

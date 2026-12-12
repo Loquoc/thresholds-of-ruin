@@ -819,6 +819,7 @@ impl Game {
                 outcome,
                 strike,
                 source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
+                contact_cue: None,
             },
         );
         let receipt = PublishedResolution {
@@ -1205,6 +1206,7 @@ impl Game {
                 outcome,
                 strike: Some(strike),
                 source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
+                contact_cue: None,
             },
             Some(origin),
         )?;
@@ -1226,6 +1228,26 @@ impl Game {
             return Err(GameError::Rule(RuleError::InvalidPlan));
         }
         Ok(receipt.event)
+    }
+
+    pub(crate) fn mark_primary_contact_cue(
+        &mut self,
+        receipt: PublishedResolution,
+        outcome: &Outcome,
+        cue: crate::combat::ContactCue,
+    ) -> Result<(), GameError> {
+        let index = self.published_primary_event(receipt, outcome)?;
+        if self.event_is_sealed(index) {
+            return Err(GameError::Rule(RuleError::InvalidPlan));
+        }
+        let Some(CombatEvent::Resolved { contact_cue, .. }) = self.event_log.get_mut(index) else {
+            unreachable!("validated primary receipt")
+        };
+        if contact_cue.is_some() {
+            return Err(GameError::Rule(RuleError::InvalidPlan));
+        }
+        *contact_cue = Some(cue);
+        Ok(())
     }
 
     pub(crate) fn published_resolution(
@@ -1683,6 +1705,9 @@ impl Game {
             self.note_rogue_death(id, death.scoring_inventory);
             self.combat.input_boundaries.remove(&id);
             for item in death.inventory {
+                if self.items[&item].charges.is_some() {
+                    self.charge_custody_lost(id, item);
+                }
                 self.items
                     .edit(item, |item| {
                         item.location = death.body.location;

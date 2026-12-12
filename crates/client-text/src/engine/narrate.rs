@@ -874,7 +874,8 @@ fn tell(teller: &mut Teller, beats: &[Beat]) {
             | Beat::Escaped(text)
             | Beat::BatchTransferred(text)
             | Beat::PlaneReturned(text)
-            | Beat::EscapeHold(text) => teller.say(text.trim_end_matches('.')),
+            | Beat::EscapeHold(text)
+            | Beat::CombatDescription(text) => teller.say(text.trim_end_matches('.')),
             Beat::AbilityResolved {
                 ability,
                 attacker,

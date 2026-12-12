@@ -498,3 +498,28 @@ class DisclosedSearchSweep:
         return {"type": "use_ability", "id": "rogue.search", "invocation": {
             "aim": {"kind": "actor_target", "target": view["self_target"]},
             "weapon": {"kind": "default"}}, "supplies": {"kind": "carried"}}
+
+
+def text_observers_for_combat(test):
+    from process_harness import AdventureProcess
+
+    script, _ = test.text_client(observe=True)
+    adventure = test.launch("tor-client-text", ["--observe", "--connect", test.address],
+                            cls=AdventureProcess)
+    adventure.until(lambda line: line == "> ")
+    return script, adventure
+
+def combat_text(observers):
+    script, adventure = observers
+    try:
+        # Sync requests are observation-only and come after the paid actions.
+        # The Adventure prompt can also appear between turns; match the
+        # unique help response rather than counting an unsolicited prompt.
+        script.command("sync")
+        adventure.write("sync")
+        adventure.write("help")
+        adventure.until(lambda line: line.startswith("Look and ask:"))
+        return [client.transcript.path.read_text(encoding="utf-8") for client in observers]
+    finally:
+        for client in observers:
+            client.stop(save=False)

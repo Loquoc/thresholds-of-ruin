@@ -746,6 +746,7 @@ fn ability_history_preserves_event_time_identity_without_licensing_late_observer
         id: ability_id("fixture_mana_ray"),
         name: "Fixture Mana ray".into(),
         outcome: OutcomeStatus::Applied,
+        prose: None,
     }));
     let at = |x| Location {
         region: RegionId(1),

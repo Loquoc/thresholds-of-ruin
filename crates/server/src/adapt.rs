@@ -1499,6 +1499,14 @@ fn injury_view(injury: s::combat::Injury) -> p::Injury {
     }
 }
 
+fn strike_prose(prose: s::combat::StrikeProse) -> p::StrikeProse {
+    match prose {
+        s::combat::StrikeProse::DescribedContact => p::StrikeProse::DescribedContact,
+        s::combat::StrikeProse::BiteAttempt => p::StrikeProse::BiteAttempt,
+        s::combat::StrikeProse::NaturalAttack => p::StrikeProse::NaturalAttack,
+    }
+}
+
 fn combat_event_view(
     event: s::combat::DisclosedCombatEvent,
     targets: &crate::wire_adapter::TargetScope,
@@ -1611,10 +1619,12 @@ fn combat_event_view(
             caster,
             target,
             outcome,
+            prose,
         } => p::CombatEventView::UnseenAbility {
             caster: caster.map(|actor| targets.contact(actor)),
             target: targets.actor(target),
             outcome: crate::creature_view::outcome_status(outcome),
+            prose: prose.map(strike_prose),
         },
         E::AnonymousAbility {
             caster,
@@ -1622,6 +1632,7 @@ fn combat_event_view(
             target,
             target_reference,
             outcome,
+            prose,
         } => p::CombatEventView::AnonymousAbility {
             caster: caster
                 .zip(caster_reference)
@@ -1630,6 +1641,7 @@ fn combat_event_view(
                 .zip(target_reference)
                 .map(|(actor, kind)| targets.actor_reference(actor, kind)),
             outcome: crate::creature_view::outcome_status(outcome),
+            prose: prose.map(strike_prose),
         },
         E::EscapeResolved { hold, success } => p::CombatEventView::EscapeResolved {
             hold: targets.hold(hold),
@@ -1644,6 +1656,7 @@ fn combat_event_view(
             name,
             outcome,
             strike,
+            prose,
         } => p::CombatEventView::Ability {
             caster: caster
                 .zip(caster_reference)
@@ -1657,6 +1670,7 @@ fn combat_event_view(
             },
             outcome: crate::creature_view::outcome_status(outcome),
             strike,
+            prose: prose.map(strike_prose),
         },
         E::Condition { id, name } => p::CombatEventView::Condition {
             condition: p::ContentRef {
@@ -2066,6 +2080,7 @@ mod ordered_strike_privacy_tests {
                     name: "Triple Strike".into(),
                     outcome: s::abilities::OutcomeStatus::Miss,
                     strike: Some(1),
+                    prose: None,
                 },
                 &scope,
                 &Default::default(),
