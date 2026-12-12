@@ -719,6 +719,118 @@ fn host_event_identity_requires_the_disclosed_reference_cell() {
 }
 
 #[test]
+fn natural_strike_prose_for_a_third_pc_requires_both_event_time_references() {
+    use crate::combat::StrikeProse;
+    let source = ActorId(1);
+    let target = ActorId(2);
+    let witness_actor = ActorId(3);
+    let ability = AbilityId::new("rending_pair").unwrap();
+    let mut witnessed = Vec::new();
+
+    for anchor_lit in [false, true] {
+        for miss in [false, true] {
+            let mut game = fixture();
+            assert!(game
+                .content
+                .rules
+                .ability(&ability)
+                .unwrap()
+                .is_unstyled_hostile_natural_melee());
+            game.teleport(target, at(4, 1)).unwrap();
+            game.teleport(witness_actor, at(4, 2)).unwrap();
+            game.set_body(
+                source,
+                crate::BodySpec {
+                    cells: vec![[0, 0, 0], [1, 0, 0], [2, 0, 0]],
+                    eye: [0, 0, 0],
+                    mass: 100,
+                },
+            )
+            .unwrap();
+            game.set_cell_light(at(1, 1), anchor_lit).unwrap();
+
+            let mut outcome = damage(source, target, 1);
+            outcome.ability = Some(ability.clone());
+            if miss {
+                outcome.result = OutcomeStatus::Miss;
+                outcome.check = Some(crate::abilities::ResolvedCheck {
+                    actor: crate::rules::CheckActor::User,
+                    success: false,
+                    opposed: false,
+                });
+                outcome.participation = AttemptedParticipation {
+                    check: crate::abilities::CheckParticipation::TargetInvolved,
+                    payload: crate::abilities::PayloadParticipation::Empty,
+                };
+                outcome.effects.clear();
+            }
+            let expected_outcome = outcome.result;
+            game.host_region_continuation = true;
+            game.begin_event_batch().unwrap();
+            game.apply_outcome(outcome).unwrap();
+            game.seal_participant_events().unwrap();
+            game.host_region_continuation = false;
+
+            let witness = game.event_observation_witness();
+            let (mut view, scene, proof) = game.observe_event_scene(witness_actor).unwrap();
+            assert!(view.visible_actors.iter().any(|actor| {
+                actor.id == source && actor.disclosure == ActorDisclosure::Creature
+            }));
+            assert_eq!(
+                scene.iter().any(|cell| cell.location == at(1, 1)),
+                anchor_lit
+            );
+            game.record_event_observation(&witness, &proof, &mut view)
+                .unwrap();
+            let third_party = view.combat.unwrap().events;
+            assert!(!third_party.iter().any(|event| matches!(
+                event,
+                DisclosedCombatEvent::Condition { .. }
+                    | DisclosedCombatEvent::UnseenAbility { .. }
+                    | DisclosedCombatEvent::AnonymousAbility { .. }
+            )));
+            let allowed: Vec<_> = third_party
+                .iter()
+                .filter_map(|event| match event {
+                    DisclosedCombatEvent::Ability {
+                        caster,
+                        target: affected,
+                        id,
+                        outcome,
+                        prose,
+                        ..
+                    } if *id == ability => Some((*caster, *affected, *outcome, *prose)),
+                    _ => None,
+                })
+                .collect();
+            if anchor_lit {
+                let [(caster, affected, outcome, prose)] = allowed.as_slice() else {
+                    panic!("licensed nonparticipant must receive one primary: {third_party:?}");
+                };
+                assert_eq!(
+                    (*caster, *affected, *outcome),
+                    (Some(source), Some(target), expected_outcome)
+                );
+                witnessed.push(*prose);
+            } else {
+                assert!(
+                    allowed.is_empty(),
+                    "a visible body cell must not license its hidden reference"
+                );
+            }
+
+            game.seal_event_observations().unwrap();
+            let reopened = restored(&game);
+            assert_eq!(
+                events(&reopened, witness_actor),
+                events(&game, witness_actor)
+            );
+        }
+    }
+    assert_eq!(witnessed, [Some(StrikeProse::NaturalAttack); 2]);
+}
+
+#[test]
 fn event_observer_proof_binds_owner_generation_and_visibility() {
     let mut game = fixture();
     host_damage(&mut game, 1);

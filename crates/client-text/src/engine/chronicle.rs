@@ -316,9 +316,8 @@ impl Chronicler {
                     basic_attack,
                 } => beats.push(match event {
                     CombatEventView::Ability {
-                        prose: Some(StrikeProse::BiteAttempt | StrikeProse::NaturalAttack),
-                        ..
-                    } => Beat::CombatDescription(line.text),
+                        prose: Some(prose), ..
+                    } if prose.is_primary_description() => Beat::CombatDescription(line.text),
                     CombatEventView::Ability {
                         caster,
                         target,
@@ -533,11 +532,10 @@ impl Chronicler {
                     }
                     beats.push(match *e {
                         CombatEventView::Ability {
-                            prose: Some(StrikeProse::BiteAttempt | StrikeProse::NaturalAttack),
-                            ..
-                        } => Beat::CombatDescription(tor_client_common::narration::combat_event(
-                            e, b, a,
-                        )),
+                            prose: Some(prose), ..
+                        } if prose.is_primary_description() => Beat::CombatDescription(
+                            tor_client_common::narration::combat_event(e, b, a),
+                        ),
                         CombatEventView::Ability {
                             caster,
                             target,
