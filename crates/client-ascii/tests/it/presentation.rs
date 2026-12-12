@@ -1975,6 +1975,7 @@ fn keys_skip_an_active_journey_and_changed_observations_clear_selection() {
                 tick: 100,
             },
             body: UpdateBody::Travel {
+                obstruction: None,
                 status: TravelStatus {
                     id: EntryId("trip".into()),
                     destination: "2:1".into(),
@@ -2009,6 +2010,74 @@ fn keys_skip_an_active_journey_and_changed_observations_clear_selection() {
     );
     assert_eq!(app.input(Input::Key { key: Key::Faster }), Effect::Pace(75));
     assert_eq!(app.input(Input::Key { key: Key::Faster }), Effect::Pace(50));
+}
+
+#[test]
+fn a_travel_obstruction_replaces_generic_ascii_feedback() {
+    for obstruction in [Some(TravelObstruction::ClosedDoor), None] {
+        let mut app = App::new();
+        app.role = AccessRole::Player;
+        app.set_state(state());
+        let status = TravelStatus {
+            id: EntryId("trip".into()),
+            destination: "2:1".into(),
+            completed_steps: 0,
+            phase: TravelPhase::Active,
+        };
+        let client = app.state.as_ref().unwrap();
+        let start = StreamUpdate {
+            context: client.context().clone(),
+            actor: ActorId(1),
+            branch: client.branch().clone(),
+            cursor: StreamCursor {
+                sequence: client.cursor().sequence + 1,
+                tick: client.cursor().tick,
+            },
+            body: UpdateBody::Travel {
+                status: status.clone(),
+                entry: Some(Box::new(HistoryEntry {
+                    narration: vec![],
+                    id: status.id.clone(),
+                    branch: client.branch().clone(),
+                    actor: ActorId(1),
+                    tick: client.cursor().tick,
+                    author: Author::User {
+                        user: "test".into(),
+                    },
+                    audience: Audience::Actor,
+                    content: HistoryContent::Travel {
+                        destination: status.destination.clone(),
+                    },
+                })),
+                obstruction: None,
+            },
+        };
+        app.update(start.clone()).unwrap();
+        app.update(StreamUpdate {
+            cursor: StreamCursor {
+                sequence: start.cursor.sequence + 1,
+                ..start.cursor
+            },
+            body: UpdateBody::Travel {
+                status: TravelStatus {
+                    phase: TravelPhase::Blocked,
+                    ..status
+                },
+                entry: None,
+                obstruction,
+            },
+            ..start
+        })
+        .unwrap();
+        assert_eq!(
+            app.messages.text(),
+            if obstruction.is_some() {
+                "You stop: a closed door blocks the way."
+            } else {
+                "Your way is blocked."
+            }
+        );
+    }
 }
 
 #[test]

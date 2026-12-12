@@ -31,6 +31,8 @@ pub(crate) fn view(revision: u64) -> View {
         atmosphere: None,
         cell_styles: Vec::new(),
         visible: vec![],
+        echoes: Vec::new(),
+        has_planes: false,
         object_models: Default::default(),
         memory: vec![],
         actors: vec![],

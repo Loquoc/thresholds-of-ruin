@@ -417,6 +417,178 @@ mod tests {
             }],
         };
 
+        // The same deposit fits either side of a narrow chamber. Check
+        // the whole outline, both crystal cells and the rim of untouched rock.
+        for (width, height, expected_span) in
+            [(5, 7, Some((3, 5))), (7, 5, Some((5, 3))), (6, 6, None)]
+        {
+            let mut crystal_cells = Vec::new();
+            let mut fringe = Vec::new();
+            for slot in 0..9 {
+                let mut input = make_input(1, slot, 542);
+                input.size = [width, height, 2];
+                input.rooms[0].max = [width - 1, height - 1, 1];
+                let out = runtime.invoke_dress_region(handler, &input).unwrap();
+                for area in out.areas.iter().filter(|a| a.id.starts_with("geode_")) {
+                    let [x, y, _] = area.min;
+                    assert!(x > 0 && x < width - 1 && y > 0 && y < height - 1);
+                    fringe.push((x, y));
+                    if area.style.mix.as_ref().unwrap().weight == 64 {
+                        crystal_cells.push((x, y));
+                    }
+                }
+            }
+            if let Some((dx, dy)) = expected_span {
+                assert!(
+                    (9..=11).contains(&fringe.len()),
+                    "missing or truncated pocket in {width}x{height}"
+                );
+                assert_eq!(crystal_cells.len(), 2);
+                let span = |values: Vec<i32>| {
+                    values.iter().max().unwrap() - values.iter().min().unwrap() + 1
+                };
+                assert_eq!(span(fringe.iter().map(|p| p.0).collect()), dx);
+                assert_eq!(span(fringe.iter().map(|p| p.1).collect()), dy);
+            } else {
+                assert!(fringe.is_empty());
+            }
+        }
+
+        // These naturally generated wings put the lighter deposit on either side of the join.
+        for (seed, neighbor) in [
+            (97, "cavern.glacier"),
+            (598, "cavern.warren"),
+            (546, "civic.root_choked"),
+        ] {
+            let mut sides = std::collections::BTreeSet::new();
+            for slot in 0..9 {
+                let out = runtime
+                    .invoke_dress_region(handler, &make_input(4, slot, seed))
+                    .unwrap();
+                for area in out.areas.iter().filter(|a| a.id.starts_with("wing_")) {
+                    let host = area.style.biome.as_deref().unwrap();
+                    let deposit = area.style.mix.as_ref().unwrap().biome.as_deref().unwrap();
+                    assert!(
+                        (host == neighbor && deposit == "ruin.megalith")
+                            || (host == "ruin.megalith" && deposit == neighbor)
+                    );
+                    sides.insert(host.to_owned());
+                }
+            }
+            assert_eq!(sides.len(), 2);
+        }
+
+        // Seed 65, depth 4: a sandstone wing meets a megalith hall along X.
+        for (slot, base, inclusion, weights) in [
+            (0, "cavern.sandstone", "ruin.megalith", &[14, 28][..]),
+            (1, "ruin.megalith", "cavern.sandstone", &[16, 40, 64][..]),
+        ] {
+            let out = runtime
+                .invoke_dress_region(handler, &make_input(4, slot, 65))
+                .unwrap();
+            assert_eq!(out.default_style.unwrap().biome.as_deref(), Some(base));
+            for y in 0..7 {
+                let bands: Vec<_> = out
+                    .areas
+                    .iter()
+                    .filter(|area| area.id.starts_with("wing_"))
+                    .filter(|area| (area.min[1]..=area.max[1]).contains(&y))
+                    .map(|area| {
+                        let mix = area.style.mix.as_ref().unwrap();
+                        assert_eq!(mix.biome.as_deref(), Some(inclusion));
+                        mix.weight
+                    })
+                    .collect();
+                assert_eq!(bands, weights);
+            }
+        }
+
+        // At this oblique contact the middle band widens and narrows. Adjacent
+        // bands must still partition every column, including at the bends.
+        let out = runtime
+            .invoke_dress_region(handler, &make_input(4, 1, 65))
+            .unwrap();
+        let mut widths = std::collections::BTreeSet::new();
+        let mut margins = std::collections::BTreeSet::new();
+        for y in 0..7 {
+            let mut covered = [0; 26];
+            for a in out
+                .areas
+                .iter()
+                .filter(|a| a.id.starts_with("wing_grad") && (a.min[1]..=a.max[1]).contains(&y))
+            {
+                if a.style.mix.as_ref().unwrap().weight == 40 {
+                    widths.insert(a.max[0] - a.min[0] + 1);
+                }
+                for x in a.min[0]..=a.max[0] {
+                    covered[x as usize] += 1;
+                }
+            }
+            // The distal edge of this room lies at maximum X. Material from
+            // the wing must run out before reaching the opposite wall.
+            let mixed = covered.iter().take_while(|&&n| n == 1).count();
+            assert!(mixed > 0 && covered[mixed..].iter().all(|&n| n == 0));
+            margins.insert(26 - mixed);
+        }
+        assert!(
+            margins.len() > 1 && *margins.last().unwrap() >= 3,
+            "no taper into pure host rock"
+        );
+        assert!(widths.len() > 1, "wing boundaries moved in lockstep");
+
+        // Seed 64 has a sewer with an outfall crossing the first row.
+        let mut bed = Vec::new();
+        let mut bars = Vec::new();
+        for slot in 0..3 {
+            let dressed = runtime
+                .invoke_dress_region(handler, &make_input(1, slot, 64))
+                .unwrap();
+            let mut column = [None; 26];
+            let mut fringe = [None; 26];
+            for area in dressed.areas.iter().filter(|a| a.id.starts_with("stream_")) {
+                let mix = area.style.mix.as_ref().unwrap();
+                assert_eq!(mix.biome.as_deref(), Some("cavern.watercourse"));
+                assert!((0..7).contains(&area.min[1]));
+                if mix.weight <= 18 {
+                    for x in area.min[0]..=area.max[0] {
+                        assert!(fringe[x as usize]
+                            .replace((area.min[1], i32::from(mix.weight)))
+                            .is_none());
+                    }
+                }
+                if mix.weight == 85 {
+                    for x in area.min[0]..=area.max[0] {
+                        assert!(column[x as usize].replace(area.min[1]).is_none());
+                    }
+                }
+            }
+            for (center, bank) in column.into_iter().zip(fringe) {
+                let center = center.unwrap();
+                bed.push(center);
+                bars.push(bank.map_or(0, |(y, w)| (y - center).signum() * w));
+            }
+        }
+        assert!(bed.iter().max().unwrap() - bed.iter().min().unwrap() >= 2);
+        assert!(bed.windows(2).all(|c| (c[1] - c[0]).abs() <= 1));
+        for boundary in [26, 52] {
+            assert_eq!(
+                bed[boundary - 1],
+                bed[boundary],
+                "stream jog at a room join"
+            );
+        }
+
+        // Shingle builds on alternating inside banks. Between bends it
+        // thins out, including at region joins, before growing on the far side.
+        assert!(bars.contains(&18) && bars.contains(&-18));
+        assert!(
+            bars.windows(2).all(|w| (w[0] - w[1]).abs() <= 4),
+            "point bar switches sides at full thickness: {bars:?}"
+        );
+        for seam in [26, 52] {
+            assert_eq!(bars[seam - 1], bars[seam]);
+        }
+
         // Determinism check: identical inputs produce identical outputs.
         let a = runtime
             .invoke_dress_region(handler, &make_input(5, 2, 42))
@@ -442,6 +614,9 @@ mod tests {
         let mut saw_ironworks_before_30 = false;
         let mut saw_ironworks_30_plus = false;
         let mut saw_mixed_area = false;
+        let mut pocket_sizes = std::collections::BTreeSet::new();
+        let mut geode_floors = std::collections::BTreeSet::new();
+        let mut selected = std::collections::BTreeSet::new();
         for seed in 1..=30u64 {
             for depth in [1, 5, 12, 20, 26, 30, 35] {
                 for slot in 0..9u32 {
@@ -453,6 +628,41 @@ mod tests {
                         .as_ref()
                         .and_then(|s| s.biome.as_deref())
                         .unwrap();
+                    selected.insert(biome.to_owned());
+                    assert_ne!(biome, "cavern.geode", "a geode occupied a whole room");
+                    let mut pocket = std::collections::BTreeSet::new();
+                    for area in &out.areas {
+                        if area.style.mix.as_ref().and_then(|m| m.biome.as_deref())
+                            != Some("cavern.geode")
+                        {
+                            continue;
+                        }
+                        assert!(matches!(
+                            biome,
+                            "workings.mine" | "cavern.basalt" | "cavern.limestone"
+                        ));
+                        assert_eq!(area.style.biome.as_deref(), Some(biome));
+                        for x in area.min[0]..=area.max[0] {
+                            for y in area.min[1]..=area.max[1] {
+                                assert!((1..25).contains(&x) && (1..6).contains(&y));
+                                pocket.insert((x, y));
+                            }
+                        }
+                    }
+                    if !pocket.is_empty() {
+                        pocket_sizes.insert(pocket.len());
+                        assert!(out.areas.iter().all(|a| a
+                            .style
+                            .mix
+                            .as_ref()
+                            .and_then(|m| m.biome.as_deref())
+                            == Some("cavern.geode")));
+                        assert!(pocket.len() <= 11, "oversized geode pocket");
+                        assert!(
+                            geode_floors.insert((seed, depth)),
+                            "second geode room on a floor"
+                        );
+                    }
                     if depth <= 5 && biome == "civic.sewer" {
                         saw_sewer_shallow = true;
                     }
@@ -476,6 +686,27 @@ mod tests {
                     }
                 }
             }
+        }
+        assert!(pocket_sizes.len() > 1, "every pocket has the same outline");
+        eprintln!(
+            "Geode pockets on {} of 210 sampled floors",
+            geode_floors.len()
+        );
+        assert!(
+            (1..=15).contains(&geode_floors.len()),
+            "geodes on {} of 210 sampled floors",
+            geode_floors.len()
+        );
+        for required in [
+            "cavern.watercourse",
+            "civic.root_choked",
+            "workings.collapse",
+            "cavern.geothermal",
+        ] {
+            assert!(
+                selected.contains(required),
+                "Rogue never selected {required}"
+            );
         }
         assert!(saw_sewer_shallow, "expected civic.sewer on shallow depths");
         assert!(

@@ -434,6 +434,21 @@ def creature_package(test, name, *, hostile=False,
     return package
 
 
+def arena_preparation_frame(case, observer, ability):
+    """Wait for the selected ability's committed start and the resulting picture."""
+    # Arena step acknowledges a budget before the AI commits the action. A
+    # read on another connection can still see the previous picture.
+    def started_expected_ability(frame):
+        for entry in frame.get("history", []):
+            event = entry.get("content", {}).get("event", {})
+            if event.get("type") == "ability_started" and event["ability"]["id"] == ability:
+                return True
+        return False
+
+    started = case.frame(observer, started_expected_ability)
+    return case.picture_after(observer, started)
+
+
 def resource(frame, name):
     stats = frame["state"]["observation"]["combat"]["own_stats"]
     return next(pool for pool in stats["resources"] if pool["resource"]["id"] == name)
@@ -1131,6 +1146,7 @@ class ProcessTestCase(unittest.TestCase):
         """
         expected = copy.deepcopy(player_observation)
         expected.pop("known_item_uses", None)
+        expected.pop("ground_charge_facts", None)
         items = list(expected.get("inventory", [])) + [row["item"] for row in expected.get("ground_items", [])]
         for item in items:
             # Real wire items require both fields; no legacy-shape fallback.

@@ -342,10 +342,16 @@ impl Messages {
         use tor_protocol::OutcomeUnderfootFeature;
         match contents.items.as_slice() {
             [] => {}
-            [item] => self.push(format!(
-                "You see here {}.",
-                crate::item_phrase(&item.name, item.quantity)
-            )),
+            [item] => {
+                let name = tor_client_common::items::captured_item_name(&item.name, item.knowledge);
+                self.push(format!(
+                    "You see here {}.",
+                    tor_client_common::items::with_last_known_charges(
+                        crate::item_phrase(&name, item.quantity),
+                        item.last_known_charges,
+                    )
+                ));
+            }
             _ => self.push("There are several objects here."),
         }
         match &contents.feature {
@@ -361,38 +367,7 @@ impl Messages {
     }
 
     pub fn here(&mut self, view: &Observation) {
-        let items: Vec<_> = view
-            .ground_items
-            .iter()
-            .filter(|item| item.position == view.position)
-            .collect();
-        match items.as_slice() {
-            [] => {}
-            [item] => self.push(format!(
-                "You see here {}.",
-                crate::item_phrase(
-                    tor_client_common::items::ground_name(item),
-                    item.item.quantity
-                )
-            )),
-            _ => self.push("There are several objects here."),
-        }
-        if let Some(cell) = view
-            .visible_cells
-            .iter()
-            .find(|cell| cell.position == view.position)
-        {
-            if let Some(presentation) = &cell.object_presentation {
-                self.push(format!(
-                    "You see here {}.",
-                    crate::item_phrase(tor_client_common::items::object_name(presentation), 1)
-                ));
-            } else if cell.stairs_down {
-                self.push("There is a staircase down here.");
-            } else if cell.stairs_up {
-                self.push("There is a staircase up here.");
-            }
-        }
+        self.here_outcome(&tor_protocol::OutcomeUnderfoot::from(view));
     }
 
     pub fn text(&self) -> String {

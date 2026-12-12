@@ -1,6 +1,6 @@
 //! Mesh the marks on one disclosed face into the cave skin itself. Every
 //! detail inherits the rock's visibility, cutaway, shadow pass and material.
-use super::{rand, Builder, N};
+use super::{rand, Builder, CaveSurface, N};
 use bevy::prelude::{Vec2, Vec3};
 
 const FLOWSTONE: u32 = 1;
@@ -68,6 +68,14 @@ const PATTERNS: &[(&str, u32)] = &[
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct FaceMarks(u32);
 
+fn timber_profile(p: Vec2) -> (f32, f32) {
+    let post = (1.0 - ((p.x.abs() - 0.33).abs() / 0.085)).clamp(0.0, 1.0)
+        * ((0.45 - p.y.abs()) * 10.0).clamp(0.0, 1.0);
+    let cross = (1.0 - ((p.y - 0.31).abs() / 0.085)).clamp(0.0, 1.0)
+        * ((0.45 - p.x.abs()) * 10.0).clamp(0.0, 1.0);
+    (post, cross)
+}
+
 impl FaceMarks {
     pub(super) fn add(&mut self, token: &str) {
         if let Some(bits) = tor_client_common::atmosphere::lookup_dotted(PATTERNS, token) {
@@ -81,6 +89,19 @@ impl FaceMarks {
 
     pub(super) fn has_surface_marks(self) -> bool {
         self.0 & !(AMETHYST | ICE_SPIRE) != 0
+    }
+
+    pub(super) fn admits_deposit(self, surface: CaveSurface) -> bool {
+        match surface {
+            CaveSurface::Obsidian | CaveSurface::Basalt => self.0 & !(INCISED | SCATTER) == 0,
+            CaveSurface::Sandstone => self.0 & !(INCISED | SAND_DRIFT | SCATTER) == 0,
+            CaveSurface::Geode | CaveSurface::Talus => self.has_only_loose_minerals(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn has_only_loose_minerals(self) -> bool {
+        self.0 & !(AMETHYST | SCATTER | RUBBLE) == 0
     }
 
     pub(super) fn has_stalagmite(self) -> bool {
@@ -110,6 +131,7 @@ impl FaceMarks {
         dim: Vec3,
         normal: Vec3,
         up_uv: Vec2,
+        mine_shoring: bool,
         seed: u64,
         clearance: f32,
     ) {
@@ -129,7 +151,14 @@ impl FaceMarks {
         let phase = rand(seed, 0) * std::f32::consts::TAU;
         let offset = Vec2::new(rand(seed, 1) - 0.5, rand(seed, 2) - 0.5) * 0.14;
         let right_uv = Vec2::new(up_uv.y, -up_uv.x);
-        let mut vertices = [[(Vec3::ZERO, Vec3::ZERO); CAPACITY]; CAPACITY];
+        let shoring = mine_shoring && self.0 & BEAMS != 0;
+        let owner = out.owner;
+        let wall_tag = if shoring {
+            super::cutaway::timber(owner, 0.0, false)
+        } else {
+            owner
+        };
+        let mut vertices = [[(Vec3::ZERO, Vec3::ZERO, wall_tag); CAPACITY]; CAPACITY];
         for (i, row) in vertices[..=side].iter_mut().enumerate() {
             for (j, vertex) in row[..=side].iter_mut().enumerate() {
                 let edge_i = i == 0 || i == side;
@@ -157,7 +186,7 @@ impl FaceMarks {
                     + edge_tint[c][d] * weights[1]
                     + edge_tint[a + 1][b + 1] * weights[2];
                 if edge_i || edge_j {
-                    *vertex = (p, dim * light * tint);
+                    *vertex = (p, dim * light * tint, wall_tag);
                 } else {
                     let uv = Vec2::new(i as f32, j as f32) / side as f32 - Vec2::splat(0.5);
                     let rim = ((0.5 - uv.abs().max_element()) * 8.0).clamp(0.0, 1.0);
@@ -166,6 +195,16 @@ impl FaceMarks {
                     *vertex = (
                         p + normal * (height.clamp(-0.19, clearance) * rim),
                         dim * light * tint * Vec3::ONE.lerp(color, rim),
+                        if shoring {
+                            let (post, cross) = timber_profile(local + offset);
+                            super::cutaway::timber(
+                                owner,
+                                (post.max(cross) * 2.5).min(1.0) * rim,
+                                cross > post,
+                            )
+                        } else {
+                            owner
+                        },
                     );
                 }
             }
@@ -179,7 +218,11 @@ impl FaceMarks {
                     vertices[i][j + 1],
                 ];
                 for indices in [[0, 1, 2], [0, 2, 3]] {
+                    let start = out.owners.len();
                     out.tri_colored(indices.map(|k| quad[k].0), indices.map(|k| quad[k].1));
+                    if shoring && out.owners.len() == start + 3 {
+                        out.owners[start..].copy_from_slice(&indices.map(|k| quad[k].2));
+                    }
                 }
             }
         }
@@ -583,10 +626,7 @@ impl FaceMarks {
         if has(BEAMS) {
             // Heavy timber mine shoring: vertical posts flanking the wall face
             // plus a top cross-beam and iron-banded joint, standing proud of the cut rock.
-            let post = (1.0 - ((p.x.abs() - 0.33).abs() / 0.085)).clamp(0.0, 1.0)
-                * ((0.45 - p.y.abs()) * 10.0).clamp(0.0, 1.0);
-            let cross = (1.0 - ((p.y - 0.31).abs() / 0.085)).clamp(0.0, 1.0)
-                * ((0.45 - p.x.abs()) * 10.0).clamp(0.0, 1.0);
+            let (post, cross) = timber_profile(p);
             let beam = post.max(cross);
             let grain = 0.88 + 0.16 * (p.y * 28.0 + p.x * 6.0 + phase).sin();
             height += 0.068 * beam;

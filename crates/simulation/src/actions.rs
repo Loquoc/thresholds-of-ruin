@@ -54,6 +54,7 @@ impl TransferStock {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActionEntry {
     Fresh,
+    Travel(tor_world::Location),
     ReplayFailed,
     ResumePreparation,
 }
@@ -671,9 +672,11 @@ impl Game {
         &self,
         id: ActorId,
         action: Action,
+        travel_destination: Option<tor_world::Location>,
     ) -> Result<(), GameError> {
         let actor = self.validate_action_actor(id)?;
-        self.prepare_available_action(id, actor, action, None, ActionEntry::Fresh)
+        let entry = travel_destination.map_or(ActionEntry::Fresh, ActionEntry::Travel);
+        self.prepare_available_action(id, actor, action, None, entry)
             .map(|_| ())
     }
 
@@ -1004,7 +1007,8 @@ impl Game {
                 )
             }
             Action::Move(direction) => {
-                let movement = self.movement_candidate(id, direction, true);
+                let attempt = self.movement_attempt(id, direction, true);
+                let movement = attempt.ok();
                 squeeze_dc = movement.and_then(|movement| movement.squeeze_dc);
                 let mut destination = movement.map(|movement| movement.destination);
                 if let Some((landing, orientation)) = (destination.is_none()
@@ -1033,7 +1037,18 @@ impl Game {
                     touches = contacts;
                     (OutcomeKind::Waited, actor.movement_duration(direction)?)
                 } else {
-                    return Err(self.step_refusal(id, direction));
+                    let refusal = self.step_refusal(id, direction);
+                    if let (
+                        GameError::Blocked,
+                        ActionEntry::Travel(planned),
+                        Err(crate::physics::MovementObstruction::Terrain(obstacle)),
+                    ) = (refusal, entry, attempt)
+                    {
+                        if self.travel_step_door_is_disclosed(id, direction, planned, obstacle) {
+                            return Err(GameError::TravelBlockedByClosedDoor);
+                        }
+                    }
+                    return Err(refusal);
                 }
             }
             Action::TouchApparentObject { subject, quantity } => {

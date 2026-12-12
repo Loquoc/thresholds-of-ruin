@@ -64,11 +64,27 @@ pub enum HeroPair {
     FungalStone,
     /// Glossy carved obsidian monoliths locked in jagged crystalline frost.
     ObsidianIce,
+    SewerOutfall,
+    RootedStone,
+    MineGeode,
+    MineFall,
+    ThawVent,
+    MegalithIce,
+    MegalithEarth,
+    MegalithRoots,
 }
 
 impl HeroPair {
     pub const fn shader_code(self) -> f32 {
         match self {
+            Self::SewerOutfall => 11.0,
+            Self::RootedStone => 12.0,
+            Self::MineGeode => 13.0,
+            Self::MineFall => 14.0,
+            Self::ThawVent => 15.0,
+            Self::MegalithIce => 16.0,
+            Self::MegalithEarth => 17.0,
+            Self::MegalithRoots => 18.0,
             Self::None => 0.0,
             Self::StoneEarth => 1.0,
             Self::BasaltIce => 2.0,
@@ -86,6 +102,42 @@ impl HeroPair {
     /// Detect whether `(a, b)` matches a registered hero pair, returning
     /// `(hero, default_style, overburden_is_b)`.
     pub fn detect(a: CaveSurface, b: CaveSurface) -> Option<(Self, ResolvedMixStyle, bool)> {
+        use CaveSurface::*;
+        // The second material forms the deposits at each contact.
+        for (base, deposit, pair, style) in [
+            (
+                Sewer,
+                Watercourse,
+                Self::SewerOutfall,
+                ResolvedMixStyle::Layered,
+            ),
+            (Stone, Rootwork, Self::RootedStone, ResolvedMixStyle::Ruined),
+            (MineRock, Geode, Self::MineGeode, ResolvedMixStyle::Veined),
+            (MineRock, Talus, Self::MineFall, ResolvedMixStyle::Ruined),
+            (Ice, Sinter, Self::ThawVent, ResolvedMixStyle::Encrusted),
+            (
+                Megalith,
+                Ice,
+                Self::MegalithIce,
+                ResolvedMixStyle::Encrusted,
+            ),
+            (
+                Megalith,
+                Earth,
+                Self::MegalithEarth,
+                ResolvedMixStyle::Layered,
+            ),
+            (
+                Megalith,
+                Rootwork,
+                Self::MegalithRoots,
+                ResolvedMixStyle::Ruined,
+            ),
+        ] {
+            if (a, b) == (base, deposit) || (b, a) == (base, deposit) {
+                return Some((pair, style, b == deposit));
+            }
+        }
         let is_masonry = |s: CaveSurface| {
             matches!(
                 s,

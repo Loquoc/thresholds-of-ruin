@@ -93,6 +93,11 @@ fn linked_holds<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Section<Vec<LinkedHold>>, D::Error> {
     crate::wire::read_linked_holds(d).map(Section::Replaced)
 }
+fn remembered_charge_facts<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Section<Vec<RememberedChargeFact>>, D::Error> {
+    crate::wire::read_remembered_charge_facts(d).map(Section::Replaced)
+}
 fn public_effects<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Section<Vec<PublicEffectView>>, D::Error> {
@@ -111,6 +116,12 @@ pub struct StateDelta {
     pub level_name: Section<Option<String>>,
     #[serde(default, skip_serializing_if = "Section::is_unchanged")]
     pub known_item_uses: Section<Vec<KnownItemUse>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Section::is_unchanged",
+        deserialize_with = "remembered_charge_facts"
+    )]
+    pub remembered_charge_facts: Section<Vec<RememberedChargeFact>>,
     /// The observer's plane view.
     #[serde(default, skip_serializing_if = "Section::is_unchanged")]
     pub plane: Section<Option<crate::PlaneView>>,
@@ -328,6 +339,10 @@ impl StateDelta {
                 &base.observation.known_item_uses,
                 &observation.known_item_uses,
             ),
+            remembered_charge_facts: Section::between(
+                &base.observation.remembered_charge_facts,
+                &observation.remembered_charge_facts,
+            ),
             plane: Section::between(&base.observation.plane, &observation.plane),
             atmosphere: Section::between(&base.observation.atmosphere, &observation.atmosphere),
             cell_styles: Section::between(&base.observation.cell_styles, &observation.cell_styles),
@@ -462,6 +477,18 @@ impl StateDelta {
         {
             return Err(DeltaError::InvalidChange);
         }
+        let ground_items = apply_collection_changes(&was.ground_items, self.ground_items)?;
+        let remembered_charge_facts = self
+            .remembered_charge_facts
+            .resolve(&was.remembered_charge_facts);
+        let inventory = apply_collection_changes(&was.inventory, self.inventory)?;
+        if !crate::validation::remembered_charge_facts_valid(
+            &remembered_charge_facts,
+            &ground_items,
+            &inventory,
+        ) {
+            return Err(DeltaError::InvalidChange);
+        }
         Ok(StateView {
             snapshot: self.snapshot,
             wizard_game: self.wizard_game,
@@ -482,11 +509,9 @@ impl StateDelta {
                 tick: self.tick,
                 position: self.position,
                 visible_cells: cells,
-                ground_items: apply_collection_changes(
-                    &base.observation.ground_items,
-                    self.ground_items,
-                )?,
-                inventory: apply_collection_changes(&base.observation.inventory, self.inventory)?,
+                ground_items,
+                remembered_charge_facts,
+                inventory,
                 visible_actors: apply_collection_changes(
                     &base.observation.visible_actors,
                     self.visible_actors,

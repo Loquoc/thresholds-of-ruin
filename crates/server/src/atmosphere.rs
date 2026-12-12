@@ -534,6 +534,78 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
             ],
             ..Default::default()
         }),
+        "cavern.watercourse" => Some(BiomeDecl {
+            extends: Some("cavern.limestone".into()),
+            surface: Some("stone.waterworn".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("slate".into()),
+            sound: Some("ambient.water".into()),
+            air: Some("cool".into()),
+            decorations: vec![
+                decoration("flood_notches", "mark.band", Lateral, Moderate, None),
+                decoration("shingle", "cover.scatter", Support, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "civic.root_choked" => Some(BiomeDecl {
+            extends: Some("civic.stone".into()),
+            surface: Some("earth.rootbound".into()),
+            finish: Some("finish.worn".into()),
+            tone: Some("moss".into()),
+            sound: Some("ambient.leaves".into()),
+            air: Some("breezy".into()),
+            decorations: vec![
+                decoration("descending_roots", "relief.roots", Overhead, Moderate, None),
+                decoration("root_fans", "relief.roots", Lateral, Moderate, None),
+                decoration("leaf_litter", "cover.scatter", Support, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "cavern.geode" => Some(BiomeDecl {
+            extends: Some("cavern.sculpted".into()),
+            surface: Some("stone.geode".into()),
+            finish: Some("finish.matte".into()),
+            tone: Some("violet".into()),
+            sound: Some("ambient.echo".into()),
+            air: Some("still".into()),
+            decorations: vec![
+                decoration("druse", "formation.crystal", Lateral, Moderate, None),
+                decoration(
+                    "amethyst_points",
+                    "formation.amethyst",
+                    Support,
+                    Sparse,
+                    None,
+                ),
+            ],
+            ..Default::default()
+        }),
+        "workings.collapse" => Some(BiomeDecl {
+            extends: Some("cavern.warren".into()),
+            surface: Some("stone.talus".into()),
+            finish: Some("finish.matte".into()),
+            tone: Some("ochre".into()),
+            sound: Some("ambient.quiet".into()),
+            air: Some("close".into()),
+            decorations: vec![
+                decoration("scree_fan", "formation.rubble", Support, Moderate, None),
+                decoration("shear_planes", "relief.strata_ledge", Lateral, Sparse, None),
+            ],
+            ..Default::default()
+        }),
+        "cavern.geothermal" => Some(BiomeDecl {
+            extends: Some("cavern.basalt".into()),
+            surface: Some("stone.sinter".into()),
+            finish: Some("finish.damp".into()),
+            tone: Some("warm".into()),
+            sound: Some("ambient.water".into()),
+            air: Some("close".into()),
+            decorations: vec![
+                decoration("sulfur_rims", "mark.band", Support, Moderate, None),
+                decoration("vent_chimneys", "formation.spire", Support, Sparse, None),
+            ],
+            ..Default::default()
+        }),
         "cavern.sandstone" => Some(BiomeDecl {
             extends: Some("cave.sandstone".into()),
             ..Default::default()
@@ -644,6 +716,20 @@ pub fn builtin_biome(name: &str) -> Option<BiomeDecl> {
         // Family 5: `ruin.*` — Cyclopean & mythic deep ruins
         "ruin.ancient" => Some(BiomeDecl {
             extends: Some("dungeon.ancient_blocks".into()),
+            ..Default::default()
+        }),
+        "ruin.megalith" => Some(BiomeDecl {
+            form: Some("shell.coursed".into()),
+            surface: Some("stone.megalith".into()),
+            finish: Some("finish.worn".into()),
+            tone: Some("grey".into()),
+            sound: Some("ambient.echo".into()),
+            air: Some("cool".into()),
+            exposure: Some("exposure.enclosed".into()),
+            decorations: vec![
+                decoration("lichen", "cover.growth", Lateral, Sparse, Some("moss")),
+                decoration("socket_cuts", "relief.incised", Support, Sparse, None),
+            ],
             ..Default::default()
         }),
         "ruin.sunken_vault" => Some(BiomeDecl {

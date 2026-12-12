@@ -426,6 +426,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_plugins(startup::PresentationPlugin)
     .add_plugins(MaterialPlugin::<CaveMaterial>::default())
     .add_plugins(surface::ModelMaterialPlugin)
+    .add_systems(Update, camera::update_mist_sky)
     .insert_resource(ClearColor(FOG))
     .insert_resource(AmbientLight {
         color: Color::srgb(0.5, 0.6, 0.85),

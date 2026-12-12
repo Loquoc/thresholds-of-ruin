@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1120,
+    760
+  ],
+  "actors": [
+    {
+      "id": "man",
+      "model": "Human",
+      "seed": 7,
+      "body": {},
+      "outfit": "adventurer",
+      "equipment": [],
+      "position": [
+        -2.7,
+        -0.5,
+        1.7
+      ],
+      "yaw": 15
+    }
+  ],
+  "ground_items": [],
+  "cameras": [
+    {
+      "id": "play",
+      "position": [
+        0,
+        5.3,
+        6.8
+      ],
+      "target": [
+        0,
+        0.12,
+        -1.0
+      ],
+      "fov_degrees": 52
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "mine-geode",
+      "camera": "play"
+    }
+  ],
+  "ground_labels": false,
+  "dungeon": true,
+  "biome_mix_study": "mine_geode"
+}

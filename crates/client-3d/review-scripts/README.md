@@ -163,6 +163,58 @@ and future contracts in [the art continuation guide](../../../docs/plans/3d-art-
 
 ## Windowless capture
 
+Use `landmarks.json` for a wall-height comparison. Set `biome_mix_study` to
+`landmarks_0` through `landmarks_5` to walk through the renderer's surface
+catalog in groups of four. At the back wall each material has an uncommon
+feature on the left and a rare feature on the right. The fixture selects seeds
+that trigger the normal mesh generator. In play, each eligible wall-foot cell
+has a 14.5% chance of an uncommon feature and a 3.5% chance of a rare one.
+One-cell throats and blocked floor cells do not receive these landmarks.
+The `variants_0` strip compares natural granite with the granite crypt, and ancient
+masonry with the damp sunken vault.
+
+For a whole room at player scale, copy `mine-geode.json` and set
+`biome_mix_study` to `surface_0` through `surface_23` in
+`CaveSurface::ALL` order. Each room uses one surface throughout, the same
+camera and lighting, and ordinary placement seeds. For example, `surface_8`
+shows glacial ice, `surface_10` shows coursed granite, and `surface_11`
+shows the iron deck. Use `surface_23` for the Megalith room and
+`landmarks_5` to inspect its standing stones and lintels.
+
+With the same camera, `contacts_0` through `contacts_4` show these pairs in
+left-to-right order. Each pair is sampled at 36% and 64% secondary material.
+
+| Study | Pairs |
+| --- | --- |
+| `contacts_0` | Stone/earth, basalt/ice, wood/earth, ancient masonry/sandstone |
+| `contacts_1` | Limestone/basalt, metal/ice, sewer/earth, stone/sewer |
+| `contacts_2` | Stone/fungus, obsidian/ice, sewer/watercourse, stone/roots |
+| `contacts_3` | Mine/geode, mine/collapse, ice/geothermal, wood/granite |
+| `contacts_4` | Limestone/earth, granite/geode, stone/metal |
+
+The last four pairs use automatic material roles. On walls look for broken
+blocks, crusts, forked veins and overhanging layers. On floors look for slab
+fragments, clustered nodules, thin mineral ribs and stacked lips.
+
+Use `mine-geode.json` to inspect a mined wall opening into a crystal pocket.
+The floor and exposed faces span the primary material, their contact and the
+secondary material in one shot. On a copy of the scene, set `biome_mix_study`
+to `sewer_outfall`, `rooted_stone`, `mine_fall`, `thaw_vent`, `megalith_glacier`,
+`megalith_dirt` or `megalith_roots` to inspect the
+other contacts with the same lighting and camera. Use `watercourse_room`,
+`rootwork_room`, `geode_room`, `talus_room` or `sinter_room` to fill the entire
+room with one of the five materials and inspect its wall and floor deposits.
+
+For a generated-floor comparison at the normal player camera, Rogue depth 1
+seed 7 shows crystal pockets beside mine rails, seed 13 shows sewer seepage
+in coursed masonry, seed 31 shows basalt dikes in limestone, seed 33 shows
+the outfall, and seed 43 shows fungal brackets against limestone. Depth 4
+seed 19 exposes buried ashlar, seed 41 shows a mine collapse in a lit room,
+and seed 42 places roots along the joints of stone pavers. Compare the same
+player position on the same running server to keep terrain, lighting and props
+fixed. Deep stair views can expose very little floor. The gradient studies
+show the full contact in those cases.
+
 Add `--offscreen` to render the same scene into an image without opening a window
 or startup splash. This option is only valid with `--scene-script` and `--capture`;
 it is not a headless live-game client or a live-playlist mode. Omitting it retains
@@ -361,3 +413,19 @@ to discover undisclosed entities.
 These captures qualify local appearance and playback only. They do not prove
 server visibility admission, transport ordering, sustained-effect lifecycle,
 Windows rendering or hosted CI; use their separate contract tests for those.
+
+### Touring a running scenario
+
+Run the waypoint helper from the repository root with a built server and headless client in
+`TOR_TEST_BINARIES`. It starts a fresh wizard-enabled server and keeps one native 3D client
+attached to actor 1 for the whole route. Each stop saves a gameplay PNG and the matching
+server observation. The route index records the surface and mix at the player's feet.
+
+```sh
+python crates/client-3d/scripts/review_live_route.py --seed 32 --renderer path/to/tor-client-3d --output .local/seed32-tour --stop mixed-hall here -2 0 0 --stop paving here 10 0 0 --stop depth-four 32 6 4 0
+```
+
+Numeric destinations use a region ID and region-local X, Y, Z. In this seed, the last stop
+lands on Dungeon Level 4. A `here` stop offsets the preceding position in its current region.
+For authored rooms, pass `--scenario scenarios/haunted-chapel` and, for example,
+`--stop nave 2 2 1 0 --stop vestry 3 1 1 0`. Use a fresh output directory for each run.

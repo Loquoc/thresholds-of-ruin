@@ -1396,6 +1396,10 @@ class Recorder(ProcessTestCase):
         self.record_named_levels(server_samples)
         self.record_magic_items(server_samples)
         self.record_self_device(server_samples)
+        from test_magic_items_process import MagicItemProcesses
+        server_samples["zz.known_zero_pickup"] = run_recording_case(
+            MagicItemProcesses("test_owner_receives_known_zero_but_spectator_never_does"),
+            "known_zero_pickup_sample")
         self.record_polymorph(server_samples)
         self.record_drain_refusal(server_samples)
         self.record_first_contact(server_samples)

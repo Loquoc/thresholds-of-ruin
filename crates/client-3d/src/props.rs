@@ -624,6 +624,7 @@ struct CacheUsage {
 pub struct PropLibrary {
     pub materials: PropMaterials,
     cache: HashMap<String, CachedModel>,
+    ascent_heights: HashMap<crate::cave::CaveSurface, f32>,
     payload_bytes: usize,
     clock: u64,
     evicted_models: usize,
@@ -721,6 +722,7 @@ impl PropLibrary {
         Self {
             materials,
             cache: HashMap::new(),
+            ascent_heights: HashMap::new(),
             payload_bytes: 0,
             clock: 0,
             evicted_models: 0,
@@ -907,6 +909,13 @@ impl PropLibrary {
         )
     }
 
+    pub(super) fn ascent_height(&self, surface: crate::cave::CaveSurface) -> f32 {
+        self.ascent_heights
+            .get(&surface)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub(super) fn terrain(
         &mut self,
         kind: TerrainProp,
@@ -924,33 +933,57 @@ impl PropLibrary {
             StairsDown(surface) => format!("stairs-down:{surface:?}"),
             Trap(family, surface) => format!("trap:{family:?}:{surface:?}"),
         };
+        let mut ascent = None;
         let build = || match kind {
             Object(kind) => build_item(kind, "neutral"),
             DoorFrame(surface) => architecture::door_frame(surface),
             DoorLeaf(surface) => architecture::door_leaf(surface),
             SecretDoorFrame(surface) => architecture::secret_door_frame(surface),
             SecretDoorLeaf(surface) => architecture::secret_door_leaf(surface),
-            StairsUp(surface) => architecture::stairs_up(surface),
+            StairsUp(surface) => {
+                let parts = architecture::stairs_up(surface);
+                // A cell-centred vertical ray is invariant under the four stair orientations.
+                let height = [
+                    &parts.stone,
+                    &parts.satin,
+                    &parts.metal,
+                    &parts.wood,
+                    &parts.glass,
+                    &parts.steel,
+                    &parts.matte,
+                ]
+                .into_iter()
+                .filter_map(|part| part.outer_surface(Vec3::NEG_Y, Vec3::Y))
+                .map(|hit| hit.y)
+                .fold(0.0, f32::max);
+                ascent = Some((surface, height));
+                parts
+            }
             StairsDown(surface) => architecture::stairs_down(surface),
             Trap(family, surface) => trap(family, surface),
         };
-        if !remembered {
-            return self.get(key, meshes, build);
-        }
-        // Reuse the bounded model cache. Ordinary CPU mesh data is discarded
-        // after upload, so build the gray variant before its first extraction.
-        self.get_prepared(format!("memory:{key}"), meshes, build, |mesh| {
-            if let Some(VertexAttributeValues::Float32x4(colors)) =
-                mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
-            {
-                for [r, g, b, _] in colors {
-                    let gray = *r * 0.2126 + *g * 0.7152 + *b * 0.0722;
-                    *r = gray;
-                    *g = gray;
-                    *b = gray;
+        let model = if !remembered {
+            self.get(key, meshes, build)
+        } else {
+            // Reuse the bounded model cache. Ordinary CPU mesh data is discarded
+            // after upload, so build the gray variant before its first extraction.
+            self.get_prepared(format!("memory:{key}"), meshes, build, |mesh| {
+                if let Some(VertexAttributeValues::Float32x4(colors)) =
+                    mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
+                {
+                    for [r, g, b, _] in colors {
+                        let gray = *r * 0.2126 + *g * 0.7152 + *b * 0.0722;
+                        *r = gray;
+                        *g = gray;
+                        *b = gray;
+                    }
                 }
-            }
-        })
+            })
+        };
+        if let Some((surface, height)) = ascent {
+            self.ascent_heights.insert(surface, height);
+        }
+        model
     }
 
     pub fn glint(&mut self, meshes: &mut Assets<Mesh>) -> Model {

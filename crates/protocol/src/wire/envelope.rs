@@ -317,6 +317,9 @@ pub enum UpdateBody {
     Travel {
         status: TravelStatus,
         entry: Option<Box<HistoryEntry>>,
+        /// Live-only explanation for the attachment whose journey just stopped.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        obstruction: Option<TravelObstruction>,
     },
     Observation {
         /// One immutable observation may be retained by multiple readers.
@@ -619,6 +622,21 @@ pub struct TravelStatus {
     pub completed_steps: u64,
     pub phase: TravelPhase,
 }
+/// An authoritative cause safe to disclose to the traveller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TravelObstruction {
+    ClosedDoor,
+}
+
+impl TravelObstruction {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::ClosedDoor => "a closed door blocks the way",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TravelPhase {

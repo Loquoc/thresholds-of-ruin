@@ -28,6 +28,7 @@ enum Frame {
     ViewWithFact(StateView, OutcomeFact),
     /// The status of the journey this request started.
     Journey(TravelPhase),
+    TravelObstructed(TravelObstruction),
     /// Play stopped; whose move it is.
     Waiting(Waiting),
     Resync,
@@ -431,7 +432,12 @@ impl Link for Scripted {
                         },
                     )
                 }
-                Frame::Journey(phase) => {
+                frame @ (Frame::Journey(_) | Frame::TravelObstructed(_)) => {
+                    let (phase, obstruction) = match frame {
+                        Frame::Journey(phase) => (phase, None),
+                        Frame::TravelObstructed(reason) => (TravelPhase::Blocked, Some(reason)),
+                        _ => unreachable!(),
+                    };
                     let destination = destination.clone().expect("a journey");
                     let journey_id = EntryId(format!("journey-{id}"));
                     let (tick, _) = self.last();
@@ -442,7 +448,7 @@ impl Link for Scripted {
                     let steps = if first {
                         0
                     } else {
-                        self.journey.as_ref().unwrap().2 + 1
+                        self.journey.as_ref().unwrap().2 + u64::from(obstruction.is_none())
                     };
                     self.journey = Some((journey_id.clone(), destination.clone(), steps));
                     let entry = first.then(|| {
@@ -457,6 +463,7 @@ impl Link for Scripted {
                     self.update(
                         tick,
                         UpdateBody::Travel {
+                            obstruction,
                             status: TravelStatus {
                                 id: journey_id,
                                 destination,
@@ -606,6 +613,33 @@ fn is_act(request: &Request, wanted: &Action) -> bool {
     matches!(request, Request::Command { command: Command::Act { action, .. }, .. } if action == wanted)
 }
 
+fn unused_item_target(now: &StateView) -> ItemTarget {
+    (1..=u64::MAX)
+        .map(super::item_target)
+        .find(|id| {
+            !now.observation.inventory.iter().any(|item| item.id == *id)
+                && !now
+                    .observation
+                    .ground_items
+                    .iter()
+                    .any(|g| g.item.id == *id)
+        })
+        .expect("a test scene cannot use all item targets")
+}
+
+/// Move the requested quantity off a fixture stack, keeping a distinct
+/// result target when the source stack is only partly transferred.
+fn transfer_stack(stack: &mut ItemView, requested: Option<u64>, now: &StateView) -> ItemView {
+    let n = requested.unwrap_or(stack.quantity).min(stack.quantity);
+    stack.quantity -= n;
+    let mut result = stack.clone();
+    result.quantity = n;
+    if stack.quantity != 0 {
+        result.id = unused_item_target(now);
+    }
+    result
+}
+
 /// A server where journeys arrive and pickups succeed.
 fn obliging(request: &Request, now: &StateView) -> Vec<Frame> {
     match request {
@@ -628,25 +662,35 @@ fn obliging(request: &Request, now: &StateView) -> Vec<Frame> {
         Request::Command {
             command:
                 Command::Act {
-                    action: Action::Take { item, .. },
+                    action: Action::Take { item, quantity },
                     ..
                 },
             ..
-        } => vec![
-            Frame::View(
-                take(now.clone(), *item),
-                Some(Event::Taken {
-                    item: *item,
-                    result: *item,
-                    quantity: 1,
-                }),
-            ),
-            Frame::Ack,
-        ],
+        } => {
+            let mut after = now.clone();
+            let index = after
+                .observation
+                .ground_items
+                .iter()
+                .position(|g| g.item.id == *item)
+                .unwrap();
+            let source = &mut after.observation.ground_items[index].item;
+            let thing = transfer_stack(source, *quantity, now);
+            if source.quantity == 0 {
+                after.observation.ground_items.remove(index);
+            }
+            let event = Event::Taken {
+                item: *item,
+                result: thing.id,
+                quantity: thing.quantity,
+            };
+            after.observation.inventory.push(thing);
+            vec![Frame::View(after, Some(event)), Frame::Ack]
+        }
         Request::Command {
             command:
                 Command::Act {
-                    action: Action::Drop { item, .. },
+                    action: Action::Drop { item, quantity },
                     ..
                 },
             ..
@@ -658,7 +702,16 @@ fn obliging(request: &Request, now: &StateView) -> Vec<Frame> {
                 .iter()
                 .position(|i| i.id == *item)
                 .unwrap();
-            let thing = after.observation.inventory.remove(index);
+            let source = &mut after.observation.inventory[index];
+            let thing = transfer_stack(source, *quantity, now);
+            if source.quantity == 0 {
+                after.observation.inventory.remove(index);
+            }
+            let event = Event::Dropped {
+                item: *item,
+                result: thing.id,
+                quantity: thing.quantity,
+            };
             after.observation.ground_items.push(GroundItemView {
                 presentation: None,
                 reachable: true,
@@ -666,17 +719,7 @@ fn obliging(request: &Request, now: &StateView) -> Vec<Frame> {
                 position: Position { x: 0, y: 0, z: 0 },
                 supply_reachable: false,
             });
-            vec![
-                Frame::View(
-                    after,
-                    Some(Event::Dropped {
-                        item: *item,
-                        result: *item,
-                        quantity: 1,
-                    }),
-                ),
-                Frame::Ack,
-            ]
+            vec![Frame::View(after, Some(event)), Frame::Ack]
         }
         _ => vec![Frame::Ack],
     }
@@ -1105,7 +1148,8 @@ async fn a_yielded_blocked_journey_does_not_attack_a_reachable_figure() {
         yielded_journey(east(now.clone(), 3), TravelPhase::Blocked, Waiting::Others)
     });
     let text = play(&mut link, &mut Engine::default(), "attack scout, then wait").await;
-    assert!(text.contains("ruin scout bars the way"), "{text}");
+    assert!(text.contains("the way is blocked"), "{text}");
+    assert!(!text.contains("bars the way"), "{text}");
     assert_eq!(link.sent.len(), 1);
     assert!(link.queue.is_empty());
 }
@@ -2231,9 +2275,9 @@ async fn a_figure_that_backs_away_keeps_out_of_reach() {
 }
 
 #[tokio::test]
-async fn a_creature_in_the_way_is_named() {
-    // Regression: the creature barring a journey was found after the journey
-    // ended but looked for before, so it was never named.
+async fn generic_blockage_does_not_name_a_possible_obstruction_or_attempt_pickup() {
+    // A visible figure may appear to be in the way, but the generic terminal
+    // status does not identify an attempted next step or what blocked it.
     let mut start = state();
     start
         .observation
@@ -2249,7 +2293,42 @@ async fn a_creature_in_the_way_is_named() {
     let mut engine = Engine::default();
     assert_eq!(
         play(&mut link, &mut engine, "take tablet").await,
-        "You head toward the stone tablet, intent on picking it up, but the ruin guard bars the way."
+        "You head toward the stone tablet, intent on picking it up, but the way is blocked."
+    );
+    assert_eq!(link.sent.len(), 1, "blocked travel must not send a pickup");
+    assert!(link.client.state().observation.inventory.is_empty());
+}
+
+#[tokio::test]
+async fn a_proven_closed_door_explains_why_travel_stopped_instead_of_attacking() {
+    let mut start = state();
+    start
+        .observation
+        .visible_actors
+        .push(figure(2, "ruin scout", 4));
+    let mut link = Scripted::new(start, |request, now| match request {
+        Request::Command {
+            command: Command::Travel { .. },
+            ..
+        } => {
+            let mut met = now.clone();
+            met.observation.visible_actors[0].position.x = 1;
+            vec![
+                Frame::Ack,
+                Frame::Journey(TravelPhase::Active),
+                Frame::View(met, None),
+                Frame::TravelObstructed(TravelObstruction::ClosedDoor),
+            ]
+        }
+        other => obliging(other, now),
+    });
+    let mut engine = Engine::default();
+    let text = play(&mut link, &mut engine, "attack ruin scout").await;
+    assert!(text.contains("a closed door blocks the way"), "{text}");
+    assert_eq!(
+        link.sent.len(),
+        1,
+        "the reachable figure is not the reason Travel stopped"
     );
 }
 

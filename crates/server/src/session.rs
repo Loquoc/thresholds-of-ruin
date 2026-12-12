@@ -49,6 +49,7 @@ pub struct Account {
 /// Presence, including a known false curse/protection fact, is private knowledge.
 fn has_private_item_disclosure(state: &StateView) -> bool {
     !state.observation.known_item_uses.is_empty()
+        || !state.observation.remembered_charge_facts.is_empty()
         || state
             .observation
             .inventory
@@ -76,6 +77,7 @@ fn has_private_item_disclosure(state: &StateView) -> bool {
 fn restrict_item_disclosure(state: &mut StateView, role: AccessRole) {
     if role == AccessRole::Spectator {
         state.observation.known_item_uses.clear();
+        state.observation.remembered_charge_facts.clear();
         // Machine identity and learned instance facts are observer-owned. Keep
         // legacy public names, identified flags and currency/supply affordances;
         // identified does not imply a disclosed concrete machine identity.
@@ -1175,14 +1177,53 @@ impl Service {
                 HistoryContent::Action { event, .. } => Some(event.as_ref()),
                 _ => None,
             });
-            let facts = OutcomeFacts::capture_compact_causal(
+            let recorded_item = own_entry
+                .and_then(|entry| self.engine.committed_item_presentation(entry, actor, role));
+            let (recorded_item, recorded_narration) = match recorded_item {
+                Some(item) => {
+                    let presentation = match item.kind {
+                        crate::engine::ItemPresentationKind::Operand => {
+                            CommittedItemPresentation::Operand(item.label)
+                        }
+                        crate::engine::ItemPresentationKind::Landing { quantity } => {
+                            CommittedItemPresentation::Landing(OutcomeUnderfootItem::from_label(
+                                &item.label,
+                                quantity,
+                            ))
+                        }
+                    };
+                    (Some(presentation), Some(item.narration))
+                }
+                None => (None, None),
+            };
+            let facts = OutcomeFacts::capture_compact_causal_with_item_presentation(
                 &previous_facts,
                 &current_facts,
                 own_event,
                 before.events,
                 events,
+                recorded_item,
             )
             .and_then(|mut facts| {
+                if let Some(OutcomeFact::OwnAction {
+                    name, underfoot, ..
+                }) = facts
+                    .facts
+                    .iter_mut()
+                    .find(|fact| matches!(fact, OutcomeFact::OwnAction { .. }))
+                {
+                    if role == AccessRole::Spectator {
+                        if let Some(name) = name {
+                            name.clear_private_facts();
+                        }
+                        if let Some(contents) = underfoot {
+                            for item in &mut contents.items {
+                                item.knowledge = None;
+                                item.last_known_charges = None;
+                            }
+                        }
+                    }
+                }
                 if let Some(result) = result {
                     facts.facts.extend(self.engine.transaction_user_messages(
                         result,
@@ -1247,7 +1288,13 @@ impl Service {
                     UpdateBody::Outcome {
                         visual_changed,
                         facts,
-                        event: own_entry.map(|entry| Box::new(entry.clone())),
+                        event: own_entry.map(|entry| {
+                            let mut entry = entry.clone();
+                            if let Some(narration) = recorded_narration {
+                                entry.narration = narration;
+                            }
+                            Box::new(entry)
+                        }),
                     },
                     Some(current_facts.tick),
                 );
@@ -1390,6 +1437,15 @@ impl Service {
     }
 
     fn travel_update(&mut self, actor: ActorId, entry: Option<HistoryEntry>) {
+        self.publish_travel_update(actor, entry, None);
+    }
+
+    fn publish_travel_update(
+        &mut self,
+        actor: ActorId,
+        entry: Option<HistoryEntry>,
+        obstruction: Option<(u64, TravelObstruction)>,
+    ) {
         let Some(initial) = self.travel_status.get(&actor).cloned() else {
             return;
         };
@@ -1404,11 +1460,23 @@ impl Service {
             // Sending can disconnect a slow controller and stop its job. Never
             // follow that terminal status with an obsolete active status.
             let status = self.travel_status[&actor].clone();
+            let obstruction = obstruction.and_then(|(owner, reason)| {
+                (id == owner
+                    && self.controllers.get(&actor) == Some(&id)
+                    && self
+                        .clients
+                        .get(&id)
+                        .is_some_and(|client| client.role != AccessRole::Spectator)
+                    && status == initial
+                    && status.phase == TravelPhase::Blocked)
+                    .then_some(reason)
+            });
             self.update(
                 id,
                 UpdateBody::Travel {
                     status,
                     entry: entry.clone().map(Box::new),
+                    obstruction,
                 },
             );
         }
@@ -1419,13 +1487,25 @@ impl Service {
     }
 
     fn stop_travel(&mut self, actor: ActorId, phase: TravelPhase) {
-        self.travels.remove(&actor);
+        self.finish_travel(actor, phase, None);
+    }
+
+    fn finish_travel(
+        &mut self,
+        actor: ActorId,
+        phase: TravelPhase,
+        obstruction: Option<TravelObstruction>,
+    ) {
+        let stopped = self.travels.remove(&actor);
         self.cancel_travel_work(actor);
         if let Some(status) = self.travel_status.get_mut(&actor) {
             if status.phase == TravelPhase::Active {
                 status.phase = phase;
                 if !self.broadcasting_travel {
-                    self.travel_update(actor, None);
+                    let obstruction = obstruction
+                        .zip(stopped)
+                        .map(|(reason, job)| (job.owner, reason));
+                    self.publish_travel_update(actor, None, obstruction);
                 }
             }
         }
@@ -1775,18 +1855,19 @@ impl Service {
                     .pending = Some(result.entry.id);
                 Step::Progress
             }
-            Err(error) if error.code == ErrorCode::StorageFailure => {
-                self.save_warning = Some(error.to_string());
+            Err(error) if error.failure.code == ErrorCode::StorageFailure => {
+                self.save_warning = Some(error.failure.to_string());
                 Step::Blocked
             }
             Err(error) => {
-                self.stop_travel(
+                self.finish_travel(
                     actor,
-                    if error.code == ErrorCode::InvalidAction {
+                    if error.failure.code == ErrorCode::InvalidAction {
                         TravelPhase::Blocked
                     } else {
                         TravelPhase::Failed
                     },
+                    error.obstruction,
                 );
                 Step::Progress
             }

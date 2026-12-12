@@ -280,10 +280,13 @@ pub fn identification_prompt(view: &Observation) -> Option<String> {
         .map(|item| {
             format!(
                 "{} (#{})",
-                display_item_name(item, charges(view, item.id))
-                    .chars()
-                    .filter(|ch| !ch.is_control())
-                    .collect::<String>(),
+                label_with_charges(
+                    display_item_name(item, None).into_owned(),
+                    carried_charge_label(view, item.id)
+                )
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .collect::<String>(),
                 item.id
             )
         })
@@ -382,14 +385,22 @@ pub fn ground_name(ground: &tor_protocol::GroundItemView) -> &str {
         .map_or(&ground.item.name, object_name)
 }
 
+/// Format the facts captured by an action, using the live item's naming rules.
+pub fn captured_item_name(
+    name: &str,
+    knowledge: Option<tor_protocol::ItemKnowledge>,
+) -> Cow<'_, str> {
+    disclosed_name(name, knowledge.unwrap_or_default(), None)
+}
+
 /// The current label for a disclosed item instance. Keep matching user commands
 /// against the original name/handle, and never derive a historical label here.
 pub fn display_item_name(item: &ItemView, charges: Option<u16>) -> Cow<'_, str> {
     disclosed_name(&item.name, item.knowledge, charges)
 }
 
-/// Ground observations have instance facts but no charge affordance. An
-/// illusion is rendered on its own terms, never decorated with hidden facts.
+/// The noun phrase for a ground item, separate from its charge annotation.
+/// An illusion is rendered on its own terms, not with the real item's facts.
 pub fn display_ground_name(ground: &tor_protocol::GroundItemView) -> Cow<'_, str> {
     if let Some(presentation) = &ground.presentation {
         Cow::Borrowed(object_name(presentation))
@@ -397,6 +408,50 @@ pub fn display_ground_name(ground: &tor_protocol::GroundItemView) -> Cow<'_, str
         display_item_name(&ground.item, None)
     }
 }
+
+/// Look up the observer's last-known count for this disclosed physical row.
+pub fn ground_charges(view: &Observation, ground: &tor_protocol::GroundItemView) -> Option<u16> {
+    if ground.presentation.is_some() || !ground.item.identified {
+        return None;
+    }
+    remembered_charges(view, ground.item.id)
+}
+
+fn remembered_charges(view: &Observation, item: ItemTarget) -> Option<u16> {
+    let facts = &view.remembered_charge_facts;
+    let index = facts.binary_search_by_key(&item, |fact| fact.item).ok()?;
+    Some(facts[index].charges)
+}
+
+/// Presentation semantics only. The interaction offer stays separate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChargeLabel {
+    LastKnown(u16),
+    Current(u16),
+}
+
+/// Both known and stale balances render as last known when the server supplies
+/// the presentation fact. Retain the exact wording for legacy observations.
+pub fn carried_charge_label(view: &Observation, item: ItemTarget) -> Option<ChargeLabel> {
+    remembered_charges(view, item)
+        .map(ChargeLabel::LastKnown)
+        .or_else(|| charges(view, item).map(ChargeLabel::Current))
+}
+
+/// Annotate a rendered noun phrase after articles, quantities, and inflection.
+pub fn label_with_charges(mut label: String, charges: Option<ChargeLabel>) -> String {
+    use std::fmt::Write as _;
+    match charges {
+        Some(ChargeLabel::LastKnown(count)) => return with_last_known_charges(label, Some(count)),
+        Some(ChargeLabel::Current(count)) => {
+            let _ = write!(label, " [charges: {count}]");
+        }
+        None => {}
+    }
+    label
+}
+
+pub use tor_protocol::annotate_last_known_charges as with_last_known_charges;
 
 pub fn map_item_name(item: &tor_protocol::MapItemAppearance) -> &str {
     item.presentation.as_ref().map_or(&item.name, object_name)

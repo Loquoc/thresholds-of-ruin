@@ -12,6 +12,7 @@ pub enum InvalidState {
     DuplicateActor,
     DuplicatePlace,
     InvalidItem,
+    InvalidRememberedChargeFacts,
     InvalidPresentation,
     InvalidChart,
     ConflictingItemLocation,
@@ -35,6 +36,33 @@ fn unique<T: Ord + Hash>(values: impl Iterator<Item = T> + Clone) -> bool {
         previous = Some(value);
     }
     true
+}
+
+pub(crate) fn remembered_charge_facts_valid(
+    facts: &[crate::RememberedChargeFact],
+    ground: &[crate::GroundItemView],
+    carried: &[crate::ItemView],
+) -> bool {
+    if facts.is_empty() {
+        return true;
+    }
+    if facts.len() > crate::MAX_REMEMBERED_CHARGE_FACTS
+        || !facts.windows(2).all(|pair| pair[0].item < pair[1].item)
+    {
+        return false;
+    }
+    let shown: HashSet<_> = ground
+        .iter()
+        .filter(|row| row.presentation.is_none() && row.item.identified)
+        .map(|row| row.item.id)
+        .chain(
+            carried
+                .iter()
+                .filter(|item| item.identified)
+                .map(|item| item.id),
+        )
+        .collect();
+    facts.iter().all(|fact| shown.contains(&fact.item))
 }
 
 impl crate::CombatView {
@@ -132,6 +160,10 @@ impl StateView {
                 .map(|item| (item.position, item.item.id)),
         ) {
             return Err(InvalidState::DuplicateGroundItem);
+        }
+        if !remembered_charge_facts_valid(&o.remembered_charge_facts, &o.ground_items, &o.inventory)
+        {
+            return Err(InvalidState::InvalidRememberedChargeFacts);
         }
         if !unique(
             o.visible_actors

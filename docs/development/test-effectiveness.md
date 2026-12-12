@@ -57,6 +57,67 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Named action receipts need their own item-knowledge witness
+
+A known wand's label could retain its charges while both Text pickup paths
+omitted them. Inspect the committed singleton transfer and the rendered receipt,
+not only the floor view or a compact outcome field. The same witness keeps
+spectator and unknown-item output unannotated, and reopens the save after the
+charge count changes to distinguish the old Identify entry from live knowledge.
+The Adventure grouping check keeps quantities and known counts separate;
+the crumble control ensures a failed transfer does not narrate as a pickup.
+
+A separate move witness steps off and back onto a known-empty device and its
+unexamined twin. Same-actor spectator receipts keep the public noun but omit
+the count. The ASCII coalesced-move test checks the count captured at commitment,
+including zero, and confirms a later picture does not rewrite it. Compact/full
+projection tests distinguish a real device at the feet from a remote device or
+cosmetic guise while retaining the same scene iteration.
+
+The recorded label belongs to the character: a successful handoff keeps the
+same History row and wording for both authorized player attachments, never for
+a spectator. Keep the separately private refusal witness, where the resuming
+account did receive an account-specific explanation. Travel across a known
+empty wand confirms the origin of a committed step does not change disclosed
+character knowledge. The blind-scroll recording exposed a stale assumption
+that the scroll cue was the only narrated entry: assert both exact new pickup
+lines and the original cue, then compare their saved History IDs and wording
+after reopening.
+
+The full Text suite exposed two independent failures in the same candidate.
+Two approach tests caught an ordinary pickup losing its single-sentence
+wording; retain the pronoun when the committed description is unchanged, but
+state new facts explicitly. Two stack tests exposed a stale scripted server
+that moved whole stacks but always reported one transferred unit. The fixture
+must move and report the same quantity, including for a partial transfer.
+The client should trust the committed count, not reconstruct it from intent.
+
+A fresh attachment and a continuously attached client with the same scope
+must retain the same committed action row. Windows process tests caught the
+new description in History queries but not in the original streamed entry;
+compare the complete live row to the loaded row before and after restart.
+The streaming save test separately compares controller and spectator rows:
+only the expected character-only pebble encounters differ. The native stream
+recovery tests and WebSocket lifecycle test had the same stale cross-role
+expectation at delay, repair, and reattach boundaries. Assert the exact player
+line and compare all fields against the expected spectator row, with only that
+line absent. Item preparation and
+completion keep the same ordinary noun, so the ASCII compositor does not
+infer a false identification from a description change. The observer-work
+test counts across commit and broadcast: capturing the committed picture
+earlier must not add a second observation for that actor.
+
+## A reachable figure is not evidence of a Travel obstruction
+
+An ordinary second player closed a door after one Travel step in the seed-42
+magic-items fixture. Adventure Text blamed the nearby door closer even
+though that figure stood beside the route. The end-to-end test now checks
+the actual sentence, the visible door event, and the unchanged one-step
+terminal status. A separate yielded-journey test still requires the client
+to stop the command chain without starting an attack. A scripted possible
+obstruction also keeps its no-pickup check; generic Blocked carries no
+evidence that identifies the blocker.
+
 ## Natural melee presentation is not effect evidence
 
 The seed-42 Aquator encounter disclosed a neutral flash even on a miss.
@@ -1156,6 +1217,15 @@ start/resolution payment, exact restored resources, completion tick and survivin
 condition assertions remain unchanged. A guarded Text-backed mutation fails at
 the ownership boundary; the headless process passes. This corrects one test
 owner, not every historical server test or any presentation-client behavior.
+
+### Arena step acceptance is not preparation completion
+
+A wizard's step schedules AI work. A separate observer could take its snapshot
+before that work started, failing the free-grant lifecycle test before it
+exercised removal, restart or rewind. Match the committed start of the expected
+ability before inspecting preparation. The ordering regression rejects an
+early Ready, stale snapshot, scheduling receipt and unrelated ability start
+without testing the preparation fields the live cases independently assert.
 
 ### PR #11 full-profile Python feedback (2026-11-15)
 
@@ -2712,6 +2782,33 @@ captures diagnostics to a separate file. A harness regression splits a large
 JSON frame around a large diagnostic write and checks both streams before the
 child exits; the native test still requires the same request ID, durable
 completion, and the same result after reopening.
+
+### Remembered charges across pickup
+
+A matched paid Take exposed one missing presentation fact: the floor's
+remembered balance disappeared when the item became carried. The device
+authority test still exercises a real third-party payment. The isolated
+projection test contrasts unchanged and privately changed balances, requiring
+the same remembered count in both floor and carried views. It asserts the
+different exact interaction counts separately so a presentation change cannot
+quietly change action offers. ASCII and Text cover the corresponding rendered
+inventory labels, and the real process witness covers paid pickup.
+
+Two setup failures were separate from that first-red result. The wire negative
+fixture must use a valid unknown identity before it can test rejection of a
+remembered fact about an unidentified item. The process fixture must not reuse
+an opaque target issued to a prior attachment. Drop the known device before
+ending that attachment, then verify an ordinary Text Look and Take after
+reconnecting.
+
+### Blocked Travel in the fight transcript
+
+Selected Linux process CI caught one stale wording expectation: the fight
+fixture still named the scout as the blocker. The client now keeps an
+unspecified Travel failure neutral. Only that exact line changed in the
+fixture; the ordinary attack, death narration, and corpse pickup checks
+remain. The separate two-player door fixture still proves the off-route
+door closer is not blamed.
 
 ## Debug-only helpers and release test builds
 

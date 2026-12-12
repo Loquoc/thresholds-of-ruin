@@ -420,9 +420,14 @@ impl Reader<'_> {
                 UpdateBody::Observation { .. } | UpdateBody::ObservationDelta { .. } => {
                     self.chronicler.learn(after, link.palette());
                 }
-                UpdateBody::Travel { status, .. } if status.phase != TravelPhase::Active => {
+                UpdateBody::Travel {
+                    status,
+                    obstruction,
+                    ..
+                } if status.phase != TravelPhase::Active => {
                     self.beats.push(Beat::Journey {
                         phase: status.phase,
+                        obstruction: *obstruction,
                     });
                 }
                 UpdateBody::Control { has_control } => {
@@ -833,6 +838,7 @@ pub async fn run_goal(
         goal: goal.clone(),
         object,
         counted,
+        committed_transfer: None,
         approached: false,
         beats: Vec::new(),
         end: End::Done,
@@ -880,13 +886,57 @@ pub async fn run_goal(
                 break;
             }
             Step::Act(action) => {
+                // Ignore resumed and prior-goal effects. Bind the detail only to
+                // this admitted action's own committed physical transfer.
+                let first = reader.beats.len();
+                let transfer = match &action {
+                    Action::Take { item, .. } => Some((*item, false)),
+                    Action::Drop { item, .. } => Some((*item, true)),
+                    _ => None,
+                };
                 let request = Request::Command {
                     context: link.client().input_context(),
                     branch,
                     command: Command::Act { action },
                 };
                 match settle(link, &mut reader, request, Until::Acted).await? {
-                    Settled::Done | Settled::Journey(_) => acted = true,
+                    Settled::Done | Settled::Journey(_) => {
+                        acted = true;
+                        if let Some((item, drop)) = transfer {
+                            if let Some((name, quantity, charges)) = reader
+                                .beats
+                                .get(first..)
+                                .unwrap_or_default()
+                                .iter()
+                                .find_map(|beat| match beat {
+                                    Beat::Took {
+                                        source,
+                                        quantity,
+                                        last_known_charges,
+                                        name,
+                                    } if !drop && *source == item => {
+                                        Some((name, *quantity, *last_known_charges))
+                                    }
+                                    Beat::Dropped {
+                                        source,
+                                        quantity,
+                                        last_known_charges,
+                                        name,
+                                    } if drop && *source == item => {
+                                        Some((name, *quantity, *last_known_charges))
+                                    }
+                                    _ => None,
+                                })
+                            {
+                                episode.committed_transfer =
+                                    Some(super::narrate::CommittedTransfer {
+                                        quantity,
+                                        name: name.clone(),
+                                        last_known_charges: charges,
+                                    });
+                            }
+                        }
+                    }
                     Settled::Waiting(_) => episode.end = End::Waiting,
                     Settled::Pending => episode.end = End::Pending,
                     Settled::Deferred => episode.end = End::Deferred,
@@ -941,7 +991,19 @@ pub async fn run_goal(
                     };
                     episode.approached = true;
                     let mut next = None;
+                    let leg_start = reader.beats.len();
                     let settled = settle(link, &mut reader, request, Until::Journey).await?;
+                    let obstruction = reader.beats[leg_start..].iter().rev().find_map(|beat| {
+                        if let Beat::Journey {
+                            phase: TravelPhase::Blocked,
+                            obstruction,
+                        } = beat
+                        {
+                            *obstruction
+                        } else {
+                            None
+                        }
+                    });
                     let waiting = matches!(settled, Settled::Waiting(_));
                     if !matches!(settled, Settled::Lost | Settled::Deferred)
                         && !link.client().observation_current()
@@ -1015,6 +1077,7 @@ pub async fn run_goal(
                         // you're where you meant to be.
                         Settled::Journey(TravelPhase::Blocked)
                             if !waiting
+                                && obstruction.is_none()
                                 && figure_target(&goal).is_some_and(|target| {
                                     Scene::new(link.client().state(), link.palette())
                                         .get(Key::Actor(target))
@@ -1042,22 +1105,9 @@ pub async fn run_goal(
                             }
                         }
                         Settled::Journey(phase) => {
-                            if phase == TravelPhase::Blocked {
-                                // Name who's in the way, when someone is.
-                                let now = Scene::new(link.client().state(), link.palette());
-                                let blocker = now.of(Kind::Figure).find(|r| r.reachable);
-                                if let Some(r) = blocker {
-                                    if let Key::Actor(id) = r.key {
-                                        reader.beats.push(Beat::Barred(super::chronicle::Figure {
-                                            id,
-                                            name: r.name.clone(),
-                                        }));
-                                    }
-                                }
-                            }
-                            episode.end = End::Stopped(phase);
+                            episode.end = End::Stopped(phase, obstruction);
                         }
-                        Settled::Done => episode.end = End::Stopped(TravelPhase::Active),
+                        Settled::Done => episode.end = End::Stopped(TravelPhase::Active, None),
                         Settled::Waiting(_) => episode.end = End::Waiting,
                         Settled::Pending => episode.end = End::Pending,
                         Settled::Deferred => episode.end = End::Deferred,

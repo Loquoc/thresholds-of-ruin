@@ -1,5 +1,6 @@
 //! Reconcile disclosed views into render entities.
 use super::*;
+mod plane_echoes;
 use std::time::Instant;
 use tor_client_3d_model::ItemSurface;
 #[cfg(test)]
@@ -108,6 +109,7 @@ pub(super) fn receive(
     >,
     effects: Query<Entity, TransientEffects>,
     assets: SceneAssets,
+    mut echo_scene: Local<plane_echoes::EchoScene>,
     mut generics: Option<ResMut<creatures::loading::GenericStandIns>>,
     mut pursuit: Option<ResMut<interact::Pursuit>>,
     mut panel: Option<ResMut<interact::Panel>>,
@@ -155,6 +157,7 @@ pub(super) fn receive(
                 game.status = text;
             }
             NetEvent::Fatal(text) => {
+                echo_scene.clear(&mut commands);
                 for (_, effect) in game.public_effects.drain() {
                     commands.entity(effect.root).try_despawn();
                 }
@@ -227,6 +230,14 @@ pub(super) fn receive(
             &mut library,
             &mut meshes,
             &mut cave_materials,
+            &view,
+        );
+        echo_scene.update(
+            &mut commands,
+            &mut meshes,
+            &mut cave_materials,
+            &mut palette,
+            &game,
             &view,
         );
         let cells_ms = cells_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
@@ -724,6 +735,7 @@ fn build_cells(
             }
         }
         if fs != crate::cave::FaceStyle::default() {
+            fs.disclosed_faces = cell.visible_faces;
             let at = ivec(cell.position) + game.offset;
             face_styles.insert(bevy_cell(at), fs);
         }
@@ -1165,7 +1177,12 @@ fn build_actors(
         if !represented.insert(actor.id) {
             continue;
         }
-        let goal = stand_on(&game.cave, ivec(anchor(actor)) + game.offset);
+        let cell = ivec(anchor(actor)) + game.offset;
+        let goal = if let Some((_, CellLook::StairsUp(surface), _)) = game.cells.get(&cell) {
+            stand(cell) + Vec3::Y * library.ascent_height(*surface)
+        } else {
+            stand_on(&game.cave, cell)
+        };
         // A tall body is fully illuminated only when all its disclosed cells
         // are lit. This avoids lighting dark portions from another body cell.
         let lit = if view

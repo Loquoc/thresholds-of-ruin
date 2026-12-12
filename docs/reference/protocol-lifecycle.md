@@ -190,6 +190,12 @@ The complete definitions are [`ServerMessage` and `UpdateBody`](../../crates/pro
   through the snapshot request identity. Parts grant nothing independently.
 - `update` carries one ordered body: `outcome`, `readiness`, `intention`, `travel`,
   `observation`, `observation_delta`, `annotation` or `control`.
+  A `travel` update can include an optional `obstruction` only on a
+  current controller's matching active-to-blocked journey transition with
+  no new step completed. It explains a currently disclosed obstruction
+  (for example, `closed_door`), not a nearby event inferred by the client.
+  Omission means no specific explanation. This field is live only; it is not
+  part of the shared Travel status, a snapshot, or History.
 - `ack` carries a correlated immediate or admitted receipt and current reply
   context. It is neither an observation nor blanket execution success.
 - `projectile_choices`, `ability_weapon_preview`, `map_page`, `chart_page`,

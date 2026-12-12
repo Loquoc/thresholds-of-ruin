@@ -294,7 +294,7 @@ impl Game {
         let human_operands = if origin == IntentionOrigin::Human {
             Some(self.prepare_human_intention(actor, action.clone())?)
         } else {
-            self.validate_intention_action(actor, action.clone())?;
+            self.validate_intention_action(actor, action.clone(), destination)?;
             None
         };
         let movement_context = if self.terminal_exit_context(actor, &action).is_some() {

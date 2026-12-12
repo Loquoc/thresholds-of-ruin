@@ -388,6 +388,7 @@ fn narrowing_a_view_chooses_the_smaller_complete_encoded_update() {
         charts: Section::Unchanged,
         level_name: Section::Unchanged,
         known_item_uses: Section::Unchanged,
+        remembered_charge_facts: Section::Unchanged,
         plane: Section::Unchanged,
         atmosphere: Section::Unchanged,
         cell_styles: Section::Unchanged,
@@ -1613,6 +1614,144 @@ fn paid_identification_and_instance_counts_are_owner_only_on_encoded_updates() {
 }
 
 #[test]
+fn projected_floor_charge_zero_is_private_once_per_physical_item() {
+    use tor_simulation as sim;
+    use tor_world as world;
+    let scenario = Scenario::two_room(0);
+    let service = Service::new(Engine::memory(scenario.clone()).unwrap());
+    let mut game = sim::Game::two_room_in_stone(0, scenario.content().unwrap());
+    let at = world::Location {
+        region: world::RegionId(1),
+        position: world::Position { x: 1, y: 1, z: 0 },
+    };
+    let observer = game
+        .spawn_actor(at, std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    let mut device = sim::ItemSpec::ordinary(
+        "item.test.charge-floor".parse().unwrap(),
+        "known staff".into(),
+    );
+    device.class = sim::ItemClass::Wand;
+    let physical = game
+        .place_item_stack(77, at, None, 1, device.clone())
+        .unwrap();
+    let carried = game
+        .place_item_stack(78, at, Some(observer), 1, device)
+        .unwrap();
+    let (mut view, mut scene) = game.observe_scene(observer).unwrap();
+    assert!(view
+        .inventory
+        .iter()
+        .any(|row| row.id == carried && row.identified));
+    assert!(view
+        .ground_items
+        .iter()
+        .any(|row| row.id == physical && row.identified));
+    let first = *scene.iter().find(|cell| cell.location == at).unwrap();
+    let offset = world::Position {
+        x: 30,
+        ..first.offset
+    };
+    assert!(!scene.iter().any(|cell| cell.offset == offset));
+    scene.push(world::SightCell { offset, ..first });
+    let decoy = sim::ActorId(physical.0);
+    view.apparent_objects
+        .push(sim::perception::ApparentObjectView {
+            presentation: None,
+            subject: decoy,
+            location: at,
+            appearance: sim::perception::GuiseAppearance {
+                name: "known staff".into(),
+                description: "An ordinary-looking staff.".into(),
+                class: sim::ItemClass::Wand,
+                asset: None,
+            },
+        });
+    // The membership/role seam accepts the already tested simulation fact.
+    let previously_unlearned = view.clone();
+    view.remembered_charge_facts
+        .extend([(physical, 0), (carried, 2)]);
+    let charts =
+        crate::chart_view::PreparedCharts::for_game(&game, ActorId(observer.0), false).unwrap();
+    assert!(!crate::semantic_visual::same_picture_inputs(
+        crate::semantic_visual::PictureInputs {
+            observation: &previously_unlearned,
+            scene: &scene,
+            ready: true,
+            charts: &charts
+        },
+        crate::semantic_visual::PictureInputs {
+            observation: &view,
+            scene: &scene,
+            ready: true,
+            charts: &charts
+        },
+    ));
+    let scope = crate::wire_adapter::TargetScope::new(uuid::Uuid::from_u128(22), observer);
+    let observation = crate::adapt::observation(
+        view,
+        &scene,
+        "floor-charge-test",
+        true,
+        &|_| [None, None, None],
+        &scope,
+    );
+    let expected = RememberedChargeFact {
+        item: scope.item(physical),
+        charges: 0,
+    };
+    let mut expected_facts = vec![
+        expected,
+        RememberedChargeFact {
+            item: scope.item(carried),
+            charges: 2,
+        },
+    ];
+    expected_facts.sort_by_key(|fact| fact.item);
+    assert_eq!(observation.remembered_charge_facts, expected_facts);
+    assert_eq!(
+        observation
+            .ground_items
+            .iter()
+            .filter(|r| r.item.id == expected.item)
+            .count(),
+        2
+    );
+    assert_eq!(
+        observation
+            .ground_items
+            .iter()
+            .filter(|r| r.item.id == scope.apparent_object(decoy))
+            .count(),
+        2
+    );
+    let mut state = service.engine.state(ActorId(1)).unwrap();
+    state.observation = observation;
+    state.validate().unwrap();
+    let owner = Arc::new(state);
+    assert!(Arc::ptr_eq(
+        &owner,
+        &service.item_observation(Arc::clone(&owner), AccessRole::Player)
+    ));
+    let spectator = service.item_observation(Arc::clone(&owner), AccessRole::Spectator);
+    spectator.validate().unwrap();
+    assert!(spectator.observation.remembered_charge_facts.is_empty());
+    assert_eq!(owner.observation.remembered_charge_facts, expected_facts);
+
+    // Exercise the spectator-sharing predicate with the new fact as the only private field.
+    let mut private_only = spectator.as_ref().clone();
+    private_only
+        .observation
+        .remembered_charge_facts
+        .push(expected);
+    assert!(has_private_item_disclosure(&private_only));
+    assert_eq!(
+        service.item_observation(Arc::new(private_only), AccessRole::Spectator),
+        spectator
+    );
+}
+
+#[test]
 fn semantic_item_facts_require_projection_even_without_interactions() {
     let service = Service::new(Engine::memory(Scenario::two_room(0)).unwrap());
     for ground in [false, true] {
@@ -1979,6 +2118,7 @@ fn action_broadcast_observes_once_per_actor_with_independent_client_streams() {
         .enumerate()
         {
             let before_states = service.semantic_states().unwrap();
+            let before_commit = tor_simulation::diagnostics::work_counts();
             let result = service
                 .engine
                 .command(
@@ -1993,7 +2133,6 @@ fn action_broadcast_observes_once_per_actor_with_independent_client_streams() {
                     },
                 )
                 .unwrap();
-            let before = tor_simulation::diagnostics::work_counts();
             let pictures_before = Engine::picture_adaptation_count();
             service
                 .action_result_update(&before_states, &result)
@@ -2004,10 +2143,12 @@ fn action_broadcast_observes_once_per_actor_with_independent_client_streams() {
                 if index == 1 || index == 2 { 2 } else { 0 },
                 "canonical fallback is once per actor, not per {watchers} watchers"
             );
+            // The committed item encounter can build the view before
+            // broadcast; it must be reused, not counted as a second view.
             assert_eq!(
-                after.observations - before.observations,
+                after.observations - before_commit.observations,
                 1,
-                "watchers: {watchers}"
+                "commit and broadcast at step {index}, watchers: {watchers}"
             );
             for (client, snapshot) in &mut connections {
                 let ServerMessage::Update { update } = client.messages.try_recv().unwrap() else {

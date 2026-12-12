@@ -683,6 +683,99 @@ fn another_players_action_can_interrupt_a_waiting_journey() {
 }
 
 #[test]
+fn an_accepted_journey_stops_before_admitting_a_step_through_a_newly_closed_door() {
+    let (mut service, mut traveller) = fixture();
+    let actor = ActorId(1);
+    let closer = ActorId(2);
+    setup(&mut service, &mut traveller, "door 3 2 0 0 open");
+    let mut other = second_player(&mut service, &mut traveller, 3);
+    let mut spectator = connect(&mut service, AccessRole::Spectator);
+    start(&mut service, &mut traveller, 4);
+    service.run_until_blocked();
+    assert_eq!(service.travel_status[&actor].completed_steps, 1);
+    assert_eq!(service.engine.next_actor(), Some(closer));
+    assert_eq!(service.engine.queued_travel_admission(actor), None);
+
+    let view = service.engine.observation(closer).unwrap();
+    let door = view
+        .visible_cells
+        .iter()
+        .find_map(|cell| {
+            cell.door
+                .as_ref()
+                .filter(|door| door.open && door.reachable)
+        })
+        .expect("closer has the open door in reach");
+    act(
+        &mut service,
+        &mut other,
+        closer,
+        Action::SetDoor {
+            door: door.id,
+            open: false,
+        },
+    );
+    assert!(matches!(service.step(), Step::Progress));
+    assert_eq!(service.engine.next_actor(), Some(actor));
+    let before = service.engine.observation(actor).unwrap();
+    assert!(before.visible_cells.iter().any(|cell| {
+        cell.door
+            .as_ref()
+            .is_some_and(|door| !door.open && door.reachable)
+    }));
+    assert_eq!(service.engine.queued_travel_admission(actor), None);
+
+    let boundary = service.engine.causal_boundary(actor).unwrap();
+    let accepted = service.engine.save_status().accepted_sequence;
+    drain(&mut traveller);
+    drain(&mut spectator);
+    assert!(matches!(service.step(), Step::Progress));
+    let status = &service.travel_status[&actor];
+    assert_eq!(
+        (status.phase, status.completed_steps),
+        (TravelPhase::Blocked, 1)
+    );
+    assert_eq!(service.engine.queued_travel_admission(actor), None);
+    assert_eq!(service.engine.observation(actor).unwrap(), before);
+    assert_eq!(service.engine.causal_boundary(actor).unwrap(), boundary);
+    assert_eq!(service.engine.save_status().accepted_sequence, accepted);
+    let stopped = status.clone();
+
+    // The same terminal status is shared, but only its controller gets the reason.
+    for (connection, obstruction) in [
+        (&mut traveller, Some(TravelObstruction::ClosedDoor)),
+        (&mut spectator, None),
+    ] {
+        let updates: Vec<_> = drain(connection)
+            .into_iter()
+            .filter_map(|message| match message {
+                ServerMessage::Update { update } => match update.body {
+                    UpdateBody::Readiness { .. } => None,
+                    body => Some(body),
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            updates,
+            [UpdateBody::Travel {
+                status: status.clone(),
+                entry: None,
+                obstruction,
+            }]
+        );
+    }
+    // Snapshot replacement after attachment never repeats the private reason.
+    let mut late = connect(&mut service, AccessRole::Spectator);
+    service.handle(late.id, "resync".into(), Request::Snapshot);
+    let ServerMessage::Snapshot { snapshot, .. } = drain(&mut late).pop().unwrap() else {
+        panic!("replacement snapshot");
+    };
+    assert_eq!(snapshot.travel, Some(stopped));
+    assert!(!snapshot.has_control);
+}
+
+#[test]
 fn stale_unknown_and_wrong_branch_requests_are_atomic() {
     let (mut service, mut client) = fixture();
     let before = service.engine.state(ActorId(1)).unwrap();

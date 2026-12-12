@@ -396,10 +396,8 @@ impl Plugin for ModelMaterialPlugin {
     }
 }
 
-/// Startup-baked cavern cubemap for subtle torch-amber and slate-blue IBL
-/// reflections on metals, leather, chitin, and glass.
-pub(crate) fn cavern_environment_light(images: &mut Assets<Image>) -> EnvironmentMapLight {
-    const SIZE: u32 = 16;
+/// Sample in direction space so adjacent cube faces meet without a seam.
+fn directional_cube(size: u32, sample: impl Fn(Vec3) -> [u8; 4]) -> Image {
     let face_dir = |face: usize, u: f32, v: f32| -> Vec3 {
         let dir = match face {
             0 => Vec3::new(1.0, -v, -u),  // +X
@@ -412,6 +410,48 @@ pub(crate) fn cavern_environment_light(images: &mut Assets<Image>) -> Environmen
         dir.normalize()
     };
 
+    let mut data = Vec::with_capacity((size * size * 6 * 4) as usize);
+    for face in 0..6 {
+        for y in 0..size {
+            let v = ((y as f32 + 0.5) / size as f32) * 2.0 - 1.0;
+            for x in 0..size {
+                let u = ((x as f32 + 0.5) / size as f32) * 2.0 - 1.0;
+                data.extend_from_slice(&sample(face_dir(face, u, v)));
+            }
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 6,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::Cube),
+        ..default()
+    });
+    image
+}
+
+pub(crate) fn grey_mist_sky() -> Image {
+    directional_cube(64, |dir| {
+        let p = dir * Vec3::new(3.8, 6.2, 3.8);
+        let drift = crate::cave::fbm(dir * 2.7 + Vec3::splat(1.8), 171);
+        let folds = crate::cave::fbm(p + Vec3::new(drift, drift * 1.7, 0.4), 173);
+        let wisp = (0.5 + folds * 0.72).clamp(0.0, 1.0);
+        let grey = (36.0 + wisp * 47.0) as u8;
+        [grey, grey + 5, grey + 10, 255]
+    })
+}
+
+/// Startup-baked cavern cubemap for subtle torch-amber and slate-blue IBL
+/// reflections on metals, leather, chitin, and glass.
+pub(crate) fn cavern_environment_light(images: &mut Assets<Image>) -> EnvironmentMapLight {
     let sample_cavern = |dir: Vec3, mip_blur: f32| -> [u8; 4] {
         // Balanced warm torch-amber horizon with cool slate-blue cavern bounce
         // so silver/steel read cool-neutral while gold/copper stay rich.
@@ -429,34 +469,7 @@ pub(crate) fn cavern_environment_light(images: &mut Assets<Image>) -> Environmen
         [to_srgb(linear.x), to_srgb(linear.y), to_srgb(linear.z), 255]
     };
 
-    let mut make_cube = |mip_blur: f32| -> Handle<Image> {
-        let mut data = Vec::with_capacity((SIZE * SIZE * 6 * 4) as usize);
-        for face in 0..6 {
-            for y in 0..SIZE {
-                let v = ((y as f32 + 0.5) / SIZE as f32) * 2.0 - 1.0;
-                for x in 0..SIZE {
-                    let u = ((x as f32 + 0.5) / SIZE as f32) * 2.0 - 1.0;
-                    data.extend_from_slice(&sample_cavern(face_dir(face, u, v), mip_blur));
-                }
-            }
-        }
-        let mut image = Image::new(
-            Extent3d {
-                width: SIZE,
-                height: SIZE,
-                depth_or_array_layers: 6,
-            },
-            TextureDimension::D2,
-            data,
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        image.texture_view_descriptor = Some(TextureViewDescriptor {
-            dimension: Some(TextureViewDimension::Cube),
-            ..default()
-        });
-        images.add(image)
-    };
+    let mut make_cube = |blur| images.add(directional_cube(16, |dir| sample_cavern(dir, blur)));
 
     EnvironmentMapLight {
         diffuse_map: make_cube(1.0),

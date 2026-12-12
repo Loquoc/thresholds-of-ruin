@@ -21,6 +21,7 @@ fn client(kind: ChartKind, mode: ChartMode, status: ChartStatus) -> ClientState 
         public_effects: vec![],
         level_name: None,
         known_item_uses: Vec::new(),
+        remembered_charge_facts: Vec::new(),
         self_appearance: None,
         interactions: None,
         combat: None,

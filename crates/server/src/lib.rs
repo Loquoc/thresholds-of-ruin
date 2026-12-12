@@ -134,6 +134,7 @@ fn assert_spectator_disclosed_state_eq(
 ) {
     let mut expected = owner.clone();
     expected.observation.known_item_uses.clear();
+    expected.observation.remembered_charge_facts.clear();
     for item in expected.observation.inventory.iter_mut().chain(
         expected
             .observation

@@ -6,18 +6,8 @@ import shutil
 import subprocess
 import unittest
 
-from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN, ascii_input_completion, creature_package, resource, settle_rogue_action
+from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN, arena_preparation_frame, ascii_input_completion, creature_package, resource, settle_rogue_action
 
-
-
-def arena_preparation_frame(case, observer):
-    # Arena control acknowledges a step budget before the AI executes it.
-    # Observe on another socket can still return the pre-action picture. Wait
-    # for the committed ability-start event, then finish its visual projection.
-    started = case.frame(observer, lambda frame: any(
-        entry.get("content", {}).get("event", {}).get("type") == "ability_started"
-        for entry in frame.get("history", [])))
-    return case.picture_after(observer, started)
 
 
 class ArenaPreparationSynchronization(unittest.TestCase):
@@ -27,9 +17,11 @@ class ArenaPreparationSynchronization(unittest.TestCase):
         scheduled = {"type": "update", "history": [{"content": {"type": "wizard"}}]}
         started = {"type": "update", "history": [{"content": {"event": {
             "type": "ability_started", "ability": {"id": "spark_lance_fire"}}}}]}
+        unrelated = {"type": "update", "history": [{"content": {"event": {
+            "type": "ability_started", "ability": {"id": "falter"}}}}]}
         # No resource or preparation fields appear in these causal frames:
         # the barrier must not wait for the very values the process test checks.
-        frames = iter((early, snapshot, scheduled, started))
+        frames = iter((early, snapshot, scheduled, unrelated, started))
         accepted = []
         settled = {"state": {"revision": "3"}}
 
@@ -49,8 +41,8 @@ class ArenaPreparationSynchronization(unittest.TestCase):
                 return settled
 
         self_case = self
-        self.assertIs(arena_preparation_frame(Driver(), object()), settled)
-        self.assertEqual(accepted, [False, False, False, True])
+        self.assertIs(arena_preparation_frame(Driver(), object(), "spark_lance_fire"), settled)
+        self.assertEqual(accepted, [False, False, False, False, True])
 
 
 class CreatureAbilityProcesses(ProcessTestCase):
@@ -557,7 +549,7 @@ class CreatureAbilityProcesses(ProcessTestCase):
         self.assertEqual(u64(initial["hit_dice"]["total"]), 3)
         initial_mana = resource(original, "mana")["balance"]
         self.assertNotIn("Server error", wizard.command("wizard arena step"))
-        prepared = arena_preparation_frame(self, observer)
+        prepared = arena_preparation_frame(self, observer, ability)
         self.assertIsNone(prepared["error"])
         self.assertEqual(resource(prepared, "mana")["reserved"], 1)
         self.assertTrue(prepared["state"]["observation"]["combat"]["preparation_active"])

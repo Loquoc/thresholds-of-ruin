@@ -166,3 +166,78 @@ class TransferCapacityServiceContracts(UtilityServiceHarness):
                 self.assertEqual(page(peer, branch), older)
                 invalid = page(peer, branch, refusal["id"])
                 self.assertIsInstance(invalid, tuple)
+
+    def test_item_history_belongs_to_the_character_across_controller_handoffs(self):
+        first = self.peers[1]
+
+        def drain(peer):
+            result = self.host.call("drain", case=self.case, connection=peer)
+            self.assertTrue(result["live"])
+            self.assertIsNone(result["closing"])
+            rows = [json.loads(raw) for raw in result["frames"]]
+            self.assertFalse([row for row in rows if row["type"] == "error"], rows)
+            return rows
+
+        def query(peer, request):
+            self.serial += 1
+            self.host.request(case=self.case, connection=peer, request_id=f"label-{self.serial}",
+                              request=request)
+            return drain(peer)
+
+        def connect(role):
+            peer = self.host.call("connect", case=self.case, role=role, user="resumer",
+                                  actors=[1])["connection"]
+            query(peer, {"type": "attach", "actor": "1"})
+            return peer
+
+        def snapshot(peer):
+            current, = self.snapshots_from_rows(query(peer, {"type": "snapshot"}))
+            return current
+
+        current = self.act(1, {"type": "move", "direction": "east"})
+        for _ in range(16):
+            if current["readiness"]["admission"] and observation(current)["ready"]:
+                break
+            self.assertEqual(self.step_and_drain(1)[0], {"status": "progress"})
+            current = snapshot(first)
+        self.assertTrue(current["readiness"]["admission"])
+        stock = [row["item"] for row in observation(current)["ground_items"] if row["reachable"]]
+        self.assertEqual(len(stock), 2)
+        rows = query(first, self.command(current, {"type": "take", "item": stock[0]["id"],
+                                                   "quantity": "1"}))
+        queued, = [m["receipt"] for m in rows if m["type"] == "ack"]
+        self.assertEqual(queued["phase"], "queued")
+        query(first, {"type": "release_control"})
+
+        second = connect("player")
+        watched = connect("spectator")
+        query(second, {"type": "acquire_control"})
+        resumed_frame = snapshot(second)
+        self.assertIn(queued["intention"], resumed_frame["readiness"]["resume"])
+        resume = self.command(resumed_frame, {"type": "wait"})
+        resume["command"] = {"type": "resume_intention", "intention": queued["intention"]}
+        query(second, resume)
+        self.assertEqual(self.host.call("step", case=self.case), {"status": "progress"})
+        for peer in (first, second, watched):
+            drain(peer)
+        self.assertEqual([row["quantity"] for row in observation(snapshot(second))["inventory"]], ["3"])
+
+        query(second, {"type": "release_control"})
+        query(first, {"type": "acquire_control"})
+        for branch in (None, resumed_frame["branch"]):
+            views = {}
+            for label, peer in (("admitter", first), ("resumer", second), ("spectator", watched)):
+                req = {"type": "history", "limit": 4}
+                if branch is not None:
+                    req.update(type="history_branch", branch=branch)
+                page, = [m["page"] for m in query(peer, req) if m["type"] == "history"]
+                entry, = [row for row in page["entries"]
+                          if (row["content"].get("event") or {}).get("type") == "taken"]
+                views[label] = (entry["id"], entry.get("narration"))
+            entry_id = views["resumer"][0]
+            known = (entry_id, ["You pick up the stack token."])
+            self.assertEqual(views, {
+                "admitter": known,
+                "resumer": known,
+                "spectator": (entry_id, None),
+            })

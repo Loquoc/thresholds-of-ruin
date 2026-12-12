@@ -41,12 +41,16 @@ pub enum Beat {
         quantity: u64,
     },
     Took {
+        source: ItemTarget,
         name: String,
         quantity: u64,
+        last_known_charges: Option<u16>,
     },
     Dropped {
+        source: ItemTarget,
         name: String,
         quantity: u64,
+        last_known_charges: Option<u16>,
     },
     /// The character opened or closed a door.
     SetDoor {
@@ -122,10 +126,9 @@ pub enum Beat {
     /// A journey ended.
     Journey {
         phase: TravelPhase,
+        obstruction: Option<TravelObstruction>,
     },
     Control(bool),
-    /// A figure stands where a blocked journey would have gone.
-    Barred(Figure),
     /// The state was replaced, as by a rewind or resynchronization.
     Resync,
 }
@@ -269,17 +272,22 @@ impl Chronicler {
                     basic_attack,
                     ..
                 } => {
+                    let last_known_charges = name.as_ref().and_then(|name| name.last_known_charges);
                     let name = own_action_name(event, name.as_ref());
                     match event {
                         Event::Moved { direction } => beats.push(Beat::Stepped(*direction)),
                         Event::Waited => beats.push(Beat::Waited),
-                        Event::Taken { quantity, .. } => beats.push(Beat::Took {
+                        Event::Taken { item, quantity, .. } => beats.push(Beat::Took {
+                            source: *item,
                             name,
                             quantity: *quantity,
+                            last_known_charges,
                         }),
-                        Event::Dropped { quantity, .. } => beats.push(Beat::Dropped {
+                        Event::Dropped { item, quantity, .. } => beats.push(Beat::Dropped {
+                            source: *item,
                             name,
                             quantity: *quantity,
+                            last_known_charges,
                         }),
                         Event::Crumbled { quantity, .. } => beats.push(Beat::Crumbled {
                             quantity: *quantity,
@@ -447,25 +455,26 @@ impl Chronicler {
                 Event::Crumbled { quantity, .. } => beats.push(Beat::Crumbled {
                     quantity: *quantity,
                 }),
-                Event::Taken {
-                    result, quantity, ..
-                } => beats.push(Beat::Took {
-                    name: item_name(&a.inventory, *result),
-                    quantity: *quantity,
-                }),
-                Event::Dropped {
-                    result, quantity, ..
-                } => beats.push(Beat::Dropped {
-                    name: a
-                        .ground_items
-                        .iter()
-                        .find(|g| g.item.id == *result)
-                        .map_or_else(
-                            || "thing".into(),
-                            |g| crate::safe(tor_client_common::items::ground_name(g)),
-                        ),
-                    quantity: *quantity,
-                }),
+                Event::Taken { item, quantity, .. } | Event::Dropped { item, quantity, .. } => {
+                    let captured = outcome_action_name(event, a);
+                    let name = own_action_name(event, captured.as_ref());
+                    let last_known_charges = captured.and_then(|name| name.last_known_charges);
+                    beats.push(if matches!(event.as_ref(), Event::Taken { .. }) {
+                        Beat::Took {
+                            source: *item,
+                            name,
+                            quantity: *quantity,
+                            last_known_charges,
+                        }
+                    } else {
+                        Beat::Dropped {
+                            source: *item,
+                            name,
+                            quantity: *quantity,
+                            last_known_charges,
+                        }
+                    });
+                }
                 Event::DoorChanged { door, open } => {
                     own_door = Some(*door);
                     beats.push(Beat::SetDoor {
@@ -683,7 +692,13 @@ fn own_action_name(event: &Event, name: Option<&OutcomeName>) -> String {
             name.filter(|name| !name.text.trim().is_empty())
                 .map_or_else(
                     || fallback.into(),
-                    |name| crate::safe(&name.text).to_lowercase(),
+                    |name| {
+                        crate::safe(&tor_client_common::items::captured_item_name(
+                            &name.text,
+                            name.knowledge,
+                        ))
+                        .to_lowercase()
+                    },
                 )
         }
         Event::Dropped { .. } => name.map_or_else(
@@ -698,7 +713,10 @@ fn own_action_name(event: &Event, name: Option<&OutcomeName>) -> String {
                 } else {
                     &name.text
                 };
-                crate::safe(text)
+                crate::safe(&tor_client_common::items::captured_item_name(
+                    text,
+                    name.knowledge,
+                ))
             },
         ),
         _ => name.map_or_else(|| "thing".into(), |name| crate::safe(&name.text)),
@@ -717,15 +735,6 @@ fn basic(o: &Observation, ability: &ContentRef) -> bool {
                 .iter()
                 .any(|a| a.basic_attack && a.id == ability.id)
         })
-}
-
-#[cfg(test)]
-fn item_name(items: &[ItemView], id: ItemTarget) -> String {
-    items
-        .iter()
-        .find(|i| i.id == id)
-        .filter(|i| !i.name.trim().is_empty())
-        .map_or_else(|| "thing".into(), |i| crate::safe(&i.name).to_lowercase())
 }
 
 #[cfg(test)]

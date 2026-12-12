@@ -2709,8 +2709,64 @@ fn adventure_inventory_separates_known_charge_counts_and_unknown_copies() {
         "{report}"
     );
 
+    // Matched presentations after the same Take. In one case the operational
+    // offer deliberately still knows the current count; in the other it does not.
+    s.observation.remembered_charge_facts = facts
+        .into_iter()
+        .filter_map(|(id, n)| {
+            n.map(|charges| RememberedChargeFact {
+                item: super::item_target(id),
+                charges,
+            })
+        })
+        .collect();
+    let old_read = tor_client_text::inventory(&s);
+    let report = tor_client_text::engine::verbs::inventory(&Scene::new(&s, &palette));
+    assert_eq!(report,
+        "You are carrying a wand [last known charges: 0], two wands [last known charges: 3] and a wand.");
+    assert_eq!(old_read.matches("[last known charges:").count(), 3);
+    for row in &mut s.observation.interactions.as_mut().unwrap().inventory {
+        row.charges = None;
+    }
+    assert_eq!(tor_client_text::inventory(&s), old_read);
+    assert_eq!(
+        tor_client_text::engine::verbs::inventory(&Scene::new(&s, &palette)),
+        report
+    );
+
     // A spectator can see the same base items, never the owner's charge counts.
+    s.observation.remembered_charge_facts.clear();
     s.observation.interactions = None;
     let report = tor_client_text::engine::verbs::inventory(&Scene::new(&s, &palette));
     assert_eq!(report, "You are carrying four wands.");
+}
+
+#[test]
+fn floor_charge_labels_group_only_equal_known_counts_after_inflection() {
+    let mut s = state();
+    let mut staff = s.observation.ground_items[0].clone();
+    staff.item.name = "mahogany staff".into();
+    staff.item.class = ItemClass::Wand;
+    s.observation.ground_items = (1..=3)
+        .map(|id| {
+            let mut row = staff.clone();
+            row.item.id = super::item_target(id);
+            row
+        })
+        .collect();
+    // A portal alias is another view of the first staff, not a fourth staff.
+    staff.position.x = 1;
+    staff.reachable = false;
+    s.observation.ground_items.push(staff);
+    s.observation.remembered_charge_facts = [1, 2]
+        .map(|id| RememberedChargeFact {
+            item: super::item_target(id),
+            charges: 0,
+        })
+        .to_vec();
+    let prose = describe(&s);
+    assert!(
+        prose.contains("Two mahogany staves [last known charges: 0] and a mahogany staff"),
+        "{prose}"
+    );
 }

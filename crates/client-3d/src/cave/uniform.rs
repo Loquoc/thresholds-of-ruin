@@ -36,6 +36,8 @@ pub struct CaveParams {
     /// x: secondary shader_mode (`< 0.0` disables mixing), y: resolved mix style,
     /// z: overburden sign (`+1.0` secondary is overburden, `-1.0` primary), w: hero pair code.
     pub mix_meta: Vec4,
+    /// Material-plane sampling offset and spectral opacity; zero for physical terrain.
+    pub echo: Vec4,
 }
 
 impl Default for CaveParams {
@@ -59,6 +61,7 @@ impl Default for CaveParams {
             moss2: Vec4::ZERO,
             accent2: Vec4::ZERO,
             mix_meta: Vec4::new(-1.0, 0.0, 1.0, 0.0),
+            echo: Vec4::ZERO,
         }
     }
 }

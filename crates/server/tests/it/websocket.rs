@@ -129,7 +129,12 @@ async fn attach(client: &mut Client) -> Snapshot {
 }
 
 /// Check the admission/effect lifecycle on both ordered streams.
-async fn completed_action(player: &mut Client, observer: &mut Client, id: &str) -> StreamUpdate {
+async fn completed_action(
+    player: &mut Client,
+    observer: &mut Client,
+    id: &str,
+    player_only_narration: Option<&str>,
+) -> StreamUpdate {
     let ServerMessage::Update { update: queued } = receive(player).await else {
         panic!("queued lifecycle required")
     };
@@ -169,7 +174,18 @@ async fn completed_action(player: &mut Client, observer: &mut Client, id: &str) 
     assert_eq!(watched.actor, effect.actor);
     assert_eq!(watched.branch, effect.branch);
     assert_eq!(watched.cursor.tick, effect.cursor.tick);
-    assert_eq!(watched.body, effect.body);
+    let mut expected = effect.body.clone();
+    if let Some(line) = player_only_narration {
+        let UpdateBody::Outcome {
+            event: Some(entry), ..
+        } = &mut expected
+        else {
+            panic!("character History entry required")
+        };
+        assert_eq!(entry.narration, [line]);
+        entry.narration.clear();
+    }
+    assert_eq!(watched.body, expected);
     for (client, effect_cursor) in [
         (&mut *player, effect.cursor),
         (&mut *observer, watched.cursor),
@@ -192,7 +208,7 @@ async fn completed_action(player: &mut Client, observer: &mut Client, id: &str) 
         panic!("post-resolution readiness required")
     };
     assert!(matches!(&update.body, UpdateBody::Readiness { readiness } if readiness.admission));
-    *effect
+    *watched
 }
 async fn launch() -> (
     String,
@@ -277,7 +293,7 @@ async fn clients_receive_updates_without_polling_and_can_transfer_control() {
         },
     )
     .await;
-    let update = completed_action(&mut text, &mut ascii, "take").await;
+    let update = completed_action(&mut text, &mut ascii, "take", None).await;
     let UpdateBody::Outcome { event, .. } = update.body else {
         panic!("ordered outcome")
     };
@@ -840,7 +856,10 @@ async fn spectators_receive_each_accepted_action_once_with_identical_disclosed_s
             },
         };
         player.request(&id, command.clone()).await;
-        let watched = completed_action(&mut player, &mut spectator, &id).await;
+        let player_only_narration =
+            matches!(action, Action::Take { .. }).then_some("You pick up the copper token.");
+        let watched =
+            completed_action(&mut player, &mut spectator, &id, player_only_narration).await;
         let UpdateBody::Outcome { event, .. } = watched.body else {
             panic!("ordered outcome")
         };

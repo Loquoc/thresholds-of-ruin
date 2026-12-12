@@ -1893,6 +1893,8 @@ fn surface(r: &Referent, scene: &Scene) -> String {
 
 /// What the character carries, as a sentence.
 pub fn inventory(scene: &Scene) -> String {
+    use tor_client_common::items::{carried_charge_label, label_with_charges, ChargeLabel};
+
     // Group only items that share both a description and the same known facts.
     let items: std::collections::HashMap<_, _> = scene
         .state
@@ -1906,7 +1908,7 @@ pub fn inventory(scene: &Scene) -> String {
         name: String,
         count: u64,
         equipment: Option<&'a str>,
-        charges: Option<u16>,
+        charges: Option<ChargeLabel>,
     }
     let mut kinds: Vec<CarriedGroup<'_>> = Vec::new();
     for r in scene.referents.iter().filter(|r| r.carried) {
@@ -1918,7 +1920,7 @@ pub fn inventory(scene: &Scene) -> String {
         };
         let name = safe(&tor_client_common::items::display_item_name(item, None));
         let equipment = r.equipped.as_deref();
-        let charges = tor_client_common::items::charges(&scene.state.observation, id);
+        let charges = carried_charge_label(&scene.state.observation, id);
         if let Some(group) = kinds.iter_mut().find(|group| {
             group.identity == r.identity
                 && group.name == name
@@ -1940,10 +1942,8 @@ pub fn inventory(scene: &Scene) -> String {
         .iter()
         .map(|group| {
             // Inflect the item name before appending a charge suffix.
-            let mut label = prose::counted(group.count, &group.name);
-            if let Some(charges) = group.charges {
-                label.push_str(&format!(" [charges: {charges}]"));
-            }
+            let mut label =
+                label_with_charges(prose::counted(group.count, &group.name), group.charges);
             if let Some(equipment) = group.equipment {
                 label.push_str(&format!(" ({equipment})"));
             }
@@ -1965,7 +1965,8 @@ pub fn inventory(scene: &Scene) -> String {
                 item.id
             ));
         }
-        if let Some(charges) = tor_client_common::items::charges(&scene.state.observation, item.id)
+        if let Some(ChargeLabel::Current(charges)) =
+            carried_charge_label(&scene.state.observation, item.id)
         {
             text.push_str(&format!(
                 " {} (#{}) has {charges} charges.",

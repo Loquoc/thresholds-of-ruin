@@ -1137,6 +1137,7 @@ fn missing_retrieval_receipt_is_rejected_before_candidate_and_store_publication(
             before_summary
         };
         let forged = Record {
+            item_presentation: None,
             attachment: None,
             retrieval_before: summary.clone(),
             retrieval_after: summary,

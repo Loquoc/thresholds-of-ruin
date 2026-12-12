@@ -25,9 +25,15 @@ const SURFACES: &[(&str, &str)] = &[
     ("stone.granite", "speckled granite"),
     ("stone.sandstone", "red sandstone"),
     ("stone.ashlar", "dressed stone blocks"),
+    ("stone.megalith", "weathered grey standing stones"),
     ("stone.ruin_slate", "weathered slate ashlar"),
     ("stone.sewer_brick", "moss-stained sewer brick"),
     ("stone.fungal", "bioluminescent fungal stone"),
+    ("stone.waterworn", "scoured river limestone"),
+    ("earth.rootbound", "root-split undercroft masonry"),
+    ("stone.geode", "banded chalcedony and quartz"),
+    ("stone.talus", "angular scree and fractured shale"),
+    ("stone.sinter", "sulfur-rimmed volcanic sinter"),
     ("stone.obsidian", "carved volcanic obsidian"),
     ("stone", "stone"),
     ("earth.clay", "packed clay"),
@@ -410,9 +416,125 @@ pub fn describe_atmosphere_mix(atmosphere: &AtmosphereView, mix: &AtmosphereMixV
     let secondary_name = describe_surface(secondary_tok);
     let w = mix.weight.clamp(1, 99);
 
+    // Describe the same deposit from either side of the contact.
+    for (base, required_form, deposit, descriptions) in [
+        (
+            "stone.sewer_brick",
+            None,
+            "stone.waterworn",
+            [
+                "Runoff has cut a pale notch through the sewer bricks.",
+                "Scoured channels divide courses of algae-dark brick.",
+                "Only broken brick lips remain above the washed gravel.",
+            ],
+        ),
+        (
+            "stone",
+            Some("shell.coursed"),
+            "earth.rootbound",
+            [
+                "Fine roots pick out the mortar joints.",
+                "Thick roots lever the stone courses apart.",
+                "Masonry blocks hang caught in a dense lattice of roots.",
+            ],
+        ),
+        (
+            "stone",
+            Some("shell.cut"),
+            "stone.geode",
+            [
+                "A thin purple seam crosses the pick marks.",
+                "The cut gallery exposes hollow bands lined with quartz.",
+                "Crystalline pockets nearly swallow the hewn gallery.",
+            ],
+        ),
+        (
+            "stone",
+            Some("shell.cut"),
+            "stone.talus",
+            [
+                "A few shale plates lie below a freshly split face.",
+                "Fans of loose shale spill over the worked ledges.",
+                "Only isolated pick marks show through the collapsed gallery.",
+            ],
+        ),
+        (
+            "stone.megalith",
+            None,
+            "ice.glacial",
+            [
+                "Clear ice wedges open the sockets of the standing stones.",
+                "Overlapping ice plates crowd against the tilted flags.",
+                "Only the crowns of the standing stones rise through the ice.",
+            ],
+        ),
+        (
+            "stone.megalith",
+            None,
+            "earth.clay",
+            [
+                "Clay gathers in the hollows between the great flags.",
+                "Banks of clay bury the feet of the standing stones.",
+                "Chipped stone shoulders break through the earthen bank.",
+            ],
+        ),
+        (
+            "stone.megalith",
+            None,
+            "earth.rootbound",
+            [
+                "Roots thread the sockets between the standing stones.",
+                "Forked roots grip the stone shoulders and lift the paving.",
+                "Broad stone crowns protrude through a mat of woody roots.",
+            ],
+        ),
+        (
+            "stone.megalith",
+            None,
+            "stone.sandstone",
+            [
+                "Thin drifts of red sand gather at the feet of the standing stones.",
+                "Red sandstone ledges rise between the grey uprights.",
+                "A few grey capstones break the surface of the red sandstone.",
+            ],
+        ),
+        (
+            "ice.glacial",
+            None,
+            "stone.sinter",
+            [
+                "Yellow mineral rims trace melt holes in the ice.",
+                "Scalloped ice shelves meet sulfur terraces around dark vents.",
+                "Thin ice survives in hollows between crusted vents.",
+            ],
+        ),
+    ] {
+        let coverage = if primary_tok == base
+            && secondary_tok == deposit
+            && required_form.is_none_or(|f| Some(f) == atmosphere.form.as_deref())
+        {
+            w
+        } else if secondary_tok == base
+            && primary_tok == deposit
+            && required_form.is_none_or(|f| Some(f) == mix.secondary_form.as_deref())
+        {
+            100 - w
+        } else {
+            continue;
+        };
+        return descriptions[if coverage < 34 {
+            0
+        } else if coverage < 67 {
+            1
+        } else {
+            2
+        }]
+        .into();
+    }
     let is_masonry = |s: &str| {
         s == "stone"
             || s.starts_with("stone.ashlar")
+            || s.starts_with("stone.megalith")
             || s.starts_with("stone.ruin_slate")
             || (s.starts_with("stone.limestone")
                 && atmosphere.form.as_deref() == Some("shell.coursed"))
@@ -816,6 +938,10 @@ mod tests {
             describe_surface("stone.ruin_slate"),
             "weathered slate ashlar"
         );
+        assert_eq!(
+            describe_surface("stone.megalith"),
+            "weathered grey standing stones"
+        );
         assert_eq!(describe_surface("ice.glacial"), "glacial ice");
         assert_eq!(describe_surface("stone.sandstone"), "red sandstone");
         assert_eq!(describe_surface("metal.iron"), "riveted dark iron");
@@ -843,6 +969,35 @@ mod tests {
             ("formation.ice_spire", "glacial ice spires"),
         ] {
             assert_eq!(describe_mark(token), phrase, "{token}");
+        }
+    }
+
+    #[test]
+    fn megalith_prose_tracks_deposits_in_both_directions() {
+        for (deposit, phrases) in [
+            ("stone.sandstone", ["feet", "uprights", "capstones"]),
+            ("ice.glacial", ["wedges", "plates", "crowns"]),
+            ("earth.clay", ["hollows", "feet", "shoulders"]),
+            ("earth.rootbound", ["sockets", "grip", "crowns"]),
+        ] {
+            for (weight, detail) in [16, 40, 85].into_iter().zip(phrases) {
+                for (host, inclusion, w) in [
+                    ("stone.megalith", deposit, weight),
+                    (deposit, "stone.megalith", 100 - weight),
+                ] {
+                    let atmosphere = AtmosphereView {
+                        surface: Some(host.into()),
+                        ..Default::default()
+                    };
+                    let mix = AtmosphereMixView {
+                        secondary_surface: inclusion.into(),
+                        secondary_form: None,
+                        weight: w,
+                        style: None,
+                    };
+                    assert!(describe_atmosphere_mix(&atmosphere, &mix).contains(detail));
+                }
+            }
         }
     }
 
@@ -1013,6 +1168,58 @@ mod tests {
             assert_eq!(overridden, expected.overridden);
             assert_eq!(scratch, expected.marks);
         }
+    }
+
+    #[test]
+    fn mine_geode_contacts_keep_the_same_description_when_reversed() {
+        let describe =
+            |primary: &str, form: &str, secondary: &str, secondary_form: &str, weight| {
+                describe_atmosphere_mix(
+                    &AtmosphereView {
+                        surface: Some(primary.into()),
+                        form: Some(form.into()),
+                        ..Default::default()
+                    },
+                    &AtmosphereMixView {
+                        secondary_surface: secondary.into(),
+                        secondary_form: Some(secondary_form.into()),
+                        weight,
+                        style: None,
+                    },
+                )
+            };
+        for (weight, expected) in [
+            (12, "thin purple seam"),
+            (45, "hollow bands"),
+            (90, "Crystalline pockets"),
+        ] {
+            let forward = describe(
+                "stone",
+                "shell.cut",
+                "stone.geode",
+                "shell.sculpted",
+                weight,
+            );
+            assert!(forward.contains(expected), "{forward}");
+            assert_eq!(
+                forward,
+                describe(
+                    "stone.geode",
+                    "shell.sculpted",
+                    "stone",
+                    "shell.cut",
+                    100 - weight
+                )
+            );
+        }
+        assert!(!describe(
+            "stone",
+            "shell.coursed",
+            "stone.geode",
+            "shell.sculpted",
+            45
+        )
+        .contains("cut gallery"));
     }
 
     #[test]

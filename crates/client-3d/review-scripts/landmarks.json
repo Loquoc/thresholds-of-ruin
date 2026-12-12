@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1400,
+    560
+  ],
+  "actors": [
+    {
+      "id": "man",
+      "model": "Human",
+      "seed": 7,
+      "body": {},
+      "outfit": "adventurer",
+      "equipment": [],
+      "position": [
+        4.2,
+        -0.5,
+        -2.8
+      ],
+      "yaw": 15
+    }
+  ],
+  "ground_items": [],
+  "cameras": [
+    {
+      "id": "play",
+      "position": [
+        -0.5,
+        2.65,
+        2.45
+      ],
+      "target": [
+        -0.5,
+        -0.04,
+        -3.22
+      ],
+      "fov_degrees": 36
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "landmarks",
+      "camera": "play"
+    }
+  ],
+  "ground_labels": false,
+  "dungeon": true,
+  "biome_mix_study": "landmarks_0"
+}

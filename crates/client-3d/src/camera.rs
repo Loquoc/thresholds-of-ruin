@@ -3,6 +3,40 @@ use super::*;
 
 mod cutaway;
 
+use bevy::core_pipeline::Skybox;
+
+fn suspended_mist(atmosphere: Option<&tor_protocol::AtmosphereView>) -> bool {
+    atmosphere
+        .is_some_and(|a| a.gravity == Some([0; 3]) && a.effect.as_deref() == Some("effect.haze"))
+}
+
+pub(super) fn update_mist_sky(
+    mut commands: Commands,
+    game: Res<Game>,
+    camera: Query<(Entity, Option<&Skybox>), crate::portrait::ExplorationCamera>,
+    mut images: ResMut<Assets<Image>>,
+    mut texture: Local<Option<Handle<Image>>>,
+) {
+    let Ok((entity, sky)) = camera.single() else {
+        return;
+    };
+    let atmosphere = game.view.as_ref().and_then(|view| view.atmosphere.as_ref());
+    if suspended_mist(atmosphere) {
+        if sky.is_none() {
+            let image = texture.get_or_insert_with(|| images.add(crate::surface::grey_mist_sky()));
+            commands.entity(entity).insert(Skybox {
+                image: image.clone(),
+                // Cubemap texels encode the intended mist at the reference
+                // camera exposure. Skybox brightness is measured in cd/m².
+                brightness: bevy::render::camera::Exposure::default().exposure().recip(),
+                rotation: Quat::IDENTITY,
+            });
+        }
+    } else if sky.is_some_and(|sky| Some(&sky.image) == texture.as_ref()) {
+        commands.entity(entity).remove::<Skybox>();
+    }
+}
+
 type ActorLabelFilter = (With<Label>, Without<ActorBody>);
 
 #[cfg(test)]

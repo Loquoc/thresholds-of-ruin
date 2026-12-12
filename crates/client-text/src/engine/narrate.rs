@@ -1,6 +1,7 @@
 //! Everything that happened between two prompts, as one passage.
 use std::collections::BTreeSet;
 
+use tor_client_common::items::with_last_known_charges;
 use tor_protocol::*;
 
 use super::{
@@ -27,6 +28,13 @@ pub enum Entry {
     Beats(Vec<Beat>),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommittedTransfer {
+    pub quantity: u64,
+    pub name: String,
+    pub last_known_charges: Option<u16>,
+}
+
 /// One goal's attempt and what happened during it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Episode {
@@ -37,6 +45,8 @@ pub struct Episode {
     /// Things taken or dropped: how many, and their singular name, so alike
     /// things are counted together ("the 17 arrows").
     pub counted: Option<(u64, String)>,
+    /// Exact result of this command, separate from the attempted object.
+    pub committed_transfer: Option<CommittedTransfer>,
     /// Whether the character set off on a journey for it.
     pub approached: bool,
     pub beats: Vec<Beat>,
@@ -53,7 +63,7 @@ pub enum End {
     /// Processing was refused, without completing or cancelling queued work.
     Deferred,
     /// The journey ended before arriving.
-    Stopped(TravelPhase),
+    Stopped(TravelPhase, Option<TravelObstruction>),
     /// Arrived, but a figure came into view, so the rest waits.
     Wary,
     /// What the goal was for is no longer there or within reach.
@@ -169,7 +179,6 @@ fn told(beat: &Beat) -> bool {
             | Beat::ItemBegan(_)
             | Beat::Journey { .. }
             | Beat::Hp { .. }
-            | Beat::Barred(_)
             | Beat::Spotted { .. }
             | Beat::Resync
     )
@@ -244,13 +253,18 @@ struct Object {
     /// As named when it began: "the copper token".
     named: String,
     counted: Option<(u64, String)>,
+    last_known_charges: Option<u16>,
 }
 
 impl Object {
     fn of(e: &Episode) -> Self {
+        let committed = e.committed_transfer.as_ref();
         Object {
             named: e.object.clone(),
-            counted: e.counted.clone(),
+            counted: committed
+                .map(|fact| (fact.quantity, fact.name.clone()))
+                .or_else(|| e.counted.clone()),
+            last_known_charges: committed.and_then(|fact| fact.last_known_charges),
         }
     }
 }
@@ -258,34 +272,59 @@ impl Object {
 /// Alike things counted together: three stacks of arrows are "the 17
 /// arrows", two copper tokens taken one by one "the two copper tokens".
 fn alike(objects: &[Object]) -> Vec<String> {
-    let mut counted: Vec<(&str, u64, Option<&str>)> = Vec::new();
+    struct Group<'a> {
+        named: &'a str,
+        count: u64,
+        singular: Option<&'a str>,
+        last_known_charges: Option<u16>,
+    }
+    let mut counted: Vec<Group<'_>> = Vec::new();
     for object in objects {
         let (n, name) = match &object.counted {
             Some((n, name)) => (*n, Some(name.as_str())),
             None => (1, None),
         };
-        let same = |(named, _, singular): &&mut (&str, u64, Option<&str>)| match name {
-            Some(name) => *singular == Some(name),
-            None => *named == object.named,
+        let same = |group: &&mut Group<'_>| {
+            group.last_known_charges == object.last_known_charges
+                && match name {
+                    Some(name) => group.singular == Some(name),
+                    None => group.named == object.named,
+                }
         };
-        match counted.iter_mut().find(same) {
-            Some((_, total, _)) => *total += n,
-            None => counted.push((&object.named, n, name)),
+        if let Some(group) = counted.iter_mut().find(same) {
+            group.count += n;
+        } else {
+            counted.push(Group {
+                named: &object.named,
+                count: n,
+                singular: name,
+                last_known_charges: object.last_known_charges,
+            });
         }
     }
     counted
         .into_iter()
-        .map(|(named, n, singular)| match singular {
-            // Some of a stack is "two arrows"; a whole one "the two arrows".
-            Some(name) if named.starts_with("the ") => prose::counted_definite(n, name),
-            Some(name) => prose::counted(n, name),
-            None => match named.strip_prefix("the ") {
-                Some(name) if n > 1 => {
-                    format!("the {} {}", prose::number(n), prose::plural(name))
-                }
-                _ => named.to_owned(),
+        .map(
+            |Group {
+                 named,
+                 count: n,
+                 singular,
+                 last_known_charges,
+             }| {
+                let noun = match singular {
+                    // Some of a stack is "two arrows"; a whole one "the two arrows".
+                    Some(name) if named.starts_with("the ") => prose::counted_definite(n, name),
+                    Some(name) => prose::counted(n, name),
+                    None => match named.strip_prefix("the ") {
+                        Some(name) if n > 1 => {
+                            format!("the {} {}", prose::number(n), prose::plural(name))
+                        }
+                        _ => named.to_owned(),
+                    },
+                };
+                with_last_known_charges(noun, last_known_charges)
             },
-        })
+        )
         .collect()
 }
 
@@ -338,7 +377,11 @@ fn simple_verb(e: &Episode) -> Option<&'static str> {
         // committed result, rather than the requested verb, is narrated.
         return None;
     }
-    match e.goal {
+    transfer_verb(&e.goal)
+}
+
+fn transfer_verb(goal: &Goal) -> Option<&'static str> {
+    match goal {
         Goal::Take { .. } => Some("pick up"),
         Goal::Drop { .. } => Some("drop"),
         _ => None,
@@ -426,6 +469,19 @@ fn plural(object: &str) -> bool {
         )
 }
 
+/// The attempted noun is only a fallback when there is no committed fact.
+fn completed_transfer_object(e: &Episode) -> String {
+    let Some(fact) = &e.committed_transfer else {
+        return e.object.clone();
+    };
+    let noun = if e.object.starts_with("the ") {
+        prose::counted_definite(fact.quantity, &fact.name)
+    } else {
+        prose::counted(fact.quantity, &fact.name)
+    };
+    with_last_known_charges(noun, fact.last_known_charges)
+}
+
 fn episode(teller: &mut Teller, e: &Episode) {
     let object = &e.object;
     let them = plural(object);
@@ -497,6 +553,19 @@ fn episode(teller: &mut Teller, e: &Episode) {
                     teller.say(format!("you close in on {who}"));
                     tell(teller, travel);
                 }
+                goal @ (Goal::Take { .. } | Goal::Drop { .. }) => {
+                    let committed = completed_transfer_object(e);
+                    let verb = transfer_verb(goal).expect("transfer goal");
+                    let same_object = finish(goal, them).filter(|_| committed == *object);
+                    if let Some(finish) = same_object.as_deref().filter(|_| !noted_on_the_way) {
+                        teller.say(format!("you walk over to {object} and {finish}"));
+                    } else {
+                        teller.say(format!("you walk over to {object}"));
+                        tell(teller, travel);
+                        let finish = same_object.unwrap_or_else(|| format!("{verb} {committed}"));
+                        teller.say(format!("you {finish}"));
+                    }
+                }
                 goal => match finish(goal, them) {
                     Some(finish) if !noted_on_the_way => {
                         teller.say(format!("you walk over to {object} and {finish}"));
@@ -516,8 +585,10 @@ fn episode(teller: &mut Teller, e: &Episode) {
         }
         (End::Done, false) => {
             match &e.goal {
-                Goal::Take { .. } => teller.say(format!("you pick up {object}")),
-                Goal::Drop { .. } => teller.say(format!("you drop {object}")),
+                Goal::Take { .. } | Goal::Drop { .. } => {
+                    let verb = transfer_verb(&e.goal).expect("transfer goal");
+                    teller.say(format!("you {verb} {}", completed_transfer_object(e)));
+                }
                 Goal::Door { open, .. } => teller.say(format!(
                     "you {} {object}",
                     if *open { "open" } else { "close" }
@@ -540,7 +611,7 @@ fn episode(teller: &mut Teller, e: &Episode) {
             }
             done_beats(teller, e, after);
         }
-        (End::Stopped(phase), _) => {
+        (End::Stopped(phase, obstruction), _) => {
             let intent = match &e.goal {
                 Goal::Go { direction, .. } => {
                     format!("you set off {}", direction_name(*direction))
@@ -610,18 +681,9 @@ fn episode(teller: &mut Teller, e: &Episode) {
                     }
                 }
                 TravelPhase::Blocked => {
-                    // Who's in the way is found once the journey has ended.
-                    let barred = e.beats.iter().find_map(|b| match b {
-                        Beat::Barred(figure) => Some(figure.clone()),
-                        _ => None,
-                    });
-                    match barred {
-                        Some(figure) => {
-                            let who = teller.the(&figure);
-                            teller.say(format!("{intent}, but {who} bars the way"));
-                        }
-                        None => teller.say(format!("{intent}, but the way is blocked")),
-                    }
+                    let reason =
+                        obstruction.map_or("the way is blocked", TravelObstruction::description);
+                    teller.say(format!("{intent}, but {reason}"));
                     tell(teller, travel);
                 }
                 TravelPhase::DecisionRequired => {
@@ -737,12 +799,24 @@ fn own_actions(teller: &mut Teller, beats: &[Beat]) {
                     ))
                 }
             }
-            Beat::Took { name, quantity } => {
-                teller.say(format!("you pick up {}", prose::counted(*quantity, name)))
-            }
-            Beat::Dropped { name, quantity } => {
-                teller.say(format!("you drop {}", prose::counted(*quantity, name)))
-            }
+            Beat::Took {
+                name,
+                quantity,
+                last_known_charges,
+                ..
+            } => teller.say(format!(
+                "you pick up {}",
+                with_last_known_charges(prose::counted(*quantity, name), *last_known_charges)
+            )),
+            Beat::Dropped {
+                name,
+                quantity,
+                last_known_charges,
+                ..
+            } => teller.say(format!(
+                "you drop {}",
+                with_last_known_charges(prose::counted(*quantity, name), *last_known_charges)
+            )),
             Beat::SetDoor { name, open } => teller.say(format!(
                 "you {} the {name}",
                 if *open { "open" } else { "close" }
@@ -901,7 +975,6 @@ fn tell(teller: &mut Teller, beats: &[Beat]) {
             | Beat::ItemBegan(_)
             | Beat::Journey { .. }
             | Beat::Hp { .. }
-            | Beat::Barred(_)
             | Beat::Spotted { .. }
             | Beat::Resync => {}
         }
@@ -920,11 +993,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mixed_charge_knowledge_groups_only_matching_items_and_inflects_the_noun() {
+        let object = |last_known_charges| Object {
+            named: "the oak wand".into(),
+            counted: Some((1, "oak wand".into())),
+            last_known_charges,
+        };
+        assert_eq!(
+            alike(&[
+                object(Some(0)),
+                object(None),
+                object(Some(0)),
+                object(Some(3))
+            ]),
+            [
+                "the two oak wands [last known charges: 0]",
+                "the oak wand",
+                "the oak wand [last known charges: 3]",
+            ],
+        );
+    }
+
     fn episode(goal: Goal, object: &str, approached: bool, beats: Vec<Beat>, end: End) -> Entry {
         Entry::Episode(Box::new(Episode {
             goal,
             object: object.into(),
             counted: None,
+            committed_transfer: None,
             approached,
             beats,
             end,
@@ -939,6 +1035,37 @@ mod tests {
         item: tor_protocol::ItemTarget::from_digest([1; 32]),
         quantity: None,
     };
+
+    #[test]
+    fn approached_pickup_preserves_any_new_committed_description() {
+        let pickup = |name: &str, count, charges| {
+            told(vec![Entry::Episode(Box::new(Episode {
+                goal: TOKEN,
+                object: "the oak wand".into(),
+                counted: Some((1, "oak wand".into())),
+                committed_transfer: Some(CommittedTransfer {
+                    quantity: count,
+                    name: name.into(),
+                    last_known_charges: charges,
+                }),
+                approached: true,
+                beats: Vec::new(),
+                end: End::Done,
+            }))])
+        };
+        assert_eq!(
+            pickup("oak wand", 1, None),
+            "You walk over to the oak wand and pick it up."
+        );
+        assert_eq!(
+            pickup("oak wand", 1, Some(0)),
+            "You walk over to the oak wand. You pick up the oak wand [last known charges: 0]."
+        );
+        assert_eq!(
+            pickup("ash wand", 2, None),
+            "You walk over to the oak wand. You pick up the two ash wands."
+        );
+    }
 
     #[test]
     fn completed_take_narrates_committed_crumble_instead_of_transfer() {
@@ -991,6 +1118,7 @@ mod tests {
             Beat::Stepped(Direction::East),
             Beat::Journey {
                 phase: TravelPhase::Blocked,
+                obstruction: None,
             },
         ];
         assert_eq!(
@@ -999,33 +1127,9 @@ mod tests {
                 "the copper token",
                 true,
                 journey,
-                End::Stopped(TravelPhase::Blocked)
+                End::Stopped(TravelPhase::Blocked, None)
             )]),
             "You head toward the copper token, intent on picking it up, but the way is blocked."
-        );
-    }
-
-    #[test]
-    fn whoever_bars_a_blocked_way_is_named() {
-        // As the turn records them: the journey ends, then who's in the way.
-        let journey = vec![
-            Beat::Journey {
-                phase: TravelPhase::Blocked,
-            },
-            Beat::Barred(scout()),
-        ];
-        assert_eq!(
-            told(vec![episode(
-                Goal::Go {
-                    direction: Direction::West,
-                    destination: "x".into()
-                },
-                "west",
-                true,
-                journey,
-                End::Stopped(TravelPhase::Blocked)
-            )]),
-            "You set off west, but the ruin scout bars the way."
         );
     }
 
@@ -1211,6 +1315,7 @@ mod tests {
             },
             Beat::Journey {
                 phase: TravelPhase::Hazard,
+                obstruction: None,
             },
         ];
         assert_eq!(
@@ -1222,7 +1327,7 @@ mod tests {
                 "east",
                 true,
                 journey,
-                End::Stopped(TravelPhase::Hazard)
+                End::Stopped(TravelPhase::Hazard, None)
             )]),
             "You set off east. The ruin scout strikes you. You stop short."
         );

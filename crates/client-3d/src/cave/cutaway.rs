@@ -26,6 +26,19 @@ pub(super) fn inferred_owner(cell: IVec3) -> [f32; 2] {
     [cell.x as f32, cell.z as f32 + 0.5]
 }
 
+/// Fractional tags retain the clipping column while identifying fitted wood
+/// and its grain direction. Zero coverage is the surrounding wall in a relief.
+pub(super) fn timber(owner: [f32; 2], coverage: f32, horizontal: bool) -> [f32; 2] {
+    [
+        owner[0] + if horizontal { 0.0625 } else { 0.0 },
+        owner[1] + 0.625 + coverage * 0.25,
+    ]
+}
+
+pub(super) fn iron(owner: [f32; 2]) -> [f32; 2] {
+    [owner[0], owner[1] + 0.9375]
+}
+
 /// Intersect the actual sculpted triangles (including attached relief) with
 /// the cut plane. This closes the irregular edge without overlapping the skin.
 pub(super) fn slice_edges(positions: &[[f32; 3]], height: f32, edges: &mut Vec<[Vec3; 2]>) {
@@ -132,6 +145,7 @@ impl RoofLip {
             Vec3::ONE,
             Vec3::NEG_Y,
             Vec2::NEG_Y,
+            self.surface == CaveSurface::MineRock,
             self.key,
             0.30,
         );

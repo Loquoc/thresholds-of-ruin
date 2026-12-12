@@ -2,6 +2,106 @@ use std::sync::Arc;
 use tor_protocol::*;
 
 #[test]
+fn remembered_charge_facts_are_one_per_item_and_clear_with_the_last_alias() {
+    let base = collection_view(1);
+    let mut current = base.clone();
+    current.revision += 1;
+    let row = current.observation.ground_items[0].clone();
+    let fact = RememberedChargeFact {
+        item: row.item.id,
+        charges: 0,
+    };
+    let mut alias = row.clone();
+    alias.position.x += 1;
+    current.observation.ground_items.push(alias);
+    current.observation.remembered_charge_facts.push(fact);
+    assert!(current.validate().is_ok());
+    assert_eq!(
+        round_trip(&base, &current).remembered_charge_facts,
+        Section::Replaced(vec![fact])
+    );
+    let mut one_alias = current.clone();
+    one_alias.revision += 1;
+    one_alias.observation.ground_items.remove(0);
+    let retained = round_trip(&current, &one_alias);
+    assert!(retained.remembered_charge_facts.is_unchanged());
+    assert!(serde_json::to_value(&retained)
+        .unwrap()
+        .get("remembered_charge_facts")
+        .is_none());
+
+    let mut cleared = one_alias.clone();
+    cleared.revision += 1;
+    cleared.observation.ground_items.clear();
+    cleared.observation.remembered_charge_facts.clear();
+    let mut delta = round_trip(&one_alias, &cleared);
+    assert_eq!(
+        serde_json::to_value(&delta).unwrap()["remembered_charge_facts"],
+        serde_json::json!([])
+    );
+    delta.remembered_charge_facts = Section::Unchanged;
+    assert_eq!(delta.apply(&one_alias), Err(DeltaError::InvalidChange));
+
+    let mut duplicate = current.clone();
+    duplicate.observation.remembered_charge_facts.push(fact);
+    assert_eq!(
+        duplicate.validate(),
+        Err(InvalidState::InvalidRememberedChargeFacts)
+    );
+    let mut unavailable = current.clone();
+    for row in &mut unavailable.observation.ground_items {
+        row.item.identified = false;
+    }
+    assert_eq!(
+        unavailable.validate(),
+        Err(InvalidState::InvalidRememberedChargeFacts)
+    );
+    let mut oversized = serde_json::to_value(&current.observation).unwrap();
+    oversized["remembered_charge_facts"] =
+        serde_json::json!(vec![fact; MAX_REMEMBERED_CHARGE_FACTS + 1]);
+    assert!(serde_json::from_value::<Observation>(oversized).is_err());
+}
+
+#[test]
+fn remembered_charge_fact_survives_pickup_in_the_same_delta() {
+    let mut floor = collection_view(1);
+    let item = floor.observation.ground_items[0].item.clone();
+    let fact = RememberedChargeFact {
+        item: item.id,
+        charges: 0,
+    };
+    floor.observation.remembered_charge_facts.push(fact);
+    assert!(floor.validate().is_ok());
+    let mut carried = floor.clone();
+    carried.revision += 1;
+    carried.observation.ground_items.clear();
+    carried.observation.inventory.push(item);
+    assert!(carried.validate().is_ok());
+    let delta = round_trip(&floor, &carried);
+    assert!(delta.remembered_charge_facts.is_unchanged());
+
+    let mut undisclosed = carried.clone();
+    let hidden = undisclosed
+        .observation
+        .inventory
+        .iter_mut()
+        .find(|item| item.id == fact.item)
+        .unwrap();
+    hidden.identified = false;
+    hidden.identity = hidden.class.unknown_identity();
+    let mut valid_without_fact = undisclosed.clone();
+    valid_without_fact
+        .observation
+        .remembered_charge_facts
+        .clear();
+    assert!(valid_without_fact.validate().is_ok());
+    assert_eq!(
+        undisclosed.validate(),
+        Err(InvalidState::InvalidRememberedChargeFacts)
+    );
+}
+
+#[test]
 fn illumination_defaults_to_dark_and_changes_without_changing_visibility() {
     let base = room(5, 5, 1);
     let mut next = base.clone();
@@ -285,6 +385,7 @@ fn room(ox: i32, oy: i32, revision: u64) -> StateView {
             atmosphere: None,
             cell_styles: Vec::new(),
             known_item_uses: Vec::new(),
+            remembered_charge_facts: Vec::new(),
             self_appearance: None,
             interactions: None,
             combat: None,

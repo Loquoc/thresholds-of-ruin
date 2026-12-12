@@ -254,6 +254,22 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
             return self.server("--checkpoint-interval", 4, "--save-queue-bytes", 1024,
                 scenario=package, seed=5)
 
+        def assert_history_view(shown, controlled):
+            # The pebble encounter belongs to the character's History, not
+            # the spectator stream. Every other field and row must match.
+            expected = []
+            saw_encounter = False
+            for row in controlled["history"]:
+                event = row["content"].get("event", {})
+                direction = event.get("direction")
+                if (event.get("type") == "moved" and direction in ("east", "west")
+                        and row.get("narration") == [f"You move {direction}. You notice the pebble."]):
+                    row = {key: value for key, value in row.items() if key != "narration"}
+                    saw_encounter = True
+                expected.append(row)
+            self.assertEqual(shown["history"], expected)
+            return saw_encounter
+
         server = start()
         player, _ = self.client(omit_memory=True, compact_background=True)
         observer, _ = self.client(SPECTATOR_TOKEN, omit_memory=True, compact_background=True)
@@ -261,6 +277,7 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
         initial_copies = len(self.copied_inputs())
         self.assertGreater(initial_copies, 0)
         self.assertLess(initial_copies, 7, "the fixture must not capture all inputs before queue pressure")
+        saw_encounter = False
         for _ in range(TO_HALL_4):
             self.assertIsNone(self.request(player, {"type": "save"})["error"])
             moved = self.act(player, {"type": "move", "direction": "east"})
@@ -269,7 +286,8 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
                 lambda f: f.get("state", {}).get("observation", {}).get("tick")
                     == moved["state"]["observation"]["tick"])
             self.assertSpectatorStateEqual(shown["state"], moved["state"])
-            self.assertEqual(shown["history"], moved["history"])
+            saw_encounter |= assert_history_view(shown, moved)
+        self.assertTrue(saw_encounter, "the route must exercise character-only narration")
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
         expected = self.request(player, {"type": "snapshot"})["state"]
         self.assertGreater(len(self.copied_inputs()), initial_copies)
@@ -287,7 +305,7 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
             lambda f: f.get("state", {}).get("observation", {}).get("tick")
                 == continued["state"]["observation"]["tick"])
         self.assertSpectatorStateEqual(shown["state"], continued["state"])
-        self.assertEqual(shown["history"], continued["history"])
+        assert_history_view(shown, continued)
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
 
 
