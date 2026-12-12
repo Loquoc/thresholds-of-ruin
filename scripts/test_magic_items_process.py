@@ -324,9 +324,20 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         refused = self.act(player, {"type": "identify", "choice": choice["choice"], "item": known})
         self.assertIsNotNone(refused["error"])
         self.assertEqual(interactions(self.snapshot(player))["identification"], choice)
-        self.assertIsNone(self.act(player, {"type": "identify", "choice": choice["choice"], "item": twin})["error"])
-        result = self.snapshot(player)
+        carried = {item["id"]: item for item in items(waiting, "wand")}
+        self.assertEqual(carried[known]["name"], carried[twin]["name"])
+        noun = carried[twin]["name"]
+        player.stop(save=False)
+        probe, _ = self.client(observe=True)
+        text, _ = self.text_client()
+        self.assertIn("not an available identification choice", text.command(f"identify #{known}"))
+        self.assertEqual(interactions(self.snapshot(probe))["identification"], choice)
+        resolved = text.command(f"identify {noun}")
+        self.assertIn("You identify the ", resolved)
+        self.assertNotIn("Which item?", resolved)
+        result = self.snapshot(probe)
         self.assertIsNone(interactions(result)["identification"])
+        self.assertEqual(charges(result, known), 0)
         self.assertEqual(charges(result, twin), 3)
         self.assertEqual(observation(result)["tick"], observation(waiting)["tick"])
 

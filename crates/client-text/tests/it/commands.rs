@@ -655,6 +655,60 @@ fn identification_commands_bind_current_choice_and_exact_category() {
 }
 
 #[test]
+fn script_identify_resolves_names_only_among_offered_candidates() {
+    let mut view = magic_state();
+    let known = view.observation.inventory[0].id;
+    let twin = view.observation.inventory[1].id;
+    let mut copy = view.observation.inventory[1].clone();
+    copy.id = known;
+    view.observation.inventory[0] = copy;
+    assert_eq!(
+        parse("identify ivory wand", &view).unwrap_err(),
+        "There is no identification choice waiting."
+    );
+
+    let choice = IntentionId("paid-owner-choice".into());
+    view.observation
+        .interactions
+        .as_mut()
+        .unwrap()
+        .identification = Some(IdentificationChoiceView {
+        choice: choice.clone(),
+        classes: vec![ItemClass::Wand],
+        items: vec![twin],
+    });
+    assert_eq!(
+        parse("identify the ivory wand", &view).unwrap(),
+        Input::Command(Command::Act {
+            action: Action::Identify {
+                choice,
+                item: Some(twin),
+            },
+        })
+    );
+    assert_eq!(
+        parse(&format!("identify #{known}"), &view).unwrap_err(),
+        "That item is not an available identification choice."
+    );
+    let zap = parse("zap ivory wand east", &view).unwrap_err();
+    assert!(zap.starts_with("Which item?"), "{zap}");
+    assert!(zap.contains(&format!("#{known}")) && zap.contains(&format!("#{twin}")));
+
+    view.observation
+        .interactions
+        .as_mut()
+        .unwrap()
+        .identification
+        .as_mut()
+        .unwrap()
+        .items
+        .push(known);
+    let ambiguity = parse("identify ivory wand", &view).unwrap_err();
+    assert!(ambiguity.starts_with("Which item?"), "{ambiguity}");
+    assert!(ambiguity.contains(&format!("#{known}")) && ambiguity.contains(&format!("#{twin}")));
+}
+
+#[test]
 fn expertise_commands_delegate_to_shared_ordinary_advancement() {
     use tor_client_common::advancement::AdvancementInput;
     assert_eq!(

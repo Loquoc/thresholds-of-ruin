@@ -220,13 +220,23 @@ pub fn magic_input(line: &str, state: &StateView) -> Option<Result<Input, String
             .strip_prefix("the ")
             .or_else(|| noun.strip_prefix("my "))
             .unwrap_or(&noun);
-        let matches: Vec<_> = view
-            .inventory
-            .iter()
-            .filter(|item| item_matches(noun, item))
-            .collect();
+        let matches: Vec<_> = if verb == "identify" {
+            tor_client_common::items::identification_items(view)?
+                .filter(|item| item_matches(noun, item))
+                .collect()
+        } else {
+            view.inventory
+                .iter()
+                .filter(|item| item_matches(noun, item))
+                .collect()
+        };
         let item = match matches.as_slice() {
             [item] => item.id,
+            [] if verb == "identify"
+                && view.inventory.iter().any(|item| item_matches(noun, item)) =>
+            {
+                return Err("That item is not an available identification choice.".into());
+            }
             [] => return Err("No carried item matches that name.".into()),
             _ => {
                 return Err(format!(

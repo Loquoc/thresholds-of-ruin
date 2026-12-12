@@ -2,7 +2,9 @@
 use std::borrow::Cow;
 use tor_protocol::disclosed_item_name as disclosed_name;
 pub use tor_protocol::disclosed_wear;
-use tor_protocol::{Action, Direction, EquipmentSlot, ItemTarget, ItemView, Observation};
+use tor_protocol::{
+    Action, Direction, EquipmentSlot, IdentificationChoiceView, ItemTarget, ItemView, Observation,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemOperation {
@@ -245,23 +247,41 @@ pub fn zap_self_action(view: &Observation, item: ItemTarget) -> Result<Action, S
     })
 }
 
+fn pending_identification(view: &Observation) -> Result<&IdentificationChoiceView, &'static str> {
+    view.interactions
+        .as_ref()
+        .and_then(|interaction| interaction.identification.as_ref())
+        .ok_or("There is no identification choice waiting.")
+}
+
+fn offered_identification_items<'a>(
+    view: &'a Observation,
+    pending: &'a IdentificationChoiceView,
+) -> impl Iterator<Item = &'a ItemView> {
+    view.inventory
+        .iter()
+        .filter(|item| pending.items.contains(&item.id) && pending.classes.contains(&item.class))
+}
+
+/// The carried candidates in the current server-offered choice. Clients
+/// narrow this set by input; they do not infer which items can teach facts.
+pub fn identification_items(
+    view: &Observation,
+) -> Result<impl Iterator<Item = &ItemView>, &'static str> {
+    Ok(offered_identification_items(
+        view,
+        pending_identification(view)?,
+    ))
+}
+
 /// Resolve or abandon the current paid owner choice using its exact opaque token.
 pub fn identification_action(
     view: &Observation,
     item: Option<ItemTarget>,
 ) -> Result<Action, String> {
-    let pending = view
-        .interactions
-        .as_ref()
-        .and_then(|interaction| interaction.identification.as_ref())
-        .ok_or("There is no identification choice waiting.")?;
+    let pending = pending_identification(view)?;
     if let Some(item) = item {
-        if !pending.items.contains(&item)
-            || !view
-                .inventory
-                .iter()
-                .any(|candidate| candidate.id == item && pending.classes.contains(&candidate.class))
-        {
+        if !offered_identification_items(view, pending).any(|candidate| candidate.id == item) {
             return Err("That item is not an available identification choice.".into());
         }
     }
@@ -272,11 +292,8 @@ pub fn identification_action(
 }
 
 pub fn identification_prompt(view: &Observation) -> Option<String> {
-    let pending = view.interactions.as_ref()?.identification.as_ref()?;
-    let items = view
-        .inventory
-        .iter()
-        .filter(|item| pending.items.contains(&item.id) && pending.classes.contains(&item.class))
+    let items = identification_items(view)
+        .ok()?
         .map(|item| {
             format!(
                 "{} (#{})",
