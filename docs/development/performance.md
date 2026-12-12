@@ -2760,11 +2760,53 @@ the decision and one executes it, each with its own journal entry, rewind
 boundary and client update. Merging them would change the journal format, so it
 needs the maintainer's decision.
 
+### Parallel per-observer reads, December 12, 2026
+
+With diagnostic spans, one `r20-ai100-s64` run at `c6ab99d` took 6.9 s. The
+per-actor read loops were awareness reconciliation (375 ms over 13,252 calls,
+about 28 µs each), preparation availability checks (546 ms over 301,509 owner
+checks, about 1.8 µs each), control contacts (161 ms) and affected-observer
+checks (82 ms).
+
+A prototype ran awareness reconciliation's read-only part on worker threads.
+Before the sequential pass, it found every due observer's subjects (its scene
+and the actors it classifies) together. The pass then used each result only
+while the world's perception snapshot, the light emitters and every actor's
+visibility and perception revisions were unchanged, and no earlier observer
+had woken. Contests, random draws and actor writes stayed in their original
+order. Work counts made ahead were set aside and added back when a result was
+used. `Game` is already `Send` and `Sync`, and the scene cache is behind a
+mutex. The workspace forbids `unsafe` code, so a persistent pool over borrowed
+game state needs a library; the prototype used `rayon`.
+
+The prototype was exact on the benchmark: every count matched, and all 84,799
+results computed ahead, in 3,719 batches of about 23 observers, were used.
+It was slower, though. Computed one by one inside the same code, the batches
+took 286 ms, about 77 µs each, and the workload only 0.8% longer than without
+the prototype. With 2, 3 or 4 worker threads, the batches took 391–483 ms, and
+four balanced rounds with 4 threads put the workload p50 8.2% higher.
+
+The batches are too small for the cost of waking threads in this 4-core
+container. Batches arrive about 1.8 ms apart, so the workers are asleep when
+each one starts. In a synthetic test of 23 tasks of 3.4 µs each, a batch took
+78 µs on one thread and 110–143 µs through `rayon`. Workers that spin instead
+of sleeping finished 23 tasks of 1.8 µs in 12 µs instead of 40 µs. Spinning would
+save at most about 3% of this workload, while keeping three more cores busy
+throughout simulation. Preparation availability checks have the same shape,
+with smaller tasks.
+
+Parallel per-observer reads are therefore not adopted. They would be worth
+another look only if several phases' reads could be found ahead in one batch,
+or on a host whose thread wakes are much cheaper. The prototype patch is kept
+outside Git.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 work. None has a measurement
 or prototype yet. AI admission is broken down
-[above](#ai-admission-and-region-plan-reuse-december-12-2026).
+[above](#ai-admission-and-region-plan-reuse-december-12-2026), and parallel
+per-observer reads were
+[prototyped and not adopted](#parallel-per-observer-reads-december-12-2026).
 
 - **Speculative AI choices.** Choose the next few AI actions on other threads
   against the current state, and keep a choice only if the actions committed in
@@ -2774,10 +2816,6 @@ or prototype yet. AI admission is broken down
   state can be read safely from several threads, whether work counters and
   random draws stay identical for saves and replays, whether a kept choice
   matches the sequential one exactly, and what 4 shared cores actually gain.
-- **Parallel per-observer checks.** Awareness, attack awareness, reach and
-  affected-observer checks read per observer. Any random draws would still
-  have to be made one by one in their original order, and each chunk is only
-  50–200 µs, so this needs a persistent thread pool.
 - **Parallel regions.** Unlinked regions rarely interact, but running them in
   parallel would mean redesigning the game state's single time order.
 
