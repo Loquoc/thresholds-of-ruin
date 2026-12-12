@@ -1640,7 +1640,7 @@ impl Game {
             && actor.periodic_relocations.valid_for(actor, &self.items)
             && actor
                 .guise
-                .valid_for(&actor.perception(), actor.pending.as_ref(), actor.alive())
+                .valid_for(actor.perception(), actor.pending.as_ref(), actor.alive())
             && self.hold_actor_shape_valid(id, actor)
             && actor.active_since <= self.actor_clock(id)
             && actor.motion.active_fall.is_none_or(|fall| {

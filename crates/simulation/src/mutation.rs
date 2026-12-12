@@ -80,6 +80,10 @@ impl<K, D> Clone for MutationCursor<K, D> {
 pub(crate) struct MutationLedger<K: Ord + Copy, D: MutationChange> {
     stamps: Shared<BTreeMap<K, MutationStamp>>,
     node: Arc<Node<K, D>>,
+    /// A fresh stamp for each publication and each new ledger. Copies share it
+    /// until either publishes, so equal heads certify the same entity state
+    /// without holding a cursor. `None` (an exhausted allocator) never matches.
+    head: Option<MutationStamp>,
 }
 
 impl<K: Ord + Copy, D: MutationChange> Clone for MutationLedger<K, D> {
@@ -87,6 +91,7 @@ impl<K: Ord + Copy, D: MutationChange> Clone for MutationLedger<K, D> {
         Self {
             stamps: self.stamps.clone(),
             node: self.node.clone(),
+            head: self.head,
         }
     }
 }
@@ -96,6 +101,7 @@ impl<K: Ord + Copy, D: MutationChange> Default for MutationLedger<K, D> {
         Self {
             stamps: Shared::new(BTreeMap::new()),
             node: Arc::new(Node::root()),
+            head: allocate_stamp(&NEXT_STAMP),
         }
     }
 }
@@ -104,6 +110,7 @@ impl<K: Ord + Copy, D: MutationChange> MutationLedger<K, D> {
     pub(crate) fn publish(&mut self, id: K, change: D, present: bool) {
         crate::diagnostics::mutation_publication();
         let stamp = present.then(|| allocate_stamp(&NEXT_STAMP)).flatten();
+        self.head = stamp.or_else(|| allocate_stamp(&NEXT_STAMP));
         if let Some(stamp) = stamp {
             self.stamps.insert(id, stamp);
         } else {
@@ -142,6 +149,16 @@ impl<K: Ord + Copy, D: MutationChange> MutationLedger<K, D> {
         self.stamps.get(id).copied()
     }
 
+    /// Every present entity's stamp, in key order.
+    pub(crate) fn stamp_table(&self) -> &BTreeMap<K, MutationStamp> {
+        &self.stamps
+    }
+
+    /// The latest publication's identity, as described on the `head` field.
+    pub(crate) fn head(&self) -> Option<MutationStamp> {
+        self.head
+    }
+
     pub(crate) fn cursor(&self) -> MutationCursor<K, D> {
         MutationCursor {
             node: self.node.clone(),
@@ -161,6 +178,20 @@ impl<K: Ord + Copy, D: MutationChange> MutationLedger<K, D> {
             };
             node = parent;
         }
+    }
+
+    /// The keys of [`Self::changes_since`], sorted and without repeats, for
+    /// readers that need only which entities changed: nothing is composed.
+    pub(crate) fn keys_since(&self, cursor: &MutationCursor<K, D>) -> Option<Vec<K>> {
+        let mut keys = Vec::new();
+        let mut node = &self.node;
+        while !Arc::ptr_eq(node, &cursor.node) {
+            keys.extend(node.changes.keys().copied());
+            node = node.parent.as_ref()?;
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Some(keys)
     }
 
     /// Ordered keys, with each change composed oldest-to-newest. Unknown,
@@ -243,6 +274,31 @@ mod tests {
     }
 
     #[test]
+    fn heads_name_each_publication_and_follow_copies() {
+        let mut original = MutationLedger::<u32, Change>::default();
+        let empty = original.head().unwrap();
+        assert_ne!(
+            MutationLedger::<u32, Change>::default().head(),
+            Some(empty),
+            "every new ledger starts unrelated"
+        );
+        let copy = original.clone();
+        assert_eq!(copy.head(), Some(empty));
+        original.publish(1, change(0, 1), true);
+        let inserted = original.head().unwrap();
+        assert_ne!(inserted, empty);
+        let mut fork = original.clone();
+        fork.publish(1, change(1, 2), true);
+        original.publish(1, change(1, 2), true);
+        assert_ne!(fork.head(), original.head(), "equal values on two branches");
+        let before_removal = original.head();
+        original.publish(1, change(2, 0), false);
+        assert!(original.head().is_some());
+        assert_ne!(original.head(), before_removal, "a removal publishes too");
+        assert_eq!(copy.head(), Some(empty), "a copy keeps its own head");
+    }
+
+    #[test]
     fn publication_stamps_detect_aba_removal_and_reinsertion() {
         let mut ledger = MutationLedger::<u32, Change>::default();
         assert_eq!(ledger.stamp(&1), None);
@@ -260,6 +316,62 @@ mod tests {
         ledger.publish(1, change(0, 5), true);
         assert_ne!(ledger.stamp(&1), Some(first));
         assert_ne!(ledger.stamp(&1), Some(third));
+    }
+
+    #[test]
+    fn keys_since_names_exactly_the_keys_changes_since_composes() {
+        fn agree<K: Ord + Copy + std::fmt::Debug>(
+            ledger: &MutationLedger<K, Change>,
+            cursor: &MutationCursor<K, Change>,
+        ) -> Option<Vec<K>> {
+            let keys = ledger.keys_since(cursor);
+            assert_eq!(
+                keys,
+                ledger
+                    .changes_since(cursor)
+                    .map(|changes| changes.into_keys().collect::<Vec<_>>())
+            );
+            keys
+        }
+        let mut ledger = MutationLedger::<u32, Change>::default();
+        let start = ledger.cursor();
+        assert_eq!(agree(&ledger, &start), Some(vec![]));
+        ledger.publish(3, change(0, 1), true);
+        ledger.publish(1, change(0, 1), true);
+        let middle = ledger.cursor();
+        ledger.publish(3, change(1, 2), false);
+        ledger.publish(2, change(0, 1), true);
+        ledger.publish(1, change(1, 0), true);
+        assert_eq!(agree(&ledger, &start), Some(vec![1, 2, 3]));
+        assert_eq!(agree(&ledger, &middle), Some(vec![1, 2, 3]));
+        assert_eq!(agree(&ledger, &ledger.cursor()), Some(vec![]));
+        let unrelated = MutationLedger::<u32, Change>::default().cursor();
+        assert_eq!(agree(&ledger, &unrelated), None);
+
+        let shared = ledger.cursor();
+        let mut fork = ledger.clone();
+        fork.publish(9, change(0, 1), true);
+        ledger.publish(4, change(0, 1), true);
+        assert_eq!(agree(&ledger, &fork.cursor()), None);
+        assert_eq!(agree(&ledger, &shared), Some(vec![4]));
+        assert_eq!(agree(&fork, &shared), Some(vec![9]));
+
+        // Retained cursors freeze each node, so the chain outgrows its depth.
+        let mut deep = MutationLedger::<u32, Change>::default();
+        let oldest = deep.cursor();
+        let mut retained = Vec::new();
+        for value in 0..MAX_DEPTH {
+            retained.push(deep.cursor());
+            deep.publish(1, change(value as i32, value as i32 + 1), true);
+        }
+        assert_eq!(agree(&deep, &oldest), None);
+
+        let mut wide = MutationLedger::<usize, Change>::default();
+        let start = wide.cursor();
+        for id in 0..=MAX_NODE_KEYS {
+            wide.publish(id, change(0, 1), true);
+        }
+        assert_eq!(agree(&wide, &start), None);
     }
 
     #[test]

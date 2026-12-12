@@ -47,16 +47,25 @@ impl Game {
         id: ActorId,
         operation: crate::rules::ConditionRestriction,
     ) -> bool {
-        self.actors.get(&id).is_some_and(|actor| {
-            (operation == crate::rules::ConditionRestriction::OrdinaryMovement
-                && actor.holds.links().next().is_some())
-                || actor.combat.as_ref().is_some_and(|combat| {
-                    combat.creature().condition_restricts_after(
-                        operation,
-                        self.actor_clock(id).saturating_sub(actor.active_since),
-                    )
-                })
-        })
+        self.actors
+            .get(&id)
+            .is_some_and(|actor| self.actor_condition_restricts(id, actor, operation))
+    }
+    /// [`Self::condition_restricts`] for a caller already holding `id`'s actor.
+    pub(crate) fn actor_condition_restricts(
+        &self,
+        id: ActorId,
+        actor: &crate::Actor,
+        operation: crate::rules::ConditionRestriction,
+    ) -> bool {
+        (operation == crate::rules::ConditionRestriction::OrdinaryMovement
+            && actor.holds.links().next().is_some())
+            || actor.combat.as_ref().is_some_and(|combat| {
+                combat.creature().condition_restricts_after(
+                    operation,
+                    self.actor_clock(id).saturating_sub(actor.active_since),
+                )
+            })
     }
     /// Absolute deadlines are updated only when their actor changes. Frozen
     /// actors keep their remaining interval and cannot wake the simulation.

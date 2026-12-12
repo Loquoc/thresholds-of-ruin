@@ -107,12 +107,14 @@ interned_ids!(
     PointPoolId,
     SupplyId
 );
-/// Lookup tables keyed by content identity: the rules' definition indexes.
+/// Lookup tables keyed by content identity, such as the rules' definition
+/// indexes, or by small fixed-width keys, such as a route search's cells.
 ///
 /// Identities compare by text, so an ordered map pays several string
 /// comparisons per lookup. These tables are only probed, never iterated into
 /// output, so a hash map serves them; its hasher is unkeyed and deterministic
-/// because the keys are authored content, not untrusted input.
+/// because the keys are authored content or bounded engine state, not
+/// untrusted input.
 pub(crate) type IdMap<K, V> =
     std::collections::HashMap<K, V, std::hash::BuildHasherDefault<IdHasher>>;
 
@@ -142,6 +144,15 @@ impl std::hash::Hasher for IdHasher {
     }
     fn write_usize(&mut self, value: usize) {
         self.add(value as u64);
+    }
+    fn write_u32(&mut self, value: u32) {
+        self.add(u64::from(value));
+    }
+    fn write_i32(&mut self, value: i32) {
+        self.write_u32(value as u32);
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.add(value);
     }
     fn finish(&self) -> u64 {
         // Spread the high product bits into the low bits hash tables probe.

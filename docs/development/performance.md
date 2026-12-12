@@ -2255,6 +2255,444 @@ that changed are the ones the follow-ups skip. The median player cycle is now
 under the 200 ms a 5 Hz move allows; the p95 is not. These results are not in
 the [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Planning settle reuse, linked-region cache and incremental walks
+
+Three follow-ups to the
+[pin settling findings](../plans/affected-observers.md#pin-settling-findings)
+were compared with
+`scripts/perf_compare.py db263dc --case active-mobs --rounds 5 --order balanced`
+on December 11, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| Player cycle | 320 | 207.6 / 240.1 ms | 194.1 / 225.5 ms (−6.5% / −6.1%) |
+| AI command | 63,500 | 0.840 / 1.326 ms | 0.768 / 1.240 ms (−8.6% / −6.5%) |
+| Workload | 5 | 13,310 / 13,651 ms | 12,333 / 12,683 ms (−7.3% / −7.1%) |
+
+Gameplay outcome counts (moves, strikes, saved bytes) matched. Of 12,764
+planning settles whose proposed sets matched the previous ones, 12,674 reused
+its result; contribution bucket visits fell from 765,840 to 1,800. Each such
+check takes a mutation frame, so `mutation_frames` doubled. In this measured window every linked-region lookup
+hit the per-world cache.
+
+On the 16-step bench under callgrind (3,156 planning settles), the run fell
+from 18.22B to 17.28B instructions, and planning from 1.92B to 0.92B. Only 27
+planning settles ran. The reuse checks cost about 290K instructions each,
+against about 610K for a settle. Recomputing the supplemental closure was
+0.33B of that, the mutation frame 0.19B, refreshing the contribution index
+0.17B, comparing buckets 0.10B and reference points 0.04B. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
+### Contact endpoint reuse, relocation index and borrowed perception
+
+Three follow-ups to the
+[remaining per-command costs](../plans/affected-observers.md#pin-settling-findings)
+were compared with
+`scripts/perf_compare.py d50860a --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.769 / 1.235 ms | 0.733 / 1.244 ms (−4.6% / +0.7%) |
+| Player command | 320 | 2.416 / 10.165 ms | 2.076 / 7.304 ms (−14.1% / −28.1%) |
+| Player cycle | 320 | 194.7 / 220.5 ms | 188.7 / 218.5 ms (−3.1% / −0.9%) |
+| Workload | 5 | 12,447 / 12,503 ms | 12,003 / 12,303 ms (−3.6% / −1.6%) |
+
+Every gameplay and work count matched except contact endpoints: of 6,937
+recomputations, 6,817 now reuse the cached result because the source and the
+bodies beside it are unchanged (`contact_neighborhood_reuses`). The changes are:
+
+- **Contact endpoints.** An observer's cached endpoints are keyed by the source's
+  visibility version and the occupants of the cells beside its body, rather
+  than the global visibility epoch (see
+  [geometry](../architecture/geometry.md)). Each recomputation cost about 200K
+  instructions.
+- **Relocation index.** The supplemental relocation closure visits only actors
+  the actor store indexes as able to add a region, instead of every actor (see
+  [streaming performance](../architecture/streaming.md#performance)).
+- **Borrowed perception.** `Actor::perception` returns a reference, so
+  awareness and disclosure no longer clone perception capabilities per call.
+
+Under callgrind on the 16-step bench with only the per-command AI loop
+collected, the loop fell from 8.08B to 7.31B instructions (−9.5%). Before,
+contact endpoints cost 0.33B, the relocation closure 0.21B and perception
+clones 0.14B. Afterwards, the closure and the clones each fall below
+callgrind's 0.1% listing threshold. The two profiles come from builds with
+different debug information, so per-function attribution is approximate.
+These results are not in the [ledger](../../perf/ledger.jsonl): a ledger line
+needs an uploaded raw bundle.
+
+### Route rows and scheduler reuse
+
+Two follow-ups were compared with
+`scripts/perf_compare.py eaf727e --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.757 / 1.387 ms | 0.736 / 1.296 ms (−2.8% / −6.5%) |
+| Player command | 320 | 2.130 / 8.088 ms | 2.064 / 7.241 ms (−3.1% / −10.5%) |
+| Player cycle | 320 | 193.9 / 242.7 ms | 187.3 / 221.6 ms (−3.4% / −8.7%) |
+| Workload | 5 | 12,709 / 12,838 ms | 11,992 / 12,459 ms (−5.6% / −2.9%) |
+
+The base side's round-to-round spread was wide (workload 11,861 to 12,838 ms),
+so treat the timing deltas as approximate. Every gameplay and work count
+matched. The changes are:
+
+- **Route rows.** A route search reads each cell's six remembered edges, and
+  whether each lands on a known open cell, once per search (see
+  [remembered routing](../architecture/perception.md)). Before, every step
+  re-read them; a diagonal took up to four edge and two cell lookups.
+- **Scheduler reuse.** Each copy of the game keeps its last next-actor answer
+  and reuses it while the actor store's publication head, the clock, the
+  frozen actors and the input-boundary actors match (see the
+  [simulation cycle](../architecture/simulation-cycle.md) and the
+  [TLA+ model](../../specs/tla/scheduler-memo/README.md)). Of 127,320 queries,
+  113,833 reused an answer and 13,487 scanned.
+
+Under callgrind on the 16-step bench with only the per-command AI loop
+collected, the loop fell from 7.31B to 6.86B instructions (−6.1%). Route search
+fell from 0.92B to 0.74B: knowledge-map edge lookups from 0.40B to 0.17B. The
+remaining step cost is mostly the per-search row map itself, about 200
+instructions per lookup over 1.06M lookups. The scheduler fell from 0.33B to
+below callgrind's 0.1% listing threshold. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
+### Footprint region index and batched exclusion
+
+The awareness and preparation skip checks were compared with
+`scripts/perf_compare.py d31466e --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.713 / 1.198 ms | 0.692 / 1.181 ms (−3.0% / −1.4%) |
+| Player command | 320 | 2.006 / 7.219 ms | 1.999 / 6.942 ms (−0.3% / −3.8%) |
+| Player cycle | 320 | 182.1 / 211.3 ms | 175.3 / 204.8 ms (−3.7% / −3.1%) |
+| Workload | 5 | 11,536 / 11,898 ms | 11,193 / 11,647 ms (−3.0% / −2.1%) |
+
+Every gameplay and work count matched, including the unaffected preparation
+owners (736,291), attack listeners (510,325) and awareness observers (277,021). The shared footprint index now
+also maps each region to the observers whose footprint touches it, and a caller
+asks once for every candidate's skip decision instead of once per candidate
+(see the [simulation cycle](../architecture/simulation-cycle.md)). The batched
+check walks the sorted candidates alongside the observers touching the changed
+regions, the index entries and the actor store's mutation stamps. Observers that
+are hallucinating no longer get an index entry, so a matching stamp alone shows
+the observer is unchanged and the check needs no actor lookup. Debug builds
+compare each batched answer with the per-observer check and verify the region
+map against the entries.
+
+Under callgrind on the 16-step bench with only the per-command AI loop
+collected, the loop fell from 6.86B to 6.67B instructions (−2.7%). The
+per-observer check had cost 0.28B over 640K calls, mostly in three map lookups;
+the region overlap test itself was about 0.045B, so a region map alone would
+have saved little. Attack awareness fell from 0.44B to 0.37B, the affected
+observer query from 0.18B to 0.12B and awareness reconciliation from 0.67B to
+0.65B; preparation availability stayed at 0.29B. A first version that dropped
+the callers' cheaper filters checked 594K more candidates and was slower, and
+refreshing an entry whose regions had not changed now leaves the region map
+alone. No TLA+ model was added: the skip rule and its soundness across game
+copies are unchanged, and the region map changes only together with the
+entries, under the same lock. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
+### Real-server session costs and the allocator
+
+The direct `active_mob_bench` does not run the session layer. To see the stock
+server's own costs, the release `tor-server` from `5fb1efa` ran under callgrind
+for 12 real headless moves on the active-mobs workload (a diagnostic driver,
+not the acceptance driver, because callgrind exceeds its 30-second waits).
+`Service::step` took 6.33B instructions: 5.0B in the engine's intention
+execution, matching the direct bench's profile, and 0.96B (15%) in
+`action_result_update`, the per-action client update. Every AI turn commits
+twice, once to admit its decision and once to execute it, and each commit
+rebuilds the connected player's semantic observation (0.41B) and captures
+outcome facts (0.20B). Software SHA-256 also appears prominently, but the
+measurement host has SHA-NI and `sha2` detects it at run time; callgrind hides
+the feature, so that cost is not representative.
+
+Two exact changes reduce the per-action update:
+
+- **Door discovery.** Outcome capture compared each newly visible door with the
+  cell's earlier state through a sorted map of every earlier visible cell,
+  built on every action. It now indexes only the keys of cells that are doors
+  now, keeping the last earlier cell with each key as before. A test pins the
+  previous behavior for known doors, unseen cells, open floor, shared doors and
+  repeated earlier keys.
+- **Cell key memo hashing.** The per-observer memo of opaque cell keys used the
+  keyed default hasher. It now uses an unkeyed multiply-rotate hasher: its keys
+  are the observer's own visible cells, and the memo is only probed and pruned,
+  never iterated into output.
+
+On the same 12 moves `Service::step` fell from 6.33B to 6.08B (−3.9%):
+`action_update` from 0.86B to 0.61B, the semantic observation from 0.41B to
+0.35B and cell keys from 0.15B to 0.08B, while engine execution was unchanged.
+
+The engine's remaining per-command cost is diffuse but allocation-heavy. With
+the release bench binary from `5fb1efa` run alternately under glibc and with
+jemalloc preloaded (`LD_PRELOAD`, no code change; three to four rounds each on
+the same container):
+
+| Variant | AI command p50 | Player cycle p50 | Workload p50 |
+| --- | ---: | ---: | ---: |
+| jemalloc | −12.2% | −10.4% | −11.5% |
+| glibc `tcache_count=4096` | −2.9% | −2.4% | −3.5% |
+| glibc larger mmap/trim thresholds | +0.2% | +1.9% | −0.9% |
+
+Freeing replaced history on a background thread was also tried: each
+publication handed its old rewind history and game to a reclaim thread. Under
+glibc it was slower (AI command p50 +10.9%, player cycle +9.3%, projection
+roughly doubled), because frees from another thread return memory to the
+arena the command thread then cannot reuse locally. With jemalloc the same
+change gave −18.4% AI command and −16.3% player cycle against glibc without it.
+jemalloc does not support the MSVC Windows target, so mimalloc (`0.1.52`,
+default features off, installed as the server library's `#[global_allocator]`)
+was measured as the portable candidate. A later four-round run alternated all
+five arms in each round against the same glibc base:
+
+| Variant | AI command p50 / p95 | Player cycle p50 / p95 | Workload p50 |
+| --- | ---: | ---: | ---: |
+| jemalloc | −13.6% / −13.1% | −15.4% / −7.6% | −13.6% |
+| mimalloc | −12.8% / −16.6% | −14.1% / −19.0% | −14.3% |
+| mimalloc and reclaim thread | −18.9% / −15.6% | −17.7% / −21.3% | −19.1% |
+| jemalloc and reclaim thread | −21.4% / −25.4% | −21.7% / −24.1% | −24.2% |
+
+mimalloc also cut projection p50 by 21%, against 5% for jemalloc. Neither
+allocator nor the reclaim thread is adopted: a different global allocator is a
+new runtime dependency, which needs the maintainer's authorization, and the
+reclaim thread only pays with such an allocator.
+
+### Control contacts and changed-actor frames
+
+Two exact engine changes were compared with
+`scripts/perf_compare.py 17939c6 --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.739 / 1.450 ms | 0.718 / 1.388 ms (−2.9% / −4.3%) |
+| Player cycle | 320 | 188.0 / 246.1 ms | 185.0 / 231.3 ms (−1.6% / −6.0%) |
+| Workload | 5 | 12,254 / 12,854 ms | 12,067 / 12,145 ms (−1.5% / −5.5%) |
+
+Every gameplay and work count matched except body-cell resolutions, which fell
+from 1,892,567 to 567,367. The changes are:
+
+- **Control contacts without a ground scare.** After every action the engine
+  reconciled scare-scroll contacts for every actor. With no ground scare loaded
+  it only clears obsolete receipts, but it still resolved each actor's body
+  into a cell list to keep reporting an unresolvable body. That pass now visits
+  only AI actors, in the same id order, and checks whether a body resolves
+  without building the list; a single-cell body always resolves.
+- **Changed actors only.** The settle memo and the contribution index read a
+  mutation frame's changed actor ids, never their composed placements. The
+  frame now carries the sorted ids from the publication ledger, without merging
+  each change along the chain. Item changes, whose locations the contribution
+  index reads, are still composed.
+
+Under callgrind on the 16-step bench with only the per-command AI loop
+collected, the loop fell from 6.67B to 6.46B instructions (−3.2%): control
+contacts from 0.24B to 0.14B, the mutation frame from 0.19B to 0.12B and the
+settle step from 0.56B to 0.46B. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
+### Attack listeners and route rows
+
+Two further exact changes were compared with
+`scripts/perf_compare.py f01377c --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.667 / 1.149 ms | 0.655 / 1.137 ms (−1.8% / −1.1%) |
+| Player cycle | 320 | 171.4 / 198.5 ms | 167.8 / 195.7 ms (−2.1% / −1.4%) |
+| Workload | 5 | 10,848 / 11,235 ms | 10,714 / 10,941 ms (−1.2% / −2.6%) |
+
+Actor reference vectors fell from 283,575 to 36,220 and their rows from
+596,957 to 80,280. Every other work count was equal. The changes are:
+
+- **Attack listeners.** Each strike asks every listener its footprint does not
+  exclude whether it heard the attack or sees the attacker. That needed only
+  the attacker's own reference, but each listener built its whole reference
+  view first. The attacker's reference is now read on its own from the same
+  scene and classification, and only a listener that heard or saw the attack
+  builds the full view for its other cues.
+- **Route rows.** A route search reads each visited cell's six edges once. A
+  cell's edges are adjacent in the edge map's key order, so one ordered range
+  over the cell's region bucket now replaces six lookups through the region
+  and chunk directories.
+
+### Route search tables and repeated lookups
+
+Three more exact changes were compared with
+`scripts/perf_compare.py f7b949d --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.666 / 1.175 ms | 0.635 / 1.186 ms (−4.6% / +1.0%) |
+| Player cycle | 320 | 169.1 / 206.7 ms | 163.5 / 201.7 ms (−3.3% / −2.4%) |
+| Workload | 5 | 10,735 / 11,307 ms | 10,500 / 11,329 ms (−2.2% / +0.2%) |
+
+Every work count was equal. The tails moved within their round-to-round
+ranges, so the instruction count is the steadier figure: under callgrind on
+the 16-step bench, with only the per-command AI loop collected, the same two
+binaries ran 6.21B and 5.93B instructions (−4.5%). Route search alone fell
+from 0.63B to 0.45B. The changes are:
+
+- **Route search tables.** A search's row, distance, predecessor and settled
+  tables are only probed by key; the ordered queue alone decides the search.
+  They are now hash maps with the unkeyed identity hasher, which also hashes
+  fixed-width integers directly. A regression test keeps nearby route nodes
+  apart and spread across a table's low bits.
+- **One scene per attack listener.** The sound check and the attacker's
+  reference now share the listener's scene instead of validating it twice.
+- **One actor lookup per eligibility check.** Awareness eligibility reads the
+  voluntary-input restriction from the actor it has already looked up.
+
+A fourth change, in the same commit and not in that comparison, finds a
+waiting preparation's owner once rather than three times when deciding which
+owners a pass may skip. With it the loop ran 5.87B instructions, a further
+−1.0%. A route search's expansion now also reads the expanded node's row once
+for all ten steps rather than once per step and side, which took route search
+from 0.450B to 0.424B and the loop from 5.870B to 5.845B (−0.4%).
+
+Merging each ledger node's sorted keys with the standard library's stable
+sort, which detects sorted runs, was also tried. It raised the changed-actor
+list from 0.115B to 0.138B instructions and was reverted: these runs are
+short, and the stable sort pays for a scratch buffer.
+
+### Single-subject disclosure without scene copies
+
+A single-subject disclosure, used by event-origin capture for each strike and
+by `actor_disclosure`, copied the observer's cached scene and eye sight into
+fresh vectors, then built an ordered set of the eye-sight locations to test the
+subject's few body cells against it. Both callers now read the shared cached
+scene, and the eye test scans the eye-sight cells directly; a full projection
+still shares its index. Under callgrind on the 16-step bench the per-command
+AI loop fell from 5.845B to 5.705B instructions (−2.4%). The single-subject
+disclosure path had cost about 0.15B inclusive and now falls below the
+profile's reporting threshold. The scene copy counter falls with it.
+
+### Cumulative comparison from `main`
+
+The December 11–12 work from settle reuse onward was compared as a whole with
+`scripts/perf_compare.py db263dc --case active-mobs --rounds 5 --order balanced`
+(head `b38ae0b`, `r20-ai100-s64`, Linux cloud container):
+
+| Metric | n | `main` p50 / p95 | head p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.896 / 1.520 ms | 0.617 / 1.124 ms (−31.1% / −26.0%) |
+| Player cycle | 320 | 223.2 / 268.0 ms | 159.4 / 191.0 ms (−28.6% / −28.7%) |
+| Workload | 5 | 14,236 / 14,717 ms | 10,177 / 10,557 ms (−28.5% / −28.3%) |
+
+Gameplay counts (moves, strikes, saved bytes) matched. The counters that
+changed are the work the changes skip, such as body cell resolutions (1,906,081
+to 567,367), contact route probes (180,362 to 3,120) and copied scene cells
+(7,662,056 to 1,199,816). Mutation frames doubled (12,764 to 25,528) and
+unknown frames rose from 50 to 100. The bench's
+player cycle p95 is now under the 200 ms a 5 Hz move allows, but the real-client
+driver's paced next-ready time, which also includes the network client and
+journal, is not; see the
+[real-client results](#real-client-acceptance-december-12-2026).
+
+### Remaining AI-loop costs
+
+At `b38ae0b`, callgrind on the 16-step bench put the per-command AI loop at
+5.71B instructions. These are the largest remaining parts, with what was
+learned about each:
+
+| Part | Instructions | Notes |
+| --- | ---: | --- |
+| Preparation passes | 1.32B | Two passes per action each visit about 48 owners. Strikes are 0.49B of it, and the availability check is 0.26B, a third of which projects the target's whole actor to its clock to test death. An exact cheaper death test would need a second copy of the actor-clock rules. |
+| Awareness reconciliation | 0.59B | Mostly scene validation (321,148 witnesses, 0.12B) and fresh illuminated scenes; eligibility is now one actor lookup. |
+| Region settle | 0.46B | Region contributions 0.16B, the changed-actor frame 0.12B and contribution reads 0.09B. |
+| Route search | 0.42B | The row table hits and fresh rows' cell lookups remain. |
+| History drops | 0.30B | Retired games free their own dirty-actor sets and contribution caches. Under glibc, freeing them on another thread was slower; see the allocator results above. |
+| Journal admission | 0.24B | Encoding is 0.16B, and admission needs the encoded size synchronously. |
+| AI ability choice | 0.25B | Its strike plan makes the same reach check (0.08B). Across both callers, projecting a target's actor to its clock costs 0.13B over 38,262 calls, half of it cloning the actor. A memo would also have to depend on sensed hostility, which the projection reads when an engagement expires. |
+
+On the real-server path, the per-client action update was 0.72B of the 5.36B
+`Service::step` in the 12-move run. Its semantic observation was 0.35B, mostly
+the keyed outcome observation (0.25B over 2,313 builds). Each build keys about
+94 cells, and each key is returned as a cloned string (0.07B in all). The
+protocol's outcome cell owns its key, so removing that clone would mean a
+shared-string field in the protocol type, which wasn't worth 1% of the step.
+The observation's SHA-256 target digests look larger under callgrind than they are, because callgrind
+cannot see the SHA instructions the release build uses.
+
+Allocation is spread across all of these. A different global allocator (about
+13–14% on its own, and about 19% with background reclamation) remains the
+largest single measured option, pending the maintainer's decision on a new
+dependency.
+
+
+### Real-client acceptance, December 12, 2026
+
+The [real-client driver](#active-mob-workload) ran 60-second paced and burst
+phases at 5 Hz against release builds of `main` (`db263dc`) and `5e35f0f`,
+alternated as main, head, head, main in one Linux cloud container:
+
+| Build | Paced completed Hz | Request to next ready p50 / p95 | Burst headroom |
+| --- | ---: | ---: | ---: |
+| `main` | 3.64, 3.41 | 275 / 318 ms, 287 / 353 ms | 0.71, 0.76 |
+| `5e35f0f` | 4.47, 4.60 | 220 / 276 ms, 216 / 256 ms | 0.95, 0.90 |
+
+Neither meets the provisional load target. Sustained 5 Hz needs a burst
+headroom above 1 and a next-ready time under the 200 ms each move allows, so
+the head is 5–10% short of the rate. The target's latency bounds (p95 under
+100 ms, p99 under 200 ms) remain about 2.5 times away.
+
+Two later runs at `1c4f4d5`, whose simulation work matches `b38ae0b`, completed
+4.52 and 4.53 Hz paced, with next-ready p50 / p95 of 220 / 265 ms and
+218 / 266 ms and burst headroom of 1.01 and 0.93. They weren't alternated with
+`main`, so they show only that the later hot-path changes left the real-client
+rate within this run-to-run spread. The target's latency bounds still fail.
+
+The same 12-move real-server callgrind run as in
+[real-server session costs](#real-server-session-costs-and-the-allocator),
+with 2,312 executed intentions each time, put `Service::step` at 6.33B
+instructions at `5fb1efa`, 6.08B after `17939c6`, and 5.36B at `b38ae0b`. Of
+the last, simulation execution is 2.60B and per-client action updates are
+0.72B.
+
+The rest is engine work around each intention. Committing each player
+candidate was 0.57B. That covers about 0.17B dropping retired boundary
+snapshots, 0.16B admission and 0.15B region preloading. Resolving each action's
+transition was another 0.53B, and staging region transitions 0.51B, mostly
+per-intention settling (0.35B) and horizon planning (0.08B). Admitting the 2,300 AI
+intentions was 0.40B. Callgrind attributes shared callees to every caller, so
+only these top-level figures add up: 2.60B, 0.57B, 0.53B and 0.51B make up the
+4.28B of intention execution. Freeing the retired snapshots is the work the
+background reclamation prototype moved off the step.
+
+### Not yet investigated
+
+These follow-ups remain open after the December 12 work. None has a measurement
+or prototype yet.
+
+- **Speculative AI choices.** Choose the next few AI actions on other threads
+  against the current state, and keep a choice only if the actions committed in
+  between left everything it read unchanged. AI choice was about 18% of each
+  action, plus its route searches. The footprint and change-tracking records
+  could decide whether a choice still holds. Open questions are whether the game
+  state can be read safely from several threads, whether work counters and
+  random draws stay identical for saves and replays, whether a kept choice
+  matches the sequential one exactly, and what 4 shared cores actually gain.
+- **Parallel per-observer checks.** Awareness, attack awareness, reach and
+  affected-observer checks read per observer. Any random draws would still
+  have to be made one by one in their original order, and each chunk is only
+  50–200 µs, so this needs a persistent thread pool.
+- **Parallel regions.** Unlinked regions rarely interact, but running them in
+  parallel would mean redesigning the game state's single time order.
+- **AI admission.** Admitting the 2,300 AI intentions in the 12-move server run
+  cost 0.40B. It's measured but not yet broken down.
+
+The allocator change has an earlier measurement (see
+[real-server session costs](#real-server-session-costs-and-the-allocator)) and
+is next: a fuller test on current `main`, including memory use and Windows,
+before any decision on the new dependency.
+
 ### Population checkpoint size regression
 
 The deterministic

@@ -134,9 +134,19 @@ The core scheduler is more specific than “earliest actor first”:
 This is neither FIFO command execution nor simultaneous turn resolution. Stable
 admission order breaks unavailable-work cleanup ties, not ordinary actor turns.
 
+A command asks the scheduler many times. Each copy of the game keeps its last
+answer and reuses it while every input the scan read is unchanged: the actor
+store's publication head (renewed from one process-wide allocator by every
+actor publication, including one that restores a value), the clock, the frozen
+actors and the input-boundary actors. Freezing and thawing need not publish
+an actor, so the frozen actors are compared directly. Debug builds compare
+every reuse with a fresh scan. A [TLA+ model](../../specs/tla/scheduler-memo/README.md)
+checks this witness across clones, commits and rewinds.
+
 Source: [session.rs](../../crates/server/src/session.rs), `step_inner`,
 `execute_queued_intention`; [lib.rs](../../crates/simulation/src/lib.rs),
 `next_actor`, `next_scheduled_actor`;
+[scheduler_memo.rs](../../crates/simulation/src/scheduler_memo.rs);
 [intention.rs](../../crates/simulation/src/intention.rs), `selected_intention`.
 
 ### 5. Revalidate and prepare at the execution boundary
@@ -272,7 +282,13 @@ The phases are ordered, rather than independent operations to rearrange:
    or hearing reaches. Planes, a hallucinating observer and a stale or missing
    footprint prove nothing unaffected. A skipped observer would bind no receipt and keep its
    scene, validation result and navigation inputs. Debug builds still run every
-   skipped observer's duties and assert exactly that. Participant receipts for
+   skipped observer's duties and assert exactly that. The footprint index also
+   maps each region to the observers whose footprint contains it, changed only
+   together with the entries. Each skip decision (here, in awareness and in
+   preparation reuse) checks all its candidates in one pass in identity order,
+   alongside the footprint entries, actor stamps and actors, and reads the
+   changed regions' observers from that map. Debug builds compare every such
+   pass with the per-observer check and the map with the entries. Participant receipts for
    appended events are sealed first, so binding never depends on which
    observers were recorded.
 4. **Validate and refresh.** Validate old and candidate projections for the

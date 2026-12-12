@@ -456,6 +456,32 @@ regions, never the whole world:
 - the pins computed for a state are reused while settling grows the sets,
   and a transition that changes nothing isn't applied, copied or checked
   again;
+- a command's planning settle returns the previous command's settled sets
+  when nothing it reads has changed. The witness is the mutation frame since
+  that settle (an unchanged world, whose links and overlaps are not reread,
+  and no changed actor that held, was held or now holds), the proposed sets,
+  every recorded preparation answer, the floor-activation closure's identity,
+  and index buckets that read the same: the same regions in each edge map and,
+  where an active region reads it, the same actor geometry. A settled
+  region's bucket must also keep its actor count, because the settle reports
+  that count as work. Edge multiplicities the walk never reads may differ. Reference points and the supplemental relocation,
+  trap, light and retrieval closure read clocks and other bodies, so they are
+  recomputed and compared each time. Other global changes reach the settle
+  only through those or through the index, which rebuilds on any of them.
+  Debug builds compare every reuse with a fresh settle;
+- within one settle, the requirement walk visits each source region's bucket
+  once per role (loaded, then active), and later passes add only the sources
+  the sets gained. A pass whose sets shrink starts over;
+- each region's required and optional linked regions are built once per
+  world, shared by every copy of the game and rebuilt when the world's
+  identity changes. The preparation policy filters the optional links at each
+  use;
+- the supplemental relocation closure visits only actors whose own state can
+  add a region: a pending polymorph return, a timed monster-detection
+  condition (its expiry is still checked live) or an active preparation whose
+  plan is a ray or carries an effect that needs regions. The actor store keeps
+  that set as each actor changes. Debug builds compare it with a scan of every
+  actor, and assert that a plan outside it requires no region;
 - which regions an observer sees comes from the scene cache without copying
   the scene;
 - an actor's reach (every region within three steps) comes from its

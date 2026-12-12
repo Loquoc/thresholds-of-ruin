@@ -281,12 +281,18 @@ impl Game {
     }
 
     fn awareness_eligible(&self, id: ActorId) -> bool {
+        // One actor lookup serves the voluntary input check as well.
         self.actors.get(&id).is_some_and(|a| {
             a.alive()
                 && a.combat.is_some()
                 && !(a.perception().readied_touch_ambush && a.guise.appearance().is_some())
-        }) && !self.actor_frozen(id)
-            && self.condition_allows_voluntary_input(id)
+                && !self.actor_frozen(id)
+                && !self.actor_condition_restricts(
+                    id,
+                    a,
+                    crate::rules::ConditionRestriction::VoluntaryActions,
+                )
+        })
     }
     pub(crate) fn awareness_valid(&self, id: ActorId, actor: &crate::Actor) -> bool {
         actor.awareness.valid_for(actor)
@@ -463,21 +469,21 @@ impl Game {
         let Some(scope) = self.changes_since_base(&old.base, []) else {
             return BTreeSet::new();
         };
-        let view = self.footprint_view();
-        observers
+        let unchanged = observers
             .iter()
             .zip(personal)
             .filter(|(observer, witness)| {
-                // Personal witnesses exist only for observers that were
-                // eligible then, so a newly eligible observer is reconciled.
+                // Personal witnesses exist only for observers that were eligible
+                // then, so a newly eligible observer is reconciled.
                 old.personal
-                        .binary_search_by_key(*observer, |old| old.observer)
-                        .is_ok_and(|index| old.personal[index] == **witness)
-                    // A changed observer, carrier or selection fails the
-                    // footprint's own stamp, body region or selection check.
-                    && view.excludes(**observer, &scope.regions)
-            })
-            .map(|(observer, _)| *observer)
+                    .binary_search_by_key(*observer, |old| old.observer)
+                    .is_ok_and(|index| old.personal[index] == **witness)
+            });
+        // A changed observer, carrier or selection fails the footprint's own
+        // stamp, body region or selection check.
+        self.footprint_view()
+            .excluded(unchanged.map(|(observer, _)| *observer), &scope.regions)
+            .iter()
             .collect()
     }
 
@@ -842,21 +848,15 @@ impl Game {
         let mut reached = BTreeSet::new();
         self.extend_body_regions(source, &mut reached);
         reached.extend(impact_at.map(|at| at.region));
-        let unreached: BTreeSet<_> = {
-            let view = self.footprint_view();
-            self.combat
-                .ai
-                .keys()
-                .copied()
-                .filter(|listener| view.excludes(*listener, &reached))
-                .collect()
-        };
+        let unreached = self
+            .footprint_view()
+            .excluded(self.combat.ai.keys().copied(), &reached);
         let mut cues = Vec::new();
         for listener in self.combat.ai.keys().copied() {
             if listener == source || !self.awareness_eligible(listener) {
                 continue;
             }
-            if unreached.contains(&listener) {
+            if unreached.contains(listener) {
                 #[cfg(debug_assertions)]
                 crate::diagnostics::uncounted(|| {
                     let alert = self.attack_sound_alert(listener, source_at, impact_at);
@@ -874,16 +874,21 @@ impl Game {
             }
             // Prefer the heard source point; an impact-only witness learns just
             // that point, never the remote attacker's current position.
-            let alert = self.attack_sound_alert(listener, source_at, impact_at)?;
-            let view = self.observe_actor_references(listener)?;
-            let reference = view
-                .visible_actors
-                .iter()
-                .find(|actor| actor.id == source)
-                .and_then(|actor| actor.disclosure.reference());
+            let snapshot = self.scene_snapshot_shared(listener)?;
+            let alert = self.attack_sound_alert_in(&snapshot, source_at, impact_at);
+            // The source's own reference decides whether this listener has a
+            // cue; only a cued listener needs its whole reference view.
+            let projection = snapshot.classified_actors(self, listener)?;
+            let reference = self.projected_actor_reference(
+                listener,
+                source,
+                snapshot.projection_cells(),
+                &projection,
+            );
             if alert.is_none() && reference.is_none() {
                 continue;
             }
+            let view = self.observe_actor_references_in_snapshot(listener, &snapshot)?;
             if cues.len() >= MAX_CONTACTS {
                 return Err(GameError::InvalidLocation);
             }

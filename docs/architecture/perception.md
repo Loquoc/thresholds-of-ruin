@@ -602,6 +602,11 @@ cost is the actor's checked movement duration. Physical link rotations and
 flight-gated vertical edges matter. For a diagonal, the component routes must
 produce a legal agreeing endpoint/frame when both exist; one valid side route
 can suffice under the movement rule. A stationary actor expands no movement.
+Each cell's six remembered edges, and whether each lands on a known open cell,
+are read once per search: the search borrows the knowledge, so neither can
+change while it runs. A diagonal reads its own cell's row and both side cells'
+rows. Both component routes still have to agree before the shared endpoint is
+checked for being open.
 
 Target ranking and pursuit share one search across destinations within a decision.
 If another creature blocks the usual first step, pursuit can run one bounded
