@@ -126,6 +126,7 @@ pub enum Beat {
     /// A journey ended.
     Journey {
         phase: TravelPhase,
+        obstruction: Option<TravelObstruction>,
     },
     Control(bool),
     /// The state was replaced, as by a rewind or resynchronization.

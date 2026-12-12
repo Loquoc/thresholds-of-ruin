@@ -820,7 +820,11 @@ impl App {
         };
         let control_changed = matches!(update.body, UpdateBody::Control { .. });
         let travel = match &update.body {
-            UpdateBody::Travel { status, .. } => Some(status.phase),
+            UpdateBody::Travel {
+                status,
+                obstruction,
+                ..
+            } => Some((status.phase, *obstruction)),
             _ => None,
         };
         let refresh_transfer = observed && self.ordinary_transfer_open();
@@ -869,7 +873,7 @@ impl App {
         }
         if matches!(
             travel,
-            Some(TravelPhase::DecisionRequired | TravelPhase::ControlLost)
+            Some((TravelPhase::DecisionRequired | TravelPhase::ControlLost, _))
         ) {
             self.playback.skip_projectiles();
         }
@@ -941,8 +945,13 @@ impl App {
         if observed && was_bear_trapped && !bear_trapped(&state.state().observation) {
             self.messages.push("You get free of the bear trap.");
         }
-        if let Some(reason) = travel.and_then(travel_stop) {
-            self.messages.push(reason);
+        if let Some((phase, obstruction)) = travel {
+            if let Some(reason) = obstruction {
+                self.messages
+                    .push(format!("You stop: {}.", reason.description()));
+            } else if let Some(reason) = travel_stop(phase) {
+                self.messages.push(reason);
+            }
         }
         self.strike_pages.clear();
         self.strike_sources_open = false;

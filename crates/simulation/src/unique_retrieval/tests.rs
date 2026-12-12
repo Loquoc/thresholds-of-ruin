@@ -457,7 +457,7 @@ fn terminal_exit_is_disclosed_without_a_fake_landing_and_other_actors_cannot_use
         "terminal affordance belongs to the configured protagonist"
     );
     assert_eq!(
-        game.validate_intention_action(other, Action::Move(Direction::Up)),
+        game.validate_intention_action(other, Action::Move(Direction::Up), None),
         Err(GameError::Blocked)
     );
 }

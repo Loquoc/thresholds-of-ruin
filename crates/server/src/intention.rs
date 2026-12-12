@@ -548,7 +548,7 @@ impl Engine {
         journey: &EntryId,
         ordinal: u64,
         step: tor_simulation::TravelStep,
-    ) -> Result<CommandResult, Failure> {
+    ) -> Result<CommandResult, TravelAdmissionFailure> {
         self.admit_travel_inner(actor, journey, ordinal, step, None)
     }
 
@@ -559,7 +559,7 @@ impl Engine {
         ordinal: u64,
         step: tor_simulation::TravelStep,
         recorded_id: Option<EntryId>,
-    ) -> Result<CommandResult, Failure> {
+    ) -> Result<CommandResult, TravelAdmissionFailure> {
         let unavailable = || Failure::new(ErrorCode::InvalidAction, "Journey step is unavailable");
         let source = self.history_index.find(journey).ok_or_else(unavailable)?;
         let root = &self.archive.records[source].entry;
@@ -578,13 +578,18 @@ impl Engine {
         if !valid_travel_link(root, previous, actor, self.branch(), ordinal)
             || self.next_actor() != Some(actor)
         {
-            return Err(unavailable());
+            return Err(unavailable().into());
         }
         let mut candidate = self.capture_command_candidate(None);
         let intention = candidate
             .game
             .admit_travel_intention(SimActor(actor.0), step)
-            .map_err(|_| unavailable())?;
+            .map_err(|error| TravelAdmissionFailure {
+                failure: unavailable(),
+                obstruction: (error == tor_simulation::GameError::TravelBlockedByClosedDoor
+                    && recorded_id.is_none())
+                .then_some(tor_protocol::TravelObstruction::ClosedDoor),
+            })?;
         let action = adapt::recorded_action(tor_simulation::Action::Move(step.direction))
             .ok_or_else(unavailable)?;
         let entry = JournalEntry {
@@ -607,6 +612,7 @@ impl Engine {
             },
         };
         self.commit_candidate(candidate, entry, None, None)
+            .map_err(Into::into)
     }
 
     /// Settle a pending journey step without permitting manual human resumption.

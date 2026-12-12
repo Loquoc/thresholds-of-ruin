@@ -877,8 +877,24 @@ impl ClientState {
                     self.finished_intentions.push_back(status);
                 }
             }
-            UpdateBody::Travel { status, entry } => {
+            UpdateBody::Travel {
+                status,
+                entry,
+                obstruction,
+            } => {
                 if update.cursor.tick != self.session.stream.cursor().tick {
+                    return Err(StreamError::InconsistentState);
+                }
+                if obstruction.is_some()
+                    && (status.phase != TravelPhase::Blocked
+                        || entry.is_some()
+                        || !self.has_control()
+                        || !self.session.authority.travel.as_ref().is_some_and(|prior| {
+                            prior.id == status.id
+                                && prior.phase == TravelPhase::Active
+                                && prior.completed_steps == status.completed_steps
+                        }))
+                {
                     return Err(StreamError::InconsistentState);
                 }
                 if let Some(previous) = self

@@ -28,6 +28,7 @@ enum Frame {
     ViewWithFact(StateView, OutcomeFact),
     /// The status of the journey this request started.
     Journey(TravelPhase),
+    TravelObstructed(TravelObstruction),
     /// Play stopped; whose move it is.
     Waiting(Waiting),
     Resync,
@@ -431,7 +432,12 @@ impl Link for Scripted {
                         },
                     )
                 }
-                Frame::Journey(phase) => {
+                frame @ (Frame::Journey(_) | Frame::TravelObstructed(_)) => {
+                    let (phase, obstruction) = match frame {
+                        Frame::Journey(phase) => (phase, None),
+                        Frame::TravelObstructed(reason) => (TravelPhase::Blocked, Some(reason)),
+                        _ => unreachable!(),
+                    };
                     let destination = destination.clone().expect("a journey");
                     let journey_id = EntryId(format!("journey-{id}"));
                     let (tick, _) = self.last();
@@ -442,7 +448,7 @@ impl Link for Scripted {
                     let steps = if first {
                         0
                     } else {
-                        self.journey.as_ref().unwrap().2 + 1
+                        self.journey.as_ref().unwrap().2 + u64::from(obstruction.is_none())
                     };
                     self.journey = Some((journey_id.clone(), destination.clone(), steps));
                     let entry = first.then(|| {
@@ -457,6 +463,7 @@ impl Link for Scripted {
                     self.update(
                         tick,
                         UpdateBody::Travel {
+                            obstruction,
                             status: TravelStatus {
                                 id: journey_id,
                                 destination,
@@ -2290,6 +2297,39 @@ async fn generic_blockage_does_not_name_a_possible_obstruction_or_attempt_pickup
     );
     assert_eq!(link.sent.len(), 1, "blocked travel must not send a pickup");
     assert!(link.client.state().observation.inventory.is_empty());
+}
+
+#[tokio::test]
+async fn a_proven_closed_door_explains_why_travel_stopped_instead_of_attacking() {
+    let mut start = state();
+    start
+        .observation
+        .visible_actors
+        .push(figure(2, "ruin scout", 4));
+    let mut link = Scripted::new(start, |request, now| match request {
+        Request::Command {
+            command: Command::Travel { .. },
+            ..
+        } => {
+            let mut met = now.clone();
+            met.observation.visible_actors[0].position.x = 1;
+            vec![
+                Frame::Ack,
+                Frame::Journey(TravelPhase::Active),
+                Frame::View(met, None),
+                Frame::TravelObstructed(TravelObstruction::ClosedDoor),
+            ]
+        }
+        other => obliging(other, now),
+    });
+    let mut engine = Engine::default();
+    let text = play(&mut link, &mut engine, "attack ruin scout").await;
+    assert!(text.contains("a closed door blocks the way"), "{text}");
+    assert_eq!(
+        link.sent.len(),
+        1,
+        "the reachable figure is not the reason Travel stopped"
+    );
 }
 
 /// A server for walks across open ground: each journey goes six cells east

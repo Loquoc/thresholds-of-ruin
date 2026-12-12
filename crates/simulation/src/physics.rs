@@ -268,6 +268,12 @@ pub(crate) struct MovementCandidate {
     pub squeeze_dc: Option<i32>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MovementObstruction {
+    Terrain(Location),
+    Other,
+}
+
 fn squeeze_dc(size: crate::creatures::CreatureSize) -> i32 {
     use crate::creatures::CreatureSize::*;
     match size {
@@ -485,16 +491,33 @@ impl Game {
         resolve_body(&self.world, at, frame, body)
     }
     pub(crate) fn body_fits(&self, id: ActorId, at: Location, frame: u8, body: &BodySpec) -> bool {
-        self.body_cells(at, frame, body).is_some_and(|cells| {
-            cells.iter().all(|(at, _)| {
-                self.world.walkable(*at)
-                    && !self
-                        .actors
-                        .at(&self.world, *at)
-                        .keys()
-                        .any(|other| *other != id && self.actors[other].alive())
-            })
-        })
+        self.check_body_fit(id, at, frame, body).is_ok()
+    }
+
+    fn check_body_fit(
+        &self,
+        id: ActorId,
+        at: Location,
+        frame: u8,
+        body: &BodySpec,
+    ) -> Result<(), MovementObstruction> {
+        for (cell, _) in self
+            .body_cells(at, frame, body)
+            .ok_or(MovementObstruction::Other)?
+        {
+            if !self.world.walkable(cell) {
+                return Err(MovementObstruction::Terrain(cell));
+            }
+            if self
+                .actors
+                .at(&self.world, cell)
+                .keys()
+                .any(|other| *other != id && self.actors[other].alive())
+            {
+                return Err(MovementObstruction::Other);
+            }
+        }
+        Ok(())
     }
 
     /// Geometry-only landing test for a fully materialized load-only floor.
@@ -523,6 +546,18 @@ impl Game {
         body: &BodySpec,
         delta: [i64; 3],
     ) -> Option<(Location, u8)> {
+        self.translate_body_checked(entity, at, frame, body, delta)
+            .ok()
+    }
+
+    fn translate_body_checked(
+        &self,
+        entity: PhysicsEntity,
+        at: Location,
+        frame: u8,
+        body: &BodySpec,
+        delta: [i64; 3],
+    ) -> Result<(Location, u8), MovementObstruction> {
         // Simultaneous diagonal translation requires every component ordering to
         // agree and stay clear. Failed combinations are resolved by sliding.
         let axes: Vec<_> = (0..3).filter(|a| delta[*a] != 0).collect();
@@ -531,53 +566,64 @@ impl Game {
             for first in &axes {
                 let mut one = [0; 3];
                 one[*first] = delta[*first];
-                let (middle, mframe) = self.translate_body(entity, at, frame, body, one)?;
+                let (middle, mframe) = self
+                    .translate_body(entity, at, frame, body, one)
+                    .ok_or(MovementObstruction::Other)?;
                 let mut rest = delta;
                 rest[*first] = 0;
-                let candidate = self.translate_body(entity, middle, mframe, body, rest)?;
+                let candidate = self
+                    .translate_body(entity, middle, mframe, body, rest)
+                    .ok_or(MovementObstruction::Other)?;
                 if result.is_some_and(|old| old != candidate) {
-                    return None;
+                    return Err(MovementObstruction::Other);
                 }
                 result = Some(candidate);
             }
-            return result;
+            return result.ok_or(MovementObstruction::Other);
         }
         let (to, next_frame) = self.translate_body_leg_geometry(at, frame, body, delta)?;
-        let excluded = match entity {
-            PhysicsEntity::Actor(id) => id,
-            PhysicsEntity::Item(_) => ActorId(0),
-        };
         // Loose items may share cells with actors, like existing pickup/drop.
-        if matches!(entity, PhysicsEntity::Actor(_))
-            && !self.body_fits(excluded, to, next_frame, body)
-        {
-            return None;
+        if let PhysicsEntity::Actor(id) = entity {
+            self.check_body_fit(id, to, next_frame, body)?;
         }
-        Some((to, next_frame))
+        Ok((to, next_frame))
     }
+
     fn translate_body_leg_geometry(
         &self,
         at: Location,
         frame: u8,
         body: &BodySpec,
         delta: [i64; 3],
-    ) -> Option<(Location, u8)> {
-        let dir = Direction::from_delta(rotate_vector(frame, delta))?;
-        let (to, turn) = self.world.physics_neighbor(at, dir)?;
+    ) -> Result<(Location, u8), MovementObstruction> {
+        let dir =
+            Direction::from_delta(rotate_vector(frame, delta)).ok_or(MovementObstruction::Other)?;
+        let (to, turn) = self
+            .world
+            .physics_neighbor(at, dir)
+            .ok_or(MovementObstruction::Other)?;
         let next_frame = compose_rotation(frame, turn);
-        let old = self.body_cells(at, frame, body)?;
-        let next = self.body_cells(to, next_frame, body)?;
+        let old = self
+            .body_cells(at, frame, body)
+            .ok_or(MovementObstruction::Other)?;
+        let next = self
+            .body_cells(to, next_frame, body)
+            .ok_or(MovementObstruction::Other)?;
         for ((old, old_frame), (new, new_frame)) in old.iter().zip(&next) {
-            let dir = Direction::from_delta(rotate_vector(*old_frame, delta))?;
-            let (mapped, rotation) = self.world.physics_neighbor(*old, dir)?;
-            if mapped != *new
-                || compose_rotation(*old_frame, rotation) != *new_frame
-                || !self.world.walkable(*new)
-            {
-                return None;
+            let dir = Direction::from_delta(rotate_vector(*old_frame, delta))
+                .ok_or(MovementObstruction::Other)?;
+            let (mapped, rotation) = self
+                .world
+                .physics_neighbor(*old, dir)
+                .ok_or(MovementObstruction::Other)?;
+            if mapped != *new || compose_rotation(*old_frame, rotation) != *new_frame {
+                return Err(MovementObstruction::Other);
+            }
+            if !self.world.walkable(*new) {
+                return Err(MovementObstruction::Terrain(*new));
             }
         }
-        Some((to, next_frame))
+        Ok((to, next_frame))
     }
 
     /// Voluntary movement checks each resolved cardinal leg in its region's
@@ -828,17 +874,53 @@ impl Game {
         direction: Direction,
         allow_stairs: bool,
     ) -> Option<MovementCandidate> {
-        let candidate =
-            if let Some(destination) = self.unwarded_translation(id, direction, allow_stairs) {
-                MovementCandidate {
-                    destination,
-                    squeeze_dc: None,
-                }
-            } else {
-                self.squeeze_translation(id, direction, allow_stairs)?
-            };
+        self.movement_attempt(id, direction, allow_stairs).ok()
+    }
+
+    /// A rejected translation may identify the exact terrain cell that refused
+    /// the move. Non-terrain failures and ambiguous routes carry no witness.
+    pub(crate) fn movement_attempt(
+        &self,
+        id: ActorId,
+        direction: Direction,
+        allow_stairs: bool,
+    ) -> Result<MovementCandidate, MovementObstruction> {
+        let candidate = match self.unwarded_translation(id, direction, allow_stairs) {
+            Ok(destination) => MovementCandidate {
+                destination,
+                squeeze_dc: None,
+            },
+            Err(obstacle) => self
+                .squeeze_translation(id, direction, allow_stairs)
+                .ok_or(obstacle)?,
+        };
         let (to, frame) = candidate.destination;
-        self.wards_allow_move(id, to, frame).then_some(candidate)
+        self.wards_allow_move(id, to, frame)
+            .then_some(candidate)
+            .ok_or(MovementObstruction::Other)
+    }
+
+    /// Only unambiguous, direct, single-cell steps may name a currently
+    /// perceived door. A raw terrain witness alone is not a disclosure.
+    pub(crate) fn travel_step_door_is_disclosed(
+        &self,
+        id: ActorId,
+        direction: Direction,
+        planned: Location,
+        obstacle: Location,
+    ) -> bool {
+        let actor = &self.actors[&id];
+        let direction = direction.rotated(actor.orientation);
+        use Direction::{East, North, South, West};
+        actor.body.cells.as_slice() == [[0; 3]]
+            && matches!(direction, North | East | South | West)
+            && planned == obstacle
+            && actor.location.region == obstacle.region
+            && self.world.passage(actor.location, direction).is_none()
+            && self
+                .disclosed_door_at(id, obstacle)
+                .is_some_and(|door| !door.open)
+            && self.scene_contains(id, obstacle).unwrap_or(false)
     }
 
     /// The intermediate footprint may overlap one creature, but the final
@@ -892,7 +974,8 @@ impl Game {
                     actor.orientation,
                     &actor.body,
                     first,
-                )?
+                )
+                .ok()?
             };
             let mut blocker = None;
             for (cell, _) in self.body_cells(side, frame, &actor.body)? {
@@ -955,36 +1038,40 @@ impl Game {
         id: ActorId,
         direction: Direction,
         allow_stairs: bool,
-    ) -> Option<(Location, u8)> {
+    ) -> Result<(Location, u8), MovementObstruction> {
         let a = &self.actors[&id];
         let locomotion = self.movement_locomotion(id);
         if locomotion.stationary {
-            return None;
+            return Err(MovementObstruction::Other);
         }
         let local = direction.rotated(a.orientation);
         if !self.voluntary_leg_allowed(id, a.location, local, locomotion.flying, allow_stairs) {
-            return None;
+            return Err(MovementObstruction::Other);
         }
         if self.world.is_stair(a.location, local) {
-            let (to, r) = self.reach(a.location, local)?;
+            let (to, r) = self
+                .reach(a.location, local)
+                .ok_or(MovementObstruction::Other)?;
             let frame = compose_rotation(a.orientation, r);
             return self
                 .body_fits(id, to, frame, &a.body)
-                .then_some((to, frame));
+                .then_some((to, frame))
+                .ok_or(MovementObstruction::Other);
         }
         let physical = self.body_has_field(a.location, a.orientation, &a.body);
         if physical && !locomotion.hovers() && !self.supported(id) {
-            return None;
+            return Err(MovementObstruction::Other);
         }
         let (x, y, z) = direction.delta();
         if a.body.cells.len() == 1 && !physical {
             // Retain established beveled-corner walking for diagnostic fixtures.
-            let (to, r) =
-                self.voluntary_reach(id, a.location, local, locomotion.flying, allow_stairs)?;
+            let (to, r) = self
+                .voluntary_reach(id, a.location, local, locomotion.flying, allow_stairs)
+                .ok_or(MovementObstruction::Other)?;
             let frame = compose_rotation(a.orientation, r);
             return self
-                .body_fits(id, to, frame, &a.body)
-                .then_some((to, frame));
+                .check_body_fit(id, to, frame, &a.body)
+                .map(|()| (to, frame));
         }
         // A walking diagonal needs one clear side, as a single cell's does:
         // the body passes by either ordering of the two steps, and where both
@@ -1012,12 +1099,12 @@ impl Game {
                 self.translate_body(entity, side, frame, &a.body, second)
             };
             return match (by(across, along), by(along, across)) {
-                (Some(one), Some(other)) if one == other => Some(one),
-                (Some(one), None) | (None, Some(one)) => Some(one),
-                _ => None,
+                (Some(one), Some(other)) if one == other => Ok(one),
+                (Some(one), None) | (None, Some(one)) => Ok(one),
+                _ => Err(MovementObstruction::Other),
             };
         }
-        self.translate_body(
+        self.translate_body_checked(
             PhysicsEntity::Actor(id),
             a.location,
             a.orientation,
@@ -1025,6 +1112,7 @@ impl Game {
             [i64::from(x), i64::from(y), i64::from(z)],
         )
     }
+
     /// Completion-time arrest uses ambient gravity, even when the just-applied
     /// capability already suppresses effective acceleration. True flight never
     /// calls this hook. Tangential and upward motion survive the dose.

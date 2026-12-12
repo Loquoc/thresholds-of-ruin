@@ -16,6 +16,7 @@ fn update(sequence: u64, steps: u64, phase: TravelPhase, entry: bool) -> StreamU
         branch: BranchId("branch".into()),
         cursor: StreamCursor { sequence, tick: 0 },
         body: UpdateBody::Travel {
+            obstruction: None,
             status: TravelStatus {
                 id: EntryId("trip".into()),
                 destination: "cell".into(),
@@ -80,4 +81,63 @@ fn ordered_travel_status_is_separate_from_action_revisions_and_rejects_regressio
     })).unwrap();
     super::reset_snapshot(&mut client, reset).unwrap();
     assert!(client.travel().is_none());
+}
+
+#[test]
+fn obstruction_applies_only_on_the_current_controlled_blocked_step_and_is_not_retained() {
+    let mut client = state();
+    client
+        .apply(update(1, 0, TravelPhase::Active, true))
+        .unwrap();
+    client
+        .apply(update(2, 1, TravelPhase::Active, false))
+        .unwrap();
+
+    let blocked = update(3, 1, TravelPhase::Blocked, false);
+    let plain = serde_json::to_value(&blocked).unwrap();
+    assert!(plain["body"].get("obstruction").is_none());
+    let mut explained = plain;
+    explained["body"]["obstruction"] = serde_json::json!("closed_door");
+    let explained: StreamUpdate = serde_json::from_value(explained).unwrap();
+
+    let mut neutral = client.clone();
+    neutral.apply(blocked).unwrap();
+
+    let mut not_controller = client.clone();
+    not_controller
+        .apply(StreamUpdate {
+            body: UpdateBody::Control { has_control: false },
+            ..explained.clone()
+        })
+        .unwrap();
+    let mut late = explained.clone();
+    late.cursor.sequence += 1;
+    assert_eq!(
+        not_controller.apply(late.clone()),
+        Err(StreamError::InconsistentState)
+    );
+
+    for (phase, id, steps) in [
+        (TravelPhase::Active, "trip", 1),
+        (TravelPhase::Blocked, "other", 1),
+        (TravelPhase::Blocked, "trip", 2),
+    ] {
+        let mut invalid = explained.clone();
+        let UpdateBody::Travel { status, .. } = &mut invalid.body else {
+            unreachable!()
+        };
+        status.phase = phase;
+        status.id = EntryId(id.into());
+        status.completed_steps = steps;
+        let before = client.clone();
+        assert_eq!(client.apply(invalid), Err(StreamError::InconsistentState));
+        assert_eq!(client, before);
+    }
+    client.apply(explained).unwrap();
+    assert_eq!(
+        client, neutral,
+        "the event-time cause is not stored in the client"
+    );
+    assert_eq!(client.apply(late), Err(StreamError::InconsistentState));
+    assert_eq!(client, neutral);
 }

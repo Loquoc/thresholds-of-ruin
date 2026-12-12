@@ -327,6 +327,54 @@ fn queued_door_cue_does_not_reveal_an_undiscovered_secret_entrance() {
 }
 
 #[test]
+fn travel_refusal_names_only_the_disclosed_door_on_the_attempted_step() {
+    use tor_world::{ConcealedFeatureId, Concealment};
+
+    for (secret, stale_target) in [(false, false), (true, false), (false, true)] {
+        let (mut game, actor) = fixture();
+        game.set_region_light(RegionId(1), !secret).unwrap();
+        let from = game.actors[&actor].location;
+        let target = Location {
+            position: Position {
+                x: from.position.x + 1,
+                ..from.position
+            },
+            ..from
+        };
+        let door = game.place_authored_door(34, target, true, 1).unwrap();
+        if secret {
+            game.conceal_door(target, Concealment { dc: 100 }).unwrap();
+        }
+        game.initialize_discovery().unwrap();
+        game.world.set_door(target, false);
+        game.set_region_light(RegionId(1), true).unwrap();
+        assert!(game.scene_contains(actor, target).unwrap());
+        if secret {
+            assert!(!game.feature_known(actor, ConcealedFeatureId::Door(door)));
+        }
+        let step = crate::TravelStep {
+            direction: Direction::East,
+            destination: if stale_target { from } else { target },
+        };
+        let before = game.clone();
+        let rejected = game.admit_travel_intention(actor, step).unwrap_err();
+        assert_eq!(
+            game, before,
+            "failed admission cannot spend time or alter History"
+        );
+
+        assert_eq!(
+            rejected,
+            if secret || stale_target {
+                GameError::Blocked
+            } else {
+                GameError::TravelBlockedByClosedDoor
+            },
+        );
+    }
+}
+
+#[test]
 fn saved_movement_context_is_required_and_preserves_execution() {
     let (mut game, actor) = fixture();
     game.admit_intention(actor, Action::Move(Direction::East), IntentionOrigin::Human)
