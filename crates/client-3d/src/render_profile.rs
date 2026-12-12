@@ -59,6 +59,16 @@ pub(crate) enum Scheduling {
     Serial,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CloakPolicy {
+    /// Stagger distant, idle NPCs only.
+    Auto,
+    /// Always fit the player and share two NPC slots per frame.
+    Priority,
+    /// One wearer every N frames, or every wearer when N is zero.
+    Interval(u32),
+}
+
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RenderProfile {
     /// The fraction of the screen's width and height that is drawn; the rest
@@ -74,9 +84,7 @@ pub(crate) struct RenderProfile {
     pub antialiasing: bool,
     pub shadows: bool,
     pub scheduling: Scheduling,
-    /// None staggers distant idle NPCs. Some(0) forces full-rate fitting.
-    /// Positive intervals share one fit slot across all wearers.
-    pub cloak_interval: Option<u32>,
+    pub cloaks: CloakPolicy,
     /// Keep the game and render threads on the fastest cores, where the host
     /// can and the cores differ.
     pub pin_threads: bool,
@@ -95,7 +103,7 @@ impl RenderProfile {
             antialiasing: true,
             shadows: true,
             scheduling: Scheduling::Parallel,
-            cloak_interval: None,
+            cloaks: CloakPolicy::Auto,
             pin_threads: false,
         }
     }
@@ -112,7 +120,7 @@ impl RenderProfile {
             antialiasing: true,
             shadows: false,
             scheduling: Scheduling::Serial,
-            cloak_interval: Some(2),
+            cloaks: CloakPolicy::Interval(2),
             pin_threads: true,
         }
     }
@@ -180,9 +188,10 @@ impl RenderProfile {
                     };
                 }
                 "cloaks" => {
-                    profile.cloak_interval = match value {
-                        "auto" => None,
-                        _ => Some(value.parse().map_err(|_| invalid())?),
+                    profile.cloaks = match value {
+                        "auto" => CloakPolicy::Auto,
+                        "priority" => CloakPolicy::Priority,
+                        _ => CloakPolicy::Interval(value.parse().map_err(|_| invalid())?),
                     };
                 }
                 "pin" => profile.pin_threads = switch()?,
@@ -353,7 +362,7 @@ impl Plugin for ProfilePlugin {
                 });
             }
         }
-        if let Some(interval) = profile.cloak_interval.filter(|&n| n > 0) {
+        if let CloakPolicy::Interval(interval @ 1..) = profile.cloaks {
             app.insert_resource(crate::creatures::CloakPacing::every(interval));
         }
         if !(profile.ambient_occlusion && profile.bloom && profile.antialiasing) {

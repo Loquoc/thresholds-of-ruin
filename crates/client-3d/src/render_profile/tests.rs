@@ -15,7 +15,7 @@ fn full_keeps_every_effect_and_the_original_rock() {
             antialiasing: true,
             shadows: true,
             scheduling: Scheduling::Parallel,
-            cloak_interval: None,
+            cloaks: CloakPolicy::Auto,
             pin_threads: false,
         }
     );
@@ -30,18 +30,24 @@ fn the_desktop_default_keeps_full_effects_and_automatic_cloak_fitting() {
 #[test]
 fn android_defaults_to_the_low_profile() {
     let low = RenderProfile::for_platform(true);
-    assert_eq!(low.cloak_interval, Some(2));
+    assert_eq!(low.cloaks, CloakPolicy::Interval(2));
     assert_eq!(
-        RenderProfile::parse(true, "cloaks=auto")
+        RenderProfile::parse(true, "low,cloaks=priority")
             .unwrap()
-            .cloak_interval,
-        None
+            .cloaks,
+        CloakPolicy::Priority
     );
     assert_eq!(
-        RenderProfile::parse(false, "cloaks=0")
-            .unwrap()
-            .cloak_interval,
-        Some(0)
+        RenderProfile::parse(true, "cloaks=2").unwrap().cloaks,
+        CloakPolicy::Interval(2)
+    );
+    assert_eq!(
+        RenderProfile::parse(true, "cloaks=auto").unwrap().cloaks,
+        CloakPolicy::Auto
+    );
+    assert_eq!(
+        RenderProfile::parse(false, "cloaks=0").unwrap().cloaks,
+        CloakPolicy::Interval(0)
     );
     assert_eq!(low, RenderProfile::low());
     assert!(low.scale < 1.0 && low.adaptive_scale);
@@ -78,7 +84,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             antialiasing: false,
             shadows: true,
             scheduling: Scheduling::Parallel,
-            cloak_interval: Some(3),
+            cloaks: CloakPolicy::Interval(3),
             pin_threads: false,
         })
     );

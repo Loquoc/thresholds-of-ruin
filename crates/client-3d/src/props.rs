@@ -2920,11 +2920,7 @@ impl Builder {
         self.colors.shrink_to_fit();
         // First occurrences are numbered densely from zero. Choose the width
         // after sharing vertices, even when the triangle stream itself is long.
-        let indices = if unique_count <= usize::from(u16::MAX) + 1 {
-            Indices::U16(indices.into_iter().map(|index| index as u16).collect())
-        } else {
-            Indices::U32(indices)
-        };
+        let indices = compact_indices(indices, unique_count);
         let reuse_ms = started
             .map(|time| time.elapsed().as_secs_f64() * 1000.0 - color_done_ms.unwrap_or(0.0));
         let mesh = Mesh::new(
@@ -2947,6 +2943,16 @@ impl Builder {
             );
         }
         Some(mesh)
+    }
+}
+
+/// Select the width from the addressable vertices, not the number of corners.
+pub(crate) fn compact_indices(indices: Vec<u32>, vertices: usize) -> Indices {
+    if vertices <= usize::from(u16::MAX) + 1 {
+        debug_assert!(indices.iter().all(|&i| (i as usize) < vertices));
+        Indices::U16(indices.into_iter().map(|index| index as u16).collect())
+    } else {
+        Indices::U32(indices)
     }
 }
 

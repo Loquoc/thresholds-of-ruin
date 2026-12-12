@@ -1788,15 +1788,14 @@ class Native3DProcesses(ProcessTestCase):
         self.assertAlmostEqual(report["fps"], 1000.0 / report["mean_ms"], places=3)
         self.assertEqual(set(report["motion_ms_per_frame"]), {"pose", "robes", "drapes", "hair"})
 
-    @model_generation.local
-    def test_frame_stats_measure_one_hundred_visible_creatures(self):
+    def hundred_crowd_stats(self, *, profile=None, seconds=2):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
             "--server-bin", self.bin / ("tor-server" + self.suffix),
             "--scenario", CLIENT / "scenarios/crowd-hundred",
             "--save-root", self.directory / "hundred-crowd-saves", "--seed", "7",
-            "--distance", "34", "--frame-stats", "2",
-        ], executable=executable)
+            "--distance", "34", "--frame-stats", str(seconds),
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": profile} if profile else None)
         started = self.frame(window, lambda frame: frame.get("type") == "local_server", seconds=90)
         self.own_private_backend_cleanup(started["pid"])
         report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=480)
@@ -1806,12 +1805,32 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(report["cloak_wearer_frames"], 0)
         self.assertGreater(report["cloak_fit_frames"], 0)
         self.assertLessEqual(report["cloak_fit_frames"], report["cloak_wearer_frames"])
-        if not os.environ.get("TOR_RENDER_PROFILE"):
-            self.assertLess(report["cloak_fit_frames"], report["cloak_wearer_frames"])
         self.assertGreater(report["frames"], 0)
         self.assertEqual(report["frustum_creatures"], {
             "min": 101, "max": 101, "sampled_frames": report["frames"], "unavailable_frames": 0,
         })
+        return report
+
+    @model_generation.local
+    def test_frame_stats_measure_one_hundred_visible_creatures(self):
+        report = self.hundred_crowd_stats()
+        if not os.environ.get("TOR_RENDER_PROFILE"):
+            self.assertLess(report["cloak_fit_frames"], report["cloak_wearer_frames"])
+
+    @model_generation.local
+    def test_low_profile_priority_sustains_cloak_fits_in_the_visible_hundred_crowd(self):
+        report = self.hundred_crowd_stats(profile="low,cloaks=priority", seconds=4)
+        frames = report["frames"]
+        wearers = report["cloak_wearer_frames"]
+        fits = report["cloak_fit_frames"]
+        # The fixture has 18 cloaked rigs. Measure at least a full rotation
+        # and allow one wearer of variation without accepting an empty crowd.
+        self.assertGreaterEqual(frames, 9)
+        self.assertAlmostEqual(wearers / frames, 18, delta=1)
+        # Two rotating fits each frame, plus the player if cloaked. Allow
+        # one slot pair of turnover across the entire measurement window.
+        self.assertGreaterEqual(fits, 2 * frames - 2)
+        self.assertLessEqual(fits, 3 * frames + 2)
 
     @model_generation.local
     def test_scripted_action_boundaries_do_not_consume_a_step(self):

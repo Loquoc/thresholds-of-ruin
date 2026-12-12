@@ -50,7 +50,10 @@ per game with a `launch.json` naming its scenario and seed.
 
 ## Measured
 
-On the Fire HD 10, with the `low` profile and a server on another machine:
+These historical Fire HD 10 measurements used the `low` profile and a
+server on another machine. The default still fits one wearer every two
+frames. The optional `low,cloaks=priority` mode spends more CPU time on
+the player and nearby movement. Its tablet frame cost remains unmeasured.
 
 | Scene | Frame rate |
 | --- | --- |

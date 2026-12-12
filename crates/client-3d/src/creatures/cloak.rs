@@ -4,7 +4,7 @@ use super::outfit::outerwear::{DrapeCut, DrapeHem};
 use super::{anatomy::HumanoidBody, deformation::SurfaceBinding, *};
 use bevy::asset::RenderAssetUsages;
 use bevy::render::{
-    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    mesh::{PrimitiveTopology, VertexAttributeValues},
     primitives::Aabb,
 };
 use bevy::tasks::ParallelSliceMut;
@@ -1126,7 +1126,7 @@ pub(super) fn spawn(
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; GRID * 2])
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; GRID * 2])
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices));
+    .with_inserted_indices(crate::props::compact_indices(indices, GRID * 2));
     write(&mut mesh, &points, &normals);
     super::geometry::capture_rest_positions(&mut mesh);
     let mesh = meshes.add(mesh);
@@ -8640,7 +8640,7 @@ mod tests {
             Mesh::ATTRIBUTE_POSITION,
             triangle.map(|p| (p - offset).to_array()).to_vec(),
         )
-        .with_inserted_indices(Indices::U32(vec![0, 1, 2]));
+        .with_inserted_indices(bevy::render::mesh::Indices::U32(vec![0, 1, 2]));
         let support = LayerSurface::new(&mesh, Quat::IDENTITY);
         let origin = Vec3::Y * 0.35;
         for x in [0.0, 0.0125] {
@@ -9516,6 +9516,10 @@ mod tests {
         );
         let mesh = meshes.get(&rig.mesh).unwrap();
         let points = positions(mesh);
+        assert_eq!(
+            mesh.get_index_buffer_bytes().unwrap().len(),
+            (ROWS * COLUMNS * 12 + (ROWS + COLUMNS) * 12) * std::mem::size_of::<u16>()
+        );
         let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
         else {
             panic!("cloth pigments")

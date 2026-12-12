@@ -1673,6 +1673,8 @@ pub struct Anim {
     pub quiet: bool,
     /// Skipped frames and seconds since fitting a distant idle cloak. None forces a fresh fit.
     idle_cloak_wait: Option<(u8, f32)>,
+    /// Priority scheduling age travels with the wearer across query reorderings.
+    cloak_skips: u32,
     /// Cosmetic walking expression, independent of body and outfit identity.
     pub carriage: WalkingCarriage,
     /// Play this antic from the start of the clock, for studies.
@@ -1682,6 +1684,7 @@ pub struct Anim {
 impl Anim {
     pub(crate) fn snap(&mut self, at: Vec3) {
         self.idle_cloak_wait = None;
+        self.cloak_skips = 0;
         self.last = at;
         self.speed = 0.0;
         self.contacts = WalkContacts::default();
@@ -1710,6 +1713,7 @@ impl Anim {
             rest: 1.0,
             quiet: false,
             idle_cloak_wait: None,
+            cloak_skips: 0,
             carriage: WalkingCarriage::Native,
             antic: None,
         }

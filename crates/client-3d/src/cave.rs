@@ -15,7 +15,7 @@ use bevy::{
     },
     prelude::*,
     render::{
-        mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
+        mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
         render_asset::RenderAssetUsages,
         render_resource::{
             AsBindGroup, FragmentState, RenderPipelineDescriptor, ShaderDefVal, ShaderRef,
@@ -1383,6 +1383,25 @@ impl CaveWorld {
                         amount = amount.min(limit(style));
                     }
                     if let Some(fs) = self.face_styles.get(&at) {
+                        // A worked floor's deposits add height separately. Keep
+                        // its shared joints on the support grid even when the
+                        // secondary material is sculpted. Inspect every incident
+                        // cell so the adjoining wall and cutaway agree too.
+                        if lattice.y == at.y * (2 * N) + N
+                            && (fs.cut_faces & (1 << 5) != 0 || fs.marks[5].has_surface_marks())
+                            && self.open.contains_key(&(at + IVec3::Y))
+                        {
+                            if let Some(floor) = fs.face_styles[5]
+                                .as_ref()
+                                .or_else(|| self.cell_styles.get(&at))
+                                .filter(|floor| floor.support_dir == IVec3::Y)
+                            {
+                                amount = amount.min(floor.form.displacement());
+                                if amount == 0.0 {
+                                    return 0.0;
+                                }
+                            }
+                        }
                         for face_style in fs.face_styles.iter().flatten() {
                             amount = amount.min(limit(face_style));
                         }
@@ -4896,7 +4915,9 @@ impl Builder {
                 }
             }
         }
-        let count = self.positions.len() as u32;
+        // Every triangle already owns three consecutive corners. Drawing them
+        // directly avoids allocating and uploading an identity index buffer.
+        let count = self.positions.len();
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
@@ -4904,14 +4925,13 @@ impl Builder {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners)
-        .with_inserted_indices(Indices::U32((0..count).collect()));
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners);
         // Always emit ATTRIBUTE_UV_1 so unmixed and mixed cave meshes share one
         // GPU pipeline layout (avoiding a duplicate full cave.wgsl compile).
         let mix_uvs = if self.track_mix_uv && !self.mix_uvs.is_empty() {
             self.mix_uvs
         } else {
-            vec![[0.0f32, 0.5]; count as usize]
+            vec![[0.0f32, 0.5]; count]
         };
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, mix_uvs);
         Some(mesh)

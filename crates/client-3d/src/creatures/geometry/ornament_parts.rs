@@ -14,9 +14,11 @@ pub(super) fn emit(
     let (sh, w) = (body.shoulders * b, body.waist * b);
     match ornament {
         TorsoOrnament::LacedFront { cord } => {
-            // Lacing up the front of the jerkin and a strap across it.
+            // The baldric crosses the third tie at the sternum. Seat that tie
+            // in the strap's 4 mm of ease, leaving the exposed ties raised.
             for k in 0..4 {
                 let height = 0.1 + k as f32 * 0.08;
+                let rise = if k == 2 { 0.002 } else { 0.012 };
                 fitted_ribbon(
                     &mut p.matte,
                     garment,
@@ -25,7 +27,7 @@ pub(super) fn emit(
                         (Vec2::new(0.021 * b, height + 0.014), 0.004),
                     ],
                     true,
-                    0.012,
+                    rise,
                     cord,
                 );
             }

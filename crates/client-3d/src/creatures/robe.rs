@@ -6,7 +6,7 @@
 use super::anatomy::{BootShape, HumanoidBody, LimbShape, FOOT_SCALE, HIP_SCALE, LIMB_SCALE};
 use super::*;
 use bevy::render::{
-    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    mesh::{PrimitiveTopology, VertexAttributeValues},
     primitives::Aabb,
     render_asset::RenderAssetUsages,
 };
@@ -48,6 +48,7 @@ const POSE_JOINTS: [J; 9] = [
 #[cfg(test)]
 mod art_contract_tests {
     use super::*;
+    use bevy::render::mesh::Indices;
 
     #[test]
     fn modular_robe_waist_closes_to_torso_and_tracks_torso_only_motion() {
@@ -91,6 +92,8 @@ mod art_contract_tests {
             );
             let mesh = meshes.get(&robe.mesh).unwrap();
             assert_eq!(mesh.count_vertices(), vertex_count, "fixed owned topology");
+            assert!(matches!(mesh.indices(), Some(Indices::U16(_))));
+            assert_eq!(mesh.indices().unwrap().iter().max(), Some(vertex_count - 1));
             let VertexAttributeValues::Float32x3(rendered) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {
@@ -740,6 +743,10 @@ mod art_contract_tests {
             second.mesh.id(),
             "cached appearances must not share mutable cloth"
         );
+        assert!(matches!(
+            meshes.get(&first.mesh).unwrap().indices(),
+            Some(Indices::U16(_))
+        ));
         let positions = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
             VertexAttributeValues::Float32x3(values) => values.clone(),
             _ => panic!("cloth must expose positions"),
@@ -1042,7 +1049,10 @@ impl RobeRig {
                 ]);
             }
         }
-        mesh.insert_indices(Indices::U32(indices));
+        mesh.insert_indices(crate::props::compact_indices(
+            indices,
+            start + WAIST_GRID * 2,
+        ));
         self.waist = Some(WaistJoin {
             start,
             seam: seam.try_into().unwrap(),
@@ -2774,7 +2784,7 @@ pub(super) fn spawn(
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; vertices])
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; vertices])
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices));
+    .with_inserted_indices(crate::props::compact_indices(indices, vertices));
     write_attributes(&mut mesh, &points, &normals, &trim);
     let mesh = meshes.add(mesh);
     let entity = commands

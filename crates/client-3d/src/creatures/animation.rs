@@ -139,7 +139,52 @@ fn fit_idle_cloak(anim: &mut Anim, eligible: bool, slot: bool, elapsed: f32) -> 
     true
 }
 
+/// Reserve one place for motion and proximity and the other for the longest
+/// wait among the remaining wearers. Displacing the current winner puts it
+/// back in contention for the second place. One pass, no per-frame allocation.
+#[derive(Default)]
+struct CloakSlots {
+    priority: Option<(u64, u32, Entity)>,
+    oldest: Option<(u32, Entity)>,
+}
+
+impl CloakSlots {
+    fn offer(&mut self, entity: Entity, age: u32, weight: u32) {
+        let score = (u64::from(age) + 1) * u64::from(weight);
+        let candidate = (score, age, entity);
+        let other = if self.priority.is_none_or(|best| candidate > best) {
+            self.priority.replace(candidate)
+        } else {
+            Some(candidate)
+        };
+        if let Some((_, wait, id)) = other {
+            self.oldest = self.oldest.max(Some((wait, id)));
+        }
+    }
+
+    fn fits(&self, entity: Entity, player: bool) -> bool {
+        player
+            || self.priority.is_some_and(|(_, _, id)| id == entity)
+            || self.oldest.is_some_and(|(_, id)| id == entity)
+    }
+}
+
+fn cloak_weight(anim: &Anim, at: Vec3, near: bool) -> u32 {
+    let reacting = anim.action.is_some()
+        || anim.hurt.is_some()
+        || anim.dodge.is_some()
+        || anim.dead.is_some_and(|progress| progress < 1.0)
+        || (anim.dead.is_none() && anim.fallen > 0.0);
+    let moving = anim.speed > 0.01
+        || at.distance_squared(anim.last) > 1e-6
+        || anim
+            .target_yaw
+            .is_some_and(|yaw| (yaw - anim.yaw).cos() < 0.999);
+    1 + 3 * u32::from(near) + 3 * u32::from(moving) + 7 * u32::from(reacting)
+}
+
 type AnimatedRig<'a> = (
+    Entity,
     &'a mut Rig,
     &'a mut Anim,
     &'a Transform,
@@ -185,14 +230,28 @@ pub fn animate(
     // distance from the camera; solved together once every pose is set.
     let mut wearers = Vec::new();
     let mut cloaked = 0;
-    let auto = scheduling
-        .render
-        .as_deref()
-        .is_some_and(|p| p.cloak_interval.is_none());
+    use crate::render_profile::CloakPolicy;
+    let policy = scheduling.render.as_deref().map(|p| p.cloaks);
+    let mut slots = CloakSlots::default();
+    if policy == Some(CloakPolicy::Priority) {
+        for (entity, rig, anim, root, body, parked) in &rigs {
+            if parked || rig.cloaks.is_empty() || body.is_some_and(|b| b.own) {
+                continue;
+            }
+            let near = body.zip(eye).is_some_and(|(b, eye)| {
+                eye.distance_squared(root.translation) <= (6.0 * b.height.max(1.0)).powi(2)
+            });
+            slots.offer(
+                entity,
+                anim.cloak_skips,
+                cloak_weight(anim, root.translation, near),
+            );
+        }
+    }
     let slot = *scheduling.idle_slot;
     *scheduling.idle_slot = (slot + 1) % 3;
     let mut parked_jobs = 0;
-    for (mut rig, mut anim, root, body, parked) in &mut rigs {
+    for (entity, mut rig, mut anim, root, body, parked) in &mut rigs {
         // Actor roots are unparented. Their current Transform already includes
         // this Update's interpolation; GlobalTransform still describes last frame.
         let at = root.translation;
@@ -320,7 +379,15 @@ pub fn animate(
             cloaked += 1;
             if let Some(pacing) = &scheduling.cloaks {
                 pacing.fits(ordinal)
-            } else if auto {
+            } else if policy == Some(CloakPolicy::Priority) {
+                let fit = slots.fits(entity, body.is_some_and(|b| b.own));
+                anim.cloak_skips = if fit {
+                    0
+                } else {
+                    anim.cloak_skips.saturating_add(1)
+                };
+                fit
+            } else if policy == Some(CloakPolicy::Auto) {
                 let eligible = body.zip(eye).is_some_and(|(body, eye)| {
                     !body.own && eye.distance_squared(at) > (10.0 * body.height.max(1.0)).powi(2)
                 }) && !placed
@@ -5285,6 +5352,57 @@ mod support_tests {
 #[cfg(test)]
 mod cloak_pacing_tests {
     use super::CloakPacing;
+
+    #[test]
+    fn priority_slots_follow_motion_without_starving_reordered_crowds() {
+        use super::{cloak_weight, Anim, CloakSlots, Entity, Vec3};
+        let mut app = bevy::prelude::App::new();
+        let player = app.world_mut().spawn_empty().id();
+        let ids: [Entity; 18] = std::array::from_fn(|_| app.world_mut().spawn_empty().id());
+        let mut age = [0; 18];
+        let mut count = [0; 18];
+        let mut anim = Anim::new(1, Vec3::ZERO);
+        let idle = cloak_weight(&anim, Vec3::ZERO, false);
+        let moving = cloak_weight(&anim, Vec3::X, false);
+        let close = cloak_weight(&anim, Vec3::ZERO, true);
+        anim.hit(0.0);
+        let hit = cloak_weight(&anim, Vec3::ZERO, true);
+        assert!(hit > moving && hit > close && moving > idle && close > idle);
+        for frame in 0..180 {
+            let mut slots = CloakSlots::default();
+            for j in 0..18 {
+                let i = (j + frame) % 18;
+                slots.offer(
+                    ids[i],
+                    age[i],
+                    match i {
+                        0 => hit,
+                        1 => moving,
+                        2 => close,
+                        _ => idle,
+                    },
+                );
+            }
+            assert!(slots.fits(player, true));
+            assert!(!slots.fits(player, false));
+            let mut fitted = 0;
+            for i in 0..18 {
+                if slots.fits(ids[i], false) {
+                    fitted += 1;
+                    age[i] = 0;
+                    count[i] += 1;
+                } else {
+                    age[i] += 1;
+                    assert!(age[i] < 18, "starved wearer {i}");
+                }
+            }
+            assert_eq!(fitted, 2);
+        }
+        assert!(
+            count[0] > count[1] && count[1] > count[3] && count[2] > count[3],
+            "{count:?}"
+        );
+    }
 
     #[test]
     fn idle_fit_deadlines_survive_slot_churn_and_slow_frames() {

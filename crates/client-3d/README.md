@@ -324,7 +324,7 @@ An unknown name, setting or value stops the client with an error.
 | `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and base model materials |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
-| `cloaks` | `auto` or a nonnegative integer | Desktop uses `auto`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
+| `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
 Detailed models sample grain and weave at each vertex's original position,
@@ -339,6 +339,13 @@ than ten body heights from the camera (at least ten world units). It skips
 at most two consecutive frames and fits again once 100 ms has elapsed.
 The player's cloak, nearby actors, movement, actions and reactions keep
 full-rate fitting. All poses and drape joints still advance every frame.
+
+`cloaks=priority` schedules the player's cloak every frame and at most
+two NPC wearers. One slot favors nearby actors, movement and reactions,
+weighted by frames since the last scheduled fit. The other goes to the
+remaining wearer who waited longest. Hidden rigs consume no slots.
+Use `low,cloaks=priority` to compare smoother motion against the low default.
+
 The frame report totals wearer-frames in `cloak_wearer_frames` and those
 scheduled for fitting in `cloak_fit_frames`. A scheduled fit may reuse a
 cached result. Use `full,cloaks=0` as the full-rate reference.

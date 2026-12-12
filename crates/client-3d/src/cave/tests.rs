@@ -2,6 +2,68 @@ use super::*;
 use bevy::render::mesh::VertexAttributeValues;
 
 #[test]
+fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
+    for mixed in [false, true] {
+        let mut rock = if mixed {
+            Builder::mixed()
+        } else {
+            Builder::default()
+        };
+        // The shared edge has distinct normals, cutaway owners and light coverage.
+        rock.owner = [1.0, 2.0];
+        rock.tri_colored_mixed(
+            [Vec3::ZERO, Vec3::X, Vec3::Y],
+            [Vec3::X, Vec3::Y, Vec3::Z],
+            [[0.0, 0.2], [0.5, 0.3], [1.0, 0.4]],
+        );
+        rock.owner = [3.0, 4.0];
+        rock.coverage = Appearance::Remembered;
+        rock.tri_colored(
+            [Vec3::X, Vec3::ZERO, Vec3::Z],
+            [Vec3::ONE, Vec3::Z, Vec3::Y],
+        );
+        let corners = [
+            (
+                Mesh::ATTRIBUTE_POSITION,
+                VertexAttributeValues::Float32x3(rock.positions.clone()),
+            ),
+            (
+                Mesh::ATTRIBUTE_NORMAL,
+                VertexAttributeValues::Float32x3(rock.normals.clone()),
+            ),
+            (
+                Mesh::ATTRIBUTE_COLOR,
+                VertexAttributeValues::Float32x4(rock.colors.clone()),
+            ),
+            (
+                Mesh::ATTRIBUTE_UV_0,
+                VertexAttributeValues::Float32x2(rock.owners.clone()),
+            ),
+            (
+                Mesh::ATTRIBUTE_UV_1,
+                VertexAttributeValues::Float32x2(if mixed {
+                    rock.mix_uvs.clone()
+                } else {
+                    vec![[0.0, 0.5]; 6]
+                }),
+            ),
+        ];
+        let mesh = rock.finish().unwrap();
+        assert_eq!(mesh.primitive_topology(), PrimitiveTopology::TriangleList);
+        assert_eq!(mesh.count_vertices(), 6);
+        for (attribute, expected) in corners {
+            assert_eq!(
+                mesh.attribute(attribute).unwrap().get_bytes(),
+                expected.get_bytes(),
+                "mixed={mixed} attribute={}",
+                attribute.name
+            );
+        }
+        assert!(mesh.get_index_buffer_bytes().is_none());
+    }
+}
+
+#[test]
 fn concept_silhouettes_fit_wall_feet_and_travel_lanes() {
     use tor_client_common::atmosphere::ResolvedFace;
     use tor_protocol::{AtmosphereView, DecorationCoverage, DecorationRuleView, FaceSelector};
@@ -2109,7 +2171,29 @@ fn blended_wall_relief_uses_both_materials_in_all_contact_recipes() {
             assert_ne!(build(true), build(false), "{key:?}");
         }
     }
-    assert_eq!(heroes.len(), 15);
+    assert_eq!(
+        heroes,
+        std::collections::BTreeSet::from([
+            HeroPair::StoneEarth,
+            HeroPair::BasaltIce,
+            HeroPair::WoodEarth,
+            HeroPair::AncientSand,
+            HeroPair::LimestoneBasalt,
+            HeroPair::MetalIce,
+            HeroPair::SewerEarth,
+            HeroPair::SewerStone,
+            HeroPair::FungalStone,
+            HeroPair::ObsidianIce,
+            HeroPair::SewerOutfall,
+            HeroPair::RootedStone,
+            HeroPair::MineGeode,
+            HeroPair::MineFall,
+            HeroPair::ThawVent,
+            HeroPair::MegalithIce,
+            HeroPair::MegalithEarth,
+            HeroPair::MegalithRoots,
+        ])
+    );
     assert_eq!(automatic.len(), 4);
 }
 
@@ -3413,6 +3497,9 @@ fn deposits_cross_incised_paving_and_stop_at_a_grate() {
         // Measure the vertical change at the same rendered vertex before/after
         // a grate pins the shared edge, preserving that underlying displacement.
         let relief = cave.floor_relief(style, left, edge);
+        // Use the displaced joint, not the nearest point to the flat grid.
+        // A subdivided engraving inside one tile may be closer to the latter.
+        let base = edge + displacement(edge) * form.displacement();
         let joint = |cave: &mut CaveWorld, cell| {
             let mut mesh = Builder::default();
             cave.face(&mut mesh, cell, IVec3::Y, Vec3::ONE, style);
@@ -3420,18 +3507,21 @@ fn deposits_cross_incised_paving_and_stop_at_a_grate() {
                 .iter()
                 .map(|p| Vec3::from_array(*p))
                 .min_by(|a, b| {
-                    let planar_distance = |p: Vec3| (p.x - edge.x).powi(2) + (p.z - edge.z).powi(2);
+                    let planar_distance = |p: Vec3| (p.x - base.x).powi(2) + (p.z - base.z).powi(2);
                     planar_distance(*a).total_cmp(&planar_distance(*b))
                 })
                 .unwrap()
         };
         let moved = cells.map(|c| joint(&mut cave, c));
-        if form == CaveForm::Coursed {
-            assert!(moved
-                .iter()
-                .all(|p| (*p - edge - Vec3::Y * offset).length() < 0.003));
-        }
-        assert!((moved[0] - moved[1]).length() < 0.003);
+        let target = base.with_y(edge.y + offset);
+        assert!(
+            moved.iter().all(|p| p.distance(target) < 0.003),
+            "{host:?} joint misses support {target:?}: {moved:?}"
+        );
+        assert!(
+            (moved[0] - moved[1]).length() < 0.003,
+            "{host:?}: {moved:?}"
+        );
         cave.face_styles.get_mut(&right).unwrap().marks[5].add("relief.grate");
         for (cell, before) in cells.into_iter().zip(moved) {
             let pinned = joint(&mut cave, cell);
