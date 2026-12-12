@@ -806,6 +806,57 @@ fn attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact(
 }
 
 #[test]
+fn attack_capture_builds_reference_views_only_for_cued_listeners() {
+    // No footprints are recorded, so every listener is reached: one hears the
+    // attacker, one sees it from beyond hearing, and one has no cue at all.
+    let mut game = Game::region_corridor(42, 7, crate::test_creatures::content());
+    let source = corridor_actor(&mut game, 1, 3, false);
+    let hears = corridor_actor(&mut game, 1, 5, true);
+    let sees = corridor_actor(&mut game, 1, 11, true);
+    let target = corridor_actor(&mut game, 5, 6, false);
+    let unaware = corridor_actor(&mut game, 7, 6, true);
+    let (source_at, target_at) = (game.actors[&source].location, game.actors[&target].location);
+    let seen = |listener| {
+        game.observe_actor_references(listener)
+            .unwrap()
+            .visible_actors
+            .iter()
+            .find(|row| row.id == source)
+            .and_then(|row| row.disclosure.reference())
+    };
+    let heard = |listener| {
+        game.attack_sound_alert(listener, source_at, Some(target_at))
+            .unwrap()
+    };
+    assert_eq!(heard(sees), None, "positive fixture: beyond hearing");
+    assert!(seen(sees).is_some(), "positive fixture: within sight");
+    assert_eq!((heard(unaware), seen(unaware)), (None, None));
+    let expected = vec![
+        (hears, Some(source_at), seen(hears)),
+        (sees, None, seen(sees)),
+    ];
+    assert!(expected[0].2.is_some());
+    let before = crate::diagnostics::work_counts();
+    let witness = game.capture_attack_awareness(source, target).unwrap();
+    let after = crate::diagnostics::work_counts();
+    let cues: Vec<_> = witness
+        .cues
+        .iter()
+        .map(|cue| (cue.listener, cue.alert, cue.reference))
+        .collect();
+    assert_eq!(cues, expected);
+    assert_eq!(
+        after.attack_listeners_unaffected,
+        before.attack_listeners_unaffected
+    );
+    assert_eq!(
+        after.actor_reference_vectors - before.actor_reference_vectors,
+        2,
+        "only the two cued listeners need their whole reference view"
+    );
+}
+
+#[test]
 fn skipped_attack_listener_keeps_natural_rest_and_authoritative_replay_equivalent() {
     let mut optimized = Game::region_corridor(42, 7, crate::test_creatures::content());
     let source = corridor_actor(&mut optimized, 1, 3, false);

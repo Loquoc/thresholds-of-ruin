@@ -2446,10 +2446,22 @@ glibc it was slower (AI command p50 +10.9%, player cycle +9.3%, projection
 roughly doubled), because frees from another thread return memory to the
 arena the command thread then cannot reuse locally. With jemalloc the same
 change gave −18.4% AI command and −16.3% player cycle against glibc without it.
-Neither is adopted: a different global allocator is a new runtime dependency,
-which needs the maintainer's authorization, and the reclaim thread only pays
-with such an allocator. jemalloc does not support the MSVC Windows target, so
-a portable choice would be mimalloc, which needs its own measurement.
+jemalloc does not support the MSVC Windows target, so mimalloc (`0.1.52`,
+default features off, installed as the server library's `#[global_allocator]`)
+was measured as the portable candidate. A later four-round run alternated all
+five arms in each round against the same glibc base:
+
+| Variant | AI command p50 / p95 | Player cycle p50 / p95 | Workload p50 |
+| --- | ---: | ---: | ---: |
+| jemalloc | −13.6% / −13.1% | −15.4% / −7.6% | −13.6% |
+| mimalloc | −12.8% / −16.6% | −14.1% / −19.0% | −14.3% |
+| mimalloc and reclaim thread | −18.9% / −15.6% | −17.7% / −21.3% | −19.1% |
+| jemalloc and reclaim thread | −21.4% / −25.4% | −21.7% / −24.1% | −24.2% |
+
+mimalloc also cut projection p50 by 21%, against 5% for jemalloc. Neither
+allocator nor the reclaim thread is adopted: a different global allocator is a
+new runtime dependency, which needs the maintainer's authorization, and the
+reclaim thread only pays with such an allocator.
 
 ### Control contacts and changed-actor frames
 
@@ -2483,6 +2495,32 @@ collected, the loop fell from 6.67B to 6.46B instructions (−3.2%): control
 contacts from 0.24B to 0.14B, the mutation frame from 0.19B to 0.12B and the
 settle step from 0.56B to 0.46B. These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
+### Attack listeners and route rows
+
+Two further exact changes were compared with
+`scripts/perf_compare.py f01377c --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.667 / 1.149 ms | 0.655 / 1.137 ms (−1.8% / −1.1%) |
+| Player cycle | 320 | 171.4 / 198.5 ms | 167.8 / 195.7 ms (−2.1% / −1.4%) |
+| Workload | 5 | 10,848 / 11,235 ms | 10,714 / 10,941 ms (−1.2% / −2.6%) |
+
+Actor reference vectors fell from 283,575 to 36,220 and their rows from
+596,957 to 80,280. Every other work count was equal. The changes are:
+
+- **Attack listeners.** Each strike asks every listener its footprint does not
+  exclude whether it heard the attack or sees the attacker. That needed only
+  the attacker's own reference, but each listener built its whole reference
+  view first. The attacker's reference is now read on its own from the same
+  scene and classification, and only a listener that heard or saw the attack
+  builds the full view for its other cues.
+- **Route rows.** A route search reads each visited cell's six edges once. A
+  cell's edges are adjacent in the edge map's key order, so one ordered range
+  over the cell's region bucket now replaces six lookups through the region
+  and chunk directories.
 
 ### Population checkpoint size regression
 

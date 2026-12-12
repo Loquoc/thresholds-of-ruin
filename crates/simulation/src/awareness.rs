@@ -869,15 +869,20 @@ impl Game {
             // Prefer the heard source point; an impact-only witness learns just
             // that point, never the remote attacker's current position.
             let alert = self.attack_sound_alert(listener, source_at, impact_at)?;
-            let view = self.observe_actor_references(listener)?;
-            let reference = view
-                .visible_actors
-                .iter()
-                .find(|actor| actor.id == source)
-                .and_then(|actor| actor.disclosure.reference());
+            // The source's own reference decides whether this listener has a
+            // cue; only a cued listener needs its whole reference view.
+            let snapshot = self.scene_snapshot_shared(listener)?;
+            let projection = snapshot.classified_actors(self, listener)?;
+            let reference = self.projected_actor_reference(
+                listener,
+                source,
+                snapshot.projection_cells(),
+                &projection,
+            );
             if alert.is_none() && reference.is_none() {
                 continue;
             }
+            let view = self.observe_actor_references_in_snapshot(listener, &snapshot)?;
             if cues.len() >= MAX_CONTACTS {
                 return Err(GameError::InvalidLocation);
             }

@@ -203,7 +203,7 @@ impl ProjectedCells {
 
 /// One remembered edge as a route reads it: whether it lands on a known open
 /// cell is fixed for the search, because the knowledge it borrows cannot change.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RowEdge {
     to: Location,
     rotation: u8,
@@ -387,17 +387,36 @@ impl<'a> RouteSearch<'a> {
         if let Some(row) = self.rows.borrow().get(&at) {
             return row[index];
         }
-        let row = DIRECTIONS.map(|direction| self.read_edge(at, direction));
+        let row = self.read_row(at);
         self.rows.borrow_mut().insert(at, row);
         row[index]
     }
 
+    /// Every [`DIRECTIONS`] edge leaving `at`, as [`Self::read_edge`] reads
+    /// each. A cell's edges are adjacent in key order, since `North` is the
+    /// least direction, so one ordered range replaces a lookup per direction.
+    fn read_row(&self, at: Location) -> Row {
+        let mut row = [None; DIRECTIONS.len()];
+        let Some(bucket) = self.knowledge.edges.region(at.region) else {
+            return row;
+        };
+        let leaving = bucket
+            .range((at, Direction::North)..)
+            .take_while(|((from, _), _)| *from == at);
+        for (&(_, direction), &edge) in leaving {
+            if let Some(index) = DIRECTIONS.iter().position(|known| *known == direction) {
+                row[index] = self.row_edge(edge);
+            }
+        }
+        row
+    }
+
     fn read_edge(&self, at: Location, direction: Direction) -> Option<RowEdge> {
-        let (to, rotation) = self
-            .knowledge
-            .edges
-            .get(&(at, direction))?
-            .traversable(self.flying)?;
+        self.row_edge(*self.knowledge.edges.get(&(at, direction))?)
+    }
+
+    fn row_edge(&self, edge: KnownEdge) -> Option<RowEdge> {
+        let (to, rotation) = edge.traversable(self.flying)?;
         Some(RowEdge {
             to,
             rotation,
@@ -1497,5 +1516,79 @@ mod refresh_tests {
             routes += 1;
         }
         assert!(routes > 20, "{routes}");
+    }
+}
+
+#[cfg(test)]
+mod row_tests {
+    use super::*;
+    use std::num::NonZeroU64;
+    use tor_world::RegionId;
+
+    const ALL: [Direction; 10] = [
+        Direction::North,
+        Direction::East,
+        Direction::South,
+        Direction::West,
+        Direction::NorthEast,
+        Direction::SouthEast,
+        Direction::SouthWest,
+        Direction::NorthWest,
+        Direction::Up,
+        Direction::Down,
+    ];
+
+    fn at(region: u64, x: i32) -> Location {
+        Location {
+            region: RegionId(region),
+            position: Position { x, y: 1, z: 0 },
+        }
+    }
+
+    #[test]
+    fn a_cells_ranged_row_matches_each_directions_own_edge() {
+        let mut game = Game::region_corridor(42, 2, crate::test_creatures::content());
+        let actor = game
+            .spawn_actor(at(1, 2), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        assert!(!game.actors[&actor].locomotion().flying);
+        assert!(ALL.iter().all(|d| Direction::North <= *d));
+        // The middle cell sits on a chunk's last column; its neighbours, the
+        // next chunk's first column and the same position in another region
+        // all carry edges too, so a range must stop exactly at its own.
+        let middle = at(1, 15);
+        let around = [at(1, 14), at(1, 16), at(2, 15)];
+        let mut knowledge = Navigation::default();
+        knowledge.cells.insert(at(1, 14), false);
+        knowledge.cells.insert(at(1, 16), true);
+        knowledge.cells.insert(at(2, 15), false);
+        for (index, direction) in ALL.into_iter().enumerate() {
+            for (from, to) in [(middle, around[index % 3]), (around[index % 3], middle)] {
+                knowledge.edges.insert(
+                    (from, direction),
+                    KnownEdge {
+                        destination: to,
+                        rotation: (index % 4) as u8,
+                        requires_flight: direction == Direction::Down,
+                    },
+                );
+            }
+        }
+        knowledge.cells.insert(middle, false);
+        game.navigation
+            .insert(actor, tor_world::Shared::new(knowledge));
+        let search = game.route_search(actor).unwrap();
+        for cell in [middle, around[0], around[1], around[2], at(1, 3), at(3, 15)] {
+            let expected = DIRECTIONS.map(|direction| search.read_edge(cell, direction));
+            assert_eq!(search.read_row(cell), expected, "{cell:?}");
+        }
+        // Positive witnesses: open, solid, unknown and flight-only edges.
+        let row = search.read_row(middle);
+        assert!(row[0].is_some_and(|edge| edge.open && edge.to == at(1, 14)));
+        assert!(row[1].is_some_and(|edge| !edge.open && edge.to == at(1, 16)));
+        assert!(row[2].is_some_and(|edge| edge.open && edge.to == at(2, 15)));
+        assert!(row[4].is_some(), "Up is traversable without flight");
+        assert_eq!(row[5], None, "Down requires flight");
+        assert!(search.read_row(at(1, 3)).iter().all(Option::is_none));
     }
 }
