@@ -334,20 +334,15 @@ impl Game {
         let Some(changes) = self.changes_since_base(&previous.base, []) else {
             return BTreeSet::new();
         };
-        let view = self.footprint_view();
-        previous
-            .unchanged
+        let waiting = previous.unchanged.iter().copied().filter(|&owner| {
+            self.waiting_preparation_target(owner)
+                .is_some_and(|target| !changes.observers.contains(&target))
+        });
+        // A changed owner, carrier or selection fails the footprint's own
+        // stamp, body region or selection check.
+        self.footprint_view()
+            .excluded(waiting, &changes.regions)
             .iter()
-            .copied()
-            .filter(|&owner| {
-                self.waiting_preparation_target(owner)
-                    .is_some_and(|target| {
-                        // A changed owner, carrier or selection fails the
-                        // footprint's own stamp, body region or selection check.
-                        !changes.observers.contains(&target)
-                            && view.excludes(owner, &changes.regions)
-                    })
-            })
             .collect()
     }
 

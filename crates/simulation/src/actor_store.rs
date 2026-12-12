@@ -301,6 +301,10 @@ impl ActorStore {
     pub(crate) fn mutation_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
         self.mutations.stamp(id)
     }
+    /// Every present actor's publication stamp, in identity order.
+    pub(crate) fn mutation_stamp_table(&self) -> &BTreeMap<ActorId, MutationStamp> {
+        self.mutations.stamp_table()
+    }
     /// Names the latest actor publication; see the mutation ledger's head.
     pub(crate) fn publication_head(&self) -> Option<MutationStamp> {
         self.mutations.head()

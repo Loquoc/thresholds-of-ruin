@@ -149,6 +149,11 @@ impl<K: Ord + Copy, D: MutationChange> MutationLedger<K, D> {
         self.stamps.get(id).copied()
     }
 
+    /// Every present entity's stamp, in key order.
+    pub(crate) fn stamp_table(&self) -> &BTreeMap<K, MutationStamp> {
+        &self.stamps
+    }
+
     /// The latest publication's identity, as described on the `head` field.
     pub(crate) fn head(&self) -> Option<MutationStamp> {
         self.head

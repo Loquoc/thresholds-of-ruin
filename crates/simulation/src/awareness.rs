@@ -463,21 +463,21 @@ impl Game {
         let Some(scope) = self.changes_since_base(&old.base, []) else {
             return BTreeSet::new();
         };
-        let view = self.footprint_view();
-        observers
+        let unchanged = observers
             .iter()
             .zip(personal)
             .filter(|(observer, witness)| {
-                // Personal witnesses exist only for observers that were
-                // eligible then, so a newly eligible observer is reconciled.
+                // Personal witnesses exist only for observers that were eligible
+                // then, so a newly eligible observer is reconciled.
                 old.personal
-                        .binary_search_by_key(*observer, |old| old.observer)
-                        .is_ok_and(|index| old.personal[index] == **witness)
-                    // A changed observer, carrier or selection fails the
-                    // footprint's own stamp, body region or selection check.
-                    && view.excludes(**observer, &scope.regions)
-            })
-            .map(|(observer, _)| *observer)
+                    .binary_search_by_key(*observer, |old| old.observer)
+                    .is_ok_and(|index| old.personal[index] == **witness)
+            });
+        // A changed observer, carrier or selection fails the footprint's own
+        // stamp, body region or selection check.
+        self.footprint_view()
+            .excluded(unchanged.map(|(observer, _)| *observer), &scope.regions)
+            .iter()
             .collect()
     }
 
@@ -842,21 +842,15 @@ impl Game {
         let mut reached = BTreeSet::new();
         self.extend_body_regions(source, &mut reached);
         reached.extend(impact_at.map(|at| at.region));
-        let unreached: BTreeSet<_> = {
-            let view = self.footprint_view();
-            self.combat
-                .ai
-                .keys()
-                .copied()
-                .filter(|listener| view.excludes(*listener, &reached))
-                .collect()
-        };
+        let unreached = self
+            .footprint_view()
+            .excluded(self.combat.ai.keys().copied(), &reached);
         let mut cues = Vec::new();
         for listener in self.combat.ai.keys().copied() {
             if listener == source || !self.awareness_eligible(listener) {
                 continue;
             }
-            if unreached.contains(&listener) {
+            if unreached.contains(listener) {
                 #[cfg(debug_assertions)]
                 crate::diagnostics::uncounted(|| {
                     let alert = self.attack_sound_alert(listener, source_at, impact_at);

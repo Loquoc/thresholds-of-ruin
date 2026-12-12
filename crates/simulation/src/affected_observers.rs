@@ -36,6 +36,109 @@ impl ObserverFootprints {
 struct FootprintIndex {
     generation: Option<Generation>,
     entries: BTreeMap<ActorId, Footprint>,
+    /// Each region's observers whose footprint contains it: exactly the
+    /// inverse of `entries`, changed only with it.
+    by_region: BTreeMap<RegionId, BTreeSet<ActorId>>,
+}
+
+impl FootprintIndex {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.by_region.clear();
+    }
+
+    fn remove(&mut self, observer: ActorId) {
+        let Some(old) = self.entries.remove(&observer) else {
+            return;
+        };
+        for region in old.regions.iter() {
+            let observers = self
+                .by_region
+                .get_mut(region)
+                .expect("indexed footprint region");
+            assert!(observers.remove(&observer), "indexed footprint observer");
+            if observers.is_empty() {
+                self.by_region.remove(region);
+            }
+        }
+    }
+
+    fn insert(&mut self, observer: ActorId, footprint: Footprint) {
+        // Most refreshes keep the same regions: only the stamp and selection
+        // change, and the region index is already right.
+        if let Some(old) = self.entries.get_mut(&observer) {
+            if old.regions == footprint.regions {
+                *old = footprint;
+                return;
+            }
+        }
+        self.remove(observer);
+        for region in footprint.regions.iter() {
+            self.by_region.entry(*region).or_default().insert(observer);
+        }
+        self.entries.insert(observer, footprint);
+    }
+
+    /// Observers whose footprint contains any of `regions`, ascending.
+    fn touching(&self, regions: &BTreeSet<RegionId>) -> Vec<ActorId> {
+        let mut observers: Vec<ActorId> = regions
+            .iter()
+            .filter_map(|region| self.by_region.get(region))
+            .flatten()
+            .copied()
+            .collect();
+        observers.sort_unstable();
+        observers.dedup();
+        observers
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_inverse(&self) {
+        let mut expected: BTreeMap<RegionId, BTreeSet<ActorId>> = BTreeMap::new();
+        for (observer, entry) in &self.entries {
+            for region in entry.regions.iter() {
+                expected.entry(*region).or_default().insert(*observer);
+            }
+        }
+        assert_eq!(
+            self.by_region, expected,
+            "footprint region index is the inverse of entries"
+        );
+    }
+}
+
+/// Visits one ordered map at ascending keys, stepping forward a few entries
+/// before seeking afresh, so dense and sparse key sequences both stay cheap.
+struct OrderedProbe<'m, V> {
+    map: &'m BTreeMap<ActorId, V>,
+    iter: std::collections::btree_map::Range<'m, ActorId, V>,
+    next: Option<(&'m ActorId, &'m V)>,
+}
+
+impl<'m, V> OrderedProbe<'m, V> {
+    fn new(map: &'m BTreeMap<ActorId, V>) -> Self {
+        let mut iter = map.range(..);
+        let next = iter.next();
+        Self { map, iter, next }
+    }
+
+    /// The value at `key`; keys must not decrease between calls.
+    fn get(&mut self, key: ActorId) -> Option<&'m V> {
+        for _ in 0..4 {
+            match self.next {
+                Some((at, _)) if *at < key => self.next = self.iter.next(),
+                _ => break,
+            }
+        }
+        if matches!(self.next, Some((at, _)) if *at < key) {
+            self.iter = self.map.range(key..);
+            self.next = self.iter.next();
+        }
+        match self.next {
+            Some((at, value)) if *at == key => Some(value),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +152,20 @@ struct Footprint {
     stamp: MutationStamp,
     selected: bool,
     regions: Arc<BTreeSet<RegionId>>,
+}
+
+/// Observers a footprint view excluded, in identity order.
+#[derive(Debug, Default)]
+pub(crate) struct Excluded(Vec<ActorId>);
+
+impl Excluded {
+    pub(crate) fn contains(&self, observer: ActorId) -> bool {
+        self.0.binary_search(&observer).is_ok()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = ActorId> + '_ {
+        self.0.iter().copied()
+    }
 }
 
 /// What changed since a base, localized to regions where possible.
@@ -82,11 +199,66 @@ pub(crate) struct FootprintView<'a> {
 }
 
 impl FootprintView<'_> {
+    /// The members of `candidates` that [`FootprintView::excludes`] excludes
+    /// from `regions`, found together: one pass over the entries and actor
+    /// stamps in identity order, and the region index instead of each
+    /// footprint's regions. Only an observer that was not hallucinating has an
+    /// entry, and every actor edit renews its stamp, so a matching stamp
+    /// proves it still is not. Debug builds compare it with `excludes`.
+    pub(crate) fn excluded(
+        &self,
+        candidates: impl IntoIterator<Item = ActorId>,
+        regions: &BTreeSet<RegionId>,
+    ) -> Excluded {
+        let mut candidates: Vec<ActorId> = candidates.into_iter().collect();
+        if !candidates.is_sorted() {
+            candidates.sort_unstable();
+        }
+        candidates.dedup();
+        let mut excluded = Vec::with_capacity(candidates.len());
+        if self.current {
+            let touching = self.index.touching(regions);
+            let mut touching = touching.iter().copied().peekable();
+            let mut entries = OrderedProbe::new(&self.index.entries);
+            let mut stamps = OrderedProbe::new(self.game.actors.mutation_stamp_table());
+            let selected = self.game.combat.selected;
+            for &observer in &candidates {
+                while touching.next_if(|other| *other < observer).is_some() {}
+                if touching.peek() == Some(&observer) {
+                    continue;
+                }
+                let Some(entry) = entries.get(observer) else {
+                    continue;
+                };
+                if stamps.get(observer) == Some(&entry.stamp)
+                    && entry.selected == (selected == Some(observer))
+                {
+                    excluded.push(observer);
+                }
+            }
+        }
+        #[cfg(debug_assertions)]
+        crate::diagnostics::uncounted(|| {
+            let expected: Vec<ActorId> = candidates
+                .iter()
+                .copied()
+                .filter(|observer| self.excludes(*observer, regions))
+                .collect();
+            assert_eq!(
+                excluded, expected,
+                "batched footprint exclusion is canonical"
+            );
+        });
+        Excluded(excluded)
+    }
+
     /// Whether `observer`'s recorded footprint proves that nothing in
     /// `regions` can reach its perception. False whenever that is unproven:
     /// without a current entry, for a hallucinating observer, whose
     /// projection follows its clock, and across planes, whose perception
     /// reaches actors outside footprints.
+    /// The canonical per-observer check behind [`FootprintView::excluded`].
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn excludes(&self, observer: ActorId, regions: &BTreeSet<RegionId>) -> bool {
         self.current
             && self.index.entries.get(&observer).is_some_and(|entry| {
@@ -109,11 +281,13 @@ impl Game {
         let Some(scope) = self.change_scope(before) else {
             return observers.to_vec();
         };
-        let view = self.footprint_view();
+        let excluded = self
+            .footprint_view()
+            .excluded(observers.iter().copied(), &scope.regions);
         observers
             .iter()
             .copied()
-            .filter(|id| scope.observers.contains(id) || !view.excludes(*id, &scope.regions))
+            .filter(|id| scope.observers.contains(id) || !excluded.contains(*id))
             .collect()
     }
 
@@ -130,6 +304,14 @@ impl Game {
             let Some(stamp) = self.actors.mutation_stamp(&observer) else {
                 continue;
             };
+            // A hallucinating observer's projection follows its clock, so it
+            // keeps no footprint.
+            if self.actors.get(&observer).is_some_and(|actor| {
+                crate::hallucination_clock::hallucination_instance(actor).is_some()
+            }) {
+                noted.push((observer, stamp, None));
+                continue;
+            }
             let regions = self
                 .scene_snapshot_shared(observer)?
                 .footprint_regions(self);
@@ -137,15 +319,15 @@ impl Game {
         }
         let mut index = self.lifecycle.footprints.lock();
         if index.generation.as_ref() != Some(&generation) {
-            index.entries.clear();
+            index.clear();
             index.generation = Some(generation);
         }
         for (observer, stamp, regions) in noted {
             let Some(regions) = regions else {
-                index.entries.remove(&observer);
+                index.remove(observer);
                 continue;
             };
-            index.entries.insert(
+            index.insert(
                 observer,
                 Footprint {
                     stamp,
@@ -154,6 +336,8 @@ impl Game {
                 },
             );
         }
+        #[cfg(debug_assertions)]
+        index.assert_inverse();
         Ok(())
     }
 

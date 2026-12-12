@@ -282,7 +282,13 @@ The phases are ordered, rather than independent operations to rearrange:
    or hearing reaches. Planes, a hallucinating observer and a stale or missing
    footprint prove nothing unaffected. A skipped observer would bind no receipt and keep its
    scene, validation result and navigation inputs. Debug builds still run every
-   skipped observer's duties and assert exactly that. Participant receipts for
+   skipped observer's duties and assert exactly that. The footprint index also
+   maps each region to the observers whose footprint contains it, changed only
+   together with the entries. Each skip decision (here, in awareness and in
+   preparation reuse) checks all its candidates in one pass in identity order,
+   alongside the footprint entries, actor stamps and actors, and reads the
+   changed regions' observers from that map. Debug builds compare every such
+   pass with the per-observer check and the map with the entries. Participant receipts for
    appended events are sealed first, so binding never depends on which
    observers were recorded.
 4. **Validate and refresh.** Validate old and candidate projections for the

@@ -2358,6 +2358,45 @@ instructions per lookup over 1.06M lookups. The scheduler fell from 0.33B to
 below callgrind's 0.1% listing threshold. These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Footprint region index and batched exclusion
+
+The awareness and preparation skip checks were compared with
+`scripts/perf_compare.py d31466e --case active-mobs --rounds 5 --order balanced`
+on December 12, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.713 / 1.198 ms | 0.692 / 1.181 ms (−3.0% / −1.4%) |
+| Player command | 320 | 2.006 / 7.219 ms | 1.999 / 6.942 ms (−0.3% / −3.8%) |
+| Player cycle | 320 | 182.1 / 211.3 ms | 175.3 / 204.8 ms (−3.7% / −3.1%) |
+| Workload | 5 | 11,536 / 11,898 ms | 11,193 / 11,647 ms (−3.0% / −2.1%) |
+
+Every gameplay and work count matched, including the unaffected preparation
+owners (736,291), attack listeners (510,325) and awareness observers (277,021). The shared footprint index now
+also maps each region to the observers whose footprint touches it, and a caller
+asks once for every candidate's skip decision instead of once per candidate
+(see the [simulation cycle](../architecture/simulation-cycle.md)). The batched
+check walks the sorted candidates alongside the observers touching the changed
+regions, the index entries and the actor store's mutation stamps. Observers that
+are hallucinating no longer get an index entry, so a matching stamp alone shows
+the observer is unchanged and the check needs no actor lookup. Debug builds
+compare each batched answer with the per-observer check and verify the region
+map against the entries.
+
+Under callgrind on the 16-step bench with only the per-command AI loop
+collected, the loop fell from 6.86B to 6.67B instructions (−2.7%). The
+per-observer check had cost 0.28B over 640K calls, mostly in three map lookups;
+the region overlap test itself was about 0.045B, so a region map alone would
+have saved little. Attack awareness fell from 0.44B to 0.37B, the affected
+observer query from 0.18B to 0.12B and awareness reconciliation from 0.67B to
+0.65B; preparation availability stayed at 0.29B. A first version that dropped
+the callers' cheaper filters checked 594K more candidates and was slower, and
+refreshing an entry whose regions had not changed now leaves the region map
+alone. No TLA+ model was added: the skip rule and its soundness across game
+copies are unchanged, and the region map changes only together with the
+entries, under the same lock. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
 ### Population checkpoint size regression
 
 The deterministic
