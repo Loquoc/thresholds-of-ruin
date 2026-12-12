@@ -615,9 +615,12 @@ Escape declines this paid choice without refund; Escape in an ordinary item or
 direction picker before submission is free. The choice is restored from server
 state on reconnect. Selection clears on changed observations or control loss.
 Only the owning player sees the choice and explicitly learned instance charges;
-spectators see neither. Floor and inventory labels show a last learned count
-for that item, not a new reading when the item is picked up. `#release` gives up actor control, `R` removes an accessory,
-and `Z` opens the ability menu.
+spectators see neither. Floor and inventory labels show the last learned count
+for that item, not a new reading when the item is picked up. A single device
+announced underfoot also shows its last-known count, if learned. If several
+objects are underfoot, the move message still just reports a pile.
+`#release` gives up actor control, `R` removes an accessory, and `Z` opens the
+ability menu.
 
 ### Saved screenshot acceptance
 

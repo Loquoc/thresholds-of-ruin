@@ -163,20 +163,18 @@ pub(crate) fn outcome_observation_keyed(
         for item in rows.items.get(&cell.location).into_iter().flatten() {
             #[cfg(test)]
             record_work(|work| work.emitted_rows += 1);
+            let last_known_charges = remembered_ground_charge(&charges, item);
             if at_feet {
                 underfoot.items.push(p::OutcomeUnderfootItem {
                     name: underfoot_name(item.presentation.as_ref(), &item.name),
                     quantity: item.quantity,
+                    last_known_charges,
                 });
             }
             ground_items.push(p::OutcomeGroundName {
                 id: targets.item(item.id),
                 name: p::OutcomeName {
-                    last_known_charges: item
-                        .presentation
-                        .is_none()
-                        .then(|| charges.get(&item.id).copied())
-                        .flatten(),
+                    last_known_charges,
                     ..ground_name(item.presentation.as_ref(), &item.name)
                 },
             });
@@ -188,6 +186,7 @@ pub(crate) fn outcome_observation_keyed(
                 underfoot.items.push(p::OutcomeUnderfootItem {
                     name: underfoot_name(object.presentation.as_ref(), &object.appearance.name),
                     quantity: 1,
+                    last_known_charges: None,
                 });
             }
             ground_items.push(p::OutcomeGroundName {

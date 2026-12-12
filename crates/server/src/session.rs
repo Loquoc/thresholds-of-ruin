@@ -1188,10 +1188,17 @@ impl Service {
                 if role == AccessRole::Spectator {
                     for fact in &mut facts.facts {
                         if let OutcomeFact::OwnAction {
-                            name: Some(name), ..
+                            name, underfoot, ..
                         } = fact
                         {
-                            name.last_known_charges = None;
+                            if let Some(name) = name {
+                                name.last_known_charges = None;
+                            }
+                            if let Some(contents) = underfoot {
+                                for item in &mut contents.items {
+                                    item.last_known_charges = None;
+                                }
+                            }
                         }
                     }
                 }

@@ -795,6 +795,16 @@ fn effect_frame_anchors(
     anchors
 }
 
+fn remembered_ground_charge(
+    charges: &std::collections::BTreeMap<s::ItemId, u16>,
+    item: &s::GroundItemView,
+) -> Option<u16> {
+    if !item.identified || item.presentation.is_some() {
+        return None;
+    }
+    charges.get(&item.id).copied()
+}
+
 #[cfg(test)]
 pub(crate) fn observation(
     view: s::Observation,
@@ -1175,10 +1185,8 @@ pub(crate) fn observation_keyed(
             .filter(|item| item.location == cell.location)
         {
             let id = targets.item(item.id);
-            if item.identified && item.presentation.is_none() {
-                if let Some(&charges) = remembered_charges.get(&item.id) {
-                    remembered_charge_facts.insert(id, charges);
-                }
+            if let Some(charges) = remembered_ground_charge(&remembered_charges, item) {
+                remembered_charge_facts.insert(id, charges);
             }
             ground_items.push(p::GroundItemView {
                 presentation: item.presentation.as_ref().map(object_presentation),

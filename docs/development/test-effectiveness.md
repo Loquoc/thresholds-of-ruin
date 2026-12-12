@@ -67,6 +67,13 @@ charge count changes to distinguish the old Identify entry from live knowledge.
 The Adventure grouping check keeps quantities and known counts separate;
 the crumble control ensures a failed transfer does not narrate as a pickup.
 
+A separate move witness steps off and back onto a known-empty device and its
+unexamined twin. Same-actor spectator receipts keep the public noun but omit
+the count. The ASCII coalesced-move test checks the count captured at commitment,
+including zero, and confirms a later picture does not rewrite it. Compact/full
+projection tests distinguish a real device at the feet from a remote device or
+cosmetic guise while retaining the same scene iteration.
+
 ## A reachable figure is not evidence of a Travel obstruction
 
 An ordinary second player closed a door after one Travel step in the seed-42
