@@ -29,6 +29,7 @@ pub const SHADER: Handle<Shader> = weak_handle!("6b0f3c1e-5d7a-4c2b-9f4e-2a8d1c7
 pub const CHUNK: i32 = 8;
 /// Face subdivisions per cell edge.
 const N: i32 = 3;
+type FaceGrid = [[Vec3; (N + 1) as usize]; (N + 1) as usize];
 
 pub type CaveMaterial = ExtendedMaterial<StandardMaterial, CaveExtension>;
 
@@ -47,6 +48,9 @@ pub struct CaveExtension {
 }
 
 mod cutaway;
+mod ground_relief;
+mod landmarks;
+mod megalith;
 pub mod mix;
 mod relief;
 #[cfg(test)]
@@ -191,6 +195,12 @@ pub enum CaveSurface {
     Sewer,
     Fungal,
     Obsidian,
+    Watercourse,
+    Rootwork,
+    Geode,
+    Talus,
+    Sinter,
+    Megalith,
 }
 
 /// Single data-driven visual definition for a [`CaveSurface`], shared by
@@ -559,10 +569,124 @@ const VISUAL_DEFS: [SurfaceVisualDef; CaveSurface::COUNT] = [
         minimap_floor: [0.28, 0.26, 0.36],
         minimap_wall: [0.16, 0.15, 0.22],
     },
+    // Scoured river limestone
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.100, 0.190, 0.220, 0.0),
+        wall_b: Vec4::new(0.310, 0.480, 0.450, 1.0),
+        floor_a: Vec4::new(0.080, 0.152, 0.176, 0.0),
+        floor_b: Vec4::new(0.260, 0.403, 0.378, 1.0),
+        moss: Vec4::new(0.310, 0.480, 0.450, 0.4),
+        accent: Vec4::new(0.530, 0.770, 0.680, 1.0),
+        roughness: 0.38,
+        organic_rock: true,
+        shader_mode: 18.0,
+        boundary_albedo: Vec3::new(0.242, 0.374, 0.351),
+        prop_primary: Vec3::new(0.310, 0.480, 0.450),
+        prop_secondary: Vec3::new(0.100, 0.190, 0.220),
+        prop_highlight: Vec3::new(0.530, 0.770, 0.680),
+        fog_tint: [0.016, 0.030, 0.035],
+        minimap_floor: [0.360, 0.557, 0.522],
+        minimap_wall: [0.100, 0.190, 0.220],
+    },
+    // Root-split undercroft masonry
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.160, 0.120, 0.085, 0.0),
+        wall_b: Vec4::new(0.400, 0.340, 0.200, 1.0),
+        floor_a: Vec4::new(0.128, 0.096, 0.068, 0.0),
+        floor_b: Vec4::new(0.336, 0.286, 0.168, 1.0),
+        moss: Vec4::new(0.400, 0.340, 0.200, 0.4),
+        accent: Vec4::new(0.490, 0.560, 0.270, 1.0),
+        roughness: 0.87,
+        organic_rock: false,
+        shader_mode: 19.0,
+        boundary_albedo: Vec3::new(0.312, 0.265, 0.156),
+        prop_primary: Vec3::new(0.400, 0.340, 0.200),
+        prop_secondary: Vec3::new(0.160, 0.120, 0.085),
+        prop_highlight: Vec3::new(0.490, 0.560, 0.270),
+        fog_tint: [0.026, 0.019, 0.014],
+        minimap_floor: [0.464, 0.394, 0.232],
+        minimap_wall: [0.160, 0.120, 0.085],
+    },
+    // Banded chalcedony and quartz
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.160, 0.135, 0.220, 0.0),
+        wall_b: Vec4::new(0.390, 0.340, 0.520, 1.0),
+        floor_a: Vec4::new(0.128, 0.108, 0.176, 0.0),
+        floor_b: Vec4::new(0.328, 0.286, 0.437, 1.0),
+        moss: Vec4::new(0.390, 0.340, 0.520, 0.4),
+        accent: Vec4::new(0.720, 0.750, 0.890, 1.0),
+        roughness: 0.33,
+        organic_rock: true,
+        shader_mode: 20.0,
+        boundary_albedo: Vec3::new(0.304, 0.265, 0.406),
+        prop_primary: Vec3::new(0.390, 0.340, 0.520),
+        prop_secondary: Vec3::new(0.160, 0.135, 0.220),
+        prop_highlight: Vec3::new(0.720, 0.750, 0.890),
+        fog_tint: [0.026, 0.022, 0.035],
+        minimap_floor: [0.452, 0.394, 0.603],
+        minimap_wall: [0.160, 0.135, 0.220],
+    },
+    // Angular scree and fractured shale
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.190, 0.160, 0.140, 0.0),
+        wall_b: Vec4::new(0.430, 0.360, 0.280, 1.0),
+        floor_a: Vec4::new(0.152, 0.128, 0.112, 0.0),
+        floor_b: Vec4::new(0.361, 0.302, 0.235, 1.0),
+        moss: Vec4::new(0.430, 0.360, 0.280, 0.4),
+        accent: Vec4::new(0.610, 0.510, 0.380, 1.0),
+        roughness: 0.94,
+        organic_rock: true,
+        shader_mode: 21.0,
+        boundary_albedo: Vec3::new(0.335, 0.281, 0.218),
+        prop_primary: Vec3::new(0.430, 0.360, 0.280),
+        prop_secondary: Vec3::new(0.190, 0.160, 0.140),
+        prop_highlight: Vec3::new(0.610, 0.510, 0.380),
+        fog_tint: [0.030, 0.026, 0.022],
+        minimap_floor: [0.499, 0.418, 0.325],
+        minimap_wall: [0.190, 0.160, 0.140],
+    },
+    // Sulfur-rimmed volcanic sinter
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.140, 0.150, 0.150, 0.0),
+        wall_b: Vec4::new(0.340, 0.320, 0.220, 1.0),
+        floor_a: Vec4::new(0.112, 0.120, 0.120, 0.0),
+        floor_b: Vec4::new(0.286, 0.269, 0.185, 1.0),
+        moss: Vec4::new(0.340, 0.320, 0.220, 0.4),
+        accent: Vec4::new(0.830, 0.670, 0.260, 1.0),
+        roughness: 0.62,
+        organic_rock: true,
+        shader_mode: 22.0,
+        boundary_albedo: Vec3::new(0.265, 0.250, 0.172),
+        prop_primary: Vec3::new(0.340, 0.320, 0.220),
+        prop_secondary: Vec3::new(0.140, 0.150, 0.150),
+        prop_highlight: Vec3::new(0.830, 0.670, 0.260),
+        fog_tint: [0.022, 0.024, 0.024],
+        minimap_floor: [0.394, 0.371, 0.255],
+        minimap_wall: [0.140, 0.150, 0.150],
+    },
+    // Megalithic chamber: weathered orthostats, exposed moorland slate, lichen and pale quartz.
+    SurfaceVisualDef {
+        wall_a: Vec4::new(0.115, 0.148, 0.151, 0.0),
+        wall_b: Vec4::new(0.344, 0.314, 0.248, 1.0),
+        floor_a: Vec4::new(0.143, 0.165, 0.175, 0.0),
+        floor_b: Vec4::new(0.314, 0.269, 0.196, 1.0),
+        moss: Vec4::new(0.267, 0.294, 0.143, 0.42),
+        accent: Vec4::new(0.657, 0.628, 0.508, 1.0),
+        roughness: 0.92,
+        organic_rock: false,
+        shader_mode: 23.0,
+        boundary_albedo: Vec3::new(0.233, 0.246, 0.215),
+        prop_primary: Vec3::new(0.314, 0.324, 0.284),
+        prop_secondary: Vec3::new(0.135, 0.151, 0.151),
+        prop_highlight: Vec3::new(0.591, 0.558, 0.440),
+        fog_tint: [0.035, 0.043, 0.040],
+        minimap_floor: [0.474, 0.478, 0.397],
+        minimap_wall: [0.184, 0.211, 0.194],
+    },
 ];
 
 impl CaveSurface {
-    pub const COUNT: usize = 18;
+    pub const COUNT: usize = 24;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Sculpted,
         Self::Stone,
@@ -582,6 +706,12 @@ impl CaveSurface {
         Self::Sewer,
         Self::Fungal,
         Self::Obsidian,
+        Self::Watercourse,
+        Self::Rootwork,
+        Self::Geode,
+        Self::Talus,
+        Self::Sinter,
+        Self::Megalith,
     ];
 
     pub const fn index(self) -> usize {
@@ -603,6 +733,12 @@ impl CaveSurface {
             Self::Catacomb => 14,
             Self::Sewer => 15,
             Self::Fungal => 16,
+            Self::Watercourse => 18,
+            Self::Rootwork => 19,
+            Self::Geode => 20,
+            Self::Talus => 21,
+            Self::Sinter => 22,
+            Self::Megalith => 23,
             Self::Obsidian => 17,
         }
     }
@@ -830,6 +966,21 @@ impl Default for CaveStyle {
 }
 
 impl CaveStyle {
+    fn share(self, surface: CaveSurface) -> f32 {
+        let fraction = |s| if s == surface { 1.0 } else { 0.0 };
+        let host = fraction(self.surface);
+        self.mix.map_or(host, |m| {
+            host + (fraction(m.secondary_surface) - host) * m.weight
+        })
+    }
+
+    fn deposit_share(self, surface: CaveSurface) -> f32 {
+        if surface == CaveSurface::Basalt && self.share(CaveSurface::Metal) == 0.0 {
+            return 0.0;
+        }
+        self.share(surface)
+    }
+
     pub fn from_atmosphere(atmosphere: Option<&tor_protocol::AtmosphereView>) -> Self {
         let Some(atmo) = atmosphere else {
             return Self::default();
@@ -848,6 +999,12 @@ impl CaveStyle {
             Some(s) if s.starts_with("stone.ruin_slate") => CaveSurface::Threshold,
             Some(s) if s.starts_with("stone.sewer_brick") => CaveSurface::Sewer,
             Some(s) if s.starts_with("stone.fungal") => CaveSurface::Fungal,
+            Some("stone.waterworn") => CaveSurface::Watercourse,
+            Some("earth.rootbound") => CaveSurface::Rootwork,
+            Some("stone.geode") => CaveSurface::Geode,
+            Some("stone.talus") => CaveSurface::Talus,
+            Some("stone.sinter") => CaveSurface::Sinter,
+            Some("stone.megalith") => CaveSurface::Megalith,
             Some(s) if s.starts_with("stone.obsidian") => CaveSurface::Obsidian,
             Some(s) if s.starts_with("stone.limestone") && f == CaveForm::Coursed => {
                 CaveSurface::Catacomb
@@ -921,6 +1078,24 @@ impl CaveStyle {
         self
     }
 
+    /// Pick one physical prop material per cell. Sampling in canonical order
+    /// keeps a reversed mix identical and avoids a row of props changing at 50%.
+    fn landmark_style(mut self, seed: u64) -> Self {
+        if let (Some(mixture), Some((key, weight))) = (self.mix, mix::resolve_style_mix(self)) {
+            let surface = if rand(seed, 1171) < weight {
+                key.secondary
+            } else {
+                key.primary
+            };
+            if surface == mixture.secondary_surface {
+                self.surface = surface;
+                self.form = mixture.secondary_form;
+            }
+        }
+        self.mix = None;
+        self
+    }
+
     /// Dominant surface for props/icons that pick a single biome.
     pub fn dominant_surface(self) -> CaveSurface {
         match self.mix {
@@ -972,6 +1147,8 @@ impl CaveStyle {
 /// styles on shared dividing walls, indexed by TOR observer face bit (`0..6`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FaceStyle {
+    /// Wall faces the server disclosed independently of an adjacent open cell.
+    pub disclosed_faces: u8,
     pub relief_faces: u8,
     pub cut_faces: u8,
     marks: [FaceMarks; 6],
@@ -980,6 +1157,18 @@ pub struct FaceStyle {
 }
 
 impl FaceStyle {
+    pub(super) fn retain_faces(&mut self, mask: u8) {
+        self.disclosed_faces &= mask;
+        self.relief_faces &= mask;
+        self.cut_faces &= mask;
+        for i in 0..6 {
+            if mask & (1 << i) == 0 {
+                self.face_styles[i] = None;
+                self.marks[i] = Default::default();
+            }
+        }
+    }
+
     #[allow(dead_code)]
     pub fn set_resolved(
         &mut self,
@@ -1134,12 +1323,12 @@ impl CaveWorld {
         }
         for (cell, fs) in &face_styles {
             if self.face_styles.get(cell) != Some(fs) {
-                dirty.insert(chunk_of(*cell));
+                Self::dirty_shared_edges(&mut dirty, *cell);
             }
         }
         for cell in self.face_styles.keys() {
             if !face_styles.contains_key(cell) {
-                dirty.insert(chunk_of(*cell));
+                Self::dirty_shared_edges(&mut dirty, *cell);
             }
         }
         self.cell_styles = cell_styles;
@@ -1165,8 +1354,18 @@ impl CaveWorld {
 
     /// All solids meeting at this edge/corner use the least displaced form.
     /// A cave against masonry therefore meets the straight mortar line exactly.
-    fn edge_displacement(&self, cell: IVec3, lattice: IVec3, mut amount: f32) -> f32 {
-        if self.cell_styles.is_empty() && self.face_styles.is_empty() {
+    fn edge_displacement(&self, cell: IVec3, lattice: IVec3, style: CaveStyle) -> f32 {
+        // The cut face and its exposed neighbour share geometry here, even
+        // though only the exposed face has an interpolated material mask.
+        let limit = |s: &CaveStyle| {
+            let primary = s.form.displacement();
+            match s.mix {
+                Some(m) => primary + (m.secondary_form.displacement() - primary) * m.weight,
+                None => primary,
+            }
+        };
+        let mut amount = limit(&style);
+        if amount == 0.0 || (self.cell_styles.is_empty() && self.face_styles.is_empty()) {
             return amount;
         }
         // A component is ±1 only on a boundary plane, 0 between them.
@@ -1181,11 +1380,11 @@ impl CaveWorld {
                         continue;
                     }
                     if let Some(style) = self.cell_styles.get(&at) {
-                        amount = amount.min(style.form.displacement());
+                        amount = amount.min(limit(style));
                     }
                     if let Some(fs) = self.face_styles.get(&at) {
                         for face_style in fs.face_styles.iter().flatten() {
-                            amount = amount.min(face_style.form.displacement());
+                            amount = amount.min(limit(face_style));
                         }
                     }
                 }
@@ -1322,11 +1521,13 @@ impl CaveWorld {
         let (y0, y1) = axis_cells(lattice.y);
         let (z0, z1) = axis_cells(lattice.z);
         // Keep doors/stairs/portals and mixed-form boundaries exact.
+        let mut borders_open = false;
         for x in x0..=x1 {
             for y in y0..=y1 {
                 for z in z0..=z1 {
                     let c = IVec3::new(x, y, z);
                     if !self.solid(c) {
+                        borders_open |= self.open.contains_key(&c);
                         if self.blocked.contains(&c) {
                             return Vec3::ZERO;
                         }
@@ -1349,6 +1550,10 @@ impl CaveWorld {
                     }
                 }
             }
+        }
+        // Only chamfer a corner where open space actually exposes the stone.
+        if !borders_open {
+            return Vec3::ZERO;
         }
         let lat_pos = lattice.as_vec3() / (s as f32);
         let mut offset = Vec3::ZERO;
@@ -1584,13 +1789,10 @@ impl CaveWorld {
     /// Cosmetic floor height offset at world `(x, z)` above solid cell `floor_cell`,
     /// shared by terrain meshing, actors, and ground items.
     pub fn floor_y_offset(&self, world_x: f32, world_z: f32, floor_cell: IVec3) -> f32 {
-        let style = self
-            .effective_face_style(floor_cell, IVec3::Y)
-            .unwrap_or_default();
-        let amount = style.form.displacement();
-        if amount <= 0.0 {
+        let Some(style) = self.effective_face_style(floor_cell, IVec3::Y) else {
             return 0.0;
-        }
+        };
+        let amount = style.form.displacement();
         let s = 2 * N;
         let lattice = IVec3::new(
             (world_x * s as f32).round() as i32,
@@ -1602,7 +1804,184 @@ impl CaveWorld {
             return 0.0;
         }
         let p = Vec3::new(world_x, floor_cell.y as f32 + 0.5, world_z);
-        displacement(p).y * amount * pin
+        let terrain = if amount > 0.0 {
+            displacement(p).y * amount
+        } else {
+            0.0
+        };
+        let flag = if self
+            .face_styles
+            .get(&floor_cell)
+            .is_some_and(|fs| fs.cut_faces & (1 << 5) != 0 || fs.marks[5].has_surface_marks())
+            || style.support_dir != IVec3::Y
+        {
+            0.0
+        } else {
+            ground_relief::flag_height(style, floor_cell, p)
+        };
+        let flag_pin = if flag > 0.0 {
+            self.floor_undulation_scale(floor_cell * (2 * N) + IVec3::Y * N)
+        } else {
+            0.0
+        };
+        (terrain + self.floor_relief(style, floor_cell, p)) * pin + flag * flag_pin
+    }
+
+    fn floor_relief(&self, style: CaveStyle, cell: IVec3, p: Vec3) -> f32 {
+        // Authored floor relief already defines its own surface and clearance.
+        if style.support_dir != IVec3::Y {
+            return 0.0;
+        }
+        if let Some(fs) = self.face_styles.get(&cell) {
+            if fs.cut_faces & (1 << 5) != 0 || fs.marks[5].has_surface_marks() {
+                // Loose sediment and fractured rock can interrupt a worked floor.
+                return [
+                    CaveSurface::Geode,
+                    CaveSurface::Talus,
+                    CaveSurface::Sandstone,
+                    CaveSurface::Basalt,
+                    CaveSurface::Obsidian,
+                ]
+                .into_iter()
+                .filter(|&surface| fs.marks[5].admits_deposit(surface))
+                .map(|surface| {
+                    let share = style.deposit_share(surface);
+                    if share == 0.0 {
+                        return 0.0;
+                    }
+                    ground_relief::interpolate(cell, p.x, p.z, |i, j| {
+                        self.deposit_knot(cell, i, j, surface, share)
+                    })
+                })
+                .sum();
+            }
+        }
+        let lift = |surface| ground_relief::lift(surface, cell, p.x, p.z);
+        let host = lift(style.surface);
+        let relief = style.mix.map_or(host, |m| {
+            let bed = host + (lift(m.secondary_surface) - host) * m.weight;
+            use CaveSurface::{Basalt, Limestone};
+            if matches!(
+                (style.surface, m.secondary_surface),
+                (Basalt, Limestone) | (Limestone, Basalt)
+            ) {
+                let strength = (4.0 * m.weight * (1.0 - m.weight)).sqrt();
+                bed + strength * ground_relief::basalt_dike(cell, p.x, p.z)
+            } else {
+                bed
+            }
+        });
+        let mut relief = relief;
+        for surface in [
+            CaveSurface::Sinter,
+            CaveSurface::Earth,
+            CaveSurface::Geode,
+            CaveSurface::Talus,
+            CaveSurface::Sandstone,
+            CaveSurface::Basalt,
+            CaveSurface::Obsidian,
+        ] {
+            let share = style.deposit_share(surface);
+            if share > 0.0 {
+                relief += ground_relief::interpolate(cell, p.x, p.z, |i, j| {
+                    self.deposit_knot(cell, i, j, surface, share)
+                });
+            }
+        }
+        // The wet stripe in the sewer material follows world Z = 4k.
+        if cell.z.rem_euclid(4) != 0 {
+            return relief;
+        }
+        let share = |s: CaveStyle| s.share(CaveSurface::Sewer);
+        let here = share(style);
+        if here <= 0.0 {
+            return relief;
+        }
+        let depth = ground_relief::interpolate(cell, p.x, p.z, |i, j| {
+            if j == 0 || j == N {
+                return 0.0;
+            }
+            let mut wet = here;
+            if i == 0 || i == N {
+                // A shared edge sinks only as far as both exposed beds allow.
+                let adj = cell + if i == 0 { IVec3::NEG_X } else { IVec3::X };
+                if !self.open.contains_key(&(adj + IVec3::Y))
+                    || self.face_styles.get(&adj).is_some_and(|f| {
+                        f.cut_faces & (1 << 5) != 0 || f.marks[5].has_surface_marks()
+                    })
+                {
+                    return 0.0;
+                }
+                let Some(other) = self.effective_face_style(adj, IVec3::Y) else {
+                    return 0.0;
+                };
+                if other.support_dir != IVec3::Y {
+                    return 0.0;
+                }
+                wet = wet.min(share(other));
+            }
+            0.24 * wet
+        });
+        relief - depth
+    }
+
+    fn deposit_knot(
+        &self,
+        cell: IVec3,
+        i: i32,
+        j: i32,
+        surface: CaveSurface,
+        mut share: f32,
+    ) -> f32 {
+        // All floors sharing a knot use the smallest local deposit.
+        // The rim tapers away where it meets a wall or an authored floor.
+        let neighbour = |k| {
+            if k == 0 {
+                -1
+            } else if k == N {
+                1
+            } else {
+                0
+            }
+        };
+        let dx = neighbour(i);
+        let dz = neighbour(j);
+        for x in i32::min(0, dx)..=i32::max(0, dx) {
+            for z in i32::min(0, dz)..=i32::max(0, dz) {
+                if x == 0 && z == 0 {
+                    continue;
+                }
+                let tile = cell + IVec3::new(x, 0, z);
+                if !self.open.contains_key(&(tile + IVec3::Y))
+                    || self.face_styles.get(&tile).is_some_and(|f| {
+                        (f.cut_faces & (1 << 5) != 0 || f.marks[5].has_surface_marks())
+                            && !f.marks[5].admits_deposit(surface)
+                    })
+                {
+                    return 0.0;
+                }
+                let Some(other) = self.effective_face_style(tile, IVec3::Y) else {
+                    return 0.0;
+                };
+                if other.support_dir != IVec3::Y {
+                    return 0.0;
+                }
+                share = share.min(other.deposit_share(surface));
+            }
+        }
+        let x = cell.x as f32 - 0.5 + i as f32 / N as f32;
+        let z = cell.z as f32 - 0.5 + j as f32 / N as f32;
+        share
+            * match surface {
+                CaveSurface::Basalt => ground_relief::forge_fold(x, z),
+                CaveSurface::Earth => ground_relief::clay_rill(x, z),
+                CaveSurface::Geode => ground_relief::geode_socket(x, z),
+                CaveSurface::Talus => ground_relief::scree_lobe(x, z),
+                CaveSurface::Sandstone => ground_relief::sand_bank(x, z),
+                CaveSurface::Obsidian => ground_relief::obsidian_flake(x, z),
+                CaveSurface::Sinter => ground_relief::sinter_shelf(x, z),
+                _ => 0.0,
+            }
     }
 
     /// Displacement at a lattice point, identical for every face sharing it.
@@ -1641,6 +2020,8 @@ impl CaveWorld {
             let tint = cell_style.tint();
             let appearance = Appearance::terrain(solid.seen, solid.lit);
             cap_edges.clear();
+            let mut calcite_bed = None;
+            let mut dressed_bed = None;
             let level = self.cut_level;
             for d in DIRS {
                 let buried = self.solid(cell + d);
@@ -1670,7 +2051,12 @@ impl CaveWorld {
                 let observed = self.open.contains_key(&(cell + d));
                 face_rock.owner = if buried {
                     cutaway::owner(cell, Some(d))
-                } else if observed {
+                } else if observed
+                    || self.face_styles.get(&cell).is_some_and(|fs| {
+                        bevy_dir_to_tor_face(d)
+                            .is_some_and(|face| fs.disclosed_faces & (1 << face) != 0)
+                    })
+                {
                     cutaway::owner(cell, None)
                 } else {
                     cutaway::inferred_owner(cell)
@@ -1686,13 +2072,39 @@ impl CaveWorld {
                     effective_style.tint(),
                     effective_style,
                     chunk_has_nearby_blocked,
+                    if d == IVec3::Y
+                        && active_mix.is_some_and(|(key, _)| {
+                            landmarks::Intrusion::at(key) == Some(landmarks::Intrusion::Calcite)
+                        })
+                    {
+                        Some(calcite_bed.insert(FaceGrid::default()))
+                    } else {
+                        None
+                    },
                 );
+                if let Some((key, _)) = active_mix {
+                    if d == IVec3::Y
+                        && matches!(key.hero, HeroPair::MegalithEarth | HeroPair::MegalithIce)
+                    {
+                        dressed_bed = Some((key, first..face_rock.positions.len()));
+                    }
+                }
                 if level == Some(cell.y) && d.y == 0 {
+                    let start = cap_edges.len();
                     cutaway::slice_edges(
                         &face_rock.positions[first..],
                         cell.y as f32 - 0.15,
                         &mut cap_edges,
                     );
+                    if observed
+                        && !buried
+                        && (effective_style.surface == CaveSurface::Megalith
+                            || effective_style
+                                .mix
+                                .is_some_and(|m| m.secondary_surface == CaveSurface::Megalith))
+                    {
+                        megalith::close_cut_at_slab_ends(&mut cap_edges, start, cell, d);
+                    }
                 }
             }
             let rock = &mut builders[cell_style.dominant_surface().index()];
@@ -1740,8 +2152,17 @@ impl CaveWorld {
             // Overlapping inter-biome transition doodads (floor & wall seams)
             // and subtle wall-hugging micro-scatter for styled biomes.
             self.decorate_biome_boundaries(&mut builders, cell, solid, appearance);
-            self.decorate_biome_mix_features(&mut builders, cell, solid, appearance);
-            if !cell_style.formations && cell_style.support_dir == IVec3::Y {
+            self.decorate_biome_mix_features(
+                &mut builders,
+                cell,
+                solid,
+                appearance,
+                calcite_bed.as_ref(),
+                dressed_bed.map_or(&[][..], |(key, range)| {
+                    &mixed_builders[&key].positions[range]
+                }),
+            );
+            if cell_style.support_dir == IVec3::Y {
                 let above = cell + IVec3::Y;
                 if let Some(&open) = self
                     .open
@@ -1750,7 +2171,8 @@ impl CaveWorld {
                 {
                     let floor_style = self
                         .effective_face_style(cell, IVec3::Y)
-                        .unwrap_or(cell_style);
+                        .unwrap_or(cell_style)
+                        .landmark_style(solid.key);
                     let rock = &mut builders[floor_style.surface.index()];
                     rock.coverage = open;
                     rock.owner = cutaway::owner(cell, None);
@@ -1867,7 +2289,7 @@ impl CaveWorld {
     #[cfg(test)]
     fn face(&mut self, out: &mut Builder, cell: IVec3, d: IVec3, dim: Vec3, style: CaveStyle) {
         let has_blocked = !self.blocked.is_empty();
-        self.face_with_blocked(out, cell, d, dim, style, has_blocked);
+        self.face_with_blocked(out, cell, d, dim, style, has_blocked, None);
     }
 
     fn face_with_blocked(
@@ -1878,6 +2300,7 @@ impl CaveWorld {
         dim: Vec3,
         style: CaveStyle,
         chunk_has_nearby_blocked: bool,
+        save_grid: Option<&mut FaceGrid>,
     ) {
         let u = if d.y != 0 { IVec3::X } else { IVec3::Y };
         let v = d.cross(u);
@@ -1902,8 +2325,24 @@ impl CaveWorld {
         let face = bevy_dir_to_tor_face(d).expect("cardinal cave face");
         let face_bit = 1u8 << face;
         let has_ribs = (face_style.relief_faces & face_bit) != 0;
+        let marks = face_style.marks[usize::from(face)];
         let is_cut = (face_style.cut_faces & face_bit) != 0;
         let normal = d.as_vec3();
+        let nave_wall = if d.y == 0
+            && !buried
+            && !is_cut
+            && self.open.contains_key(&front)
+            && style.form == CaveForm::Coursed
+        {
+            style.share(CaveSurface::GreyMist)
+        } else {
+            0.0
+        };
+        let wall_quartz = if d.y == 0 && !buried && self.open.contains_key(&front) {
+            style.share(CaveSurface::Geode)
+        } else {
+            0.0
+        };
         let active_mix = (!buried)
             .then(|| mix::resolve_style_mix(style))
             .flatten()
@@ -1969,10 +2408,10 @@ impl CaveWorld {
                 } else {
                     disp_primary
                 };
-                let amount = if interior || form_disp == 0.0 {
+                let amount = if interior {
                     form_disp
                 } else {
-                    self.edge_displacement(cell, lattice, form_disp)
+                    self.edge_displacement(cell, lattice, style)
                 };
                 let on_floor_plane = (lattice.y + N).rem_euclid(2 * N) == 0;
                 let pin = if on_floor_plane && chunk_has_nearby_blocked {
@@ -2001,6 +2440,82 @@ impl CaveWorld {
                         pos += normal * (0.06 * phase.sin());
                     }
                 }
+                if nave_wall > 0.0 {
+                    let edge = |k, axis: IVec3| {
+                        if k == 0 {
+                            -axis
+                        } else if k == N {
+                            axis
+                        } else {
+                            IVec3::ZERO
+                        }
+                    };
+                    let du = edge(i, u);
+                    let dv = edge(j, v);
+                    let mut share = nave_wall;
+                    for neighbor in [du, dv, du + dv] {
+                        if neighbor == IVec3::ZERO {
+                            continue;
+                        }
+                        let adjacent = cell + neighbor;
+                        if !self.open.contains_key(&(adjacent + d))
+                            || self.solid(adjacent + d)
+                            || self
+                                .face_styles
+                                .get(&adjacent)
+                                .is_some_and(|fs| fs.cut_faces & face_bit != 0)
+                        {
+                            share = 0.0;
+                            break;
+                        }
+                        let other = self
+                            .effective_face_style(adjacent, d)
+                            .filter(|s| s.form == CaveForm::Coursed)
+                            .map_or(0.0, |s| s.share(CaveSurface::GreyMist));
+                        share = share.min(other);
+                    }
+                    let along = if d.x == 0 { flat.x } else { flat.z };
+                    let bedding = (flat.y * 3.8 + 0.59 * (along * 1.19).sin()).sin();
+                    let fracture = perlin(flat * 1.76, 661);
+                    let wear = 0.069 * bedding
+                        + 0.16 * fracture
+                        + 0.045 * (1.81 * along - flat.y * 1.24).cos();
+                    pos += normal * (wear * share);
+                }
+                if interior && wall_quartz > 0.0 {
+                    let u = if d.x == 0 { flat.x } else { flat.z };
+                    pos -= normal * (wall_quartz * wall_quartz_depth(Vec2::new(u, flat.y)));
+                }
+                if (interior
+                    || style.deposit_share(CaveSurface::Basalt) > 0.0
+                    || style.share(CaveSurface::Obsidian) > 0.0
+                    || style.share(CaveSurface::Sandstone) > 0.0
+                    || style.share(CaveSurface::Talus) > 0.0
+                    || style.share(CaveSurface::Sinter) > 0.0
+                    || style.share(CaveSurface::Earth) > 0.0
+                    || style.share(CaveSurface::Geode) > 0.0
+                    || (cell.z.rem_euclid(4) == 0
+                        && (style.surface == CaveSurface::Sewer
+                            || style
+                                .mix
+                                .is_some_and(|m| m.secondary_surface == CaveSurface::Sewer))))
+                    && !buried
+                    && (!is_cut
+                        || (style.deposit_share(CaveSurface::Basalt) > 0.0
+                            && marks.admits_deposit(CaveSurface::Basalt))
+                        || (style.share(CaveSurface::Obsidian) > 0.0
+                            && marks.admits_deposit(CaveSurface::Obsidian))
+                        || (style.share(CaveSurface::Sandstone) > 0.0
+                            && marks.admits_deposit(CaveSurface::Sandstone))
+                        || ((style.share(CaveSurface::Geode) > 0.0
+                            || style.share(CaveSurface::Talus) > 0.0)
+                            && marks.has_only_loose_minerals()))
+                    && d == IVec3::Y
+                    && style.support_dir == d
+                    && self.open.contains_key(&front)
+                {
+                    pos.y += self.floor_relief(style, cell, flat) * pin;
+                }
                 grid[i as usize][j as usize] = pos;
                 // Corner occlusion from the cells beside the one in front.
                 let lu = (2 * i - N) as f32 / N as f32;
@@ -2018,8 +2533,155 @@ impl CaveWorld {
                 }
             }
         }
-        let marks = face_style.marks[usize::from(face)];
-        if marks.has_surface_marks() && self.open.contains_key(&front) {
+        if let Some(bed) = save_grid {
+            *bed = grid;
+        }
+        let first_stone_vertex = out.positions.len();
+        if !buried && !is_cut && d.y >= 0 && self.open.contains_key(&front) {
+            let stone_share = |s: CaveStyle| {
+                let base = f32::from(u8::from(s.surface == CaveSurface::Megalith));
+                match s.mix {
+                    Some(m) => {
+                        base * (1.0 - m.weight)
+                            + f32::from(u8::from(m.secondary_surface == CaveSurface::Megalith))
+                                * m.weight
+                    }
+                    None => base,
+                }
+            };
+            let share = stone_share(style);
+            if share > 0.0 {
+                // Clip a mixed stone at full depth on both sides of a cell boundary.
+                // Scaling before clipping changes where a chipped shoulder meets the bed.
+                let depth_scale = if corner_weights.is_some() && out.track_mix_uv {
+                    1.0
+                } else {
+                    share
+                };
+                let relief = if self.blocked.contains(&front) {
+                    depth_scale * 0.33
+                } else {
+                    depth_scale
+                };
+                let stones = megalith::Face::new(cell, d, dim * shade[1][1], relief, |offset| {
+                    let adjacent = cell + offset;
+                    !self.solid(adjacent)
+                        || self.solid(adjacent + d)
+                        || self
+                            .effective_face_style(adjacent, d)
+                            .is_none_or(|neighbor| {
+                                (stone_share(neighbor) - share).abs() > 0.001
+                                    && !(style.mix.is_some()
+                                        && neighbor.mix.is_some()
+                                        && self.shares_smooth_mix_gradient(cell, adjacent, d))
+                            })
+                });
+                stones.build(out);
+                if let Some((key, weights)) = corner_weights.filter(|_| out.track_mix_uv) {
+                    // Carry the same neighboring blend weights across the raised stones as the bed.
+                    for (p, uv) in out.positions[first_stone_vertex..]
+                        .iter_mut()
+                        .zip(&mut out.mix_uvs[first_stone_vertex..])
+                    {
+                        let local = Vec3::from_array(*p) - cell.as_vec3();
+                        let tu = (local.dot(u.as_vec3()) + 0.5).clamp(0.0, 1.0);
+                        let tv = (local.dot(v.as_vec3()) + 0.5).clamp(0.0, 1.0);
+                        let w0 = weights[0][0] + (weights[1][0] - weights[0][0]) * tu;
+                        let w1 = weights[0][1] + (weights[1][1] - weights[0][1]) * tu;
+                        let weight = w0 + (w1 - w0) * tv;
+                        *uv = [
+                            weight,
+                            (local.dot(style.support_dir.as_vec3()) + 0.5).clamp(0.0, 1.0),
+                        ];
+                        let projected = local.dot(normal) - 0.5;
+                        if projected > 0.0 {
+                            let at_vertex = if key.secondary == CaveSurface::Megalith {
+                                weight
+                            } else {
+                                1.0 - weight
+                            };
+                            *p = (Vec3::from_array(*p) + normal * (projected * (at_vertex - 1.0)))
+                                .to_array();
+                        }
+                    }
+                    for (tri, normals) in out.positions[first_stone_vertex..]
+                        .chunks_exact(3)
+                        .zip(out.normals[first_stone_vertex..].chunks_exact_mut(3))
+                    {
+                        let a = Vec3::from_array(tri[0]);
+                        let b = Vec3::from_array(tri[1]);
+                        let c = Vec3::from_array(tri[2]);
+                        normals.fill((b - a).cross(c - a).normalize_or_zero().to_array());
+                    }
+                }
+                // The continuous shell behind the dressed stones is visible in deep joints.
+                for row in &mut shade {
+                    for value in row {
+                        *value *= 1.0 - 0.62 * share;
+                    }
+                }
+            }
+        }
+        if !buried
+            && !is_cut
+            && d.y >= 0
+            && style.support_dir == IVec3::Y
+            && self.open.contains_key(&front)
+            && !self.blocked.contains(&front)
+        {
+            let host = f32::from(u8::from(style.surface == CaveSurface::Rootwork));
+            let share = style.mix.map_or(host, |m| {
+                host + (f32::from(u8::from(m.secondary_surface == CaveSurface::Rootwork)) - host)
+                    * m.weight
+            });
+            if share > 0.0 {
+                let bed = if style.surface == CaveSurface::Rootwork {
+                    style
+                        .mix
+                        .filter(|m| m.weight > 0.0)
+                        .map_or(style.surface, |m| m.secondary_surface)
+                } else {
+                    style.surface
+                };
+                let stones = first_stone_vertex..out.positions.len();
+                ground_relief::roots(out, &grid, stones, cell, d, share, bed, dim * shade[1][1]);
+            }
+        }
+        if !buried
+            && !is_cut
+            && !marks.has_surface_marks()
+            && style.support_dir == IVec3::Y
+            && d == IVec3::Y
+            && self.open.contains_key(&front)
+        {
+            let pin = if chunk_has_nearby_blocked {
+                self.floor_undulation_scale(center)
+            } else {
+                1.0
+            };
+            if pin > 0.5 {
+                ground_relief::quartz_rim(
+                    out,
+                    &grid,
+                    style.share(CaveSurface::Geode),
+                    dim * shade[1][1],
+                );
+            }
+            ground_relief::flag_mesh(
+                out,
+                &grid,
+                &mix_uv_grid,
+                style,
+                cell,
+                pin,
+                dim * shade[1][1],
+            );
+        }
+        // A disclosed face can carry an explicit mark even when its neighbouring
+        // cell is outside the observation. Buried faces have no marks above.
+        if marks.has_surface_marks()
+            && (self.open.contains_key(&front) || face_style.disclosed_faces & face_bit != 0)
+        {
             let seed = self.solids[&cell].key ^ (u64::from(face) << 56);
             // Seat larger calcite deposits against a real wall. A one-cell
             // throat bounded on both sides gets the shallow floor treatment.
@@ -2045,7 +2707,16 @@ impl CaveWorld {
             let up_uv = Vec2::new(u.dot(vertical) as f32, v.dot(vertical) as f32);
             let up_uv = if up_uv == Vec2::ZERO { Vec2::Y } else { up_uv };
             marks.mesh(
-                out, &grid, &shade, &edge_tint, dim, normal, up_uv, seed, clearance,
+                out,
+                &grid,
+                &shade,
+                &edge_tint,
+                dim,
+                normal,
+                up_uv,
+                style.share(CaveSurface::MineRock) > 0.0,
+                seed,
+                clearance,
             );
             return;
         }
@@ -2230,7 +2901,7 @@ impl CaveWorld {
                     let seed = solid.key.wrapping_add((dir_idx as u64 + 1) * 0x9e37_79b9);
 
                     // 1-2 low beveled straddling slabs/tongues crossing onto the neighbor side.
-                    let slab_count = if rand(seed, 5) < 0.65 { 2u32 } else { 1u32 };
+                    let slab_count = u32::from(rand(seed, 5) < 0.64);
                     for k in 0..slab_count {
                         let s_along = (rand(seed, 10 + k) - 0.5) * 0.60;
                         let reach = if own_floor_surf.is_organic_rock() {
@@ -2263,7 +2934,7 @@ impl CaveWorld {
                         );
                     }
                     // 1-2 small biome chips/pebbles spilled across the seam onto the neighbor floor.
-                    let chip_count = if rand(seed, 55) < 0.55 { 2u32 } else { 1u32 };
+                    let chip_count = u32::from(rand(seed, 55) < 0.48);
                     for k in 0..chip_count {
                         let s_along = (rand(seed, 60 + k) - 0.5) * 0.72;
                         let spill = 0.10 + rand(seed, 70 + k) * 0.24;
@@ -2304,42 +2975,52 @@ impl CaveWorld {
                 if !self.solid(nb) || self.solid(nb + d) {
                     continue;
                 }
-                let Some(nb_wall_surf) = self.effective_face_surface(nb, d) else {
+                let Some(neighbor) = self.effective_face_style(nb, d) else {
                     continue;
                 };
-                if nb_wall_surf == own_wall_surf || self.shares_smooth_mix_gradient(cell, nb, d) {
+                let Some((key, _)) = MixKey::canonical(
+                    own_wall_surf,
+                    own_wall_style.form,
+                    neighbor.surface,
+                    neighbor.form,
+                    0.5,
+                    MixStyle::Auto,
+                ) else {
+                    continue;
+                };
+                if self.shares_smooth_mix_gradient(cell, nb, d) {
                     continue;
                 }
+                // Both cells choose the same seam and height; each owns only its
+                // own material, coverage and cutaway triangles.
+                let seed = solid
+                    .key
+                    .min(self.solids[&nb].key)
+                    .wrapping_add((d_idx as u64 + 1) * 0x517c_c1b7);
+                let center = cell.as_vec3()
+                    + normal * 0.5
+                    + tangent * (side_sign as f32 * 0.5)
+                    + Vec3::Y * ((rand(seed, 17) - 0.5) * 0.40);
+                if cut_y.is_some_and(|limit| center.y + 0.20 > limit - 0.04) {
+                    continue;
+                }
+                let base = if key.overburden_is_secondary {
+                    key.primary
+                } else {
+                    key.secondary
+                };
                 let rock = &mut builders[own_wall_surf.index()];
                 rock.coverage = cov;
                 rock.owner = cutaway::owner(cell, None);
-                let across = tangent * side_sign as f32;
-                let seam_base = cell.as_vec3() + normal * 0.5 + across * 0.5;
-                let seed = solid
-                    .key
-                    .wrapping_add(((d_idx as u64) * 3 + (side_sign + 2) as u64) * 0x517c_c1b7);
-                for k in 0..3u32 {
-                    let y_off = -0.32 + k as f32 * 0.32 + (rand(seed, 10 + k) - 0.5) * 0.06;
-                    let half_y = 0.105 + rand(seed, 20 + k) * 0.035;
-                    let y_world = seam_base.y + y_off;
-                    if cut_y.is_some_and(|cy| y_world + half_y > cy - 0.04) {
-                        continue;
-                    }
-                    let parity = ((cell.x + cell.z + k as i32) & 1) == 0;
-                    let reach = if parity { 0.12 } else { 0.03 };
-                    let half_a = if parity { 0.15 } else { 0.10 };
-                    let half_n = if own_wall_surf.is_organic_rock() {
-                        0.08 + rand(seed, 30 + k) * 0.045
-                    } else {
-                        0.065 + rand(seed, 30 + k) * 0.025
-                    };
-                    let center = Vec3::new(seam_base.x, y_world, seam_base.z)
-                        + across * reach
-                        + normal * (half_n * 0.40);
-                    wall_quoin(
-                        rock, center, normal, across, half_n, half_a, half_y, wall_dim,
-                    );
-                }
+                landmarks::contact(
+                    rock,
+                    key,
+                    own_wall_surf == base,
+                    center,
+                    normal,
+                    seed,
+                    wall_dim,
+                );
             }
         }
         let _ = appearance;
@@ -2355,6 +3036,8 @@ impl CaveWorld {
         cell: IVec3,
         solid: Solid,
         appearance: Appearance,
+        calcite_bed: Option<&FaceGrid>,
+        dressed_bed: &[[f32; 3]],
     ) {
         let cut_y = self
             .cut_level
@@ -2395,14 +3078,38 @@ impl CaveWorld {
             if cell_roll > 0.58 * strength + 0.14 {
                 continue;
             }
+            if let Some(intrusion) = landmarks::Intrusion::at(key) {
+                if !self.solid(front + d) && cut_y.is_none_or(|limit| face_center.y + 0.37 < limit)
+                {
+                    let rock = &mut builders[intrusion.material().index()];
+                    rock.coverage = cov;
+                    rock.owner = cutaway::owner(cell, None);
+                    intrusion.wall(rock, face_center, normal, seed, dim);
+                }
+                continue;
+            }
             let cluster_count = if cell_roll < 0.22 * strength {
                 2u32
             } else {
                 1u32
             };
 
+            // A shared footprint lets both materials meet in relief. Limit its
+            // projection to open spaces and suppress it above the cut plane.
+            if cell_roll < 0.22 * strength
+                && !self.solid(front + d)
+                && cut_y.is_none_or(|limit| face_center.y + 0.18 < limit)
+            {
+                for (surface, substrate) in [(base_surf, true), (over_surf, false)] {
+                    let rock = &mut builders[surface.index()];
+                    rock.coverage = cov;
+                    rock.owner = cutaway::owner(cell, None);
+                    landmarks::contact(rock, key, substrate, face_center, normal, seed, dim);
+                }
+            }
+
             match key.hero {
-                HeroPair::StoneEarth | HeroPair::SewerEarth => {
+                HeroPair::StoneEarth | HeroPair::SewerEarth | HeroPair::MineFall => {
                     // Protruding broken/chipped ashlar or sewer bricks emerging through dirt in organic clusters.
                     let rock = &mut builders[base_surf.index()];
                     rock.coverage = cov;
@@ -2432,7 +3139,10 @@ impl CaveWorld {
                         );
                     }
                 }
-                HeroPair::BasaltIce | HeroPair::MetalIce | HeroPair::ObsidianIce => {
+                HeroPair::BasaltIce
+                | HeroPair::MetalIce
+                | HeroPair::ObsidianIce
+                | HeroPair::ThawVent => {
                     // Tapered crystalline frost wedges/icicle shards clinging to walls (no boxy cubes).
                     let rock = &mut builders[over_surf.index()];
                     rock.coverage = cov;
@@ -2453,7 +3163,7 @@ impl CaveWorld {
                         frost_wedge(rock, base, normal, tangent, depth, width, len_y, dim * 1.06);
                     }
                 }
-                HeroPair::WoodEarth => {
+                HeroPair::WoodEarth | HeroPair::RootedStone => {
                     // Broken timber beam ends & splintered slats jutting from packed dirt.
                     let rock = &mut builders[base_surf.index()];
                     rock.coverage = cov;
@@ -2513,8 +3223,33 @@ impl CaveWorld {
                         );
                     }
                 }
-                HeroPair::LimestoneBasalt | HeroPair::FungalStone => {
-                    // Jagged dark basalt dike fins or luminous fungal shelf outcrops protruding from walls.
+                HeroPair::FungalStone => {
+                    if self.solid(front + d) {
+                        continue;
+                    }
+                    let rock = &mut builders[over_surf.index()];
+                    rock.coverage = cov;
+                    rock.owner = cutaway::owner(cell, None);
+                    let side = (rand(seed, 240) - 0.5) * 0.32;
+                    for tier in 0..cluster_count {
+                        let y = -0.24 + rand(seed, 220) * 0.21 + tier as f32 * 0.12;
+                        let root =
+                            face_center + Vec3::Y * y + tangent * (side + tier as f32 * 0.07)
+                                - normal * 0.035;
+                        if cut_y.is_none_or(|limit| root.y + 0.05 < limit) {
+                            fungal_bracket(
+                                rock,
+                                root,
+                                normal,
+                                (0.17 + rand(seed, 250) * 0.08) / (1.0 + tier as f32 * 0.45),
+                                seed.wrapping_add(u64::from(tier)),
+                                dim,
+                            );
+                        }
+                    }
+                }
+                HeroPair::LimestoneBasalt | HeroPair::MineGeode => {
+                    // Jagged dike fins and crystalline outcrops protrude from the wall.
                     let rock = &mut builders[over_surf.index()];
                     rock.coverage = cov;
                     rock.owner = cutaway::owner(cell, None);
@@ -2531,33 +3266,10 @@ impl CaveWorld {
                         let base = Vec3::new(face_center.x, y_world, face_center.z)
                             + tangent * t_off
                             + normal * 0.01;
-                        if key.hero == HeroPair::FungalStone {
-                            // Wide thin bioluminescent shelf-fungus cap jutting horizontally.
-                            wall_quoin(
-                                rock,
-                                base + normal * (depth * 0.6),
-                                normal,
-                                tangent,
-                                depth * 1.1,
-                                width * 1.4,
-                                0.026,
-                                dim * 1.12,
-                            );
-                        } else {
-                            frost_wedge(
-                                rock,
-                                base,
-                                normal,
-                                tangent,
-                                depth,
-                                width,
-                                len_y,
-                                dim * 0.90,
-                            );
-                        }
+                        frost_wedge(rock, base, normal, tangent, depth, width, len_y, dim * 0.90);
                     }
                 }
-                HeroPair::SewerStone => {
+                HeroPair::SewerStone | HeroPair::SewerOutfall => {
                     // Weeping mossy sewer kerb & stained stone quoins.
                     let rock = &mut builders[over_surf.index()];
                     rock.coverage = cov;
@@ -2587,6 +3299,8 @@ impl CaveWorld {
                         );
                     }
                 }
+                // The paired wall deposit owns both sides of the broken socket.
+                HeroPair::MegalithIce | HeroPair::MegalithEarth | HeroPair::MegalithRoots => {}
                 HeroPair::None => {
                     // Generic pair: subtle protruding outcrop of the base material.
                     if rand(seed, 160) < 0.50 * strength {
@@ -2638,17 +3352,86 @@ impl CaveWorld {
                         };
                         let dim = style.tint();
                         let seed = solid.key.wrapping_add(0x3a91_d4b7);
+                        if key.hero == HeroPair::MineFall {
+                            if let Some(side) = SIDES
+                                .into_iter()
+                                .find(|&side| self.solid(above + side) && !self.solid(above - side))
+                            {
+                                let normal = side.as_vec3();
+                                let along = normal.x * cell.z as f32 + normal.z * cell.x as f32;
+                                let fall = (along * 1.73 + 0.8 * (along * 0.57).sin() + 1.0).sin();
+                                let abundance = style.share(CaveSurface::Talus);
+                                if fall + 1.6 * abundance > 0.50 {
+                                    let slate = &mut builders[CaveSurface::Talus.index()];
+                                    slate.coverage = open_cov;
+                                    slate.owner = cutaway::owner(cell, None);
+                                    let mut foot = cell.as_vec3() + Vec3::Y * 0.5 + normal * 0.35;
+                                    foot.y += self.floor_y_offset(foot.x, foot.z, cell);
+                                    landmarks::scree_bank(
+                                        slate, foot, -normal, abundance, seed, dim,
+                                    );
+                                    return;
+                                }
+                            }
+                        }
                         let floor_roll = rand(seed, 5);
                         if floor_roll > 0.55 * strength + 0.12 {
                             return;
                         }
                         let is_cluster = floor_roll < 0.22 * strength;
                         let floor_y = cell.y as f32 + 0.5;
+                        if let Some(intrusion) = landmarks::Intrusion::at(key) {
+                            let rock = &mut builders[intrusion.material().index()];
+                            rock.coverage = open_cov;
+                            rock.owner = cutaway::owner(cell, None);
+                            let mut pos = Vec3::new(
+                                cell.x as f32 + (rand(seed, 10) - 0.5) * 0.34,
+                                floor_y,
+                                cell.z as f32 + (rand(seed, 11) - 0.5) * 0.34,
+                            );
+                            if intrusion == landmarks::Intrusion::Root {
+                                pos.y += self.floor_y_offset(pos.x, pos.z, cell);
+                            }
+                            intrusion.floor(rock, pos, seed, dim, |p| {
+                                if let Some(grid) = calcite_bed {
+                                    // Map the whole rim through the same triangles as the rock,
+                                    // including their horizontal displacement on sculpted floors.
+                                    let uv = Vec2::new(p.x - cell.x as f32, cell.z as f32 - p.z)
+                                        + Vec2::splat(0.5);
+                                    ground_relief::grid_sample(grid, uv) + Vec3::Y * (p.y - floor_y)
+                                } else {
+                                    p + Vec3::Y * self.floor_y_offset(p.x, p.z, cell)
+                                }
+                            });
+                            return;
+                        }
                         match key.hero {
-                            HeroPair::StoneEarth
-                            | HeroPair::AncientSand
-                            | HeroPair::SewerEarth
-                            | HeroPair::SewerStone => {
+                            HeroPair::AncientSand => {
+                                // A course of squared paving catches windblown sand on its lee side.
+                                if floor_roll > 0.18 * strength + 0.025 {
+                                    return;
+                                }
+                                let angle = 0.42 + (rand(seed, 30) - 0.5) * 0.83;
+                                let wind = Vec3::new(angle.cos(), 0.0, angle.sin());
+                                let lateral = Vec3::new(-wind.z, 0.0, wind.x);
+                                let origin = cell.as_vec3()
+                                    + Vec3::Y * 0.5
+                                    + wind * ((rand(seed, 10) - 0.5) * 0.13)
+                                    + lateral * ((rand(seed, 20) - 0.5) * 0.23);
+                                let floor_at = |mut at: Vec3| {
+                                    at.y = floor_y + self.floor_y_offset(at.x, at.z, cell);
+                                    at
+                                };
+                                let stone = &mut builders[base_surf.index()];
+                                stone.coverage = open_cov;
+                                stone.owner = cutaway::owner(cell, None);
+                                buried_ashlar(stone, origin, wind, lateral, seed, dim, floor_at);
+                                let sand = &mut builders[over_surf.index()];
+                                sand.coverage = open_cov;
+                                sand.owner = cutaway::owner(cell, None);
+                                sand_drift(sand, origin, wind, lateral, seed, dim, floor_at);
+                            }
+                            HeroPair::StoneEarth | HeroPair::SewerEarth | HeroPair::SewerStone => {
                                 // Clustered half-buried broken stone/sewer flagstones + rubble chips.
                                 let rock = &mut builders[base_surf.index()];
                                 rock.coverage = open_cov;
@@ -2783,8 +3566,39 @@ impl CaveWorld {
                                     dim * 1.06,
                                 );
                             }
-                            HeroPair::LimestoneBasalt | HeroPair::FungalStone => {
-                                // Jagged dark volcanic basalt rock clusters or luminous fungal mounds.
+                            HeroPair::FungalStone => {
+                                if floor_roll > 0.21 * strength + 0.03 {
+                                    return;
+                                }
+                                let rock = &mut builders[over_surf.index()];
+                                rock.coverage = open_cov;
+                                rock.owner = cutaway::owner(cell, None);
+                                let mut root = Vec3::new(
+                                    cell.x as f32 + (rand(seed, 10) - 0.5) * 0.38,
+                                    floor_y,
+                                    cell.z as f32 + (rand(seed, 20) - 0.5) * 0.38,
+                                );
+                                root.y += self.floor_y_offset(root.x, root.z, cell);
+                                let angle = rand(seed, 30) * std::f32::consts::TAU;
+                                let mature_radius = 0.14 + 0.045 * rand(seed, 35);
+                                let count = if rand(seed, 36) < 0.35 { 3 } else { 2 };
+                                for cap in 0..count {
+                                    let turn = angle + cap as f32 * 2.3;
+                                    let direction = Vec3::new(turn.cos(), 0.0, turn.sin());
+                                    let size = mature_radius / (1.0 + cap as f32 * 0.52);
+                                    let foot = root + direction * (0.026 * cap as f32);
+                                    fungal_cup(
+                                        rock,
+                                        foot,
+                                        direction,
+                                        size,
+                                        seed.wrapping_add(cap),
+                                        dim,
+                                    );
+                                }
+                            }
+                            HeroPair::LimestoneBasalt => {
+                                // Jagged dark volcanic basalt rock clusters.
                                 let rock = &mut builders[over_surf.index()];
                                 rock.coverage = open_cov;
                                 rock.owner = cutaway::owner(cell, None);
@@ -2838,22 +3652,149 @@ impl CaveWorld {
                                     );
                                 }
                             }
+                            pair @ (HeroPair::SewerOutfall
+                            | HeroPair::RootedStone
+                            | HeroPair::MineGeode
+                            | HeroPair::MineFall
+                            | HeroPair::ThawVent
+                            | HeroPair::MegalithIce
+                            | HeroPair::MegalithEarth
+                            | HeroPair::MegalithRoots) => {
+                                // Reserve one of the two diagonals in each four-cell patch.
+                                // Its orientation varies across the floor. This leaves breaks
+                                // in both directions, including across patch and chunk edges.
+                                let patch =
+                                    hash3(cell.x.div_euclid(2), cell.y, cell.z.div_euclid(2), 47);
+                                let diagonal = (cell.x ^ cell.z) & 1;
+                                let eligible = diagonal == (patch & 1) as i32;
+                                // Half the cells can host a site, so give those cells both
+                                // shares of the original chance. The mix still sets abundance.
+                                if !eligible || floor_roll > 2.0 * (0.09 + 0.23 * strength) {
+                                    return;
+                                }
+                                let direction = |step| {
+                                    let nb = cell + step;
+                                    if self.open.contains_key(&(nb + IVec3::Y)) {
+                                        self.face_canonical_weight(nb, IVec3::Y, key).unwrap_or(w)
+                                    } else {
+                                        w
+                                    }
+                                };
+                                let gradient = Vec3::new(
+                                    direction(IVec3::X) - direction(-IVec3::X),
+                                    0.0,
+                                    direction(IVec3::Z) - direction(-IVec3::Z),
+                                );
+                                let angle = rand(seed, 12) * std::f32::consts::TAU;
+                                // The fine tail runs from the deposit out over the host.
+                                let runout = if gradient.length_squared() > 0.0025 {
+                                    gradient.normalize()
+                                        * if key.overburden_is_secondary {
+                                            -1.0
+                                        } else {
+                                            1.0
+                                        }
+                                } else {
+                                    Vec3::new(angle.cos(), 0.0, angle.sin())
+                                };
+                                let mut at = cell.as_vec3()
+                                    + Vec3::new(
+                                        (rand(seed, 10) - 0.5) * 0.24,
+                                        0.5,
+                                        (rand(seed, 11) - 0.5) * 0.24,
+                                    );
+                                at.y = floor_y + self.floor_y_offset(at.x, at.z, cell);
+                                for (surface, substrate) in [(base_surf, true), (over_surf, false)]
+                                {
+                                    let rock = &mut builders[surface.index()];
+                                    rock.coverage = open_cov;
+                                    rock.owner = cutaway::owner(cell, None);
+                                    landmarks::floor_deposit(
+                                        rock,
+                                        pair,
+                                        substrate,
+                                        style.share(over_surf),
+                                        dressed_bed,
+                                        at,
+                                        runout,
+                                        seed,
+                                        dim,
+                                    );
+                                }
+                            }
                             HeroPair::None => {
-                                let rock = &mut builders[base_surf.index()];
+                                use mix::ResolvedMixStyle::*;
+                                let rock = &mut builders[over_surf.index()];
                                 rock.coverage = open_cov;
                                 rock.owner = cutaway::owner(cell, None);
-                                let ox = (rand(seed, 121) - 0.5) * 0.64;
-                                let oz = (rand(seed, 122) - 0.5) * 0.64;
-                                let mut pos =
-                                    Vec3::new(cell.x as f32 + ox, floor_y, cell.z as f32 + oz);
-                                pos.y += self.floor_y_offset(pos.x, pos.z, cell);
-                                pebble(
-                                    rock,
-                                    pos,
-                                    0.030 + rand(seed, 123) * 0.028,
-                                    seed.wrapping_add(300),
-                                    dim * 0.92,
+                                let mut pos = Vec3::new(
+                                    cell.x as f32 + (rand(seed, 121) - 0.5) * 0.51,
+                                    floor_y,
+                                    cell.z as f32 + (rand(seed, 122) - 0.5) * 0.51,
                                 );
+                                pos.y += self.floor_y_offset(pos.x, pos.z, cell);
+                                let angle = rand(seed, 124) * std::f32::consts::TAU;
+                                let along = Vec3::new(angle.cos(), 0.0, angle.sin());
+                                let across = Vec3::Y.cross(along);
+                                match key.resolved_style {
+                                    Ruined => boundary_slab(
+                                        rock, pos, along, across, 0.14, 0.082, 0.026, seed, dim,
+                                    ),
+                                    Encrusted => {
+                                        for i in 0..3 {
+                                            let t = i as f32 * 0.049;
+                                            angular_boulder(
+                                                rock,
+                                                pos + along * t,
+                                                0.062 - t * 0.21,
+                                                0.040 - t * 0.15,
+                                                0.049,
+                                                seed.wrapping_add(i),
+                                                dim * (1.0 - t),
+                                            );
+                                        }
+                                    }
+                                    Veined => {
+                                        for i in 0..3 {
+                                            let t = i as f32 * 0.057;
+                                            boundary_slab(
+                                                rock,
+                                                pos + along * t + across * (t * t),
+                                                along,
+                                                across,
+                                                0.049,
+                                                0.022 - t * 0.10,
+                                                0.018,
+                                                seed.wrapping_add(i),
+                                                dim * 1.09,
+                                            );
+                                        }
+                                    }
+                                    Layered => {
+                                        boundary_slab(
+                                            rock,
+                                            pos,
+                                            along,
+                                            across,
+                                            0.16,
+                                            0.085,
+                                            0.024,
+                                            seed,
+                                            dim * 0.92,
+                                        );
+                                        boundary_slab(
+                                            rock,
+                                            pos + along * 0.025 + Vec3::Y * 0.023,
+                                            along,
+                                            across,
+                                            0.11,
+                                            0.072,
+                                            0.018,
+                                            seed.wrapping_add(1),
+                                            dim * 1.03,
+                                        );
+                                    }
+                                }
                             }
                         }
                     }
@@ -2888,7 +3829,12 @@ impl CaveWorld {
             .cut_level
             .map(|lvl| (lvl as f32 - 0.18 - top.y).clamp(0.14, 0.72))
             .unwrap_or(0.72);
-        let narrow_corridor = self.solid(cell + IVec3::Y - side);
+        let open_cell = cell + IVec3::Y;
+        let narrow_corridor = self.solid(open_cell - side)
+            || (style.surface == CaveSurface::Megalith
+                && [IVec3::X, IVec3::Z]
+                    .iter()
+                    .any(|&axis| self.solid(open_cell + axis) && self.solid(open_cell - axis)));
         let roll = rand(solid.key, 401);
         let floor_at = |pos: Vec3| -> Vec3 {
             Vec3::new(
@@ -2898,11 +3844,60 @@ impl CaveWorld {
             )
         };
 
+        if style.surface == CaveSurface::Rootwork
+            && rand(solid.key, 1863) < 0.43
+            && self.open.contains_key(&open_cell)
+        {
+            let clearance = if self.solid(open_cell + side + IVec3::Y)
+                && self.open.contains_key(&(open_cell + IVec3::Y))
+            {
+                1.59
+            } else {
+                max_h.min(0.55)
+            };
+            let anchor = floor_at(top);
+            let old_owner = rock.owner;
+            rock.owner = cutaway::owner(open_cell + side, None);
+            ground_relief::buttress(rock, anchor, toward, solid.key, clearance, dim);
+            rock.owner = old_owner;
+        }
+        let tier = landmarks::frequency(solid.key);
+        if !narrow_corridor {
+            if let Some(tier) = tier {
+                let along = (rand(solid.key, 956) - 0.5) * 0.12;
+                let anchor = floor_at(top + toward * 0.38 + across * along);
+                let tall_wall =
+                    self.solid(cell + 2 * IVec3::Y + side) && !self.solid(cell + 2 * IVec3::Y);
+                let clearance = if tall_wall && tier == landmarks::Frequency::Rare {
+                    self.cut_level.map_or(1.26, |level| {
+                        (level as f32 - 0.20 - anchor.y).clamp(0.14, 1.26)
+                    })
+                } else {
+                    max_h
+                };
+                landmarks::draw(rock, style, tier, anchor, toward, clearance, solid.key, dim);
+            }
+        }
+
+        if style.formations {
+            return;
+        }
+
         // 1. Primary biome-tailored 3D wall-foot feature (suppressed in 1-cell throats).
-        if !narrow_corridor && roll < 0.62 {
+        if !narrow_corridor && tier.is_none() && roll < 0.62 {
             let along = (rand(solid.key, 450) - 0.5) * 0.44;
             let anchor = floor_at(top + toward * 0.36 + across * along);
             match (style.surface, style.form) {
+                (
+                    surface @ (CaveSurface::Watercourse
+                    | CaveSurface::Rootwork
+                    | CaveSurface::Geode
+                    | CaveSurface::Talus
+                    | CaveSurface::Sinter),
+                    _,
+                ) => {
+                    biome_deposit(rock, surface, anchor, toward, max_h, solid.key, dim);
+                }
                 (CaveSurface::Limestone, CaveForm::Sculpted) => {
                     if roll < 0.34 {
                         // Fluted calcite stalagmite pair hugging the wall.
@@ -3132,7 +4127,8 @@ impl CaveWorld {
                     let wall_is_tall = self.solid(cell + side + IVec3::Y * 2);
                     if roll < 0.48 {
                         let prev_owner = rock.owner;
-                        rock.owner = cutaway::owner(cell + side, None);
+                        let backing = cutaway::owner(cell + side, None);
+                        rock.owner = cutaway::timber(backing, 1.0, false);
                         let post_h = if wall_is_tall { 1.65 } else { max_h };
                         let post_at = floor_at(top + toward * 0.40 + across * (along * 0.35));
                         // Heavy vertical mine shoring timber post.
@@ -3146,6 +4142,7 @@ impl CaveWorld {
                             post_h * 0.5,
                             wood_tint,
                         );
+                        rock.owner = cutaway::iron(backing);
                         // Dark forged-iron strap collar near post mid-height.
                         oriented_box(
                             rock,
@@ -3157,6 +4154,7 @@ impl CaveWorld {
                             0.040,
                             iron_tint,
                         );
+                        rock.owner = cutaway::timber(backing, 1.0, true);
                         // Timber base sleeper shoe.
                         oriented_box(
                             rock,
@@ -3680,136 +4678,6 @@ impl CaveWorld {
             }
         }
 
-        // 1b. Rare (~4.5%) signature focal details per biome along open room walls.
-        let rare_roll = rand(solid.key, 955);
-        if rare_roll < 0.045 && !self.solid(cell + IVec3::Y - side) {
-            let max_h = self
-                .cut_level
-                .filter(|&lvl| cell.y + 1 >= lvl)
-                .map_or(0.72, |lvl| ((lvl as f32 - 0.15) - top.y - 0.04).max(0.18));
-            let rare_along = (rand(solid.key, 956) - 0.5) * 0.44;
-            let focal_at = floor_at(top + toward * 0.41 + across * (rare_along * 0.25));
-            match style.surface {
-                CaveSurface::Stone
-                | CaveSurface::Ancient
-                | CaveSurface::Catacomb
-                | CaveSurface::Threshold => {
-                    // Rare: stepped carved shrine / relic plinth with crowning capstone.
-                    oriented_box(
-                        rock,
-                        focal_at + Vec3::Y * 0.05,
-                        toward,
-                        across,
-                        0.10,
-                        0.22,
-                        0.05,
-                        dim * 0.88,
-                    );
-                    oriented_box(
-                        rock,
-                        focal_at + Vec3::Y * 0.17,
-                        toward,
-                        across,
-                        0.075,
-                        0.15,
-                        0.08,
-                        dim * 0.96,
-                    );
-                    oriented_box(
-                        rock,
-                        focal_at + Vec3::Y * 0.27,
-                        toward,
-                        across,
-                        0.095,
-                        0.19,
-                        0.028,
-                        dim * 1.08,
-                    );
-                }
-                CaveSurface::Ice => {
-                    // Rare: twin crystalline glacial spire shards.
-                    frost_wedge(
-                        rock,
-                        focal_at + Vec3::Y * 0.22,
-                        -toward,
-                        across,
-                        0.08,
-                        0.095,
-                        0.42f32.min(max_h),
-                        dim * 1.12,
-                    );
-                    frost_wedge(
-                        rock,
-                        focal_at + across * 0.11 + Vec3::Y * 0.15,
-                        -toward,
-                        across,
-                        0.06,
-                        0.07,
-                        0.28f32.min(max_h),
-                        dim * 1.04,
-                    );
-                }
-                CaveSurface::Metal => {
-                    // Rare: heavy riveted furnace grate buttress.
-                    oriented_box(
-                        rock,
-                        focal_at + Vec3::Y * 0.18,
-                        toward,
-                        across,
-                        0.06,
-                        0.24,
-                        0.18,
-                        dim * 0.72,
-                    );
-                    for bar in -1i32..=1 {
-                        oriented_box(
-                            rock,
-                            focal_at + Vec3::Y * 0.18 - toward * 0.035
-                                + across * (bar as f32 * 0.07),
-                            toward,
-                            across,
-                            0.018,
-                            0.016,
-                            0.15,
-                            dim * 1.15,
-                        );
-                    }
-                }
-                CaveSurface::MineRock | CaveSurface::Wood => {
-                    // Rare: stacked timber shoring crib.
-                    for tier in 0..3u32 {
-                        oriented_box(
-                            rock,
-                            focal_at + Vec3::Y * (0.035 + tier as f32 * 0.072),
-                            toward,
-                            across,
-                            0.065,
-                            0.22 - tier as f32 * 0.025,
-                            0.032,
-                            dim * (0.82 + tier as f32 * 0.06),
-                        );
-                    }
-                }
-                CaveSurface::Basalt
-                | CaveSurface::Limestone
-                | CaveSurface::Sandstone
-                | CaveSurface::Granite
-                | CaveSurface::Earth => {
-                    // Rare: prominent sculpted stalagmite/spire cluster.
-                    let h = (0.36 + rand(solid.key, 960) * 0.24).min(max_h);
-                    stalagmite(
-                        rock,
-                        focal_at - Vec3::Y * 0.02,
-                        h,
-                        0.11,
-                        solid.key.wrapping_add(970),
-                        dim * 0.96,
-                    );
-                }
-                _ => {}
-            }
-        }
-
         // 2. Subtle wall-hugging floor micro-scatter (small pebbles/stone chips).
         if rand(solid.key, 405) < 0.36 {
             let count = 2 + (rand(solid.key, 403) * 2.0) as u32;
@@ -3901,7 +4769,7 @@ fn displacement(p: Vec3) -> Vec3 {
     ) * 0.075;
     let mut d = low + high;
     let plane = ((p.y - p.y.floor()) - 0.5).abs();
-    d.y *= 0.32 + 0.68 * (plane * 4.0).min(1.0);
+    d.y *= 0.65 + 0.35 * (plane * 4.0).min(1.0);
     d
 }
 
@@ -4193,6 +5061,172 @@ fn wall_quoin(
     out.tri_out([b10, f11, f10], inside, dim * 0.82);
 }
 
+/// Recess a cleaved quartz pocket on the interior knots of an exposed wall.
+fn wall_quartz_depth(uv: Vec2) -> f32 {
+    let tile = (uv + Vec2::splat(0.5)).floor();
+    let seed = (tile.dot(Vec2::new(2.15, -1.71)) + 1.1).sin();
+    let lean = (tile.dot(Vec2::new(1.37, 3.81)) + 0.2).cos();
+    let local = uv - tile - Vec2::new(0.14 * seed, 0.11 * lean);
+    let across = local.x + 0.38 * lean * local.y;
+    let up = local.y - 0.31 * lean * local.x;
+    let radius = (across.abs() / (0.33 + 0.05 * seed))
+        .max(up.abs() / 0.24)
+        .max((across + up).abs() / 0.37);
+    let exposed = ((seed + 0.28) * 1.5).clamp(0.0, 1.0);
+    0.23 * exposed * (1.0 - radius * radius).max(0.0)
+}
+
+/// A soft funnel rises from a common colony base. The rolled margin separates
+/// the dark interior from the ribbed underside even at the gameplay camera.
+fn fungal_cup(out: &mut Builder, foot: Vec3, lean: Vec3, radius: f32, seed: u64, dim: Vec3) {
+    let axis = Vec3::Y;
+    let shoulder = foot + (axis * 0.85 + lean * 0.45) * radius;
+    let center = foot + (axis * 1.5 + lean * 0.80) * radius;
+    let throat = shoulder + (axis * 0.16 + lean * 0.12) * radius;
+    let inside = shoulder + axis * (radius * 0.07);
+    let ring = |i: u32| {
+        let k = i % 11;
+        let angle = k as f32 * std::f32::consts::TAU / 11.0;
+        let radial = lean * angle.cos() + axis.cross(lean) * angle.sin();
+        let spread = radial * radius * (0.91 + 0.13 * rand(seed, 780 + k));
+        let rim =
+            center + spread + axis * radius * (0.17 * (angle * 3.0).sin() - 0.27 * angle.cos());
+        let outer = rim - axis * (radius * 0.13);
+        let inner = rim - spread * 0.18 - axis * (radius * 0.025);
+        (
+            foot + radial * radius * 0.20 - axis * 0.019,
+            shoulder + radial * radius * 0.22,
+            outer,
+            rim,
+            inner,
+        )
+    };
+    for i in 0..11 {
+        let (a, b, c, d, e) = ring(i);
+        let (f, g, h, j, k) = ring(i + 1);
+        let gill = dim * Vec3::new(0.62, 0.85, 0.73) * (0.77 + 0.23 * (i % 2) as f32);
+        let margin = dim * Vec3::new(1.16, 1.43, 1.12);
+        out.tri_out([a, f, g], inside, gill);
+        out.tri_out([a, g, b], inside, gill);
+        out.tri_out([b, g, h], inside, gill);
+        out.tri_out([b, h, c], inside, gill);
+        out.tri_out([c, h, j], inside, margin);
+        out.tri_out([c, j, d], inside, margin);
+        out.tri_out([d, j, k], inside, margin);
+        out.tri_out([d, k, e], inside, margin);
+        // Winding faces the opening; its center sits below the wavy margin.
+        out.tri_out(
+            [throat, e, k],
+            throat - axis * radius,
+            dim * Vec3::new(0.38, 0.64, 0.57),
+        );
+    }
+}
+
+/// A bracket grows outward from its attachment. The rounded leading edge curls
+/// down under a pale growth margin; the underside recedes into the stone.
+fn fungal_bracket(out: &mut Builder, root: Vec3, normal: Vec3, radius: f32, seed: u64, dim: Vec3) {
+    let tangent = Vec3::Y.cross(normal);
+    let crown = root + normal * (radius * 0.32) + Vec3::Y * (radius * 0.19);
+    let underside = root - Vec3::Y * (radius * 0.09);
+    let inside = root + normal * (radius * 0.21);
+    let edge = |i: u32| {
+        let angle = std::f32::consts::PI * i as f32 / 7.0;
+        let direction = tangent * angle.cos() + normal * (angle.sin() * 0.91);
+        let offset = direction * (radius * (0.90 + rand(seed, 733 + i) * 0.15));
+        let rim = root + offset + Vec3::Y * (radius * (0.01 + rand(seed, 743 + i) * 0.07));
+        (
+            rim - offset * 0.15 + Vec3::Y * radius * 0.09,
+            rim,
+            rim - offset * 0.06 - Vec3::Y * radius * 0.09,
+        )
+    };
+    for i in 0..7 {
+        let (a, b, c) = edge(i);
+        let (d, e, f) = edge(i + 1);
+        out.tri_out([crown, a, d], inside, dim * Vec3::new(0.67, 1.09, 0.98));
+        out.tri_out([a, b, e], inside, dim * Vec3::new(1.18, 1.42, 1.23));
+        out.tri_out([a, e, d], inside, dim * Vec3::new(1.18, 1.42, 1.23));
+        out.tri_out([b, c, f], inside, dim * 0.82);
+        out.tri_out([b, f, e], inside, dim * 0.82);
+        out.tri_out([underside, c, f], inside, dim * 0.65);
+    }
+}
+
+fn buried_ashlar(
+    stone: &mut Builder,
+    origin: Vec3,
+    wind: Vec3,
+    lateral: Vec3,
+    seed: u64,
+    dim: Vec3,
+    floor_at: impl Fn(Vec3) -> Vec3,
+) {
+    // Only the windward shoulder and one chipped corner clear the sand.
+    let width = 0.16 + 0.085 * rand(seed, 40);
+    let depth = 0.11 + 0.09 * rand(seed, 41);
+    let rise = 0.036 + 0.027 * rand(seed, 42);
+    let chip = 0.28 + 0.48 * rand(seed, 43);
+    let corners = [
+        (-1.0, -0.82),
+        (-0.82, -1.0),
+        (0.23, -0.88),
+        (0.19, chip),
+        (-0.34, 1.0),
+        (-0.98, 0.91),
+    ];
+    let shoulder = |(u, v): (f32, f32)| {
+        let bed = floor_at(origin + wind * (u * depth) + lateral * (v * width));
+        bed + Vec3::Y * (rise * (-u - v * 0.14) - 0.011)
+    };
+    let middle = shoulder((-0.40, 0.0));
+    let inside = middle - Vec3::Y * 0.05;
+    for i in 0..corners.len() {
+        let a = shoulder(corners[i]);
+        let b = shoulder(corners[(i + 1) % corners.len()]);
+        stone.tri_out([a, b, middle], inside, dim * 0.97);
+        let bottom = Vec3::Y * (rise + 0.045);
+        stone.tri_out([a, a - bottom, b], inside, dim * 0.82);
+        stone.tri_out([b, a - bottom, b - bottom], inside, dim * 0.82);
+    }
+}
+
+/// A narrow windward lip and a longer lee slope follow the warped floor. Both
+/// ends of the crest taper back into the floor alongside the exposed ashlar.
+fn sand_drift(
+    out: &mut Builder,
+    origin: Vec3,
+    wind: Vec3,
+    lateral: Vec3,
+    seed: u64,
+    dim: Vec3,
+    floor_at: impl Fn(Vec3) -> Vec3,
+) {
+    let width = 0.15 + 0.114 * rand(seed, 771);
+    let height = 0.048 + 0.033 * rand(seed, 772);
+    let lee = 0.19 + 0.125 * rand(seed, 773);
+    let section = |i: u32| {
+        let t = i as f32 / 3.0 - 1.0;
+        let fullness = 1.0 - t * t;
+        let base = origin + lateral * (t * width);
+        let crest = base + wind * (-0.013 + 0.053 * t * t + (rand(seed, 774) - 0.5) * 0.068 * t);
+        [
+            floor_at(crest - wind * (0.028 + 0.035 * fullness)) - Vec3::Y * 0.012,
+            floor_at(crest) + Vec3::Y * (height * fullness - 0.009),
+            floor_at(crest + wind * lee * (0.14 + 0.86 * fullness)) - Vec3::Y * 0.009,
+        ]
+    };
+    for i in 0..6 {
+        let a = section(i);
+        let b = section(i + 1);
+        let inside = (a[1] + b[1]) * 0.5 - Vec3::Y * 0.18;
+        for (j, tint) in [(0, dim * 0.89), (1, dim * 1.04)] {
+            out.tri_out([a[j], b[j], a[j + 1]], inside, tint);
+            out.tri_out([a[j + 1], b[j], b[j + 1]], inside, tint);
+        }
+    }
+}
+
 /// Tapered crystalline frost wedge / jagged rock dike fin anchored into a wall face.
 #[allow(clippy::too_many_arguments)]
 fn frost_wedge(
@@ -4296,6 +5330,137 @@ fn ice_shard(out: &mut Builder, base: Vec3, axis: Vec3, length: f32, radius: f32
         out.tri_out([low[k], low[n], high[n]], inside, dim * 0.90);
         out.tri_out([low[k], high[n], high[k]], inside, dim * 0.90);
         out.tri_out([high[k], high[n], tip], inside, dim * 1.08);
+    }
+}
+
+/// Deposits sit against room walls. At an exposed contact the same material
+/// leaves lower fragments carried onto the other surface.
+fn biome_deposit(
+    out: &mut Builder,
+    surface: CaveSurface,
+    pos: Vec3,
+    toward: Vec3,
+    height: f32,
+    seed: u64,
+    dim: Vec3,
+) {
+    let across = Vec3::new(toward.z, 0.0, -toward.x);
+    let buried = pos - Vec3::Y * 0.012;
+    match surface {
+        CaveSurface::Watercourse => {
+            for k in 0..6 {
+                let size = 0.037 + 0.045 * rand(seed, 113 + k);
+                let at = buried + across * (rand(seed, 91 + k) - 0.5) * 0.32
+                    - toward * rand(seed, 101 + k) * 0.11;
+                angular_boulder(
+                    out,
+                    at,
+                    size * 1.32,
+                    size * 0.49,
+                    size * 0.86,
+                    seed.wrapping_add(k.into()),
+                    dim * (0.78 + rand(seed, 121 + k) * 0.40),
+                );
+            }
+        }
+        CaveSurface::Rootwork => {
+            let h = height * (0.70 + 0.25 * rand(seed, 114));
+            let bark = dim * Vec3::new(1.08, 0.80, 0.58);
+            root_tendril(out, buried, toward, across, h, 0.045, seed, bark);
+            root_tendril(
+                out,
+                buried + across * 0.073,
+                (toward - across * 0.58).normalize(),
+                across,
+                h * 0.55,
+                0.025,
+                seed.wrapping_add(29),
+                bark * 0.86,
+            );
+        }
+        CaveSurface::Geode => {
+            let h = height.min(0.40);
+            angular_boulder(out, buried, 0.131, h * 0.33, 0.109, seed, dim * 0.78);
+            for k in 0..5 {
+                let angle = k as f32 * 2.40 + rand(seed, 115);
+                let radial = across * angle.cos() + toward * angle.sin();
+                let axis = (Vec3::Y + radial * (0.2 + 0.65 * rand(seed, 81 + k))).normalize();
+                ice_shard(
+                    out,
+                    buried + radial * 0.055 + Vec3::Y * h * 0.17,
+                    axis,
+                    h * (0.43 + 0.48 * rand(seed, 71 + k)),
+                    0.028 + 0.014 * rand(seed, 61 + k),
+                    dim * Vec3::new(1.17, 0.95, 1.28),
+                );
+            }
+        }
+        CaveSurface::Talus => {
+            // The coarse head of the slide is banked against the wall. Smaller
+            // plates tumble out from it; isolated floor scatter stays ankle-high.
+            let bank = height > 0.20;
+            let spread = if bank { 0.44 } else { 0.27 };
+            let mound = if bank { 0.30 } else { height * 0.73 };
+            for k in 0u32..7 {
+                let t = k as f32 / 6.0;
+                let jitter = rand(seed, 131 + k);
+                let drift = across * ((t - 0.47) * spread + (jitter - 0.5) * 0.065);
+                let at = buried + drift - toward * (0.04 + t * t * 0.17);
+                let radius = (if bank { 0.175 } else { 0.104 }) * (1.0 - 0.52 * t);
+                angular_boulder(
+                    out,
+                    at,
+                    radius * 1.30,
+                    mound * (1.0 - 0.71 * t) * (0.76 + 0.24 * jitter),
+                    radius,
+                    seed.wrapping_add(k.into()),
+                    dim * (0.68 + 0.34 * jitter),
+                );
+            }
+            if bank {
+                let seat = buried - across * 0.13 + Vec3::Y * mound * 0.58;
+                angular_boulder(
+                    out,
+                    seat,
+                    0.143,
+                    mound * 0.63,
+                    0.095,
+                    seed.wrapping_add(22),
+                    dim * 0.89,
+                );
+            }
+        }
+        CaveSurface::Sinter => {
+            // The raised lip surrounds an actual recessed, dark vent interior.
+            let h = height.min(0.83) * (0.60 + 0.20 * rand(seed, 84));
+            let ring = |i: usize, radius: f32, y: f32| {
+                let a = (i % 10) as f32 * std::f32::consts::TAU / 10.0;
+                let jitter = 0.85 + 0.22 * rand(seed, 80 + (i % 10) as u32);
+                buried
+                    + (toward * a.cos() * 0.78 + across * a.sin()) * radius * jitter
+                    + Vec3::Y * y * jitter
+            };
+            for i in 0..10 {
+                let j = i + 1;
+                let inside = buried + Vec3::Y * h * 0.28;
+                let foot = ring(i, 0.16, 0.0);
+                let lip = ring(i, 0.072, h);
+                let next_lip = ring(j, 0.072, h);
+                out.tri_out([foot, ring(j, 0.16, 0.0), next_lip], inside, dim);
+                out.tri_out([foot, next_lip, lip], inside, dim * 1.12);
+                let throat = ring(i, 0.048, h * 0.77);
+                let next_throat = ring(j, 0.048, h * 0.77);
+                let backing = ring(i, 0.11, h * 0.48);
+                out.tri_out([lip, next_lip, next_throat], backing, dim * 1.18);
+                out.tri_out([lip, next_throat, throat], backing, dim * 1.18);
+                out.tri_out(
+                    [throat, next_throat, buried + Vec3::Y * 0.014],
+                    backing,
+                    dim * 0.43,
+                );
+            }
+        }
+        _ => {}
     }
 }
 
@@ -4495,6 +5660,6 @@ fn perlin(p: Vec3, seed: u32) -> f32 {
     lerp(lerp(x00, x10, fade.y), lerp(x01, x11, fade.y), fade.z)
 }
 
-fn fbm(p: Vec3, seed: u32) -> f32 {
+pub(crate) fn fbm(p: Vec3, seed: u32) -> f32 {
     perlin(p, seed) + 0.5 * perlin(p * 2.03 + Vec3::splat(17.1), seed + 1)
 }

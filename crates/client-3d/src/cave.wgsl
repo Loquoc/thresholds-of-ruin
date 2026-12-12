@@ -40,6 +40,7 @@ struct CaveParams {
     moss2: vec4<f32>,
     accent2: vec4<f32>,
     mix_meta: vec4<f32>,
+    echo: vec4<f32>,
 }
 
 @group(2) @binding(100) var<uniform> cave: CaveParams;
@@ -61,6 +62,40 @@ fn hash(p: vec3<f32>) -> f32 {
     var q = fract(p * 0.3183099 + vec3<f32>(0.71, 0.113, 0.419));
     q = q * 17.0;
     return fract(q.x * q.y * q.z * (q.x + q.y + q.z));
+}
+
+struct StoneCell {
+    distances_and_tint: vec3<f32>,
+    offset: vec2<f32>,
+}
+
+// Offset from the nearest jittered site also gives each crystal cavity its center.
+fn nearest_stone(p: vec2<f32>) -> StoneCell {
+    let base = floor(p);
+    var nearest = 8.0;
+    var next = 8.0;
+    var tint = 0.0;
+    var offset = vec2(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let cell = base + vec2<f32>(f32(x), f32(y));
+            let site = cell + 0.14 + 0.72 * vec2(hash(vec3(cell, 2.0)), hash(vec3(cell, 5.0)));
+            let d = distance(p, site);
+            if (d < nearest) {
+                next = nearest;
+                nearest = d;
+                tint = hash(vec3(cell, 9.0));
+                offset = p - site;
+            } else {
+                next = min(next, d);
+            }
+        }
+    }
+    return StoneCell(vec3(nearest, next - nearest, tint), offset);
+}
+
+fn stone_cells(p: vec2<f32>) -> vec3<f32> {
+    return nearest_stone(p).distances_and_tint;
 }
 
 fn vnoise_hashed(p: vec3<f32>) -> f32 {
@@ -91,7 +126,7 @@ fn fbm(p: vec3<f32>) -> f32 {
         return textureSampleLevel(cave_sums, cave_noise_sampler, p / 16.0, 0.0).r;
     }
     // Runtime-opaque trip count (always 4 since camera.w >= 0) keeps DXC from
-    // unrolling 4 octaves x 8 hashes at every fbm call site in the 18-biome shader.
+    // unrolling 4 octaves x 8 hashes at every fbm call site in the terrain shader.
     let octaves = select(4, 1, cave.camera.w < -1.0);
     var sum = 0.0;
     var amp = 0.5;
@@ -243,6 +278,39 @@ struct SurfaceSample {
     detail_grad: vec3<f32>,
     roughness_override: f32,
     reflectance_override: f32,
+    contact_height: f32,
+    exposed_root: f32,
+    root_slope: vec3<f32>,
+}
+
+// Latewood lines curve around a knot instead of crossing it. A sparse group
+// of boards exposes the darker heart; most retain a quieter straight grain.
+fn timber_figure(uv: vec2<f32>, board: vec3<f32>, warp: f32) -> vec2<f32> {
+    let center = vec2(0.15 + 0.70 * hash(board + vec3(5.0, 2.0, 0.0)),
+        0.14 + 0.72 * hash(board + vec3(2.0, 9.0, 0.0)));
+    let knots = smoothstep(0.74, 0.91, hash(board + vec3(13.0, 0.0, 0.0)));
+    let along = (uv.x - center.x) * 2.30;
+    let across = (uv.y - center.y) * 1.12 + along * (warp - 0.5) * 0.32;
+    let radius = length(vec2(along, across));
+    let near = 1.0 - smoothstep(0.13, 0.83, radius);
+    let sweep = across / (0.18 + radius) * near * 0.34 * knots;
+    let waviness = 0.085 * sin(uv.x * 4.9 + board.z) + (warp - 0.5) * 0.19;
+    let phase = (uv.y + waviness + sweep) * (21.0 + 6.0 * center.x) + 0.78 * sin(uv.x * 3.3 + board.x);
+    let variation = 0.48 + 0.52 * hash(board + vec3(11.7, 2.4, 3.6));
+    let latewood = smoothstep(0.36, 0.94, sin(phase)) * variation;
+    let heart = knots * (1.0 - smoothstep(0.021, 0.100, radius)) * (0.85 + 0.15 * warp);
+    return vec2(latewood, heart);
+}
+
+// Derivative of a rounded bark ridge. The crown and buried edge are level.
+fn root_shoulder(offset: f32, radius: f32) -> f32 {
+    let t = clamp(abs(offset) / max(radius, 0.0001), 0.0, 1.0);
+    return -sign(offset) * 6.0 * t * (1.0 - t);
+}
+
+// Ambient contact in the narrow hollow where bark meets soil or masonry.
+fn root_contact(distance_ratio: f32) -> f32 {
+    return smoothstep(0.42, 0.92, distance_ratio) * (1.0 - smoothstep(0.92, 1.83, distance_ratio));
 }
 
 fn eval_surface(
@@ -261,8 +329,420 @@ fn eval_surface(
     var detail_grad = vec3(0.0);
     var roughness_override = -1.0;
     var reflectance_override = -1.0;
+    var contact_height = -1.0;
+    var exposed_root = 0.0;
+    var root_slope = vec3(0.0);
 
     switch (mode) {
+    case 18: {
+        // Dark flowing thread, a pale gravel bar and an undercut high-water shelf.
+        let meander = sin(wp.z * 0.87 + sin(wp.z * 0.31)) * 0.82;
+        let bank = abs(sin(wp.x * 0.60 + meander)) + (macro_var - 0.5) * 0.21;
+        let pool = 1.0 - smoothstep(0.26, 0.56, bank);
+        let eddy = fbm(wp * vec3(0.93, 1.0, 1.35));
+        let grain_bar = smoothstep(0.29, 0.65, eddy);
+        let abrasion = vnoise(wp * vec3(14.0, 2.0, 11.0));
+        let pebble = stone_cells(wp.xz * vec2(5.7, 9.6) + vec2(eddy * 1.65, meander * 0.58 + abrasion * 0.29));
+        let pebble_radius = 0.09 + 0.35 * pebble.z;
+        let cobble = (1.0 - smoothstep(pebble_radius * 0.60, pebble_radius, pebble.x))
+            * grain_bar * smoothstep(0.16, 0.48, pebble.z);
+        let silt = mix(vec3(0.12, 0.135, 0.125), pal.floor_b.rgb, 0.24 + 0.49 * eddy);
+        // Coarse stones gather in lenticular bars at the shoulder of the
+        // channel. Bare reaches retain a smoother blue-grey silt apron.
+        let shoal = smoothstep(0.26,0.51,bank) * (1.0-smoothstep(0.73,1.04,bank))
+            * smoothstep(0.30,0.63,eddy);
+        let grains = cobble * (0.17 + 0.83*shoal);
+        let scoured = silt*(0.72+0.30*eddy) + vec3(0.046,0.043,0.028)*shoal;
+        let worn_stone = mix(vec3(0.10,0.135,0.13),vec3(0.36,0.35,0.29),abrasion*0.51+pebble.z*0.43);
+        let bar = mix(scoured, worn_stone*(0.77+0.31*(1.0-smoothstep(0.028,pebble_radius,pebble.x))),grains);
+        let phase = wp.z * 21.0 + wp.x * 2.7 + eddy * 8.1 + meander * 3.4;
+        let crest = pow(0.5 + 0.5 * sin(phase), 13.0)
+            * smoothstep(0.39, 0.60, vnoise(wp * vec3(4.1, 1.0, 2.7)));
+        let stream = mix(vec3(0.025, 0.105, 0.13), vec3(0.072, 0.20, 0.19), eddy);
+        ground = mix(bar, stream + crest * (0.86 - pool * 0.59) * vec3(0.18, 0.25, 0.23), pool);
+        let u = select(wp.x,wp.z,abs(n.x)>0.5);
+        let scour = fbm(vec3(u*1.15,wp.y*0.74,9.4));
+        let level = fract(wp.y*0.74 + macro_var*0.32 + scour*0.33 + 0.08*sin(u*2.6));
+        wall = mix(pal.wall_b.rgb * 0.63, pal.wall_a.rgb, smoothstep(0.20, 0.44, level));
+        let dark_lip = (1.0-smoothstep(0.022,0.10,abs(level-0.28))) * smoothstep(0.31,0.63,scour);
+        let waterline = (1.0-smoothstep(0.008,0.044,abs(level-0.405))) * smoothstep(0.29,0.63,scour);
+        wall = wall * (1.0-0.29*dark_lip) + vec3(0.14,0.16,0.13)*waterline;
+        let grain = vnoise(wp * 10.0);
+        wall *= 0.74 + 0.50 * grain;
+        ground *= 0.74 + 0.30 * grain + 0.15 * pool;
+        detail_grad = vec3(pebble.z - 0.5, grain - 0.5, pebble.x - 0.5) * (1.0 - pool * floor_w);
+        wet = pool * floor_w;
+        roughness_override = mix(0.81, 0.16, wet);
+        contact_height = mix(0.26 + 0.44 * (1.0 - level), 0.22 + 0.56 * pool + 0.10 * cobble, floor_w);
+    }
+    case 19: {
+        let u = select(wp.x, wp.z, abs(n.x) > 0.5);
+        let rise = wp.y * 3.2 + 0.18 * macro_var;
+        let course = floor(rise);
+        let brick = u * 1.63 + hash(vec3(course, 4.0, 7.0)) + 0.09 * macro_var;
+        let joints = min(min(fract(brick), 1.0 - fract(brick)), min(fract(rise), 1.0 - fract(rise)));
+        let block = hash(vec3(floor(brick), course, 6.0));
+        wall = mix(vec3(0.065, 0.055, 0.045), mix(pal.wall_a.rgb, pal.wall_b.rgb, block), smoothstep(0.017, 0.085, joints));
+        let bark_grain = vnoise(wp * vec3(15.0, 5.0, 15.0));
+        let winding = u * 1.05 + 0.35 * sin(wp.y * 2.1 + u * 1.4)
+            + 0.45 * vnoise(vec3(u * 1.1, wp.y * 1.2, 3.1));
+        let trunk = abs(fract(winding) - 0.5);
+        let branch = abs(fract(winding + 0.40 * pow(abs(sin(wp.y * 1.6 + floor(winding))), 1.6)) - 0.5);
+        let bark = min(trunk, branch * 2.7);
+        let ridge = 1.0 - smoothstep(0.007, 0.044, bark);
+        wall *= 1.0 - 0.32 * root_contact(bark / 0.054);
+        wall = mix(wall, mix(vec3(0.095, 0.050, 0.027), vec3(0.33, 0.20, 0.095), ridge * (0.55 + 0.45 * macro_var)), 0.78 * (1.0 - smoothstep(0.030, 0.054, bark)));
+        let moss_patch = smoothstep(0.48, 0.70, fbm(wp * 1.5));
+        let loam = vnoise(wp * vec3(20.0, 1.0, 14.0));
+        // Each root crown sends runners into the surrounding loam. Their
+        // directions change between trees; the bark rolls back into the soil.
+        let crown = nearest_stone(wp.xz*0.56 + vec2(0.17,0.27));
+        let seed = crown.distances_and_tint.z;
+        let angle = seed*6.2831853;
+        let axis = vec2(cos(angle),sin(angle));
+        let t = dot(crown.offset,axis);
+        let lateral = dot(crown.offset,vec2(-axis.y,axis.x));
+        let curve = 0.070*sin(t*8.4+angle) + t*(seed-0.5)*0.24;
+        let lane = lateral-curve;
+        let fork_distance = lane + pow(max(t+0.13,0.0),1.3)*(0.52+0.42*seed);
+        let twig_distance = lane - max(t-0.045,0.0)*(0.66-0.22*seed);
+        let section = min(abs(lane),min(abs(fork_distance)*1.37,abs(twig_distance)*2.1));
+        let width = (0.032 + 0.019*seed)*(1.0-smoothstep(-0.13,0.53,t)*0.75);
+        let shoulder = smoothstep(-0.47,-0.23,t)*(1.0-smoothstep(0.30,0.52,t));
+        let emerge = shoulder*smoothstep(0.012,0.13,crown.distances_and_tint.y)
+            * (0.65+0.35*macro_var);
+        let main_root = 1.0-smoothstep(0.002,width,section);
+        let bank = (1.0-smoothstep(width*0.63,width+0.022,section))*emerge;
+        let rootlet = main_root*emerge;
+        // Loam shows through the broken paving around the thick end of a
+        // runner. The pocket narrows into the root as it clears the slab.
+        let socket = length(vec2((lane + 0.014 * (loam - 0.5)) / 0.12,
+            (t + 0.23) / 0.18));
+        let earth = (1.0-smoothstep(0.52,1.04,socket + 0.17*(bark_grain-0.5)))
+            * smoothstep(0.008,0.075,crown.distances_and_tint.y);
+        exposed_root = max(bank, earth) * floor_w;
+        ground = mix(pal.floor_a.rgb*(0.48+0.49*loam),vec3(0.11,0.155,0.060)*(0.67+loam*0.56),moss_patch);
+        ground = mix(ground,ground*0.48,bank);
+        ground *= 1.0 - 0.38 * root_contact(section / width) * emerge;
+        ground = mix(ground,mix(vec3(0.105,0.064,0.030),vec3(0.39,0.25,0.125),main_root*(0.58+0.40*loam)),rootlet);
+        wall *= 0.78 + 0.34 * bark_grain;
+        contact_height = mix(0.22 + 0.16 * block + 0.52 * ridge,
+            0.23 + 0.28 * moss_patch + 0.36 * rootlet, floor_w);
+        // Use the cross-section of the strand that supplied the bark color.
+        // Its narrower forks taper in height along with their painted width.
+        let wall_fork = branch * 2.7 < trunk;
+        let limb_phase = wp.y * 1.6 + floor(winding);
+        let limb = sin(limb_phase);
+        let limb_offset = 0.40 * pow(abs(limb), 1.6);
+        let wall_offset = fract(winding + select(0.0, limb_offset, wall_fork)) - 0.5;
+        let turn = cos(wp.y * 2.1 + u * 1.4);
+        let side = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
+        let fork_turn = 1.024 * pow(abs(limb), 0.6) * sign(limb) * cos(limb_phase);
+        let wall_across = normalize(side * (1.05 + 0.49 * turn)
+            + vec3(0.0, 0.735 * turn + select(0.0, fork_turn, wall_fork), 0.0));
+        let wall_slope = wall_across * root_shoulder(wall_offset, select(0.054, 0.020, wall_fork));
+
+        let runner_fork = abs(fork_distance) * 1.37 < abs(lane);
+        let runner_tip = abs(twig_distance) * 2.1 < min(abs(lane), abs(fork_distance) * 1.37);
+        let offset = select(select(lane, fork_distance, runner_fork), twig_distance, runner_tip);
+        let radius = width / select(select(1.0, 1.37, runner_fork), 2.1, runner_tip);
+        let turn_rate = 0.588 * cos(t * 8.4 + angle) + (seed - 0.5) * 0.24;
+        let fork_rate = 1.3 * pow(max(t + 0.13, 0.0), 0.3) * (0.52 + 0.42 * seed);
+        let rate = select(select(0.0, fork_rate, runner_fork),
+            select(0.0, -(0.66 - 0.22 * seed), t > 0.045), runner_tip);
+        let across = normalize(vec2(-axis.y, axis.x) + axis * (rate - turn_rate));
+        let runner_slope = across * root_shoulder(offset, radius) * emerge;
+        root_slope = mix(wall_slope * 0.86, vec3(runner_slope.x, 0.0, runner_slope.y), floor_w);
+        detail_grad = vec3(loam - 0.5, 0.0, bark_grain - 0.5) * floor_w;
+    }
+    case 20: {
+        let u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+        let uv = select(vec2(u, wp.y), wp.xz, floor_w > 0.55);
+        // Weathering cuts a ragged opening across each seam. Exposed faces are
+        // discontinuous and vary in size with the surrounding rock.
+        let host = fbm(wp * 2.3);
+        let chip = vnoise(wp * 10.0);
+        let offset = vec2(host - 0.5, vnoise(wp * 2.1 + 3.1) - 0.5);
+        let cell = nearest_stone(vec2(uv.x + uv.y * 0.40, uv.y) * vec2(0.76, 1.12) + offset * 0.76);
+        let nodule = cell.distances_and_tint;
+        var radius: f32;
+        var reveal: f32;
+        // Quartz grows inward from the rind. Unequal prisms point into a dark
+        // hollow; each has two planes and a tapered, lighter termination.
+        let count = 7.0 + floor(nodule.z * 6.0);
+        // Weathering distorts the shell, but a crystal grows on straight planes.
+        var crystal_offset: vec2<f32>;
+        if (floor_w > 0.55) {
+            // The walking surface follows this pocket through tile and material boundaries.
+            let tile = floor(wp.xz * 0.5 + 0.5);
+            let h = sin(dot(tile,vec2(2.73,-4.13)));
+            let k = cos(dot(tile,vec2(3.11,1.85)));
+            let yield_factor = clamp(0.82+0.75*sin(dot(tile,vec2(1.47,3.17))+1.0),0.0,1.0);
+            let q = wp.xz - tile*2.0 - vec2(0.060+0.34*h,-0.105+0.27*k);
+            let local = vec2(q.x+0.43*k*q.y,q.y*(1.35+0.30*h));
+            let scale = 0.32+0.16*k+0.035*sin(q.x*8.0+h);
+            crystal_offset = 0.223 * local / scale;
+            radius = length(crystal_offset);
+            let cut = (0.73+0.40*h-(local.x-0.36*local.y)/scale)*3.5;
+            reveal = (1.0-smoothstep(0.225,0.287,radius))*clamp(cut,0.0,1.0)*yield_factor;
+        } else {
+            // The cleaved opening matches wall_quartz_depth on the mine wall mesh.
+            let tile = floor(uv + 0.5);
+            let field = sin(dot(tile,vec2(2.15,-1.71))+1.1);
+            let lean = cos(dot(tile,vec2(1.37,3.81))+0.2);
+            let local = uv-tile-vec2(0.14*field,0.11*lean);
+            let across = local.x+0.38*lean*local.y;
+            let up = local.y-0.31*lean*local.x;
+            let span = 0.33+0.05*field;
+            let edge = max(max(abs(across)/span,abs(up)/0.24),abs(across+up)/0.37);
+            crystal_offset = vec2(across/span,up/0.24)*0.223;
+            radius = edge*0.223;
+            reveal = (1.0-smoothstep(0.84,1.07,edge))*clamp((field+0.28)*1.5,0.0,1.0);
+        }
+        let angle = atan2(crystal_offset.y,crystal_offset.x+0.00001);
+        let sector = fract(angle*0.15915494+nodule.z)*count;
+        let seed = hash(vec3(floor(sector),nodule.z*31.0,1.8));
+        let radial = length(crystal_offset);
+        let pitch = hash(vec3(floor(sector),nodule.z*17.0,5.3))-0.5;
+        let side = (fract(sector)-0.5)*radial*6.2831853/count + (0.18-radial)*pitch*0.42;
+        let foot = 0.062 + 0.068*seed;
+        let crown = clamp((radial-foot)/(0.028+0.026*seed),0.0,1.0);
+        let width = (0.012+0.018*(0.5+pitch)) * crown;
+        let prism = (1.0-smoothstep(width,width+0.004,abs(side))) * smoothstep(0.0,0.22,crown);
+        let facet = select(0.31,0.79,side > width*0.12);
+        let tip = prism*(1.0-crown);
+        let deep = mix(vec3(0.079,0.038,0.115),vec3(0.22,0.115,0.27),chip);
+        let crystal = mix(vec3(0.17,0.074,0.24),vec3(0.54,0.38,0.67),
+            facet*(0.35+0.65*seed)) + tip*vec3(0.21,0.19,0.22);
+        let core = mix(deep*mix(0.62,1.0,smoothstep(0.02,0.17,radial)),crystal,prism);
+        let section = radius + 0.034 * (chip - 0.5);
+        let shell = 1.0 - smoothstep(0.018, 0.039, abs(section - 0.223));
+        let rind = mix(vec3(0.21, 0.17, 0.21), vec3(0.61, 0.52, 0.51), shell);
+        let zoning = 0.5+0.5*cos(section*182.0 + host*3.5);
+        let banded_rind = mix(rind*0.77,rind*1.16,zoning);
+        let growth = smoothstep(0.18,0.66,chip + 0.14*sin(radius*69.0+seed*15.0));
+        var pocket = mix(core * (0.77+0.23*growth) + prism*tip*vec3(0.12,0.11,0.16),
+            banded_rind, smoothstep(0.18, 0.212, section));
+        if (floor_w > 0.55) {
+            // A broken band of pale quartz catches the light on the near lip.
+            // The opposite side exposes host rock; the hollow stays dark between points.
+            let growth_side = smoothstep(-0.12,0.14,dot(crystal_offset,vec2(0.75,-0.66)) + 0.04*(chip-0.5));
+            let broken_rind = mix(vec3(0.17,0.14,0.16),banded_rind,growth_side*0.70);
+            // Cleaved quartz faces grow inward from a fractured rim. The pale
+            // termination cuts obliquely across a darker violet prism.
+            let blade = clamp(side / max(width, 0.001), -1.0, 1.0);
+            let termination = 1.0 - smoothstep(0.40, 0.82, crown + blade * 0.18);
+            let lit_plane = smoothstep(-0.25, -0.08, blade + pitch * 0.35);
+            let quartz_face = mix(vec3(0.16, 0.070, 0.235), vec3(0.63, 0.39, 0.82),
+                lit_plane * (0.55 + 0.45 * seed));
+            let quartz_tip = mix(quartz_face, vec3(0.79, 0.63, 0.90), termination * 0.85);
+            let hollow = deep * (0.51 + 0.24 * growth);
+            let points = mix(hollow, quartz_tip, prism);
+            pocket = mix(points, broken_rind, smoothstep(0.182, 0.226, section));
+        }
+        if (floor_w <= 0.55) {
+            // The upper rock lip shades the back. A partial quartz rind survives below it.
+            let bright_edge = smoothstep(0.08,0.20,-crystal_offset.y+chip*0.05);
+            let rind_chip = mix(vec3(0.16,0.14,0.17),banded_rind,bright_edge*0.58);
+            pocket = mix(core*(0.60+0.36*growth),rind_chip,smoothstep(0.175,0.217,section));
+        }
+        let matrix = mix(vec3(0.105, 0.10, 0.13), vec3(0.27, 0.26, 0.30), host)
+            * (0.78 + chip * 0.34);
+        wall = mix(matrix, pocket, reveal);
+        ground = mix(matrix * (0.74 + 0.16 * macro_var), pocket, reveal * 0.94);
+        let across = normalize(vec2(-crystal_offset.y, crystal_offset.x) + vec2(0.0001));
+        let floor_grad = vec3(across.x, 0.0, across.y);
+        let wall_grad = select(vec3(across.x, across.y, 0.0), vec3(0.0, across.y, across.x), abs(n.x) > abs(n.z));
+        detail_grad = mix(wall_grad, floor_grad, floor_w) * sign(side) * prism * reveal * 2.1;
+        if (floor_w > 0.55) {
+            // Narrow facets have steeper sides, turning the torch reflection
+            // across the prism as the player passes the pocket.
+            detail_grad += floor_grad * sign(side) * prism * reveal * 1.9;
+        }
+        fleck = reveal * tip * smoothstep(0.55, 0.88, seed);
+        roughness_override = mix(0.85, 0.23, reveal * prism);
+        contact_height = 0.22 + 0.27 * host + 0.45 * reveal;
+    }
+    case 21: {
+        let u = select(wp.x, wp.z, abs(n.x) > 0.5);
+        let grit = vnoise(wp * 12.0);
+        let fault = stone_cells(vec2(u * 1.25 - wp.y * 0.47, wp.y * 4.4 + u * 0.98) + (macro_var - 0.5) * 0.44);
+        // Only open joints cast a dark groove; pressure-welded beds read across
+        // the face as continuous shale. This prevents an all-over masonry grid.
+        let shear = smoothstep(0.36,0.69,fbm(vec3(u*0.80,wp.y*1.66,4.53)));
+        let mouth = (1.0-smoothstep(0.018,0.15,fault.y))*shear;
+        let bed = 0.5+0.5*sin((wp.y+u*0.31)*6.8+macro_var*5.2);
+        wall = mix(pal.wall_a.rgb,pal.wall_b.rgb,0.15+fault.z*0.38+bed*0.32) * (1.0-0.48*mouth);
+        let cleavage = fract(wp.y*6.8 + u*1.75 + 1.86*macro_var + fault.z*0.58);
+        let break_face = smoothstep(0.27,0.69,fault.z)*smoothstep(0.08,0.34,fault.y)*(0.40+0.56*shear);
+        let split = (1.0-smoothstep(0.025,0.112,abs(cleavage-0.38))) * break_face;
+        let ledge = (1.0-smoothstep(0.03,0.22,abs(cleavage-0.53))) * break_face;
+        wall *= (0.72 + 0.43 * grit) * (0.93 + 0.13 * fault.z) * (1.0-0.36*split);
+        wall += vec3(0.084,0.081,0.073)*ledge;
+        let wall_grad = vec3(fault.z - 0.5, grit - 0.5, 0.5 - fault.z) * 2.0;
+        detail_grad = wall_grad;
+        contact_height = 0.25 + fault.z * 0.45;
+        if (floor_w > 0.0) {
+            // Broken slate settles in two size classes. Individual clipped shards
+            // leave fines between them; smaller chips sometimes lie on larger faces.
+            let fines = fbm(wp * vec3(0.94, 0.71, 1.47) + vec3(2.3, 0.9, 3.1));
+            let apron = vnoise(vec3(wp.x * 0.47 + wp.z * 0.19, wp.z * 0.65 - wp.x * 0.21, 6.31));
+            let sorting = clamp(0.46 + (0.58 - fines) * 1.60 + (0.50 - apron) * 0.53, 0.08, 0.97);
+            let slope = vec2(wp.x * 1.61 + wp.z * 0.67, wp.z * 1.61 - wp.x * 0.67);
+            ground = pal.floor_b.rgb * (0.46 + 0.16 * fines + 0.23 * grit);
+            var talus_grad = vec3(0.0);
+            var talus_height = 0.20 + 0.10 * fines;
+            for (var layer = 0; layer < 2; layer++) {
+                let small = layer == 1;
+                let uv = select(slope, vec2(slope.y * 1.54 + slope.x * 0.46,
+                    -slope.x * 1.54 + slope.y * 0.46) + vec2(9.48, 4.12), small);
+                let site = floor(uv);
+                let size = hash(vec3(site, 5.32));
+                let tint = hash(vec3(site, 7.12));
+                let burial = hash(vec3(site, 0.79));
+                let abundance = smoothstep(-0.16, 0.13, sorting - burial + select(0.24, -0.05, small));
+                let angle = (hash(vec3(site, 1.73)) - 0.5) * 2.6;
+                let rotation = mat2x2<f32>(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
+                // Each site owns its silhouette. Contain the corners inside the
+                // site so a partly buried shard cannot be sliced by a repeat edge.
+                let center = vec2(0.5) + 0.10 * (vec2(tint, burial) - 0.5);
+                let radii = vec2(0.30 + 0.12 * size, 0.13 + 0.12 * hash(vec3(site, 3.63)));
+                let q = (rotation * (fract(uv) - center)) / radii;
+                let profile = max(max(abs(q.x), abs(q.y + q.x * (tint - 0.5) * 0.43)),
+                    max(dot(q, vec2(0.74, 0.67)) - 0.04, dot(q, vec2(-0.72, -0.76)) + 0.11 * size));
+                let edge = profile + (grit - 0.5) * 0.025;
+                let boundary = 0.44 + 0.55 * abundance;
+                let cover = (1.0 - smoothstep(boundary - 0.025, boundary + 0.025, edge)) * abundance;
+                let bevel = smoothstep(boundary - 0.24, boundary - 0.055, edge);
+                let dark_side = smoothstep(-0.32, 0.57, q.y - 0.40 * q.x);
+                let slate = mix(vec3(0.049, 0.061, 0.078), vec3(0.272, 0.265, 0.235), tint);
+                let face = slate * (0.85 + grit * 0.17 + q.x * (size - 0.5) * 0.19);
+                let fractured = face * (1.0 - 0.48 * dark_side * bevel)
+                    + vec3(0.087, 0.077, 0.066) * bevel * (1.0 - dark_side);
+                ground = mix(ground, fractured, cover);
+                let tilt = vec3(sin(angle), 0.0, cos(angle)) * (0.24 + 1.25 * bevel) * (dark_side - 0.5);
+                talus_grad = mix(talus_grad, tilt, cover);
+                talus_height = mix(talus_height, 0.42 + 0.28 * size - 0.11 * bevel, cover);
+            }
+            detail_grad = mix(wall_grad, talus_grad, floor_w);
+            contact_height = mix(contact_height, talus_height, floor_w);
+        }
+    }
+    case 22: {
+        // Shelves form around connected pools. The wet iron-stained apron lies
+        // below the cream lip; exposed outer crust dries to granular chalk.
+        // The mineral lip and waterline follow the relief sampled by sinter_shelf.
+        let waterline = 0.464 + 0.14 * sin(1.3 * wp.x + 0.75 * sin(1.43 * wp.z))
+            + 0.102 * cos(1.84 * wp.z + 0.49 * sin(2.1 * wp.x)) + 0.020 * sin(3.2 * wp.x + 4.0 * wp.z);
+        let field = mix(fbm(wp * vec3(0.82, 1.6, 0.94)), waterline, floor_w);
+        let pores = vnoise(wp * 15.6);
+        let level = field + (pores - 0.5) * 0.014;
+        let wet_pool = 1.0 - smoothstep(0.385, 0.439, level);
+        let shelf = smoothstep(0.405, 0.505, level);
+        let lip = (1.0 - smoothstep(0.002, 0.021, abs(level - 0.447)))
+            + 0.49 * (1.0 - smoothstep(0.002, 0.015, abs(level - 0.515)));
+        let stain = mix(vec3(0.24, 0.115, 0.058), vec3(0.45, 0.28, 0.13), macro_var);
+        let crust = mix(stain, mix(vec3(0.48, 0.39, 0.27), vec3(0.70, 0.61, 0.43), pores), shelf);
+        let water = mix(vec3(0.025, 0.084, 0.089), vec3(0.095, 0.24, 0.205),
+            smoothstep(0.28, 0.41, field));
+        ground = mix(crust, water, wet_pool) + lip * vec3(0.26, 0.235, 0.174);
+        wall = mix(pal.wall_a.rgb, crust, 0.42 + 0.36 * shelf) + lip * vec3(0.15, 0.14, 0.10);
+        wall *= 0.77 + 0.35 * pores;
+        let u = select(wp.x,wp.z,abs(n.x)>0.5);
+        let flow = fbm(vec3(u*1.48,wp.y*0.58,5.9));
+        let apron = smoothstep(0.34,0.62,flow);
+        let terrace = fract(wp.y*3.38 - flow*2.9 - 0.22*sin(u*3.4+field*5.3));
+        let rim = (1.0-smoothstep(0.037,0.15,abs(terrace-0.72))) * apron;
+        let underside = (1.0-smoothstep(0.04,0.22,abs(terrace-0.52))) * apron;
+        wall = mix(wall,vec3(0.57,0.49,0.33),rim*0.74) * (1.0-underside*0.32);
+        detail_grad = vec3(pores - 0.5, lip * 1.5, 0.5 - pores) * (1.0 - wet_pool)
+            + vec3(0.0,(rim-underside)*1.75*(1.0-floor_w),0.0);
+        // Mineral pigment follows the broken cup rims in the floor mesh.
+        if (floor_w > 0.0 && waterline > 0.49) {
+            let tile = floor(wp.xz / 1.4);
+            let center = wp.xz - (tile + vec2(0.5)) * 1.4;
+            let h = sin(dot(tile, vec2(2.24, 3.61)) + 0.8);
+            let k = sin(dot(tile, vec2(-4.08, 1.37)) - 0.4);
+            let local = center - vec2(0.17 * h, 0.16 * k);
+            let skew = 0.36 * sin(dot(tile, vec2(1.15, -0.88)) + 0.8);
+            let radius = (0.29 + 0.075 * h) * (1.0 + 0.09 * sin(9.0 * local.y + 3.0 * h)
+                + 0.035 * cos(11.0 * local.x - 2.0 * k));
+            let radial = vec2(local.x + skew * local.y, 1.26 * local.y);
+            let edge = length(radial) - radius;
+            let dry = floor_w * smoothstep(0.49, 0.55, waterline)
+                * (1.0 - smoothstep(0.58, 0.695, max(abs(center.x), abs(center.y))));
+            let spill = smoothstep(-0.18, 0.05, dot(local, vec2(h,k)));
+            let crest = (1.0 - smoothstep(0.012, 0.105, abs(edge))) * spill;
+            let hollow = 1.0 - smoothstep(-0.16, -0.016, edge);
+            let undercut = (1.0 - smoothstep(0.012, 0.048, abs(edge - 0.066))) * spill;
+            ground *= 1.0 - dry * (0.29 * hollow + 0.31 * undercut);
+            ground = mix(ground, vec3(0.76, 0.65, 0.47) * (0.90 + 0.16 * pores), 0.72 * dry * crest);
+            let flank = (radial / max(length(radial), 0.01)) * (hollow - crest) * dry;
+            detail_grad += vec3(flank.x, 0.0, flank.y) * 0.85;
+        }
+        wet = wet_pool * floor_w;
+        roughness_override = mix(0.86, 0.18, wet);
+        contact_height = 0.20 + wet_pool * 0.45 + lip * 0.38 + 0.10 * macro_var;
+    }
+
+    case 23: {
+        // The outer faces, chipped shoulders, cup marks and open beds are mesh
+        // geometry. Mineral grain crosses the fracture faces at the same scale.
+        let skin = fbm(wp * 1.92 + vec3(1.7, 6.2, 4.1));
+        let grains = vnoise(wp * 18.4 + vec3(0.38 * skin));
+        let bedding = dot(wp, vec3(0.65, 1.82, -0.41)) + 0.72 * skin;
+        let vein = 1.0 - smoothstep(0.012, 0.062, abs(fract(bedding) - 0.53));
+        let quartz = vein * smoothstep(0.52, 0.74, fbm(wp * 1.44 + vec3(7.8)));
+        let streaks = fbm(wp * vec3(3.1, 0.69, 3.1) + vec3(3.7));
+        let patina = fbm(wp * 0.83 + vec3(2.4, 1.3, 5.1));
+        let colony = smoothstep(0.49, 0.67, patina + (grains - 0.5) * 0.14);
+        let rust = smoothstep(0.54, 0.76, streaks) * (1.0 - colony);
+        let rock = mix(pal.wall_a.rgb * 0.78, pal.wall_b.rgb * 1.15, skin);
+        wall = rock * (0.76 + 0.31 * grains + 0.11 * streaks);
+        wall = mix(wall, vec3(0.38, 0.238, 0.142), rust * 0.39);
+        wall = mix(wall, pal.accent.rgb * 1.19, quartz * 0.63);
+        let lichen = mix(pal.moss.rgb * 0.65, vec3(0.32,0.35,0.19), grains);
+        wall = mix(wall, lichen, colony * (0.48 + 0.27 * grains));
+        let polish = smoothstep(0.32, 0.68, skin);
+        ground = mix(pal.floor_a.rgb * 0.77, pal.floor_b.rgb, skin) * (0.90 + 0.13 * grains);
+        ground = mix(ground, pal.accent.rgb, quartz * 0.36);
+        ground = mix(ground, lichen * 0.85, colony * 0.33);
+        detail_grad += vec3(grains - 0.5, skin - 0.5, 0.5 - grains) * 0.57;
+        roughness_override = mix(0.91, 0.72, polish * floor_w);
+        if (floor_w > 0.0) {
+            // Weathering plucks shallow flakes from exposed mineral beds. The
+            // faces between those beds retain their broad, burnished surface.
+            let grain_axis = normalize(vec2(0.91, 0.40));
+            let cross_axis = vec2(-grain_axis.y, grain_axis.x);
+            let plane = vec2(dot(wp.xz, grain_axis) * 3.4, dot(wp.xz, cross_axis) * 5.7);
+            let sample_at = plane + vec2(skin * 0.48, patina * 0.63);
+            let flake = nearest_stone(sample_at);
+            let q = flake.offset;
+            let habit = hash(vec3(floor(sample_at - q), 4.7));
+            let size = 0.13 + 0.32 * habit;
+            let skew = 0.65 * (habit - 0.5);
+            let flank = abs(q.x) + 0.47 * abs(q.y);
+            let end = abs(q.y + skew * q.x) * (1.11 + 0.78 * habit);
+            let distance = max(flank, end) / size;
+            let layer = dot(wp.xz, vec2(0.61, 1.29)) + 0.94 * skin + patina * 0.47;
+            let exposure = 1.0 - smoothstep(0.07, 0.25, abs(fract(layer) - 0.46));
+            let bed_wear = smoothstep(0.33, 0.56, patina + 0.13 * (grains - 0.5))
+                * smoothstep(0.18, 0.52, flake.distances_and_tint.z);
+            let weathering = bed_wear * (0.22 + 0.78 * exposure);
+            let pit = (1.0 - smoothstep(0.46, 1.0, distance)) * weathering;
+            let rim = smoothstep(0.42, 0.70, distance) * (1.0 - smoothstep(0.82, 1.08, distance));
+            let face = select(vec2(sign(q.x), 0.47 * sign(q.y)),
+                              sign(q.y + skew * q.x) * vec2(skew, 1.0) * (1.11 + 0.78 * habit), end > flank);
+            let across = normalize(face.x * 3.4 * grain_axis + face.y * 5.7 * cross_axis + vec2(0.00001));
+            ground *= 1.0 - pit * (0.58 + 0.17 * grains);
+            ground += pal.accent.rgb * (0.16 * rim * weathering);
+            detail_grad += vec3(across.x, 0.0, across.y) * rim * weathering * floor_w * 5.2;
+            roughness_override = mix(roughness_override, 0.95, pit * floor_w);
+        }
+        contact_height = 0.31 + 0.28 * skin + 0.18 * quartz + 0.08 * grains;
+    }
+
+
     case 15: {
         // City sewer: damp moss-stained coursed sewer brick walls with algae
         // tide-lines and weeping seepage, plus wet mossy flagstones and dark
@@ -285,13 +765,18 @@ fn eval_surface(
             let brick_id = hash(vec3(col, row, 15.0));
             var brick = mix(pal.wall_a.rgb, pal.wall_b.rgb, 0.20 + 0.65 * brick_id) * (0.86 + 0.24 * grime);
             // Horizontal algae tide-line & vertical weeping seepage streaks from mortar.
-            let tide = smoothstep(cave.player.w + 0.72, cave.player.w + 0.04, wp.y);
+            let waterline = cave.player.w + 0.44 + (broad - 0.5) * 0.22;
+            let tide = 1.0 - smoothstep(waterline - 0.32, waterline + 0.16, wp.y);
             let streak = smoothstep(0.52, 0.80, fbm(vec3(u * 3.8, wp.y * 0.45, 7.2)));
             let algae = clamp(tide * (0.55 + 0.45 * broad) + streak * 0.35 * tide, 0.0, 0.90);
             brick = mix(brick, pal.moss.rgb * (0.65 + 0.45 * grime), algae * 0.72);
             let mortar_col = mix(pal.wall_a.rgb * 0.22, pal.moss.rgb * 0.42, algae);
             wall = mix(mortar_col, brick, mortar);
             wall *= 1.0 - 0.22 * tide;
+            let tide_mark = 1.0 - smoothstep(0.014, 0.069,
+                abs(wp.y - waterline + (grime - 0.5) * 0.045));
+            let salts = tide_mark * smoothstep(0.33, 0.68, broad + 0.09 * brick_id);
+            wall = mix(wall, mix(wall * 1.14, vec3(0.36, 0.32, 0.21), 0.58), salts * 0.73);
             let bu = select(0.0, select(-1.0, 1.0, fu < 0.5), min(fu, 1.0 - fu) < 0.09);
             let bv = select(0.0, select(-1.0, 1.0, fv < 0.5), min(fv, 1.0 - fv) < 0.13);
             detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.50 * (1.0 - floor_w);
@@ -309,7 +794,7 @@ fn eval_surface(
             let slab_id = hash(vec3(floor((wp.x + stagger) / tile), 15.0, tz));
             var slab = mix(pal.floor_a.rgb, pal.floor_b.rgb, 0.22 + 0.62 * slab_id) * (0.86 + 0.24 * grime);
             // Wet algae, standing sewer runoff puddles, and a dark central drainage gutter + floor grate.
-            let puddle = smoothstep(0.40, 0.66, fbm(wp * 0.85 + vec3(9.1, 0.0, 3.4)));
+            let puddle = smoothstep(0.47, 0.71, fbm(wp * 0.85 + vec3(9.1, 0.0, 3.4)) + 0.036 * (1.0 - joint));
             let gutter_d = abs(fract((wp.z + 2.0) / 4.0) * 4.0 - 2.0);
             let in_gutter = smoothstep(0.30, 0.22, gutter_d);
             let kerb_edge = smoothstep(0.38, 0.30, gutter_d) * (1.0 - in_gutter);
@@ -321,17 +806,24 @@ fn eval_surface(
             ground = mix(mortar_col, slab, joint);
             ground *= 1.0 + 0.10 * kerb_edge;
             // Murky dark-green water channel inside the gutter, crossed by dark iron grate bars.
-            let water_col = vec3(0.035, 0.068, 0.048) * (0.85 + 0.30 * grime);
+            let current = vnoise(vec3(wp.x * 1.5, wp.z * 6.3, 2.6));
+            let streak = abs(fract(wp.z * 10.0 + current * 0.75 + 0.10 * sin(wp.x * 4.0)) - 0.5);
+            let glint = (1.0 - smoothstep(0.026, 0.094, streak)) * smoothstep(0.50, 0.74, current);
+            let water_col = vec3(0.035, 0.068, 0.048) * (0.85 + 0.30 * grime)
+                + vec3(0.076, 0.091, 0.065) * glint;
+            let silt = (1.0 - smoothstep(0.018, 0.15, abs(gutter_d - (0.27 + 0.08 * current))))
+                * smoothstep(0.35, 0.68, broad + (grime - 0.5) * 0.18);
             ground = mix(ground, water_col, in_gutter * 0.88);
+            ground = mix(ground, vec3(0.21, 0.18, 0.082) * (0.70 + 0.44 * grime), silt * 0.78);
             ground = mix(ground, vec3(0.16, 0.17, 0.16), grate_bar * 0.88);
             ground *= 1.0 - 0.30 * puddle * (1.0 - in_gutter);
-            wet = clamp(max(0.28 + 0.60 * puddle, in_gutter * 0.94 * (1.0 - grate_bar)), 0.0, 0.96);
+            wet = max(0.12 + 0.52 * puddle, in_gutter * 0.90 * (1.0 - grate_bar));
             let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.09);
             let bz = select(0.0, select(-1.0, 1.0, fz < 0.5), min(fz, 1.0 - fz) < 0.09);
             detail_grad += vec3(bx, 0.0, bz + kerb_edge * 1.4) * 1.25 * floor_w;
-            let floor_rough = mix(mix(0.84, 0.22, puddle), 0.14, in_gutter * (1.0 - grate_bar));
+            let floor_rough = mix(mix(0.87, 0.34, puddle), 0.18, in_gutter * (1.0 - grate_bar));
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
-            reflectance_override = mix(0.38, 0.78, max(puddle, in_gutter));
+            reflectance_override = mix(mix(0.32, 0.56, puddle), 0.72, in_gutter);
         }
     }
     case 16: {
@@ -347,8 +839,9 @@ fn eval_surface(
             wall = mix(pal.wall_a.rgb, pal.wall_b.rgb, smoothstep(0.18, 0.82, strata));
             wall *= 0.85 + 0.26 * grit;
             let glow_col = mix(pal.moss.rgb, pal.accent.rgb, smoothstep(0.45, 0.75, fbm(wp * 0.6 + vec3(13.0))));
-            wall = mix(wall, glow_col * 0.78, clamp(myc_net * 0.72 + spore_dot * 0.58, 0.0, 0.88));
-            fleck = clamp(myc_net * 0.70 + spore_dot * 0.85, 0.0, 1.0);
+            let wall_bloom = smoothstep(0.35,0.67,fbm(wp*vec3(0.58,1.42,0.58)+vec3(9.73)));
+            wall = mix(wall, glow_col * 0.81, clamp(myc_net*(0.20 + 0.61*wall_bloom) + spore_dot * 0.66, 0.0, 0.87));
+            fleck = clamp(myc_net * (0.19+0.49*wall_bloom) + spore_dot * 0.85, 0.0, 1.0);
             detail_grad += vec3((grit - 0.5) * 1.1, (strata - 0.5) * 1.5, (grit - 0.5) * 1.1) * (1.0 - floor_w);
             roughness_override = mix(0.84, 0.52, myc_net);
         }
@@ -358,7 +851,54 @@ fn eval_surface(
             let ring = smoothstep(0.48, 0.72, fbm(wp * 1.05 + vec3(2.5, 0.0, 9.7)));
             moss = clamp(ring * 0.65 + myc_net * 0.80 + spore_dot * 0.75, 0.0, 1.0);
             let glow_hue = mix(pal.moss.rgb * 0.65, pal.accent.rgb * 0.75, spore_dot);
-            ground = mix(ground, glow_hue, moss * 0.55);
+            let bed = nearest_stone(wp.xz * 0.79 + vec2(coarse*0.27,humus*0.40));
+            let radius = length(bed.offset);
+            let colony = smoothstep(0.38,0.73,bed.distances_and_tint.z)
+                * (1.0-smoothstep(0.26,0.53,radius));
+            // Mycelial cords fork along damp substrate, with a few pale knots.
+            // The growth front is directional and its tips fade independently.
+            let turn = bed.distances_and_tint.z*6.2831853;
+            let forward = vec2(cos(turn),sin(turn));
+            let t = dot(bed.offset,forward);
+            let side = dot(bed.offset,vec2(-forward.y,forward.x));
+            let cord = side - 0.048*sin(t*9.5+turn) - 0.035*(humus-0.5);
+            let fork = cord - max(t+0.057,0.0)*(0.46+0.18*humus);
+            let twig = cord + max(t-0.038,0.0)*(0.57+0.20*humus);
+            let lengthwise = smoothstep(-0.26,-0.12,t)*(1.0-smoothstep(0.20,0.43,t));
+            let filaments = min(abs(cord),min(abs(fork)*1.57,abs(twig)*2.10));
+            // Fine hyphae split off the two outer cords. A short returning
+            // thread links the trunk back into the fan where the soil is damp.
+            let site = bed.distances_and_tint.z;
+            let left_run = max(t - (0.018 + 0.075 * site), 0.0);
+            let right_run = max(t - (0.09 - 0.067 * site), 0.0);
+            let left_tip = fork - left_run * (0.41 + 0.18 * sin(t * 8.1 + turn));
+            let right_tip = twig + right_run * (0.48 + 0.23 * cos(t * 6.6 + turn));
+            let link = mix(cord, fork, smoothstep(-0.018, 0.29, t));
+            let tip_radius = mix(0.014, 0.006, smoothstep(0.05, 0.36, t));
+            let offshoot = max((1.0 - smoothstep(0.002, tip_radius, abs(left_tip))) * smoothstep(0.0, 0.035, left_run),
+                               (1.0 - smoothstep(0.002, tip_radius, abs(right_tip))) * smoothstep(0.0, 0.035, right_run));
+            let bridge = (1.0 - smoothstep(0.001, tip_radius * 0.82, abs(link)))
+                * smoothstep(0.0, 0.07, t) * (1.0 - smoothstep(0.22, 0.31, t));
+            let fibres = max(offshoot, bridge * 0.76) * colony * lengthwise;
+            let fan = (1.0-smoothstep(0.007,0.032,filaments))*lengthwise*colony;
+            let heart = (1.0-smoothstep(0.014,0.050,length(vec2(cord,t+0.051))))*colony;
+            ground = mix(ground, glow_hue, moss * (0.22 + 0.29*colony));
+            // Dark decomposing litter gathers inside the expanding colony.
+            ground = mix(ground, vec3(0.081,0.052,0.076), colony*(0.37+0.24*grit));
+            let on_fork = abs(fork) * 1.57 < abs(cord);
+            let on_twig = abs(twig) * 2.10 < min(abs(cord), abs(fork) * 1.57);
+            let offset = select(select(cord, fork, on_fork), twig, on_twig);
+            let width = 0.032 / select(select(1.0, 1.57, on_fork), 2.10, on_twig);
+            let turn_rate = 0.456 * cos(t * 9.5 + turn)
+                + select(select(0.0, 0.46 + 0.18 * humus, on_fork), -(0.57 + 0.20 * humus), on_twig);
+            let across = normalize(vec2(-forward.y, forward.x) - turn_rate * forward);
+            detail_grad += vec3(across.x, 0.0, across.y) * root_shoulder(offset, width)
+                * lengthwise * colony * floor_w * 5.2;
+            ground *= 1.0 - 0.33 * root_contact(abs(offset) / width) * colony * lengthwise;
+            ground = mix(ground, vec3(0.34, 0.38, 0.33), fibres * 0.87);
+            ground = mix(ground, mix(vec3(0.37,0.48,0.36),vec3(0.48,0.36,0.50),humus),fan*0.92);
+            ground += vec3(0.059,0.10,0.09)*heart;
+            fleck = max(fleck,0.49*fan + 0.52*heart);
             wet = smoothstep(0.55, 0.78, humus) * 0.42;
             detail_grad += vec3((grit - 0.5) * 0.9, 0.0, (humus - 0.5) * 0.9) * floor_w;
             let floor_rough = mix(0.84, 0.46, wet);
@@ -370,7 +910,12 @@ fn eval_surface(
         // conchoidal glass fracture arcs, and hairline ember-violet mineral fissures.
         let u_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.5);
         let glass_var = fbm(wp * 1.15 + vec3(2.7, 4.1, 7.3));
-        let conch = sin(fbm(wp * 3.2) * 14.0) * 0.5 + 0.5;
+        // Broad nested fracture arcs survive the distance at which grit disappears.
+        var glass_joint = 1.0;
+        var joint_wear = 0.0;
+        let fracture_origin = floor(wp * 0.82);
+        let shard = fract(wp * 0.82) - vec3(hash(fracture_origin), 0.12, 0.27);
+        let conch = 0.5 + 0.5 * cos(length(shard * vec3(1.0, 1.8, 1.0)) * 31.0 + glass_var * 2.2);
         let fissure_d = abs(fbm(wp * 2.4 + vec3(9.0, 3.0, 5.0)) - 0.5);
         let fissure = smoothstep(0.022, 0.003, fissure_d) * smoothstep(0.54, 0.80, glass_var);
         if (floor_w < 1.0) {
@@ -383,6 +928,8 @@ fn eval_surface(
             let fv = fract((wp.y + 0.5) / course_h);
             let joint = smoothstep(0.0, 0.022, fu) * smoothstep(0.0, 0.022, 1.0 - fu)
                 * smoothstep(0.0, 0.032, fv) * smoothstep(0.0, 0.032, 1.0 - fv);
+            glass_joint = joint;
+            joint_wear = 1.0 - smoothstep(0.04, 0.30, min(min(fu,1.0-fu),min(fv,1.0-fv)));
             let slab_id = hash(vec3(floor(along), row, 17.0));
             var glass = mix(pal.wall_a.rgb, pal.wall_b.rgb, 0.25 + 0.65 * slab_id) * (0.90 + 0.20 * conch);
             let vein_col = mix(pal.moss.rgb, pal.accent.rgb, smoothstep(0.45, 0.78, conch));
@@ -394,6 +941,7 @@ fn eval_surface(
             detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.40 * (1.0 - floor_w);
             roughness_override = mix(0.60, 0.22 + 0.12 * (1.0 - conch), joint);
             reflectance_override = mix(0.35, 0.78, joint);
+            contact_height = max(0.0, mix(0.12, 0.36 + 0.20 * slab_id + 0.24 * conch, joint) - 0.15 * fissure);
         }
         if (floor_w > 0.0) {
             let tile = 0.85;
@@ -401,6 +949,8 @@ fn eval_surface(
             let fz = fract(wp.z / tile);
             let joint = smoothstep(0.0, 0.026, fx) * smoothstep(0.0, 0.026, 1.0 - fx)
                 * smoothstep(0.0, 0.026, fz) * smoothstep(0.0, 0.026, 1.0 - fz);
+            glass_joint = mix(glass_joint, joint, floor_w);
+            joint_wear = mix(joint_wear, 1.0 - smoothstep(0.04, 0.33, min(min(fx,1.0-fx),min(fz,1.0-fz))), floor_w);
             let slab_id = hash(vec3(floor(wp.x / tile), 17.0, floor(wp.z / tile)));
             var slab = mix(pal.floor_a.rgb, pal.floor_b.rgb, 0.22 + 0.64 * slab_id) * (0.90 + 0.18 * conch);
             slab = mix(slab, pal.moss.rgb, fissure * 0.72);
@@ -413,7 +963,57 @@ fn eval_surface(
             let floor_rough = mix(0.58, 0.24, joint);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
             reflectance_override = mix(0.38, 0.76, joint);
+            let glass_height = mix(0.12, 0.36 + 0.20 * slab_id + 0.24 * conch, joint) - 0.15 * fissure;
+            contact_height = mix(contact_height, max(0.0, glass_height), floor_w);
         }
+        let cut_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+        let cut = mix(vec2(cut_u, wp.y), wp.xz, floor_w);
+        let bulb = nearest_stone(vec2(cut.x + cut.y * 0.31, cut.y) * vec2(1.19, 1.42));
+        let seed = bulb.distances_and_tint.z;
+        let turn = seed * 6.28;
+        let rotate = mat2x2<f32>(vec2(cos(turn), sin(turn)), vec2(-sin(turn), cos(turn)));
+        let q = rotate * bulb.offset;
+        // A chip removes a curved flake. Light catches the broken lip and a
+        // single arrest line on its face; growth and size vary along worn joints.
+        let weather = vnoise(wp * 1.45 + vec3(3.6, 7.1, 1.8));
+        let front = q.x + 0.35 * q.y + q.y * q.y * (1.9 + seed);
+        let size = 0.10 + 0.14 * seed + 0.07 * weather;
+        let contour = max(length(q * vec2(0.93,1.54)), (0.03 - front) * 1.85);
+        let scar = (1.0 - smoothstep(size - 0.025, size, contour)) * glass_joint
+            * smoothstep(0.51, 0.76, seed) * smoothstep(0.47, 0.80, weather + joint_wear * 0.31);
+        let lip = smoothstep(size - 0.054, size - 0.014, contour) * smoothstep(-0.07, 0.15, front);
+        let run = length(vec2(q.x + 0.10 + 0.09 * seed, q.y * (1.19 + 0.39 * seed)));
+        let arrest = (1.0 - smoothstep(0.004, 0.018, abs(run - 0.13 - 0.10 * seed)))
+            * smoothstep(0.37, 0.71, weather);
+        let facet = smoothstep(-0.12, 0.16, front) * (0.50 + 0.50 * seed);
+        let shell_color = mix(vec3(0.037,0.030,0.056),vec3(0.105,0.095,0.139),facet)
+            + vec3(0.15,0.16,0.18) * lip + vec3(0.076,0.069,0.083) * arrest;
+        wall = mix(wall, shell_color, scar);
+        ground = mix(ground, shell_color, scar);
+        roughness_override = mix(roughness_override, 0.16 + 0.18 * lip, scar);
+        if (floor_w > 0.0) {
+            // Match the floor mesh's broad conchoidal hollow. Arrest lines
+            // terminate where the shell pinches down to its point of impact.
+            let cell = floor(wp.xz * 0.5 + 0.5);
+            let turn = sin(dot(cell, vec2(2.71, 4.17)));
+            let offset = sin(dot(cell, vec2(4.61, -1.73)));
+            let qf = wp.xz - 2.0 * cell - vec2(0.15 * offset, -0.08 + 0.12 * turn);
+            let axis = vec2(sin(turn * 2.9), cos(turn * 2.9));
+            let along = dot(qf, axis);
+            let across = qf.x * axis.y - qf.y * axis.x;
+            let radial = length(vec2(along, 1.20416 * across)) / (0.78 + 0.13 * offset);
+            let strength = clamp(0.75 + sin(dot(cell, vec2(3.1, 1.4))), 0.0, 1.0);
+            let exposed = strength * clamp((along + 0.15 - 0.85 * abs(across)) * 4.0, 0.0, 1.0)
+                * (1.0 - smoothstep(0.95, 1.0, radial)) * floor_w;
+            let step_line = (1.0 - smoothstep(0.008, 0.038, abs(radial - 0.70))) * 0.68
+                + 1.0 - smoothstep(0.012, 0.050, abs(radial - 0.95));
+            let fracture_color = mix(vec3(0.018, 0.022, 0.039), vec3(0.090, 0.071, 0.102), radial)
+                + vec3(0.13, 0.15, 0.16) * step_line;
+            ground = mix(ground, fracture_color, exposed * 0.88);
+            roughness_override = mix(roughness_override, 0.21, exposed);
+            contact_height -= 0.16 * exposed * clamp((1.0 - radial) * 4.5, 0.0, 1.0);
+        }
+
     }
     case 12: {
         // Excavated mine rock & timber workings: dark pickaxe-scarred bedrock,
@@ -424,22 +1024,33 @@ fn eval_surface(
         if (floor_w < 1.0) {
             let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
             let strata = fbm(vec3(wp.x * 0.9, wp.y * 1.8, wp.z * 0.9) + vec3(4.2, 0.8, 7.1));
-            let pick_phase = face_u * 13.0 + wp.y * 9.5 + strata * 3.8;
-            let pick_scar = smoothstep(0.76, 0.96, sin(pick_phase) * 0.5 + 0.5)
-                * smoothstep(0.30, 0.70, fbm(wp * 1.8 + vec3(11.0, 3.0, 2.0)));
+            // A worked face retains short, staggered cuts from a pick, with a
+            // bright chipped edge beside the shadow inside each successful blow.
+            let row = floor(wp.y * 4.7);
+            let marks = vec2(face_u * 3.42 + hash(vec3(row, 1.63, 4.1)), wp.y * 4.7);
+            let mark_id = hash(vec3(floor(marks), 7.16));
+            let cut = fract(marks) - 0.5;
+            let rake = cut.y + cut.x * (0.44 + 0.56 * mark_id);
+            let length_mask = (1.0 - smoothstep(0.13, 0.36, abs(cut.x))) * smoothstep(0.40, 0.77, mark_id);
+            let pick_scar = (1.0 - smoothstep(0.035, 0.12, abs(rake))) * length_mask;
+            let pick_lip = (1.0 - smoothstep(0.015, 0.078, abs(rake - 0.11))) * length_mask;
             let fissure_d = abs(fbm(wp * 2.5 + vec3(6.0, 2.0, 9.0)) - 0.5);
             let fissure = smoothstep(0.042, 0.006, fissure_d);
             // Metallic gold/copper/pyrite ore veins snaking through dark bedrock.
-            let vein_d = abs(fbm(wp * 2.1 + vec3(15.0, 5.0, 3.0)) - 0.5);
-            let vein_mask = smoothstep(0.44, 0.76, fbm(wp * 0.9 + vec3(1.0, 8.0, 12.0)));
-            let ore_vein = smoothstep(0.025, 0.004, vein_d) * vein_mask;
-            let ore_glint = smoothstep(0.84, 0.96, vnoise(wp * 26.0)) * vein_mask;
+            // Sulfide pods follow inclined lodes, interrupted by barren host.
+            let lode = wp.y * 1.38 + face_u * 0.52 + strata * 0.83;
+            let vein_d = abs(fract(lode) - 0.5);
+            let vein_mask = smoothstep(0.32, 0.63, vnoise(vec3(face_u * 1.28 + wp.y * 0.36, floor(lode), 5.16)));
+            let growth = vnoise(wp * 10.3 + vec3(4.0, 1.3, 6.2));
+            let ore_vein = (1.0 - smoothstep(0.009, 0.022 + 0.065 * growth, vein_d)) * vein_mask;
+            let ore_glint = (1.0 - smoothstep(0.025, 0.10, vein_d)) * smoothstep(0.59, 0.81, growth) * vein_mask;
             wall = mix(pal.wall_a.rgb, pal.wall_b.rgb, smoothstep(0.16, 0.84, strata));
             wall = mix(wall, pal.moss.rgb, smoothstep(0.54, 0.80, coarse) * 0.34);
-            wall *= (0.82 + 0.28 * grit) * (1.0 - 0.56 * fissure) * (1.0 + 0.16 * pick_scar);
+            wall *= (0.82 + 0.28 * grit) * (1.0 - 0.56 * fissure) * (1.0 - 0.46 * pick_scar);
+            wall += vec3(0.063, 0.054, 0.043) * pick_lip;
             wall = mix(wall, pal.accent.rgb, clamp(ore_vein * 0.78 + ore_glint * 0.62, 0.0, 0.88));
             fleck = max(ore_vein * 0.60, ore_glint * 0.90);
-            let pick_slope = cos(pick_phase) * 0.75;
+            let pick_slope = (pick_lip - pick_scar) * 1.65;
             detail_grad += vec3(pick_slope, (strata - 0.5) * 1.6, pick_slope) * (1.0 - floor_w);
             roughness_override = mix(0.92, 0.28, clamp(ore_vein + ore_glint, 0.0, 1.0));
             reflectance_override = mix(0.28, 0.76, clamp(ore_vein + ore_glint, 0.0, 1.0));
@@ -453,21 +1064,39 @@ fn eval_surface(
             ground = mix(pal.floor_a.rgb, pal.floor_b.rgb, smoothstep(0.20, 0.80, earth_var));
             ground = mix(ground, pal.floor_b.rgb * 1.28 + vec3(0.02), pebbles * 0.58);
             ground = mix(ground, pal.moss.rgb * 0.76, fine_dust * 0.26);
+            // Weathered spoil beside the track breaks into pale gangue and
+            // occasional brassy sulfide faces where fine dust has worn away.
+            let spoil = nearest_stone(wp.xz * vec2(5.4, 6.9) + vec2(earth_var * 0.53, coarse * 0.36));
+            let shard = max(abs(spoil.offset.x + 0.41 * spoil.offset.y),
+                abs(spoil.offset.y - 0.24 * spoil.offset.x) * 1.36);
+            let exposed_chip = (1.0 - smoothstep(0.10, 0.20 + 0.09 * spoil.distances_and_tint.z, shard))
+                * gravel_patch * (1.0 - fine_dust * 0.75);
+            let ore = smoothstep(0.73, 0.94, spoil.distances_and_tint.z);
+            let face = mix(vec3(0.30, 0.27, 0.23), vec3(0.44, 0.31, 0.13), ore)
+                * (0.76 + 0.24 * select(0.0, 1.0, spoil.offset.x > 0.0));
+            ground = mix(ground, face, exposed_chip * 0.89);
             ground *= 0.88 + 0.22 * grit;
             // Weathered wooden cross-ties & twin iron mine-cart rails running along X (near z = 3.0 / mod 6).
             let track_z = fract((wp.z + 3.0) / 6.0) * 6.0 - 3.0;
             let in_bed = smoothstep(0.56, 0.42, abs(track_z));
-            let tie_phase = fract(wp.x * 2.1);
+            let sleeper = floor(wp.x * 2.1);
+            let age = hash(vec3(sleeper, 8.39, 2.17));
+            let tie_phase = fract(wp.x * 2.1 + (age - 0.5) * 0.047);
             let tie_wood = smoothstep(0.08, 0.14, tie_phase) * smoothstep(0.42, 0.36, tie_phase)
-                * smoothstep(0.46, 0.38, abs(track_z));
+                * (1.0 - smoothstep(0.37 + age * 0.045, 0.41 + age * 0.045, abs(track_z)));
             let tie_dust = smoothstep(0.58, 0.82, fbm(wp * 1.4 + vec3(3.0, 0.0, 7.0)));
             let tie_vis = tie_wood * (1.0 - tie_dust * 0.55);
             let rail_d = abs(abs(track_z) - 0.28);
             let rail = smoothstep(0.036, 0.016, rail_d) * (1.0 - tie_dust * 0.35);
-            // Darken ballast gravel slightly under the track bed.
-            ground *= 1.0 - 0.14 * in_bed;
-            let wood_col = vec3(0.24, 0.15, 0.08) * (0.85 + 0.30 * vnoise(wp * 18.0));
-            let iron_col = vec3(0.32, 0.30, 0.28) * (0.90 + 0.20 * grit);
+            let ballast = spoil.distances_and_tint;
+            let broken = (1.0 - smoothstep(0.12, 0.39, ballast.x)) * smoothstep(0.09, 0.38, ballast.z);
+            let chip = mix(vec3(0.086, 0.077, 0.069), vec3(0.28, 0.26, 0.22), ballast.z);
+            ground = mix(ground * (1.0 - 0.22 * in_bed), chip, broken * in_bed * 0.87);
+            let grain = vnoise(vec3(wp.x * 32.0, age * 5.0, wp.z * 4.1));
+            let wood_col = mix(vec3(0.115, 0.073, 0.049), vec3(0.31, 0.20, 0.12), age) * (0.67 + 0.56 * grain);
+            let worn_head = 1.0 - smoothstep(0.008, 0.030, rail_d);
+            let iron_col = mix(vec3(0.14, 0.095, 0.075), vec3(0.39, 0.37, 0.33),
+                worn_head * (0.73 + 0.27 * grit));
             ground = mix(ground, wood_col, tie_vis * 0.88);
             ground = mix(ground, iron_col, rail * 0.94);
             let rail_grad_z = select(0.0, select(-1.0, 1.0, abs(track_z) > 0.28), rail_d < 0.045) * sign(track_z);
@@ -495,7 +1124,44 @@ fn eval_surface(
             let pebble_col = mix(pal.wall_b.rgb * 1.18, pal.accent.rgb, 0.55);
             wall = mix(wall, pebble_col, pebble * 0.36);
             wall = mix(wall, vec3(0.06, 0.038, 0.022), root_web * 0.78);
+            let clay_bed = fract(wp.y * 0.91 + 0.32 * strata + 0.11 * soil);
+            let exposure = smoothstep(0.27, 0.61, soil + 0.12 * strata);
+            let horizon = smoothstep(0.14, 0.38, clay_bed) * (1.0 - smoothstep(0.59, 0.75, clay_bed));
+            let silt = (1.0 - smoothstep(0.022, 0.11, abs(clay_bed - 0.51))) * exposure;
+            wall *= mix(vec3(0.76, 0.77, 0.80), vec3(1.23, 1.04, 0.87), horizon * exposure);
+            wall = mix(wall, vec3(0.40, 0.25, 0.133) * (0.66 + 0.48 * clump), silt * 0.53);
             wall *= (0.84 + 0.28 * grit) * (0.91 + 0.16 * gouge);
+            // A few fibres are exposed where the clay bank has broken away.
+            // They emerge at bedding height and taper back into the finer root web.
+            let along = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+            let band = floor(wp.y * 0.91 + 0.32 * strata + 0.11 * soil);
+            let run = along / 1.34 + hash(vec3(band, 3.7, 9.1));
+            let site = hash(vec3(floor(run), band, 7.4));
+            let age = hash(vec3(floor(run), band, 5.8));
+            let reach = 0.28 + 0.41 * age;
+            let t = (0.66 + 0.23 * site) - clay_bed;
+            let hand = select(-1.0, 1.0, site > 0.5);
+            let curl = 5.2 + 4.3 * site;
+            let curve = 0.072 * sin(t * curl + age * 6.28) + hand * 0.19 * t;
+            let lane = (fract(run) - 0.30 - 0.40 * site) * 1.34 - curve;
+            let split = reach * (0.28 + 0.21 * site);
+            let fork = lane - hand * max(t - split, 0.0) * (0.43 + 0.32 * site);
+            let branch = age > 0.32 && abs(fork) * 1.8 < abs(lane);
+            let offset = select(lane, fork, branch);
+            let width = (0.040 + 0.017 * site) * (1.0 - 0.74 * smoothstep(0.05, reach, t))
+                * select(1.0, 0.56, branch);
+            let reveal = smoothstep(-0.03, 0.07, t) * (1.0 - smoothstep(0.75 * reach, reach, t))
+                * smoothstep(0.18, 0.42, site);
+            let section = abs(offset) / width;
+            let bark = (1.0 - smoothstep(0.60, 1.06, section)) * reveal;
+            wall *= 1.0 - 0.36 * root_contact(section) * reveal;
+            wall = mix(wall, mix(vec3(0.13, 0.071, 0.032), vec3(0.29, 0.17, 0.078),
+                0.70 * (1.0 - smoothstep(0.0, 0.90, section)) + 0.30 * clump), bark);
+            let side = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > abs(n.z));
+            let turn = 0.072 * curl * cos(t * curl + age * 6.28) + hand * 0.19
+                + select(0.0, hand * (0.43 + 0.32 * site), branch && t > split);
+            root_slope = normalize(side + vec3(0.0, 0.91 * turn, 0.0))
+                * root_shoulder(offset, width) * reveal * (1.0 - floor_w);
             // Subtle earthy dampness near floor base.
             let base_damp = smoothstep(cave.player.w + 0.45, cave.player.w - 0.05, wp.y);
             wall *= 1.0 - 0.24 * base_damp;
@@ -507,7 +1173,22 @@ fn eval_surface(
             let pebbles = smoothstep(0.80, 0.90, vnoise(wp * 14.0 + vec3(3.0, 0.0, 9.0)));
             let straw = smoothstep(0.84, 0.95, vnoise(wp * 21.0 + vec3(7.0, 0.0, 2.0))) * (1.0 - damp_clay);
             ground = mix(pal.floor_a.rgb, pal.floor_b.rgb, smoothstep(0.18, 0.82, soil * 0.72 + clump * 0.28));
-            ground *= 1.0 - 0.26 * damp_clay;
+            let clay = stone_cells(wp.xz * vec2(2.3, 2.8) + vec2(soil * 0.43, strata * 0.27));
+            let drying = smoothstep(0.39, 0.65, soil) * (1.0 - damp_clay);
+            // The same winding bed displaces the walking surface in ground_relief::clay_rill.
+            let axis = wp.x + 0.5 + 0.34 * sin(0.93 * wp.z) + 0.27 * sin(1.41 * wp.z + 0.53 * wp.x)
+                + 0.29 * wp.z;
+            let lane = (fract(axis / 3.3 + 0.5) - 0.5) * 3.3;
+            let channel = 1.0 - smoothstep(0.10, 0.50, abs(lane) + (clump - 0.5) * 0.085);
+            let bank = (1.0 - smoothstep(0.08, 0.43, abs(lane - 0.55)))
+                * (0.71 + 0.29 * cos(1.25 * wp.z - 0.65 * wp.x));
+            ground *= mix(vec3(1.0), vec3(0.63, 0.66, 0.70), channel);
+            ground *= 1.0 + 0.17 * bank;
+            let crack_edge = clay.y + (clump - 0.5) * 0.045;
+            let crack = (1.0 - smoothstep(0.016, 0.075, crack_edge)) * drying * (1.0 - 0.90 * channel);
+            let curled = (1.0 - smoothstep(0.015, 0.083, abs(crack_edge - 0.105))) * drying * (1.0 - channel);
+            ground *= (1.0 - 0.28 * damp_clay) * (1.0 - 0.64 * crack);
+            ground = mix(ground, pal.floor_b.rgb * 1.23, curled * 0.31);
             let pebble_col = mix(pal.floor_b.rgb * 1.22, pal.accent.rgb, 0.48);
             ground = mix(ground, pebble_col, pebbles * 0.34);
             ground = mix(ground, pal.moss.rgb * 1.15, straw * 0.32);
@@ -537,25 +1218,45 @@ fn eval_surface(
             // Arched loculus opening inside each bay (skip some bays for sealed stone plaques).
             let has_loculus = step(0.22, bay_hash);
             let arch_y = fv - 0.04;
-            let in_rect = step(abs(fu), 0.32) * step(-0.32, fv) * step(fv, 0.04);
-            let in_arch = step(0.04, fv) * step(length(vec2(fu / 0.32, arch_y / 0.28)), 1.0);
-            let opening = clamp(in_rect + in_arch, 0.0, 1.0) * has_loculus;
-            let rim_d = max(abs(fu) - 0.32, max(fv - 0.30, -0.32 - fv));
-            let rim_bevel = smoothstep(0.08, 0.01, abs(rim_d)) * has_loculus;
+            let jamb = length(vec2(fu, max(arch_y, 0.0) * 1.13)) - (0.272 + 0.049 * bay_hash);
+            let edge = max(jamb, -0.30 - fv);
+            let opening = (1.0 - smoothstep(-0.011, 0.005, edge)) * has_loculus;
+            let rim_bevel = (1.0 - smoothstep(0.008, 0.060, abs(edge - 0.030))) * has_loculus;
+            let sill = (1.0 - smoothstep(0.012, 0.040, abs(fv + 0.335)))
+                * (1.0 - smoothstep(0.29, 0.36, abs(fu))) * has_loculus;
             // Subtle stacked pale ossuary bone-ends nestled in the lower half of dark alcoves.
-            let bone_row = sin(fu * 34.0 + bay_hash * 6.0) * sin(fv * 42.0) * 0.5 + 0.5;
-            let bone_pile = smoothstep(0.56, 0.84, bone_row) * smoothstep(0.04, -0.18, fv) * opening;
+            let shelf = (fv + 0.31) * 5.9;
+            let sockets = vec2((fu + 0.35) * 5.30 + floor(shelf) * 0.39 + bay_hash, shelf);
+            let remains = hash(vec3(floor(sockets) + vec2(col, row), 11.3));
+            let q = fract(sockets) - vec2(0.5 + (remains - 0.5) * 0.17, 0.46);
+            let crown = 1.0 - smoothstep(0.83, 1.04, length((q - vec2(0.0, 0.045)) * vec2(2.8, 3.1)));
+            let jaw = (1.0 - smoothstep(0.14, 0.21, abs(q.x)))
+                * (1.0 - smoothstep(0.08, 0.15, abs(q.y + 0.22)));
+            let orbit = 1.0 - smoothstep(0.065, 0.13, length(vec2(abs(q.x) - 0.14, q.y + 0.01)));
+            let bone_pile = max(crown * (1.0 - 0.90 * orbit), jaw)
+                * (1.0 - smoothstep(-0.075, 0.04, fv)) * smoothstep(0.09, 0.40, remains) * opening;
             // Pale tufa stone surround with subtle block joints.
             let joint_u = smoothstep(0.0, 0.024, 0.5 - abs(fu));
             let joint_v = smoothstep(0.0, 0.032, 0.5 - abs(fv));
             let tufa = mix(pal.wall_a.rgb, pal.wall_b.rgb, 0.25 + 0.55 * dust) * (0.90 + 0.18 * grain);
             var surround = mix(pal.wall_a.rgb * 0.42, tufa, joint_u * joint_v);
-            surround *= 1.0 + 0.14 * rim_bevel;
+            surround *= 1.0 + 0.32 * rim_bevel + 0.21 * sill;
+            surround *= 1.0 - 0.25 * (1.0 - smoothstep(0.004, 0.019, abs(edge))) * has_loculus;
             // Faint votive candle soot smudge just above each alcove arch.
             let soot = smoothstep(0.18, 0.02, length(vec2(fu * 1.4, (fv - 0.34) * 2.2))) * has_loculus;
             surround *= 1.0 - 0.32 * soot;
             let recess_dark = pal.wall_a.rgb * 0.16;
-            let alcove_fill = mix(recess_dark, pal.accent.rgb * 0.78, bone_pile * 0.68);
+            var alcove_fill = mix(recess_dark, mix(pal.accent.rgb, vec3(0.59, 0.50, 0.34), 0.30)
+                * (0.74 + 0.26 * smoothstep(-0.22, 0.27, q.y)), bone_pile * 0.85);
+            // Some niches still hold a single closed stone casket.
+            if (bay_hash > 0.76) {
+                let span = abs(fu + 0.032 * (bay_hash - 0.5));
+                let lid = -0.16 + 0.035 * (1.0 - smoothstep(0.16, 0.28, span));
+                let cover = (1.0 - smoothstep(0.245, 0.28, span))
+                    * smoothstep(-0.29, -0.267, fv) * (1.0 - smoothstep(lid, lid + 0.012, fv));
+                let chamfer = smoothstep(lid - 0.035, lid - 0.006, fv);
+                alcove_fill = mix(recess_dark, tufa * (0.50 + 0.48 * chamfer), cover);
+            }
             wall = mix(surround, alcove_fill, opening * 0.92);
             let bu = select(0.0, select(-1.0, 1.0, fu < 0.0), abs(abs(fu) - 0.32) < 0.055) * has_loculus;
             let bv = select(0.0, select(-1.0, 1.0, fv < 0.0), abs(abs(fv) - 0.30) < 0.065) * has_loculus;
@@ -578,7 +1279,18 @@ fn eval_surface(
             let is_ledger = step(0.62, hash(slab_id + vec3(7.0, 2.0, 11.0)));
             let inner_d = abs(min(edges.x, edges.y) - 0.11);
             let ledger_groove = smoothstep(0.018, 0.004, inner_d) * is_ledger * joint;
-            slab *= 1.0 - 0.36 * ledger_groove;
+            let crest = coord - vec2(0.45 + 0.13 * slab_val, 0.55 + 0.12 * slab_val);
+            let side = select(-1.0, 1.0, slab_val > 0.62);
+            let q = vec2(crest.x - side * 0.24 * crest.y, crest.y);
+            let stem = (1.0 - smoothstep(0.005, 0.014, abs(q.x)))
+                * (1.0 - smoothstep(0.12, 0.16, abs(q.y)));
+            let signed_leaf = q.y - 0.75 * abs(q.x) - select(-0.043, 0.025, q.x > 0.0);
+            let leaf = (1.0 - smoothstep(0.007, 0.024, abs(signed_leaf)))
+                * (1.0 - smoothstep(0.045, 0.082, abs(q.x)));
+            let inscription = max(stem, leaf) * is_ledger * smoothstep(0.45, 0.78, slab_val)
+                * smoothstep(0.27, 0.64, dust + grain * 0.23);
+            slab *= 1.0 - 0.36 * max(ledger_groove, inscription);
+            slab += vec3(0.037, 0.031, 0.023) * inscription * smoothstep(-0.04, 0.04, q.x);
             // Dusty bone-chalk powder settling in mortar joints.
             let chalk_dust = smoothstep(0.45, 0.78, dust);
             let mortar = mix(pal.floor_a.rgb * 0.36, pal.moss.rgb * 0.58, chalk_dust * 0.55);
@@ -622,7 +1334,29 @@ fn eval_surface(
             ground = mix(ground, pal.accent.rgb, crack * 0.50);
             ground = mix(ground, pal.moss.rgb, snow * 0.72);
             ground = mix(ground, pal.accent.rgb * 1.15, crystal_sparkle * 0.32);
-            wet = (1.0 - snow) * 0.85;
+            // Pressure faults meet at changing angles. Snow bridges interrupt
+            // their rims while trapped blue ice stays visible below the break.
+            let shear = vec2(wp.x*0.59 + wp.z*0.19, wp.z*0.47 - wp.x*0.17);
+            let bend = vec2(ice_field-0.5, strata-0.5)*0.22;
+            let plate = nearest_stone(shear+bend);
+            let edge = plate.distances_and_tint.y;
+            let side = plate.distances_and_tint.z;
+            let snowbank = vnoise(vec3(wp.x*0.73+wp.z*0.24,wp.z*0.56-wp.x*0.21,7.61));
+            let clear = smoothstep(0.30,0.65,snowbank + (ice_field-0.5)*0.46)
+                * (1.0-0.54*snow);
+            let opening = 0.014 + 0.025*clear + 0.011*ice_field;
+            let depth = (1.0-smoothstep(opening*0.19,opening,edge))*clear;
+            let glint = (1.0-smoothstep(0.004,0.014,abs(edge-opening)))
+                * clear * smoothstep(0.18,0.67,side);
+            let buried = (1.0-smoothstep(opening,opening+0.068,edge))*clear;
+            ground = mix(ground,vec3(0.73,0.89,0.92),crack*(0.19+0.35*clear));
+            let ice_blue = mix(vec3(0.025,0.13,0.20),vec3(0.18,0.34,0.41),ice_field);
+            ground = mix(ground,ice_blue,0.33*buried);
+            ground = mix(ground,vec3(0.014,0.054,0.095),depth*0.95);
+            ground += vec3(0.28,0.42,0.46)*glint;
+            let across = normalize(plate.offset+vec2(0.001));
+            detail_grad += vec3(across.x,0.0,across.y) * (glint-depth)*2.10*floor_w;
+            wet = (1.0-snow)*0.85*(1.0-depth*0.50);
             let floor_rough = mix(0.14, 0.82, snow);
             let floor_refl = mix(0.74, 0.30, snow);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
@@ -643,6 +1377,15 @@ fn eval_surface(
             wall = mix(pal.wall_a.rgb, pal.wall_b.rgb, smoothstep(0.15, 0.85, band_a * 0.65 + band_b * 0.35));
             wall = mix(wall, pal.moss.rgb, cream_vein * 0.45);
             wall = mix(wall, pal.accent.rgb, iron_band * 0.48);
+            let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+            let bed = wp.y * 1.62 + warp * 0.93;
+            let dip = hash(vec3(floor(bed), 4.39, 3.08));
+            let crossbed = fract(wp.y * 9.2 + face_u * (dip * 4.9 - 1.2) + warp * 2.1);
+            let lamina = (1.0 - smoothstep(0.05, 0.23, crossbed))
+                * smoothstep(0.08, 0.26, fract(bed)) * (1.0 - smoothstep(0.69, 0.90, fract(bed)))
+                * smoothstep(0.29, 0.57, warp);
+            wall *= 1.0 - 0.26 * lamina;
+            wall = mix(wall, pal.accent.rgb * 0.70, 0.16 * lamina);
             wall *= 0.88 + 0.22 * grain;
             let strata_slope = cos(y_strata) * 0.9 + cos(y_strata * 2.3 + 1.4) * 0.45;
             detail_grad += vec3(0.0, strata_slope, 0.0) * 1.15 * (1.0 - floor_w);
@@ -650,11 +1393,19 @@ fn eval_surface(
         }
         if (floor_w > 0.0) {
             let drift_mask = smoothstep(0.32, 0.64, fbm(wp * 0.65 + vec3(9.0, 0.0, 3.0)) + (macro_var - 0.5) * 0.25);
-            let ripple_phase = (wp.x * 11.0 + wp.z * 6.5) + fbm(wp * 1.4) * 3.2;
-            let ripple = sin(ripple_phase) * 0.5 + 0.5;
-            let bedrock = mix(pal.floor_a.rgb, pal.wall_b.rgb * 0.82, fbm(wp * 1.2));
-            let sand = mix(pal.floor_b.rgb * 0.80, pal.moss.rgb * 0.96, ripple * 0.78 + 0.12);
+            let wind = vec2(wp.x * 0.73 + wp.z * 0.43, wp.z * 0.73 - wp.x * 0.43);
+            let wake = vnoise(vec3(wind.x * 1.54, wind.y * 0.68, 9.15));
+            let ripple_phase = wind.x * 28.0 + 4.7 * wake + 1.26 * sin(wind.y * 1.9 + 1.82 * warp);
+            let lee = fract(ripple_phase * 0.15915494);
+            let windward = smoothstep(0.08, 0.81, lee) * (1.0 - smoothstep(0.81, 0.99, lee));
+            let slip_face = smoothstep(0.76, 0.86, lee) * (1.0 - smoothstep(0.89, 0.99, lee));
+            let ripple = windward * (0.52 + 0.48 * grain);
+            let bedding = abs(fract(wind.y * 2.2 + warp * 1.02 + wake * 0.31) - 0.5);
+            let iron_lamina = (1.0 - smoothstep(0.016, 0.068, bedding)) * smoothstep(0.33, 0.71, wake);
+            let bedrock = mix(pal.floor_a.rgb, pal.wall_b.rgb * 0.82, fbm(wp * 1.2)) * (1.0 - 0.35 * iron_lamina);
+            let sand = mix(pal.floor_b.rgb * 0.83, pal.moss.rgb * 0.90, ripple * 0.59 + 0.14);
             ground = mix(bedrock, sand, drift_mask) * (0.90 + 0.18 * grain);
+            ground *= 1.0 - 0.20 * slip_face * drift_mask;
             let crack_d = abs(fbm(wp * vec3(1.5, 0.0, 1.5) + vec3(2.0, 0.0, 8.0)) - 0.5);
             let crack_seg = smoothstep(0.50, 0.76, fbm(wp * vec3(1.1, 0.0, 1.1) + vec3(13.0, 0.0, 5.0)));
             let crack = smoothstep(0.016, 0.003, crack_d) * crack_seg * (1.0 - drift_mask * 0.9);
@@ -672,6 +1423,19 @@ fn eval_surface(
         let speckle_hi = smoothstep(0.76, 0.92, vnoise(wp * 26.0));
         let speckle_lo = smoothstep(0.76, 0.92, vnoise(wp * 24.0 + vec3(7.3, 2.1, 4.9)));
         let moss_zone = fbm(wp * 0.65 + vec3(5.2, 1.4, 8.3)) + (macro_var - 0.5) * 0.30;
+        let grain_uv = mix(vec2(face_u, wp.y), wp.xz, floor_w) * 5.7;
+        let inclusion = nearest_stone(grain_uv + vec2(0.19, 0.43));
+        let grain_id = inclusion.distances_and_tint.z;
+        let orientation = grain_id * 5.4;
+        let crystal_axes = mat2x2<f32>(vec2(cos(orientation), sin(orientation)),
+            vec2(-sin(orientation), cos(orientation)));
+        let grain_local = crystal_axes * inclusion.offset;
+        let section = max(abs(grain_local.x) * 0.67, abs(grain_local.y + 0.21 * grain_local.x) * 1.62);
+        let coarse_grain = vnoise(wp * vec3(1.43, 1.10, 1.63) + vec3(8.1, 4.7, 3.2));
+        let feldspar = (1.0 - smoothstep(0.073, 0.11 + 0.071 * coarse_grain, section))
+            * smoothstep(0.34, 0.70, grain_id) * (0.44 + 0.56 * smoothstep(0.30, 0.66, coarse_grain));
+        let biotite = (1.0 - smoothstep(0.042, 0.099, section)) * (1.0 - smoothstep(0.17, 0.40, grain_id));
+        let mineral = mix(vec3(0.46, 0.28, 0.23), vec3(0.71, 0.63, 0.55), grain_id);
         if (floor_w < 1.0) {
             let course_h = 0.54;
             let block_w = 1.15;
@@ -686,12 +1450,14 @@ fn eval_surface(
             var stone = mix(pal.wall_a.rgb, pal.wall_b.rgb, 0.20 + 0.65 * block_val);
             // Salt-and-pepper granite mineral speckle.
             stone = mix(stone, pal.accent.rgb, speckle_hi * 0.26);
-            stone *= 1.0 - 0.32 * speckle_lo;
+            stone = mix(stone, mineral, 0.80 * feldspar);
+            stone *= (1.0 - 0.32 * speckle_lo) * (1.0 - 0.63 * biotite);
             let bevel = 0.86 + 0.14 * smoothstep(0.015, 0.075, dist);
             let mortar = pal.wall_a.rgb * 0.32;
             wall = mix(mortar, stone * bevel, joint);
             let base_damp = smoothstep(cave.player.w + 0.85, cave.player.w - 0.05, wp.y);
-            let wall_moss = smoothstep(0.46, 0.72, moss_zone + (1.0 - joint) * 0.35 + base_damp * 0.25);
+            let colony = smoothstep(0.35, 0.63, moss_zone + base_damp * 0.10);
+            let wall_moss = colony * smoothstep(0.46, 0.72, moss_zone + (1.0 - joint) * 0.35 + base_damp * 0.25);
             wall = mix(wall, pal.moss.rgb * (0.75 + 0.5 * vnoise(wp * 11.0)), wall_moss * 0.72);
             let bu = select(0.0, select(-1.0, 1.0, coords.x < 0.5), min(coords.x, 1.0 - coords.x) < 0.055);
             let bv = select(0.0, select(-1.0, 1.0, coords.y < 0.5), min(coords.y, 1.0 - coords.y) < 0.08);
@@ -708,9 +1474,12 @@ fn eval_surface(
             let joint = smoothstep(0.003, 0.032, dist);
             var slab = mix(pal.floor_a.rgb, pal.floor_b.rgb, 0.22 + 0.58 * hash(vec3(floor(along), lane, 4.0)));
             slab = mix(slab, pal.accent.rgb, speckle_hi * 0.22);
-            slab *= 1.0 - 0.28 * speckle_lo;
+            slab = mix(slab, mineral, 0.84 * feldspar);
+            slab *= (1.0 - 0.28 * speckle_lo) * (1.0 - 0.61 * biotite);
             ground = mix(pal.floor_a.rgb * 0.36, slab, joint);
-            let floor_moss = smoothstep(0.45, 0.72, moss_zone + (1.0 - joint) * 0.42);
+            let colony = smoothstep(0.35, 0.63, moss_zone);
+            let floor_moss = colony * smoothstep(0.50, 0.77, moss_zone + (1.0 - joint) * 0.42)
+                * (0.57 + 0.43 * (1.0 - smoothstep(0.04, 0.27, dist)));
             ground = mix(ground, pal.moss.rgb * (0.75 + 0.5 * vnoise(wp * 10.0)), floor_moss * 0.78);
             wet = smoothstep(0.55, 0.76, fbm(wp * 0.5 + vec3(14.0, 0.0, 2.0))) * (1.0 - floor_moss) * 0.55;
             ground *= 1.0 - 0.20 * wet;
@@ -740,21 +1509,38 @@ fn eval_surface(
             let plate_tone = hash(vec3(col, row, 7.0));
             var iron = mix(pal.wall_a.rgb, pal.wall_b.rgb, 0.25 + 0.55 * plate_tone) * (0.86 + 0.24 * brushed);
             // Corner rivet studs inside each iron plate.
-            let rx = min(abs(fu - 0.09), abs(fu - 0.91));
-            let ry = min(abs(fv - 0.12), abs(fv - 0.88));
-            let rivet = smoothstep(0.034, 0.014, length(vec2(rx, ry * 0.72)));
-            iron = mix(iron, iron * 1.42 + vec3(0.03), rivet);
+            let pin = vec2(fu - select(0.09, 0.91, fu > 0.5),
+                (fv - select(0.12, 0.88, fv > 0.5)) * (plate_h / plate_w));
+            let radius = length(pin);
+            let rivet = 1.0 - smoothstep(0.025, 0.044, radius);
+            let collar = 1.0 - smoothstep(0.039, 0.062, radius);
             let edge_near = 1.0 - smoothstep(0.02, 0.16, min(min(fu, 1.0 - fu), min(fv, 1.0 - fv)));
-            let rust = smoothstep(0.56, 0.78, patina_n + edge_near * 0.25);
+            let lower_stud = vec2(abs(pin.x), fv - 0.88);
+            let tail = clamp(-lower_stud.y / (0.16 + 0.28 * plate_tone), 0.0, 1.0);
+            let rust_width = 0.036 * (1.0 - tail) + 0.009;
+            let stain = (1.0 - smoothstep(rust_width * 0.42, rust_width + 0.008, lower_stud.x))
+                * (1.0 - tail) * (1.0 - smoothstep(0.01, 0.06, lower_stud.y));
+            let rust = max(smoothstep(0.56, 0.78, patina_n + edge_near * 0.25),
+                stain * smoothstep(0.35, 0.68, patina_n + 0.13 * plate_tone));
             let verdigris = smoothstep(0.66, 0.84, fbm(wp * 1.8 + vec3(15.0, 4.0, 2.0))) * (1.0 - rust);
             iron = mix(iron, pal.accent.rgb, rust * 0.62);
             iron = mix(iron, pal.moss.rgb, verdigris * 0.45);
+            // The head stands proud of its darker punched collar. Keeping rust
+            // below the fastener leaves a worn cap where the light can catch.
+            iron *= 1.0 - 0.44 * collar;
+            let crown = smoothstep(-0.023, 0.020, pin.y - 0.56 * pin.x);
+            let stud_metal = mix(iron * 0.93, iron * 1.49 + vec3(0.085, 0.083, 0.074), crown);
+            iron = mix(iron, stud_metal, rivet);
             wall = mix(pal.wall_a.rgb * 0.22, iron, seam);
             let bu = select(0.0, select(-1.0, 1.0, fu < 0.5), min(fu, 1.0 - fu) < 0.05);
             let bv = select(0.0, select(-1.0, 1.0, fv < 0.5), min(fv, 1.0 - fv) < 0.065);
-            detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.50 * (1.0 - floor_w);
+            let dome = pin / 0.043 * rivet;
+            detail_grad += (u_axis * (bu * 1.50 - dome.x) + vec3(0.0, 1.0, 0.0) * (bv * 1.50 - dome.y))
+                * (1.0 - floor_w);
             roughness_override = mix(0.92, mix(0.38, 0.86, max(rust, verdigris)), seam);
             reflectance_override = mix(0.30, mix(0.74, 0.34, max(rust, verdigris)), seam);
+            // Meltwater collects at the actual seam and rust pits around each stud.
+            contact_height = mix(0.10, 0.46 + plate_tone * 0.16 - rust * 0.22, seam) + 0.26 * rivet;
         }
         if (floor_w > 0.0) {
             let deck = (wp.xz + vec2(0.5)) / 0.90;
@@ -763,18 +1549,31 @@ fn eval_surface(
             let seam = smoothstep(0.0, 0.032, fx) * smoothstep(0.0, 0.032, 1.0 - fx)
                 * smoothstep(0.0, 0.032, fz) * smoothstep(0.0, 0.032, 1.0 - fz);
             // Raised diamond-tread pattern on forged deck plates.
-            let tx = abs(fract(wp.x * 7.5 + wp.z * 7.5) - 0.5);
-            let tz = abs(fract(wp.x * 7.5 - wp.z * 7.5) - 0.5);
-            let tread = smoothstep(0.18, 0.08, min(tx, tz)) * seam;
+            // Individual pressed lugs alternate direction; each has a worn
+            // crown and one shaded shoulder, with unraised deck between lugs.
+            let stamps = wp.xz / vec2(0.26, 0.21);
+            let lug_id = floor(stamps);
+            let reverse = select(-1.0, 1.0, fract((lug_id.x + lug_id.y) * 0.5) > 0.25);
+            let direction = vec2(0.84, reverse * 0.54);
+            let across = vec2(-direction.y, direction.x);
+            let q = (fract(stamps) - vec2(0.5)) * vec2(0.26, 0.21);
+            let slope = dot(q, across) / 0.028;
+            let outline = abs(dot(q, direction)) / 0.109 + abs(slope);
+            let tread = (1.0 - smoothstep(0.55, 1.07, outline)) * seam;
             let plate_tone = hash(vec3(floor(deck.x), 2.0, floor(deck.y)));
             var deck_col = mix(pal.floor_a.rgb, pal.floor_b.rgb, 0.30 + 0.50 * plate_tone);
-            deck_col *= 0.92 + 0.24 * tread;
+            deck_col *= 0.89 + 0.31 * tread;
+            deck_col += vec3(0.051, 0.056, 0.058) * tread * smoothstep(-0.46, 0.24, slope);
             let rust = smoothstep(0.58, 0.80, patina_n);
             deck_col = mix(deck_col, pal.accent.rgb, rust * 0.52);
             ground = mix(pal.floor_a.rgb * 0.22, deck_col, seam);
+            let deck_height = mix(0.10, 0.38 + 0.21 * plate_tone + 0.18 * tread - 0.13 * rust, seam);
+            contact_height = mix(contact_height, deck_height, floor_w);
             let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.055);
             let bz = select(0.0, select(-1.0, 1.0, fz < 0.5), min(fz, 1.0 - fz) < 0.055);
-            detail_grad += vec3(bx + (tread - 0.5) * 0.4, 0.0, bz + (tread - 0.5) * 0.4) * 1.25 * floor_w;
+            let lug_grad = across * sign(slope) * (1.0 - smoothstep(0.83, 1.12, outline))
+                * smoothstep(0.10, 0.54, outline) * seam;
+            detail_grad += vec3(bx * 1.25 + lug_grad.x, 0.0, bz * 1.25 + lug_grad.y) * floor_w;
             let floor_rough = mix(0.92, mix(0.40, 0.84, rust), seam);
             let floor_refl = mix(0.30, mix(0.72, 0.34, rust), seam);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
@@ -827,6 +1626,19 @@ fn eval_surface(
             // Sparse crystalline amethyst micro-flecks catching light in dark slate.
             fleck = smoothstep(0.93, 0.985, vnoise(wp * 19.0)) * joint_mask;
             wall = mix(wall, pal.accent.rgb, fleck * 0.42);
+            // Purplish slate cleaves along planar sheets. Only the fresh, angled
+            // cut faces catch a cool highlight across the otherwise dark block.
+            let site = hash(block_id + vec3(2.4, 11.8, 4.0));
+            let t = coords.x - (0.19 + 0.53 * block_value);
+            let reach = 1.0 - smoothstep(0.11, 0.22 + 0.18 * warmth, abs(t));
+            let slope = (warmth - 0.42) * 0.94;
+            let cleavage = coords.y - (0.19 + 0.58 * site) - t * slope
+                + max(0.0, t - 0.03) * (site - 0.52) + (grain - 0.5) * 0.029;
+            let width = (0.008 + 0.026 * site) * reach;
+            let flake = (1.0 - smoothstep(width * 0.48, width + 0.006, abs(cleavage)))
+                * reach * smoothstep(0.44, 0.78, site) * joint_mask;
+            let fresh = mix(wall * 1.08, pal.accent.rgb * 0.76, 0.23);
+            wall = mix(wall, mix(wall * 0.52, fresh, smoothstep(-0.002, width, cleavage)), flake);
             let bu = select(0.0, select(-1.0, 1.0, coords.x < 0.5), min(coords.x, 1.0 - coords.x) < 0.055);
             let bv = select(0.0, select(-1.0, 1.0, coords.y < 0.5), min(coords.y, 1.0 - coords.y) < 0.08);
             detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.55 * (1.0 - floor_w);
@@ -852,6 +1664,18 @@ fn eval_surface(
             slab *= (0.90 + 0.18 * fine) * (1.0 - 0.44 * hairline);
             let bevel = 0.84 + 0.16 * smoothstep(0.014, 0.070, edge_dist);
             let mortar = pal.floor_a.rgb * 0.30;
+            // Cleaved plates split from a single chipped shoulder. A short
+            // mineral lip catches light where the rest of the fault darkens.
+            let along_fault = coord.x - (0.17 + 0.65 * slab_val);
+            let reach = 1.0 - smoothstep(0.065, 0.23 + 0.22 * slab_warm, abs(along_fault));
+            let trend = (slab_warm - 0.52) * 1.65;
+            let fault = coord.y - (0.22 + 0.54 * slab_warm) - along_fault * trend
+                + max(0.0, along_fault - 0.035) * (slab_val - 0.37) * 0.78 + (grain - 0.5) * 0.036;
+            let opening = (0.009 + 0.020 * slab_val) * reach;
+            let lip = (1.0 - smoothstep(opening * 0.55, opening + 0.006, abs(fault)))
+                * reach * smoothstep(0.49, 0.77, slab_val) * joint;
+            let facet = mix(slab * 1.09, pal.accent.rgb * 0.65, 0.30);
+            slab = mix(slab, mix(slab * 0.54, facet, smoothstep(-0.002, opening, fault)), lip);
             ground = mix(mortar, slab * bevel, joint);
             // Dusty violet mist settling in recessed flagstone joints.
             ground = mix(ground, pal.moss.rgb * 0.80, (1.0 - joint) * 0.32);
@@ -890,7 +1714,14 @@ fn eval_surface(
             // Dressed chisel-band grain + weathered pitting.
             let chisel = 0.95 + 0.08 * sin(face_u * 26.0 + wp.y * 6.0 + grain * 4.0);
             let pit = smoothstep(0.76, 0.90, vnoise(wp * 14.0 + vec3(3.1)));
-            stone *= chisel * (0.90 + 0.16 * grain) * (1.0 - 0.22 * pit);
+            // The mason drafted a smooth perimeter before dressing the raised
+            // centre. Surviving pick marks break up across individual blocks.
+            let boss = smoothstep(0.043 + 0.018 * grain, 0.085 + 0.030 * grain, distance);
+            let tool = fract(face_u * 9.7 + wp.y * (2.3 + 2.0 * warmth) + 0.23 * grain);
+            let picks = (1.0 - smoothstep(0.045, 0.16, min(tool, 1.0 - tool)))
+                * smoothstep(0.40, 0.70, vnoise(wp * 3.5 + vec3(block_value * 8.0))) * boss;
+            stone *= chisel * (0.90 + 0.16 * grain) * (1.0 - 0.22 * pit)
+                * (1.08 - 0.10 * boss - 0.21 * picks);
             // Soft upper bevel highlight and lower bevel shadow on each course.
             let bevel_lit = 0.94 + 0.11 * smoothstep(0.84, 0.96, coords.y)
                 - 0.10 * smoothstep(0.16, 0.04, coords.y);
@@ -927,7 +1758,16 @@ fn eval_surface(
             let wear = smoothstep(0.32, 0.72, weather);
             let crack_field = abs(fbm(wp * vec3(1.6, 0.0, 1.6) + vec3(2.3, 0.0, 7.1)) - 0.5);
             let hairline = smoothstep(0.012, 0.002, crack_field) * smoothstep(0.55, 0.78, hash(slab_id + vec3(1.0, 0.0, 9.0)));
+            // Pale silt dries just inside the paver lip in broken crescents.
+            let film = smoothstep(0.38, 0.71, weather + (grain - 0.5) * 0.38);
+            let along_lip = (coord.x - (0.22 + 0.55 * slab_warm)) / (0.19 + 0.18 * slab_val);
+            let crescent = max(0.0, 1.0 - along_lip * along_lip);
+            let lip = select(coord.y, 1.0 - coord.y, slab_warm > 0.43);
+            let sediment = (0.018 + 0.090 * crescent) * (0.60 + 0.64 * grain);
+            let silt_line = (1.0 - smoothstep(0.012, 0.062, abs(lip - sediment)))
+                * crescent * film * smoothstep(0.22, 0.57, slab_val);
             slab *= (0.94 + 0.12 * fine) * (1.0 - 0.34 * hairline);
+            slab = mix(slab, mix(slab * 1.18, vec3(0.56, 0.50, 0.37), 0.40), silt_line * 0.67);
             let bevel = 0.90 + 0.10 * smoothstep(0.015, 0.065, edge_dist);
             let mortar = pal.floor_a.rgb * 0.44;
             ground = mix(mortar, slab * bevel, joint);
@@ -948,29 +1788,51 @@ fn eval_surface(
             let u = select(wp.x, wp.z, abs(n.x) > 0.5);
             let course_h = 0.25;
             let block_w = 0.50;
-            let row = floor(wp.y / course_h);
+            // The bedding follows long, uneven quarry fractures. Distort the
+            // shared coordinates before locating a block so its neighbors fit.
+            let subsidence = vnoise(vec3(u * 0.91, wp.y * 1.40, 8.7)) - 0.5;
+            let rubble = vnoise(vec3(u * 3.0, wp.y * 2.6, 4.3)) - 0.5;
+            let bed_y = wp.y + 0.145 * subsidence + 0.055 * rubble;
+            let row = floor(bed_y / course_h);
             let stagger = (row - floor(row * 0.5) * 2.0) * (block_w * 0.5)
-                + (hash(vec3(row, 4.1, 0.0)) - 0.5) * 0.08;
-            let col = floor((u + stagger) / block_w);
-            let fu = fract((u + stagger) / block_w);
-            let fv = fract(wp.y / course_h);
+                + (hash(vec3(row, 4.1, 0.0)) - 0.5) * 0.21;
+            let bed_u = u + stagger + 0.096 * sin(2.7 * u + 4.6 * row)
+                + (bed_y - (row + 0.5) * course_h) * 0.18;
+            let col = floor(bed_u / block_w);
+            let fu = fract(bed_u / block_w);
+            let fv = fract(bed_y / course_h);
             let edge_wobble = (vnoise(wp * 14.0) - 0.5) * 0.025;
             let mortar_u = smoothstep(0.0, 0.048, fu + edge_wobble) * smoothstep(0.0, 0.048, 1.0 - fu - edge_wobble);
             let mortar_v = smoothstep(0.0, 0.075, fv + edge_wobble) * smoothstep(0.0, 0.075, 1.0 - fv - edge_wobble);
             let block_mask = mortar_u * mortar_v;
-            let block_id = vec3(col, row, floor(wp.x + wp.z) * 0.25);
+            let block_id = vec3(col, row, select(floor(wp.z + 0.5), floor(wp.x + 0.5), abs(n.x) > 0.5));
             let block_tone = hash(block_id);
             let block_tint = hash(block_id + vec3(11.0, 3.0, 7.0));
             let grain = 0.88 + 0.22 * vnoise(wp * 16.0);
             let pit = smoothstep(0.78, 0.92, vnoise(wp * 24.0 + vec3(9.0)));
             let bevel = 0.92 + 0.12 * smoothstep(0.74, 0.92, fv) - 0.10 * smoothstep(0.24, 0.08, fv);
+            let corner = vec2(select(fu, 1.0 - fu, block_tint > 0.5),
+                select(fv, 1.0 - fv, block_tone > 0.5));
+            let flaw = corner.x * 1.6 + corner.y * 0.86 + (grain - 1.0) * 0.55;
+            let spall = (1.0 - smoothstep(0.16, 0.235, flaw)) * smoothstep(0.46, 0.77, block_tone);
             var stone = mix(pal.wall_a.rgb, pal.wall_b.rgb, block_tone) * grain * bevel * (1.0 - 0.22 * pit);
             // Subtle cool-slate vs warm-weathered block tint variety.
             stone *= mix(vec3(0.94, 0.96, 1.04), vec3(1.05, 1.01, 0.94), block_tint);
+            let cut_face = mix(pal.wall_a.rgb * 0.45, stone * 1.18, smoothstep(0.055, 0.17, flaw));
+            stone = mix(stone, cut_face, spall);
+            // A broken face has a broad plane above an angled flake scar.
+            let rake = fv - (0.17 + 0.36 * block_tone)
+                - (fu - 0.5) * (0.55 - 1.15 * block_tint) + 0.095 * (grain - 1.0);
+            let flaked = smoothstep(0.38, 0.79, block_tint) * block_mask;
+            stone *= 1.0 - flaked * 0.24 * (1.0 - smoothstep(-0.045, 0.025, rake));
+            detail_grad += vec3(0.0, 1.0, 0.0) * flaked
+                * (1.0 - smoothstep(0.016, 0.085, abs(rake))) * (1.0 - floor_w);
             let foot_damp = smoothstep(cave.player.w + 0.42, cave.player.w - 0.02, wp.y);
             let foot_grime = 1.0 - 0.24 * foot_damp * (0.6 + 0.4 * broad);
             let mortar = pal.wall_a.rgb * 0.28;
             wall = mix(mortar, stone * foot_grime, block_mask);
+            // Use the visible chipped block face for material contacts as well.
+            contact_height = mix(0.03, (0.25 + 0.63 * block_tone) * (1.0 - 0.44 * spall), block_mask);
             // Faint damp lichen/moss creeping into lower wall mortar joints.
             let joint_moss = (1.0 - block_mask) * foot_damp * smoothstep(0.45, 0.78, broad);
             wall = mix(wall, vec3(0.14, 0.18, 0.13), joint_moss * 0.35);
@@ -978,13 +1840,35 @@ fn eval_surface(
             let bv = select(0.0, select(-1.0, 1.0, fv < 0.5), min(fv, 1.0 - fv) < 0.13);
             detail_grad += (u_axis * bu + vec3(0.0, 1.0, 0.0) * bv) * 1.45 * (1.0 - floor_w);
             roughness_override = mix(0.96, 0.80, block_mask);
+            // Moisture wicks up a block from the open bed and climbs higher
+            // at its head joints. A thin mineral crust follows the drying edge.
+            let seep = vnoise(vec3(u * 0.87, row * 0.41, 6.9));
+            let source = smoothstep(0.24, 0.58, seep + 0.17 * (block_tone - 0.5));
+            let toe = 1.0 - smoothstep(0.02, 0.29, min(fu, 1.0 - fu));
+            let wet_line = 0.11 + source * (0.23 + 0.16 * toe)
+                + 0.075 * sin(7.1 * fu + block_tint * 6.28) + 0.22 * (grain - 1.0);
+            let edge = fv - wet_line;
+            let lower_wall = 1.0 - smoothstep(0.35, 1.50, wp.y - cave.player.w);
+            let deposit = source * block_mask * select(0.32, 1.0, mode == 5)
+                * (0.15 + 0.85 * lower_wall);
+            let damp = (1.0 - smoothstep(-0.035, 0.018, edge)) * deposit;
+            let crystals = vnoise(vec3(u * 5.8, row * 2.7, 3.8)) + 0.20 * (block_tint - 0.5);
+            let crust = (1.0 - smoothstep(0.018, 0.095, abs(edge))) * deposit
+                * smoothstep(0.31, 0.58, crystals)
+                * smoothstep(0.22, 0.47, broad + 0.51 * (grain - 1.0));
+            wall *= vec3(1.0) - vec3(0.60, 0.51, 0.44) * damp;
+            wall = mix(wall, mix(stone * 1.68, vec3(0.63, 0.61, 0.53), 0.53), crust * 0.92);
+            detail_grad += vec3(0.0, -sign(edge), 0.0) * crust * (1.0 - floor_w) * 2.4;
+            roughness_override = mix(roughness_override, 0.63, damp);
+
         }
         if (floor_w > 0.0) {
-            let tile = 0.50;
+            let tile = select(0.50, 0.81, mode == 5);
+            let span = select(tile, 1.38, mode == 5);
             let tz = floor(wp.z / tile);
-            let stagger = (tz - floor(tz * 0.5) * 2.0) * (tile * 0.5);
-            let tx = floor((wp.x + stagger) / tile);
-            let fx = fract((wp.x + stagger) / tile);
+            let stagger = (tz - floor(tz * 0.5) * 2.0) * (span * 0.5);
+            let tx = floor((wp.x + stagger) / span);
+            let fx = fract((wp.x + stagger) / span);
             let fz = fract(wp.z / tile);
             let wobble = (vnoise(wp * 13.0) - 0.5) * 0.02;
             let joint = smoothstep(0.0, 0.048, fx + wobble) * smoothstep(0.0, 0.048, 1.0 - fx - wobble)
@@ -997,7 +1881,35 @@ fn eval_surface(
             let crack_v = abs(fbm(wp * vec3(2.2, 0.0, 2.2) + vec3(4.0, 0.0, 1.0)) - 0.5);
             let cracked = smoothstep(0.015, 0.002, crack_v) * smoothstep(0.68, 0.85, hash(slab_id + vec3(9.0, 0.0, 2.0)));
             var slab = mix(pal.floor_a.rgb, pal.floor_b.rgb, slab_tone) * grain * wear * (1.0 - 0.36 * cracked);
+            // Local delamination along a selected flagstone edge reveals a
+            // thin brighter facet above its shadow. Intact pavers stay smooth.
+            let lip = select(fx, 1.0 - fx, slab_tint > 0.5);
+            let end = select(fz, 1.0 - fz, slab_tone > 0.5);
+            let cut = lip + end * (0.33 + 0.27 * slab_tint) + (broad - 0.5) * 0.16 + (grain - 1.0) * 0.17;
+            let loss = 0.12 + 0.12 * slab_tone;
+            let chipped_area = (1.0 - smoothstep(loss - 0.032, loss + 0.021, cut))
+                * smoothstep(0.45, 0.78, slab_tone);
+            let light_edge = smoothstep(loss - 0.086, loss - 0.026, cut);
+            slab = mix(slab, mix(pal.floor_a.rgb * 0.42, slab * 1.16, light_edge), chipped_area);
             slab *= mix(vec3(0.95, 0.97, 1.03), vec3(1.04, 1.01, 0.95), slab_tint);
+            if (mode == 5) {
+                // Only selected ledger stones have a carved rim and headstone
+                // device. The actual slab coordinates keep both inside its joint.
+                let selected = smoothstep(0.48,0.74,slab_tint);
+                let patina = smoothstep(0.30,0.67,broad + (grain-1.0)*0.20);
+                let edge = min(vec2(fx,fz),1.0-vec2(fx,fz))*vec2(span,tile);
+                let inset = min(edge.x,edge.y)+(broad-0.48)*0.018;
+                let rim = 1.0-smoothstep(0.005,0.018,abs(inset-0.086));
+                let head = vec2((fx-0.28)*span,(fz-0.50)*tile);
+                let diamond = abs(head.x) + abs(head.y)*0.79;
+                let device = (1.0-smoothstep(0.004,0.014,abs(diamond-0.083))) * smoothstep(0.60,0.80,slab_tone);
+                let engraving = (rim + device) * selected * (0.22+patina*0.78);
+                slab = mix(slab,slab*vec3(0.49,0.61,0.65),selected*(0.34+patina*0.32));
+                slab *= 1.0-engraving*0.62;
+                slab += vec3(0.080,0.085,0.080) * selected * patina
+                    * (1.0-smoothstep(0.004,0.016,abs(inset-0.107)));
+                contact_height = 0.04 + (0.42+0.29*slab_tone-engraving*0.17)*joint;
+            }
             let mortar = pal.floor_a.rgb * 0.34;
             ground = mix(mortar, slab, joint);
             let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.08);
@@ -1005,6 +1917,22 @@ fn eval_surface(
             detail_grad += vec3(bx, 0.0, bz) * 1.15 * floor_w;
             let floor_rough = mix(0.96, mix(0.84, 0.68, smoothstep(0.35, 0.72, broad)), joint);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
+        }
+        if (mode == 5) {
+            if (floor_w < 1.0) {
+                let bay = fract(dot(wp,u_axis) / 2.30) - 0.5;
+                let rise = fract((wp.y + 0.51) / 2.36);
+                let crown = 0.255 + 0.127 * (1.0 - pow(min(abs(bay) / 0.385, 1.0), 1.35));
+                let opening = select(abs(abs(bay)-0.385), abs(rise-crown),
+                    rise > 0.255 && abs(bay) < 0.385);
+                let worn = 0.49 + 0.42 * broad;
+                let hollow = (1.0-smoothstep(0.009,0.028,opening)) * worn;
+                let lip = (1.0-smoothstep(0.009,0.021,abs(opening-0.035))) * worn;
+                let below = (1.0-smoothstep(0.35,0.42,abs(bay))) * (1.0-smoothstep(crown-0.02,crown+0.01,rise));
+                wall = wall * (1.0 - 0.52*hollow - 0.16*below)
+                    + vec3(0.082,0.095,0.100) * lip;
+                detail_grad += (u_axis * sign(bay) + vec3(0.0,0.85,0.0)) * (lip-hollow) * 1.8;
+            }
         }
     }
     case 2: {
@@ -1027,12 +1955,10 @@ fn eval_surface(
             let plank_warm = hash(plank_id + vec3(3.0, 11.0, 1.0));
             // Cathedral wood grain + occasional dark knot.
             let warp = fbm(vec3(u * 1.4, wp.y * 8.5, plank_tone * 7.0));
-            let grain = sin(wp.y * 48.0 + warp * 6.5) * 0.5 + 0.5;
+            let figure = timber_figure(vec2(fu, fv), plank_id, warp);
+            let grain = 1.0 - figure.x;
             let fine_fiber = vnoise(vec3(u * 6.0, wp.y * 38.0, 0.0));
-            let knot_u = hash(plank_id + vec3(5.0, 2.0, 0.0)) * 0.6 + 0.2;
-            let knot_v = hash(plank_id + vec3(2.0, 9.0, 0.0)) * 0.5 + 0.25;
-            let knot_d = length(vec2((fu - knot_u) * 3.8, (fv - knot_v) * 1.3));
-            let knot = smoothstep(0.20, 0.05, knot_d) * step(0.62, hash(plank_id + vec3(13.0, 0.0, 0.0)));
+            let knot = figure.y;
             // Subtle forged nail pegs near butt joints.
             let nail_x = min(abs(fu - 0.055), abs(fu - 0.945));
             let nail_y = min(abs(fv - 0.28), abs(fv - 0.72));
@@ -1040,7 +1966,8 @@ fn eval_surface(
             var wood = mix(pal.wall_a.rgb, pal.wall_b.rgb, plank_tone)
                 * (0.82 + 0.22 * grain + 0.08 * fine_fiber);
             wood *= mix(vec3(0.92, 0.95, 1.00), vec3(1.08, 1.00, 0.90), plank_warm);
-            wood *= 1.0 - 0.42 * knot;
+            wood *= mix(vec3(1.0), vec3(0.78, 0.64, 0.56), figure.x * 0.67);
+            wood *= 1.0 - 0.53 * knot;
             wood = mix(wood, vec3(0.05, 0.045, 0.04), nail * 0.80);
             let baseboard = 1.0 - 0.20 * smoothstep(cave.player.w + 0.28, cave.player.w, wp.y);
             let seam = pal.wall_a.rgb * 0.24;
@@ -1065,7 +1992,8 @@ fn eval_surface(
             let board_tone = hash(board_id);
             let board_warm = hash(board_id + vec3(7.0, 4.0, 13.0));
             let warp = fbm(vec3(wp.x * 1.2, board_tone * 5.0, wp.z * 9.5));
-            let grain = sin(wp.z * 44.0 + warp * 6.0) * 0.5 + 0.5;
+            let figure = timber_figure(vec2(fx, fz), board_id, warp);
+            let grain = 1.0 - figure.x;
             let fine_fiber = vnoise(vec3(wp.x * 5.0, 0.0, wp.z * 36.0));
             let wear = fbm(wp * 0.7 + vec3(2.0, 0.0, 9.0));
             let nail_x = min(abs(fx - 0.05), abs(fx - 0.95));
@@ -1074,14 +2002,23 @@ fn eval_surface(
             var wood = mix(pal.floor_a.rgb, pal.floor_b.rgb, board_tone)
                 * (0.82 + 0.22 * grain + 0.08 * fine_fiber);
             wood *= mix(vec3(0.93, 0.96, 1.01), vec3(1.07, 1.00, 0.91), board_warm);
-            wood *= 0.92 + 0.16 * wear;
+            wood *= mix(vec3(1.0), vec3(0.77, 0.61, 0.50), figure.x * (0.84 - 0.32 * wear));
+            wood *= (0.90 + 0.19 * wear) * (1.0 - 0.48 * figure.y);
             wood = mix(wood, vec3(0.05, 0.045, 0.04), nail * 0.75);
             let seam = pal.floor_a.rgb * 0.26;
             ground = mix(seam, wood, board_mask);
             wet = (0.16 + 0.18 * smoothstep(0.35, 0.75, wear)) * board_mask;
             let bz = select(0.0, select(-1.0, 1.0, fz < 0.5), min(fz, 1.0 - fz) < 0.09);
             let bx = select(0.0, select(-1.0, 1.0, fx < 0.5), min(fx, 1.0 - fx) < 0.03);
+            // Drying cups wide boards across the grain. An occasional board
+            // crowns instead, with twist strongest towards its unsecured ends.
+            let across = fz * 2.0 - 1.0;
+            let along = fx * 2.0 - 1.0;
+            let cup = mix(1.1, 2.8, board_warm) * select(1.0, -0.72, board_tone < 0.27);
+            let twist = (board_tone - 0.5) * along * 1.4;
+            let board_slope = (cup * across + twist) * board_mask;
             detail_grad += vec3(bx, 0.0, bz + (grain - 0.5) * 0.30) * 1.15 * floor_w;
+            detail_grad.z += board_slope * floor_w;
             let floor_rough = mix(0.92, 0.50 + 0.18 * (1.0 - grain), board_mask);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
         }
@@ -1112,19 +2049,28 @@ fn eval_surface(
         if (floor_w > 0.0) {
             // Travertine rimstone terraces + calcite grit + dissolution cracks + wet pools.
             let broad = fbm(wp * 0.9 + vec3(2.0, 0.0, 6.0));
-            let terrace_field = fbm(wp * 0.55 + vec3(19.0, 1.0, 7.0));
+            let catchment = vec2(0.41 * wp.x + 0.21 * wp.z, 0.59 * wp.z - 0.11 * wp.x);
+            let terrace_field = 0.35 * vnoise(vec3(catchment, 3.62))
+                + 0.46 * vnoise(wp * 0.36 + vec3(19.0, 1.0, 7.0)) + 0.12;
             let pool = smoothstep(0.44, 0.62, terrace_field);
             // Stepped travertine rim rings around damp pools.
-            let rim_wave = fract(terrace_field * 7.5);
-            let rim_crest = smoothstep(0.0, 0.16, rim_wave) * smoothstep(0.42, 0.18, rim_wave)
-                * smoothstep(0.28, 0.55, terrace_field);
+            let rim_wave = fract(terrace_field * 6.2);
+            let pore = vnoise(wp * 12.9);
+            let width = 0.042 + 0.067 * pore;
+            let rim_crest = 1.0 - smoothstep(width * 0.36, width, abs(rim_wave - 0.38));
             let grit = smoothstep(0.72, 0.88, vnoise(wp * 11.0)) * (1.0 - pool * 0.7);
             // Short, organically segmented karst dissolution crevices (no looping isolines).
             let crack_d = abs(fbm(wp * vec3(1.6, 0.0, 1.6) + vec3(5.0, 0.0, 2.0)) - 0.5);
             let crack_seg = smoothstep(0.54, 0.78, fbm(wp * vec3(1.1, 0.0, 1.1) + vec3(17.0, 0.0, 9.0)));
             let fissure = smoothstep(0.015, 0.002, crack_d) * crack_seg * (1.0 - pool * 0.85);
             ground = mix(pal.floor_a.rgb, pal.floor_b.rgb, smoothstep(0.22, 0.78, broad));
-            ground = mix(ground, pal.accent.rgb, rim_crest * 0.24);
+            // Rimstone has a chalky upper lip and a shadow on the pool side.
+            // Its edge disappears where dry sediment has filled a basin.
+            let bank = smoothstep(0.38, 0.59, broad) * (0.65 + 0.35 * strata_warp);
+            let edge = rim_crest * bank;
+            let toe = (1.0 - smoothstep(0.014, 0.082, abs(rim_wave - 0.49))) * bank;
+            ground *= 1.0 - 0.29 * toe;
+            ground = mix(ground, mix(pal.accent.rgb, vec3(0.64, 0.61, 0.47), 0.52), edge * 0.64);
             ground = mix(ground, ground * 1.24 + vec3(0.02), grit * 0.42);
             ground *= 1.0 - 0.34 * fissure;
             // Modulate pool wetness by orthogonal finish roughness delta so damp
@@ -1135,7 +2081,7 @@ fn eval_surface(
             // Tiny calcite mineral sparkle on dry travertine rims.
             let calcite_glint = smoothstep(0.92, 0.98, vnoise(wp * 22.0)) * (1.0 - wet * 0.5);
             ground = mix(ground, pal.accent.rgb * 1.15, calcite_glint * 0.25);
-            let rim_slope = cos(terrace_field * 7.5 * 6.28318);
+            let rim_slope = sign(rim_wave - 0.38) * (edge + toe) * 1.9;
             detail_grad += vec3(rim_slope * 0.6, 0.0, -rim_slope * 0.6) * 0.85 * floor_w;
             let floor_rough = mix(0.76, 0.18, wet);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
@@ -1167,24 +2113,40 @@ fn eval_surface(
             detail_grad += vec3((pits - 0.5) * 1.4, (broad - 0.5) * 0.8, (pits - 0.5) * 1.4) * (1.0 - floor_w);
             roughness_override = mix(0.92, 0.56, glassy * 0.65);
             reflectance_override = mix(0.32, 0.52, glassy * 0.65);
+            contact_height = 0.40 + 0.34 * broad - 0.29 * crack - 0.11 * col_joint;
         }
         if (floor_w > 0.0) {
             // Patchy domain-warped pahoehoe lava lobes blended with cooled
             // vesicular basalt plates (no uniform diagonal zebra striping).
             let warp_x = fbm(wp * 0.85 + vec3(1.7, 0.0, 4.3));
             let warp_z = fbm(wp * 0.85 + vec3(9.4, 0.0, 2.1));
-            let swirl_coord = vec2(wp.x + (warp_x - 0.5) * 2.2, wp.z + (warp_z - 0.5) * 2.2);
-            let radial = length(swirl_coord * 0.45) * 9.0 + warp_x * 4.5;
+            // Irregular flow fronts pass through the room continuously. Ropy
+            // folds survive in compressed stretches and break into clinker downstream.
+            let flow = vec2(wp.x * 0.43 + wp.z * 0.28, wp.z * 0.41 - wp.x * 0.29);
+            let bend = vnoise(vec3(flow * 0.85, 5.61));
+            let crossflow = flow.y + (bend - 0.5) * 1.64 + 0.24 * sin(flow.x * 1.7 + warp_x * 2.0);
+            let radial = crossflow * 32.0 + warp_z * 3.1;
             let rope_raw = sin(radial) * 0.5 + 0.5;
-            let flow_mask = smoothstep(0.36, 0.68, fbm(wp * 0.55 + vec3(5.0, 0.0, 11.0)));
-            let rope = mix(0.45 + 0.35 * warp_z, pow(rope_raw, 0.75), flow_mask);
-            let trough = smoothstep(0.30, 0.06, rope_raw) * flow_mask;
+            let compression = vnoise(vec3(flow.x * 1.35, flow.y * 1.88, 2.11));
+            let flow_mask = smoothstep(0.42, 0.69, compression + 0.14 * (warp_z - 0.5));
+            let rope = mix(0.34 + 0.36 * warp_z, 0.28 + 0.43 * rope_raw, flow_mask);
+            let trough = (1.0 - smoothstep(0.02, 0.27, rope_raw)) * flow_mask;
             // Segmented basalt cooling fractures.
             let crack_n = abs(fbm(wp * vec3(2.3, 0.0, 2.3) + vec3(8.0, 0.0, 3.0)) - 0.5);
             let crack_seg = smoothstep(0.42, 0.72, fbm(wp * vec3(1.2, 0.0, 1.2) + vec3(21.0, 0.0, 13.0)));
             let crack = smoothstep(0.028, 0.004, crack_n) * crack_seg;
             ground = mix(pal.floor_a.rgb, pal.floor_b.rgb, rope);
-            ground *= (1.0 - 0.28 * trough) * (1.0 - 0.46 * crack) * (0.88 + 0.22 * pits);
+            // The leading face of a pressure fold catches the light; the
+            // trailing fold is matte and undercut. Keep clear runs between lobes.
+            let fold = smoothstep(0.34, 0.76, rope_raw) * flow_mask;
+            let lip = smoothstep(0.16, 0.48, rope_raw) * (1.0 - smoothstep(0.56, 0.80, rope_raw))
+                * smoothstep(-0.08, 0.56, cos(radial)) * flow_mask;
+            let joints = stone_cells(vec2(flow.x * 2.3, flow.y * 2.7) + vec2(warp_x, warp_z) * 0.39);
+            let clinker = (1.0 - smoothstep(0.014, 0.060, joints.y)) * (1.0 - flow_mask)
+                * smoothstep(0.26, 0.63, warp_z);
+            ground *= (1.0 - 0.24 * trough) * (1.0 - 0.48 * max(crack, clinker)) * (0.84 + 0.22 * pits);
+            ground = mix(ground, ground * vec3(1.14, 1.22, 1.28) + vec3(0.025, 0.032, 0.039), fold * 0.80);
+            ground += vec3(0.030, 0.033, 0.039) * lip;
             // Powdery pale-grey volcanic ash settling in troughs and cracks.
             let ash_patch = smoothstep(0.52, 0.76, fbm(wp * 0.9 + vec3(12.0, 0.0, 5.0)));
             let ash = ash_patch * (0.28 + 0.72 * max(trough, crack));
@@ -1193,9 +2155,12 @@ fn eval_surface(
             let rust = smoothstep(0.64, 0.82, fbm(wp * 1.6 + vec3(3.0, 0.0, 11.0))) * (1.0 - ash);
             ground = mix(ground, pal.accent.rgb, rust * 0.42);
             let rope_slope = cos(radial) * flow_mask;
-            detail_grad += vec3(rope_slope * 0.70 + (pits - 0.5) * 0.6, 0.0, rope_slope * 0.55 + (pits - 0.5) * 0.6) * 1.35 * floor_w;
+            let crease = vec3(-0.58, 0.0, 0.81) * rope_slope * 0.87;
+            detail_grad += (crease + vec3(pits - 0.5, 0.0, pits - 0.5) * 0.58) * floor_w;
             // Glassy cooled-lava sheen on rope crests, ultra-matte ash in crevices.
             let crest_glint = smoothstep(0.58, 0.92, rope_raw) * flow_mask * (1.0 - ash) * (1.0 - rust);
+            let lava_height = 0.35 + 0.32 * rope + 0.16 * warp_z - 0.26 * max(trough, crack);
+            contact_height = mix(contact_height, lava_height, floor_w);
             let floor_rough = mix(0.92, 0.42, crest_glint);
             let floor_refl = mix(0.28, 0.58, crest_glint);
             roughness_override = select(floor_rough, mix(roughness_override, floor_rough, floor_w), roughness_override >= 0.0);
@@ -1203,7 +2168,17 @@ fn eval_surface(
         }
     }
     default: {
-        // Default sculpted crystal cave (mode == 0).
+        // Short quartz seams in the sculpted bedrock are exposed along sheared
+        // faces and disappear under moss and loose deposits.
+        let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+        let cut = mix(vec2(face_u, wp.y), wp.xz, floor_w);
+        let warp = vec2(vnoise(wp * 0.86), vnoise(wp * 0.91 + 4.3));
+        let joint = stone_cells(cut * vec2(0.72, 0.88) + (warp - 0.5) * 0.57);
+        let weather = vnoise(wp * 1.54 + vec3(7.2, 3.1, 6.4));
+        let exposed = smoothstep(0.39, 0.65, weather);
+        let fissure = (1.0 - smoothstep(0.012, 0.070, joint.y)) * exposed;
+        let quartz = (1.0 - smoothstep(0.035, 0.104, joint.y))
+            * smoothstep(0.43, 0.75, joint.z) * exposed;
         if (floor_w < 1.0) {
             let broad = fbm(wp * 0.45);
             let strata_phase = wp.y * 8.5 + fbm(wp * 0.7) * 6.0;
@@ -1214,6 +2189,8 @@ fn eval_surface(
             wall *= 1.0 - 0.48 * crevice;
             fleck = smoothstep(0.89, 0.96, vnoise(wp * 17.0));
             wall = mix(wall, pal.accent.rgb, fleck * 0.55 * (1.0 - floor_w));
+            wall *= (0.61 + 0.29 * broad) * (1.0 - 0.60 * fissure);
+            wall = mix(wall, vec3(0.61, 0.60, 0.56), quartz * (0.66 + 0.32 * strata));
             detail_grad += vec3(0.0, cos(strata_phase) * 0.8, 0.0) * (1.0 - floor_w);
         }
         if (floor_w > 0.0) {
@@ -1236,6 +2213,8 @@ fn eval_surface(
             moss = smoothstep(0.55, 0.68, fbm(wp * 0.8 + vec3(7.3, 1.1, 4.2)));
             let moss_hue = mix(pal.moss.rgb * 0.72, pal.moss.rgb * 1.25, vnoise(wp * 7.5));
             ground = mix(ground, moss_hue, moss);
+            ground *= (0.53 + 0.32 * rock_mix) * (1.0 - 0.58 * fissure * (1.0 - 0.78 * loose));
+            ground = mix(ground, vec3(0.57, 0.57, 0.52), quartz * (1.0 - 0.83 * moss) * (1.0 - 0.47 * loose));
             wet = smoothstep(0.6, 0.68, fbm(wp * 0.55 + vec3(31.0, 2.0, 9.0))) * (1.0 - moss);
             ground *= 1.0 - 0.38 * wet;
             detail_grad += vec3((fine_grit - 0.5) * 0.85 + gravel * 0.5, 0.0, (rock_mix - 0.5) * 0.85 + gravel * 0.5) * floor_w;
@@ -1251,6 +2230,9 @@ fn eval_surface(
         detail_grad,
         roughness_override,
         reflectance_override,
+        contact_height,
+        exposed_root,
+        root_slope,
     );
 }
 
@@ -1291,7 +2273,7 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
             return mix(0.03, clamp(slab_h, 0.08, 0.98), mortar);
         }
     }
-    case 6, 7, 14, 17: {
+    case 6, 7, 14: {
         // Pixel-aligned with eval_surface(mode == 6): monumental ashlar & cistern paving.
         if (floor_w < 0.5) {
             let course_h = 0.82;
@@ -1351,18 +2333,6 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
             return mix(0.04, clamp(board_h, 0.08, 0.97), seam);
         }
     }
-    case 11: {
-        // Riveted iron plating: crisp plate seams & raised rivets.
-        let pu = select(face_u * 1.15, wp.x * 1.15, floor_w > 0.5);
-        let pv = select(wp.y * 1.65, wp.z * 1.15, floor_w > 0.5);
-        let fu = fract(pu);
-        let fv = fract(pv);
-        let seam = smoothstep(0.0, 0.05, fu) * smoothstep(1.0, 0.95, fu)
-            * smoothstep(0.0, 0.06, fv) * smoothstep(1.0, 0.94, fv);
-        let plate_id = hash(vec3(floor(pu), floor(pv), 11.0));
-        let wear = fbm(wp * 3.0 + vec3(plate_id * 4.0, 1.0, 2.0));
-        return mix(0.06, clamp(mix(0.32, 0.90, plate_id) * (0.82 + 0.24 * wear), 0.12, 0.96), seam);
-    }
     case 9: {
         // Wind-rippled sandstone dunes & stratified desert rock.
         let ripple = sin(wp.x * 8.5 + wp.z * 4.5 + fbm(wp * 1.8) * 4.2) * 0.5 + 0.5;
@@ -1396,16 +2366,33 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
 }
 
 
+// Advect a broad bank and fold a finer density field through it. Both
+// passes sample the same volume, including where a wall meets the floor.
+fn echo_mist(p: vec3<f32>) -> vec2<f32> {
+    let flow = p * vec3(0.78, 1.12, 0.86) - view_bindings::globals.time * vec3(0.21, 0.14, -0.07);
+    let bend = fbm(flow * 0.82 + vec3(4.3, 1.9, 6.1));
+    let fold = fbm(flow * 1.84 + bend * vec3(2.9, -2.4, 1.7));
+    let bank = smoothstep(0.29, 0.64, bend + 0.45 * (fold - 0.46));
+    let wisp = 1.0 - smoothstep(0.018, 0.14, abs(fold - 0.46));
+    return vec2(bank, wisp);
+}
+
 @fragment
 fn fragment(
     in: VertexOutput,
     @builtin(front_facing) is_front: bool,
 ) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    let wp = in.world_position.xyz;
+    let wp = in.world_position.xyz + cave.echo.xyz;
     let n = normalize(in.world_normal);
 
     discard_cutaway(in);
+    if (cave.echo.w < 0.0) {
+        let density = echo_mist(wp);
+        var veil: FragmentOutput;
+        veil.color = vec4(vec3(0.26, 0.33, 0.38), -cave.echo.w * density.x * density.y);
+        return veil;
+    }
 
     let floor_w = smoothstep(0.55, 0.85, n.y);
     let mode = i32(round(cave.light.w));
@@ -1456,10 +2443,10 @@ fn fragment(
     }
 #endif
     // Keep a single call site to eval_surface / surface_height inside a
-    // runtime-bounded 1-or-2-pass loop so DXC does not duplicate the 18-biome
+    // runtime-bounded 1-or-2-pass loop so DXC does not duplicate the full terrain
     // shader body into two giant inlined copies.
-    var sample = SurfaceSample(vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), -1.0, -1.0);
-    var sample_b = SurfaceSample(vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), -1.0, -1.0);
+    var sample = SurfaceSample(vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), -1.0, -1.0, -1.0, 0.0, vec3(0.0));
+    var sample_b = SurfaceSample(vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), -1.0, -1.0, -1.0, 0.0, vec3(0.0));
     var h_a = 0.5;
     var h_b = 0.5;
     for (var pass_i: i32 = 0; pass_i < pass_count; pass_i = pass_i + 1) {
@@ -1472,7 +2459,12 @@ fn fragment(
         let cur_sample = eval_surface(cur_mode, cur_pal, wp, n, floor_w, macro_var);
         var cur_h = 0.5;
         if (pass_count > 1) {
-            cur_h = surface_height(cur_mode, wp, n, floor_w);
+            // Preserve the shaped deposit at low weights (quartz in its socket,
+            // runoff in its bed) before exposing its surrounding host material.
+            cur_h = cur_sample.contact_height;
+            if (cur_h < 0.0) {
+                cur_h = surface_height(cur_mode, wp, n, floor_w);
+            }
         }
         if (pass_i == 0) {
             sample = cur_sample;
@@ -1483,6 +2475,7 @@ fn fragment(
         }
     }
 #ifdef VERTEX_UVS_B
+    var contact_height = 0.0;
     if (pass_count > 1) {
         let style_code = i32(round(cave.mix_meta.y));
         let overburden_is_b = cave.mix_meta.z > 0.0;
@@ -1504,21 +2497,276 @@ fn fragment(
             let dike = fbm(vec3(wp.x * 0.65 + wp.y * 0.55, wp.y * 2.1, wp.z * 0.65 - wp.y * 0.45));
             grav_bias = (dike - 0.5) * 0.56;
         }
+        var sand_lee = 0.0;
+        var sand_crest = 0.0;
+        // Follow the physical contact between the two materials at room scale.
+        switch i32(round(cave.mix_meta.w)) {
+        case 4: { // Windrows accumulate in patches across ruined paving.
+            if (floor_w > 0.0) {
+                let wind = dot(wp.xz, vec2(0.86, 0.51));
+                let crosswind = dot(wp.xz, vec2(-0.51, 0.86));
+                let bend = vnoise(vec3(wind * 1.6, crosswind * 2.4, 3.8));
+                let phase = fract(wind * 2.9 + bend * 0.91 + 0.23 * sin(crosswind * 3.6));
+                let pocket = smoothstep(0.26, 0.69, bend) * floor_w
+                    * smoothstep(0.035, 0.32, over_w) * (1.0 - smoothstep(0.76, 1.0, over_w));
+                let grit = vnoise(vec3(wp.xz * 25.0, 6.9));
+                let lee = phase + 0.10 * (grit - 0.5);
+                sand_crest = smoothstep(0.44, 0.69, lee) * (1.0 - smoothstep(0.70, 0.80, lee)) * pocket;
+                sand_lee = smoothstep(0.71, 0.78, lee) * (1.0 - smoothstep(0.79, 0.89, lee)) * pocket;
+                grav_bias += (0.42 * sand_crest - 0.20 * sand_lee) + (grit - 0.50) * 0.21 * pocket;
+            }
+        }
+        case 11: { // Sewer outfall: shallow braided channels cut the bank.
+            grav_bias += 0.20 * cos(wp.x * 3.4 + sin(wp.z * 2.1) + wp.y * 0.6);
+        }
+        case 12: { // Roots run down joints and split as they reach the footing.
+            // Gather roots in patches spanning several blocks. Bark ridges in
+            // contact_height trace through the gaps between each patch.
+            grav_bias += (macro_var - 0.5) * 0.65;
+        }
+        case 13: { // Quartz follows discontinuous vugs in the excavated face.
+            grav_bias += 0.36 * (fbm(wp * vec3(1.9, 2.8, 1.9)) - 0.48);
+        }
+        case 14: { // Oblique slip planes break up the toe of a scree fan.
+            grav_bias += 0.21 * (fract(wp.y * 2.7 + wp.x * 0.8 - wp.z * 0.6) - 0.5);
+        }
+        case 16, 17, 18: {
+            // Recesses around the actual projecting flags receive deposits before
+            // their crowns. Sample the same bed in either material order.
+            let axis = select(select(vec3(0.0, 0.0, sign(n.z)), vec3(sign(n.x), 0.0, 0.0),
+                abs(n.x) > abs(n.z)), vec3(0.0, 1.0, 0.0), floor_w > 0.5);
+            let lift = fract(dot(wp, axis) + 0.75) - 0.25;
+            let hollow = 1.0 - smoothstep(0.008, 0.125, lift);
+            let pair = i32(round(cave.mix_meta.w));
+            if (pair == 16) {
+                // Ice pools in communicating lows in the bed. A pocket can spill
+                // over a chipped shoulder, while the adjacent crown stays bare.
+                let bed_field = vnoise(wp * vec3(0.94, 1.48, 0.79) + vec3(4.3, 1.8, 8.1));
+                let pocket = smoothstep(0.28, 0.70, bed_field + (macro_var - 0.48) * 0.53);
+                let grain = vnoise(wp * 7.0 + vec3(1.7, 3.8, 6.2));
+                let spill = smoothstep(0.40, 0.68, pocket + (grain - 0.5) * 0.19);
+                grav_bias += (hollow - 0.48) * 0.68 + (spill - 0.46) * 0.43;
+            } else if (pair == 17) {
+                let lee = fbm(wp * vec3(0.88, 1.35, 0.57) + vec3(4.6, 1.3, 2.7));
+                grav_bias += (hollow - 0.48) * 0.75 + (lee - 0.46) * 0.88;
+                // A bank climbs the wall as clay fills the room. The broken
+                // shoulders catch soil higher than the exposed stone beside them.
+                let bank_top = mix(0.045, 0.52, over_w) + (lee - 0.46) * 0.49
+                    + (hollow - 0.5) * 0.09;
+                let above_bank = smoothstep(bank_top - 0.070, bank_top + 0.12, wall_elev);
+                let exposed = 1.0 - smoothstep(0.81, 1.0, over_w);
+                grav_bias += (1.0 - floor_w) * exposed * mix(0.28, -0.94, above_bank);
+            } else {
+                let root = select(sample.exposed_root, sample_b.exposed_root, overburden_is_b);
+                grav_bias += (hollow - 0.52) * 0.50 + (macro_var - 0.48) * 0.54 + root * 0.24;
+            }
+        }
+        case 15: { // Terraces around a melt pocket form nested scallops.
+            grav_bias += 0.40 * (macro_var - 0.5);
+        }
+        default: {}
+        }
         // Map over_w (0..1) into height offset so 0 -> pure base, 1 -> pure overburden.
         let over_bias = (over_w * 2.0 - 1.0) * 0.88 + grav_bias;
-        let diff = (over_h + over_bias) - base_h;
+        var diff = (over_h + over_bias) - base_h;
+        if (((mode == 11 && mode_b == 4) || (mode == 4 && mode_b == 11)) && floor_w > 0.0) {
+            // Basalt floods the lower plates first, leaving connected areas of
+            // iron with a readable tread. The flow crosses plate joints obliquely.
+            let iron_is_b = mode_b == 11;
+            let iron = select(1.0 - mix_w, mix_w, iron_is_b);
+            let deck = (wp.xz + vec2(0.5)) / 0.90;
+            let plate = floor(deck);
+            let level = hash(vec3(plate, 7.83));
+            // Match the broad pressure folds in ground_relief::forge_fold.
+            let bend = 1.1 + 0.55 * sin(0.7 * wp.x + 0.8 * wp.z) + 0.32 * cos(0.44 * wp.x - 0.88 * wp.z);
+            let front = sin(2.15 * wp.x - 1.39 * wp.z + bend);
+            let margin = (iron - 0.5) * 1.75 + 0.48 * front + 0.64 * (level - 0.5)
+                + 0.14 * (vnoise(vec3(wp.xz * 5.1, 3.93)) - 0.5);
+            let contact = select(-margin, margin, iron_is_b == overburden_is_b);
+            diff = mix(diff, contact, floor_w * smoothstep(0.0, 0.10, min(iron, 1.0 - iron)));
+        }
         let edge = select(0.062, 0.036, style_code == 0);
-        let over_mask = smoothstep(-edge, edge, diff);
-        let b_mask = select(1.0 - over_mask, over_mask, overburden_is_b);
+        var over_mask = smoothstep(-edge, edge, diff);
+        if (i32(round(cave.mix_meta.w)) == 5) {
+            // A basalt dike follows a steep plane through both floor and wall.
+            // Pinch its ends and split a smaller offshoot from the same sill.
+            let strike = wp.x * 0.39 - wp.z * 0.57 + wp.y * 0.66;
+            let along = wp.x * 0.57 + wp.z * 0.39 + wp.y * 0.21;
+            let bend = vnoise(wp * 1.07 + vec3(2.4, 6.0, 1.9));
+            // Anchor the floor strike to the undisplaced bed used by basalt_dike.
+            let bed_y = floor(wp.y) + 0.5;
+            let floor_along = wp.x * 0.57 + wp.z * 0.39 + bed_y * 0.21;
+            let floor_lane = wp.x * 0.39 - wp.z * 0.57 + bed_y * 0.66
+                + 0.075 * sin(floor_along * 2.1) + 0.035 * sin(floor_along * 4.7 + bed_y * 0.69);
+            let lane = mix(strike + (bend - 0.5) * 0.25, floor_lane, floor_w);
+            let phase = fract(lane) - 0.5;
+            let reach = vnoise(vec3(along * 0.92, floor(lane), 8.1));
+            let width = (0.040 + 0.14 * over_w) * smoothstep(0.20, 0.64, reach);
+            let split = max(0.0, reach - 0.43) * 0.42;
+            let distance = min(abs(phase), abs(phase - split) * 2.15);
+            let onset = smoothstep(0.045, 0.24, over_w) * smoothstep(0.002, 0.023, width);
+            let dike = 1.0 - smoothstep(width * 0.62, width + 0.007, distance);
+            let exposure = smoothstep(-0.52, 0.52, sin(floor_along * 4.3 + floor(floor_lane) * 1.7));
+            over_mask = max(over_mask, dike * onset * mix(1.0, 0.28 + 0.72 * exposure, floor_w));
+        }
+        var b_mask = select(1.0 - over_mask, over_mask, overburden_is_b);
+        if (i32(round(cave.mix_meta.w)) == 14 && floor_w > 0.0) {
+            // Fragments emerge crown first while the mine grit between them stays exposed.
+            // The talus sample already carries the irregular outline and tilt of each plate.
+            let slate_is_b = mode_b == 21;
+            let weight = select(1.0 - mix_w, mix_w, slate_is_b);
+            let plate_height = select(h_a, h_b, slate_is_b);
+            let burial = mix(0.64, 0.33, smoothstep(0.03, 0.48, weight));
+            let crown = smoothstep(burial - 0.055, burial + 0.035, plate_height)
+                * smoothstep(0.015, 0.13, weight) * floor_w;
+            b_mask = select(min(b_mask, 1.0 - crown), max(b_mask, crown), slate_is_b);
+        }
+        var broken_end = 0.0;
+        var end_grain = 0.0;
+        var undercut = 0.0;
+        if (floor_w > 0.0 && ((mode == 2 && mode_b == 15) || (mode == 15 && mode_b == 2))) {
+            // Expose the paving under individual split board ends. Reuse the
+            // timber coordinates so each break stops at its board's long edges.
+            let row = floor(wp.z / 0.25);
+            let stagger = hash(vec3(row, 5.1, 2.3)) * 1.40;
+            let board_u = (wp.x + stagger) / 1.40;
+            let board = vec3(floor(board_u), 2.0, row);
+            let site = hash(board + vec3(0.7, 8.1, 4.2));
+            let sign_u = select(-1.0, 1.0, hash(board) > 0.5);
+            let from_end = select(1.0 - fract(board_u), fract(board_u), sign_u > 0.0) * 1.40;
+            let v = fract(wp.z / 0.25);
+            let masonry = select(1.0 - mix_w, mix_w, mode_b == 15);
+            let reach = smoothstep(0.035, 0.35, masonry) * (1.0 - smoothstep(0.67, 0.98, masonry))
+                * smoothstep(0.32, 0.82, site) * floor_w;
+            let split = vnoise(vec3(v * 5.5, row, board.x)) + 0.42 * abs(v * 2.0 - 1.0);
+            let offset = from_end - (0.08 + 0.32 * split) * reach;
+            let intact = smoothstep(-0.008, 0.008, offset);
+            let brick_mask = select(1.0 - b_mask, b_mask, mode_b == 15);
+            // A split can uncover more paving, but cannot put isolated strips
+            // of timber back onto an already continuous masonry face.
+            let visible = smoothstep(0.025, 0.20, reach) * (1.0 - brick_mask);
+            let exposed = brick_mask + (1.0 - intact) * visible;
+            b_mask = select(1.0 - exposed, exposed, mode_b == 15);
+            end_grain = (1.0 - smoothstep(0.004, 0.027, abs(offset - 0.016))) * visible;
+            undercut = (1.0 - smoothstep(0.005, 0.043, abs(offset + 0.018))) * visible;
+            broken_end = sign_u * end_grain;
+        }
+        let stone_roots = i32(round(cave.mix_meta.w)) == 12;
+        let monument_roots = i32(round(cave.mix_meta.w)) == 18;
+        if ((stone_roots || monument_roots) && floor_w > 0.0) {
+            // A runner crosses the stone/soil line before the loam around it.
+            // Carry the same tapered footprint through both material orders.
+            let root_is_b = mode_b == 19;
+            let weight = select(1.0 - mix_w, mix_w, root_is_b);
+            let bank = select(sample.exposed_root, sample_b.exposed_root, root_is_b);
+            let reach = smoothstep(0.035, 0.43, weight);
+            let bark = smoothstep(0.13 + 0.48 * (1.0 - reach), 0.87, bank) * reach;
+            b_mask = select(min(b_mask, 1.0 - bark), max(b_mask, bark), root_is_b);
+        }
         // Contact rim: darkened dust/AO crease & subtle bevel kick where overburden meets stone/rock.
         let rim = smoothstep(edge * 3.2, 0.0, abs(diff)) * (1.0 - abs(2.0 * over_mask - 1.0));
         let rim_dark = 1.0 - 0.30 * rim;
         sample.color = mix(sample.color, sample_b.color, b_mask) * rim_dark;
+        // A small amount of an intrusive material appears first along a connected
+        // feature. A broad height threshold alone hides 14-28% contacts on Rogue floors.
+        let sandy = over_mask;
+        sample.color *= 1.0 + (0.18 * sand_crest - 0.38 * sand_lee) * sandy;
+        sample.root_slope = mix(sample.root_slope, sample_b.root_slope, b_mask);
+        var deposit_grad = vec3(0.86, 0.0, 0.51) * (sand_crest * 0.48 - sand_lee * 2.1) * sandy;
+        sample.color = mix(sample.color, vec3(0.39, 0.238, 0.114), end_grain * 0.87);
+        sample.color *= 1.0 - 0.85 * undercut;
+        deposit_grad.x += 3.8 * broken_end;
+        let wall_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > abs(n.z));
+        // The clay contact carries exposed forks in the terrain mesh.
+        if (stone_roots || monument_roots) {
+            let root_weight = select(1.0 - mix_w, mix_w, mode_b == 19);
+            let plane = mix(vec2(dot(wp,wall_axis),wp.y),wp.xz,floor_w);
+            // A fan enters from a single knot, forks twice, then tapers into soil.
+            // Stagger and rotate each footprint so a straight corridor has gaps.
+            let pavers = stone_roots && floor_w > 0.60;
+            let p = select(vec2(plane.x * 0.46 + plane.y * 0.13, plane.y * 0.57), plane / 2.50, pavers);
+            let id = floor(p);
+            let h = hash(vec3(id,8.3));
+            let local = fract(p)-vec2(0.45 + 0.10*h,0.50);
+            let angle = (hash(vec3(id,3.7))-0.5)*2.4;
+            let rotation = mat2x2<f32>(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
+            var q = rotation * local;
+            if (pavers) {
+                // The first visible growth emerges at the horizontal mortar joint.
+                // Both possible anchors sit on the stone floor's half-unit courses.
+                let anchor = id * 2.50 + vec2(1.0 + 0.4 * h, select(1.0, 1.5, h > 0.5));
+                q = rotation * ((plane - anchor) * 0.72) + vec2(0.071 * sin(h * 5.6), -0.40);
+            }
+            let t = clamp(q.y + 0.40,0.0,0.80);
+            let center = 0.071*sin(t*8.0+h*5.6) + t*(h-0.5)*0.19;
+            let fork = max(t-0.26,0.0);
+            let stem=q.x-center;
+            let branch=stem-fork*(0.35+0.30*h);
+            let twig=stem+max(t-0.42,0.0)*0.60;
+            let d=min(abs(stem),min(abs(branch)*1.48,abs(twig)*2.21));
+            let w=(0.035+root_weight*0.034)*(1.0-t)*smoothstep(-0.40,-0.29,q.y)
+                * select(1.0, 0.72, pavers);
+            let footprint = select(length(local), length(q), pavers);
+            let tips=(1.0-smoothstep(0.29,0.43,footprint))*smoothstep(0.027,0.18,root_weight)
+                *(1.0-smoothstep(0.56,0.98,root_weight));
+            let clump = select(1.0, smoothstep(0.20, 0.60, h), stone_roots);
+            // Fine tips emerge from cracks on the stony side. Farther into the
+            // bank the larger root fans already occupy the same ground.
+            let stony_side = select(1.0, 1.0-smoothstep(0.18,0.53,root_weight), pavers);
+            let cover=(1.0-smoothstep(w*0.67,w+0.003,d))*tips*clump*stony_side;
+            let ridge=(1.0-smoothstep(0.001,w+0.002,d));
+            let bark=mix(vec3(0.063,0.037,0.022),vec3(0.34,0.22,0.105),ridge*(0.72+0.24*vnoise(wp*12.0)));
+            let contact = root_contact(d / max(w, 0.001)) * tips * clump * stony_side;
+            sample.color *= 1.0 - 0.32 * contact;
+            sample.color=mix(sample.color,bark * select(1.0, 0.76 + 0.12*h, pavers),cover);
+            let on_fork = abs(branch) * 1.48 < abs(stem);
+            let on_twig = abs(twig) * 2.21 < min(abs(stem), abs(branch) * 1.48);
+            let offset = select(select(stem, branch, on_fork), twig, on_twig);
+            let radius = w / select(select(1.0, 1.48, on_fork), 2.21, on_twig);
+            let turn = 0.568 * cos(t * 8.0 + h * 5.6) + (h - 0.5) * 0.19;
+            let fork_turn = select(0.0, 0.35 + 0.30 * h, t > 0.26);
+            let tip_turn = select(0.0, -0.60, t > 0.42);
+            let dq = vec2(1.0, -(turn + select(select(0.0, fork_turn, on_fork), tip_turn, on_twig)));
+            let uv = transpose(rotation) * dq;
+            let across = normalize(select(vec2(0.46 * uv.x, 0.13 * uv.x + 0.57 * uv.y), uv, pavers));
+            let fan_axis = mix(wall_axis * across.x + vec3(0.0, across.y, 0.0),
+                vec3(across.x, 0.0, across.y), floor_w);
+            sample.root_slope = mix(sample.root_slope, fan_axis * root_shoulder(offset, radius), cover);
+        }
+        if ((mode == 3 && mode_b == 9) || (mode == 9 && mode_b == 3)) {
+            let lime_weight = select(1.0 - mix_w,mix_w,mode_b==3);
+            let plane=mix(vec2(dot(wp,wall_axis),wp.y),wp.xz,floor_w);
+            let warp=vnoise(vec3(plane*1.5,2.43));
+            let bed=plane.y*1.18+plane.x*0.28+warp*0.42;
+            let reach=smoothstep(0.025,0.18,lime_weight)*(1.0-smoothstep(0.53,0.98,lime_weight));
+            let seep=fbm(vec3(plane*vec2(1.8,0.80),7.24));
+            let wet_patch=smoothstep(0.47,0.65,seep)*reach;
+            let thickness=(0.065+0.20*lime_weight)*(0.40+1.7*wet_patch);
+            let section=abs(fract(bed)-0.5);
+            let apron=(1.0-smoothstep(thickness*0.55,thickness,section))*wet_patch;
+            let ribs=0.5+0.5*cos(section*90.0+warp*6.1);
+            let calcite=mix(vec3(0.38,0.37,0.30),vec3(0.72,0.70,0.57),ribs*(0.72+warp*0.20));
+            // Wall seepage bands spread into shallow pools and broken chalk
+            // lips on the floor, where the same parallel ribs would read as a stamp.
+            let catchment = wp.xz * vec2(0.64, 0.82) + vec2(warp * 0.43, warp * 0.27);
+            let bank = vnoise(vec3(catchment, 3.84)) + 0.21 * vnoise(vec3(wp.xz * 2.3, 8.51));
+            let grain = vnoise(wp * 15.0);
+            let lip = (1.0 - smoothstep(0.008, 0.058, abs(bank - 0.59)))
+                * smoothstep(0.28, 0.58, seep) * reach;
+            let pool = smoothstep(0.52, 0.66, bank) * wet_patch;
+            let crust = mix(sample.color, vec3(0.57, 0.50, 0.36), 0.49 + 0.17 * grain);
+            let floor_color = mix(sample.color * (1.0 - 0.19 * pool), crust, lip);
+            sample.color = mix(mix(sample.color, calcite, apron), floor_color, floor_w);
+            deposit_grad = mix(vec3(0.0, 1.0, 0.0) * apron * (ribs - 0.5) * 2.8,
+                vec3(0.38, 0.0, 0.72) * sign(bank - 0.59) * lip, floor_w);
+        }
         sample.fleck = mix(sample.fleck, sample_b.fleck, b_mask);
         sample.moss = mix(sample.moss, sample_b.moss, b_mask);
         sample.wet = mix(sample.wet, sample_b.wet, b_mask);
         sample.detail_grad = mix(sample.detail_grad, sample_b.detail_grad, b_mask)
-            + vec3(0.18 * rim, 0.58 * rim, 0.18 * rim);
+            + deposit_grad;
+        // A shallow step under the covering material, in world-space units.
+        contact_height = select(1.0 - b_mask, b_mask, overburden_is_b) * 0.019;
         let ra = select(0.88, sample.roughness_override, sample.roughness_override >= 0.0);
         let rb = select(0.88, sample_b.roughness_override, sample_b.roughness_override >= 0.0);
         sample.roughness_override = mix(ra, rb, b_mask);
@@ -1527,12 +2775,65 @@ fn fragment(
         sample.reflectance_override = mix(fa, fb, b_mask);
         active_moss_pal = mix(cave.moss, cave.moss2, b_mask);
         active_accent_pal = mix(cave.accent, cave.accent2, b_mask);
+        if (i32(round(cave.mix_meta.w)) == 8) {
+            // Damp travels along a bed joint before it trickles down or spreads
+            // into the low edge of a flagstone. Dry patches keep the host visible.
+            let reach = smoothstep(0.025, 0.20, over_w) * (1.0 - smoothstep(0.76, 0.995, over_w));
+            let site = vnoise(wp * vec3(0.76, 0.53, 0.76) + vec3(7.1, 9.8, 3.5));
+            let wet_site = smoothstep(0.34, 0.66, site);
+            let grit = vnoise(wp * 11.0 + vec3(5.4));
+            let joint = 1.0 - smoothstep(0.045, 0.20, base_h);
+            var seep = 0.0;
+            if (floor_w < 0.5) {
+                let host_mode = select(mode_b, mode, overburden_is_b);
+                let height = select(select(0.82, 0.62, host_mode == 14), 0.25, host_mode == 1);
+                let course = (wp.y + select(0.50, 0.0, host_mode == 1)) / height;
+                let u = dot(wp, wall_axis);
+                let span = floor(course * 0.5);
+                let along = u * 1.63 + hash(vec3(span, 6.2, 3.5));
+                let outlet = hash(vec3(floor(along), span, 6.3));
+                let down = (1.0 - fract(course * 0.5)) * 2.0 * height;
+                let travelled = down / (0.10 + 0.34 * outlet);
+                let center = 0.21 + 0.55 * outlet + down * (outlet - 0.5) * 0.3;
+                let width = 0.021 + 0.095 * (1.0 - clamp(travelled, 0.0, 1.0));
+                let runoff = (1.0 - smoothstep(width * 0.39, width + 0.017,
+                    abs(fract(along) - center + (grit - 0.5) * 0.034)))
+                    * (1.0 - smoothstep(0.64, 1.0, travelled));
+                let mortar = min(fract(course), 1.0 - fract(course)) * height;
+                let fringe = 1.0 - smoothstep(0.007, 0.026 + 0.045 * grit, mortar);
+                seep = max(runoff, max(0.69 * fringe, 0.60 * joint))
+                    * (1.0 - smoothstep(0.22, 0.95, wall_elev));
+            } else {
+                let pool = vnoise(vec3(wp.x * 1.2 + wp.z * 0.51, wp.z * 1.87, 4.75));
+                let edge = pool + (grit - 0.5) * 0.083;
+                seep = smoothstep(0.46, 0.72, edge) * (0.30 + 0.70 * joint)
+                    + 0.33 * smoothstep(0.64, 0.81, edge);
+            }
+            let stain = clamp(seep * wet_site * reach, 0.0, 1.0);
+            let algae = mix(vec3(0.066, 0.101, 0.054), vec3(0.18, 0.215, 0.098), grit);
+            sample.color = mix(sample.color, mix(sample.color * vec3(0.49, 0.61, 0.47), algae, 0.62), stain);
+            sample.wet = max(sample.wet, stain * 0.45);
+            sample.roughness_override = mix(sample.roughness_override, 0.43, stain);
+        }
     }
+    // Convert the final coverage gradient into a slope on this particular face.
+    // Evaluate derivatives outside material branches so neighboring fragments
+    // share a valid footprint even at a material boundary.
+    let dx = dpdx(wp);
+    let dy = dpdy(wp);
+    let tx = cross(dy, n);
+    let ty = cross(n, dx);
+    let area = dot(dx, tx);
+    let slope = (tx * dpdx(contact_height) + ty * dpdy(contact_height))
+        * (sign(area) / max(abs(area), 0.0000001));
+    sample.detail_grad += slope * (1.0 / 0.14) / (1.0 + length(slope) / 0.65)
+        * select(0.0, 1.0, pass_count > 1);
 #endif
     var color = sample.color;
     var fleck = sample.fleck;
     var moss = sample.moss;
     var wet = sample.wet;
+    var root_slope = sample.root_slope;
     var detail_grad = sample.detail_grad;
     var roughness_override = sample.roughness_override;
     var reflectance_override = sample.reflectance_override;
@@ -1545,8 +2846,52 @@ fn fragment(
     let cap_tag = in.uv.x - floor(in.uv.x + 0.015625);
     let inferred_tag = in.uv.y - floor(in.uv.y + 0.015625);
     let is_cap = cave.cut_origin.w >= 0 && cap_tag > 0.125 && cap_tag < 0.375;
-    let is_inferred = cap_tag <= 0.125 && inferred_tag > 0.375;
+    let is_inferred = cap_tag <= 0.125 && inferred_tag > 0.375 && inferred_tag < 0.5625;
+    let relief_tag = inferred_tag > 0.125 && inferred_tag < 0.375;
+    let is_bark = cap_tag < 0.03125 && relief_tag;
+    if (cap_tag >= 0.03125 && cap_tag <= 0.125 && relief_tag) {
+        // Flat prism normals carry the cleaved faces through the torch lighting.
+        let tip = smoothstep(0.22, 0.85, n.y);
+        color = mix(vec3(0.24, 0.105, 0.33), vec3(0.55, 0.36, 0.67), tip);
+        roughness_override = 0.32;
+        reflectance_override = 0.52;
+        detail_grad = vec3(0.0);
+        root_slope = vec3(0.0);
+        wet = 0.0;
+        moss = 0.0;
+        fleck = 0.0;
+    }
+    if (cap_tag <= 0.125 && inferred_tag > 0.62501) {
+        let iron = inferred_tag > 0.90625;
+        let cover = clamp((inferred_tag - 0.625) * 4.0, 0.0, 1.0);
+        let lengthwise = smoothstep(0.012, 0.050, cap_tag);
+        let upright = vec3(wp.x * 25.0, wp.y * 1.5, wp.z * 25.0);
+        let rail = vec3((wp.x + wp.z) * 1.8, wp.y * 27.0, (wp.x - wp.z) * 3.0);
+        let fibres = vnoise(mix(upright, rail, lengthwise));
+        let wood = mix(vec3(0.12, 0.070, 0.039), vec3(0.34, 0.22, 0.126), fibres);
+        color = mix(color, select(wood, vec3(0.16, 0.17, 0.18), iron), cover);
+        fleck *= 1.0 - cover;
+        wet *= 1.0 - cover;
+        moss *= 1.0 - cover;
+        detail_grad *= 1.0 - cover;
+        root_slope *= 1.0 - cover;
+        roughness_override = mix(select(0.88, roughness_override, roughness_override >= 0.0), select(0.88, 0.56, iron), cover);
+        reflectance_override = mix(select(0.30, reflectance_override, reflectance_override >= 0.0), select(0.24, 0.6, iron), cover);
+    }
+    if (is_bark) {
+        let grain = vnoise(wp * 10.0 + vec3(5.7,2.3,1.9));
+        let fibre = vnoise(wp * vec3(24.0, 6.0, 18.0));
+        color = mix(vec3(0.075,0.043,0.024),vec3(0.29,0.19,0.105),0.64*grain+0.36*fibre);
+        fleck = 0.0;
+        wet = 0.0;
+        moss = 0.0;
+        detail_grad = vec3(0.0);
+        root_slope = vec3(0.0);
+        roughness_override = 0.89;
+        reflectance_override = 0.27;
+    }
     if (is_cap || is_inferred) {
+        root_slope = vec3(0.0);
         // Sliced cutaway caps and unobserved/inferred exterior skirts (e.g. the
         // vertical drop-off below a floor slab) render as neutral solid
         // cross-section rock rather than decorated interior walls.
@@ -1641,9 +2986,23 @@ fn fragment(
     }
     let bump_scale = select(mix(0.05, 0.03, floor_w), 0.016,
                             mode == 1 || mode == 2 || mode == 5 || mode == 6 || mode == 7 || mode == 10 || mode == 11);
-    let combined_grad = grad * bump_scale + detail_grad * 0.14;
+    let combined_grad = grad * bump_scale + detail_grad * 0.14 + root_slope * (1.0 - cut_top);
     let tangent_grad = combined_grad - pbr_input.N * dot(combined_grad, pbr_input.N);
     pbr_input.N = normalize(pbr_input.N - tangent_grad);
+    if (cave.echo.w > 0.0) {
+        // Keep the source pigment, mortar, weathering and relief under a cool
+        // wash. Channel sight has its own soft illumination on the other plane.
+        let pigment = color * shade;
+        let grey = dot(pigment, vec3(0.2126, 0.7152, 0.0722));
+        let raking = 0.78 + 0.41 * dot(pbr_input.N, normalize(vec3(-0.48, 0.80, 0.36)));
+        let silver = mix(grey * vec3(0.82, 1.01, 1.14), pigment, 0.36);
+        var image: FragmentOutput;
+        let density = echo_mist(wp);
+        let scatter = vec3(0.061, 0.078, 0.091) * density.x * density.y;
+        image.color = vec4(silver * raking + vec3(0.015, 0.023, 0.029) + scatter,
+                           cave.echo.w * (0.49 + 0.67 * density.x));
+        return image;
+    }
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;

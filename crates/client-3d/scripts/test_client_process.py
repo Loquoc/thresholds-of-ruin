@@ -26,6 +26,27 @@ from stream_relay import StreamRelay  # noqa: E402
 import model_generation  # noqa: E402
 
 
+def floor_band_counts(width, height, channels, rows):
+    """Sample vertical profiles from the exposed floor beside the seed-8 alcove."""
+    banded = textured = 0
+    # This camera is perspective. Screen distances from its center scale with height.
+    for offset in range(157, 577, 6):
+        x = width // 2 + offset * height // 928
+        if x >= width:
+            continue
+        samples = [rows[y * height // 928][x * channels + 1] for y in range(558, 734)]
+        textured += max(samples) - min(samples) >= 14
+        for pitch in range(5, 11):
+            half = pitch // 2
+            crests = [samples[y] - max(samples[y-half], samples[y+half]) >= 5
+                      for y in range(half, len(samples)-half)]
+            if any(all(crests[y+k*pitch] for k in range(4))
+                   for y in range(len(crests) - 3*pitch)):
+                banded += 1
+                break
+    return banded, textured
+
+
 class AbilityTrace:
     """Bounded read-only evidence from the real server-to-client stream."""
     def __init__(self):
@@ -86,10 +107,10 @@ class Native3DProcesses(ProcessTestCase):
         frame = self.captured(window, lambda f: f["has_control"] and f["can_act"] and not f["busy"])
         native = self.native_keys(window)
         previous = int(frame["tick"])
-        frame = self.tap(window, native, "d", lambda f: int(f["tick"]) > previous)
+        frame = self.tap(window, native, "Right", lambda f: int(f["tick"]) > previous)
         ghost = next(actor for actor in frame["actors"] if actor["name"] == "ghost")
         self.assertTrue(ghost["hostile"])
-        self.tap(window, native, "d", lambda f: bool(attacks) or bool(f["status"]))
+        self.tap(window, native, "Right", lambda f: bool(attacks) or bool(f["status"]))
         self.assertTrue(attacks, "stepping into the ghost must attack its visible body")
         self.assertEqual(attacks[0]["invocation"]["aim"],
                          {"kind": "actor_target", "target": ghost["target"]})
@@ -131,7 +152,7 @@ class Native3DProcesses(ProcessTestCase):
         native = self.native_keys(window)
         for _ in range(6):
             previous = int(frame["tick"])
-            frame = self.tap(window, native, "d", lambda f: int(f["tick"]) > previous
+            frame = self.tap(window, native, "Right", lambda f: int(f["tick"]) > previous
                              or f["status"] == "Caught up. Act again.")
             if "moved" in movements and "waited" in movements:
                 break
@@ -141,11 +162,11 @@ class Native3DProcesses(ProcessTestCase):
                       window.stdout_path.read_text(encoding="utf-8"))
         self.assertNotEqual(frame["world_feet"], origin)
         for _ in range(3):
-            self.tap(window, native, "p", lambda f: "plane_returned" in returns
+            self.tap(window, native, "F7", lambda f: "plane_returned" in returns
                      or f["status"] == "Caught up. Act again.")
             if "plane_returned" in returns:
                 break
-        self.assertIn("plane_returned", returns, "P must submit the return after playback catches up")
+        self.assertIn("plane_returned", returns, "F7 must submit the return after playback catches up")
         observed = self.request(watcher, {"type": "observe"})
         self.assertEqual(observed["state"]["observation"]["plane"]["plane"]["description"],
                          "the material world", "P must request a voluntary return")
@@ -195,6 +216,645 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(attacks[0]["invocation"]["aim"],
                          {"kind": "actor_target", "target": target["target"]})
         self.escape_window(window, native)
+
+    def rogue_at_stair(self, depth, stair):
+        package = ROOT / "scenarios" / "rogue"
+        if depth != 1 or stair != "up":
+            # Change only the player's starting stair on the procedural floor.
+            target = self.directory / f"rogue-at-{depth}"
+            shutil.copytree(package, target, ignore=shutil.ignore_patterns(".compiled", "validation.json"))
+            package = target
+            source = package / "scenario.toml"
+            manifest = source.read_text(encoding="utf-8")
+            entrance = 'id = 1\nanchor = "dungeon/1/up"'
+            self.assertEqual(manifest.count(entrance), 1)
+            source.write_text(manifest.replace(entrance, f'id = 1\nanchor = "dungeon/{depth}/{stair}"'),
+                              encoding="utf-8", newline="\n")
+            subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                           capture_output=True, check=True, timeout=90)
+        return package
+
+    def generated_rogue_contact(self, seed, host, inclusion, *, depth=4, weights=(14, 28), stair="up", wizard=False):
+        package = self.rogue_at_stair(depth, stair)
+        self.server(scenario=package, seed=seed, wizard=wizard)
+        _, frame = self.client(SPECTATOR_TOKEN, observe=True, actor=1)
+        view = frame["state"]["observation"]
+        styles = view["cell_styles"]
+        if stair == "down":
+            landing = next(c for c in view["visible_cells"] if c["position"] == {"x": 0, "y": 0, "z": 0})
+            self.assertTrue(landing["stairs_down"])
+            self.assertEqual(styles[landing["style"]]["surface"], host)
+        observed = {(style.get("mix") or {}).get("weight") for cell in view["visible_cells"]
+                   if cell.get("style") is not None
+                   for style in [styles[cell["style"]]]
+                   if style["surface"] == host and (style.get("mix") or {}).get("secondary_surface") == inclusion}
+        self.assertTrue(set(weights).issubset(observed), observed)
+        window = self.launch_connected(f"rogue-at-{depth}")
+        frame = self.captured(window, lambda f: f["has_control"] and not f["busy"]
+                              and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
+        return view, frame, window
+
+    def test_live_wizard_route_captures_two_regions_in_one_window(self):
+        from review_live_route import capture_route
+        self.server(scenario=ROOT / "scenarios/haunted-chapel", seed=7, wizard=True)
+        out = self.directory / "route"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        stops = [("nave", 2, 2, 1, 0), ("vestry", 3, 1, 1, 0)]
+        records = capture_route(self, renderer, stops, out)
+        self.assertEqual([r["surface"] for r in records], ["stone", "wood"])
+        self.assertEqual(len({r["client_pid"] for r in records}), 1)
+        self.assertEqual(json.loads((out / "route.json").read_text()), records)
+        self.assertTrue(all((out / r["png"]).is_file() for r in records))
+
+    def test_grey_nave_has_sourceless_mist_and_clears_on_return(self):
+        from render_pixels import decode_png
+        from review_live_route import capture_route
+        self.server(scenario=ROOT / "scenarios/haunted-chapel", seed=17, wizard=True)
+        out = self.directory / "grey-nave"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        stops = [("before", 2, 2, 1, 0), ("mist", 1002, 2, 1, 0), ("return", 2, 2, 1, 0)]
+        shots = capture_route(self, renderer, stops, out)
+
+        def background(record):
+            w, h, channels, rows = decode_png((out / record["png"]).read_bytes())
+            return [rows[y][x * channels + 1] for y in range(h // 3, h * 2 // 3, 11)
+                    for x in range(w // 4, w * 2 // 5, 11)]
+
+        observed = json.loads((out / "02-mist.json").read_text())
+        self.assertTrue(any(c["wall"] for echo in observed["plane"]["echoes"] for c in echo["cells"]))
+        w, h, channels, rows = decode_png((out / shots[1]["png"]).read_bytes())
+        # Clear of the ghost and the player, the material nave's floor joints
+        # and wall courses should interrupt the smooth ethereal background.
+        edges = sum(abs(rows[y][x * channels + 1] - rows[y][(x - 2) * channels + 1]) > 10
+                    for y in range(h // 3, h * 2 // 3, 2)
+                    for x in range(w // 4, w * 2 // 5, 2))
+        self.assertGreater(edges, 120, "the material-plane cells have no visible contours")
+        self.assert_source_joint_alignment(out, shots)
+        mist = background(shots[1])
+        mist.sort()
+        self.assertGreater(mist[len(mist) // 2], 55,
+                           "disclosed echoes were shaded as undisclosed black silhouettes")
+        self.assertGreater(mist[len(mist) // 10], 24, "the open plane is black")
+        self.assertGreater(mist[-len(mist) // 10] - mist[len(mist) // 10], 5,
+                           "the mist has no visible layers")
+        # Compare the same uncovered sightlines above the material nave walls.
+        w, h, channels, original = decode_png((out / shots[0]["png"]).read_bytes())
+        _, _, _, returned = decode_png((out / shots[2]["png"]).read_bytes())
+        clear = [(x, y) for x in range(w // 10, w * 9 // 10, 11)
+                 for y in range(h // 12, h // 4, 11)
+                 if max(original[y][x * channels:x * channels + 3]) < 20]
+        self.assertGreater(len(clear), 30)
+        restored = sum(max(returned[y][x * channels:x * channels + 3]) < 24 for x, y in clear)
+        self.assertGreater(restored, len(clear) * 0.8, "mist remained behind the material nave")
+
+    def assert_source_joint_alignment(self, out, shots):
+        from render_pixels import decode_png
+        w, h, channels, rows = decode_png((out / shots[1]["png"]).read_bytes())
+        # The same viewpoint on each plane should put the native joint pattern
+        # at the same coordinates. Compare local contrast to ignore the tint.
+        _, _, real_channels, real = decode_png((out / shots[0]["png"]).read_bytes())
+        for dx, dy in [(4, 0), (0, 3)]:
+            matched = sampled = 0
+            for y in range(h * 46 // 100, h * 59 // 100, 2):
+                for x in range(w * 25 // 100, w * 43 // 100, 2):
+                    def contrast(image, stride):
+                        return (image[y + dy][(x + dx) * stride + 1]
+                                - image[y - dy][(x - dx) * stride + 1])
+                    stone = contrast(real, real_channels)
+                    if abs(stone) >= 14:
+                        sampled += 1
+                        matched += stone * contrast(rows, channels) > 2 * abs(stone)
+            self.assertGreater(sampled, 50, "missing material reference features")
+            self.assertGreater(matched, sampled * 0.60, "echo joints differ from the material plane")
+
+    def test_echo_mist_drifts_while_the_player_and_camera_are_still(self):
+        from render_pixels import decode_png
+        self.server(scenario=ROOT / "scenarios/haunted-chapel", seed=17, wizard=True)
+        wizard = self.wizard()
+        self.wizard_command(wizard, "teleport 1 1002 2 1 0")
+        wizard.stop(save=False)
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", ["--connect", self.address, "--actor", "1",
+                             "--capture", self.directory / "stationary", "--capture-every", "0.4"],
+                             executable=renderer)
+        def at_rest(frame):
+            return (frame.get("gpu_readback") and frame["has_control"] and not frame["busy"]
+                    and all(a["model_ready"] for a in frame["actors"]))
+        self.captured(window, at_rest)
+        first = self.captured(window, at_rest)
+        last = first
+        for _ in range(7):
+            last = self.captured(window, at_rest)
+        self.assertEqual(first["world_feet"], last["world_feet"])
+        self.assertEqual(first["tick"], last["tick"])
+        w, h, stride, before = decode_png(Path(first["png"]).read_bytes())
+        _, _, _, after = decode_png(Path(last["png"]).read_bytes())
+        # The west wall and its foot are clear of both actors and the HUD.
+        changes = [abs(before[y][x * stride + 1] - after[y][x * stride + 1])
+                   for x in range(w // 4, w * 2 // 5, 5) for y in range(h // 3, h * 3 // 5, 5)]
+        self.assertGreater(sum(d >= 4 for d in changes), len(changes) * 0.12,
+                           "the echo looks like a static translucent surface")
+
+    def test_ethereal_echo_retains_timber_finish_on_stone_cells(self):
+        from review_live_route import capture_route
+        package = self.directory / "timber-chapel"
+        shutil.copytree(ROOT / "scenarios/haunted-chapel", package,
+                        ignore=shutil.ignore_patterns(".compiled", "validation.json"))
+        manifest = package / "scenario.toml"
+        source = manifest.read_text(encoding="utf-8")
+        self.assertIn('nave = { biome = "hall.stone" }', source)
+        manifest.write_text(source.replace('nave = { biome = "hall.stone" }',
+                                           'nave = { biome = "room.timber" }'), encoding="utf-8")
+        subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                       capture_output=True, check=True, timeout=90)
+        self.server(scenario=package, seed=17, wizard=True)
+        out = self.directory / "echo-timber"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        stops = [("timber", 2, 2, 1, 0), ("echo", 1002, 2, 1, 0)]
+        shots = capture_route(self, renderer, stops, out)
+        self.assertEqual(shots[0]["surface"], "wood")
+        echo = json.loads((out / "02-echo.json").read_text())["plane"]["echoes"][0]
+        self.assertTrue(any(c.get("material") == "stone" for c in echo["cells"]))
+        self.assert_source_joint_alignment(out, shots)
+
+    def test_limestone_stair_deposits_break_between_treads(self):
+        from render_pixels import decode_png
+        from review_live_route import capture_route
+        self.server(scenario=ROOT / "scenarios/rogue", seed=8, wizard=True)
+        out = self.directory / "limestone-stair"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        record, = capture_route(self, renderer, [("stairs", "here", 1, 2, 0)], out)
+        self.assertEqual((record["surface"], record["mix"]["weight"]), ("stone.limestone", 40))
+        view = json.loads((out / "01-stairs.json").read_text())
+        self.assertTrue(any(c.get("stairs_up") and c["position"] == {"x": -1, "y": -2, "z": 0}
+                            for c in view["visible_cells"]))
+        width, height, channels, rows = decode_png((out / record["png"]).read_bytes())
+        scale = height / 928
+
+        def brightness(x, y):
+            offset = round(width / 2 + (x - 883) * scale) * channels
+            r, g, b = rows[round(y * scale)][offset:offset + 3]
+            return (r + 2 * g + b) / 4
+
+        # Follow the curved west shoulder up the stairs in the fixed camera.
+        # Compare the lip with the same tread farther in, accounting for its slope.
+        shoulder = [(718, 388), (723, 364), (727, 342), (729, 318), (732, 292),
+                    (733, 266), (733, 242), (732, 216), (731, 190), (730, 163), (726, 136)]
+        highlighted = 0
+        for step, (x, y) in enumerate(shoulder):
+            rise = round(31 * (0.05 + 0.012 * step))
+            contrast = [brightness(x + dx, y + dy) - brightness(x + dx + 31, y + dy + rise)
+                        for dx in range(-4, 5, 2) for dy in range(-4, 5, 2)]
+            highlighted += sorted(contrast)[len(contrast) // 2] > 12
+        self.assertLessEqual(highlighted, 5, "the same pale deposit repeats up the staircase")
+
+    def test_limestone_sandstone_floor_has_broken_mineral_edges(self):
+        from render_pixels import decode_png
+        from review_live_route import capture_route
+        self.server(scenario=ROOT / "scenarios/rogue", seed=8, wizard=True)
+        out = self.directory / "limestone-sand"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        record, = capture_route(self, renderer, [("contact", "here", -8, 0, 0)], out)
+        self.assertEqual(record["surface"], "stone.limestone")
+        self.assertEqual(record["mix"]["secondary_surface"], "stone.sandstone")
+        self.assertEqual(record["mix"]["weight"], 64)
+        count, textured = floor_band_counts(*decode_png((out / record["png"]).read_bytes()))
+        self.assertGreater(textured, 30, "the exposed floor must retain visible rock detail")
+        self.assertLess(count, 14, "regular pale stripes cover too much of the exposed mineral bed")
+
+    def test_generated_rogue_outfall_has_a_shingle_margin(self):
+        view, _, _ = self.generated_rogue_contact(100, "stone.sewer_brick", "stone.waterworn",
+                                                  depth=1, weights=(18, 38, 85))
+        gravel = {}
+        for cell in view["visible_cells"]:
+            pos = cell["position"]
+            if pos["z"] or cell["wall"] or cell.get("style") is None:
+                continue
+            style = view["cell_styles"][cell["style"]]
+            mix = style.get("mix") or {}
+            if (style["surface"] == "stone.sewer_brick" and
+                    mix.get("secondary_surface") == "stone.waterworn" and 0 < mix["weight"] <= 18):
+                gravel[pos["x"]] = mix["weight"]
+        self.assertGreaterEqual(len(set(gravel.values())), 4, "gravel margin ends at full width")
+        for x, weight in gravel.items():
+            if x + 1 in gravel:
+                self.assertLessEqual(abs(weight - gravel[x + 1]), 4)
+
+    def test_generated_rogue_timber_wing_bends_across_the_room(self):
+        view, _, _ = self.generated_rogue_contact(11, "wood", "stone.sewer_brick", depth=1)
+        # This wing runs along Y. A straight stripe has exactly one weight at
+        # every X regardless of how far north or south the player moves.
+        columns = {}
+        for cell in view["visible_cells"]:
+            pos = cell["position"]
+            if pos["z"] or cell["wall"]:
+                continue
+            style = view["atmosphere"] if cell.get("style") is None else view["cell_styles"][cell["style"]]
+            if style["surface"] == "wood":
+                weight = (style.get("mix") or {}).get("weight", 0)
+                columns.setdefault(pos["x"], set()).add(weight)
+        self.assertGreaterEqual(sum(len(weights) > 1 for weights in columns.values()), 2,
+                                "the wing boundary runs straight across every visible row")
+
+    def test_generated_rogue_limestone_basalt_at_play_camera(self):
+        self.generated_rogue_contact(31, "stone.limestone", "stone.basalt", depth=1, weights=(16, 40))
+
+    def test_fungal_cups_on_generated_grotto_floor(self):
+        from render_pixels import decode_png
+        from review_live_route import capture_route
+        self.server(scenario=ROOT / "scenarios/rogue", seed=43, wizard=True)
+        out = self.directory / "fungal-cups"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        stops = [("west", "here", 1, 2, 0), ("east", "here", 5, 0, 0), ("door", "here", 2, 0, 0)]
+        frames = capture_route(self, renderer, stops, out)
+        self.assertEqual([frame["mix"]["weight"] for frame in frames], [14, 28, 28])
+        self.assertTrue(all(frame["surface"] == "stone.fungal" for frame in frames))
+
+        def enclosed_interiors(width, height, channels, rows):
+            # Sample the visible floor. The inside of a fruiting body is cool green,
+            # surrounded on four sides by the paler, yellow-green rolled lip.
+            step = max(1, round(height / 464))
+            inner = max(2, round(height * 0.005))
+            outer = max(inner + 1, round(height * 0.022))
+            count = 0
+            for y in range(round(height * 0.28), round(height * 0.65), step):
+                for x in range(round(width * 0.20), round(width * 0.79), step):
+                    pos = x * channels
+                    r, g, b = rows[y][pos:pos + 3]
+                    if g < r + 10 or g < b + 5 or not 60 < g < 135:
+                        continue
+                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        for distance in range(inner, outer + 1):
+                            offset = (x + dx * distance) * channels
+                            rr, gg, bb = rows[y + dy * distance][offset:offset + 3]
+                            if rr > r + 18 and gg > g + 12 and rr > bb + 6 and gg > bb + 11:
+                                break
+                        else:
+                            break
+                    else:
+                        count += 1
+            return count
+
+        counts = [enclosed_interiors(*decode_png((out / frame["png"]).read_bytes())) for frame in frames]
+        self.assertGreater(max(counts), 25, f"raised fungal cup interiors lack visible rims: {counts}")
+
+    def test_generated_rogue_fungal_entrance_at_play_camera(self):
+        self.generated_rogue_contact(43, "stone.fungal", "stone.limestone", depth=1)
+
+    def test_generated_clay_runoff_bed_and_bank_at_play_camera(self):
+        from render_pixels import decode_png
+        from review_live_route import capture_route
+        self.server(scenario=ROOT / "scenarios/rogue", seed=4, wizard=True)
+        out = self.directory / "clay-runoff"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        stop, = capture_route(self, renderer, [("clay", "here", 0, 3, 0)], out)
+        self.assertEqual((stop["surface"], stop["mix"]), ("earth.clay", None))
+        width, height, channels, rows = decode_png((out / stop["png"]).read_bytes())
+
+        # East of the stairs, follow the darker runoff bed between its two dry banks.
+        # Sample strips along the channel so isolated mud cracks carry little weight.
+        def strip(dx):
+            center = round(width * 0.5 + height * dx)
+            radius = max(1, round(height * 0.010))
+            values = []
+            for row in rows[round(height * 0.350):round(height * 0.417)]:
+                for x in range(center - radius, center + radius + 1):
+                    r, g, b = row[channels * x:channels * x + 3]
+                    values.append((r + 2 * g + b) / 4)
+            return sum(values) / len(values)
+
+        bed = strip(0.070)
+        self.assertGreater(min(strip(-0.040), strip(0.120)) - bed, 8,
+                           "the runoff bed blends into the banks at gameplay distance")
+
+    def test_generated_rogue_earth_root_contact_at_play_camera(self):
+        self.generated_rogue_contact(2, "earth.clay", "earth.rootbound")
+
+    def test_generated_rogue_sandstone_limestone_contact_at_play_camera(self):
+        self.generated_rogue_contact(13, "stone.sandstone", "stone.limestone")
+
+    def test_generated_rogue_megalith_hall_at_play_camera(self):
+        self.generated_rogue_contact(86, "stone.megalith", "stone.ashlar", weights=(16, 40, 64))
+
+    def test_generated_megalith_flag_has_an_exposed_flake_plane(self):
+        from process_harness import WIZARD_TOKEN
+        from render_pixels import decode_png
+        _, _, window = self.generated_rogue_contact(65, "stone.megalith", None, weights=(), wizard=True)
+        wizard, _ = self.client(WIZARD_TOKEN, observe=True, actor=1)
+        for offset in ("-1 -1 +0", "+3 +0 +0"):
+            self.wizard_command(wizard, f"teleport 1 here offset {offset}")
+            view = self.request(wizard, {"type": "observe"})["state"]["observation"]
+            cell = next(c for c in view["visible_cells"] if c["position"] == {"x": 0, "y": 0, "z": 0})
+            shot = self.captured(window, lambda f: f.get("gpu_readback") and f["foot_cell"] == cell["key"]
+                                 and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
+        self.assertEqual(view["cell_styles"][cell["style"]]["surface"], "stone.megalith")
+        width, height, channels, rows = decode_png(Path(shot["png"]).read_bytes())
+
+        # The flag northwest of the player has a broad flake at its eastern edge.
+        # Compare the shaded break with intact stone immediately above it.
+        def patch(y_fraction):
+            cx = round(width * 0.5 - 0.427 * height)
+            cy = round(y_fraction * height)
+            total = 0
+            count = 0
+            for y in range(cy - 2, cy + 3):
+                for x in range(cx - 6, cx + 7):
+                    r, g, b = rows[y][x * channels:x * channels + 3]
+                    total += r + 2 * g + b
+                    count += 4
+            return total / count
+
+        self.assertGreater(patch(0.355) - patch(0.365), 8, "the broken edge blends into the flag face")
+
+    def test_generated_rogue_megalith_descent_at_play_camera(self):
+        self.generated_rogue_contact(65, "stone.megalith", None, stair="down", weights=())
+
+    def test_generated_rogue_sewer_seep_at_play_camera(self):
+        self.generated_rogue_contact(13, "stone", "stone.sewer_brick", depth=1, weights=(16, 40, 64))
+
+    def test_generated_rogue_mine_scree_changes_support_height(self):
+        from process_harness import WIZARD_TOKEN
+        _, _, window = self.generated_rogue_contact(41, "stone", "stone.talus", wizard=True)
+        wizard, _ = self.client(WIZARD_TOKEN, observe=True, actor=1)
+        heights = []
+        for dx, weight in [(-1, 14), (-5, 28)]:
+            self.wizard_command(wizard, f"teleport 1 here offset {dx:+d} +0 +0")
+            view = self.request(wizard, {"type": "observe"})["state"]["observation"]
+            cell = next(c for c in view["visible_cells"] if c["position"] == {"x": 0, "y": 0, "z": 0})
+            self.assertEqual(view["cell_styles"][cell["style"]]["mix"]["weight"], weight)
+            frame = self.captured(window, lambda f: f.get("gpu_readback") and f["foot_cell"] == cell["key"]
+                                  and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
+            actor = next(a for a in frame["actors"] if a["is_self"])
+            heights.append(actor["world"][1] - (frame["world_feet"][2] - 0.5))
+        self.assertGreater(max(map(abs, heights)), 0.012, f"level scree at both mine stops: {heights}")
+
+    def test_generated_geode_crosses_the_mine_gallery(self):
+        view, _, _ = self.generated_rogue_contact(1625, "stone", "stone.geode",
+                                                   depth=1, weights=(16, 40, 64))
+        core = []
+        for cell in view["visible_cells"]:
+            pos = cell["position"]
+            if pos["z"] or cell["wall"] or cell.get("style") is None:
+                continue
+            mix = view["cell_styles"][cell["style"]].get("mix") or {}
+            if mix.get("secondary_surface") == "stone.geode" and mix["weight"] == 64:
+                core.append((pos["x"], pos["y"]))
+        self.assertEqual(len(core), 2)
+        (x1, y1), (x2, y2) = sorted(core)
+        self.assertEqual((x2 - x1, y2 - y1), (0, 1))
+
+    def test_generated_rogue_mine_geode_at_play_camera(self):
+        from process_harness import WIZARD_TOKEN
+        entry, _, window = self.generated_rogue_contact(
+            542, "stone", "stone.geode", depth=1, weights=(16, 40, 64), wizard=True)
+        floor = [cell for cell in entry["visible_cells"] if cell["position"]["z"] == 0]
+        crystals = [cell for cell in floor if cell.get("style") is not None
+                    and (entry["cell_styles"][cell["style"]].get("mix") or {}).get("secondary_surface") == "stone.geode"]
+        self.assertLessEqual(len(crystals), 11)
+        self.assertGreater(len(floor) - len(crystals), len(crystals))
+        wizard, _ = self.client(WIZARD_TOKEN, observe=True, actor=1)
+        self.wizard_command(wizard, "teleport 1 here offset -10 +0 +0")
+        view = self.request(wizard, {"type": "observe"})["state"]["observation"]
+        cell = next(c for c in view["visible_cells"] if c["position"] == {"x": 0, "y": 0, "z": 0})
+        self.assertEqual(view["cell_styles"][cell["style"]]["mix"]["weight"], 64)
+        shot = self.captured(window, lambda f: f.get("gpu_readback") and f["foot_cell"] == cell["key"]
+                             and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
+        actor = next(a for a in shot["actors"] if a["is_self"])
+        offset = actor["world"][1] - (shot["world_feet"][2] - 0.5)
+        self.assertLess(offset, -0.038, f"the exposed geode bed is level with the rails: {offset}")
+
+
+    def test_generated_forge_basalt_fold_supports_the_player(self):
+        self.server(scenario=self.rogue_at_stair(36, "up"), seed=2, wizard=True)
+        wizard = self.wizard()
+        self.wizard_command(wizard, "item give self recipe rogue.torch")
+        wizard.stop(save=False)
+        adventurer, _ = self.adventure()
+        self.say(adventurer, "wield torch")
+        self.assertIn("finish igniting", self.say(adventurer, "ignite torch").lower())
+        adventurer.stop(save=False)
+        window = self.launch_observing("forge-walk")
+        self.captured(window, lambda f: f["foot_cell"] and not f["has_control"])
+        player, _ = self.client()
+        # Follow the outer edge of the flow, then step south across its crest.
+        # The generated forge can place a flush grate over any of these tiles.
+        for distance, direction in enumerate(["east"] * 5 + ["south"], start=1):
+            step = self.act(player, {"type": "move", "direction": direction})
+            self.assertFalse(step.get("error"), step.get("error"))
+            view = self.request(player, {"type": "snapshot"})["state"]["observation"]
+            cell = next(c for c in view["visible_cells"] if not any(c["position"].values()))
+            style = view["cell_styles"][cell["style"]]
+            self.assertEqual((style["surface"], style["mix"]["secondary_surface"]),
+                             ("metal.iron", "stone.basalt"))
+            x, y = min(distance, 5), int(distance == 6)
+            frame = self.captured(window, lambda f: f["foot_cell"] == cell["key"]
+                                  and f["world_feet"][:2] == [x, y]
+                                  and any(a["is_self"] and a["model_ready"]
+                                          and abs(a["world"][0] - x) + abs(a["world"][2] - y) < 0.01
+                                          for a in f["actors"]))
+            if distance >= 4:
+                actor = next(a for a in frame["actors"] if a["is_self"])
+                height = actor["world"][1] - (frame["world_feet"][2] - 0.5)
+                self.assertTrue(abs(height) < 0.001 or height > 0.065,
+                                f"expected a flush grate or raised basalt at {(x, y)}, got {height}")
+
+    def test_generated_obsidian_limestone_floor_has_a_recessed_glass_scar(self):
+        from review_live_route import capture_route
+        self.server(scenario=self.rogue_at_stair(18, "up"), seed=17, wizard=True)
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        out = self.directory / "chipped-obsidian"
+        out.mkdir()
+        stops = [("glass", "here", 5, 2, 0), ("limestone", "here", -5, 0, 0)]
+        records = capture_route(self, renderer, stops, out, torch=True)
+        self.assertEqual([r["mix"]["weight"] for r in records], [16, 40])
+        self.assertTrue(all(r["surface"] == "stone.obsidian" and
+                            r["mix"]["secondary_surface"] == "stone.limestone" for r in records))
+        self.assertLess(min(r["support_height"] for r in records), -0.025,
+                        "the torchlit obsidian crossing has no recessed flake scar")
+
+    def test_generated_rogue_ashlar_drift_at_play_camera(self):
+        from review_live_route import capture_route
+        self.server(scenario=self.rogue_at_stair(18, "up"), seed=7, wizard=True)
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        out = self.directory / "lit-drift"
+        out.mkdir()
+        stops = [("paving", "here", -1, 0, 0), ("drift", "here", 0, -2, 0),
+                 ("west", "here", -1, 0, 0), ("far", "here", -1, 0, 0)]
+        records = capture_route(self, renderer, stops, out, torch=True)
+        self.assertEqual(len({r["client_pid"] for r in records}), 1)
+        self.assertEqual([r["mix"]["weight"] for r in records], [16, 40, 40, 40])
+        self.assertGreater(max(r["support_height"] for r in records[1:]), 0.015,
+                           "the walking surface stays level across the lit drift")
+        for record in records:
+            self.assertEqual(record["surface"], "stone.ashlar")
+            self.assertEqual(record["mix"]["secondary_surface"], "stone.sandstone")
+            view = json.loads((out / Path(record["png"]).with_suffix(".json")).read_text())
+            foot = next(c for c in view["visible_cells"] if c["position"] == {"x": 0, "y": 0, "z": 0})
+            self.assertTrue(foot["lit"])
+            self.assertTrue(any((row.get("portable_light") or {}).get("lit")
+                                for row in view["interactions"]["inventory"]))
+
+    def assert_megalith_contact(self, seed, secondary, *, host="stone.megalith", depth=4):
+        from review_live_route import capture_route
+        package = self.rogue_at_stair(depth, "up")
+        self.server(scenario=package, seed=seed, wizard=True)
+        observer, snapshot = self.client(SPECTATOR_TOKEN, observe=True, actor=1)
+        view = snapshot["state"]["observation"]
+        observer.stop(save=False)
+        bands = {}
+        for cell in view["visible_cells"]:
+            pos = cell["position"]
+            if pos["z"] or cell["wall"] or cell.get("door") or cell.get("style") is None:
+                continue
+            style = view["cell_styles"][cell["style"]]
+            mix = style.get("mix") or {}
+            if style["surface"] == host and mix.get("secondary_surface") == secondary:
+                bands.setdefault(mix["weight"], []).append((
+                    bool(cell.get("stairs_up") or cell.get("stairs_down")), pos["x"], pos["y"]))
+        self.assertGreaterEqual(len(bands), 2, f"missing {host} to {secondary} transition: {bands}")
+        stops = []
+        last = (0, 0)
+        for weight, positions in sorted(bands.items()):
+            _, x, y = min(positions, key=lambda p: (p[0], abs(p[1]) + abs(p[2]), p))
+            stops.append((f"weight-{weight}", "here", x-last[0], y-last[1], 0))
+            last = x, y
+        out = self.directory / "megalith-contact"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        route = capture_route(self, renderer, stops, out)
+        self.assertEqual([r["mix"]["weight"] for r in route], sorted(bands))
+        self.assertEqual({r["surface"] for r in route}, {host})
+        self.assertEqual({r["mix"]["secondary_surface"] for r in route}, {secondary})
+        self.assertEqual(len({r["client_pid"] for r in route}), 1)
+
+    def test_generated_megalith_contact_glacier(self):
+        self.assert_megalith_contact(97, "ice.glacial")
+        view = json.loads((self.directory / "megalith-contact/01-weight-16.json").read_text())
+        def unmixed_stone(cell):
+            style = view["atmosphere"] if cell.get("style") is None else view["cell_styles"][cell["style"]]
+            return style["surface"] == "stone.megalith" and not style.get("mix")
+        self.assertTrue(any(unmixed_stone(c) for c in view["visible_cells"]
+                            if not c["wall"] and c["position"]["z"] == 0),
+                        "the glacial fringe reaches every walkable tile in the room")
+
+    def test_generated_megalith_contact_dirt(self):
+        self.assert_megalith_contact(5608, "earth.clay")
+
+    def test_generated_megalith_contact_roots(self):
+        self.assert_megalith_contact(546, "earth.rootbound")
+
+    def test_generated_megalith_contact_from_glacier(self):
+        from render_pixels import decode_png
+        from review_live_route import capture_route
+        self.server(scenario=self.rogue_at_stair(12, "up"), seed=1008, wizard=True)
+        out = self.directory / "glacier-contact"
+        out.mkdir()
+        renderer = Path(os.environ.get("TOR_3D_TEST_BINARY",
+                                       CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        stops = [("ice", "here", 0, -3, 0), ("middle", "here", -1, 3, 0), ("stone", "here", 1, 1, 0)]
+        route = capture_route(self, renderer, stops, out, torch=True)
+        self.assertEqual([r["mix"]["weight"] for r in route], [16, 40, 64])
+        self.assertTrue(all(r["surface"] == "ice.glacial" and r["mix"]["secondary_surface"] == "stone.megalith"
+                            for r in route))
+        self.assertEqual(len({r["client_pid"] for r in route}), 1)
+
+        # Trace the far ice wall against the dark background while the stone
+        # fraction is still low. A flattened edge gives the same Y at every X.
+        width, height, channels, rows = decode_png((out / route[0]["png"]).read_bytes())
+        scale = height / 928
+        contour = []
+        for x in range(640, 1160, 4):
+            i = round(width / 2 + (x - 883) * scale) * channels
+            values = [sum(row[i:i + 3]) for row in rows[round(128 * scale):round(256 * scale)]]
+            contour.append(max(range(1, len(values)), key=lambda y: values[y] - values[y-1]))
+        contour.sort()
+        self.assertGreater(contour[-11] - contour[10], 3 * scale, "the glacier wall has a straight crest")
+
+        record = route[-1]
+        width, height, channels, rows = decode_png((out / record["png"]).read_bytes())
+        # A solid cut crosses the foreground wall here. Triangular openings
+        # expose the dark cavern behind its otherwise evenly lit cross-section.
+        scale = height / 928
+        dark = total = 0
+        for y in range(615, 651, 2):
+            row = rows[round(y * scale)]
+            for x in range(750, 1270, 2):
+                i = round(width / 2 + (x - 883) * scale) * channels
+                dark += sum(row[i:i+3]) < 150
+                total += 1
+        self.assertLess(dark / total, 0.018, "open wedges in the glacial wall cut")
+
+    def test_generated_megalith_contact_from_clay(self):
+        self.assert_megalith_contact(271, "stone.megalith", host="earth.clay", depth=8)
+
+    def test_generated_megalith_contact_from_roots(self):
+        self.assert_megalith_contact(655, "stone.megalith", host="earth.rootbound")
+
+    def test_generated_rogue_thaw_vent_at_play_camera(self):
+        view, frame, window = self.generated_rogue_contact(
+            17, "stone.sinter", "ice.glacial", depth=28, weights=(16, 40, 64), wizard=True)
+        landing = next(c for c in view["visible_cells"] if c["key"] == frame["foot_cell"])
+        self.assertTrue(landing["stairs_up"])
+        style = view["cell_styles"][landing["style"]]
+        self.assertEqual((style["surface"], style["mix"]["weight"]), ("stone.sinter", 40))
+        actor = next(a for a in frame["actors"] if a["is_self"])
+        rise = actor["world"][1] - (frame["world_feet"][2] - 0.5)
+        self.assertGreater(rise, 0.85, "the actor is buried inside the sinter ascent")
+        self.assertLess(rise, 1.8, "the actor overshoots the central tread")
+
+        # Visit the exposed mineral shelf west of the landing in the same window.
+        from process_harness import WIZARD_TOKEN
+        wizard, _ = self.client(WIZARD_TOKEN, observe=True, actor=1)
+        self.wizard_command(wizard, "teleport 1 here offset -3 +0 +0")
+        west = self.request(wizard, {"type": "observe"})["state"]["observation"]
+        foot = next(c for c in west["visible_cells"] if c["position"] == {"x": 0, "y": 0, "z": 0})
+        self.assertFalse(foot["stairs_up"])
+        self.assertEqual(west["cell_styles"][foot["style"]]["surface"], "stone.sinter")
+        shot = self.captured(window, lambda f: f.get("foot_cell") == foot["key"]
+                             and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
+        body = next(a for a in shot["actors"] if a["is_self"])
+        shelf_rise = body["world"][1] - (shot["world_feet"][2] - 0.5)
+        self.assertGreater(shelf_rise, 0.015, "the exposed sinter shelf stays below the floor")
+        self.assertLess(shelf_rise, 0.25, "the player floats above the mineral shelf")
+
+        # The cup southeast of the player has a shaded hollow, a raised eastern lip
+        # and a dry apron behind it. Average patches to suppress individual grains.
+        from render_pixels import decode_png
+        width, height, channels, rows = decode_png(Path(shot["png"]).read_bytes())
+        radius = max(2, round(height * 0.009))
+
+        def chalk_luminance(dx, y_fraction):
+            cx, cy = round(width * 0.5 + height * dx), round(height * y_fraction)
+            total = 0
+            for y in range(cy - radius, cy + radius + 1):
+                for x in range(cx - radius, cx + radius + 1):
+                    r, g, b = rows[y][channels * x:channels * x + 3]
+                    total += r + 2 * g + b
+            return total / (4 * (2 * radius + 1) ** 2)
+
+        hollow = chalk_luminance(0.105, 0.623)
+        lip = chalk_luminance(0.16, 0.623)
+        apron = chalk_luminance(0.105, 0.582)
+        self.assertGreater(min(lip, apron) - hollow, 9,
+                           f"dry cup lacks a readable hollow; {hollow=:.1f} {lip=:.1f} {apron=:.1f}")
 
     def test_haunted_chapel_player_has_human_model(self):
         self.server(scenario="haunted-chapel")

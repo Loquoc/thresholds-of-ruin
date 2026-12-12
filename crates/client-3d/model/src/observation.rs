@@ -42,6 +42,9 @@ pub struct View {
     pub picture_current: bool,
     pub feet: Position,
     pub visible: Vec<CellView>,
+    /// Disclosed cross-plane scenery, separate from the physical map and its memory.
+    pub echoes: Vec<PlaneEcho>,
+    pub has_planes: bool,
     /// Disclosed atmospheric defaults and procedural decoration rules for the
     /// observer's current area, when authored.
     pub atmosphere: Option<AtmosphereView>,
@@ -356,6 +359,12 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         picture_current: state.observation_current(),
         feet: o.position,
         visible: o.visible_cells.clone(),
+        has_planes: o.plane.is_some(),
+        echoes: o
+            .plane
+            .as_ref()
+            .map(|p| p.echoes.clone())
+            .unwrap_or_default(),
         atmosphere: o.atmosphere.clone(),
         cell_styles: o.cell_styles.clone(),
         memory,

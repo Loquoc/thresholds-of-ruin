@@ -3,6 +3,42 @@ use tor_client_common::{test_support::observation, ClientState, Palette};
 use tor_protocol::{ItemClass, ItemTarget, ItemView, Snapshot, StreamContext, StreamId};
 
 #[test]
+fn echo_cells_stay_relative_and_separate_from_current_plane_cells() {
+    use tor_protocol::{EchoCell, PlaneEcho, PlaneRef, PlaneView, Position};
+    let mut observed = observation();
+    let solid = EchoCell {
+        key: "counterpart-wall".into(),
+        position: Position { x: -2, y: 3, z: 1 },
+        wall: true,
+        material: "stone".into(),
+    };
+    let layer = PlaneEcho {
+        plane: PlaneRef {
+            key: "counterpart".into(),
+            description: "material".into(),
+            known: true,
+        },
+        cells: vec![solid],
+        actors: vec![],
+    };
+    observed.plane = Some(PlaneView {
+        plane: PlaneRef {
+            key: "here".into(),
+            description: "mist".into(),
+            known: false,
+        },
+        echoes: vec![layer.clone()],
+    });
+    let picture = view(&from_observation(observed.clone()), &Palette::default());
+    assert_eq!(picture.echoes, vec![layer]);
+    assert!(picture.visible.iter().all(|c| c.key != "counterpart-wall"));
+    observed.plane = None;
+    assert!(view(&from_observation(observed), &Palette::default())
+        .echoes
+        .is_empty());
+}
+
+#[test]
 fn character_attributes_follow_disclosure_and_do_not_survive_redaction() {
     let mut observed = observation();
     let mut stats = tor_client_common::test_support::stats();
