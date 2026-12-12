@@ -97,6 +97,9 @@ pub struct OutcomeUnderfoot {
 #[serde(deny_unknown_fields)]
 pub struct OutcomeUnderfootItem {
     pub name: String,
+    /// Last-known count for this physical item at the moment of the move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_charges: Option<u16>,
     #[serde(with = "crate::integers::unsigned")]
     pub quantity: u64,
 }
@@ -139,6 +142,7 @@ impl From<&Observation> for OutcomeUnderfoot {
                     .as_ref()
                     .map_or_else(|| item.item.name.clone(), object_name),
                 quantity: item.item.quantity,
+                last_known_charges: ground_observation_charge(view, item),
             })
             .collect();
         let feature = view
@@ -564,6 +568,13 @@ fn observation_charge(view: &Observation, id: ItemTarget) -> Option<u16> {
     Some(facts[at].charges)
 }
 
+fn ground_observation_charge(view: &Observation, item: &GroundItemView) -> Option<u16> {
+    if item.presentation.is_some() || !item.item.identified {
+        return None;
+    }
+    observation_charge(view, item.item.id)
+}
+
 fn ground_outcome_name(view: &Observation, item: &GroundItemView) -> OutcomeName {
     match &item.presentation {
         Some(p) if p.name.trim().is_empty() => OutcomeName {
@@ -580,7 +591,7 @@ fn ground_outcome_name(view: &Observation, item: &GroundItemView) -> OutcomeName
             fallback: OutcomeNameFallback::Item,
         },
         None => OutcomeName {
-            last_known_charges: observation_charge(view, item.item.id),
+            last_known_charges: ground_observation_charge(view, item),
             text: item.item.name.clone(),
             fallback: OutcomeNameFallback::Item,
         },
@@ -1569,6 +1580,7 @@ mod tests {
         after.underfoot.items.push(OutcomeUnderfootItem {
             name: "apparent fruit".into(),
             quantity: 3,
+            last_known_charges: None,
         });
         let stamp = EventProvenance {
             batch: 1,

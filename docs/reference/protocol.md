@@ -346,7 +346,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":89,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":90,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -392,8 +392,9 @@ observe without controlling the actor. `acquire_control` and `release_control`
 transfer exclusive control; acquisition fails while another connection controls
 the actor. Disconnecting releases control. Switching actors requires reconnecting.
 
-Protocol 89 adds last-known charge counts to item labels and pickup/drop
-messages. Update both the client and server. The save format remains 93.
+Protocol 90 carries last-known charge counts in item labels, pickup/drop
+messages, and committed underfoot movement facts. Update both the client and
+server. The save format remains 93.
 Controller-private pickup refusal History uses `private_narration` with
 recipient `local`.
 
@@ -872,8 +873,10 @@ changes include the observer-relative position; actor references retain the
 canonical disclosed name and, separately, any current disclosed appearance used
 by palette-based prose. A historical name fallback is not current perception.
 Own movement includes local underfoot display names, quantities and feature
-priority, without targeting handles. Multiple moves between pictures therefore
-retain ordered underfoot narration; a later picture must not replay it.
+priority, without targeting handles. An underfoot item may carry the controller’s
+`last_known_charges` at the committed step, including zero. Unknown items, apparent
+objects, and spectators omit it. Multiple moves between pictures therefore retain
+ordered underfoot narration; a later picture must not replay it.
 
 ### Ability projection
 

@@ -266,6 +266,50 @@ fn count_sparse_dense_and_portal_occurrences_without_changing_disclosure() {
 }
 
 #[test]
+fn underfoot_carries_only_the_disclosed_physical_items_last_known_count() {
+    let (mut view, scene) = fixture(true, 12);
+    let (_, initial_work) = measured("underfoot-before-device-facts", &view, &scene);
+    let known = view.ground_items[0].id;
+    let remote = view.ground_items[1].id;
+    let disguised = view.ground_items[8].id;
+    for index in [0, 1, 4] {
+        let item = &mut view.ground_items[index];
+        item.identified = true;
+        item.class = s::ItemClass::Wand;
+        item.presentation = None;
+        item.name = "wand of embers".into();
+    }
+    view.ground_items[8].identified = true;
+    view.remembered_charge_facts = vec![(remote, 7), (disguised, 9), (known, 0)];
+    let (compact, work) = measured("underfoot-device-facts", &view, &scene);
+    assert_eq!(work, initial_work, "reuse the existing projected item pass");
+    let labels: Vec<_> = compact
+        .underfoot
+        .items
+        .iter()
+        .filter(|item| item.name == "wand of embers")
+        .map(|item| item.last_known_charges)
+        .collect();
+    assert_eq!(labels, [Some(0), None], "known device and unexamined twin");
+    assert!(
+        compact
+            .underfoot
+            .items
+            .iter()
+            .filter(|item| item.name != "wand of embers")
+            .all(|item| item.last_known_charges.is_none()),
+        "guises never share device facts"
+    );
+    assert!(
+        compact
+            .ground_items
+            .iter()
+            .any(|item| item.name.last_known_charges == Some(7)),
+        "known remote floor device is projected, just not underfoot"
+    );
+}
+
+#[test]
 fn occurrence_order_and_disclosure_gate_survive_reordered_and_hidden_rows() {
     let (mut view, mut scene) = fixture(true, 8);
     scene.reverse();

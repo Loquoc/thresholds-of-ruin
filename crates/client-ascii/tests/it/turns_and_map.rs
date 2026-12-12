@@ -612,11 +612,25 @@ fn coalesced_moves_keep_event_time_underfoot_names_quantities_and_order() {
     destination.ground_items.truncate(1);
     destination.ground_items[0].position = destination.position;
     destination.ground_items[0].presentation = None;
+    let device = super::item_target(7);
+    destination.ground_items[0].item.id = device;
+    destination.ground_items[0].item.class = ItemClass::Wand;
+    destination.ground_items[0].item.identity = "item.wand.light".parse().unwrap();
+    destination.ground_items[0].item.name = "wand of light".into();
     let branch = app.state.as_ref().unwrap().branch().clone();
-    for (sequence, name, quantity) in [(1, "apple", 3), (2, "arrow", 7)] {
-        destination.tick += 100;
+    for (sequence, name, quantity, charges) in
+        [(1, "wand of light", 1, Some(0)), (2, "arrow", 7, None)]
+    {
         destination.ground_items[0].item.name = name.into();
+        destination.tick += 100;
         destination.ground_items[0].item.quantity = quantity;
+        destination.remembered_charge_facts = charges
+            .map(|charges| RememberedChargeFact {
+                item: device,
+                charges,
+            })
+            .into_iter()
+            .collect();
         let event = HistoryEntry {
             narration: vec![],
             id: EntryId(format!("underfoot-move-{sequence}")),
@@ -642,11 +656,15 @@ fn coalesced_moves_keep_event_time_underfoot_names_quantities_and_order() {
     }
     assert_eq!(
         app.messages.text(),
-        "You see here 3 x apple.  You see here 7 x arrow."
+        "You see here a wand of light [last known charges: 0].  You see here 7 x arrow."
     );
     let narrated = app.messages.text();
     destination.ground_items[0].item.name = "later picture only".into();
     destination.ground_items[0].item.quantity = 99;
+    destination.remembered_charge_facts = vec![RememberedChargeFact {
+        item: device,
+        charges: 9,
+    }];
     update(&mut app, 3, |view| *view = destination);
     assert_eq!(
         app.messages.text(),

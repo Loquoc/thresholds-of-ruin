@@ -406,6 +406,49 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.known_zero_pickup_sample = owner_messages[-1][0]
 
     @non_graphical
+    def test_return_step_reports_the_owners_known_zero_not_an_unexamined_twin(self):
+        self.server("--checkpoint-interval", 0, scenario=self.package())
+        player, first = self.client()
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        full = self.collect(player, first)
+        known, twin = items(full, "wand")
+        scroll, = items(full, "scroll")
+        pending = interactions(self.act(player, {"type": "read", "item": scroll["id"]}))["identification"]
+        learned = self.act(player, {"type": "identify", "choice": pending["choice"], "item": known["id"]})
+        self.assertEqual(charges(learned, known["id"]), 3)
+        self.assertIsNone(charges(learned, twin["id"]))
+        for count in (2, 1, 0):
+            paid = self.recorded_action(player, {"type": "zap", "item": known["id"],
+                                                 "aim": {"kind": "direction", "direction": "east"}})
+            self.assertEqual(charges(paid, known["id"]), count)
+
+        for device, expected in [(known, {"last_known_charges": 0}), (twin, {})]:
+            self.assertIsNone(self.act(player, {"type": "drop", "item": device["id"]})["error"])
+            self.assertIsNone(self.act(player, {"type": "move", "direction": "east"})["error"])
+            self.snapshot(spectator)
+            starts = [(player, len(player.transcript)), (spectator, len(spectator.transcript))]
+            landed = self.act(player, {"type": "move", "direction": "west"})
+            self.assertIsNone(landed["error"])
+            self.assertTrue(any(row["position"] == observation(landed)["position"]
+                                and row["item"]["id"] == device["id"]
+                                for row in observation(landed)["ground_items"]))
+            self.snapshot(spectator)
+            self.snapshot(player)
+            for (peer, start), facts in zip(starts, (expected, {})):
+                receipts = []
+                for line in peer.transcript[start:]:
+                    if not line.startswith("{"):
+                        continue
+                    body = (json.loads(line).get("message") or {}).get("update", {}).get("body", {})
+                    if body.get("type") == "outcome":
+                        receipts.extend(fact for fact in body["facts"]["facts"]
+                                        if fact["kind"] == "own_action" and fact["event"]["type"] == "moved")
+                moved, = receipts
+                self.assertEqual(moved["underfoot"]["items"],
+                                 [{"name": "wand of embers", "quantity": "1", **facts}])
+            self.assertIsNone(self.act(player, {"type": "take", "item": device["id"]})["error"])
+
+    @non_graphical
     def test_script_named_wand_receipts(self):
         self.check_named_charge_receipts(False)
 
