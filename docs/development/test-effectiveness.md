@@ -67,6 +67,12 @@ charge count changes to distinguish the old Identify entry from live knowledge.
 The Adventure grouping check keeps quantities and known counts separate;
 the crumble control ensures a failed transfer does not narrate as a pickup.
 
+Two named-wand receipt tests still expected an exact count after dropping
+and retaking the device. The shared fixture now distinguishes the retained
+last-known count from a confirmed balance, before and after a paid use and
+after reload. A separate checkpoint check proves the use really spent one
+charge without revealing the balance or teaching anything about the twin.
+
 A separate move witness steps off and back onto a known-empty device and its
 unexamined twin. Same-actor spectator receipts keep the public noun but omit
 the count. The ASCII coalesced-move test checks the count captured at commitment,

@@ -446,19 +446,31 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         text.stop(save=False)
         probe.stop(save=False)
         player, reopened_live = self.client()
-        self.assertEqual(charges(reopened_live, known["id"]), 3)
+        remembered = [{"item": known["id"], "charges": 3}]
+
+        def assert_uncertain_wands(frame):
+            self.assertIsNone(charges(frame, known["id"]))
+            self.assertIsNone(charges(frame, twin["id"]))
+            self.assertEqual(observation(frame)["remembered_charge_facts"], remembered)
+
+        # Reacquiring a device does not reveal whether anyone spent a charge
+        # while it was out of the character's custody. A paid use from an
+        # uncertain balance must change the device without revealing the total.
+        assert_uncertain_wands(reopened_live)
+        before_payment = checkpoint(self, player)
         paid = self.recorded_action(player, {"type": "zap", "item": known["id"],
                                               "aim": {"kind": "direction", "direction": "east"}})
-        self.assertEqual(charges(paid, known["id"]), 2)
-        self.assertIsNone(charges(paid, twin["id"]))
+        assert_uncertain_wands(paid)
+        after_payment = checkpoint(self, player)
+        self.assertEqual([before_payment["items"][str(i)]["charges"] for i in (30, 31)], [3, 3])
+        self.assertEqual(sorted(after_payment["items"][str(i)]["charges"] for i in (30, 31)), [2, 3])
         self.flush_save()
         player.stop(save=False)
         server.stop(save=False)
         shutil.rmtree(scenario)
         restart = self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
         player, reopened = self.client()
-        self.assertEqual(charges(reopened, known["id"]), 2)
-        self.assertIsNone(charges(reopened, twin["id"]))
+        assert_uncertain_wands(reopened)
         original_entries = {entry["id"]:entry for entry in reopened["history"]}
         owner_lines = []
         for entry in last_three:
