@@ -87,6 +87,13 @@ including zero, and confirms a later picture does not rewrite it. Compact/full
 projection tests distinguish a real device at the feet from a remote device or
 cosmetic guise while retaining the same scene iteration.
 
+The returned-wand fixture also exposed inconsistent Script selection after
+reload: the prompt listed only the offered twin, but the same noun produced
+an ambiguity with both wands. The test now submits the rejected handle and
+then the shared noun. The first leaves the paid choice pending; the second
+learns only the offered twin's charges and spends no additional turn. Parser
+controls retain true ambiguity and leave ordinary Zap matching unchanged.
+
 The recorded label belongs to the character: a successful handoff keeps the
 same History row and wording for both authorized player attachments, never for
 a spectator. Keep the separately private refusal witness, where the resuming
