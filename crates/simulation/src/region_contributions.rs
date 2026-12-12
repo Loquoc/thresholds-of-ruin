@@ -228,17 +228,26 @@ impl RegionContributions {
             .all(|((source, now), (was_source, was))| {
                 source == was_source
                     && (now.shares_storage(was)
-                        || same_edges(now, was, game, settled.active.contains(source)))
+                        || same_edges(
+                            now,
+                            was,
+                            game,
+                            settled.active.contains(source),
+                            settled.loaded.contains(source) || settled.active.contains(source),
+                        ))
             })
     }
 }
 
 /// Whether a requirement walk reads the same from both buckets: the keys of
-/// each edge map and, where the source is active, every actor's geometry. Edge
-/// and owner counts are bookkeeping the walk never reads, and an actor id
+/// each edge map and, where the source is active, every actor's geometry.
+/// Where the source is settled, its actor count is the settlement's reported
+/// work ([`RegionContributions::coverage`]), so that must match too. Edge
+/// multiplicities are bookkeeping the walk never reads, and an actor id
 /// matters only for geometry the walk has yet to compute.
-fn same_edges(now: &Edges, was: &Edges, game: &Game, read_geometry: bool) -> bool {
-    now.loaded.keys().eq(was.loaded.keys())
+fn same_edges(now: &Edges, was: &Edges, game: &Game, read_geometry: bool, counted: bool) -> bool {
+    (!counted || now.actors == was.actors)
+        && now.loaded.keys().eq(was.loaded.keys())
         && now.active.keys().eq(was.active.keys())
         && now.active_loaded.keys().eq(was.active_loaded.keys())
         && (!read_geometry
@@ -694,12 +703,25 @@ mod tests {
             active_loaded: counts(&[3], count),
         };
         let was = bucket(1);
-        let same = |now: &Edges, read| same_edges(now, &was, &game, read);
+        let same = |now: &Edges, read| same_edges(now, &was, &game, read, true);
         assert!(
             same(&bucket(1), true),
             "a rebuilt equal bucket reads the same"
         );
-        assert!(same(&bucket(2), true), "owner and edge counts are not read");
+        let mut multiplied = bucket(2);
+        multiplied.actors = 1;
+        assert!(
+            same(&multiplied, true),
+            "contributor and edge multiplicities are not read"
+        );
+        assert!(
+            !same(&bucket(2), true),
+            "a settled source's actor count is its reported work"
+        );
+        assert!(
+            same_edges(&bucket(2), &was, &game, true, false),
+            "an unsettled source's actor count is not reported"
+        );
         let mut loaded = bucket(1);
         loaded.loaded = counts(&[1, 4], 1);
         let mut active = bucket(1);
@@ -724,7 +746,7 @@ mod tests {
         let mut never = bucket(1);
         never.geometry = BTreeMap::from([(owner, Shared::new(Derived::new(OnceLock::new())))]);
         assert!(
-            !same_edges(&bucket(1), &never, &game, true),
+            !same_edges(&bucket(1), &never, &game, true, true),
             "geometry the earlier walk never computed is not known to match"
         );
         assert!(same(&unread, false));

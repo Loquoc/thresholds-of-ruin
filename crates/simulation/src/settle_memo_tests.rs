@@ -119,6 +119,35 @@ fn planning_reuses_a_settlement_after_a_step_that_moves_no_pin() {
     assert_eq!(moved, joined);
 }
 
+/// An actor leaving a loaded region that another actor still keeps in its bucket
+/// changes no edge key, but it changes the actors a settlement follows.
+#[test]
+fn planning_resettles_when_a_loaded_bucket_loses_an_actor() {
+    let (mut game, _) = corridor(6);
+    let proposed = sets(&[2], &[2]);
+    let source = Source(true);
+    let (first, _) = plan(&game, &proposed, &source);
+    let region = *first
+        .loaded
+        .difference(&first.active)
+        .next()
+        .expect("a loaded region that is not active");
+    let stay = game
+        .spawn_actor(at(region.0, 4), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    let leave = game
+        .spawn_actor(at(region.0, 6), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    let (joined, _) = plan(&game, &proposed, &source);
+    let (_, reused) = plan(&game, &proposed, &source);
+    assert!(reused, "an unchanged game reuses its settlement");
+    assert!(game.actors.remove(&leave).is_some());
+    // `plan` requires the same sets and work as a fresh settlement.
+    let (left, _) = plan(&game, &proposed, &source);
+    assert_eq!(left, joined, "the remaining actor pins the same regions");
+    assert!(game.actors.get(&stay).is_some());
+}
+
 #[test]
 fn planning_resettles_when_an_actor_crosses_into_another_region() {
     let (mut game, actor) = corridor(6);
