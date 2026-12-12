@@ -2557,6 +2557,11 @@ owners a pass may skip. With it the loop ran 5.87B instructions, a further
 for all ten steps rather than once per step and side, which took route search
 from 0.450B to 0.424B and the loop from 5.870B to 5.845B (−0.4%).
 
+Merging each ledger node's sorted keys with the standard library's stable
+sort, which detects sorted runs, was also tried. It raised the changed-actor
+list from 0.115B to 0.138B instructions and was reverted: these runs are
+short, and the stable sort pays for a scratch buffer.
+
 ### Single-subject disclosure without scene copies
 
 A single-subject disclosure, used by event-origin capture for each strike and
@@ -2569,10 +2574,28 @@ AI loop fell from 5.845B to 5.705B instructions (−2.4%). The single-subject
 disclosure path had cost about 0.15B inclusive and now falls below the
 profile's reporting threshold. The scene copy counter falls with it.
 
-Merging each ledger node's sorted keys with the standard library's stable
-sort, which detects sorted runs, was also tried. It raised the changed-actor
-list from 0.115B to 0.138B instructions and was reverted: these runs are
-short, and the stable sort pays for a scratch buffer.
+### Cumulative comparison from `main`
+
+The December 11–12 work from settle reuse onward was compared as a whole with
+`scripts/perf_compare.py db263dc --case active-mobs --rounds 5 --order balanced`
+(head `b38ae0b`, `r20-ai100-s64`, Linux cloud container):
+
+| Metric | n | `main` p50 / p95 | head p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.896 / 1.520 ms | 0.617 / 1.124 ms (−31.1% / −26.0%) |
+| Player cycle | 320 | 223.2 / 268.0 ms | 159.4 / 191.0 ms (−28.6% / −28.7%) |
+| Workload | 5 | 14,236 / 14,717 ms | 10,177 / 10,557 ms (−28.5% / −28.3%) |
+
+Gameplay counts (moves, strikes, saved bytes) matched. The counters that
+changed are the work the changes skip, such as body cell resolutions (1,906,081
+to 567,367), contact route probes (180,362 to 3,120) and copied scene cells
+(7,662,056 to 1,199,816). Mutation frames doubled (12,764 to 25,528) and
+unknown frames rose from 50 to 100. The bench's
+player cycle p95 is now under the 200 ms a 5 Hz move allows, but the real-client
+driver's paced next-ready time, which also includes the network client and
+journal, is not; see the
+[real-client results](#real-client-acceptance-december-12-2026).
+
 
 ### Real-client acceptance, December 12, 2026
 
