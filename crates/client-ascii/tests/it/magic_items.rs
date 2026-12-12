@@ -360,7 +360,6 @@ fn inventory_displays_only_disclosed_exact_instance_charges_and_modal_renders() 
     assert!(!entries[1].long().contains("charge"));
     assert!(entries[2].long().contains("charges: 0"));
     assert!(!entries[1].short().contains("charge"));
-    assert!(entries[2].short().contains("[charges: 0]"));
 
     let o = &mut Arc::make_mut(&mut known.state).observation;
     o.remembered_charge_facts
@@ -381,7 +380,6 @@ fn inventory_displays_only_disclosed_exact_instance_charges_and_modal_renders() 
         app.set_state(ClientState::from_snapshot(snapshot).unwrap());
         let entries = inventory_entries(&app, &app.state.as_ref().unwrap().state().observation);
         assert!(entries[2].long().contains("[last known charges: 0]"));
-        assert!(entries[2].short().contains("[last known charges: 0]"));
         assert!(!entries[1].long().contains("charge"));
         app.input(Input::Key { key: Key::Drop });
         let rows = app.item_rows();

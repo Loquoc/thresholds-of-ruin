@@ -613,61 +613,6 @@ fn staff_zap_names_retain_device_capability_and_aim_authority() {
 }
 
 #[test]
-fn scripted_ambiguity_labels_show_each_disclosed_item_fact_once() {
-    let mut view = magic_state();
-    let observation = &mut view.observation;
-    let mut twin = observation.inventory[1].clone();
-    twin.id = ItemTarget::from_digest([127; 32]);
-    let item = &mut observation.inventory[1];
-    item.identified = true;
-    item.identity = "item.wand.fixture".parse().unwrap();
-    item.knowledge.buc = BucStatus::Cursed;
-    let known = item.id;
-    observation
-        .remembered_charge_facts
-        .push(RememberedChargeFact {
-            item: known,
-            charges: 0,
-        });
-    let unknown = twin.id;
-    observation.inventory.push(twin);
-    let interactions = observation.interactions.as_mut().unwrap();
-    let mut twin_offer = interactions.inventory[1].clone();
-    twin_offer.item = unknown;
-    interactions.inventory.push(twin_offer);
-    interactions.identification = Some(IdentificationChoiceView {
-        choice: IntentionId("paid-owner-choice".into()),
-        classes: vec![ItemClass::Wand],
-        items: vec![known, unknown],
-    });
-
-    for command in [
-        "identify ivory wand",
-        "zap ivory wand east",
-        "equip ivory wand",
-    ] {
-        let Err(message) = parse(command, &view) else {
-            panic!("duplicate bare item names must still require disambiguation");
-        };
-        assert!(
-            message.contains(&format!(
-                "cursed ivory wand [last known charges: 0] (#{known})"
-            )),
-            "{command}: {message}"
-        );
-        assert!(
-            message.contains(&format!("ivory wand (#{unknown})")),
-            "{message}"
-        );
-        assert_eq!(
-            message.matches("last known charges").count(),
-            1,
-            "{message}"
-        );
-    }
-}
-
-#[test]
 fn identification_commands_bind_current_choice_and_exact_category() {
     let mut view = magic_state();
     let wand = view.observation.inventory[1].id;

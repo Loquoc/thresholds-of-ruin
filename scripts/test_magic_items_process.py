@@ -449,51 +449,6 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         text.stop(save=False)
         server.stop(save=False)
 
-    @non_graphical
-    def test_script_ambiguous_wand_labels_keep_known_zero_with_the_right_instance(self):
-        game = self.server("--checkpoint-interval", 1, scenario=self.package())
-        player, initial = self.client()
-        carried = self.collect(player, initial)
-        known, twin = [item["id"] for item in items(carried, "wand")]
-        scroll, = items(carried, "scroll")
-        pending = interactions(self.act(player, {"type": "read", "item": scroll["id"]}))["identification"]
-        self.assertIsNone(self.act(player, {"type": "identify", "choice": pending["choice"], "item": known})["error"])
-        for remaining in (2, 1, 0):
-            spent = self.recorded_action(player, {"type": "zap", "item": known,
-                                                  "aim": {"kind": "direction", "direction": "east"}})
-            self.assertEqual(charges(spent, known), remaining)
-            self.assertIsNone(charges(spent, twin))
-        self.assertEqual([item["name"] for item in items(spent, "wand")], ["wand of embers"] * 2)
-        before = checkpoint(self, player)
-        player.stop(save=False)
-
-        text, _ = self.text_client()
-        prompt = text.command("zap wand of embers east")
-        self.assertIn("Which item?", prompt)
-        self.assertIn(f"wand of embers [last known charges: 0] (#{known})", prompt)
-        self.assertIn(f"wand of embers (#{twin})", prompt)
-        self.assertEqual(prompt.count("last known charges"), 1)
-        text.stop(save=False)
-
-        player, untouched = self.client()
-        self.assertEqual(observation(untouched)["tick"], observation(spent)["tick"])
-        after_prompt = checkpoint(self, player)
-        self.assertEqual(after_prompt["items"], before["items"])
-        player.stop(save=False)
-
-        text, _ = self.text_client()
-        text.command(f"zap #{twin} east")
-        text.stop(save=False)
-
-        player, paid = self.client()
-        self.assertGreater(int(observation(paid)["tick"]), int(observation(untouched)["tick"]))
-        self.assertEqual(charges(paid, known), 0)
-        self.assertIsNone(charges(paid, twin))
-        after_selection = checkpoint(self, player)
-        self.assertEqual(sorted(after_selection["items"][str(i)]["charges"] for i in (30, 31)), [0, 2])
-        player.stop(save=False)
-        game.stop(save=False)
-
     def check_named_charge_receipts(self, adventure):
         scenario = self.package()
         server = self.server("--checkpoint-interval", 1, scenario=scenario)

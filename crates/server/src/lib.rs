@@ -59,6 +59,8 @@ mod preload;
 #[doc(hidden)]
 pub mod process_diagnostics;
 mod public_plan_view;
+mod reclaim;
+pub use reclaim::use_background_reclaim;
 pub mod region_streaming;
 mod regions;
 mod runner;

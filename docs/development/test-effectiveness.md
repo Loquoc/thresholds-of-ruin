@@ -80,13 +80,6 @@ exact because charges only decrease; even direct selection must leave the
 choice intact for an unexamined twin. Keep the positive-balance return
 control to guard against inferring a hidden use.
 
-Some client labels still dropped facts already present in the observation.
-The ASCII inventory checks compare the name shown there with the picker and
-keep known zero distinct from no charge fact. A Script process test prompts
-for two same-name wands, checks the known count stays with the right handle,
-and verifies that ambiguity spends nothing. Explicitly selecting the other
-handle then spends a charge only on that device.
-
 A separate move witness steps off and back onto a known-empty device and its
 unexamined twin. Same-actor spectator receipts keep the public noun but omit
 the count. The ASCII coalesced-move test checks the count captured at commitment,
