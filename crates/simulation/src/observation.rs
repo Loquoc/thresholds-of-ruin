@@ -1184,6 +1184,20 @@ impl Game {
         })
     }
 
+    fn item_presentation_knowledge(
+        observer: &crate::Actor,
+        item_id: ItemId,
+        item: &crate::Item,
+        identified: bool,
+    ) -> crate::ItemKnowledge {
+        let known = observer.known_equipment.disclosed(item_id);
+        if identified {
+            item.spec.identified_presentation_knowledge(known)
+        } else {
+            known
+        }
+    }
+
     fn project_ground_item(
         &self,
         id: ActorId,
@@ -1200,7 +1214,12 @@ impl Game {
             } else {
                 item.spec.class.unknown_identity()
             },
-            knowledge: self.actors[&id].known_equipment.disclosed(item_id),
+            knowledge: Self::item_presentation_knowledge(
+                &self.actors[&id],
+                item_id,
+                item,
+                identified,
+            ),
             presentation: None,
             corpse: identified.then(|| item.corpse.clone()).flatten(),
             class: item.spec.class,
@@ -1270,6 +1289,7 @@ impl Game {
         item_id: ItemId,
         item: &crate::Item,
         identified: bool,
+        knowledge: crate::ItemKnowledge,
     ) -> Result<crate::interactions::ItemInteractionView, GameError> {
         let profile = if identified && item.spec.equipment.is_some() {
             self.projectile_item_profile(id, item_id)
@@ -1314,7 +1334,7 @@ impl Game {
             known_equipment: self.known_equipment_view(id, item_id),
             known_projectile_bonus: self.known_projectile_bonus_view(id, item_id),
             known_cursed: actor.known_equipment.curse(item_id),
-            known_protected: actor.known_equipment.protection(item_id),
+            known_protected: knowledge.condition.protected,
             drinkable: item.spec.consumable.is_some(),
             readable: item.spec.readable.is_some(),
             zappable: item.spec.device.is_some(),
@@ -1372,6 +1392,8 @@ impl Game {
                 self.project_item_identity(id, item, eyes);
             match item.location {
                 ItemLocation::Carried(owner) if owner == id => {
+                    let knowledge =
+                        Self::item_presentation_knowledge(actor, item_id, item, identified);
                     if item.spec.equipment.is_some()
                         || item.spec.projectile.is_some()
                         || item.spec.consumable.is_some()
@@ -1379,9 +1401,9 @@ impl Game {
                         || item.spec.readable.is_some()
                         || item.spec.device.is_some()
                     {
-                        item_interactions.push(
-                            self.project_item_interaction(id, actor, item_id, item, identified)?,
-                        );
+                        item_interactions.push(self.project_item_interaction(
+                            id, actor, item_id, item, identified, knowledge,
+                        )?);
                     }
                     inventory.push(ItemView {
                         identity: if identified {
@@ -1389,7 +1411,7 @@ impl Game {
                         } else {
                             item.spec.class.unknown_identity()
                         },
-                        knowledge: actor.known_equipment.disclosed(item_id),
+                        knowledge,
                         corpse: identified.then(|| item.corpse.clone()).flatten(),
                         class: item.spec.class,
                         description: item_description(name),

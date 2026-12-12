@@ -87,6 +87,15 @@ including zero, and confirms a later picture does not rewrite it. Compact/full
 projection tests distinguish a real device at the feet from a remote device or
 cosmetic guise while retaining the same scene iteration.
 
+Equipment labels need both remembered facts and an authored channel that
+can use them. Paired same-class Rogue rings distinguish a known zero in an
+actual potency channel from an absent channel. A generated arrow has
+projectile enchantments without a worn attack, and a ring that protects the
+wearer's armor has no protection condition of its own. The ordinary Identify
+fixture distinguishes all three while verifying that fully learned gear is not
+offered again. Committed transfers and landings use the same projected
+knowledge; journal and checkpoint recovery retain the captured label.
+
 The recorded label belongs to the character: a successful handoff keeps the
 same History row and wording for both authorized player attachments, never for
 a spectator. Keep the separately private refusal witness, where the resuming

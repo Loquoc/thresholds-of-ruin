@@ -407,10 +407,10 @@ the actor. Disconnecting releases control. Switching actors requires reconnectin
 Protocol 93 extends the typed strike wording to witnesses with both combatants
 disclosed at the time of the event. Anonymous attacks still do not identify
 their source, and private contact cues are unchanged. Visual effects do not
-choose strike wording. Save format 95 is unchanged and records charge
-certainty and committed bite-contact feedback. Update client and server together.
-Committed underfoot, pickup and drop messages still carry the character's
-known item details. History retains these labels.
+choose strike wording. Save format 96 records only the character's known
+item facts that apply to each item's actual capabilities. Live underfoot,
+pickup and drop messages and History share the committed labels. Save format
+96 does not change the wire protocol.
 Controller-private pickup refusal History uses `private_narration` with
 recipient `local`.
 

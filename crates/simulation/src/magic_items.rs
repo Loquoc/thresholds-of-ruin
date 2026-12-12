@@ -497,27 +497,6 @@ fn can_learn_identification_facts(
             || can_reclaim_charge_record())
 }
 
-/// Once the identity is disclosed, zero-valued fields only belong in the
-/// label when that item actually has the corresponding capability.
-fn identify_display_knowledge(
-    item: &crate::Item,
-    mut knowledge: crate::ItemKnowledge,
-) -> crate::ItemKnowledge {
-    let equipment = item.spec.equipment.as_ref();
-    if !equipment.is_some_and(|gear| gear.armor.is_some()) {
-        knowledge.enchantments.armor = None;
-        knowledge.condition = crate::KnownItemCondition::default();
-    }
-    if !equipment.is_some_and(|gear| gear.attack.is_some()) && item.spec.projectile.is_none() {
-        knowledge.enchantments.hit = None;
-        knowledge.enchantments.damage = None;
-    }
-    if !equipment.is_some_and(|gear| !gear.potency_modifiers.is_empty()) {
-        knowledge.enchantments.potency = None;
-    }
-    knowledge
-}
-
 fn learn_identification_facts(
     owner: &mut crate::Actor,
     id: ItemId,
@@ -651,7 +630,9 @@ impl Game {
                 .expect("identification leaves the item carried");
             let owner = &self.actors[&actor];
             let item = &self.items[&id];
-            let knowledge = identify_display_knowledge(item, owner.known_equipment.disclosed(id));
+            let knowledge = item
+                .spec
+                .identified_presentation_knowledge(owner.known_equipment.disclosed(id));
             let charges = owner.known_charges.confirmed_balance(id);
             let label = crate::item_knowledge::disclosed_item_name(&identified, knowledge, charges);
             let learned_no_protection =
