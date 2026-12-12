@@ -25,65 +25,85 @@ local function primary_pool(depth: number): { { biome: string, weight: number } 
 	if depth <= 2 then
 		-- Act I: City Undercroft (Keep stonework, city sewers, damp cellars, upper karst)
 		return {
-			{ biome = "civic.stone", weight = 28 },
-			{ biome = "civic.sewer", weight = 24 },
-			{ biome = "civic.cellar", weight = 18 },
-			{ biome = "cavern.limestone", weight = 18 },
-			{ biome = "workings.mine", weight = 12 },
+			{ biome = "civic.stone", weight = 22 },
+			{ biome = "civic.sewer", weight = 18 },
+			{ biome = "civic.cellar", weight = 14 },
+			{ biome = "cavern.limestone", weight = 14 },
+			{ biome = "workings.mine", weight = 10 },
+			{ biome = "civic.root_choked", weight = 12 },
+			{ biome = "cavern.watercourse", weight = 10 },
 		}
 	elseif depth <= 6 then
 		-- Act II: Reclaimed Mines, Sewers & Karst Caverns
 		return {
-			{ biome = "civic.stone", weight = 20 },
-			{ biome = "civic.sewer", weight = 16 },
-			{ biome = "cavern.limestone", weight = 18 },
-			{ biome = "cavern.limestone.fungal", weight = 14 },
-			{ biome = "workings.mine", weight = 16 },
-			{ biome = "cavern.sandstone", weight = 8 },
-			{ biome = "burial.catacomb", weight = 8 },
+			{ biome = "civic.stone", weight = 13 },
+			{ biome = "civic.sewer", weight = 12 },
+			{ biome = "cavern.limestone", weight = 13 },
+			{ biome = "cavern.limestone.fungal", weight = 10 },
+			{ biome = "workings.mine", weight = 12 },
+			{ biome = "cavern.sandstone", weight = 6 },
+			{ biome = "burial.catacomb", weight = 3 },
+			{ biome = "ruin.megalith", weight = 3 },
+			{ biome = "cavern.watercourse", weight = 10 },
+			{ biome = "civic.root_choked", weight = 10 },
+			{ biome = "workings.collapse", weight = 8 },
 		}
 	elseif depth <= 11 then
 		-- Act III: Fungal Grottos, Ossuary Catacombs & Deep Warrens
 		return {
-			{ biome = "burial.catacomb", weight = 24 },
-			{ biome = "cavern.limestone.fungal", weight = 22 },
-			{ biome = "cavern.warren", weight = 20 },
-			{ biome = "workings.mine", weight = 16 },
-			{ biome = "burial.crypt", weight = 18 },
+			{ biome = "burial.catacomb", weight = 18 },
+			{ biome = "cavern.limestone.fungal", weight = 17 },
+			{ biome = "cavern.warren", weight = 15 },
+			{ biome = "workings.mine", weight = 12 },
+			{ biome = "burial.crypt", weight = 14 },
+			{ biome = "cavern.limestone", weight = 9 },
+			{ biome = "workings.collapse", weight = 8 },
+			{ biome = "cavern.watercourse", weight = 7 },
 		}
 	elseif depth <= 16 then
 		-- Act IV: Sunken Vaults, Granite Crypts & Glacial Seep
 		return {
-			{ biome = "ruin.sunken_vault", weight = 24 },
-			{ biome = "burial.crypt", weight = 22 },
-			{ biome = "ruin.ancient", weight = 24 },
-			{ biome = "cavern.glacier", weight = 18 },
-			{ biome = "cavern.limestone.fungal", weight = 12 },
+			{ biome = "ruin.sunken_vault", weight = 18 },
+			{ biome = "burial.crypt", weight = 17 },
+			{ biome = "ruin.ancient", weight = 13 },
+			{ biome = "ruin.megalith", weight = 5 },
+			{ biome = "cavern.glacier", weight = 14 },
+			{ biome = "cavern.limestone.fungal", weight = 10 },
+			{ biome = "cavern.basalt", weight = 12 },
+			{ biome = "cavern.watercourse", weight = 6 },
+			{ biome = "workings.collapse", weight = 5 },
 		}
 	elseif depth <= 24 then
 		-- Act V: Volcanic Faults & Obsidian Sanctums
 		return {
-			{ biome = "cavern.basalt", weight = 30 },
-			{ biome = "ruin.obsidian_sanctum", weight = 26 },
-			{ biome = "ruin.ancient", weight = 24 },
-			{ biome = "ruin.sunken_vault", weight = 10 },
-			{ biome = "burial.crypt", weight = 10 },
+			{ biome = "cavern.basalt", weight = 22 },
+			{ biome = "ruin.obsidian_sanctum", weight = 20 },
+			{ biome = "ruin.ancient", weight = 14 },
+			{ biome = "ruin.megalith", weight = 5 },
+			{ biome = "ruin.sunken_vault", weight = 8 },
+			{ biome = "burial.crypt", weight = 8 },
+			{ biome = "cavern.geothermal", weight = 14 },
+			{ biome = "cavern.limestone", weight = 9 },
 		}
 	elseif depth <= 29 then
 		-- Act VIa: Approaching the Thresholds of Ruin
 		return {
-			{ biome = "ruin.threshold", weight = 42 },
-			{ biome = "ruin.obsidian_sanctum", weight = 28 },
-			{ biome = "cavern.basalt", weight = 20 },
-			{ biome = "ruin.ancient", weight = 10 },
+			{ biome = "ruin.threshold", weight = 35 },
+			{ biome = "ruin.obsidian_sanctum", weight = 22 },
+			{ biome = "cavern.basalt", weight = 15 },
+			{ biome = "ruin.ancient", weight = 8 },
+			{ biome = "cavern.geothermal", weight = 13 },
+			{ biome = "workings.collapse", weight = 7 },
 		}
 	else
 		-- Act VIb (Depth 30+): Thresholds of Ruin & Deep Frost-Locked Ironworks
 		return {
-			{ biome = "ruin.threshold", weight = 42 },
-			{ biome = "ruin.obsidian_sanctum", weight = 24 },
-			{ biome = "cavern.basalt", weight = 20 },
-			{ biome = "workings.forge", weight = 14 },
+			{ biome = "ruin.threshold", weight = 34 },
+			{ biome = "ruin.obsidian_sanctum", weight = 20 },
+			{ biome = "cavern.basalt", weight = 16 },
+			{ biome = "workings.forge", weight = 12 },
+			{ biome = "cavern.geothermal", weight = 11 },
+			{ biome = "cavern.basalt", weight = 7 },
 		}
 	end
 end
@@ -110,16 +130,42 @@ local function floor_primary(ctx: any, depth: number): string
 	return weighted_pick(ctx:floor_roll(depth, 1, 1, 1000), pool)
 end
 
+-- A contact can be approached from either biome. Keep the two directions
+-- together so adding a neighbor to a rare host also makes the host discoverable.
+local monument_contacts = { "cavern.glacier", "cavern.warren", "civic.root_choked" }
+
 -- Geologically & architecturally compatible secondary wing biome for multi-biome levels.
 local function compatible_secondary(ctx: any, depth: number, primary: string): string?
 	if ctx:floor_roll(depth, 2, 1, 100) > 85 then
+		if (primary == "cavern.limestone" or primary == "cavern.basalt")
+			and ctx:floor_roll(depth, 10, 1, 100) <= 35 then
+			return "cavern.geode"
+		end
 		return nil
 	end
+	if depth >= 3 then
+		local contact_roll = ctx:floor_roll(depth, 17, 1, 100)
+		if primary == "ruin.megalith" and contact_roll <= 33 then
+			return monument_contacts[ctx:floor_roll(depth, 18, 1, #monument_contacts)]
+		elseif contact_roll <= 12 and table.find(monument_contacts, primary) ~= nil then
+			return "ruin.megalith"
+		end
+	end
 	local candidates: { string } = {}
-	if primary == "civic.stone" then
-		candidates = { "civic.sewer", "cavern.warren", "civic.cellar", "cavern.limestone.fungal" }
+	if primary == "cavern.watercourse" then
+		candidates = { "civic.sewer", "cavern.limestone", "ruin.sunken_vault", "cavern.glacier" }
+	elseif primary == "civic.root_choked" then
+		candidates = { "civic.stone", "civic.cellar", "cavern.warren" }
+	elseif primary == "workings.collapse" then
+		candidates = { "workings.mine", "cavern.sandstone", "burial.catacomb" }
+	elseif primary == "cavern.geothermal" then
+		candidates = if depth >= 30
+			then { "cavern.basalt", "workings.forge", "cavern.glacier" }
+			else { "cavern.basalt", "ruin.obsidian_sanctum", "cavern.glacier" }
+	elseif primary == "civic.stone" then
+		candidates = { "civic.sewer", "cavern.warren", "civic.cellar", "cavern.limestone.fungal", "civic.root_choked" }
 	elseif primary == "civic.sewer" then
-		candidates = { "civic.stone", "cavern.warren", "cavern.limestone.fungal", "civic.cellar" }
+		candidates = { "civic.stone", "cavern.warren", "cavern.limestone.fungal", "civic.cellar", "cavern.watercourse" }
 	elseif primary == "civic.cellar" then
 		candidates = { "civic.stone", "civic.sewer", "cavern.warren", "workings.mine" }
 	elseif primary == "cavern.limestone" then
@@ -127,9 +173,9 @@ local function compatible_secondary(ctx: any, depth: number, primary: string): s
 	elseif primary == "cavern.limestone.fungal" then
 		candidates = { "cavern.limestone", "civic.sewer", "burial.catacomb", "cavern.warren" }
 	elseif primary == "cavern.sandstone" then
-		candidates = { "ruin.ancient", "cavern.limestone", "cavern.warren" }
+		candidates = { "ruin.ancient", "cavern.limestone", "cavern.warren", "workings.collapse" }
 	elseif primary == "workings.mine" then
-		candidates = { "cavern.warren", "cavern.limestone", "civic.stone", "cavern.limestone.fungal" }
+		candidates = { "cavern.warren", "cavern.limestone", "civic.stone", "cavern.limestone.fungal", "cavern.geode" }
 	elseif primary == "burial.catacomb" then
 		candidates = { "cavern.limestone.fungal", "cavern.warren", "burial.crypt", "civic.stone" }
 	elseif primary == "cavern.warren" then
@@ -137,9 +183,11 @@ local function compatible_secondary(ctx: any, depth: number, primary: string): s
 	elseif primary == "burial.crypt" then
 		candidates = { "ruin.sunken_vault", "ruin.ancient", "cavern.glacier", "burial.catacomb" }
 	elseif primary == "cavern.glacier" then
-		candidates = { "ruin.obsidian_sanctum", "cavern.basalt", "cavern.limestone", "burial.crypt" }
+		candidates = { "ruin.obsidian_sanctum", "cavern.basalt", "cavern.limestone", "burial.crypt", "cavern.geothermal" }
 	elseif primary == "ruin.sunken_vault" then
-		candidates = { "ruin.ancient", "cavern.limestone.fungal", "civic.sewer", "burial.crypt" }
+		candidates = { "ruin.ancient", "cavern.limestone.fungal", "civic.sewer", "burial.crypt", "cavern.watercourse" }
+	elseif primary == "ruin.megalith" then
+		candidates = { "cavern.sandstone", "ruin.ancient", "burial.catacomb" }
 	elseif primary == "ruin.ancient" then
 		candidates = if depth >= 25
 			then { "ruin.threshold", "ruin.obsidian_sanctum", "cavern.basalt" }
@@ -155,7 +203,7 @@ local function compatible_secondary(ctx: any, depth: number, primary: string): s
 			then { "ruin.obsidian_sanctum", "workings.forge", "cavern.basalt" }
 			else { "ruin.obsidian_sanctum", "cavern.basalt", "ruin.ancient" }
 	elseif primary == "workings.forge" then
-		candidates = { "cavern.glacier", "cavern.basalt", "ruin.obsidian_sanctum" }
+		candidates = { "cavern.glacier", "cavern.basalt", "ruin.obsidian_sanctum", "cavern.geothermal" }
 	end
 	if #candidates == 0 then
 		return nil
@@ -185,7 +233,9 @@ local function add_gradient_strips(
 	mix_style: string,
 	weights: { number },
 	extra_finish: string?,
-	extra_effect: string?
+	extra_effect: string?,
+	wing_phase: number?,
+	pure_host_edge: boolean?
 )
 	local sx = size[1]
 	local sy = size[2]
@@ -198,37 +248,104 @@ local function add_gradient_strips(
 		return
 	end
 	local count = #weights
-	for i = 1, count do
-		local w = weights[i]
-		if w >= 1 and w <= 99 then
-			local band_idx = if toward_max then i else (count - i + 1)
-			local lo = math.floor((band_idx - 1) * span / count)
-			local hi = math.floor(band_idx * span / count) - 1
-			if band_idx == count then
-				hi = span - 1
+	local cross_span = if axis == 1 then sy else sx
+	local sections = if wing_phase ~= nil then math.min(10, cross_span) else 1
+	for section = 0, sections - 1 do
+		local cross_lo = math.floor(section * cross_span / sections)
+		local cross_hi = math.floor((section + 1) * cross_span / sections) - 1
+		local phase = (wing_phase or 0) + 4.6 * section / math.max(1, sections - 1)
+		local amplitude = math.min(4, math.floor(span / (2 * count)))
+		local suffix = if wing_phase ~= nil then "_" .. tostring(section) else ""
+		local function edge(index: number): number
+			local straight = math.floor(index * span / count)
+			if wing_phase == nil or index == 0 or index == count then
+				return straight
 			end
-			if lo <= hi and lo >= 0 and hi < span then
-				local min_v = if axis == 1 then { lo, 0, 0 } else { 0, lo, 0 }
-				local max_v = if axis == 1 then { hi, sy - 1, sz - 1 } else { sx - 1, hi, sz - 1 }
-				local entry: { [string]: any } = {
-					id = id_prefix .. "_" .. tostring(i),
-					min = min_v,
-					max = max_v,
-					biome = base_biome,
-					mix = {
-						biome = mix_biome,
-						weight = w,
-						style = mix_style,
-					},
-				}
-				if extra_finish ~= nil then
-					entry.finish = extra_finish
+			-- The leading edge and trailing edge share the main bend. A smaller
+			-- out-of-phase lobe widens one bank and pinches the next.
+			local bend = 0.68 * math.sin(phase) + 0.32 * math.sin(2 * phase + index * 1.9)
+			return straight + math.round(amplitude * bend)
+		end
+		for i = 1, count do
+			local w = weights[i]
+			if w >= 1 and w <= 99 then
+				local band_idx = if toward_max then i else (count - i + 1)
+				local lo = edge(band_idx - 1)
+				local hi = edge(band_idx) - 1
+				if pure_host_edge and i == 1 then
+					-- The sparse fringe runs out in tongues along the outer
+					-- margin. A shallow tongue can pinch out completely.
+					local width = hi - lo + 1
+					local margin = math.round(width * (0.55 + 0.43 * math.sin(2 * phase + 0.7)))
+					if toward_max then
+						lo += margin
+					else
+						hi -= margin
+					end
 				end
-				if extra_effect ~= nil then
-					entry.effect = extra_effect
+				if lo <= hi and lo >= 0 and hi < span then
+					local min_v = if axis == 1 then { lo, cross_lo, 0 } else { cross_lo, lo, 0 }
+					local max_v = if axis == 1 then { hi, cross_hi, sz - 1 } else { cross_hi, hi, sz - 1 }
+					local entry: { [string]: any } = {
+						id = id_prefix .. "_" .. tostring(i) .. suffix,
+						min = min_v,
+						max = max_v,
+						biome = base_biome,
+						mix = {
+							biome = mix_biome,
+							weight = w,
+							style = mix_style,
+						},
+					}
+					if extra_finish ~= nil then
+						entry.finish = extra_finish
+					end
+					if extra_effect ~= nil then
+						entry.effect = extra_effect
+					end
+					table.insert(areas, entry)
 				end
-				table.insert(areas, entry)
 			end
+		end
+	end
+end
+
+-- A short crystal lens enclosed by its host. Silica-rich seams lead into
+-- two adjacent crystal-bearing cells; the wider fringe stays mostly host rock.
+local function add_geode_pocket(ctx: any, depth: number, host: string, areas: { any })
+	local sx, sy, sz = ctx.size[1], ctx.size[2], ctx.size[3]
+	-- Prefer a lengthwise fracture; where both orientations fit, some seams
+	-- cross the chamber. Keep a full cell of host rock around either outline.
+	local fits_x = sx >= 7 and sy >= 5
+	local fits_y = sy >= 7 and sx >= 5
+	if not (fits_x or fits_y) then
+		return
+	end
+	local strike = ctx:floor_roll(depth, 16, 0, 3)
+	local north_south = fits_y and (not fits_x or strike >= (if sy > sx then 1 elseif sx == sy then 2 else 3))
+	local length = if north_south then sy else sx
+	local breadth = if north_south then sx else sy
+	local along = math.clamp(math.floor(length / 2) + ctx:floor_roll(depth, 12, -2, 2), 3, length - 4)
+	local across = math.clamp(math.floor(breadth / 2) + ctx:floor_roll(depth, 13, -1, 1), 2, breadth - 3)
+	local lean = if ctx:floor_roll(depth, 14, 0, 1) == 0 then -1 else 1
+	local taper = ctx:floor_roll(depth, 15, 0, 2)
+	for dy = -1, 1 do
+		local half = 2 - math.abs(dy)
+		for dx = -half, half do
+			-- Pinch the shell along the fracture on one or both flanks.
+			if dy ~= 0 and dx == dy * lean and (taper == 2 or (taper == 1 and dy < 0)) then
+				continue
+			end
+			local distance = math.abs(dx) + math.abs(dy)
+			local core = dy == 0 and (dx == 0 or dx == lean)
+			local x = if north_south then across + dy else along + dx
+			local y = if north_south then along + dx else across + dy
+			local weight = if core then 64 elseif distance == 1 then 40 else 16
+			table.insert(areas, {
+				id = "geode_" .. tostring(dx + 2) .. "_" .. tostring(dy + 1),
+				min = { x, y, 0 }, max = { x, y, sz - 1 },
+				biome = host, mix = { biome = "cavern.geode", weight = weight, style = "auto" },
+			})
 		end
 	end
 end
@@ -243,6 +360,13 @@ local function dress_region(ctx: any)
 	local slot = if room ~= nil then room.id else 0
 	local primary = floor_primary(ctx, depth)
 	local secondary = compatible_secondary(ctx, depth, primary)
+
+	-- A pocket occupies one room on the floor. Its host continues through
+	-- the rest of the wing and surrounds the crystal margin on every side.
+	local pocket_floor = secondary == "cavern.geode"
+	if pocket_floor then
+		secondary = nil
+	end
 
 	local wing_axis = ctx:floor_roll(depth, 4, 0, 1)
 	local wing_line = ctx:floor_roll(depth, 5, 0, 2)
@@ -273,7 +397,58 @@ local function dress_region(ctx: any)
 	local areas: { any } = {}
 	local size = ctx.size
 
+	if pocket_floor and chosen == primary and room ~= nil and room.kind ~= "maze"
+		and slot == ctx:floor_roll(depth, 11, 0, 8) then
+		add_geode_pocket(ctx, depth, chosen, areas)
+		if #areas > 0 then
+			-- Keep stair and creature overlays from crossing the crystal rind.
+			return { default_biome = chosen, default_style = style, areas = areas }
+		end
+	end
+
+	-- A stream crosses the three slots on its row. Sample a shared floor-space
+	-- centerline so the shingle and wet bed meet across adjacent region faces.
+	if secondary == "cavern.watercourse" and room ~= nil and room.kind ~= "maze" then
+		chosen = primary
+		in_wing = false
+		adjacent_to_wing = false
+		if row == wing_line then
+			local phase = ctx:floor_roll(depth, 8, 0, 628) / 100
+			-- Follow the bend one column at a time. Extend a dressing area while
+			-- its row and weight agree, so straight reaches stay compact.
+			for dy = -2, 2 do
+				local last: any = nil
+				for x = 0, size[1] - 1 do
+					local angle = (col + x / math.max(1, size[1] - 1)) * 2.35 + phase
+					local bend = math.sin(angle)
+					local bank = math.floor((size[2] - 1) / 2 + 1.6 * bend)
+					local y = bank + dy
+					local weight = if dy == 0 then 85 else 38
+					if math.abs(dy) == 2 then
+						-- The gravel bar fans out on the inside of a bend and tapers
+						-- to nothing as the channel crosses to the opposite bank.
+						weight = math.round(18 * math.clamp(-math.sign(dy) * bend / 0.78, 0, 1))
+					end
+					if weight == 0 or y < 0 or y >= size[2] then
+						last = nil
+					elseif last ~= nil and last.min[2] == y and last.mix.weight == weight then
+						last.max[1] = x
+					else
+						last = {
+							id = "stream_" .. tostring(x) .. "_" .. tostring(dy + 2),
+							min = { x, y, 0 }, max = { x, y, size[3] - 1 },
+							biome = chosen, mix = { biome = secondary, weight = weight, style = "layered" },
+						}
+						table.insert(areas, last)
+					end
+				end
+			end
+		end
+	end
+
 	-- 1. Geological wing-boundary gradients across the 3x3 floor.
+	local along_wing = if wing_axis == 0 then col else row
+	local wing_phase = ctx:floor_roll(depth, 9, 0, 628) / 100 + 4.6 * along_wing
 	if adjacent_to_wing and secondary ~= nil and secondary ~= chosen then
 		local grad_axis = if wing_axis == 0 then 2 else 1
 		local toward_max = coord < wing_line
@@ -288,7 +463,9 @@ local function dress_region(ctx: any)
 			"auto",
 			{ 16, 40, 64 },
 			nil,
-			nil
+			nil,
+			wing_phase,
+			true
 		)
 	elseif in_wing and secondary ~= nil and primary ~= chosen then
 		local grad_axis = if wing_axis == 0 then 2 else 1
@@ -302,9 +479,10 @@ local function dress_region(ctx: any)
 			chosen,
 			primary,
 			"auto",
-			{ 0, 14, 28 },
+			if wing_line == 1 then { 28, 0, 28 } else { 0, 14, 28 },
 			nil,
-			nil
+			nil,
+			wing_phase
 		)
 	end
 

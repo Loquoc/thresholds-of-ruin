@@ -399,9 +399,15 @@ pub const CANONICAL_SURFACES: &[&str] = &[
     "stone.granite",
     "stone.sandstone",
     "stone.ashlar",
+    "stone.megalith",
     "stone.ruin_slate",
     "stone.sewer_brick",
     "stone.fungal",
+    "stone.waterworn",
+    "earth.rootbound",
+    "stone.geode",
+    "stone.talus",
+    "stone.sinter",
     "stone.obsidian",
     "earth",
     "earth.clay",
@@ -628,6 +634,10 @@ mod tests {
         assert_eq!(
             VocabularyAxis::Surface.classify("bogus.material"),
             TokenMatch::Unknown
+        );
+        assert_eq!(
+            VocabularyAxis::Surface.classify("stone.megalith.lichened"),
+            TokenMatch::ChildOf("stone.megalith")
         );
         assert_eq!(VocabularyAxis::Tone.classify("ochre"), TokenMatch::Exact);
         assert_eq!(VocabularyAxis::Tone.classify("purpl"), TokenMatch::Unknown);

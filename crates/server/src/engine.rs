@@ -1262,7 +1262,7 @@ impl RecordedItemPresentation {
     fn disclose(&self, character_knowledge: bool) -> OutcomeName {
         let mut label = OutcomeName {
             text: self.text.clone(),
-            fallback: self.fallback.clone(),
+            fallback: self.fallback,
             knowledge: self.knowledge,
             last_known_charges: self.last_known_charges,
         };

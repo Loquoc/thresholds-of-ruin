@@ -13,6 +13,11 @@ from stream_relay import StreamRelay
 
 
 class AdventureProcesses(ProcessTestCase):
+    def test_rogue_watercourse_reaches_the_text_player(self):
+        self.server(scenario="rogue", seed=2)
+        player, _ = self.adventure()
+        self.assertIn("scoured river limestone", self.say(player, "look"))
+
     def test_understone_passage_reveals_three_biomes(self):
         self.server(scenario="understone-passage", seed=7)
         player, _ = self.adventure()
