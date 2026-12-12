@@ -22,12 +22,15 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **90**, save format **93**, scenario format **38**,
+**Current formats:** protocol **91**, save format **94**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Protocol 90 adds
-last-known charges to messages when stepping onto a single device, in addition
-to item labels and pickup/drop messages. Update client and server together.
-Existing save format 93 games still work. Save format 93
+Unsupported identities are rejected rather than migrated. Protocol 91 carries
+the character's known item details in committed messages; save format 94
+retains those details in History through a restart or change of controller.
+Update client and server together. Finish existing format-93 games with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/d69fbb924ed8585502fb67680af1f730f6be973e/README.md#play-from-source).
+The prior charge-label update added last-known counts when stepping onto a
+single device, in addition to labels in pickup and drop messages. Save format 93
 retains the private reason a queued manual pickup failed because the inventory
 stack could not hold it. Finish existing format-92 saves with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/d86377c80b720fe2125b75026f03d7a15d0e97ec/README.md#play-from-source).

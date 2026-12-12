@@ -976,7 +976,7 @@ impl Engine {
                     .inventory
                     .iter()
                     .find(|row| row.id == item)
-                    .map(|row| row.name.clone())
+                    .map(|row| row.name.text.clone())
                     .filter(|name| {
                         !name.trim().is_empty()
                             && name.len() <= 256

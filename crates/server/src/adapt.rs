@@ -2307,3 +2307,5 @@ mod boundary_face_style_tests {
         assert_eq!(overrides[2].marks, vec!["chisel"]);
     }
 }
+
+pub(crate) use outcomes::{recorded_item_line, singular_landing_label, transfer_label};

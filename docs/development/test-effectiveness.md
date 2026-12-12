@@ -74,6 +74,39 @@ including zero, and confirms a later picture does not rewrite it. Compact/full
 projection tests distinguish a real device at the feet from a remote device or
 cosmetic guise while retaining the same scene iteration.
 
+The recorded label belongs to the character: a successful handoff keeps the
+same History row and wording for both authorized player attachments, never for
+a spectator. Keep the separately private refusal witness, where the resuming
+account did receive an account-specific explanation. Travel across a known
+empty wand confirms the origin of a committed step does not change disclosed
+character knowledge. The blind-scroll recording exposed a stale assumption
+that the scroll cue was the only narrated entry: assert both exact new pickup
+lines and the original cue, then compare their saved History IDs and wording
+after reopening.
+
+The full Text suite exposed two independent failures in the same candidate.
+Two approach tests caught an ordinary pickup losing its single-sentence
+wording; retain the pronoun when the committed description is unchanged, but
+state new facts explicitly. Two stack tests exposed a stale scripted server
+that moved whole stacks but always reported one transferred unit. The fixture
+must move and report the same quantity, including for a partial transfer.
+The client should trust the committed count, not reconstruct it from intent.
+
+A fresh attachment and a continuously attached client with the same scope
+must retain the same committed action row. Windows process tests caught the
+new description in History queries but not in the original streamed entry;
+compare the complete live row to the loaded row before and after restart.
+The streaming save test separately compares controller and spectator rows:
+only the expected character-only pebble encounters differ. The native stream
+recovery tests and WebSocket lifecycle test had the same stale cross-role
+expectation at delay, repair, and reattach boundaries. Assert the exact player
+line and compare all fields against the expected spectator row, with only that
+line absent. Item preparation and
+completion keep the same ordinary noun, so the ASCII compositor does not
+infer a false identification from a description change. The observer-work
+test counts across commit and broadcast: capturing the committed picture
+earlier must not add a second observation for that actor.
+
 ## A reachable figure is not evidence of a Travel obstruction
 
 An ordinary second player closed a door after one Travel step in the seed-42

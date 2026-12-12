@@ -2118,6 +2118,7 @@ fn action_broadcast_observes_once_per_actor_with_independent_client_streams() {
         .enumerate()
         {
             let before_states = service.semantic_states().unwrap();
+            let before_commit = tor_simulation::diagnostics::work_counts();
             let result = service
                 .engine
                 .command(
@@ -2132,7 +2133,6 @@ fn action_broadcast_observes_once_per_actor_with_independent_client_streams() {
                     },
                 )
                 .unwrap();
-            let before = tor_simulation::diagnostics::work_counts();
             let pictures_before = Engine::picture_adaptation_count();
             service
                 .action_result_update(&before_states, &result)
@@ -2143,10 +2143,12 @@ fn action_broadcast_observes_once_per_actor_with_independent_client_streams() {
                 if index == 1 || index == 2 { 2 } else { 0 },
                 "canonical fallback is once per actor, not per {watchers} watchers"
             );
+            // The committed item encounter can build the view before
+            // broadcast; it must be reused, not counted as a second view.
             assert_eq!(
-                after.observations - before.observations,
+                after.observations - before_commit.observations,
                 1,
-                "watchers: {watchers}"
+                "commit and broadcast at step {index}, watchers: {watchers}"
             );
             for (client, snapshot) in &mut connections {
                 let ServerMessage::Update { update } = client.messages.try_recv().unwrap() else {

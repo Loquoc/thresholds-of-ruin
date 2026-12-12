@@ -28,6 +28,13 @@ pub enum Entry {
     Beats(Vec<Beat>),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommittedTransfer {
+    pub quantity: u64,
+    pub name: String,
+    pub last_known_charges: Option<u16>,
+}
+
 /// One goal's attempt and what happened during it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Episode {
@@ -38,8 +45,8 @@ pub struct Episode {
     /// Things taken or dropped: how many, and their singular name, so alike
     /// things are counted together ("the 17 arrows").
     pub counted: Option<(u64, String)>,
-    /// Known instance count from this command's committed transfer, if any.
-    pub last_known_charges: Option<u16>,
+    /// Exact result of this command, separate from the attempted object.
+    pub committed_transfer: Option<CommittedTransfer>,
     /// Whether the character set off on a journey for it.
     pub approached: bool,
     pub beats: Vec<Beat>,
@@ -251,10 +258,13 @@ struct Object {
 
 impl Object {
     fn of(e: &Episode) -> Self {
+        let committed = e.committed_transfer.as_ref();
         Object {
             named: e.object.clone(),
-            counted: e.counted.clone(),
-            last_known_charges: e.last_known_charges,
+            counted: committed
+                .map(|fact| (fact.quantity, fact.name.clone()))
+                .or_else(|| e.counted.clone()),
+            last_known_charges: committed.and_then(|fact| fact.last_known_charges),
         }
     }
 }
@@ -459,17 +469,17 @@ fn plural(object: &str) -> bool {
         )
 }
 
-/// The starting noun remains available for intent and refusals. On a
-/// committed charged transfer the receipt owns its noun and quantity.
+/// The attempted noun is only a fallback when there is no committed fact.
 fn completed_transfer_object(e: &Episode) -> String {
-    let noun = match (&e.counted, e.last_known_charges) {
-        (Some((count, noun)), Some(_)) if e.object.starts_with("the ") => {
-            prose::counted_definite(*count, noun)
-        }
-        (Some((count, noun)), Some(_)) => prose::counted(*count, noun),
-        _ => e.object.clone(),
+    let Some(fact) = &e.committed_transfer else {
+        return e.object.clone();
     };
-    with_last_known_charges(noun, e.last_known_charges)
+    let noun = if e.object.starts_with("the ") {
+        prose::counted_definite(fact.quantity, &fact.name)
+    } else {
+        prose::counted(fact.quantity, &fact.name)
+    };
+    with_last_known_charges(noun, fact.last_known_charges)
 }
 
 fn episode(teller: &mut Teller, e: &Episode) {
@@ -543,11 +553,18 @@ fn episode(teller: &mut Teller, e: &Episode) {
                     teller.say(format!("you close in on {who}"));
                     tell(teller, travel);
                 }
-                Goal::Take { .. } | Goal::Drop { .. } if e.last_known_charges.is_some() => {
-                    teller.say(format!("you walk over to {object}"));
-                    tell(teller, travel);
-                    let verb = transfer_verb(&e.goal).expect("transfer goal");
-                    teller.say(format!("you {verb} {}", completed_transfer_object(e)));
+                goal @ (Goal::Take { .. } | Goal::Drop { .. }) => {
+                    let committed = completed_transfer_object(e);
+                    let verb = transfer_verb(goal).expect("transfer goal");
+                    let same_object = finish(goal, them).filter(|_| committed == *object);
+                    if let Some(finish) = same_object.as_deref().filter(|_| !noted_on_the_way) {
+                        teller.say(format!("you walk over to {object} and {finish}"));
+                    } else {
+                        teller.say(format!("you walk over to {object}"));
+                        tell(teller, travel);
+                        let finish = same_object.unwrap_or_else(|| format!("{verb} {committed}"));
+                        teller.say(format!("you {finish}"));
+                    }
                 }
                 goal => match finish(goal, them) {
                     Some(finish) if !noted_on_the_way => {
@@ -1001,7 +1018,7 @@ mod tests {
             goal,
             object: object.into(),
             counted: None,
-            last_known_charges: None,
+            committed_transfer: None,
             approached,
             beats,
             end,
@@ -1016,6 +1033,37 @@ mod tests {
         item: tor_protocol::ItemTarget::from_digest([1; 32]),
         quantity: None,
     };
+
+    #[test]
+    fn approached_pickup_preserves_any_new_committed_description() {
+        let pickup = |name: &str, count, charges| {
+            told(vec![Entry::Episode(Box::new(Episode {
+                goal: TOKEN,
+                object: "the oak wand".into(),
+                counted: Some((1, "oak wand".into())),
+                committed_transfer: Some(CommittedTransfer {
+                    quantity: count,
+                    name: name.into(),
+                    last_known_charges: charges,
+                }),
+                approached: true,
+                beats: Vec::new(),
+                end: End::Done,
+            }))])
+        };
+        assert_eq!(
+            pickup("oak wand", 1, None),
+            "You walk over to the oak wand and pick it up."
+        );
+        assert_eq!(
+            pickup("oak wand", 1, Some(0)),
+            "You walk over to the oak wand. You pick up the oak wand [last known charges: 0]."
+        );
+        assert_eq!(
+            pickup("ash wand", 2, None),
+            "You walk over to the oak wand. You pick up the two ash wands."
+        );
+    }
 
     #[test]
     fn completed_take_narrates_committed_crumble_instead_of_transfer() {

@@ -110,6 +110,7 @@ impl Engine {
             },
         };
         let record = Record {
+            item_presentation: None,
             attachment: Some(bytes),
             retrieval_before: RetrievalBoundaryState::capture(&self.game),
             retrieval_after: RetrievalBoundaryState::capture(&self.game),

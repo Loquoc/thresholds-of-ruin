@@ -606,6 +606,33 @@ fn is_act(request: &Request, wanted: &Action) -> bool {
     matches!(request, Request::Command { command: Command::Act { action, .. }, .. } if action == wanted)
 }
 
+fn unused_item_target(now: &StateView) -> ItemTarget {
+    (1..=u64::MAX)
+        .map(super::item_target)
+        .find(|id| {
+            !now.observation.inventory.iter().any(|item| item.id == *id)
+                && !now
+                    .observation
+                    .ground_items
+                    .iter()
+                    .any(|g| g.item.id == *id)
+        })
+        .expect("a test scene cannot use all item targets")
+}
+
+/// Move the requested quantity off a fixture stack, keeping a distinct
+/// result target when the source stack is only partly transferred.
+fn transfer_stack(stack: &mut ItemView, requested: Option<u64>, now: &StateView) -> ItemView {
+    let n = requested.unwrap_or(stack.quantity).min(stack.quantity);
+    stack.quantity -= n;
+    let mut result = stack.clone();
+    result.quantity = n;
+    if stack.quantity != 0 {
+        result.id = unused_item_target(now);
+    }
+    result
+}
+
 /// A server where journeys arrive and pickups succeed.
 fn obliging(request: &Request, now: &StateView) -> Vec<Frame> {
     match request {
@@ -628,25 +655,35 @@ fn obliging(request: &Request, now: &StateView) -> Vec<Frame> {
         Request::Command {
             command:
                 Command::Act {
-                    action: Action::Take { item, .. },
+                    action: Action::Take { item, quantity },
                     ..
                 },
             ..
-        } => vec![
-            Frame::View(
-                take(now.clone(), *item),
-                Some(Event::Taken {
-                    item: *item,
-                    result: *item,
-                    quantity: 1,
-                }),
-            ),
-            Frame::Ack,
-        ],
+        } => {
+            let mut after = now.clone();
+            let index = after
+                .observation
+                .ground_items
+                .iter()
+                .position(|g| g.item.id == *item)
+                .unwrap();
+            let source = &mut after.observation.ground_items[index].item;
+            let thing = transfer_stack(source, *quantity, now);
+            if source.quantity == 0 {
+                after.observation.ground_items.remove(index);
+            }
+            let event = Event::Taken {
+                item: *item,
+                result: thing.id,
+                quantity: thing.quantity,
+            };
+            after.observation.inventory.push(thing);
+            vec![Frame::View(after, Some(event)), Frame::Ack]
+        }
         Request::Command {
             command:
                 Command::Act {
-                    action: Action::Drop { item, .. },
+                    action: Action::Drop { item, quantity },
                     ..
                 },
             ..
@@ -658,7 +695,16 @@ fn obliging(request: &Request, now: &StateView) -> Vec<Frame> {
                 .iter()
                 .position(|i| i.id == *item)
                 .unwrap();
-            let thing = after.observation.inventory.remove(index);
+            let source = &mut after.observation.inventory[index];
+            let thing = transfer_stack(source, *quantity, now);
+            if source.quantity == 0 {
+                after.observation.inventory.remove(index);
+            }
+            let event = Event::Dropped {
+                item: *item,
+                result: thing.id,
+                quantity: thing.quantity,
+            };
             after.observation.ground_items.push(GroundItemView {
                 presentation: None,
                 reachable: true,
@@ -666,17 +712,7 @@ fn obliging(request: &Request, now: &StateView) -> Vec<Frame> {
                 position: Position { x: 0, y: 0, z: 0 },
                 supply_reachable: false,
             });
-            vec![
-                Frame::View(
-                    after,
-                    Some(Event::Dropped {
-                        item: *item,
-                        result: *item,
-                        quantity: 1,
-                    }),
-                ),
-                Frame::Ack,
-            ]
+            vec![Frame::View(after, Some(event)), Frame::Ack]
         }
         _ => vec![Frame::Ack],
     }

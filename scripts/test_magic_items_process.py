@@ -345,8 +345,16 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(charges(reopened, known["id"]), 2)
         self.assertIsNone(charges(reopened, twin["id"]))
         original_entries = {entry["id"]:entry for entry in reopened["history"]}
+        owner_lines = []
         for entry in last_three:
-            self.assertEqual(original_entries[entry["id"]], entry)
+            owner_entry = dict(original_entries[entry["id"]])
+            owner_lines.append(owner_entry.pop("narration"))
+            self.assertEqual(owner_entry, entry)
+        self.assertEqual(owner_lines, [
+            ["You pick up the wand of embers."],
+            ["You drop the wand of embers [last known charges: 3]."],
+            ["You pick up the wand of embers [last known charges: 3]."],
+        ])
         identified_lines = [line for entry in reopened["history"] for line in entry.get("narration", [])
                             if "You identify" in line]
         self.assertEqual(len(identified_lines), 1)
@@ -405,6 +413,18 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                          starts + [("dropped", None), ("taken", None)])
         self.known_zero_pickup_sample = owner_messages[-1][0]
 
+    def underfoot_movement_items(self, peer, start):
+        receipts = []
+        for raw in peer.transcript[start:]:
+            if not raw.startswith("{"):
+                continue
+            body = (json.loads(raw).get("message") or {}).get("update", {}).get("body", {})
+            if body.get("type") == "outcome":
+                receipts.extend(fact for fact in body["facts"]["facts"]
+                                if fact["kind"] == "own_action" and fact["event"]["type"] == "moved")
+        moved, = receipts
+        return moved["underfoot"]["items"]
+
     @non_graphical
     def test_return_step_reports_the_owners_known_zero_not_an_unexamined_twin(self):
         self.server("--checkpoint-interval", 0, scenario=self.package())
@@ -435,18 +455,235 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.snapshot(spectator)
             self.snapshot(player)
             for (peer, start), facts in zip(starts, (expected, {})):
-                receipts = []
-                for line in peer.transcript[start:]:
-                    if not line.startswith("{"):
-                        continue
-                    body = (json.loads(line).get("message") or {}).get("update", {}).get("body", {})
-                    if body.get("type") == "outcome":
-                        receipts.extend(fact for fact in body["facts"]["facts"]
-                                        if fact["kind"] == "own_action" and fact["event"]["type"] == "moved")
-                moved, = receipts
-                self.assertEqual(moved["underfoot"]["items"],
+                self.assertEqual(self.underfoot_movement_items(peer, start),
                                  [{"name": "wand of embers", "quantity": "1", **facts}])
             self.assertIsNone(self.act(player, {"type": "take", "item": device["id"]})["error"])
+
+    @non_graphical
+    def test_travel_retains_the_characters_known_empty_wand_label(self):
+        self.server("--checkpoint-interval", 0, scenario=self.package())
+        owner, first = self.client()
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        full = self.collect(owner, first)
+        known, twin = items(full, "wand")
+        scroll, = items(full, "scroll")
+        pending = interactions(self.act(owner, {"type": "read", "item": scroll["id"]}))["identification"]
+        identified = self.act(owner, {"type": "identify", "choice": pending["choice"], "item": known["id"]})
+        self.assertEqual(charges(identified, known["id"]), 3)
+        self.assertIsNone(charges(identified, twin["id"]))
+        for count in (2, 1, 0):
+            paid = self.recorded_action(owner, {"type": "zap", "item": known["id"],
+                                               "aim": {"kind": "direction", "direction": "east"}})
+            self.assertEqual(charges(paid, known["id"]), count)
+        self.assertIsNone(self.act(owner, {"type": "drop", "item": known["id"]})["error"])
+        away = self.act(owner, {"type": "move", "direction": "east"})
+        self.assertIsNone(away["error"])
+        floor, = [row for row in observation(away)["ground_items"] if row["item"]["id"] == known["id"]]
+        self.assertEqual(floor["position"], {"x": -1, "y": 0, "z": 0})
+        destination, = [cell["key"] for cell in observation(away)["visible_cells"]
+                        if cell["position"] == floor["position"]]
+        self.snapshot(spectator)
+        current = self.snapshot(owner)
+        offsets = len(owner.transcript), len(spectator.transcript)
+        accepted = self.request(owner, {"type": "command", "context": current["input_context"],
+                                        "branch": current["branch"], "command": {
+                                            "type": "travel", "expected_revision": current["state"]["revision"],
+                                            "destination": destination,
+                                        }})
+        self.assertIsNone(accepted["error"])
+        arrived = self.frame(owner, lambda f: (f.get("travel") or {}).get("phase") == "arrived")
+        self.assertEqual(arrived["travel"]["completed_steps"], "1")
+        for client in (owner, spectator):
+            self.snapshot(client)
+        public = {"name": "wand of embers", "quantity": "1"}
+        self.assertEqual(self.underfoot_movement_items(owner, offsets[0]),
+                         [{**public, "last_known_charges": 0}])
+        self.assertEqual(self.underfoot_movement_items(spectator, offsets[1]), [public])
+
+        from checkpoint_payload import read_records
+
+        self.flush_save()
+        with sqlite3.connect(self.save) as db:
+            records = read_records(db)
+        admission, = [r["entry"] for r in records
+                      if r["entry"]["content"]["type"] == "travel_intention_admitted"]
+        self.assertEqual(admission["content"]["journey"], arrived["travel"]["id"])
+        committed, = [r for r in records if r["entry"]["content"].get("admission") == admission["id"]]
+        entry_id = committed["entry"]["id"]
+        self.assertEqual(committed["entry"]["content"]["event"]["type"], "moved")
+        self.assertEqual(committed["item_presentation"]["last_known_charges"], 0)
+        self.assertNotIn("recipient", committed["item_presentation"])
+        for client, expected in (
+            (owner, ["You move west. You notice the wand of embers [last known charges: 0]."]),
+            (spectator, None),
+        ):
+            entry, = [row for row in self.snapshot(client)["history"] if row["id"] == entry_id]
+            self.assertEqual(entry.get("narration"), expected)
+
+
+    @non_graphical
+    def test_landing_uses_instance_knowledge_known_before_equip(self):
+        self.server("--checkpoint-interval", 0, scenario=self.damage_ring_package())
+        owner, first = self.client()
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        initial = self.collect(owner, first)
+        known, twin = items(initial, "ring")
+        scroll, = items(initial, "scroll")
+        for candidate in (known, twin):
+            self.assertEqual(candidate["name"], "agate ring")
+            self.assertEqual(candidate["knowledge"]["buc"], "item.buc.unknown")
+        pending = self.act(owner, {"type": "read", "item": scroll["id"]})
+        choice = interactions(pending)["identification"]
+        self.assertEqual(set(choice["items"]), {known["id"], twin["id"], items(initial, "wand")[0]["id"]})
+        learned = self.act(owner, {"type": "identify", "choice": choice["choice"], "item": known["id"]})
+        self.assertIsNone(learned["error"])
+        own_specs = {i["id"]: i for i in items(learned, "ring")}
+        self.assertEqual(own_specs[known["id"]]["knowledge"]["buc"], "item.buc.cursed")
+        self.assertEqual(own_specs[twin["id"]]["knowledge"]["buc"], "item.buc.unknown")
+        self.assertTrue(all(row["equipped_slot"] is None for row in interactions(learned)["inventory"]))
+        public = "ring of increase damage"
+        name_only = {"name": public, "quantity": "1"}
+        seen = {}
+        known_floor = None
+        for candidate, expected_buc in ((known, "item.buc.cursed"), (twin, "item.buc.unknown")):
+            target = candidate["id"]
+            self.assertIsNone(self.act(owner, {"type": "drop", "item": target})["error"])
+            self.assertIsNone(self.act(owner, {"type": "move", "direction": "east"})["error"])
+            self.snapshot(spectator)
+            owner_start, spectator_start = len(owner.transcript), len(spectator.transcript)
+            landed = self.act(owner, {"type": "move", "direction": "west"})
+            self.assertIsNone(landed["error"])
+            at_feet = observation(landed)
+            floor, = [row["item"] for row in at_feet["ground_items"]
+                      if row["position"] == at_feet["position"] and row["item"]["id"] == target]
+            self.assertEqual(floor["name"], public)
+            self.assertEqual(floor["knowledge"]["buc"], expected_buc)
+            if target == known["id"]:
+                known_floor = floor["knowledge"]
+            spectator_floor, = [row["item"] for row in observation(self.snapshot(spectator))["ground_items"]
+                                if row["item"]["id"] == target]
+            self.assertEqual(spectator_floor["name"], public)
+            self.assertEqual(spectator_floor["knowledge"]["buc"], "item.buc.unknown")
+            self.snapshot(owner)
+            self.assertEqual(self.underfoot_movement_items(spectator, spectator_start), [name_only])
+            seen[expected_buc] = self.underfoot_movement_items(owner, owner_start)
+            self.assertIsNone(self.act(owner, {"type": "take", "item": target})["error"])
+        self.assertEqual(seen["item.buc.unknown"], [name_only])
+        # The known actor's committed landing must contain enough disclosed
+        # event-time evidence to label the ring without looking at another picture.
+        self.assertEqual(seen["item.buc.cursed"], [{**name_only, "knowledge": known_floor}])
+
+    @non_graphical
+    def test_known_item_labels_on_committed_transfers(self):
+        self.server(scenario=self.damage_ring_package())
+        owner, first = self.client()
+        initial = self.collect(owner, first)
+        ring, _ = items(initial, "ring")
+        scroll, = items(initial, "scroll")
+        pending = self.act(owner, {"type": "read", "item": scroll["id"]})
+        choice = interactions(pending)["identification"]
+        self.assertIsNone(self.act(owner, {"type": "identify", "choice": choice["choice"],
+                                          "item": ring["id"]})["error"])
+        owner.stop(save=False)
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        mark = len(spectator.transcript)
+        text, _ = self.text_client()
+        noun = "cursed +0 +0 -1 potency ring of increase damage"
+        self.assertIn(noun, text.command("inventory"))
+        dropped = text.command("drop #" + ring["id"])
+        self.assertIn(noun, text.command("look"))
+        picked_up = text.command("take ring of increase damage")
+        self.assertIn(noun, dropped)
+        self.assertIn(noun, picked_up)
+        text.stop(save=False)
+        owner, _ = self.client()
+        self.assertIsNone(self.act(owner, {"type": "drop", "item": ring["id"]})["error"])
+        owner.stop(save=False)
+        adventure, _ = self.adventure()
+        self.assertIn(noun, self.say(adventure, "take ring of increase damage"))
+        self.snapshot(spectator)
+        seen = []
+        for raw in spectator.transcript[mark:]:
+            if not raw.startswith("{"):
+                continue
+            body = (json.loads(raw).get("message") or {}).get("update", {}).get("body", {})
+            if body.get("type") == "outcome":
+                seen.extend(f for f in body["facts"]["facts"] if f["kind"] == "own_action"
+                            and f["event"]["type"] in ("taken", "dropped"))
+        self.assertEqual([f["event"]["type"] for f in seen], ["dropped", "taken", "dropped", "taken"])
+        self.assertTrue(all(f["name"]["text"] == "ring of increase damage"
+                            and "knowledge" not in f["name"] for f in seen))
+
+    def check_committed_item_history(self, checkpoint):
+        package = self.damage_ring_package()
+        game = self.server("--checkpoint-interval", checkpoint, scenario=package)
+        owner, first = self.client()
+        initial = self.collect(owner, first)
+        ring, _ = items(initial, "ring")
+        scroll, = items(initial, "scroll")
+
+        def transfer_and_cross():
+            for action in ({"type": "drop", "item": ring["id"]},
+                           {"type": "move", "direction": "east"},
+                           {"type": "move", "direction": "west"},
+                           {"type": "take", "item": ring["id"]}):
+                self.assertIsNone(self.act(owner, action)["error"])
+
+        def committed_cues(peer):
+            history = self.snapshot(peer)["history"]
+            transfers = [row for row in history if row["content"].get("event", {}).get("type")
+                         in ("dropped", "taken") and row["content"]["event"].get("item") == ring["id"]]
+            self.assertEqual(len(transfers), 5, "including the initial collection")
+            landings = [row for row in history if row["content"].get("event", {}).get("type") == "moved"
+                        and any("You notice" in line for line in row.get("narration", ()))]
+            self.assertEqual(len(landings), 2)
+            return sorted([*transfers[1:], *landings], key=lambda row: int(row["tick"]))
+
+        live_start = len(owner.transcript)
+        transfer_and_cross()
+        choice = interactions(self.act(owner, {"type": "read", "item": scroll["id"]}))["identification"]
+        self.assertIsNone(self.act(owner, {"type": "identify", "choice": choice["choice"],
+                                          "item": ring["id"]})["error"])
+        transfer_and_cross()
+        original = committed_cues(owner)
+        # Existing attachments retain the stream entry. Verify it carries the
+        # same description even before making the snapshot/History request.
+        live = {}
+        for raw in owner.transcript[live_start:]:
+            if raw.startswith("{"):
+                body = ((json.loads(raw).get("message") or {}).get("update") or {}).get("body", {})
+                if body.get("type") == "outcome" and body.get("event") is not None:
+                    entry = body["event"]
+                    live[entry["id"]] = entry
+        for row in original:
+            self.assertEqual(live[row["id"]], row)
+        self.assertIsNone(self.request(owner, {"type": "save"})["error"])
+        owner.stop(save=False)
+        game.stop(save=False)
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", checkpoint, seed=None)
+        owner, _ = self.client()
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        replay = committed_cues(owner)
+        self.assertEqual(replay, original)
+        # The new item narration is owner-only; the existing action rows and
+        # their cursors remain visible without the new labels.
+        public = {row["id"]: row for row in self.snapshot(spectator)["history"]}
+        for row in replay:
+            self.assertIn(row["id"], public)
+            self.assertFalse(public[row["id"]].get("narration"))
+        self.assertTrue(all("agate ring" in str(row.get("narration", ()))
+                            and "cursed" not in str(row.get("narration", ())) for row in replay[:3]))
+        self.assertTrue(all("cursed +0 +0 -1 potency ring of increase damage"
+                            in str(row.get("narration", ())) for row in replay[3:]))
+
+    @non_graphical
+    def test_committed_item_labels_survive_journal_replay(self):
+        self.check_committed_item_history(0)
+
+    @non_graphical
+    def test_committed_item_labels_survive_checkpoint_reload(self):
+        self.check_committed_item_history(1)
 
     @non_graphical
     def test_script_named_wand_receipts(self):
@@ -1179,8 +1416,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.assertTrue(all(value is None for value in item["knowledge"]["condition"].values()))
         self.assertFalse(restored["state"]["wizard_game"])
 
-    @non_graphical
-    def test_ring_wear_paid_union_choice_curse_and_source_free_restart(self):
+    def damage_ring_package(self):
         package = self.package()
         path = package / "scenario.toml"
         manifest = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -1210,6 +1446,11 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                    capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        return package
+
+    @non_graphical
+    def test_ring_wear_paid_union_choice_curse_and_source_free_restart(self):
+        package = self.damage_ring_package()
         server = self.server("--checkpoint-interval", 1, scenario=package)
         owner, first = self.client()
         initial = self.collect(owner, first)

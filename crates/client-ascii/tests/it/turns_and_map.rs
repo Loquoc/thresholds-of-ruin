@@ -624,6 +624,14 @@ fn coalesced_moves_keep_event_time_underfoot_names_quantities_and_order() {
         destination.ground_items[0].item.name = name.into();
         destination.tick += 100;
         destination.ground_items[0].item.quantity = quantity;
+        destination.ground_items[0].item.knowledge = if sequence == 1 {
+            ItemKnowledge {
+                buc: BucStatus::Cursed,
+                ..ItemKnowledge::default()
+            }
+        } else {
+            ItemKnowledge::default()
+        };
         destination.remembered_charge_facts = charges
             .map(|charges| RememberedChargeFact {
                 item: device,
@@ -656,7 +664,7 @@ fn coalesced_moves_keep_event_time_underfoot_names_quantities_and_order() {
     }
     assert_eq!(
         app.messages.text(),
-        "You see here a wand of light [last known charges: 0].  You see here 7 x arrow."
+        "You see here a cursed wand of light [last known charges: 0].  You see here 7 x arrow."
     );
     let narrated = app.messages.text();
     destination.ground_items[0].item.name = "later picture only".into();
