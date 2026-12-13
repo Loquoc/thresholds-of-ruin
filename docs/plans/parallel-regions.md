@@ -2,7 +2,10 @@
 
 **Status:** in progress. The maintainer authorized phases 1 to 5 on December
 13, 2026, for a target host with 4 cores. Keyed rules draws (phase 1) are
-implemented as save format 100.
+implemented as save format 100. A release comparison against `dfe2eaf`
+found no cost beyond this container's noise of about 5%: combat commands were
+1% to 4% faster at the median, and a latency case was 4% slower, as were
+its wire-encoding and projection steps, which draws don't touch.
 
 ## Goal
 
@@ -94,7 +97,11 @@ owner's draws already commit in order. A region's stream is a region write, so
 two actions that place loose items in one region conflict as they should.
 Identity counters are unchanged for now. They are rare enough to treat as one
 conflict key in phase 3; assigning them at commit is left until a measurement
-shows they matter. Mutation stamps are
+shows they matter. If they do, generated content already has a range of
+identities per region, so runtime identities can follow the same rule: a
+range per region that creates them, behind one type that also answers whether
+an identity was issued. About 30 sites now compare an identity with the next
+counter value to answer that. Mutation stamps are
 process-local and never saved. They only need to stay distinct across threads.
 
 ## Evidence, December 13, 2026
@@ -221,7 +228,10 @@ it live?
   mechanism should be removed, or rebuilt on top of them, wherever that keeps
   the measured gain. The bespoke mechanisms total about 1,650 lines in
   `mutation.rs`, `affected_observers.rs`, `preparation_validity.rs` and
-  `preparation_facts.rs`, plus their tests and specifications.
+  `preparation_facts.rs`, plus their tests and specifications. About 19
+  witness types in 11 files record what such a proof read. The mutation frame
+  in `mutation_frame.rs` is already a shared form of this, but only the
+  settlement memo and the region contribution index use it.
 - **World-wide copy-on-write collections.** `Shared<BTreeMap<…>>` and
   `Shared<BTreeSet<…>>` indexes copy the whole collection on the first write
   after each candidate capture. Partitioning by region fixes both a
