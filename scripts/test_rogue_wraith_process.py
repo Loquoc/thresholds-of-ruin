@@ -251,7 +251,7 @@ class RogueWraithProcesses(ProcessTestCase):
         while True:
             targets = self.targets(current)
             if targets:
-                self.assertEqual(len(targets), 1, "The fixed bays must not create a simultaneous swarm")
+                self.assertEqual(len(targets), 1, f"The fixed bays must not create a simultaneous swarm: {targets}")
                 self.assertEqual(targets[0]["name"], name)
                 if cardinal_melee_candidate(targets[0]):
                     return current, targets[0]["id"]
