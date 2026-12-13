@@ -14,11 +14,10 @@ pub(super) struct Panel {
     rest: Vec<Vec3>,
     rest_normals: Vec<[f32; 3]>,
     triangles: Vec<[usize; 3]>,
-    from_robe: bool,
     rejected: u64,
 }
 impl Panel {
-    pub fn new(entity: Entity, mesh: Handle<Mesh>, meshes: &Assets<Mesh>, from_robe: bool) -> Self {
+    pub fn new(entity: Entity, mesh: Handle<Mesh>, meshes: &Assets<Mesh>) -> Self {
         let source = meshes.get(&mesh).expect("owned apron mesh");
         let VertexAttributeValues::Float32x3(points) = source
             .attribute(Mesh::ATTRIBUTE_POSITION)
@@ -42,7 +41,6 @@ impl Panel {
             rest_normals: normals.clone(),
             rest: points.iter().map(|p| Vec3::from_array(*p)).collect(),
             triangles: indices.as_chunks::<3>().0.to_vec(),
-            from_robe,
             rejected: 0,
         }
     }
@@ -202,6 +200,7 @@ fn solve(
 
 pub(super) fn place(
     panels: &mut [Panel],
+    robe: Option<&super::robe::RobeRig>,
     support: &[visual_contact::PosedTriangles],
     frame: impl Fn(Entity) -> Option<Affine3A>,
     meshes: &mut Assets<Mesh>,
@@ -223,42 +222,40 @@ pub(super) fn place(
         let Some(mut mesh) = meshes.get_mut(&panel.mesh) else {
             continue;
         };
-        // A preceding robe solve publishes its own fresh baseline each frame.
-        // Ordinary aprons always start from immutable rest, never prior shifts.
-        let baseline = if panel.from_robe {
-            let Some(VertexAttributeValues::Float32x3(p)) =
-                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            else {
-                continue;
-            };
-            p.iter().map(|p| Vec3::from_array(*p)).collect()
-        } else {
-            panel.rest.clone()
-        };
-        match solve(&baseline, &panel.triangles, &posed, &panel.rest) {
-            Ok(points) => {
-                let deformed = points != baseline;
-                mesh.insert_attribute(
-                    Mesh::ATTRIBUTE_POSITION,
-                    points.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
-                );
-                if deformed {
-                    mesh.compute_smooth_normals();
-                } else if !panel.from_robe {
-                    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, panel.rest_normals.clone());
-                }
-            }
+        // Contact always starts from the robe-only fit or immutable rest, never
+        // from the last rendered knee displacement. Read through AssetMut until
+        // a change actually needs publishing.
+        let overlay = robe.and_then(|robe| robe.overlay_baseline(&panel.mesh));
+        let baseline = overlay.unwrap_or(&panel.rest);
+        let solved = match solve(baseline, &panel.triangles, &posed, &panel.rest) {
+            Ok(points) => Some(points),
             Err(reason) => {
                 panel.rejected += 1;
                 warn!("apron contact rejected: {reason}");
-                mesh.insert_attribute(
-                    Mesh::ATTRIBUTE_POSITION,
-                    baseline.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
-                );
-                if !panel.from_robe {
-                    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, panel.rest_normals.clone());
-                }
+                None
             }
+        };
+        let points = solved.as_deref().unwrap_or(baseline);
+        if let Some(VertexAttributeValues::Float32x3(current)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        {
+            if current
+                .iter()
+                .copied()
+                .map(Vec3::from_array)
+                .eq(points.iter().copied())
+            {
+                continue;
+            }
+        }
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            points.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
+        );
+        if overlay.is_none() && points == baseline {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, panel.rest_normals.clone());
+        } else {
+            mesh.compute_smooth_normals();
         }
     }
 }
@@ -548,6 +545,75 @@ mod tests {
     }
 
     #[test]
+    fn stable_apron_contact_skips_mesh_uploads_and_restores_removed_support_once() {
+        use bevy::asset::{AssetEvent, AssetPlugin};
+
+        for model in [CreatureModel::Human, CreatureModel::Mage] {
+            let mut equipment = Equipment::default();
+            equipment.select("apron").unwrap();
+            let look = Look::of(model, 22).equipped(equipment);
+            let (_, mut rig, _, meshes) = rogue_tests::spawn_one(&look);
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+                .init_asset::<Mesh>()
+                .insert_resource(meshes);
+            let panel = &rig.aprons[0];
+            let handle = panel.mesh.clone();
+            let mesh = app.world().resource::<Assets<Mesh>>().get(&handle).unwrap();
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("apron positions");
+            };
+            let z = panel
+                .triangles
+                .iter()
+                .filter_map(|face| {
+                    depth(
+                        face.map(|i| Vec3::from_array(points[i])),
+                        Vec2::new(0.0, -0.3),
+                    )
+                })
+                .reduce(f32::max)
+                .expect("inside apron");
+            let support = [visual_contact::PosedTriangles::new(
+                std::sync::Arc::new(vec![[
+                    Vec3::new(-0.015, -0.30, z + 0.025),
+                    Vec3::new(0.015, -0.30, z + 0.025),
+                    Vec3::new(0.0, -0.33, z + 0.025),
+                ]]),
+                Affine3A::IDENTITY,
+            )];
+            app.update();
+            let mut present = |supports: &[visual_contact::PosedTriangles]| {
+                {
+                    let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+                    super::place(
+                        &mut rig.aprons,
+                        rig.robe.as_ref(),
+                        supports,
+                        |_| Some(Affine3A::IDENTITY),
+                        &mut meshes,
+                    );
+                }
+                app.update();
+                app.world_mut()
+                    .resource_mut::<Messages<AssetEvent<Mesh>>>()
+                    .drain()
+                    .filter(
+                        |event| matches!(event, AssetEvent::Modified { id } if *id == handle.id()),
+                    )
+                    .count()
+            };
+            assert!(present(&support) > 0, "{model:?} new knee contact");
+            assert_eq!(present(&support), 0, "{model:?} stable supported panel");
+            assert_eq!(present(&[]), 1, "{model:?} once back to baseline");
+            assert_eq!(present(&[]), 0, "{model:?} stable baseline");
+            assert_eq!(rig.aprons[0].rejected, 0);
+        }
+    }
+
+    #[test]
     fn warmed_native_aprons_have_private_meshes_and_contact_does_not_mutate_neighbor() {
         use bevy::asset::RenderAssetUsages;
         let mut equipment = Equipment::default();
@@ -593,6 +659,7 @@ mod tests {
         );
         super::place(
             &mut first.aprons,
+            None,
             std::slice::from_ref(&support),
             |e| (e == entity).then_some(Affine3A::IDENTITY),
             &mut meshes,
@@ -617,6 +684,7 @@ mod tests {
         let first_pose = points(&meshes, &first.aprons[0].mesh);
         super::place(
             &mut first.aprons,
+            None,
             std::slice::from_ref(&support),
             |e| (e == entity).then_some(Affine3A::IDENTITY),
             &mut meshes,
@@ -628,6 +696,7 @@ mod tests {
         );
         super::place(
             &mut first.aprons,
+            None,
             std::slice::from_ref(&support),
             |e| (e == entity).then_some(Affine3A::from_translation(Vec3::NEG_Z * 0.03)),
             &mut meshes,
@@ -639,6 +708,7 @@ mod tests {
         );
         super::place(
             &mut first.aprons,
+            None,
             &[],
             |e| (e == entity).then_some(Affine3A::IDENTITY),
             &mut meshes,
@@ -652,7 +722,7 @@ mod tests {
         assert_eq!(first.aprons[0].rejected, 0);
     }
     #[test]
-    fn robe_cached_pose_republishes_baseline_and_rotated_pairs_keep_thickness() {
+    fn robe_cached_pose_restores_baseline_and_rotated_pairs_keep_thickness() {
         let mut equipment = Equipment::default();
         equipment.select("apron").unwrap();
         let look = Look::of(CreatureModel::Mage, 22).equipped(equipment);
@@ -687,10 +757,6 @@ mod tests {
             p.iter().map(|p| Vec3::from_array(*p)).collect::<Vec<_>>()
         };
         pose(&mut rig, &mut meshes);
-        rig.robe
-            .as_ref()
-            .unwrap()
-            .publish_overlay_baselines(&mut meshes);
         let baseline = points(&meshes);
         let z = rig.aprons[0]
             .triangles
@@ -709,6 +775,7 @@ mod tests {
         );
         super::place(
             &mut rig.aprons,
+            rig.robe.as_ref(),
             std::slice::from_ref(&support),
             |e| (e == entity).then_some(frame),
             &mut meshes,
@@ -750,12 +817,9 @@ mod tests {
             deformed,
             "unchanged robe pose really exercised its cache-hit path"
         );
-        rig.robe
-            .as_ref()
-            .unwrap()
-            .publish_overlay_baselines(&mut meshes);
         super::place(
             &mut rig.aprons,
+            rig.robe.as_ref(),
             &[],
             |e| (e == entity).then_some(frame),
             &mut meshes,

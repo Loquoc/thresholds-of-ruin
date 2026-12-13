@@ -787,11 +787,8 @@ fn present_pose(
     if let Some(robe) = robe {
         robe.update_layer_transforms(&|entity| joints.get(entity).ok().map(|t| t.compute_affine()));
         super::robe::place(robe, rest, &pose.rot, &pose.off, meshes);
-        if has_apron {
-            robe.publish_overlay_baselines(meshes);
-        }
     }
-    if !rig.aprons.is_empty() {
+    if has_apron {
         let support = super::visual_contact::posed_triangles(&rig.apron_contacts, |joint| {
             rig.joint(joint)
                 .and_then(|e| joints.get(e).ok())
@@ -799,6 +796,7 @@ fn present_pose(
         });
         super::apron::place(
             &mut rig.aprons,
+            rig.robe.as_ref(),
             &support,
             |entity| joints.get(entity).ok().map(Transform::compute_affine),
             meshes,

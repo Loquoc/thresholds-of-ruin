@@ -904,6 +904,8 @@ struct Kit<'a, 'w, 's> {
     hair_key: String,
     /// Every part is drawn translucent (a phantom).
     ghost: bool,
+    /// Resolve once so joint profiling and the independent hair rig agree.
+    loose_hair: bool,
     /// Only wraparound equipment capes need hand contacts beyond legacy hair profiles.
     study_hand_contacts: bool,
     /// Only a dependent study mantle needs the actual head at its collar.
@@ -971,22 +973,34 @@ impl Kit<'_, '_, '_> {
             .spawn((Transform::from_translation(at), Visibility::default()))
             .id();
         let proportion = storybook_part(self.rig.plan, j);
-        let path = match j {
-            J::ArmL | J::ArmR if self.rig.plan == Plan::Biped => Some(vec![j]),
-            J::ForeL if self.rig.plan == Plan::Biped => Some(vec![J::ArmL, j]),
-            J::ForeR if self.rig.plan == Plan::Biped => Some(vec![J::ArmR, j]),
-            _ => None,
-        };
-        if let Some(path) = path {
-            self.rig
-                .visual_contacts
-                .push(super::visual_contact::Part::from_model(
-                    path,
-                    &model,
-                    self.meshes,
-                    proportion,
-                    self.study_hand_contacts,
-                ));
+        // A high-back panel uses its own joints. Skip mesh extraction and
+        // the six height slices per arm segment unless something touches it.
+        if self.loose_hair || self.study_hand_contacts {
+            let path = match j {
+                J::ArmL | J::ArmR => Some(vec![j]),
+                J::ForeL => Some(vec![J::ArmL, j]),
+                J::ForeR => Some(vec![J::ArmR, j]),
+                _ => None,
+            };
+            if let Some(path) = path {
+                self.rig
+                    .visual_contacts
+                    .push(super::visual_contact::Part::from_model(
+                        path,
+                        &model,
+                        self.meshes,
+                        proportion,
+                        self.study_hand_contacts,
+                    ));
+            }
+        } else if self.rig.plan == Plan::Biped
+            && matches!(j, J::ArmL | J::ArmR | J::ForeL | J::ForeR)
+        {
+            // A later wearer with loose hair can reuse this rigid part after
+            // extraction. Keep its source available without profiling it now.
+            for (handle, _) in &model.0 {
+                super::retained_mesh(self.meshes, handle);
+            }
         }
         if !self.rig.aprons.is_empty() {
             let path = match j {
@@ -1371,6 +1385,7 @@ pub(super) fn spawn_with_mount(
         head_recipe,
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
+        loose_hair: loose_fall(look),
         study_hand_contacts: mount != CloakMount::HighBack
             && look.plan == Plan::Biped
             && look.equipment.outerwear().is_some_and(|kind| {
@@ -1490,6 +1505,56 @@ mod mantle_head_contact_tests {
     use std::sync::Arc;
 
     #[test]
+    fn arm_profiles_follow_moving_hair_and_wrapped_cloth() {
+        use super::super::rogue_tests::{spawn_one, spawn_wrapped};
+
+        let mut equipment = Equipment::default();
+        equipment.select("ornamental-cope").unwrap();
+        for (hair, moving) in [(1, false), (0, true)] {
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                17,
+                Some(Variant {
+                    woman: true,
+                    hair,
+                    ..default()
+                }),
+            )
+            .equipped(equipment);
+            let (world, rig, _, meshes) = spawn_one(&look);
+            assert!(rig.high_back.is_some());
+            assert_eq!(rig.hair.is_some(), moving);
+            assert_eq!(rig.visual_contacts.len(), if moving { 4 } else { 0 });
+            assert!(rig
+                .visual_contacts
+                .iter()
+                .all(|part| part.retained_triangle_count() == 0));
+
+            // Arm sources can be shared across haircuts after render extraction.
+            for arm in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+                let joint = rig.joint(arm).unwrap();
+                let parts = test_support::joint_meshes(&world, &rig, &meshes, joint);
+                assert!(!parts.is_empty());
+                assert!(parts.iter().all(|part| part
+                    .mesh
+                    .asset_usage
+                    .contains(bevy::asset::RenderAssetUsages::MAIN_WORLD)));
+            }
+
+            // Use the study mantle for the wraparound contact path. The cope
+            // attaches to high-back pins and has no wraparound collar.
+            let mut mantle = Equipment::default();
+            mantle.select("hooded-cloak").unwrap();
+            let (_, wrapped, _, _) = spawn_wrapped(&look.equipped(mantle));
+            assert_eq!(wrapped.visual_contacts.len(), 6);
+            assert!(wrapped
+                .visual_contacts
+                .iter()
+                .all(|part| part.retained_triangle_count() > 0));
+        }
+    }
+
+    #[test]
     fn only_dependent_study_mantles_retain_head_geometry() {
         let base = Look::of(CreatureModel::Human, 17);
         let (_, native, _, _) = super::super::rogue_tests::spawn_wrapped(&base);
@@ -1513,7 +1578,11 @@ mod mantle_head_contact_tests {
                 .all(|part| part.retained_triangle_count() > 0));
             assert_eq!(
                 rig.visual_contacts.len(),
-                native.visual_contacts.len() + if study { 2 } else { 0 },
+                if study {
+                    6
+                } else {
+                    4 * usize::from(rig.hair.is_some())
+                },
                 "head support must not enter arm/hand or legacy hair contacts: {name}"
             );
         }

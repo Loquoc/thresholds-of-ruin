@@ -912,6 +912,8 @@ struct RetainedSurface {
 /// An independently owned overlay mesh. Rest vertices never accumulate prior
 /// frame displacement and cached garment meshes are never changed in place.
 struct BoundOverlay {
+    /// Robe-only fit in panel space. The render mesh may have additional knee contact.
+    baseline: Vec<Vec3>,
     entity: Entity,
     mesh: Handle<Mesh>,
     rest: Vec<Vec3>,
@@ -955,10 +957,11 @@ pub(super) struct RobeRig {
 }
 
 impl RobeRig {
-    /// Republish immutable overlay rest against the current solved robe even
-    /// on a pose-cache hit, before a separate apron contact pass consumes it.
-    pub(super) fn publish_overlay_baselines(&self, meshes: &mut Assets<Mesh>) {
-        place_overlays(self, meshes);
+    pub(super) fn overlay_baseline(&self, mesh: &Handle<Mesh>) -> Option<&[Vec3]> {
+        self.overlays
+            .iter()
+            .find(|layer| layer.mesh == *mesh)
+            .map(|layer| layer.baseline.as_slice())
     }
 
     pub(super) fn map_mesh(&mut self, map: &mut impl FnMut(&Handle<Mesh>) -> Handle<Mesh>) {
@@ -1089,6 +1092,7 @@ impl RobeRig {
             .map(|t| [t[0], t[1], t[2]])
             .collect();
         self.overlays.push(BoundOverlay {
+            baseline: Vec::new(),
             entity,
             mesh,
             triangles,
@@ -2091,13 +2095,13 @@ fn robe_triangles(points: &[Vec3; GRID]) -> Vec<[Vec3; 3]> {
     triangles
 }
 
-fn place_overlays(robe: &RobeRig, meshes: &mut Assets<Mesh>) {
+fn place_overlays(robe: &mut RobeRig, meshes: &mut Assets<Mesh>) {
     if robe.overlays.is_empty() {
         return;
     }
     let triangles = robe_triangles(&robe.points);
     let envelope = RadialEnvelope::new(&triangles);
-    for overlay in &robe.overlays {
+    for overlay in &mut robe.overlays {
         let inverse = overlay.transform.inverse();
         let reference: Vec<_> = overlay
             .rest
@@ -2146,12 +2150,23 @@ fn place_overlays(robe: &RobeRig, meshes: &mut Assets<Mesh>) {
                 .fold(f32::INFINITY, f32::min);
             shift = shift.max(required - nearest);
         }
-        let posed: Vec<_> = reference
-            .iter()
-            .map(|&point| inverse.transform_point3(point + front * shift).to_array())
+        let baseline: Vec<_> = reference
+            .into_iter()
+            .map(|point| inverse.transform_point3(point + front * shift))
             .collect();
+        if baseline == overlay.baseline {
+            continue;
+        }
         if let Some(mut mesh) = meshes.get_mut(&overlay.mesh) {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, posed);
+            overlay.baseline = baseline;
+            mesh.insert_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                overlay
+                    .baseline
+                    .iter()
+                    .map(|p| p.to_array())
+                    .collect::<Vec<_>>(),
+            );
             mesh.compute_smooth_normals();
         }
     }

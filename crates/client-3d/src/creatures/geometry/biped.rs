@@ -1651,7 +1651,6 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                         entity,
                         mesh.clone(),
                         kit.meshes,
-                        outfit.robe.is_some(),
                     ));
                 }
             }
@@ -2531,7 +2530,7 @@ fn loose_hair(kit: &mut Kit, figure: &Figure, head: Entity) {
         ..
     } = figure;
     // Moving locks share the head's sculpt frame and keep pinned roots.
-    if loose_fall(l) {
+    if kit.loose_hair {
         let size = if fem { 1.1 } else { 1.14 };
         let face = Affine3A::from_translation(Vec3::Y * 0.08)
             * Affine3A::from_scale(Vec3::splat(size))

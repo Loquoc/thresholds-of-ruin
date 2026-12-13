@@ -8852,7 +8852,11 @@ mod tests {
                 super::super::rogue_tests::spawn_wrapped(&base.clone().equipped(equipment));
             assert_eq!(
                 rig.visual_contacts.len(),
-                native.visual_contacts.len() + added
+                if added == 2 {
+                    6
+                } else {
+                    4 * usize::from(rig.hair.is_some())
+                }
             );
             assert!(
                 rig.visual_contacts
