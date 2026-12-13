@@ -914,6 +914,20 @@ struct Kit<'a, 'w, 's> {
 
 impl Kit<'_, '_, '_> {
     fn cloak(&mut self, parent: Entity, recipe: super::cloak::Recipe) -> Entity {
+        if recipe.free_sheet() {
+            let skin = super::cloak::skin_free_sheet(
+                self.commands,
+                self.library,
+                self.meshes,
+                parent,
+                &recipe,
+                self.ghost,
+            );
+            let entity = skin.pivot;
+            self.rig.drapes.push((entity, Drape::Cloak));
+            self.rig.high_back = Some(Box::new(skin));
+            return entity;
+        }
         let cloak = super::cloak::spawn(
             self.commands,
             self.library,

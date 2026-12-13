@@ -2036,9 +2036,10 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(report["cloak_wearer_frames"], 0)
         self.assertGreater(report["cloak_fit_frames"], 0)
         self.assertLessEqual(report["cloak_fit_frames"], report["cloak_wearer_frames"])
-        self.assertLessEqual(report["cloak_reuse_frames"], report["cloak_fit_frames"])
-        if check_shared and not os.environ.get("TOR_RENDER_PROFILE"):
-            self.assertGreater(report["cloak_reuse_frames"], 0)
+        self.assertEqual(report["skinned_cloak_frames"], 17 * report["frames"])
+        self.assertEqual(report["cloak_wearer_frames"], 18 * report["frames"])
+        self.assertLessEqual(report["cloak_fit_frames"] + report["skinned_cloak_frames"],
+                             report["cloak_wearer_frames"])
         self.assertGreater(report["frames"], 0)
         self.assertEqual(report["frustum_creatures"], {
             "min": 101, "max": 101, "sampled_frames": report["frames"], "unavailable_frames": 0,
@@ -2107,6 +2108,8 @@ class Native3DProcesses(ProcessTestCase):
         report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=240)
         self.assertEqual(window.child.wait(timeout=40), 0)
         self.assertGreater(report["frustum_creatures"]["min"], 0)
+        self.assertEqual(report["skinned_cloak_frames"], 4 * report["frames"])
+        self.assertEqual(report["cloak_fit_frames"], report["frames"])
         near, _, far = report["directional_casters"]
         self.assertGreater(near, 0)
         self.assertEqual(far, 0)
@@ -2139,14 +2142,12 @@ class Native3DProcesses(ProcessTestCase):
         frames = report["frames"]
         wearers = report["cloak_wearer_frames"]
         fits = report["cloak_fit_frames"]
-        # The fixture has 18 cloaked rigs. Measure at least a full rotation
-        # and allow one wearer of variation without accepting an empty crowd.
+        # Every vampire's free cloak follows every pose. Only the player's
+        # fitted ring mail needs a CPU solve, including under priority pacing.
         self.assertGreaterEqual(frames, 9)
-        self.assertAlmostEqual(wearers / frames, 18, delta=1)
-        # Two rotating fits each frame, plus the player if cloaked. Allow
-        # one slot pair of turnover across the entire measurement window.
-        self.assertGreaterEqual(fits, 2 * frames - 2)
-        self.assertLessEqual(fits, 3 * frames + 2)
+        self.assertEqual(wearers, 18 * frames)
+        self.assertEqual(report["skinned_cloak_frames"], 17 * frames)
+        self.assertEqual(fits, frames)
 
     @model_generation.local
     def test_scripted_action_boundaries_do_not_consume_a_step(self):

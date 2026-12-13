@@ -84,6 +84,76 @@ fn every_rogue_monster_is_drawn_with_its_own_recipe() {
     }
 }
 
+/// Evaluate the emitted skin in its parent's space, including the moving pivot.
+/// Use the actual joint palette and inverse bind poses rather than the garment recipe.
+pub(super) fn posed_cloak_vertices(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    rotation: Quat,
+) -> Vec<Vec3> {
+    use bevy::mesh::{
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+        VertexAttributeValues,
+    };
+    let cape = rig.high_back.as_ref().expect("skinned cloak");
+    let skin = world.get::<SkinnedMesh>(cape.pivot).unwrap();
+    let bind = world
+        .resource::<Assets<SkinnedMeshInverseBindposes>>()
+        .get(&skin.inverse_bindposes)
+        .unwrap();
+    assert_eq!(bind.len(), skin.joints.len());
+    let mut pivot = *world.get::<Transform>(cape.pivot).unwrap();
+    pivot.rotation = rotation;
+    let pivot = pivot.to_matrix();
+    let mut palette = Vec::with_capacity(skin.joints.len());
+    cape.pose(rotation, |joint, turn| {
+        let index = palette.len();
+        assert_eq!(skin.joints[index], joint);
+        assert_eq!(world.get::<ChildOf>(joint).unwrap().parent(), cape.pivot);
+        let mut local = *world.get::<Transform>(joint).unwrap();
+        local.rotation = turn;
+        palette.push(pivot * local.to_matrix() * bind[index]);
+    });
+    assert_eq!(palette.len(), skin.joints.len());
+    let mesh = meshes
+        .get(&world.get::<Mesh3d>(cape.pivot).unwrap().0)
+        .unwrap();
+    let points = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let Some(VertexAttributeValues::Uint16x4(indices)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+    else {
+        panic!("cloak skin joint indices")
+    };
+    let Some(VertexAttributeValues::Float32x4(weights)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+    else {
+        panic!("cloak skin weights")
+    };
+    assert_eq!(points.len(), indices.len());
+    assert_eq!(points.len(), weights.len());
+    points
+        .iter()
+        .zip(indices)
+        .zip(weights)
+        .map(|((&point, joints), weights)| {
+            assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            let point = Vec3::from_array(point);
+            joints
+                .iter()
+                .zip(weights)
+                .map(|(&joint, &weight)| {
+                    palette[usize::from(joint)].transform_point3(point) * weight
+                })
+                .sum()
+        })
+        .collect()
+}
+
 /// Spawn one creature into a fresh world, returning the world and its rig.
 pub(super) fn spawn_one(look: &Look) -> (World, Rig, PropLibrary, Assets<Mesh>) {
     spawn_mounted(look, geometry::CloakMount::HighBack)
@@ -4343,8 +4413,18 @@ fn equipment_composes_visible_parts_without_replacing_the_gown_or_native_robe() 
     )
     .dressed(Wardrobe::RoyalPrincess);
     let worn = base.clone().equipped(equipment);
-    let (_, rig, _, _) = spawn_one(&worn);
-    assert_eq!(rig.cloaks.len(), 1);
+    let (world, rig, _, _) = spawn_one(&worn);
+    let cape = rig.high_back.as_ref().expect("equipped travel cloak");
+    assert!(world
+        .get::<bevy::mesh::skinning::SkinnedMesh>(cape.pivot)
+        .is_some());
+    assert_eq!(
+        rig.drapes
+            .iter()
+            .filter(|(_, kind)| *kind == Drape::Cloak)
+            .count(),
+        1
+    );
     assert!(!geometry::loose_fall(&worn));
     for joint in [J::Torso, J::Hips, J::ArmL] {
         assert!(
@@ -4589,7 +4669,7 @@ fn sylvan_duelist_generates_finite_layers_and_keeps_mage_identity() {
             assert!(rig.joint(J::HandR).is_some());
             // The female recipe uses detached arm drapes, not a cloak.
             // Male preview requests deliberately resolve to the cloaked Ranger.
-            assert_eq!(rig.cloaks.is_empty(), woman);
+            assert_eq!(rig.high_back.is_none(), woman);
             assert_eq!(look.style, base.style);
             assert_eq!(look.clone().dressed(Wardrobe::Native).key, base.key);
             assert!(meshes.len() > 5);
@@ -4761,7 +4841,7 @@ fn every_culling_sized_box_is_marked_loose_and_no_body_box_is() {
         let (mut world, rig, ..) = spawn_one(&look);
         let covered = match name {
             "hair" => rig.hair.is_some(),
-            "cloak" => !rig.cloaks.is_empty(),
+            "cloak" => rig.high_back.is_some(),
             _ => rig.robe.is_some(),
         };
         assert!(covered, "the {name} fixture must wear its drape");

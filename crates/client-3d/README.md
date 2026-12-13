@@ -1,6 +1,6 @@
 # tor-client-3d (prototype)
 
-A Bevy 0.16 client that draws the character's disclosed knowledge of the dungeon
+A Bevy 0.20.1 client that draws the character's disclosed knowledge of the dungeon
 with procedural scenery, creatures, and items. Its gameplay scope remains the
 prototype's exploration, combat, and basic item interactions. It has its own
 workspace, lockfile, tests, and verification gate.
@@ -387,7 +387,7 @@ An unknown name, setting or value stops the client with an error.
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
-| `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
+| `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
 Live play and the bestiary use three cascades by default. To isolate the
@@ -440,6 +440,12 @@ replacements. `resident_bytes` counts each live reduced asset once across rigs,
 including offscreen rigs. These are mesh counts before clipping and exclude
 additional depth and shadow submissions.
 
+Free-hanging cloaks and high-back panels use the same GPU skinning path.
+The top two rows stay pinned while the hem follows the swing of the pivot.
+Each wearer has independent joints. The cloth mesh stays immutable.
+Cloaks that need torso contact or inter-layer correction retain CPU fitting.
+The scheduling options below apply only to these CPU fits.
+
 In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
 than six body heights from the camera (at least six world units). It skips
 at most two consecutive frames and fits again once 100 ms has elapsed.
@@ -452,9 +458,16 @@ weighted by frames since the last scheduled fit. The other goes to the
 remaining wearer who waited longest. Hidden rigs consume no slots.
 Use `low,cloaks=priority` to compare smoother motion against the low default.
 
-The frame report totals wearer-frames in `cloak_wearer_frames` and those
-scheduled for fitting in `cloak_fit_frames`. A scheduled fit may reuse a
-cached result. Use `full,cloaks=0` as the full-rate reference.
+The frame report totals all cloak wearer-frames in `cloak_wearer_frames`.
+It counts those animated by joints in `skinned_cloak_frames` and those
+scheduled for CPU fitting in `cloak_fit_frames`. Use `full,cloaks=0` as the
+full-rate reference. The former `cloak_reuse_frames` counter tracked idle
+CPU reuse for free sheets, which now follow every pose on the GPU.
+
+For meshes that still deform on the CPU, the renderer checks the vertex
+layout, indices and resident buffer range before streaming new vertex data
+in place. Other changes use Bevy's normal mesh allocation path. The
+`asset_work` report counts `in_place_meshes` and `reused_index_bytes`.
 
 `TOR_RENDER_REPORT=5` logs a `render-report` line every five seconds with the
 frame rate, mean and slowest frame, time spent in the game's own update, the

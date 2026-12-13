@@ -143,7 +143,7 @@ impl Panel {
             .collect();
         let mut normals = vec![Vec3::ZERO; GRID];
         surface_normals(&points, &mut normals);
-        let (mut mesh, material) = if self.style == Style::OrnamentalCope && !ghost {
+        let (mesh, material) = if self.style == Style::OrnamentalCope && !ghost {
             let mut mesh = lined_mesh(0, &points, &normals, Vec3::ONE, |_, _| Vec3::ONE);
             // A white fabric base makes the albedo map the only colour source.
             mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
@@ -165,6 +165,38 @@ impl Panel {
             (mesh, cloth_material(library, meshes, ghost, palette.satin))
         };
 
+        Skin::bind(
+            commands,
+            meshes,
+            parent,
+            mesh,
+            material,
+            self.cut.length,
+            Some(self.style),
+        )
+    }
+}
+
+/// Row rotations are relative to the moving drape pivot. The mesh remains
+/// immutable even when this instance is installed from a worker world.
+#[derive(Clone)]
+pub(in crate::creatures) struct Skin {
+    pub(in crate::creatures) pivot: Entity,
+    rows: [Entity; ROWS],
+    style: Option<Style>,
+    parent: Entity,
+}
+
+impl Skin {
+    pub(super) fn bind(
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        parent: Entity,
+        mut mesh: Mesh,
+        material: Handle<StandardMaterial>,
+        length: f32,
+        style: Option<Style>,
+    ) -> Self {
         // Both sides of the lining and the edge share each rigid cross-section.
         // The two pinned rows have the same rotation and share joint zero.
         let indices = (0..GRID * 2)
@@ -181,13 +213,7 @@ impl Panel {
             Mesh::ATTRIBUTE_JOINT_WEIGHT,
             vec![[1.0f32, 0., 0., 0.]; GRID * 2],
         );
-        let pivot = attach_cloth(
-            commands,
-            parent,
-            meshes.add(mesh),
-            material,
-            self.cut.length,
-        );
+        let pivot = attach_cloth(commands, parent, meshes.add(mesh), material, length);
         let rows =
             std::array::from_fn(|_| commands.spawn((Transform::IDENTITY, ChildOf(pivot))).id());
         commands.queue(move |world: &mut World| {
@@ -207,23 +233,11 @@ impl Panel {
         Skin {
             pivot,
             rows,
-            style: self.style,
+            style,
             parent,
         }
     }
-}
 
-/// Row rotations are relative to the moving drape pivot. The mesh remains
-/// immutable even when this instance is installed from a worker world.
-#[derive(Clone)]
-pub(in crate::creatures) struct Skin {
-    pub(in crate::creatures) pivot: Entity,
-    rows: [Entity; ROWS],
-    style: Style,
-    parent: Entity,
-}
-
-impl Skin {
     pub(in crate::creatures) fn remap(&mut self, map: &impl Fn(Entity) -> Entity) {
         self.pivot = map(self.pivot);
         self.parent = map(self.parent);
@@ -277,7 +291,7 @@ impl Skin {
             .map(|i| point(i).distance(rest(i) + PIVOT))
             .fold(0., f32::max);
         Some(serde_json::json!({
-            "layer":"high_back","style":self.style.name(),"solves":0,
+            "layer":if self.style.is_some() {"high_back"} else {"free_back"},"style":self.style.map(|s| s.name()),"solves":0,
             "pattern_uvs":mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0),
             "skin_joints":skin.joints.len(),"pin_error":pins,"mesh":format!("{:?}",handle.0.id()),
             "anchor_width":width(0),"hem_width":width(ROWS),
@@ -323,7 +337,7 @@ mod tests {
             assert_eq!(rig.cloth_contact_fallbacks(), 0);
             let body = rig.humanoid.unwrap();
             let cape = rig.high_back.as_ref().unwrap();
-            assert_eq!(cape.style, style);
+            assert_eq!(cape.style, Some(style));
             let turn = Quat::from_euler(EulerRot::XYZ, 0.31, 0., -0.24);
             cape.pose(turn, |id, r| {
                 world.get_mut::<Transform>(id).unwrap().rotation = r

@@ -130,6 +130,29 @@ struct Support {
     bins: BTreeMap<(i32, i32), Vec<usize>>,
 }
 
+fn cloak_support(world: &World, rig: &Rig, meshes: &Assets<Mesh>, rotation: Quat) -> Support {
+    let pivot = rig.high_back.as_ref().unwrap().pivot;
+    assert_eq!(
+        world.get::<ChildOf>(pivot).unwrap().parent(),
+        rig.joint(J::Torso).unwrap()
+    );
+    let mesh = meshes.get(&world.get::<Mesh3d>(pivot).unwrap().0).unwrap();
+    let points = crate::creatures::rogue_tests::posed_cloak_vertices(world, rig, meshes, rotation);
+    let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+    Support::new(
+        indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| Triangle {
+                p: tri.map(|i| points[i]),
+                colors: [Vec3::ZERO; 3],
+                metal: false,
+            })
+            .collect(),
+    )
+}
+
 #[test]
 fn ranger_cloak_covers_the_rear_baldric_without_an_abrupt_visible_cutoff() {
     for model in [
@@ -162,32 +185,7 @@ fn ranger_cloak_covers_the_rear_baldric_without_an_abrupt_visible_cutoff() {
                     .collect();
                 assert!(!strap.is_empty(), "rear strap witnesses");
                 let (world, rig, _, meshes) = crate::creatures::rogue_tests::spawn_one(&look);
-                let entity = rig
-                    .drapes
-                    .iter()
-                    .find(|(_, kind)| *kind == Drape::Cloak)
-                    .unwrap()
-                    .0;
-                let mesh = meshes.get(&world.get::<Mesh3d>(entity).unwrap().0).unwrap();
-                let Some(VertexAttributeValues::Float32x3(points)) =
-                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                else {
-                    panic!("cloak positions")
-                };
-                let transform = world.get::<Transform>(entity).unwrap().compute_affine();
-                let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
-                let cloth = Support::new(
-                    indices
-                        .as_chunks::<3>()
-                        .0
-                        .iter()
-                        .map(|tri| Triangle {
-                            p: tri.map(|i| transform.transform_point3(Vec3::from_array(points[i]))),
-                            colors: [Vec3::ZERO; 3],
-                            metal: false,
-                        })
-                        .collect(),
-                );
+                let cloth = cloak_support(&world, &rig, &meshes, Quat::IDENTITY);
                 let mut checked = 0;
                 for triangle in strap {
                     let at = triangle.center();

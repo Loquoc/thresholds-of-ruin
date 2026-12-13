@@ -1,5 +1,5 @@
 //! Connected, lined shoulder cloth. Recipes share construction and materials;
-//! each wearer owns the vertices that follow its motion.
+//! free sheets use row joints and fitted layers own a deforming mesh.
 use super::outfit::outerwear::{DrapeCut, DrapeHem};
 use super::{anatomy::HumanoidBody, deformation::SurfaceBinding, *};
 use bevy::asset::RenderAssetUsages;
@@ -191,6 +191,17 @@ impl Recipe {
     pub fn set_head_surface(&mut self, surface: Arc<ContactSurface>) {
         self.head_contact_surface = Some(surface);
         self.fitted_outer_collar.take();
+    }
+
+    /// Without a fitted support every vertex on a row moves rigidly.
+    /// Contact and inter-layer corrections still need the CPU grid.
+    pub(super) fn free_sheet(&self) -> bool {
+        self.cut.is_none()
+            && !self.contact
+            && self.inner_layer.is_none()
+            && self.scene.is_none()
+            && self.contact_surface.is_none()
+            && self.head_contact_surface.is_none()
     }
 
     /// Fit this shoulder layer to an earlier cloak on the same torso frame.
@@ -771,29 +782,6 @@ fn row_swing(binding: &SurfaceBinding<f32>, rotation: Quat) -> Quat {
 }
 
 impl CloakRig {
-    /// The drape transform still swings every frame. Compare the correction
-    /// to the last published grid so that even slow motion accumulates.
-    /// Only a free back sheet has no further contact or layering correction.
-    pub(super) fn can_reuse_idle(&self, rotation: Quat) -> bool {
-        const MAX_SHIFT: f32 = 0.002;
-        if self.last_rotation.is_none()
-            || self.wrapped
-            || self.inner_layer.is_some()
-            || self.support.is_some()
-            || self.scene.is_some()
-            || self.arm_surface.is_some()
-        {
-            return false;
-        }
-        self.bindings.iter().enumerate().all(|(row, binding)| {
-            let swing = row_swing(binding, rotation);
-            (0..=COLUMNS).all(|column| {
-                let i = index(row, column);
-                (swing * self.rest[i]).distance_squared(self.points[i]) <= MAX_SHIFT * MAX_SHIFT
-            })
-        })
-    }
-
     pub(super) fn contact_diagnostics(&self) -> Option<serde_json::Value> {
         if !self.wrapped {
             return None;
@@ -1134,6 +1122,35 @@ fn attach_cloth(
     commands.entity(parent).add_child(entity);
 
     entity
+}
+
+pub(super) fn skin_free_sheet(
+    commands: &mut Commands,
+    library: &mut PropLibrary,
+    meshes: &mut Assets<Mesh>,
+    parent: Entity,
+    recipe: &Recipe,
+    ghost: bool,
+) -> high_back::Skin {
+    debug_assert!(recipe.free_sheet());
+    let points: Vec<_> = (0..GRID)
+        .map(|i| recipe.point(i / (COLUMNS + 1), i % (COLUMNS + 1)))
+        .collect();
+    let mut normals = vec![Vec3::ZERO; GRID];
+    surface_normals(&points, &mut normals);
+    let mesh = lined_mesh(0, &points, &normals, recipe.lining, |r, c| {
+        study_pigment(recipe, r, c)
+    });
+    let material = cloth_material(library, meshes, ghost, recipe.satin);
+    high_back::Skin::bind(
+        commands,
+        meshes,
+        parent,
+        mesh,
+        material,
+        recipe.length,
+        None,
+    )
 }
 
 pub(super) fn spawn(
@@ -9377,32 +9394,42 @@ mod tests {
                 ..default()
             }),
         );
-        let (_, native_rig, _, native_meshes) = super::super::rogue_tests::spawn_one(&native);
-        assert_eq!(native_rig.cloaks.len(), 1);
-        let original = positions(native_meshes.get(&native_rig.cloaks[0].mesh).unwrap());
+        use super::super::rogue_tests::{posed_cloak_vertices, spawn_one};
+        let panel = |world: &World, rig: &Rig| {
+            assert!(rig.cloaks.is_empty());
+            assert_eq!(
+                rig.drapes
+                    .iter()
+                    .filter(|(_, d)| matches!(d, Drape::Cloak))
+                    .count(),
+                1
+            );
+            world
+                .get::<Mesh3d>(rig.high_back.as_ref().unwrap().pivot)
+                .unwrap()
+                .0
+                .clone()
+        };
+        let (world, native_rig, _, native_meshes) = spawn_one(&native);
+        let original_mesh = native_meshes.get(&panel(&world, &native_rig)).unwrap();
+        let original = positions(original_mesh);
         let colors = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap() {
             VertexAttributeValues::Float32x4(values) => values.clone(),
             _ => panic!("cloak colors"),
         };
-        let original_colors = colors(native_meshes.get(&native_rig.cloaks[0].mesh).unwrap());
+        let original_colors = colors(original_mesh);
         let mut equipment = Equipment::default();
         equipment.select("cloak").unwrap();
         let equipped = native.clone().equipped(equipment);
-        let (_, rig, _, meshes) = super::super::rogue_tests::spawn_one(&equipped);
-        assert_eq!(
-            rig.cloaks.len(),
-            1,
-            "back item must replace the native cloak"
-        );
+        let (world, rig, _, meshes) = spawn_one(&equipped);
         assert_ne!(
-            positions(meshes.get(&rig.cloaks[0].mesh).unwrap()),
+            positions(meshes.get(&panel(&world, &rig)).unwrap()),
             original
         );
         let restored = equipped.equipped(Equipment::default());
-        let (_, rig, _, meshes) = super::super::rogue_tests::spawn_one(&restored);
-        assert_eq!(rig.cloaks.len(), 1);
+        let (world, rig, _, meshes) = spawn_one(&restored);
         assert_eq!(
-            positions(meshes.get(&rig.cloaks[0].mesh).unwrap()),
+            positions(meshes.get(&panel(&world, &rig)).unwrap()),
             original
         );
         let recipe = outfit::Outfit::native(&native);
@@ -9416,10 +9443,9 @@ mod tests {
         );
         let mut copied = native;
         copied.outfit = Some(recipe);
-        let (_, rig, _, meshes) = super::super::rogue_tests::spawn_one(&copied);
-        assert_eq!(rig.cloaks.len(), 1, "copied recipe lost its cloak");
+        let (world, rig, _, meshes) = spawn_one(&copied);
         assert_eq!(
-            positions(meshes.get(&rig.cloaks[0].mesh).unwrap()),
+            positions(meshes.get(&panel(&world, &rig)).unwrap()),
             original
         );
         let mut recipient = Look::with_choice(
@@ -9432,17 +9458,13 @@ mod tests {
             }),
         );
         recipient.outfit = Some(recipe);
-        let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&recipient);
-        assert_eq!(rig.cloaks.len(), 1, "cross-body recipe lost its cloak");
-        let cloak = &mut rig.cloaks[0];
+        let (world, rig, _, meshes) = spawn_one(&recipient);
         assert_eq!(
-            colors(meshes.get(&cloak.mesh).unwrap()),
-            original_colors,
-            "transferred cloak must retain its palette"
+            colors(meshes.get(&panel(&world, &rig)).unwrap()),
+            original_colors
         );
-        let before = positions(meshes.get(&cloak.mesh).unwrap());
-        place(cloak, Quat::from_rotation_x(0.3), &mut meshes);
-        let after = positions(meshes.get(&cloak.mesh).unwrap());
+        let before = posed_cloak_vertices(&world, &rig, &meshes, Quat::IDENTITY);
+        let after = posed_cloak_vertices(&world, &rig, &meshes, Quat::from_rotation_x(0.3));
         assert_ne!(before, after, "transferred cloak must animate");
         assert_eq!(before.len(), after.len());
         assert!(after.iter().all(|p| p.is_finite()));
@@ -9491,36 +9513,25 @@ mod tests {
     }
 
     #[test]
-    fn idle_cape_checks_accumulated_displacement_and_preserves_row_motion() {
+    fn free_cape_follows_even_small_swings_with_pinned_shoulders() {
+        use super::super::rogue_tests::{posed_cloak_vertices, spawn_one};
         let look = Look::of(CreatureModel::Vampire, 9);
-        let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
-        let cape = &mut rig.cloaks[0];
-        cape.invalidate();
-        assert!(!cape.can_reuse_idle(Quat::IDENTITY));
-        place(cape, Quat::IDENTITY, &mut meshes);
-        let published = positions(meshes.get(&cape.mesh).unwrap());
-        let step = |n: usize| Quat::from_rotation_x(n as f32 * 0.001);
-        assert!(cape.can_reuse_idle(step(1)));
-        let due = (2..=24)
-            .find(|&n| !cape.can_reuse_idle(step(n)))
-            .expect("slow motion accumulated");
-        assert_eq!(published, positions(meshes.get(&cape.mesh).unwrap()));
-        assert_eq!(cape.last_rotation, Some(Quat::IDENTITY));
-        let rotation = step(due);
-        place(cape, rotation, &mut meshes);
-        assert_ne!(published, positions(meshes.get(&cape.mesh).unwrap()));
-        assert!(cape.can_reuse_idle(rotation));
-        for (i, &point) in cape.points.iter().enumerate() {
-            let bound = cape.bindings[i / (COLUMNS + 1)].evaluate(|&give| {
-                rotation.inverse() * Quat::IDENTITY.slerp(rotation, give) * cape.rest[i]
-            });
-            assert_eq!(point, bound);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let rest = posed_cloak_vertices(&world, &rig, &meshes, Quat::IDENTITY);
+        let pivot = Vec3::new(0.0, 0.53, -0.15);
+        for angle in [0.001, 0.02, 0.4, -0.3] {
+            let turn = Quat::from_rotation_x(angle);
+            let points = posed_cloak_vertices(&world, &rig, &meshes, turn);
+            assert_eq!(points.len(), GRID * 2);
+            for (i, &p) in points.iter().enumerate() {
+                let row = (i % GRID) / (COLUMNS + 1);
+                let t = row.saturating_sub(1) as f32 / (ROWS - 1) as f32;
+                let expected =
+                    pivot + Quat::IDENTITY.slerp(turn, t * t * (3. - 2. * t)) * (rest[i] - pivot);
+                assert!(p.distance(expected) < 1e-5, "row {row}");
+            }
+            assert!(points[GRID - 1].distance(rest[GRID - 1]) > 0.0001);
         }
-        cape.inner_layer = Some(cape.entity);
-        assert!(!cape.can_reuse_idle(rotation));
-        cape.inner_layer = None;
-        cape.support = Some(crate::sdf::Sculpt::default());
-        assert!(!cape.can_reuse_idle(rotation));
     }
 
     #[test]

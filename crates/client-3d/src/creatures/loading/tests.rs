@@ -451,7 +451,7 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
         witnessed[0] |= source_rig.hair.is_some();
         witnessed[4] |= !source_rig.aprons.is_empty();
         witnessed[1] |= source_rig.robe.is_some();
-        witnessed[2] |= !source_rig.cloaks.is_empty();
+        witnessed[2] |= source_rig.high_back.is_some();
         witnessed[3] |= expected.contains_key(&TypeId::of::<PointLight>());
         let expected_meshes: Vec<_> = source_ids
             .iter()
@@ -540,15 +540,42 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
 
 #[test]
 fn high_back_skin_tracks_only_its_installed_wearer() {
-    let mut world = world();
-    let mut generator = generator(&world);
     let mut look = Look::of(CreatureModel::Human, 18);
     look.equipment.select("ornamental-cope").unwrap();
+    installed_cloak_skin(&look);
+}
+
+#[test]
+fn native_vampire_skin_tracks_only_its_installed_wearer() {
+    installed_cloak_skin(&Look::of(CreatureModel::Vampire, 17));
+}
+
+fn installed_cloak_skin(look: &Look) {
+    let mut world = world();
+    // Keep worker-local entity IDs distinct from every installed joint.
+    for _ in 0..600 {
+        world.spawn_empty();
+    }
+    let mut generator = generator(&world);
     let mut actors = Vec::new();
     for _ in 0..2 {
         let root = world.spawn_empty().id();
-        let rig = generator.prepare(&look).install(&mut world, root);
+        let rig = generator.prepare(look).install(&mut world, root);
         let cape = rig.high_back.as_ref().unwrap();
+        assert_eq!(
+            world.get::<ChildOf>(cape.pivot).unwrap().parent(),
+            rig.joint(J::Torso).unwrap()
+        );
+        let meshes = world.resource::<Assets<Mesh>>();
+        let pose = |rotation| {
+            crate::creatures::rogue_tests::posed_cloak_vertices(&world, &rig, meshes, rotation)
+        };
+        let rest = pose(Quat::IDENTITY);
+        let swing = pose(Quat::from_rotation_x(0.27));
+        assert!(
+            rest.iter().zip(swing).any(|(a, b)| a.distance(b) > 0.05),
+            "installed cloak must swing"
+        );
         let skin = world.get::<SkinnedMesh>(cape.pivot).unwrap();
         let mut driven = Vec::new();
         cape.pose(Quat::from_rotation_x(0.27), |entity, _| driven.push(entity));
@@ -560,6 +587,7 @@ fn high_back_skin_tracks_only_its_installed_wearer() {
         actors.push((root, driven));
         world.entity_mut(root).insert(rig);
     }
+    assert!(actors[0].1.iter().all(|joint| !actors[1].1.contains(joint)));
     world.despawn(actors[0].0);
     assert!(actors[0]
         .1
