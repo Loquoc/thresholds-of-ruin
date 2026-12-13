@@ -375,14 +375,15 @@ fn hang(kit: &mut Kit, parent: Entity, model: Model, flow: Flow) {
         e
     });
     let layers: Vec<_> = model
-        .0
+        .parts
         .into_iter()
-        .zip(model.2)
-        .map(|((mesh, material), bounds)| {
-            let mut layer =
-                kit.commands
-                    .spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
-            if let Some(bounds) = bounds {
+        .map(|part| {
+            let mut layer = kit.commands.spawn((
+                Mesh3d(part.mesh),
+                MeshMaterial3d(part.material),
+                Transform::IDENTITY,
+            ));
+            if let Some(bounds) = part.bounds {
                 let center = Vec3::from(bounds.center);
                 let half = Vec3::from(bounds.half_extents) + Vec3::splat(0.40);
                 layer.insert(Aabb::from_min_max(center - half, center + half));
@@ -433,7 +434,7 @@ mod tests {
         let mut assets = Assets::<Mesh>::default();
         let materials = PropMaterials::new(&mut Assets::<StandardMaterial>::default());
         let model = parts.finish(&mut assets, &materials);
-        let mesh = assets.get(&model.0[0].0).unwrap();
+        let mesh = assets.get(&model.parts[0].mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -486,7 +487,7 @@ mod tests {
         let mut assets = Assets::<Mesh>::default();
         let materials = PropMaterials::new(&mut Assets::<StandardMaterial>::default());
         let model = parts.finish(&mut assets, &materials);
-        let mesh = assets.get(&model.0[0].0).unwrap();
+        let mesh = assets.get(&model.parts[0].mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -537,7 +538,7 @@ mod tests {
                 let mut assets = Assets::<Mesh>::default();
                 let materials = PropMaterials::new(&mut Assets::<StandardMaterial>::default());
                 let model = parts.finish(&mut assets, &materials);
-                let mesh = assets.get(&model.0[0].0).unwrap();
+                let mesh = assets.get(&model.parts[0].mesh).unwrap();
                 let Some(VertexAttributeValues::Float32x3(positions)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                 else {
@@ -612,7 +613,7 @@ mod tests {
         let mut assets = Assets::<Mesh>::default();
         let materials = PropMaterials::new(&mut Assets::<StandardMaterial>::default());
         let model = parts.finish(&mut assets, &materials);
-        let mesh = assets.get(&model.0[0].0).unwrap();
+        let mesh = assets.get(&model.parts[0].mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -644,7 +645,7 @@ mod tests {
         let mut assets = Assets::<Mesh>::default();
         let materials = PropMaterials::new(&mut Assets::<StandardMaterial>::default());
         let model = parts.finish(&mut assets, &materials);
-        let mesh = assets.get(&model.0[0].0).unwrap();
+        let mesh = assets.get(&model.parts[0].mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {

@@ -685,8 +685,8 @@ fn native_shell_openings_survive_explicit_outfit_transfer() {
         let mut materials = Assets::<StandardMaterial>::default();
         let materials = crate::props::PropMaterials::new(&mut materials);
         let model = parts.finish(&mut meshes, &materials);
-        assert_eq!(model.0.len(), 1);
-        let mesh = meshes.get(&model.0[0].0).unwrap();
+        assert_eq!(model.parts.len(), 1);
+        let mesh = meshes.get(&model.parts[0].mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -1460,8 +1460,8 @@ fn panel_contract_triangles(
     let mut meshes = Assets::<Mesh>::default();
     let model = parts.finish(&mut meshes, &materials);
     let mut triangles = Vec::new();
-    for (handle, _) in model.0 {
-        let mesh = meshes.get(&handle).unwrap();
+    for part in &model.parts {
+        let mesh = meshes.get(&part.mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -1715,8 +1715,8 @@ fn panel_optimization_triangles(
     let mut meshes = Assets::<Mesh>::default();
     let model = parts.finish(&mut meshes, &materials);
     let mut triangles = Vec::new();
-    for (handle, _) in model.0 {
-        let mesh = meshes.get(&handle).unwrap();
+    for part in &model.parts {
+        let mesh = meshes.get(&part.mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {

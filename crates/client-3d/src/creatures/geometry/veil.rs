@@ -50,14 +50,15 @@ pub(super) fn spawn(kit: &mut Kit, head: Entity, torso: Entity, body: HumanoidBo
             .collect(),
     });
     let layers: Vec<_> = model
-        .0
+        .parts
         .into_iter()
-        .zip(model.2)
-        .map(|((mesh, material), bounds)| {
-            let mut entity =
-                kit.commands
-                    .spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
-            if let Some(bounds) = bounds {
+        .map(|part| {
+            let mut entity = kit.commands.spawn((
+                Mesh3d(part.mesh),
+                MeshMaterial3d(part.material),
+                Transform::IDENTITY,
+            ));
+            if let Some(bounds) = part.bounds {
                 entity.insert(bounds);
             }
             let e = entity.id();

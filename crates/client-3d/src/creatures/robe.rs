@@ -525,8 +525,12 @@ mod art_contract_tests {
             geometry::limb_form(body.thigh)
                 .mesh(&mut parts.matte, low, high, 0.007, &|_, _| Vec3::ONE);
             let model = parts.finish(&mut meshes, &materials);
-            assert_eq!(model.0.len(), 1, "build {build}: expected one thigh mesh");
-            let mesh = meshes.get(&model.0[0].0).unwrap();
+            assert_eq!(
+                model.parts.len(),
+                1,
+                "build {build}: expected one thigh mesh"
+            );
+            let mesh = meshes.get(&model.parts[0].mesh).unwrap();
             let VertexAttributeValues::Float32x3(positions) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {
@@ -2685,8 +2689,8 @@ pub(super) fn spawn(
             p.matte.tri([Vec3::ZERO, Vec3::X, Vec3::Y], Vec3::ONE);
             p
         })
-        .0[0]
-        .1
+        .parts[0]
+        .material
         .clone();
     let shapes = [body.thigh, body.shin];
     let belt = belt_radii(body, WAIST_TOP);

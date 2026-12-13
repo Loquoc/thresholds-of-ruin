@@ -125,7 +125,7 @@ pub(super) fn prepare(
 ) -> Vec<Candidate> {
     let cached: HashSet<_> = models
         .iter()
-        .flat_map(|(_, model)| model.0.iter().map(|(h, _)| h.id()))
+        .flat_map(|(_, model)| model.parts.iter().map(|part| part.mesh.id()))
         .collect();
     let mut nodes = HashMap::<_, Vec<Entity>>::new();
     let mut rigid = world.query_filtered::<(Entity, &Mesh3d), (

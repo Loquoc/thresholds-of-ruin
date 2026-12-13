@@ -540,10 +540,10 @@ mod ear_attachment_tests {
             &crate::props::PropMaterials::new(&mut materials),
         );
         model
-            .0
+            .parts
             .iter()
-            .flat_map(|(handle, _)| {
-                let mesh = meshes.get(handle).unwrap();
+            .flat_map(|part| {
+                let mesh = meshes.get(&part.mesh).unwrap();
                 match mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
                     bevy::mesh::VertexAttributeValues::Float32x3(points) => {
                         points.iter().copied().map(Vec3::from).collect::<Vec<_>>()
@@ -637,8 +637,8 @@ mod ear_attachment_tests {
                             &crate::props::PropMaterials::new(&mut materials),
                         );
                         let mut all = Vec::new();
-                        for (handle, _) in emitted.0 {
-                            let mesh = meshes.get(&handle).unwrap();
+                        for part in &emitted.parts {
+                            let mesh = meshes.get(&part.mesh).unwrap();
                             let bevy::mesh::VertexAttributeValues::Float32x3(points) =
                                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                             else {

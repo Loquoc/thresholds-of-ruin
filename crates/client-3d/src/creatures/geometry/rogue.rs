@@ -38,7 +38,7 @@ mod feather_tests {
             &mut meshes,
             &crate::props::PropMaterials::new(&mut materials),
         );
-        let mesh = meshes.get(&model.0[0].0).unwrap();
+        let mesh = meshes.get(&model.parts[0].mesh).unwrap();
         let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -3042,9 +3042,9 @@ mod limb_parts_tests {
             &crate::props::PropMaterials::new(&mut materials),
         );
         let mut points = Vec::new();
-        for (handle, _) in &model.0 {
+        for part in &model.parts {
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = meshes
-                .get(handle)
+                .get(&part.mesh)
                 .unwrap()
                 .attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -3231,9 +3231,9 @@ mod topknot_fit_tests {
                         &mut meshes,
                         &crate::props::PropMaterials::new(&mut materials),
                     );
-                    assert!(!model.0.is_empty());
-                    for (handle, _) in model.0 {
-                        let mesh = meshes.get(&handle).unwrap();
+                    assert!(!model.parts.is_empty());
+                    for part in &model.parts {
+                        let mesh = meshes.get(&part.mesh).unwrap();
                         let Some(bevy::mesh::VertexAttributeValues::Float32x3(normals)) =
                             mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
                         else {

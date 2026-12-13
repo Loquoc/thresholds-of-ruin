@@ -283,9 +283,9 @@ pub(super) fn spawn(
     );
     for (curve, source, material) in models.iter().enumerate().flat_map(|(curve, model)| {
         model
-            .0
+            .parts
             .iter()
-            .map(move |(source, material)| (curve, source, material))
+            .map(move |part| (curve, &part.mesh, &part.material))
     }) {
         // Never mutate the library mesh. Only deforming components need private
         // storage; fully attached components can stay shared under their joint.

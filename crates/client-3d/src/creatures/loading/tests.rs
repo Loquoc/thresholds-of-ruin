@@ -139,8 +139,8 @@ fn worker_moves_private_vertex_buffers_and_keeps_cached_siblings() {
             }
             parts
         });
-    assert_eq!(model.0.len(), 2);
-    let used = HashSet::from([private.id(), model.0[0].0.id()]);
+    assert_eq!(model.parts.len(), 2);
+    let used = HashSet::from([private.id(), model.parts[0].mesh.id()]);
     let models = generator.library.prepared_models(&used);
     let exported = generator.export_meshes(used, &models);
     assert_eq!(exported.len(), 3);
@@ -173,7 +173,7 @@ fn worker_collection_drains_asset_bookkeeping_and_preserves_cached_sources() {
     let obsolete_id = obsolete.id();
     drop(obsolete);
     generator.collect();
-    assert!(generator.meshes.contains(cached.0[0].0.id()));
+    assert!(generator.meshes.contains(cached.parts[0].mesh.id()));
     assert!(!generator.meshes.contains(obsolete_id));
     generator
         .maintenance

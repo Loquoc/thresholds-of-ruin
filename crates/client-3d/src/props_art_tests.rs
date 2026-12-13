@@ -8,6 +8,80 @@ fn fixture() -> (PropLibrary, Assets<Mesh>) {
     )
 }
 
+#[test]
+fn mixed_parts_bind_only_meshes_with_deforming_vertices() {
+    let mut materials = Assets::<StandardMaterial>::default();
+    let mut meshes = Assets::<Mesh>::default();
+    let mut parts = Parts::default();
+    // The first soft vertex follows a rigid prefix in this same slot.
+    parts.matte.tri([Vec3::X, Vec3::Y, Vec3::ZERO], Vec3::ONE);
+    parts.soft.push(SoftRegion {
+        center: Vec3::ZERO,
+        radii: Vec3::splat(0.25),
+        facing: 1.0,
+        give: 0.5,
+    });
+    parts.metal.tri([Vec3::X, Vec3::Y, Vec3::Z], Vec3::ONE);
+    let model = parts.finish(&mut meshes, &PropMaterials::new(&mut materials));
+    let scale = Vec3::new(0.7, 1.3, 0.9);
+    let mut world = World::new();
+    let root = world.spawn_empty().id();
+    let bones = model.attach_soft(&mut world.commands(), root, scale);
+    world.flush();
+    assert_eq!(bones.len(), 1);
+    let mut drawn = world.query::<(&Mesh3d, &Transform, &Aabb, Option<&SkinnedMesh>)>();
+    assert_eq!(drawn.iter(&world).count(), 2);
+    let mut rigid = 0;
+    for (handle, transform, bounds, skin) in drawn.iter(&world) {
+        let mesh = meshes.get(&handle.0).unwrap();
+        let weighted = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .contains(&[0.; 3]);
+        assert_eq!(
+            mesh.contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX),
+            weighted
+        );
+        assert_eq!(
+            mesh.contains_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT),
+            weighted
+        );
+        assert_eq!(skin.is_some(), weighted);
+        if let Some(skin) = skin {
+            assert_eq!(skin.joints[1], bones[0]);
+            let Some(VertexAttributeValues::Float32x4(weights)) =
+                mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+            else {
+                panic!("missing weights")
+            };
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            assert_eq!(positions.len(), weights.len());
+            for (p, w) in positions.iter().zip(weights) {
+                assert_eq!(
+                    *w,
+                    if *p == [0.; 3] {
+                        [0., 1., 0., 0.]
+                    } else {
+                        [1., 0., 0., 0.]
+                    }
+                );
+            }
+        } else {
+            rigid += 1;
+        }
+        assert_eq!(transform.scale, scale);
+        assert_eq!(bounds.center, mesh.get_aabb().unwrap().center);
+        assert_eq!(bounds.half_extents, mesh.get_aabb().unwrap().half_extents);
+    }
+    assert_eq!(rigid, 1);
+}
+
 fn triangle() -> Parts {
     let mut parts = Parts::default();
     parts.matte.tri([Vec3::ZERO, Vec3::X, Vec3::Y], Vec3::ONE);
@@ -102,7 +176,7 @@ fn art_contract_idle_cache_is_bounded_without_evicting_visible_geometry() {
     let reused = library.get("visible".into(), &mut meshes, || {
         panic!("live geometry was evicted")
     });
-    assert_eq!(visible.0[0].0.id(), reused.0[0].0.id());
+    assert_eq!(visible.parts[0].mesh.id(), reused.parts[0].mesh.id());
 }
 
 #[test]
@@ -129,7 +203,7 @@ fn art_contract_payload_budget_does_not_count_live_geometry_as_idle() {
     let usage = library.trim();
     assert_eq!(usage.live_models, 1);
     assert_eq!(usage.warm_models, 0);
-    assert!(meshes.contains(visible.0[0].0.id()));
+    assert!(meshes.contains(visible.parts[0].mesh.id()));
     assert!(!library.cache.contains_key("old"));
 }
 
@@ -294,10 +368,10 @@ fn ground_loot_silhouettes_are_bounded_static_and_do_not_change_held_recipes() {
     for kind in [Kind::Coins, Kind::Ring, Kind::Scroll] {
         let ordinary = library.item(kind, &mut meshes);
         let ground = library.ground_item(kind, &mut meshes);
-        assert_ne!(ordinary.0[0].0.id(), ground.0[0].0.id());
+        assert_ne!(ordinary.parts[0].mesh.id(), ground.parts[0].mesh.id());
         assert_eq!(
-            ordinary.0[0].0.id(),
-            library.item(kind, &mut meshes).0[0].0.id()
+            ordinary.parts[0].mesh.id(),
+            library.item(kind, &mut meshes).parts[0].mesh.id()
         );
         let parts = ground_item_parts(kind);
         assert!(
@@ -328,7 +402,7 @@ fn ground_loot_silhouettes_are_bounded_static_and_do_not_change_held_recipes() {
     ] {
         let held = library.item(kind, &mut meshes);
         let ground = library.ground_item(kind, &mut meshes);
-        assert_eq!(held.0[0].0.id(), ground.0[0].0.id());
+        assert_eq!(held.parts[0].mesh.id(), ground.parts[0].mesh.id());
         assert_eq!(crate::scene::ground_item_scale(kind), 1.12, "{kind:?}");
     }
 }
@@ -347,7 +421,10 @@ fn persistent_surface_is_part_of_ground_and_held_cache_keys_not_a_display_label(
         let amber = get(ItemSurface::Potion(0));
         let identified_or_other_identity = get(ItemSurface::Potion(0));
         let crimson = get(ItemSurface::Potion(4));
-        assert_eq!(amber.0[0].0.id(), identified_or_other_identity.0[0].0.id());
-        assert_ne!(amber.0[0].0.id(), crimson.0[0].0.id());
+        assert_eq!(
+            amber.parts[0].mesh.id(),
+            identified_or_other_identity.parts[0].mesh.id()
+        );
+        assert_ne!(amber.parts[0].mesh.id(), crimson.parts[0].mesh.id());
     }
 }

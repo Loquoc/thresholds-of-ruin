@@ -1042,8 +1042,8 @@ fn cloth_material(
                 parts
             },
         )
-        .0[0]
-        .1
+        .parts[0]
+        .material
         .clone()
 }
 

@@ -10,8 +10,10 @@ fn mesh(emit: impl FnOnce(&mut Builder)) -> Mesh {
     let palette = crate::props::PropMaterials::new(&mut materials);
     let mut meshes = Assets::default();
     let model = parts.finish(&mut meshes, &palette);
-    assert_eq!(model.0.len(), 1);
-    meshes.remove(model.0[0].0.id()).expect("emitted limb mesh")
+    assert_eq!(model.parts.len(), 1);
+    meshes
+        .remove(model.parts[0].mesh.id())
+        .expect("emitted limb mesh")
 }
 
 fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {

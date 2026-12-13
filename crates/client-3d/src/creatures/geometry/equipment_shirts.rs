@@ -547,7 +547,7 @@ mod tests {
                 &mut expected_meshes,
                 &crate::props::PropMaterials::new(&mut materials),
             );
-            let expected_mesh = expected_meshes.get(&expected_model.0[0].0).unwrap();
+            let expected_mesh = expected_meshes.get(&expected_model.parts[0].mesh).unwrap();
             let Some(VertexAttributeValues::Float32x3(points)) =
                 expected_mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -738,9 +738,9 @@ mod tests {
                 );
                 let mut neckline_vertices = 0;
                 let mut shoulder_vertices = 0;
-                for (handle, _) in model.0 {
+                for part in &model.parts {
                     let Some(VertexAttributeValues::Float32x3(points)) = meshes
-                        .get(&handle)
+                        .get(&part.mesh)
                         .unwrap()
                         .attribute(Mesh::ATTRIBUTE_POSITION)
                     else {
@@ -1097,9 +1097,9 @@ mod tests {
         let model = p.finish(&mut meshes, &materials);
         let mut leaves = 0;
         let mut petals = 0;
-        for (handle, _) in model.0 {
+        for part in &model.parts {
             let Some(VertexAttributeValues::Float32x4(colors)) = meshes
-                .get(&handle)
+                .get(&part.mesh)
                 .unwrap()
                 .attribute(Mesh::ATTRIBUTE_COLOR)
             else {
@@ -1143,11 +1143,13 @@ mod tests {
             let materials = crate::props::PropMaterials::new(&mut materials);
             let mut meshes = Assets::<Mesh>::default();
             p.finish(&mut meshes, &materials)
-                .0
+                .parts
                 .iter()
-                .map(|(h, _)| {
-                    let Some(VertexAttributeValues::Float32x3(points)) =
-                        meshes.get(h).unwrap().attribute(Mesh::ATTRIBUTE_POSITION)
+                .map(|part| {
+                    let Some(VertexAttributeValues::Float32x3(points)) = meshes
+                        .get(&part.mesh)
+                        .unwrap()
+                        .attribute(Mesh::ATTRIBUTE_POSITION)
                     else {
                         panic!("tie positions")
                     };
@@ -1229,8 +1231,8 @@ mod tests {
             let mut attachment = f32::INFINITY;
             let mut low = f32::INFINITY;
             let mut high = f32::NEG_INFINITY;
-            for (handle, _) in model.0 {
-                let mesh = meshes.get(&handle).unwrap();
+            for part in &model.parts {
+                let mesh = meshes.get(&part.mesh).unwrap();
                 let Some(VertexAttributeValues::Float32x3(points)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                 else {

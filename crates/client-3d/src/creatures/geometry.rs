@@ -243,8 +243,8 @@ mod art_contract_tests {
                             &crate::props::PropMaterials::new(&mut materials),
                         );
                         let mut minimum = f32::INFINITY;
-                        for (handle, _) in &model.0 {
-                            let mesh = meshes.get(handle).unwrap();
+                        for part in &model.parts {
+                            let mesh = meshes.get(&part.mesh).unwrap();
                             let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                             else {
@@ -294,8 +294,8 @@ mod art_contract_tests {
         // Orthographic rays through the hardware's local face. Ignore
         // projected edge-on triangles; visible metal must bound real openings.
         let metal_at = |point: Vec2| {
-            model.0.iter().any(|(handle, _)| {
-                let mesh = meshes.get(handle).unwrap();
+            model.parts.iter().any(|part| {
+                let mesh = meshes.get(&part.mesh).unwrap();
                 let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                 else {
@@ -364,8 +364,8 @@ mod art_contract_tests {
             &crate::props::PropMaterials::new(&mut materials),
         );
         let mut triangles = Vec::new();
-        for (handle, _) in model.0 {
-            let mesh = meshes.get(&handle).unwrap();
+        for part in &model.parts {
+            let mesh = meshes.get(&part.mesh).unwrap();
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -489,8 +489,8 @@ mod art_contract_tests {
         let mut vertices = BTreeMap::new();
         let mut edges = BTreeMap::<[usize; 2], usize>::new();
         let mut faces = 0;
-        for (handle, _) in model.0 {
-            let mesh = meshes.get(&handle).unwrap();
+        for part in &model.parts {
+            let mesh = meshes.get(&part.mesh).unwrap();
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -633,8 +633,8 @@ mod art_contract_tests {
                 let mut meshes = Assets::<Mesh>::default();
                 let model_mesh = parts.finish(&mut meshes, &materials);
                 let mut samples = 0;
-                for (handle, _) in &model_mesh.0 {
-                    let mesh = meshes.get(handle).unwrap();
+                for part in &model_mesh.parts {
+                    let mesh = meshes.get(&part.mesh).unwrap();
                     let Some(VertexAttributeValues::Float32x3(points)) =
                         mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                     else {
@@ -704,8 +704,8 @@ mod art_contract_tests {
         };
         let triangles = |pigment: Vec3| {
             let mut result = Vec::new();
-            for (handle, _) in &model.0 {
-                let mesh = meshes.get(handle).unwrap();
+            for part in &model.parts {
+                let mesh = meshes.get(&part.mesh).unwrap();
                 let Some(VertexAttributeValues::Float32x3(points)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                 else {
@@ -998,8 +998,8 @@ impl Kit<'_, '_, '_> {
         {
             // A later wearer with loose hair can reuse this rigid part after
             // extraction. Keep its source available without profiling it now.
-            for (handle, _) in &model.0 {
-                super::retained_mesh(self.meshes, handle);
+            for part in &model.parts {
+                super::retained_mesh(self.meshes, &part.mesh);
             }
         }
         if !self.rig.aprons.is_empty() {
@@ -1035,7 +1035,7 @@ impl Kit<'_, '_, '_> {
                 ));
         }
 
-        if model.1.is_empty() {
+        if model.soft.is_empty() {
             self.commands
                 .entity(e)
                 .with_children(|p| model.attach_scaled(p, proportion));
@@ -1126,11 +1126,15 @@ impl Kit<'_, '_, '_> {
         let mut model = self.part_prepared(&format!("template/{part}"), build, |mesh| {
             mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
         });
-        for (handle, _) in &mut model.0 {
-            let mut private = self.meshes.get(&*handle).expect("garment template").clone();
+        for part in &mut model.parts {
+            let mut private = self
+                .meshes
+                .get(&part.mesh)
+                .expect("garment template")
+                .clone();
             private.asset_usage |= RenderAssetUsages::RENDER_WORLD;
             capture_rest_positions(&mut private);
-            *handle = self.meshes.add(private);
+            part.mesh = self.meshes.add(private);
         }
         model
     }
@@ -1153,10 +1157,10 @@ impl Kit<'_, '_, '_> {
             .spawn((Transform::IDENTITY, Visibility::default()))
             .id();
         self.commands.entity(entity).with_children(|p| {
-            for (mesh, material) in &model.0 {
+            for part in &model.parts {
                 p.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
+                    Mesh3d(part.mesh.clone()),
+                    MeshMaterial3d(part.material.clone()),
                     Transform::from_scale(proportion),
                     bevy::camera::primitives::Aabb {
                         center: bevy::math::Vec3A::new(0.0, -0.3, 0.0),
@@ -1167,9 +1171,9 @@ impl Kit<'_, '_, '_> {
             }
         });
         self.commands.entity(parent).add_child(entity);
-        for (mesh, _) in &model.0 {
+        for part in &model.parts {
             self.rig.hip_garments.push(
-                super::skirt_motion::Panel::new(entity, mesh.clone(), proportion, self.meshes)
+                super::skirt_motion::Panel::new(entity, part.mesh.clone(), proportion, self.meshes)
                     .with_belt_anchor(follow_belt)
                     .with_front_swing(kind, swing_ease),
             );

@@ -480,7 +480,7 @@ impl Generator {
         // deformations, on the other hand, leave the worker exactly once.
         let cached: HashSet<_> = models
             .iter()
-            .flat_map(|(_, model)| model.0.iter().map(|(h, _)| h.id()))
+            .flat_map(|(_, model)| model.parts.iter().map(|part| part.mesh.id()))
             .collect();
         used.extend(cached.iter().copied());
         used.into_iter()

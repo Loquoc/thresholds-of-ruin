@@ -3,11 +3,11 @@ use bevy::ecs::world::CommandQueue;
 
 fn assert_drawable(model: &props::Model, meshes: &Assets<Mesh>) {
     assert!(
-        !model.0.is_empty(),
+        !model.parts.is_empty(),
         "fallback must contain drawable geometry"
     );
-    for (handle, _) in &model.0 {
-        let mesh = meshes.get(handle).unwrap();
+    for part in &model.parts {
+        let mesh = meshes.get(&part.mesh).unwrap();
         let positions = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .unwrap()
@@ -43,7 +43,7 @@ fn missing_creature_has_visible_geometry_and_no_invented_weapon_hand() {
         .iter(&world)
         .map(|mesh| (mesh.0.clone(), Handle::<StandardMaterial>::default()))
         .collect();
-    assert_drawable(&props::Model(models, Vec::new(), Vec::new()), &meshes);
+    assert_drawable(&props::Model::rigid_for_test(models), &meshes);
 }
 
 #[test]
@@ -55,7 +55,15 @@ fn missing_item_is_drawable_and_reuses_its_mesh() {
     assert_drawable(&first, &meshes);
     let count = meshes.len();
     for _ in 0..20 {
-        assert_eq!(library.item(ItemModel::Placeholder, &mut meshes).0, first.0);
+        let next = library.item(ItemModel::Placeholder, &mut meshes);
+        let handles = |model: &props::Model| {
+            model
+                .parts
+                .iter()
+                .map(|part| (part.mesh.id(), part.material.id()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(handles(&next), handles(&first));
     }
     assert_eq!(meshes.len(), count);
 }

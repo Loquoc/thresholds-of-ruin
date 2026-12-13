@@ -1087,7 +1087,7 @@ mod scalp_root_tests {
                 &mut meshes,
                 &crate::props::PropMaterials::new(&mut Assets::<StandardMaterial>::default()),
             );
-            let mesh = meshes.get(&model.0[0].0).unwrap();
+            let mesh = meshes.get(&model.parts[0].mesh).unwrap();
             let Some(VertexAttributeValues::Float32x4(colors)) =
                 mesh.attribute(Mesh::ATTRIBUTE_COLOR)
             else {
@@ -1137,7 +1137,7 @@ mod scalp_root_tests {
             &mut meshes,
             &crate::props::PropMaterials::new(&mut Assets::<StandardMaterial>::default()),
         );
-        let mesh = meshes.get(&model.0[0].0).unwrap();
+        let mesh = meshes.get(&model.parts[0].mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -1210,7 +1210,7 @@ mod scalp_root_tests {
             let mut p = Parts::default();
             authored_hanging_lock(&mut p, &look, strand);
             let model = p.finish(&mut meshes, &materials);
-            let mesh = meshes.get(&model.0[0].0).expect("long lock");
+            let mesh = meshes.get(&model.parts[0].mesh).expect("long lock");
             let Some(VertexAttributeValues::Float32x3(vertices)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -1260,7 +1260,7 @@ mod scalp_root_tests {
                 &mut meshes,
                 &crate::props::PropMaterials::new(&mut Assets::<StandardMaterial>::default()),
             );
-            let mesh = meshes.get(&model.0[0].0).unwrap();
+            let mesh = meshes.get(&model.parts[0].mesh).unwrap();
             let Some(VertexAttributeValues::Float32x3(points)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {

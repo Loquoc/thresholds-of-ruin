@@ -3,8 +3,8 @@
 //! Only magical or valuable things carry a glowing accent, in the same teal,
 //! violet and amber as the cave's crystals, so every prop belongs to one world.
 //!
-//! Models are built from code at first use and cached. Each has up to three
-//! parts: matte, metal, and its glowing accent.
+//! Models are built from code at first use and cached by recipe. Each part
+//! owns a mesh, a material and its attachment data.
 use bevy::{
     camera::primitives::{Aabb, MeshAabb},
     math::Affine3A,
@@ -252,16 +252,33 @@ pub(super) enum TerrainProp {
     Trap(Option<tor_protocol::TrapFamily>, crate::cave::CaveSurface),
 }
 
-/// A finished model: meshes with their materials, positioned in model space,
-/// and the centre, give and facing of any soft regions its meshes are
-/// skinned to.
+/// Cached geometry shared by live actors and review scenes.
 #[derive(Clone, Default)]
-pub struct Model(
-    pub Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
-    pub Vec<(Vec3, f32, f32)>,
-    // Tiny local bounds survive RENDER_WORLD extraction; CPU vertices need not.
-    pub Vec<Option<Aabb>>,
-);
+pub struct Model {
+    pub parts: Vec<ModelPart>,
+    /// Rest centre, give and facing for each soft joint.
+    pub soft: Vec<(Vec3, f32, f32)>,
+}
+
+/// Keep attachment data with its mesh. After render extraction the CPU
+/// vertices can disappear, but another wearer can still attach this part.
+#[derive(Clone)]
+pub struct ModelPart {
+    pub mesh: Handle<Mesh>,
+    pub material: Handle<StandardMaterial>,
+    pub bounds: Option<Aabb>,
+    pub skinned: bool,
+}
+
+impl ModelPart {
+    fn bundle(&self, scale: Vec3) -> impl Bundle {
+        (
+            Mesh3d(self.mesh.clone()),
+            MeshMaterial3d(self.material.clone()),
+            Transform::from_scale(scale),
+        )
+    }
+}
 
 /// A soft region of a model: flesh that lags and settles as its frame
 /// moves. The bone rests at the region's centre; its offset is the give.
@@ -300,15 +317,16 @@ pub(crate) struct SoftRegion {
 /// Bind each vertex partly to the soft regions it lies in: fully at a
 /// region's heart, fading to the rigid frame before its attachment, so the
 /// region moves without opening a seam.
-fn skin(mesh: &mut Mesh, soft: &[SoftRegion]) {
+fn skin(mesh: &mut Mesh, soft: &[SoftRegion]) -> bool {
     let Some(VertexAttributeValues::Float32x3(positions)) =
         mesh.attribute(Mesh::ATTRIBUTE_POSITION)
     else {
-        return;
+        return false;
     };
-    let mut indices = Vec::with_capacity(positions.len());
-    let mut weights = Vec::with_capacity(positions.len());
-    for &p in positions {
+    // Many material slots miss the soft volumes entirely. Allocate joint
+    // attributes only once a vertex is actually influenced.
+    let mut weights = Vec::new();
+    for (vertex, &p) in positions.iter().enumerate() {
         let p = Vec3::from(p);
         let mut w = [0.0f32; 4];
         for (k, region) in soft.iter().take(3).enumerate() {
@@ -321,23 +339,59 @@ fn skin(mesh: &mut Mesh, soft: &[SoftRegion]) {
             w[k + 1] = inside * inside * free;
         }
         let soft_total: f32 = w[1..].iter().sum();
+        if weights.is_empty() {
+            if soft_total == 0.0 {
+                continue;
+            }
+            weights.reserve_exact(positions.len());
+            weights.resize(vertex, [1., 0., 0., 0.]);
+        }
         if soft_total > 1.0 {
             for v in &mut w[1..] {
                 *v /= soft_total;
             }
         }
         w[0] = 1.0 - w[1..].iter().sum::<f32>();
-        indices.push([0u16, 1, 2, 3]);
         weights.push(w);
+    }
+    if weights.is_empty() {
+        return false;
     }
     mesh.insert_attribute(
         Mesh::ATTRIBUTE_JOINT_INDEX,
-        VertexAttributeValues::Uint16x4(indices),
+        VertexAttributeValues::Uint16x4(vec![[0, 1, 2, 3]; weights.len()]),
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
+    true
 }
 
 impl Model {
+    #[cfg(test)]
+    pub(crate) fn rigid_for_test(meshes: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>) -> Self {
+        Self {
+            parts: meshes
+                .into_iter()
+                .map(|(mesh, material)| ModelPart {
+                    mesh,
+                    material,
+                    bounds: None,
+                    skinned: false,
+                })
+                .collect(),
+            soft: Vec::new(),
+        }
+    }
+
+    fn payload_bytes(&self, meshes: &Assets<Mesh>) -> usize {
+        self.parts
+            .iter()
+            .map(|part| {
+                let mesh = meshes.get(&part.mesh).expect("new model mesh");
+                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+            })
+            .sum()
+    }
+
     /// Spawn the model's meshes as children of an entity.
     pub fn attach(&self, parent: &mut ChildSpawnerCommands) {
         self.attach_scaled(parent, Vec3::ONE);
@@ -355,7 +409,7 @@ impl Model {
         let frame = commands.spawn(Transform::from_scale(scale)).id();
         commands.entity(parent).add_child(frame);
         let bones: Vec<Entity> = self
-            .1
+            .soft
             .iter()
             .map(|&(rest, give, facing)| {
                 let bone = commands
@@ -380,7 +434,7 @@ impl Model {
         joints.extend(&bones);
         let mut inverse = vec![Mat4::IDENTITY];
         inverse.extend(
-            self.1
+            self.soft
                 .iter()
                 .map(|&(rest, ..)| Mat4::from_translation(-rest)),
         );
@@ -388,24 +442,18 @@ impl Model {
             joints.push(frame);
             inverse.push(Mat4::IDENTITY);
         }
-        let skinned: Vec<Entity> = self
-            .0
-            .iter()
-            .enumerate()
-            .map(|(index, (mesh, material))| {
-                let mut entity = commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
-                    Transform::from_scale(scale),
-                ));
-                if let Some(Some(bounds)) = self.2.get(index) {
-                    entity.insert(*bounds);
-                }
-                let e = entity.id();
-                commands.entity(parent).add_child(e);
-                e
-            })
-            .collect();
+        let mut skinned = Vec::new();
+        for part in &self.parts {
+            let mut entity = commands.spawn(part.bundle(scale));
+            if let Some(bounds) = part.bounds {
+                entity.insert(bounds);
+            }
+            let id = entity.id();
+            commands.entity(parent).add_child(id);
+            if part.skinned {
+                skinned.push(id);
+            }
+        }
         commands.queue(move |world: &mut World| {
             let inverse_bindposes = world
                 .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
@@ -424,14 +472,10 @@ impl Model {
 
     /// Art-directed mesh proportions without changing the rig's joint lengths.
     pub(crate) fn attach_scaled(&self, parent: &mut ChildSpawnerCommands, scale: Vec3) {
-        for (index, (mesh, material)) in self.0.iter().enumerate() {
-            let mut entity = parent.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::from_scale(scale),
-            ));
-            if let Some(Some(bounds)) = self.2.get(index) {
-                entity.insert(*bounds);
+        for part in &self.parts {
+            let mut entity = parent.spawn(part.bundle(scale));
+            if let Some(bounds) = part.bounds {
+                entity.insert(bounds);
             }
         }
     }
@@ -456,7 +500,7 @@ pub(crate) struct Parts {
     /// Sheer fabric, seen through from both sides.
     pub sheer: Builder,
     pub accent: Option<Accent>,
-    /// Soft regions every mesh is skinned to.
+    /// Soft regions shared by the parts they influence.
     pub soft: Vec<SoftRegion>,
 }
 
@@ -474,19 +518,21 @@ impl Parts {
     ) -> Model {
         let mut model = Model::default();
         let soft = self.soft;
-        model.1 = soft
+        model.soft = soft
             .iter()
             .take(3)
             .map(|r| (r.center, r.give, r.facing))
             .collect();
         let mut add = |mesh: Option<Mesh>, material: Handle<StandardMaterial>| {
             if let Some(mut mesh) = mesh {
-                if !soft.is_empty() {
-                    skin(&mut mesh, &soft);
-                }
+                let skinned = !soft.is_empty() && skin(&mut mesh, &soft);
                 prepare_mesh(&mut mesh);
-                model.2.push(mesh.get_aabb());
-                model.0.push((meshes.add(mesh), material));
+                model.parts.push(ModelPart {
+                    bounds: mesh.get_aabb(),
+                    mesh: meshes.add(mesh),
+                    material,
+                    skinned,
+                });
             }
         };
         for (builder, material) in [
@@ -507,6 +553,9 @@ impl Parts {
         }
         if let Some(accent) = self.accent {
             add(self.glow.finish(), materials.glow(accent));
+        }
+        if !model.parts.iter().any(|part| part.skinned) {
+            model.soft.clear();
         }
         model
     }
@@ -620,7 +669,7 @@ impl CachedModel {
         // Parts::finish creates a unique strong handle for each mesh. The
         // cache owns one clone; entities and queued spawns own the others.
         // Render extraction retains mesh IDs/data, not another handle clone.
-        self.model.0.iter().any(|(mesh, _)| match mesh {
+        self.model.parts.iter().any(|part| match &part.mesh {
             Handle::Strong(owner) => Arc::strong_count(owner) > 1,
             Handle::Uuid(..) => false,
         })
@@ -666,7 +715,13 @@ impl PropLibrary {
     ) -> Vec<(String, Model)> {
         self.cache
             .iter()
-            .filter(|(_, entry)| entry.model.0.iter().any(|(h, _)| used.contains(&h.id())))
+            .filter(|(_, entry)| {
+                entry
+                    .model
+                    .parts
+                    .iter()
+                    .any(|part| used.contains(&part.mesh.id()))
+            })
             .map(|(key, entry)| (key.clone(), entry.model.clone()))
             .collect()
     }
@@ -682,9 +737,9 @@ impl PropLibrary {
             if let Some(cached) = self.cache.get_mut(key) {
                 self.clock += 1;
                 cached.last_used = self.clock;
-                assert_eq!(model.0.len(), cached.model.0.len());
-                for ((source, _), (target, _)) in model.0.iter().zip(&cached.model.0) {
-                    mapped.insert(source.id(), target.clone());
+                assert_eq!(model.parts.len(), cached.model.parts.len());
+                for (source, target) in model.parts.iter().zip(&cached.model.parts) {
+                    mapped.insert(source.mesh.id(), target.mesh.clone());
                 }
             }
         }
@@ -695,18 +750,10 @@ impl PropLibrary {
             if self.cache.contains_key(&key) {
                 continue;
             }
-            for (mesh, _) in &mut model.0 {
-                *mesh = mapped[&mesh.id()].clone();
+            for part in &mut model.parts {
+                part.mesh = mapped[&part.mesh.id()].clone();
             }
-            let payload_bytes = model
-                .0
-                .iter()
-                .map(|(h, _)| {
-                    let mesh = meshes.get(h).expect("imported model mesh");
-                    mesh.get_vertex_buffer_size()
-                        + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
-                })
-                .sum();
+            let payload_bytes = model.payload_bytes(meshes);
             self.clock += 1;
             self.payload_bytes += payload_bytes;
             self.cache.insert(
@@ -730,7 +777,7 @@ impl PropLibrary {
         let retained: std::collections::HashSet<_> = self
             .cache
             .values()
-            .flat_map(|entry| entry.model.0.iter().map(|(h, _)| h.id()))
+            .flat_map(|entry| entry.model.parts.iter().map(|part| part.mesh.id()))
             .collect();
         let obsolete: Vec<_> = meshes.ids().filter(|id| !retained.contains(id)).collect();
         for id in obsolete {
@@ -814,14 +861,7 @@ impl PropLibrary {
         let model = parts.finish_prepared(meshes, &self.materials, prepare_mesh);
         // Measure while the newly added meshes are still in main-world Assets.
         // RENDER_WORLD-only meshes leave that collection after extraction.
-        let payload_bytes = model
-            .0
-            .iter()
-            .map(|(handle, _)| {
-                let mesh = meshes.get(handle).expect("newly built model mesh");
-                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
-            })
-            .sum();
+        let payload_bytes = model.payload_bytes(meshes);
         if let Some(started) = started {
             let total_ms = started.elapsed().as_secs_f64() * 1000.0;
             eprintln!(

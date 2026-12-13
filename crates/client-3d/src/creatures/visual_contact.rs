@@ -212,8 +212,8 @@ impl Part {
         retain_triangles: bool,
     ) -> Self {
         let mut triangles = Vec::new();
-        for (handle, _) in &model.0 {
-            let mesh = retained_mesh(meshes, handle);
+        for part in &model.parts {
+            let mesh = retained_mesh(meshes, &part.mesh);
             let Some(VertexAttributeValues::Float32x3(points)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -555,11 +555,7 @@ mod tests {
             Mesh::ATTRIBUTE_POSITION,
             vec![[0.0, 0.0, 0.0], [0.1, -0.2, 0.0], [0.0, -0.2, 0.1]],
         );
-        let model = Model(
-            vec![(meshes.add(mesh), Handle::default())],
-            Vec::new(),
-            Vec::new(),
-        );
+        let model = Model::rigid_for_test(vec![(meshes.add(mesh), Handle::default())]);
         let scale = Vec3::new(1.1, 0.9, 1.2);
         let legacy = Part::from_model(vec![J::ArmL], &model, &mut meshes, scale, false);
         let study = Part::from_model(vec![J::ArmL], &model, &mut meshes, scale, true);

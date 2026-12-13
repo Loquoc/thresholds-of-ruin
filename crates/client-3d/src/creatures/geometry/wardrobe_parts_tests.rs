@@ -418,10 +418,10 @@ fn garment_positions(parts: Parts) -> Vec<Vec3> {
         &crate::props::PropMaterials::new(&mut materials),
     );
     model
-        .0
+        .parts
         .iter()
-        .flat_map(|(handle, _)| {
-            let mesh = meshes.get(handle).unwrap();
+        .flat_map(|part| {
+            let mesh = meshes.get(&part.mesh).unwrap();
             match mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
                 bevy::mesh::VertexAttributeValues::Float32x3(positions) => positions
                     .iter()
@@ -590,8 +590,8 @@ fn embroidered_skirts_use_narrow_threads_instead_of_coloring_whole_cloth_faces()
             &crate::props::PropMaterials::new(&mut materials),
         );
         let mut threads = 0;
-        for (handle, _) in &model.0 {
-            let mesh = meshes.get(handle).unwrap();
+        for part in &model.parts {
+            let mesh = meshes.get(&part.mesh).unwrap();
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -721,10 +721,10 @@ fn head_triangles(parts: Parts) -> Vec<[Vec3; 3]> {
         &crate::props::PropMaterials::new(&mut materials),
     );
     model
-        .0
+        .parts
         .iter()
-        .flat_map(|(handle, _)| {
-            let mesh = meshes.get(handle).unwrap();
+        .flat_map(|part| {
+            let mesh = meshes.get(&part.mesh).unwrap();
             let bevy::mesh::VertexAttributeValues::Float32x3(positions) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {

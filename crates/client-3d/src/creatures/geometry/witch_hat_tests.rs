@@ -152,8 +152,8 @@ fn witch_hat_hair_clears_actual_lining_and_preserves_uncovered_surface() {
                     &mut meshes,
                     &crate::props::PropMaterials::new(&mut materials),
                 );
-                for (handle, _) in model.0 {
-                    let mesh = meshes.get(&handle).unwrap();
+                for part in &model.parts {
+                    let mesh = meshes.get(&part.mesh).unwrap();
                     use bevy::mesh::VertexAttributeValues;
                     let Some(VertexAttributeValues::Float32x3(normals)) =
                         mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
@@ -516,7 +516,9 @@ fn witch_hat_finished_softened_mesh_keeps_the_ribbon_exposed() {
             &mut meshes,
             &crate::props::PropMaterials::new(&mut materials),
         );
-        let mesh = meshes.get(&model.0[0].0).expect("native matte hat mesh");
+        let mesh = meshes
+            .get(&model.parts[0].mesh)
+            .expect("native matte hat mesh");
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {

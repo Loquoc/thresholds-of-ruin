@@ -1619,10 +1619,10 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 .spawn((Transform::IDENTITY, Visibility::default()))
                 .id();
             kit.commands.entity(entity).with_children(|p| {
-                for (mesh, material) in &model.0 {
+                for part in &model.parts {
                     p.spawn((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material.clone()),
+                        Mesh3d(part.mesh.clone()),
+                        MeshMaterial3d(part.material.clone()),
                         Transform::IDENTITY,
                         bevy::camera::primitives::Aabb {
                             center: bevy::math::Vec3A::new(0.0, -0.4, 0.0),
@@ -1634,28 +1634,28 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             });
             kit.commands.entity(hips).add_child(entity);
             if thigh_following {
-                for (mesh, _) in &model.0 {
+                for part in &model.parts {
                     kit.rig
                         .hip_garments
                         .push(super::super::skirt_motion::Panel::new(
                             entity,
-                            mesh.clone(),
+                            part.mesh.clone(),
                             Vec3::ONE,
                             kit.meshes,
                         ));
                 }
             }
             if outerwear == outfit::outerwear::OuterwearAppearance::Apron {
-                for (mesh, _) in &model.0 {
+                for part in &model.parts {
                     kit.rig.aprons.push(super::super::apron::Panel::new(
                         entity,
-                        mesh.clone(),
+                        part.mesh.clone(),
                         kit.meshes,
                     ));
                 }
             }
             kit.rig.drapes.push((entity, Drape::Skirt(length)));
-            overlays.extend(model.0.iter().map(|(mesh, _)| (entity, mesh.clone())));
+            overlays.extend(model.parts.iter().map(|part| (entity, part.mesh.clone())));
             // Retained skirt surfaces and their outer apron must use exactly
             // the same stride/turn rotation, not different length responses.
             kit.rig.skirt_layers.push(entity);

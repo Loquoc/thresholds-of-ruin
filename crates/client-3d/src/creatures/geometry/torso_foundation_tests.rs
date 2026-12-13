@@ -348,7 +348,7 @@ fn closed_leather_vest_preserves_profile_and_seam_with_fewer_triangles() {
             let mut meshes = Assets::default();
             let palette = crate::props::PropMaterials::new(&mut Assets::default());
             let model = shell.finish(&mut meshes, &palette);
-            let mesh = meshes.get(&model.0[0].0).unwrap();
+            let mesh = meshes.get(&model.parts[0].mesh).unwrap();
             let Some(VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
