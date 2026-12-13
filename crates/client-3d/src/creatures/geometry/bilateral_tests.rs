@@ -88,8 +88,8 @@ fn asymmetric_biped_limbs_keep_their_authored_sides() {
 }
 
 /// Compare a second wearer in a warm library against an independent cold build.
-/// Both arms must get their own pose and exactly the requested geometry and color.
-fn check_upper_arms(first: Look, second: Look, shared: bool) {
+/// Each wearer must get its own pose and exactly the requested geometry and color.
+fn check_limbs(first: Look, second: Look, joints: [J; 2], shared: bool) {
     let (mut world, original, mut library, mut meshes) = spawn_one(&first);
     let parent = world.spawn(Transform::default()).id();
     let mut queue = bevy::ecs::world::CommandQueue::default();
@@ -102,7 +102,7 @@ fn check_upper_arms(first: Look, second: Look, shared: bool) {
     );
     queue.apply(&mut world);
     let (reference, cold, _, fresh) = spawn_one(&second);
-    for joint in [J::ArmL, J::ArmR] {
+    for joint in joints {
         let a = original.joint(joint).unwrap();
         let b = warm.joint(joint).unwrap();
         assert_ne!(a, b);
@@ -132,6 +132,42 @@ fn check_upper_arms(first: Look, second: Look, shared: bool) {
             second.key
         );
     }
+}
+
+fn check_upper_arms(first: Look, second: Look, shared: bool) {
+    check_limbs(first, second, [J::ArmL, J::ArmR], shared);
+}
+
+#[test]
+fn trouser_thigh_reuse_preserves_cut_pigment_and_accessories() {
+    let zombie = |hair, build, woman| {
+        Look::with_choice(
+            CreatureModel::Zombie,
+            17,
+            Some(Variant {
+                hair,
+                build,
+                woman,
+                ..default()
+            }),
+        )
+    };
+    let legs = [J::LegL, J::LegR];
+    let first = zombie(0, 1, false);
+    check_limbs(first.clone(), zombie(2, 1, false), legs, true);
+    check_limbs(zombie(0, 1, true), zombie(2, 1, true), legs, true);
+    check_limbs(first.clone(), zombie(0, 2, false), legs, false);
+    check_limbs(first.clone(), zombie(0, 1, true), legs, false);
+    let mut dyed = zombie(2, 1, false);
+    let mut outfit = Outfit::worn(&dyed);
+    outfit.legs = Legs::Trousers(Vec3::ONE);
+    dyed.outfit = Some(outfit);
+    check_limbs(first.clone(), dyed, legs, false);
+    let mut trimmed = zombie(2, 1, false);
+    let mut outfit = Outfit::worn(&trimmed);
+    outfit.trimmings.garter = Some(outfit::Garter::low_relief(Vec3::ONE));
+    trimmed.outfit = Some(outfit);
+    check_limbs(first, trimmed, legs, false);
 }
 
 #[test]

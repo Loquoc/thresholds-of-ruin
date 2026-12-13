@@ -1860,8 +1860,11 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertTrue(any(f"/sleeve/{side}/" in key for key in arms))
             self.assertFalse(any(line.startswith('3d_model_build_begin key="creature/Vampire:Vampire:')
                                  and line.endswith(('/arml"', '/armr"')) for line in lines))
-            self.assertTrue(any(key.endswith('/leg"') for key in zombie))
-            self.assertFalse(any(key.endswith(('/legr"', '/legl"')) for key in zombie))
+            thighs = [line for line in lines if line.startswith('3d_model_build_begin key="creature/trousers/')]
+            self.assertTrue(thighs)
+            self.assertEqual(len(thighs), len(set(thighs)), "shared trousers rebuilt in this crowd")
+            self.assertTrue(zombie)
+            self.assertFalse(any(key.endswith(('/leg"', '/legr"', '/legl"')) for key in zombie))
             barrels = [key for key in keys if key.endswith('/body"') and "/Unicorn:" in key]
             self.assertTrue(barrels)
             self.assertLessEqual(len(barrels), 3, "mane variants must share their underlying build")

@@ -2129,12 +2129,22 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
         boot,
         ..
     } = figure;
+    // Only plain cloth has no side-specific geometry or special material.
+    // For organic bipeds these are all the inputs to HumanoidBody's thigh
+    // (including its optional muscle contour), the fabric ease and the dye.
+    let trousers =
+        (trousered && !kit.ghost && !blocky && !furry && outfit.trimmings.garter.is_none()).then(
+            || {
+                let cut = [b, body.profile.muscle].map(f32::to_bits);
+                let pigment = pants.to_array().map(f32::to_bits);
+                format!("creature/trousers/{}/{cut:x?}/{pigment:x?}", body.woman)
+            },
+        );
     for (side, leg, shin, foot) in [
         (1.0f32, J::LegL, J::ShinL, J::FootL),
         (-1.0, J::LegR, J::ShinR, J::FootR),
     ] {
-        let thigh_key = limb_key("leg", side, furry || outfit.trimmings.garter.is_some());
-        let thigh = kit.joint(leg, hips, body.leg_root(side), &thigh_key, |p| {
+        let build = |p: &mut Parts| {
             if blocky {
                 stone(
                     &mut p.matte,
@@ -2168,7 +2178,14 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             if let Some(garter) = outfit.trimmings.garter.filter(|_| side > 0.0 && !blocky) {
                 accessory_parts::garter(p, garter, b);
             }
-        });
+        };
+        let root = body.leg_root(side);
+        let thigh = if let Some(key) = &trousers {
+            kit.shared_joint(leg, hips, root, JointSource::Frequent(key.clone()), build)
+        } else {
+            let key = limb_key("leg", side, furry || outfit.trimmings.garter.is_some());
+            kit.joint(leg, hips, root, &key, build)
+        };
         let shin_key = limb_key(
             "shin",
             side,
