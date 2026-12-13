@@ -6,6 +6,7 @@
 
 mod contact_field;
 mod differential;
+mod packet;
 mod partition;
 mod refinement;
 mod surface;
@@ -34,7 +35,7 @@ fn uniform_cell(mut value: impl FnMut(usize) -> f32) -> bool {
 pub enum Shape {
     /// An ellipsoid: centre and radii.
     Ellipsoid(Vec3, Vec3),
-    /// A capsule from a to b with radii at each end.
+    /// A capsule from a to b. Coincident ends form the larger sphere.
     Capsule(Vec3, Vec3, f32, f32),
     /// A horizontal rounded ring: center, major/minor radii and Z stretch.
     Torus(Vec3, Vec2, f32),
@@ -91,7 +92,14 @@ impl Shape {
     /// to the slope bound and a stretched torus scales its depth axis.
     fn bounds(self, center: Vec3, radius: f32) -> Option<(f32, f32)> {
         let slope = match self {
-            Shape::Capsule(a, b, ra, rb) => 1.0 + (rb - ra).abs() / a.distance(b).max(1e-6),
+            Shape::Capsule(a, b, ra, rb) => {
+                let length = a.distance(b);
+                if length == 0.0 {
+                    1.0
+                } else {
+                    1.0 + (rb - ra).abs() / length
+                }
+            }
             Shape::Beyond(..) => 1.0,
             Shape::Ellipsoid(origin, r) => {
                 return Self::ellipsoid_bounds(center - origin, r, radius)
@@ -280,24 +288,21 @@ impl Sculpt {
 
     /// How open the surface is at `p`: 1 in the open, lower in creases.
     fn occlusion(&self, p: Vec3, n: Vec3, near: &[usize]) -> f32 {
-        let distance = |q: Vec3| self.distance_among(q, near.iter().map(|&i| &self.steps[i]));
+        let samples = [(0.008f32, 1.0f32), (0.018, 0.6), (0.035, 0.35)];
+        let [a, b, c] = samples.map(|(h, _)| p + n * h);
         let mut occ = 0.0;
-        for (h, w) in [(0.008f32, 1.0f32), (0.018, 0.6), (0.035, 0.35)] {
-            occ += (h - distance(p + n * h)).max(0.0) / h * w;
+        for ((h, w), d) in samples.into_iter().zip(self.distances([a, b, c, c], near)) {
+            occ += (h - d).max(0.0) / h * w;
         }
         // Runtime lighting supplies directional shade; bake only local creases.
         (1.0 - occ * 0.32).clamp(0.55, 1.0)
     }
 
     fn normal(&self, p: Vec3, near: &[usize]) -> Vec3 {
-        let distance = |q: Vec3| self.distance_among(q, near.iter().map(|&i| &self.steps[i]));
-        let e = 0.0015;
-        Vec3::new(
-            distance(p + Vec3::X * e) - distance(p - Vec3::X * e),
-            distance(p + Vec3::Y * e) - distance(p - Vec3::Y * e),
-            distance(p + Vec3::Z * e) - distance(p - Vec3::Z * e),
-        )
-        .normalize_or(Vec3::Y)
+        let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| axis * 0.0015);
+        let [xp, yp, zp, _] = self.distances([p + x, p + y, p + z, p + z], near);
+        let [xm, ym, zm, _] = self.distances([p - x, p - y, p - z, p - z], near);
+        Vec3::new(xp - xm, yp - ym, zp - zm).normalize_or(Vec3::Y)
     }
 
     /// Mesh the surface inside `min`..`max` at `step` spacing with surface
@@ -355,6 +360,9 @@ impl Sculpt {
                             let row = &mut field[index(x, j, k)..index(end_x, j, k)];
                             if let Some(bound) = settled {
                                 row.fill(bound);
+                            } else if row.len() == 4 {
+                                let points = std::array::from_fn(|i| at(x + i, j, k));
+                                row.copy_from_slice(&self.distances(points, &steps));
                             } else {
                                 for (i, sample) in row.iter_mut().enumerate() {
                                     *sample = self.distance_among(
