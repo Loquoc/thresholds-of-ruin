@@ -304,8 +304,14 @@ and stops it on exit. Other options:
   inline. In the stage timings, constraint setup counts toward contact time.
 - `TOR_3D_CURSORS=DIR` saves the cursor icons, enlarged, for inspection
 - `TOR_3D_PROFILE_BUILD=1` enables local startup timings for model cache misses
-  and scene construction phases, plus live/idle model-cache payload and evictions;
-  ordinary runs keep this profiling disabled
+  and scene construction phases, plus live/idle model-cache payload and evictions.
+  The background character generator shares unpainted surfaces across matching
+  ordered sculpts, grids and vertex placement modes. It applies each wearer's
+  pigment, coverage cuts and transforms on emission. The 128 MiB idle worker
+  budget includes up to 128 surfaces using at most 32 MiB on desktop or 8 MiB
+  on Android. `3d_sdf_reuse` reports each hit and retained surface bytes.
+  `3d_sdf_mesh` times sampling on misses and `3d_sdf_emit` separates lookup
+  or sampling from painting and triangle emission. Profiling is off by default.
 - CPU construction comparisons use `python scripts/perf_compare.py BASE --case models`
   from the repository root. Both revisions must contain the versioned `model_bench`
   example and its validator. Three fixed compositions each produce three cold/warm

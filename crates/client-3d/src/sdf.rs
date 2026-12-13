@@ -8,9 +8,12 @@ mod contact_field;
 mod differential;
 mod partition;
 mod refinement;
+mod surface;
 use crate::props::Builder;
 use bevy::prelude::*;
 pub(crate) use contact_field::ContactField;
+pub(crate) use surface::SurfaceCache;
+use surface::{Surface, SurfaceVertex};
 
 // Reject uniform cells before materializing their eight corner distances.
 // NaN must remain non-uniform, exactly as all(> 0) || all(<= 0).
@@ -533,6 +536,67 @@ impl Sculpt {
         coverage: Option<&dyn Fn(Vec3) -> bool>,
         keep_region: Option<bool>,
     ) {
+        let started = crate::props::profile_builds().then(std::time::Instant::now);
+        let surface = match &b.surfaces {
+            Some(cache) => cache.sample(self, min, max, sampling),
+            None => std::sync::Arc::new(self.sample_surface(min, max, sampling)),
+        };
+        let sampled = started.map(|time| time.elapsed());
+        // Pigment and cut boundaries belong to this particular wearer. Paint
+        // each final vertex once, plus fresh samples on split edges below.
+        let pigments: Vec<_> = surface
+            .vertices
+            .iter()
+            .map(|v| paint(v.position, v.normal))
+            .collect();
+        for &indices in &surface.faces {
+            let tri = indices.map(|index| surface.vertices[index]);
+            if let Some(region) = coverage {
+                let input = tri.map(|v| partition::Vertex {
+                    position: v.position,
+                    sample: v.position,
+                    normal: v.normal,
+                    shade: v.shade,
+                });
+                if let Some(pieces) = partition::split(input, region) {
+                    for face in pieces {
+                        if keep_region.is_some_and(|keep| region(face[0].sample) != keep) {
+                            continue;
+                        }
+                        b.tri_smooth_shaded(
+                            face.map(|v| v.position),
+                            face.map(|v| v.normal),
+                            face.map(|v| paint(v.sample, v.normal)),
+                            face.map(|v| v.shade),
+                        );
+                    }
+                    continue;
+                }
+            }
+            if let (Some(region), Some(keep)) = (coverage, keep_region) {
+                if region(tri[0].position) != keep {
+                    continue;
+                }
+            }
+            // Preserve the existing triangle order and winding. Pigment
+            // remains sRGB and occlusion remains linear until upload.
+            b.tri_smooth_shaded(
+                tri.map(|v| v.position),
+                tri.map(|v| v.normal),
+                indices.map(|index| pigments[index]),
+                tri.map(|v| v.shade),
+            );
+        }
+        if let (Some(start), Some(sample)) = (started, sampled) {
+            eprintln!(
+                "3d_sdf_emit sample_ms={:.3} emission_ms={:.3}",
+                sample.as_secs_f64() * 1000.0,
+                (start.elapsed() - sample).as_secs_f64() * 1000.0
+            );
+        }
+    }
+
+    fn sample_surface(&self, min: Vec3, max: Vec3, sampling: Sampling) -> Surface {
         // Align once. A symmetric retry reuses the exact same grid rather than
         // rounding its already aligned bounds a second time.
         let (min, step) = if sampling.placement == VertexPlacement::Analytic {
@@ -566,23 +630,16 @@ impl Sculpt {
         // edge crossings.
         let cells = (nx - 1, ny - 1, nz - 1);
         let cell = |i: usize, j: usize, k: usize| (k * cells.1 + j) * cells.0 + i;
-        // Empty cells carry only an index. Positions and their exact painted
+        // Empty cells carry only an index. Positions and their geometric
         // attributes live once in a dense surface list, shared by every face.
         // A surface-net vertex normally belongs to several triangles; repeating
         // six normal samples and three occlusion samples for each corner
         // repeats identical distance work during first-use construction.
-        #[derive(Clone, Copy)]
-        struct SurfaceVertex {
-            position: Vec3,
-            normal: Vec3,
-            pigment: Vec3,
-            shade: f32,
-        }
         let mut grid_vertex = vec![usize::MAX; cells.0 * cells.1 * cells.2];
         let mut vertex: Vec<SurfaceVertex> = Vec::new();
         // Profiling-only substage clocks. They do not alter sampling, painting
         // order or geometry, and their overhead belongs to instrumented runs.
-        let mut surface_cost = [std::time::Duration::ZERO; 7];
+        let mut surface_cost = [std::time::Duration::ZERO; 6];
         let checkpoint = |clock: &mut Option<std::time::Instant>,
                           cost: &mut std::time::Duration| {
             if let Some(previous) = clock {
@@ -629,7 +686,7 @@ impl Sculpt {
                         continue;
                     }
                     let d = CORNERS.map(|(a, b2, c)| field[index(i + a, j + b2, k + c)]);
-                    checkpoint(&mut surface_clock, &mut surface_cost[5]);
+                    checkpoint(&mut surface_clock, &mut surface_cost[4]);
                     let mut sum = Vec3::ZERO;
                     let mut n = 0.0;
                     for (a, c) in EDGES {
@@ -671,27 +728,24 @@ impl Sculpt {
                     checkpoint(&mut surface_clock, &mut surface_cost[1]);
                     let normal = self.normal(position, &steps.0);
                     checkpoint(&mut surface_clock, &mut surface_cost[2]);
-                    let pigment = paint(position, normal);
-                    checkpoint(&mut surface_clock, &mut surface_cost[3]);
                     let shade = self.occlusion(position, normal, &steps.1);
-                    checkpoint(&mut surface_clock, &mut surface_cost[4]);
+                    checkpoint(&mut surface_clock, &mut surface_cost[3]);
                     grid_vertex[cell(i, j, k)] = vertex.len();
                     vertex.push(SurfaceVertex {
                         position,
                         normal,
-                        pigment,
                         shade,
                     });
-                    checkpoint(&mut surface_clock, &mut surface_cost[6]);
+                    checkpoint(&mut surface_clock, &mut surface_cost[5]);
                 }
             }
         }
-        checkpoint(&mut surface_clock, &mut surface_cost[5]);
-        // Includes crossing extraction, normals, pigment and sculpt occlusion.
+        checkpoint(&mut surface_clock, &mut surface_cost[4]);
+        // Includes crossing extraction, normals and sculpt occlusion.
         let surface_done = profile_started.map(|time| time.elapsed());
         if profile_started.is_some() {
             let ms = surface_cost.map(|time| time.as_secs_f64() * 1000.0);
-            eprintln!("3d_sdf_surface vertices={} crossing_ms={:.3} nearby_projection_ms={:.3} normal_ms={:.3} paint_ms={:.3} occlusion_ms={:.3} scan_ms={:.3} append_ms={:.3} cells={}", vertex.len(), ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], cells.0 * cells.1 * cells.2);
+            eprintln!("3d_sdf_surface vertices={} crossing_ms={:.3} nearby_projection_ms={:.3} normal_ms={:.3} occlusion_ms={:.3} scan_ms={:.3} append_ms={:.3} cells={}", vertex.len(), ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], cells.0 * cells.1 * cells.2);
         }
         // A quad across every grid edge that crosses the surface, joining the
         // four cells around it.
@@ -815,17 +869,13 @@ impl Sculpt {
                     }
                     // A numerical slope can resolve a hard seam that makes
                     // analytic placement fold a face. Try the same grid once.
-                    self.mesh_sampled(
-                        b,
+                    return self.sample_surface(
                         min,
                         max,
                         Sampling {
                             step,
                             placement: VertexPlacement::Symmetric,
                         },
-                        paint,
-                        coverage,
-                        keep_region,
                     );
                 } else {
                     if crate::props::profile_builds() {
@@ -835,20 +885,15 @@ impl Sculpt {
                     }
                     // Two projected attempts at most, then a nonprojected fine
                     // mesh. Failed attempts never emit partial geometry.
-                    self.mesh_sampled(
-                        b,
+                    return self.sample_surface(
                         min,
                         max,
                         Sampling {
                             step: step * 0.25,
                             placement: VertexPlacement::Average,
                         },
-                        paint,
-                        coverage,
-                        keep_region,
                     );
                 }
-                return;
             }
             for (index, &position) in points.iter().enumerate() {
                 if index < vertex.len() && position == vertex[index].position {
@@ -858,7 +903,6 @@ impl Sculpt {
                 let sampled = SurfaceVertex {
                     position,
                     normal,
-                    pigment: paint(position, normal),
                     shade: self.occlusion(position, normal, &all),
                 };
                 if index < vertex.len() {
@@ -868,50 +912,12 @@ impl Sculpt {
                 }
             }
         }
-        for indices in faces {
-            let tri = indices.map(|index| vertex[index]);
-            if let Some(region) = coverage {
-                let input = tri.map(|v| partition::Vertex {
-                    position: v.position,
-                    sample: v.position,
-                    normal: v.normal,
-                    shade: v.shade,
-                });
-                if let Some(pieces) = partition::split(input, region) {
-                    for face in pieces {
-                        if keep_region.is_some_and(|keep| region(face[0].sample) != keep) {
-                            continue;
-                        }
-                        b.tri_smooth_shaded(
-                            face.map(|v| v.position),
-                            face.map(|v| v.normal),
-                            face.map(|v| paint(v.sample, v.normal)),
-                            face.map(|v| v.shade),
-                        );
-                    }
-                    continue;
-                }
-            }
-            if let (Some(region), Some(keep)) = (coverage, keep_region) {
-                if region(tri[0].position) != keep {
-                    continue;
-                }
-            }
-            // Preserve the existing triangle order and winding. Pigment
-            // remains sRGB and occlusion remains linear until upload.
-            b.tri_smooth_shaded(
-                tri.map(|v| v.position),
-                tri.map(|v| v.normal),
-                tri.map(|v| v.pigment),
-                tri.map(|v| v.shade),
-            );
-        }
         if let (Some(started), Some(field_done), Some(surface_done)) =
             (profile_started, field_done, surface_done)
         {
             let elapsed = started.elapsed();
             eprintln!(
-                "3d_sdf_mesh grid={nx}x{ny}x{nz} samples={} steps={} surface_vertices={} step={step:.5} field_ms={:.3} surface_ms={:.3} emission_ms={:.3} total_ms={:.3}",
+                "3d_sdf_mesh grid={nx}x{ny}x{nz} samples={} steps={} surface_vertices={} step={step:.5} field_ms={:.3} surface_ms={:.3} topology_ms={:.3} total_ms={:.3}",
                 field.len(),
                 self.steps.len(),
                 vertex.len(),
@@ -920,6 +926,10 @@ impl Sculpt {
                 (elapsed - surface_done).as_secs_f64() * 1000.0,
                 elapsed.as_secs_f64() * 1000.0,
             );
+        }
+        Surface {
+            vertices: vertex.into_boxed_slice(),
+            faces: faces.into_boxed_slice(),
         }
     }
 }

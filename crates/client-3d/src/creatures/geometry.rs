@@ -953,9 +953,9 @@ impl Kit<'_, '_, '_> {
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
         debug_assert!(!self.ghost);
+        let surfaces = self.library.surfaces.clone();
         let parts = || {
-            let mut parts = Parts::default();
-            parts.soften();
+            let mut parts = Parts::creature(surfaces);
             build(&mut parts);
             parts
         };
@@ -1045,7 +1045,7 @@ impl Kit<'_, '_, '_> {
         build: impl FnOnce(&mut Parts),
         prepare_mesh: impl Fn(&mut Mesh),
     ) -> Model {
-        let soft = true;
+        let surfaces = self.library.surfaces.clone();
         // A phantom's face and hair stay solid, as on its sheet, so its
         // hair can never show through its face; the rest is translucent.
         // Long hair hangs as its own part, and stays solid with the head.
@@ -1062,10 +1062,7 @@ impl Kit<'_, '_, '_> {
             ),
             self.meshes,
             || {
-                let mut p = Parts::default();
-                if soft {
-                    p.soften();
-                }
+                let mut p = Parts::creature(surfaces);
                 build(&mut p);
                 if ghost {
                     p.ghostify();

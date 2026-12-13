@@ -125,7 +125,16 @@ impl Figure {
         self.bare_arms && self.look.equipment.shirt.is_none()
     }
 
+    #[cfg(test)]
     pub(super) fn resolve(body: HumanoidBody, look: &Look) -> Self {
+        Self::resolve_with_surfaces(body, look, None)
+    }
+
+    fn resolve_with_surfaces(
+        body: HumanoidBody,
+        look: &Look,
+        surfaces: Option<crate::sdf::SurfaceCache>,
+    ) -> Self {
         let l = look.clone();
         let style = l.style;
         let fem = body.woman;
@@ -198,6 +207,7 @@ impl Figure {
             && !furry
         {
             let mut support = Builder::default();
+            support.surfaces = surfaces;
             if trousered {
                 trouser_leg(&mut support, body.shin, b, true, pants);
             } else {
@@ -332,7 +342,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         .rig
         .humanoid
         .expect("biped anatomy resolved before generation");
-    let figure = Figure::resolve(body, look);
+    let figure = Figure::resolve_with_surfaces(body, look, kit.library.surfaces.clone());
     let &Figure { body, outfit, .. } = &figure;
     kit.rig.scalp_exposed = matches!(outfit.head, Headwear::Bare | Headwear::HoodDown(_));
     let trailing = look.style.trailing_ghost();

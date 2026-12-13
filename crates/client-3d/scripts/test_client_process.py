@@ -1854,6 +1854,11 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(uploads["allocator_ms"]["max_ms"], report["pipeline_ms"]["assets"]["max_ms"])
         if check_shared:
             lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
+            reused = [line for line in lines if line.startswith("3d_sdf_reuse ")]
+            self.assertTrue(any("projected=false" in line for line in reused),
+                            "share unpainted surface nets across character appearances")
+            self.assertTrue(any("projected=true" in line for line in reused),
+                            "reuse refined surfaces without repeating projection")
             keys = [line for line in lines if line.startswith('3d_model_build_begin key="creature/equine/')]
             zombie = [line for line in lines if line.startswith('3d_model_build_begin key="creature/Zombie:Zombie:')]
             arms = [line for line in lines if line.startswith('3d_model_build_begin key="creature/upper-arm/')]

@@ -567,6 +567,17 @@ impl Parts {
         ]
     }
 
+    pub(crate) fn creature(surfaces: Option<crate::sdf::SurfaceCache>) -> Self {
+        let mut parts = Self::default();
+        parts.soften();
+        if let Some(cache) = surfaces {
+            for builder in parts.all_builders_mut() {
+                builder.surfaces = Some(cache.clone());
+            }
+        }
+        parts
+    }
+
     /// Soft, finely tessellated shading for organic forms.
     pub(crate) fn soften(&mut self) {
         for b in self.all_builders_mut() {
@@ -633,6 +644,7 @@ struct CacheUsage {
 pub struct PropLibrary {
     pub materials: PropMaterials,
     worker: bool,
+    pub(crate) surfaces: Option<crate::sdf::SurfaceCache>,
     cache: HashMap<String, CachedModel>,
     ascent_heights: HashMap<crate::cave::CaveSurface, f32>,
     payload_bytes: usize,
@@ -733,6 +745,7 @@ impl PropLibrary {
         Self {
             materials,
             worker: false,
+            surfaces: None,
             cache: HashMap::new(),
             ascent_heights: HashMap::new(),
             payload_bytes: 0,
@@ -745,6 +758,7 @@ impl PropLibrary {
     pub(crate) fn worker(materials: PropMaterials) -> Self {
         Self {
             worker: true,
+            surfaces: Some(default()),
             ..Self::new(materials)
         }
     }
@@ -832,13 +846,18 @@ impl PropLibrary {
         self.payload_bytes += payload_bytes;
         // Below these total bounds the idle subset cannot exceed its budget.
         // Avoid scanning the growing cache on every ordinary startup insertion.
-        if self.payload_bytes > WARM_PAYLOAD_LIMIT || self.cache.len() > WARM_MODEL_LIMIT {
+        if self.payload_bytes > self.warm_limit() || self.cache.len() > WARM_MODEL_LIMIT {
             self.trim();
         }
         model
     }
 
+    fn warm_limit(&self) -> usize {
+        WARM_PAYLOAD_LIMIT.saturating_sub(self.surfaces.as_ref().map_or(0, |cache| cache.bytes()))
+    }
+
     fn trim(&mut self) -> CacheUsage {
+        let limit = self.warm_limit();
         self.clock += 1;
         let mut usage = CacheUsage {
             evicted_models: self.evicted_models,
@@ -856,7 +875,7 @@ impl PropLibrary {
                 usage.warm_payload_bytes += entry.payload_bytes;
             }
         }
-        if usage.warm_payload_bytes > WARM_PAYLOAD_LIMIT || usage.warm_models > WARM_MODEL_LIMIT {
+        if usage.warm_payload_bytes > limit || usage.warm_models > WARM_MODEL_LIMIT {
             let mut idle: Vec<_> = self
                 .cache
                 .iter()
@@ -864,8 +883,8 @@ impl PropLibrary {
                 .map(|(key, entry)| (key, entry, false))
                 .collect();
             idle.sort_unstable_by_key(|&(key, entry, _)| (entry.last_used, key));
-            // Reserve at most a quarter of each existing idle limit for the
-            // newest shared sources. This is a preference, never a pin.
+            // Finished shared parts keep their quarter of the original budget.
+            // Charge unpainted surfaces against ordinary idle entries first.
             if self.worker {
                 let mut remaining = WARM_PAYLOAD_LIMIT / 4;
                 for (_, entry, protected) in idle
@@ -883,9 +902,7 @@ impl PropLibrary {
             // Clone keys only for entries we actually evict.
             let mut victims = Vec::new();
             for (key, entry, protected) in idle {
-                if usage.warm_payload_bytes <= WARM_PAYLOAD_LIMIT
-                    && usage.warm_models <= WARM_MODEL_LIMIT
-                {
+                if usage.warm_payload_bytes <= limit && usage.warm_models <= WARM_MODEL_LIMIT {
                     break;
                 }
                 if !protected {
@@ -2131,6 +2148,7 @@ fn next_thread_ring(rings: &[Vec<(Vec3, Vec3)>], first: usize, radius: f32) -> u
 /// Triangles with artist-authored sRGB per-vertex colour.
 /// Convert to Bevy's linear PBR colour space only when uploading the mesh.
 pub(crate) struct Builder {
+    pub(crate) surfaces: Option<crate::sdf::SurfaceCache>,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
@@ -2148,6 +2166,7 @@ pub(crate) struct Builder {
 impl Default for Builder {
     fn default() -> Self {
         Self {
+            surfaces: None,
             positions: Vec::new(),
             normals: Vec::new(),
             colors: Vec::new(),
@@ -2286,6 +2305,7 @@ impl Builder {
     /// frame, detail or shading settings. Its triangles can be absorbed intact.
     pub(crate) fn empty_like(&self) -> Self {
         Self {
+            surfaces: self.surfaces.clone(),
             xf: self.xf,
             res: self.res,
             sides_mul: self.sides_mul,
@@ -2322,6 +2342,7 @@ impl Builder {
             shade: f32,
         }
         let mut result = Self {
+            surfaces: self.surfaces,
             xf: self.xf,
             res: self.res,
             sides_mul: self.sides_mul,
