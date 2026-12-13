@@ -2969,7 +2969,7 @@ evidence doesn't show whether other reuse paths have unchecked work counters.
 ## Keyed rules draws and seed-dependent tests
 
 Keying rules draws by owner changed every random outcome for a given seed, as
-the maintainer approved. Five tests failed afterwards because each one depended
+the maintainer approved. Nine tests failed afterwards because each one depended
 on where the old shared sequence happened to land, not on a contract. These are
 stale tests, not production defects:
 
@@ -2984,6 +2984,14 @@ stale tests, not production defects:
   The test now accepts either landed outcome and asserts each exactly. The
   absorbed case stays pinned by
   `sequence_rider_zero_post_protection_primary_damage_still_qualifies`.
+- Two paid-ability tests predicted the caster's roll from the game seed; they
+  now read the caster's stream.
+- A nutrition-trigger test expected a second actor to continue the first
+  actor's draws; both actors' streams now start at the same anchor.
+- A combat-diagnostics test required every record to have trace steps. The new
+  rolls led an AI to Brace for Impact, a checkless self effect that rolls
+  nothing; the [arena guide](arena.md) documents such records. The test now
+  allows an empty trace only for a self effect.
 
 Process tests that predicted exact rolls from a seed whose first SplitMix word
 was zero now find their anchor seed with an independent Python oracle

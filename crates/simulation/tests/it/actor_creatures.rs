@@ -599,7 +599,7 @@ fn expected_attack(game: &Game) -> tor_simulation::abilities::Outcome {
     tor_simulation::abilities::resolve(
         plan.resolution().unwrap(),
         &snapshot,
-        &mut game.seed(),
+        &mut game.draw_state(tor_simulation::DrawOwner::Actor(ActorId(1))),
         &mut (),
     )
     .unwrap()

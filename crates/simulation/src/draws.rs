@@ -119,6 +119,27 @@ fn start(root: u64, owner: DrawOwner) -> u64 {
     crate::dice::random_word(&mut hash)
 }
 
+impl crate::Game {
+    /// An owner's current rules draw stream state, for tools and tests that
+    /// replay a roll.
+    pub fn draw_state(&self, owner: DrawOwner) -> u64 {
+        self.draws.stream(owner)
+    }
+}
+
+#[cfg(test)]
+impl crate::Game {
+    /// Set `actor`'s draw stream to `state`, as if its draws had reached it.
+    pub(crate) fn pin_draws(&mut self, actor: ActorId, state: u64) {
+        self.draws.store(DrawOwner::Actor(actor), state);
+    }
+
+    /// `actor`'s current draw stream state.
+    pub(crate) fn draw_stream(&self, actor: ActorId) -> u64 {
+        self.draws.stream(DrawOwner::Actor(actor))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,26 +201,5 @@ mod tests {
         // A saved stream at its start is not canonical.
         assert!(Draws::from_parts(5, [(owner, untouched.stream(owner))]).is_none());
         assert!(Draws::from_parts(5, [(owner, 1), (owner, 2)]).is_none());
-    }
-}
-
-impl crate::Game {
-    /// An owner's current rules draw stream state, for tools and tests that
-    /// replay a roll.
-    pub fn draw_state(&self, owner: DrawOwner) -> u64 {
-        self.draws.stream(owner)
-    }
-}
-
-#[cfg(test)]
-impl crate::Game {
-    /// Set `actor`'s draw stream to `state`, as if its draws had reached it.
-    pub(crate) fn pin_draws(&mut self, actor: ActorId, state: u64) {
-        self.draws.store(DrawOwner::Actor(actor), state);
-    }
-
-    /// `actor`'s current draw stream state.
-    pub(crate) fn draw_stream(&self, actor: ActorId) -> u64 {
-        self.draws.stream(DrawOwner::Actor(actor))
     }
 }

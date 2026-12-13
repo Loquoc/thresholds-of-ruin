@@ -423,6 +423,13 @@ fn simultaneous_enrolled_actors_resolve_in_stable_actor_order() {
     let mut game = game(ZERO_WORD_SEED, 0, 0);
     game.configure_nutrition(ActorId(3), NutritionRequirement::Required)
         .unwrap();
+    // Each actor rolls from its own stream; start both at the zero-word anchor.
+    let mut game = edit(&game, |snapshot, _| {
+        snapshot["draws"]["streams"] = json!([
+            [{"kind": "actor", "id": 2}, ZERO_WORD_SEED],
+            [{"kind": "actor", "id": 3}, ZERO_WORD_SEED]
+        ]);
+    });
     until(&mut game, 100);
     let effects: Vec<_> = game
         .combat_events()
@@ -444,11 +451,13 @@ fn simultaneous_enrolled_actors_resolve_in_stable_actor_order() {
     assert_eq!(effects, vec![ActorId(2), ActorId(3)]);
     assert_eq!(record(&game, 2)["conditions"][0]["remaining"], 1100);
     assert_eq!(record(&game, 3)["conditions"][0]["remaining"], 1100);
-    assert_eq!(
-        rng(&game),
-        GAMMA.wrapping_mul(3),
-        "two chance/duration pairs in ActorId order"
-    );
+    for actor in [2, 3] {
+        assert_eq!(
+            game.draw_state(tor_simulation::DrawOwner::Actor(ActorId(actor))),
+            ZERO_WORD_SEED.wrapping_add(GAMMA.wrapping_mul(2)),
+            "one chance/duration pair for actor {actor}"
+        );
+    }
     assert_eq!(record(&game, 1)["nutrition"], json!({"kind":"exempt"}));
 }
 
