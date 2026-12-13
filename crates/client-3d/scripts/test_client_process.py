@@ -2223,6 +2223,11 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(first["phases"][0], 0)
         self.assertGreater(first["shadow_keys"], 0, "first pose must have shadow pipelines")
         self.assertGreater(first["model_materials"], 0, "first pose must use the final model shader")
+        self.assertAlmostEqual(first["lead_yaw"], -0.45, delta=0.02, msg="first pose faces the camera")
+        self.assertGreater(first["mesh_count"], 0, "attribute first uploads to their own frame")
+        for stage in ("main", "extract", "assets", "render"):
+            self.assertGreater(first["pipeline_ms"][stage], 0)
+        self.assertTrue(any(s["mesh_count"] < first["mesh_count"] for s in samples if s["family"] == 0))
         self.assertFalse(any(s["held"] for s in samples))
         self.assertTrue(any(s["gap_ms"] for s in samples))
         if "device_type: Cpu" not in log:

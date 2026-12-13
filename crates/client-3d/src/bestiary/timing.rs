@@ -2,6 +2,10 @@
 //! These intervals include CPU and GPU waits. They cannot tell us which
 //! frames the operating system compositor actually displayed.
 use super::{Anim, Lineup, Move};
+use crate::{
+    creatures::{MotionProfile, Rig, J},
+    frame_stats::pipeline,
+};
 use bevy::{
     prelude::*,
     render::{Extract, ExtractSchedule, Render, RenderApp, RenderSet},
@@ -13,12 +17,16 @@ struct Sample {
     previous: Option<Instant>,
     step_ms: f64,
     held: bool,
+    lead_yaw: Option<f32>,
+    motion_ms: [f64; 4],
     model_materials: usize,
     family: Option<usize>,
     phases: Vec<Option<f32>>,
 }
 
 pub(super) fn install(app: &mut App) {
+    pipeline::install(app);
+    app.init_resource::<MotionProfile>();
     app.sub_app_mut(RenderApp)
         .init_resource::<Sample>()
         .add_systems(ExtractSchedule, sample)
@@ -28,11 +36,20 @@ pub(super) fn install(app: &mut App) {
 fn sample(
     time: Extract<Res<Time<Virtual>>>,
     lineup: Extract<Res<Lineup>>,
-    actors: Extract<Query<&Anim>>,
+    actors: Extract<Query<(&Anim, &Rig)>>,
+    joints: Extract<Query<&Transform>>,
+    motion: Extract<Res<MotionProfile>>,
     models: Extract<Query<&MeshMaterial3d<crate::surface::ModelMaterial>>>,
     mut sample: ResMut<Sample>,
 ) {
     sample.family = lineup.shown;
+    sample.motion_ms = motion.phases.map(|d| d.as_secs_f64() * 1000.0);
+    sample.lead_yaw = lineup
+        .group
+        .first()
+        .and_then(|&actor| actors.get(actor).ok()?.1.joint(J::Lift))
+        .and_then(|lift| joints.get(lift).ok())
+        .map(|t| t.rotation.to_euler(EulerRot::YXZ).0);
     sample.model_materials = models.iter().len();
     sample.held = time.is_paused();
     sample.step_ms = time.delta().as_secs_f64() * 1000.0;
@@ -40,14 +57,18 @@ fn sample(
     for actor in &lineup.group {
         sample
             .phases
-            .push(match actors.get(*actor).ok().and_then(|a| a.action) {
+            .push(match actors.get(*actor).ok().and_then(|(a, _)| a.action) {
                 Some((Move::Jump, phase)) => Some(phase),
                 _ => None,
             });
     }
 }
 
-fn report(mut sample: ResMut<Sample>, shadows: Res<bevy::pbr::LightKeyCache>) {
+fn report(
+    mut sample: ResMut<Sample>,
+    clock: Res<pipeline::RenderClock>,
+    shadows: Res<bevy::pbr::LightKeyCache>,
+) {
     let now = Instant::now();
     let gap = sample
         .previous
@@ -56,6 +77,10 @@ fn report(mut sample: ResMut<Sample>, shadows: Res<bevy::pbr::LightKeyCache>) {
     println!(
         "{}",
         serde_json::json!({
+            "lead_yaw":sample.lead_yaw, "mesh_count":clock.mesh_count(), "mesh_bytes":clock.mesh_bytes(),
+            "pipeline_ms":clock.frame_ms(),
+            "motion_ms": {"pose":sample.motion_ms[0], "robe":sample.motion_ms[1],
+                "drapes":sample.motion_ms[2], "hair":sample.motion_ms[3]},
             "model_materials":sample.model_materials, "shadow_keys":shadows.len(),
             "type":"3d_lineup_frame", "family":sample.family, "gap_ms":gap,
             "step_ms":sample.step_ms, "held":sample.held, "phases":sample.phases,

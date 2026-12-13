@@ -73,7 +73,9 @@ fn jumping_lineup_keeps_cues_and_pose_steps_together_after_a_stall() {
     app.add_systems(Startup, configure_jump_clock);
     app.add_systems(
         Update,
-        (lineup_jumps, creatures::animate).chain().after(lineup),
+        (lineup_jumps, creatures::refresh_pose, creatures::animate)
+            .chain()
+            .after(lineup),
     );
     let mut seen = [false; 5];
     for _ in 0..44 {
@@ -83,6 +85,22 @@ fn jumping_lineup_keeps_cues_and_pose_steps_together_after_a_stall() {
         let clock = world.resource::<Time<Virtual>>();
         assert!(clock.delta_secs() <= 0.033334);
         assert!((state.elapsed - clock.elapsed_secs()).abs() < 1e-5);
+        if clock.elapsed().is_zero() {
+            let lead = state.group[0];
+            let lift = world
+                .get::<creatures::Rig>(lead)
+                .unwrap()
+                .joint(creatures::J::Lift)
+                .unwrap();
+            let yaw = world
+                .get::<Transform>(lift)
+                .unwrap()
+                .rotation
+                .to_euler(EulerRot::YXZ)
+                .0;
+            assert!((yaw - world.get::<Anim>(lead).unwrap().yaw).abs() < 0.02);
+            assert!(world.get::<creatures::PoseRefresh>(lead).is_none());
+        }
         for (index, actor) in state.group.iter().enumerate() {
             if let Some((Move::Jump, phase)) = world.get::<Anim>(*actor).unwrap().action {
                 if !seen[index] {

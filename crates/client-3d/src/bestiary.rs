@@ -364,6 +364,7 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
             lineup,
             lineup_jumps,
             redress,
+            creatures::refresh_pose,
             creatures::animate,
             creatures::soften::<false>,
             creatures::snuff,
@@ -1217,6 +1218,12 @@ fn lineup(
                 diagnostics.outfit,
             );
             commands.entity(entity).insert((rig, wearer));
+            // The first real-time frame starts at zero. Publish the authored
+            // facing and fitted clothes before extraction even though animate
+            // correctly leaves a stopped clock alone.
+            if presentation.delta().is_zero() {
+                commands.entity(entity).insert(creatures::PoseRefresh);
+            }
             state.group.push(entity);
         }
         state.height = height;

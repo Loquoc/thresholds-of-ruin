@@ -33,7 +33,9 @@ pub(crate) struct MainClock {
 }
 
 #[derive(Resource, Default)]
-struct RenderClock {
+pub(crate) struct RenderClock {
+    // Main-world intervals that produced the pose in this render world.
+    submission: Option<[f32; 3]>,
     marks: [Option<Instant>; 8],
     payload: Payload,
     allocator_start: Option<Instant>,
@@ -89,25 +91,16 @@ fn ms(start: Instant, end: Instant) -> f32 {
     end.duration_since(start).as_secs_f32() * 1000.0
 }
 
-impl MainClock {
-    fn finish(&mut self, prior: RenderClock, enter: Instant, leave: Instant) {
-        self.completed = None;
-        self.assets = None;
-        let (Some(start), Some(end)) = (self.start.take(), self.end.take()) else {
-            return;
-        };
-        // There is no completed render on the first extraction.
-        let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), Some(h)] = prior.marks
+impl RenderClock {
+    fn stages(&self, [main, handoff, extract]: [f32; 3]) -> Option<[f32; NAMES.len()]> {
+        let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), Some(h)] = self.marks
         else {
-            return;
+            return None;
         };
-        if let (Some(start), Some(end)) = (prior.allocator_start, prior.allocator_end) {
-            self.assets = Some((prior.payload, ms(start, end)));
-        }
-        self.completed = Some([
-            ms(start, end),
-            ms(end, enter),
-            ms(enter, leave),
+        Some([
+            main,
+            handoff,
+            extract,
             ms(a, b),
             ms(b, c),
             ms(c, d),
@@ -115,7 +108,47 @@ impl MainClock {
             ms(e, f),
             ms(f, g),
             ms(g, h),
-        ]);
+        ])
+    }
+
+    /// Read in Cleanup, before the next extraction takes these timestamps.
+    pub(crate) fn frame_ms(&self) -> Option<serde_json::Value> {
+        let stages = self.stages(self.submission?)?;
+        Some(
+            NAMES
+                .into_iter()
+                .zip(stages)
+                .map(|(name, ms)| (name.to_owned(), ms.into()))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        )
+    }
+
+    pub(crate) fn mesh_count(&self) -> u64 {
+        self.payload.mesh_count
+    }
+
+    pub(crate) fn mesh_bytes(&self) -> u64 {
+        self.payload.vertex_bytes + self.payload.index_bytes
+    }
+}
+
+impl MainClock {
+    fn finish(&mut self, prior: RenderClock, enter: Instant, leave: Instant) -> Option<[f32; 3]> {
+        self.completed = None;
+        self.assets = None;
+        let start = self.start.take()?;
+        let end = self.end.take()?;
+        let submission = [ms(start, end), ms(end, enter), ms(enter, leave)];
+        // The window records overlapping main and render schedules. A pose
+        // trace instead follows the submission into its own render schedule.
+        self.completed = prior.stages(submission);
+        if let (Some(_), Some(start), Some(end)) =
+            (self.completed, prior.allocator_start, prior.allocator_end)
+        {
+            self.assets = Some((prior.payload, ms(start, end)));
+        }
+        Some(submission)
     }
 }
 
@@ -135,8 +168,9 @@ pub(crate) fn install(app: &mut App) {
         let enter = Instant::now();
         extract(main, render);
         let leave = Instant::now();
-        let prior = std::mem::take(&mut *render.resource_mut::<RenderClock>());
-        main.resource_mut::<MainClock>().finish(prior, enter, leave);
+        let mut clock = render.resource_mut::<RenderClock>();
+        let prior = std::mem::take(&mut *clock);
+        clock.submission = main.resource_mut::<MainClock>().finish(prior, enter, leave);
     });
     // Follow existing set boundaries without forcing extra command flushes.
     use RenderSet as S;
@@ -257,12 +291,22 @@ mod tests {
         render.payload.add_mesh(&mesh);
         clock.start = Some(at(48));
         clock.end = Some(at(49));
-        clock.finish(render, at(51), at(54));
+        assert!(render.frame_ms().is_none());
+        render.submission = Some([21.0, 22.0, 23.0]);
+        let frame = render.frame_ms().unwrap();
+        assert_eq!(frame["main"], 21.0);
+        assert_eq!(frame["extract"], 23.0);
+        assert_eq!(frame["render"], 10.0);
+        assert_eq!(render.mesh_bytes(), 126);
+        assert_eq!(clock.finish(render, at(51), at(54)), Some([1.0, 2.0, 3.0]));
         window.record(&mut clock);
         window.record(&mut clock);
         clock.start = Some(at(54));
         clock.end = Some(at(57));
-        clock.finish(RenderClock::default(), at(59), at(60));
+        assert_eq!(
+            clock.finish(RenderClock::default(), at(59), at(60)),
+            Some([3.0, 2.0, 1.0])
+        );
         window.record(&mut clock);
         let work = window.asset_work();
         assert_eq!(work["frames"], 1);
