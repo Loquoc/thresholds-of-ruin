@@ -672,20 +672,7 @@ fn setup(
             ));
         }
     }
-    for x in [1.0, 7.0, 13.0] {
-        for z in [1.8, 6.0, 10.5, 15.0] {
-            commands.spawn((
-                PointLight {
-                    color: Color::srgb(1.0, 0.75, 0.48),
-                    intensity: 45_000.0,
-                    range: 12.0,
-                    shadow_maps_enabled: z < 2.0,
-                    ..default()
-                },
-                Transform::from_xyz(x, 2.2, z),
-            ));
-        }
-    }
+    stage_lights(&mut commands, diagnostics.lineups);
     commands.spawn((
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
@@ -714,6 +701,26 @@ fn setup(
             cast.elapsed().as_secs_f64() * 1000.0,
             started.elapsed().as_secs_f64() * 1000.0,
         );
+    }
+}
+
+/// Keep the warm fill for every camera. The directional key already casts
+/// shadows across the lineup. Three more shadowed point lights would render
+/// the same actors into eighteen cube faces every frame.
+fn stage_lights(commands: &mut Commands, lineup: bool) {
+    for x in [1.0, 7.0, 13.0] {
+        for z in [1.8, 6.0, 10.5, 15.0] {
+            commands.spawn((
+                PointLight {
+                    color: Color::srgb(1.0, 0.75, 0.48),
+                    intensity: 45_000.0,
+                    range: 12.0,
+                    shadow_maps_enabled: !lineup && z < 2.0,
+                    ..default()
+                },
+                Transform::from_xyz(x, 2.2, z),
+            ));
+        }
     }
 }
 

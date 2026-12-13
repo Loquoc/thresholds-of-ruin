@@ -2368,6 +2368,8 @@ class Native3DProcesses(ProcessTestCase):
         samples = self._jump_preview("full")
         first = next(s for s in samples if s["family"] is not None)
         self.assertGreater(first["shadow_keys"], 0, "first pose must have shadow pipelines")
+        self.assertTrue(all(s["shadow_keys"] <= 3 for s in samples),
+                        "the three directional cascades should be the only lineup shadow views")
         self.assertGreater(first["model_materials"], 0, "first pose must use the final model shader")
 
     @model_generation.local
