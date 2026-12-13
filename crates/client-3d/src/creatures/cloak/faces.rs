@@ -90,6 +90,8 @@ impl Round<'_> {
     pub(super) fn run(&self, mut slots: &mut [FaceSlot], _work: &FaceFitWork) {
         const BATCH: usize = 16;
         let batch = |chunk: usize, slots: &mut [FaceSlot]| {
+            // Each worker reuses its contact storage across adjacent faces.
+            let mut points = Vec::new();
             for (i, slot) in slots.iter_mut().enumerate() {
                 let id = chunk * BATCH + i;
                 #[cfg(test)]
@@ -100,7 +102,7 @@ impl Round<'_> {
                     continue;
                 }
                 let mut counts = FaceFitWork::default();
-                slot.result = Some(self.evaluate(id, slot, &mut counts));
+                slot.result = Some(self.evaluate(id, slot, &mut counts, &mut points));
                 #[cfg(test)]
                 {
                     slot.counts = counts;
@@ -122,6 +124,7 @@ impl Round<'_> {
         id: usize,
         slot: &mut FaceSlot,
         work: &mut FaceFitWork,
+        points: &mut Vec<(Vec3, SupportSource)>,
     ) -> Result<FaceOutcome, RadialFitFailure> {
         let Self {
             reference,
@@ -234,21 +237,20 @@ impl Round<'_> {
             // to distribute the correction onto adjoining shoulder faces.
             // Weight only the choice among fully certified planes.
             let turnover = face.map(|i| i / (COLUMNS + 1) == YOKE_ROWS);
-            let evaluate = |work: &mut FaceFitWork,
-                            source_filter: Option<SupportSource>|
+            let mut evaluate = |work: &mut FaceFitWork,
+                                source_filter: Option<SupportSource>|
              -> Result<FaceOutcome, RadialFitFailure> {
                 #[cfg(not(test))]
                 let _ = work;
-                let mut supports = [f32::NEG_INFINITY; FACE_NORMALS];
-                let mut support_points = [Vec3::ZERO; FACE_NORMALS];
-                let mut support_is_arm = [SupportSource::Inner; FACE_NORMALS];
+                // Preserve source and polygon order for equal-height witnesses.
+                points.clear();
+                let mut polygon = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
                 #[cfg(test)]
                 let authored_normal = cross
                     .try_normalize()
                     .map(|n| if n.y < 0.0 { -n } else { n });
                 #[cfg(test)]
                 let mut authored_support = (f32::NEG_INFINITY, Vec3::ZERO, SupportSource::Inner);
-                let mut found = false;
                 let mut seen = ProjectedPoints::default();
                 for (surface, domain, is_arm) in [
                     (support.inner, inner_planes, SupportSource::Inner),
@@ -274,13 +276,12 @@ impl Round<'_> {
                         {
                             work.clips += 1;
                         }
-                        if let Some((mut polygon, count)) = clipped_polygon(triangle, domain) {
+                        if let Some(count) = clip_into(triangle, domain, &mut polygon) {
                             if matches!(is_arm, SupportSource::Head)
                                 && attachment::clear_of_sweep(vertices, endpoints, triangle)
                             {
                                 continue;
                             }
-                            found = true;
                             let count = if cache_enabled {
                                 seen.keep_new(&mut polygon[..count])
                             } else {
@@ -298,33 +299,11 @@ impl Round<'_> {
                                     }
                                 }
                             }
-                            for ((((normal, value), witness), source), allowed) in normals
-                                .iter()
-                                .zip(&mut supports)
-                                .zip(&mut support_points)
-                                .zip(&mut support_is_arm)
-                                .zip(admissible)
-                            {
-                                if !allowed {
-                                    continue;
-                                }
-                                for p in &polygon[..count] {
-                                    #[cfg(test)]
-                                    {
-                                        work.projections += 1;
-                                    }
-                                    let projection = normal.dot(*p);
-                                    if projection > *value {
-                                        *value = projection;
-                                        *witness = *p;
-                                        *source = is_arm;
-                                    }
-                                }
-                            }
+                            points.extend(polygon[..count].iter().map(|&p| (p, is_arm)));
                         }
                     }
                 }
-                if !found {
+                if points.is_empty() {
                     return Ok(FaceOutcome::Empty);
                 }
                 let mut best: Option<([f32; 3], f32)> = None;
@@ -413,12 +392,12 @@ impl Round<'_> {
                         if !admissible[i] {
                             continue;
                         }
-                        (
-                            normals[i],
-                            supports[i],
-                            support_points[i],
-                            support_is_arm[i],
-                        )
+                        #[cfg(test)]
+                        {
+                            work.projections += points.len();
+                        }
+                        let (height, witness, source) = furthest_point(normals[i], points);
+                        (normals[i], height, witness, source)
                     } else if let Some(&candidate) = extra.get(i - FACE_NORMALS) {
                         candidate
                     } else {
@@ -483,6 +462,11 @@ impl Round<'_> {
                     if best.is_none_or(|(_, old)| cost < old) {
                         best = Some((shifts, cost));
                         winning_plane = (normal, plane, witness, is_arm);
+                        // Costs are nonnegative and ties keep the first plane.
+                        // The uncached oracle still evaluates every candidate.
+                        if cache_enabled && cost == 0.0 {
+                            break;
+                        }
                     }
                 }
                 let Some((shifts, _)) = best else {
@@ -616,6 +600,17 @@ impl Round<'_> {
     }
 }
 
+fn furthest_point(normal: Vec3, points: &[(Vec3, SupportSource)]) -> (f32, Vec3, SupportSource) {
+    let mut best = (f32::NEG_INFINITY, Vec3::ZERO, SupportSource::Inner);
+    for &(point, source) in points {
+        let height = normal.dot(point);
+        if height > best.0 {
+            best = (height, point, source);
+        }
+    }
+    best
+}
+
 /// Prefer eight times less movement at the turnover, but only over the
 /// first cloth thickness. An unlimited preference can turn a large arm
 /// displacement into a spike in the neighboring row during a strike.
@@ -647,6 +642,25 @@ mod tests {
         assert!(cost(0.002, 0.01) < cost(0.005, 0.0));
         assert!(cost(0.04, 0.05) < cost(0.0, 0.24));
         assert!(cost(THICKNESS, 0.0) < cost(THICKNESS + 0.001, 0.0));
+    }
+
+    #[test]
+    fn support_preserves_the_first_source_on_ties_and_accepts_one_ulp_improvements() {
+        let p = Vec3::X;
+        let next = Vec3::X * f32::from_bits(1.0f32.to_bits() + 1);
+        let points = [
+            (p, SupportSource::Arms),
+            (p + Vec3::Y, SupportSource::Head),
+            (next, SupportSource::Inner),
+        ];
+        assert_eq!(
+            furthest_point(Vec3::X, &points[..2]),
+            (1.0, p, SupportSource::Arms)
+        );
+        assert_eq!(
+            furthest_point(Vec3::X, &points),
+            (next.x, next, SupportSource::Inner)
+        );
     }
 
     #[test]

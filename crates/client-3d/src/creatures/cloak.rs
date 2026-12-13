@@ -1444,10 +1444,14 @@ fn contact_tree(
     ids: &[usize],
     parts: &[std::ops::Range<usize>],
     nodes: &mut Vec<ContactNode>,
+    part_roots: &mut [usize],
 ) -> usize {
     let start = parts[0].start;
     let end = parts.last().unwrap().end;
     let node = nodes.len();
+    if let [root] = part_roots {
+        *root = node;
+    }
     nodes.push(ContactNode {
         low: Vec3::splat(f32::INFINITY),
         high: Vec3::splat(f32::NEG_INFINITY),
@@ -1457,15 +1461,28 @@ fn contact_tree(
     });
     let (a, b) = if parts.len() > 1 {
         let (left, right) = parts.split_at(parts.len() / 2);
+        let (left_roots, right_roots) = part_roots.split_at_mut(left.len());
         (
-            contact_tree(triangles, ids, left, nodes),
-            contact_tree(triangles, ids, right, nodes),
+            contact_tree(triangles, ids, left, nodes, left_roots),
+            contact_tree(triangles, ids, right, nodes, right_roots),
         )
     } else if end - start > super::visual_contact::LEAF_SIZE {
         let mid = start + (end - start) / 2;
         (
-            contact_tree(triangles, ids, std::slice::from_ref(&(start..mid)), nodes),
-            contact_tree(triangles, ids, std::slice::from_ref(&(mid..end)), nodes),
+            contact_tree(
+                triangles,
+                ids,
+                std::slice::from_ref(&(start..mid)),
+                nodes,
+                &mut [],
+            ),
+            contact_tree(
+                triangles,
+                ids,
+                std::slice::from_ref(&(mid..end)),
+                nodes,
+                &mut [],
+            ),
         )
     } else {
         let leaf = &mut nodes[node];
@@ -1551,6 +1568,7 @@ struct LayerSurface {
     bottom: f32,
     height: f32,
     tree: Vec<ContactNode>,
+    part_roots: Vec<usize>,
     tree_ids: Vec<usize>,
     obstacle_components: OnceLock<Vec<Option<usize>>>,
     #[cfg(test)]
@@ -1608,14 +1626,19 @@ impl LayerSurface {
         hits
     }
 
-    fn containing_components(&self, p: Vec3) -> Vec<usize> {
-        // No closed component contains a point outside the whole surface.
-        // Keep near-boundary points on the ray path for seam classification.
-        let Some(root) = self.tree.first() else {
-            return Vec::new();
-        };
+    fn within_part_bounds(&self, p: Vec3) -> bool {
+        // Closed components are identified within a single posed part.
+        // Keep the seam margin and never descend into a part's leaves,
+        // which may bound only a fraction of a solid.
         let pad = Vec3::splat(1e-5);
-        if p.cmplt(root.low - pad).any() || p.cmpgt(root.high + pad).any() {
+        self.part_roots.iter().any(|&id| {
+            let root = &self.tree[id];
+            !p.cmplt(root.low - pad).any() && !p.cmpgt(root.high + pad).any()
+        })
+    }
+
+    fn containing_components(&self, p: Vec3) -> Vec<usize> {
+        if !self.within_part_bounds(p) {
             return Vec::new();
         }
         let mut answers: [Vec<usize>; 4] = Default::default();
@@ -1761,10 +1784,12 @@ impl LayerSurface {
         parts: &[std::ops::Range<usize>],
     ) -> Self {
         let mut tree = Vec::with_capacity(triangles.len() / 2);
+        let mut part_roots = Vec::new();
         let (bottom, top) = if triangles.is_empty() {
             (f32::INFINITY, f32::NEG_INFINITY)
         } else {
-            let root = contact_tree(&triangles, &tree_ids, parts, &mut tree);
+            part_roots.resize(parts.len(), 0);
+            let root = contact_tree(&triangles, &tree_ids, parts, &mut tree, &mut part_roots);
             (tree[root].low.y, tree[root].high.y)
         };
         let mut surface = Self {
@@ -1772,6 +1797,7 @@ impl LayerSurface {
             #[cfg(test)]
             closed_faces: OnceLock::new(),
             tree,
+            part_roots,
             tree_ids,
             bins: vec![Vec::new(); 64],
             first_bin: Vec::with_capacity(triangles.len()),
@@ -2062,21 +2088,40 @@ fn clipped_polygon(
     triangle: [Vec3; 3],
     planes: &[(Vec3, f32)],
 ) -> Option<([Vec3; MAX_CLIPPED_VERTICES], usize)> {
+    let mut polygon = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
+    let count = clip_into(triangle, planes, &mut polygon)?;
+    Some((polygon, count))
+}
+
+fn clip_into(
+    triangle: [Vec3; 3],
+    planes: &[(Vec3, f32)],
+    polygon: &mut [Vec3; MAX_CLIPPED_VERTICES],
+) -> Option<usize> {
     assert!(
         planes.len() <= MAX_CONTACT_PLANES,
         "fixed clipping buffers exceed bounded contact planes"
     );
-    if planes
+    // Until the first cut the polygon is exactly the input triangle.
+    // After that, recheck every plane against the interpolated points.
+    let first = planes
+        .iter()
+        .position(|&(plane, offset)| triangle.iter().any(|p| plane.dot(*p) < offset))
+        .unwrap_or(planes.len());
+    let cuts = &planes[first..];
+    if cuts
         .iter()
         .any(|&(plane, offset)| triangle.iter().all(|p| plane.dot(*p) < offset))
     {
         return None;
     }
-    let mut polygon = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
-    let mut scratch = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
     polygon[..3].copy_from_slice(&triangle);
+    if cuts.is_empty() {
+        return Some(3);
+    }
+    let mut scratch = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
     let mut count = 3;
-    for &(plane, offset) in planes {
+    for &(plane, offset) in cuts {
         let points = &polygon[..count];
         // Most planes contain the current polygon. Do not rebuild it, or
         // skip a cut based on the original triangle after interpolation.
@@ -2105,7 +2150,7 @@ fn clipped_polygon(
         polygon[..length].copy_from_slice(&scratch[..length]);
         count = length;
     }
-    Some((polygon, count))
+    Some(count)
 }
 
 /// Clip against a closed half-space; extrema of a linear support function
@@ -2442,9 +2487,9 @@ fn outside_obstacles(
         (None, None) => Some(p),
         (Some(a), Some(h)) => {
             for _ in 0..12 {
-                p = a.outside_point(p, axis)?;
-                p = h.outside_point(p, axis)?;
-                if a.containing_components(p).is_empty() {
+                let clear_of_arms = a.outside_point(p, axis)?;
+                p = h.outside_point(clear_of_arms, axis)?;
+                if p == clear_of_arms || a.containing_components(p).is_empty() {
                     return Some(p);
                 }
             }
@@ -7750,6 +7795,27 @@ mod tests {
     }
 
     #[test]
+    fn reused_clip_buffer_handles_inside_crossing_and_rejected_triangles() {
+        let mut buffer = [Vec3::NAN; MAX_CLIPPED_VERTICES];
+        let triangle = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let planes = [(Vec3::Z, 0.0), (Vec3::NEG_X, -0.5), (Vec3::NEG_Y, -0.75)];
+        assert_eq!(clip_into(triangle, &planes, &mut buffer), Some(5));
+        assert_eq!(
+            &buffer[..5],
+            &[
+                Vec3::ZERO,
+                Vec3::X * 0.5,
+                Vec3::new(0.5, 0.5, 0.0),
+                Vec3::new(0.25, 0.75, 0.0),
+                Vec3::Y * 0.75
+            ]
+        );
+        assert_eq!(clip_into(triangle, &[(Vec3::X, 2.0)], &mut buffer), None);
+        assert_eq!(clip_into(triangle, &planes[..1], &mut buffer), Some(3));
+        assert_eq!(&buffer[..3], &triangle);
+    }
+
+    #[test]
     fn fixed_clipper_accepts_three_four_and_five_plane_footprints() {
         let triangle = [
             Vec3::new(-1.0, 0.2, -1.0),
@@ -8372,6 +8438,38 @@ mod tests {
         // Quat-vector multiplication reconstructs all components; even a
         // pure Y rotation may round the unchanged Y coordinate by one ULP.
         assert!((released.y - left.y).abs() <= 4.0 * f32::EPSILON * left.y.abs().max(1.0));
+    }
+
+    #[test]
+    fn containment_skips_the_gap_between_posed_solids_but_keeps_seams() {
+        use super::super::visual_contact::PosedTriangles;
+        let shape = Arc::new(rounded_cap());
+        let part = |x| {
+            PosedTriangles::new(
+                shape.clone(),
+                Affine3A::from_scale_rotation_translation(
+                    Vec3::new(1.4, 0.7, 0.9),
+                    Quat::from_rotation_y(x),
+                    Vec3::X * x,
+                ),
+            )
+        };
+        let surface = ContactSurface::new(vec![part(-0.5), part(0.5)]).surface();
+        let combined = LayerSurface::from_triangles(surface.triangles.clone());
+        assert!(combined.within_part_bounds(Vec3::ZERO));
+        assert!(!surface.within_part_bounds(Vec3::ZERO));
+        for &root in &surface.part_roots {
+            let edge = surface.tree[root].high;
+            assert!(surface.within_part_bounds(edge + Vec3::splat(0.000005)));
+        }
+        for x in [-0.5, -0.45, 0.0, 0.45, 0.5] {
+            let p = Vec3::X * x;
+            assert_eq!(surface.containing_components(p).is_empty(), x == 0.0);
+            assert_eq!(
+                surface.outside_point(p, Vec3::Z),
+                combined.outside_point(p, Vec3::Z)
+            );
+        }
     }
 
     #[test]
