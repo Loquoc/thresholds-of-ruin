@@ -89,7 +89,8 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
 
     def test_poison_sight_cure_extension_and_unknown_identity_survive_source_free_reopen(self):
         package = self.package()
-        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=42)
+        # Seed 43: the poison's Athletics resistance fails, so Strength is lost.
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=43)
         player, initial = self.client(actor=1, omit_memory=True)
         phantom, _ = self.client(actor=3, omit_memory=True)
         initial = take_unexamined_start_items(self, player, (phantom,), initial, "potion", 3)

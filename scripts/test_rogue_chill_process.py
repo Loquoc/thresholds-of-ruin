@@ -56,9 +56,9 @@ class RogueChillProcesses(ProcessTestCase):
         package = chill_package(self)
         witness = None
         outcomes = []
-        # Keep the actual defense-16 Mage kit. Seed 0 is a miss control; 749
+        # Keep the actual defense-16 Mage kit. Seed 0 is a miss control; 1
         # supplies the deterministic double-check witness without altered stats.
-        for seed in (0, 749):
+        for seed in (0, 1):
             self.save = self.directory / f"chill-{seed}.db"
             server = self.server("--checkpoint-interval", 1, scenario=package, character=2, seed=seed)
             player, initial = self.client(actor=2)
@@ -86,7 +86,7 @@ class RogueChillProcesses(ProcessTestCase):
             ice.stop(); player.stop(); server.stop()
         self.assertIsNotNone(witness, f"No actual-kit freeze witness in bounded seeds: {outcomes}")
         self.assertEqual(outcomes, [{"seed": 0, "frozen_care": False},
-                                    {"seed": 749, "frozen_care": True}])
+                                    {"seed": 1, "frozen_care": True}])
         server, player, ice, initial, paused, original = witness
         saved = checkpoint(self, player)
         self.assertTrue(any(row["phase"] == "paused" for row in paused["intentions"]))

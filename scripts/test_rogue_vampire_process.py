@@ -233,7 +233,7 @@ class RogueVampireProcesses(ProcessTestCase):
         witness = None
         # Declared mechanism samples, not a survival estimate or replacement
         # for the separate fixed ordinary earned-route cohort.
-        for seed in range(16):
+        for seed in range(22):
             self.save = self.directory / f"drain-{seed}.db"
             server = self.server("--checkpoint-interval", 1, scenario=package, seed=seed)
             player, initial = self.client(actor=1, omit_memory=True)
