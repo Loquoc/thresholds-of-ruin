@@ -4363,6 +4363,83 @@ fn equipment_composes_visible_parts_without_replacing_the_gown_or_native_robe() 
 }
 
 #[test]
+fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
+    let base = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()));
+    let dressed = |items: &[&str]| {
+        let mut gear = Equipment::default();
+        for item in items {
+            gear.select(item).unwrap();
+        }
+        base.clone().equipped(gear)
+    };
+    let plain = dressed(&["hawaiian-shirt"]);
+    let geared = dressed(&["hawaiian-shirt", "boots", "riding-gloves"]);
+    for (first, second) in [(&plain, &geared), (&geared, &plain)] {
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        let mut meshes = Assets::<Mesh>::default();
+        let mut world = World::new();
+        let mut draw = |look: &Look| {
+            let parent = world.spawn(Transform::default()).id();
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let rig = spawn(
+                &mut Commands::new(&mut queue, &world),
+                &mut library,
+                &mut meshes,
+                parent,
+                look,
+            );
+            queue.apply(&mut world);
+            let cloak = rig
+                .cloaks
+                .first()
+                .map(|c| world.get::<Mesh3d>(c.entity).unwrap().0.id());
+            let handles = [J::Torso, J::FootL, J::HandL].map(|joint| {
+                // Hands are mounted under a separate grip transform.
+                // Stop at the next animated joint or private drape.
+                let mut ids = Vec::new();
+                let mut pending = vec![rig.joint(joint).unwrap()];
+                while let Some(parent) = pending.pop() {
+                    if let Some(children) = world.get::<Children>(parent) {
+                        for child in children.iter() {
+                            if rig.joints.contains(&Some(child))
+                                || rig.drapes.iter().any(|(root, _)| *root == child)
+                            {
+                                continue;
+                            }
+                            if let Some(mesh) = world.get::<Mesh3d>(child) {
+                                ids.push(mesh.0.id());
+                            }
+                            pending.push(child);
+                        }
+                    }
+                }
+                assert!(!ids.is_empty(), "{joint:?} must have rendered mesh handles");
+                ids
+            });
+            (handles, cloak)
+        };
+        let (a, first_cloak) = draw(first);
+        let (b, second_cloak) = draw(second);
+        assert!(first_cloak.is_some() && second_cloak.is_some());
+        assert_ne!(
+            first_cloak, second_cloak,
+            "animated cloth must stay private to each wearer"
+        );
+        assert_eq!(a[0], b[0]);
+        assert_ne!(a[1], b[1]);
+        assert_ne!(a[2], b[2]);
+        for replacement in [
+            dressed(&["t-shirt"]),
+            dressed(&["hawaiian-shirt", "plate-mail"]),
+            dressed(&["hawaiian-shirt", "coarse-mantelet"]),
+        ] {
+            assert_ne!(draw(&replacement).0[0], a[0]);
+        }
+    }
+}
+
+#[test]
 fn equipment_head_cache_restores_crown_and_reuses_head_when_only_boots_change() {
     let mut materials = Assets::<StandardMaterial>::default();
     let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));

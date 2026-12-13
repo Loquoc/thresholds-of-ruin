@@ -1606,6 +1606,37 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(position[1:], [0.0, 0.0])
 
     @model_generation.local
+    def test_torso_survives_glove_and_boot_swaps_but_changes_with_shirt(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        looks = [["hawaiian-shirt"], ["hawaiian-shirt", "boots"],
+                 ["hawaiian-shirt", "riding-gloves"], ["t-shirt", "riding-gloves"]]
+        script = {
+            "version": 1, "hz": 50, "viewport": [480, 640],
+            "actors": [{"id": "wearer", "model": "Human", "seed": 18,
+                        "body": {}, "outfit": "native", "equipment": looks[0],
+                        "position": [0, 0, 0], "yaw": 0}],
+            "cameras": [{"id": "front", "position": [0, 1, 3], "target": [0, 0.5, 0], "fov_degrees": 45}],
+            "events": [{"tick": i, "actor": "wearer", "operation": {"type": "equipment", "items": items}}
+                       for i, items in enumerate(looks) if i],
+            "captures": [{"tick": i, "name": f"look{i}", "camera": "front"} for i in range(len(looks))],
+        }
+        source = self.directory / "swaps.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "swaps"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, extra_env={"TOR_3D_PROFILE_BUILD": "1"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0,
+                         window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "complete")
+        self.assertEqual(len(report["captures"]), len(looks))
+        for shot, items in zip(report["captures"], looks):
+            self.assertCountEqual(shot["actors"][0]["composition"]["equipment"], items)
+        builds = [line for line in window.stderr_path.read_text(encoding="utf-8").splitlines()
+                  if "3d_model_build key=" in line and '/torso"' in line]
+        self.assertEqual(len(builds), 2, builds)
+
+    @model_generation.local
     def test_layered_collar_fits_through_walk_turn_and_strike(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         script = {
