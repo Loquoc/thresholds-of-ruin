@@ -86,3 +86,92 @@ fn asymmetric_biped_limbs_keep_their_authored_sides() {
         }
     }
 }
+
+/// Compare a second wearer in a warm library against an independent cold build.
+/// Both arms must get their own pose and exactly the requested geometry and color.
+fn check_upper_arms(first: Look, second: Look, shared: bool) {
+    let (mut world, original, mut library, mut meshes) = spawn_one(&first);
+    let parent = world.spawn(Transform::default()).id();
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    let warm = spawn(
+        &mut Commands::new(&mut queue, &world),
+        &mut library,
+        &mut meshes,
+        parent,
+        &second,
+    );
+    queue.apply(&mut world);
+    let (reference, cold, _, fresh) = spawn_one(&second);
+    for joint in [J::ArmL, J::ArmR] {
+        let a = original.joint(joint).unwrap();
+        let b = warm.joint(joint).unwrap();
+        assert_ne!(a, b);
+        let initial = joint_meshes(&world, &original, &meshes, a);
+        let actual = joint_meshes(&world, &warm, &meshes, b);
+        let expected = joint_meshes(&reference, &cold, &fresh, cold.joint(joint).unwrap());
+        assert!(!actual.is_empty() && !initial.is_empty());
+        assert_eq!(actual.len(), expected.len());
+        for (part, target) in actual.iter().zip(expected) {
+            assert_eq!(part.transform, target.transform);
+            assert_eq!(
+                part.mesh.get_index_buffer_bytes(),
+                target.mesh.get_index_buffer_bytes()
+            );
+            assert!(
+                part.mesh.create_packed_vertex_buffer_data()
+                    == target.mesh.create_packed_vertex_buffer_data(),
+                "warm cache changed {joint:?} on {}",
+                second.key
+            );
+        }
+        assert_eq!(
+            std::ptr::eq(initial[0].mesh, actual[0].mesh),
+            shared,
+            "{joint:?} on {} and {}",
+            first.key,
+            second.key
+        );
+    }
+}
+
+#[test]
+fn upper_arm_reuse_ignores_unrelated_appearance_but_preserves_side_and_fit() {
+    let vampire = |build| {
+        Look::with_choice(
+            CreatureModel::Vampire,
+            17,
+            Some(Variant {
+                build,
+                woman: true,
+                skin: 3,
+                ..default()
+            }),
+        )
+    };
+    let first = Look::with_choice(CreatureModel::Vampire, 17, Some(Variant::default()));
+    check_upper_arms(first.clone(), vampire(1), true);
+    check_upper_arms(first, vampire(2), false);
+}
+
+#[test]
+fn bare_arms_share_only_with_matching_pigment_and_layers() {
+    let zombie = |hair, skin| {
+        Look::with_choice(
+            CreatureModel::Zombie,
+            17,
+            Some(Variant {
+                hair,
+                skin,
+                ..default()
+            }),
+        )
+    };
+    let first = zombie(0, 1);
+    check_upper_arms(first.clone(), zombie(2, 1), true);
+    check_upper_arms(first.clone(), zombie(0, 2), false);
+    let mut dressed = first.clone();
+    let mut outfit = Outfit::worn(&first);
+    outfit.trimmings.armlets = Some(Vec3::ONE);
+    dressed.outfit = Some(outfit);
+    check_upper_arms(first, dressed, false);
+}

@@ -218,8 +218,7 @@ pub(super) fn equine_hide(base: Vec3, style: Style, normal: Vec3) -> Vec3 {
 
 impl Kit<'_, '_, '_> {
     /// Equine limbs and features share rigid geometry, never pose entities.
-    /// Each call supplies just the inputs baked into that mesh. The barrel
-    /// and rider still need the full look for proportions and markings.
+    /// Each call supplies just the inputs baked into that mesh.
     fn equine_joint(
         &mut self,
         joint: J,
@@ -228,16 +227,8 @@ impl Kit<'_, '_, '_> {
         key: String,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
-        debug_assert!(!self.ghost);
-        let model = self
-            .library
-            .get_shared(format!("creature/equine/{key}"), self.meshes, || {
-                let mut parts = Parts::default();
-                parts.soften();
-                build(&mut parts);
-                parts
-            });
-        self.attach_joint(joint, parent, at, model)
+        let source = JointSource::Frequent(format!("creature/equine/{key}"));
+        self.shared_joint(joint, parent, at, source, build)
     }
 }
 
@@ -285,25 +276,28 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         let striped = cream.lerp(dark, ((wave - 0.15) * 6.0).clamp(0.0, 1.0));
         l.skin.lerp(striped, front)
     };
-    let body = kit.joint(
-        J::Body,
-        lift,
-        Vec3::new(0.0, body_height, 0.0),
-        "body",
-        |p| {
-            let barrel = equine_barrel(equine.breadth);
-            let low = Vec3::new(-0.37, -0.38, -0.65);
-            let high = Vec3::new(0.37, 0.34, 0.62);
-            let paint = |at, normal| coat(normal, at);
-            // Project the smooth hide back to the sculpt, refining curved
-            // areas locally. Stripes still need dense pigment samples.
-            if quagga {
-                barrel.mesh(&mut p.matte, low, high, 0.012, &paint);
-            } else {
-                barrel.mesh_projected(&mut p.matte, low, high, 0.0195, &paint);
-            }
-        },
-    );
+    let build_barrel = |p: &mut Parts| {
+        let barrel = equine_barrel(equine.breadth);
+        let low = Vec3::new(-0.37, -0.38, -0.65);
+        let high = Vec3::new(0.37, 0.34, 0.62);
+        let paint = |at, normal| coat(normal, at);
+        // Project the smooth hide back to the sculpt, refining curved
+        // areas locally. Stripes still need dense pigment samples.
+        if quagga {
+            barrel.mesh(&mut p.matte, low, high, 0.012, &paint);
+        } else {
+            barrel.mesh_projected(&mut p.matte, low, high, 0.0195, &paint);
+        }
+    };
+    let body_at = Vec3::new(0.0, body_height, 0.0);
+    let body = if quagga {
+        // Keep individually painted stripes out of the high-reuse cache.
+        kit.joint(J::Body, lift, body_at, "body", build_barrel)
+    } else {
+        // Neither the rider nor the mane affects the underlying coat.
+        let key = format!("{style:?}:{:?}:{:?}/body", equine.breadth, l.skin);
+        kit.equine_joint(J::Body, lift, body_at, key, build_barrel)
+    };
     let neck_at = Vec3::new(0.0, 0.12, 0.45);
     if centaur {
         let torso = kit.joint(J::Torso, body, Vec3::new(0.0, 0.15, 0.42), "torso", |p| {

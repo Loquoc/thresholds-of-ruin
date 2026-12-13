@@ -1851,6 +1851,51 @@ fn limb_key(part: &str, side: f32, sided: bool) -> String {
     format!("{part}{suffix}")
 }
 
+/// The exact local inputs to the two organic upper arm emitters. Shoulder
+/// placement, torso shape and the rest of the outfit belong to the wearer.
+#[derive(Clone, Copy)]
+struct UpperArmSurface {
+    side: f32,
+    build: f32,
+    length: f32,
+    muscle: f32,
+    bare: bool,
+    color: Vec3,
+}
+
+impl UpperArmSurface {
+    fn emit(self, mesh: &mut Builder) {
+        let Self {
+            side,
+            build,
+            length,
+            muscle,
+            bare,
+            color,
+        } = self;
+        if bare {
+            organic_upper_arm(mesh, side, build, length, muscle, true, color);
+        } else {
+            organic_upper_sleeve(mesh, side, build, length, muscle, color);
+        }
+    }
+
+    fn source(self) -> JointSource {
+        let finish = if self.bare { "bare" } else { "sleeve" };
+        let side = if self.side > 0.0 { "l" } else { "r" };
+        let shape = [self.build, self.length, self.muscle].map(f32::to_bits);
+        let pigment = self.color.to_array().map(f32::to_bits);
+        let key = format!("creature/upper-arm/{finish}/{side}/{shape:x?}/{pigment:x?}");
+        // Skin tones multiply the number of distinct meshes. Keep the
+        // worker's limited preferred space for common uniform sleeves.
+        if self.bare {
+            JointSource::Ordinary(key)
+        } else {
+            JointSource::Frequent(key)
+        }
+    }
+}
+
 /// Both arms, from the shoulder to the hand, with their sleeves and armour.
 fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
     let &Figure {
@@ -1870,14 +1915,35 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         armor_item,
         ..
     } = figure;
+    let metal = outfit.arms == Arms::Plate;
+    // Anything attached to or fitted over the arm needs the complete recipe.
+    let plain = !kit.ghost
+        && !style.trailing_ghost()
+        && !blocky
+        && !furry
+        && !metal
+        && armor_item.is_none()
+        && styled.is_none()
+        && outfit.trimmings.shoulders.is_none()
+        && outfit.trimmings.armlets.is_none()
+        && outfit.trimmings.peaks.is_none()
+        && outfit.regalia.is_none()
+        && l.equipment.outerwear().is_none();
     for (side, arm, fore, hand) in [
         (1.0f32, J::ArmL, J::ForeL, J::HandL),
         (-1.0, J::ArmR, J::ForeR, J::HandR),
     ] {
         let tag = if side > 0.0 { "l" } else { "r" };
         let shoulder = body.shoulder(side);
-        let metal = outfit.arms == Arms::Plate;
-        let upper = kit.joint(arm, torso, shoulder, &format!("arm{tag}"), |p| {
+        let surface = UpperArmSurface {
+            side,
+            build: b,
+            length: arm_len,
+            muscle: body.profile.muscle,
+            bare: metal || bare_arms,
+            color: sleeve,
+        };
+        let build = |p: &mut Parts| {
             let m = if metal { &mut p.metal } else { &mut p.matte };
             if blocky {
                 stone(m, Vec3::Y * -0.16, Vec3::new(0.085, 0.17, 0.085), sleeve, 8);
@@ -1892,10 +1958,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     29 + side as u64,
                 )
                 .emit(p);
-            } else if metal || bare_arms {
-                organic_upper_arm(m, side, b, arm_len, body.profile.muscle, true, sleeve);
             } else {
-                organic_upper_sleeve(m, side, b, arm_len, body.profile.muscle, sleeve);
+                surface.emit(m);
             }
 
             if style.trailing_ghost() {
@@ -1956,7 +2020,12 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             if let Some(outerwear) = l.equipment.outerwear() {
                 equipment_outerwear::emit_robe_sleeve(p, outerwear, 0.31 * arm_len, b, true);
             }
-        });
+        };
+        let upper = if plain {
+            kit.shared_joint(arm, torso, shoulder, surface.source(), build)
+        } else {
+            kit.joint(arm, torso, shoulder, &format!("arm{tag}"), build)
+        };
         let fore_key = limb_key(
             "fore",
             side,

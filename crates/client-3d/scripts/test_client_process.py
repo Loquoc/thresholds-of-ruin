@@ -1853,8 +1853,16 @@ class Native3DProcesses(ProcessTestCase):
             lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
             keys = [line for line in lines if line.startswith('3d_model_build_begin key="creature/equine/')]
             zombie = [line for line in lines if line.startswith('3d_model_build_begin key="creature/Zombie:Zombie:')]
+            arms = [line for line in lines if line.startswith('3d_model_build_begin key="creature/upper-arm/')]
+            for side in ("l", "r"):
+                self.assertTrue(any(f"/sleeve/{side}/" in key for key in arms))
+            self.assertFalse(any(line.startswith('3d_model_build_begin key="creature/Vampire:Vampire:')
+                                 and line.endswith(('/arml"', '/armr"')) for line in lines))
             self.assertTrue(any(key.endswith('/leg"') for key in zombie))
             self.assertFalse(any(key.endswith(('/legr"', '/legl"')) for key in zombie))
+            barrels = [key for key in keys if key.endswith('/body"') and "/Unicorn:" in key]
+            self.assertTrue(barrels)
+            self.assertLessEqual(len(barrels), 3, "mane variants must share their underlying build")
             self.assertTrue(any(key.endswith('/head"') for key in keys))
             self.assertEqual(len(keys), len(set(keys)), "shared equine parts rebuilt in this crowd")
             self.assertGreater(report["hair_distant_solves"], 0)

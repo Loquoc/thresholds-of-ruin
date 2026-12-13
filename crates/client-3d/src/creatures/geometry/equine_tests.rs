@@ -106,6 +106,61 @@ fn equine_cache_shares_rigid_parts_without_recoloring_or_linking_poses() {
 }
 
 #[test]
+fn barrel_reuse_tracks_build_and_painted_coat_independently_of_mane_and_rider() {
+    use super::test_support::joint_meshes;
+    use CreatureModel::{BlackUnicorn, Centaur, Quagga};
+
+    let mane_or_coat = Variant {
+        shade: 4,
+        ..default()
+    };
+    let rider = Variant {
+        skin: 4,
+        ..default()
+    };
+    let stripes = Variant {
+        pattern: 2,
+        ..default()
+    };
+    let sturdy = Variant {
+        build: 2,
+        ..default()
+    };
+    for (species, choice, shared) in [
+        (BlackUnicorn, mane_or_coat, true),
+        (Centaur, rider, true),
+        (Centaur, mane_or_coat, false),
+        (Centaur, sturdy, false),
+        (Quagga, stripes, false),
+    ] {
+        let look = |variant| Look::with_choice(species, 42, Some(variant));
+        let (mut world, first, mut library, mut meshes) = spawn_one(&look(Variant::default()));
+        let parent = world.spawn(Transform::default()).id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let second = spawn(
+            &mut Commands::new(&mut queue, &world),
+            &mut library,
+            &mut meshes,
+            parent,
+            &look(choice),
+        );
+        queue.apply(&mut world);
+        let a = first.joint(J::Body).unwrap();
+        let b = second.joint(J::Body).unwrap();
+        assert_ne!(a, b);
+        let initial = joint_meshes(&world, &first, &meshes, a);
+        let actual = joint_meshes(&world, &second, &meshes, b);
+        assert_eq!(initial.len(), 1);
+        assert_eq!(actual.len(), 1);
+        assert_eq!(
+            std::ptr::eq(initial[0].mesh, actual[0].mesh),
+            shared,
+            "{species:?} {choice:?}"
+        );
+    }
+}
+
+#[test]
 fn equine_masses_and_fore_hind_links_share_compact_support_proportions() {
     for model in [
         CreatureModel::Quagga,

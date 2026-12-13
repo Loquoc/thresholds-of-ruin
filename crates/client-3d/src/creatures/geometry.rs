@@ -883,6 +883,13 @@ pub(super) fn capture_rest_positions(mesh: &mut Mesh) {
     mesh.insert_attribute(crate::surface::REST_POSITION, positions);
 }
 
+/// Both kinds of source can be shared across appearances. Only compact,
+/// frequently repeated families get priority in the worker's bounded cache.
+enum JointSource {
+    Frequent(String),
+    Ordinary(String),
+}
+
 struct Kit<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     library: &'a mut PropLibrary,
@@ -933,6 +940,30 @@ impl Kit<'_, '_, '_> {
     ) -> Entity {
         let model = self.part(part, build);
         self.attach_joint(j, parent, at, model)
+    }
+
+    /// The source key includes every input baked into this rigid surface.
+    /// Keep joint placement and pose state local to the current rig.
+    fn shared_joint(
+        &mut self,
+        joint: J,
+        parent: Entity,
+        at: Vec3,
+        source: JointSource,
+        build: impl FnOnce(&mut Parts),
+    ) -> Entity {
+        debug_assert!(!self.ghost);
+        let parts = || {
+            let mut parts = Parts::default();
+            parts.soften();
+            build(&mut parts);
+            parts
+        };
+        let model = match source {
+            JointSource::Frequent(key) => self.library.get_shared(key, self.meshes, parts),
+            JointSource::Ordinary(key) => self.library.get(key, self.meshes, parts),
+        };
+        self.attach_joint(joint, parent, at, model)
     }
 
     fn attach_joint(&mut self, j: J, parent: Entity, at: Vec3, model: Model) -> Entity {
