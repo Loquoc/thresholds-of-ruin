@@ -3016,6 +3016,12 @@ was re-anchored without weakening the contract it checks:
   retained loss equal the unresisted payloads. Unit tests in
   `crates/simulation/src/creatures/derive.rs` witness that repeated losses
   accumulate.
+- At seed 42 the player now recognizes a Xeroc's guise at birth. The two
+  perception tests with Xeroc encounters now use seed 3 for the Xeroc only.
+- A poison service contract moved to the seed its process test uses. Its
+  extra-healing sibling computed the expected roll from the root seed instead
+  of the drinker's stream; it now reads the drinker's stream. The old oracle
+  still passed because that assertion only distinguishes rolls of 3 or less.
 
 None of these failures exposed a production defect. Count them as stale tests,
 one root cause.
