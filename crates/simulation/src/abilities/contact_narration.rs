@@ -14,13 +14,24 @@ pub(crate) fn is_natural_bite(definition: &AbilityDef) -> bool {
             .any(|tag| tag.as_str() == "contact_bite")
 }
 
-/// Only effects retained by committed application are supplied here. A
-/// resisted or capped payload is absent, regardless of its authored tag.
-pub(super) fn committed_target_weakness(outcome: &Outcome) -> bool {
-    outcome.effects.iter().any(|effect| {
-        effect.recipient() == EffectRecipient::Target
-            && matches!(effect, ResolvedEffect::LoseAttribute { attribute: Attribute::Strength, amount } if *amount > 0)
-    })
+/// Mechanical evidence for the target's felt contact. Only committed primary
+/// and rider outcomes are supplied here; disclosure still requires contact.
+#[derive(Default)]
+pub(super) struct ContactFeedback {
+    pub(super) weakened: bool,
+    pub(super) resisted: bool,
+}
+
+impl ContactFeedback {
+    pub(super) fn record(&mut self, outcome: &Outcome) {
+        self.weakened |= outcome.effects.iter().any(|effect| {
+            effect.recipient() == EffectRecipient::Target
+                && matches!(effect, ResolvedEffect::LoseAttribute { attribute: Attribute::Strength, amount } if *amount > 0)
+        });
+        self.resisted |= outcome
+            .resistance
+            .is_some_and(|check| check.actor == crate::rules::CheckActor::Target && check.success);
+    }
 }
 
 impl Game {
@@ -28,7 +39,7 @@ impl Game {
         &mut self,
         primary: PublishedResolution,
         outcome: &Outcome,
-        weakened: bool,
+        feedback: ContactFeedback,
     ) -> Result<(), GameError> {
         let target = outcome.target;
         let event = self.published_primary_event(primary, outcome)?;
@@ -56,7 +67,12 @@ impl Game {
             })
             .unwrap_or_else(|| "You feel a sharp bite.".to_owned());
         self.narrate_gameplay(target, bite);
-        if weakened {
+        // The target felt contact and actually resisted a payload. Neither
+        // that receipt nor the bite identifies an otherwise unknown effect.
+        if feedback.resisted {
+            self.narrate_gameplay(target, "You resist an effect of the attack.".to_owned());
+        }
+        if feedback.weakened {
             self.narrate_gameplay(target, "You feel weaker.".to_owned());
         }
         Ok(())

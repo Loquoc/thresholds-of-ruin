@@ -358,7 +358,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":93,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":94,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -404,18 +404,15 @@ observe without controlling the actor. `acquire_control` and `release_control`
 transfer exclusive control; acquisition fails while another connection controls
 the actor. Disconnecting releases control. Switching actors requires reconnecting.
 
-Protocol 93 extends the typed strike wording to witnesses with both combatants
-disclosed at the time of the event. Anonymous attacks still do not identify
-their source, and private contact cues are unchanged. Visual effects do not
-choose strike wording. Save format 96 records only the character's known
-item facts that apply to each item's actual capabilities. Live underfoot,
-pickup and drop messages and History share the committed labels. Save format
-96 does not change the wire protocol. Save format 97 retains the verified
-closed-door Travel reason in the character's private History, using the
-existing `private_narration` row. Protocol 93 is unchanged. Save format 98
-journals each AI turn as one record and does not change the wire protocol.
-Controller-private pickup refusal History uses `private_narration` with
-recipient `local`.
+Typed strike wording extends to witnesses with both combatants disclosed at the
+time of the event. Anonymous attacks do not identify their source, and visual
+effects do not choose strike wording. Protocol 94 distinguishes an unattempted
+follow-up strike from a rolled miss and carries the character's item-use label
+from the start of the action. Its archive retains those facts and perceptible
+resistance feedback. Character-private Travel stops and controller-private
+pickup refusals use `private_narration` with recipient `local`. Live underfoot,
+pickup and drop messages and History share committed, character-known labels,
+limited to facts that apply to each item's actual capabilities.
 
 The `set_auto_pickup` request is for the current controller. It takes the
 current input context and branch, a nonzero increasing settings revision
@@ -902,6 +899,14 @@ private item facts; spectators and other characters do not. The action row
 keeps its original History scope. Known zero is preserved, while unknown facts
 and facts behind a false appearance are omitted. Multiple moves between
 pictures retain ordered underfoot narration; a later picture must not replay it.
+
+Prepared item work records that same kind of label before its first payment.
+Start messages and History show what the character knew at the start, including
+any last-known count. A continuation retains the original label; completion
+refers to that same operand even if it is consumed or identified in the meantime.
+Discovery and payment are separate outcomes and do not rename the earlier
+action. A different character who sees the handling gets their own apparent
+name for the item, never the acting character's private facts.
 
 ### Ability projection
 

@@ -433,6 +433,12 @@ pub enum DisclosedCombatEvent {
         strike: Option<u16>,
         prose: Option<StrikeProse>,
     },
+    /// A primary never attempted because its target was unavailable.
+    /// It has no target reaction or new target-identity disclosure.
+    StrikeUnavailable {
+        caster: ActorId,
+        strike: u16,
+    },
     /// A personally experienced standalone condition, without hidden provenance.
     Condition {
         id: crate::content_ids::ConditionId,

@@ -87,6 +87,22 @@ including zero, and confirms a later picture does not rewrite it. Compact/full
 projection tests distinguish a real device at the feet from a remote device or
 cosmetic guise while retaining the same scene iteration.
 
+When prepared item starts gained a history label, the ordinary restoration
+test still expected only the recognition and recovery lines. The exact
+history assertion now expects the pre-use appearance first and both effects
+in their original order, before and after reopening. It still checks the
+effects independently in the live stream; knowing the new identity must not
+rename the earlier start. The wire recorder found the same stale expectation in
+the blind-scroll test. It now checks both action starts under their original
+appearances, the tactile cue exactly once live, and identical History after
+sight returns and the save reopens without its scenario source.
+The full process matrix also caught four stale Text expectations: equipment
+starts now include known qualifiers, and the last unit of a meal or fruit keeps
+its real name. The native ASCII test found a different defect: its completion
+coalescer treated a detailed start and a shorter completion as discovery even
+when the character already knew the details. Keep the exact native completion
+assertion and test that a separately reported discovery still appears.
+
 The returned-wand fixture also exposed inconsistent Script selection after
 reload: the prompt listed only the offered twin, but the same noun produced
 an ambiguity with both wands. The test now submits the rejected handle and

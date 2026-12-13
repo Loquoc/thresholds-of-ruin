@@ -1201,6 +1201,13 @@ impl Game {
             event: self.event_log.len(),
             role,
         };
+        let feedback = outcome.intention.map(|intention| {
+            crate::scripting::CommittedActionFeedback::StrikeUnavailable {
+                actor: outcome.actor,
+                intention,
+                strike,
+            }
+        });
         self.push_event(
             CombatEvent::Resolved {
                 outcome,
@@ -1211,6 +1218,9 @@ impl Game {
             Some(origin),
         )?;
         self.published_resolution(receipt)?;
+        if let Some(feedback) = feedback {
+            self.record_committed_action_feedback(feedback);
+        }
         Ok(receipt)
     }
 

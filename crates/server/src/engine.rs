@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 98;
+pub(crate) const ARCHIVE_VERSION: u32 = 99;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -1352,6 +1352,14 @@ impl Record {
             })
     }
 
+    pub(crate) fn committed_action_feedback(
+        &self,
+    ) -> impl Iterator<Item = tor_simulation::scripting::CommittedActionFeedback> + '_ {
+        self.hooks
+            .iter()
+            .flat_map(|report| report.committed_action_feedback.iter().copied())
+    }
+
     fn narration_for_actor(&self, actor: ActorId, player: bool) -> Vec<String> {
         self.historic_cues_with_item_details(player)
             .filter(|(recipient, _)| *recipient == actor)
@@ -1911,6 +1919,8 @@ pub struct CommandResult {
     pub(crate) intention_failure: Option<(EntryId, OwnerIntentionFailure)>,
     /// Physical landing from a newly committed player move, never persisted or returned on retry.
     pub(crate) pickup_landing: Option<tor_simulation::PickupLanding>,
+    /// Ephemeral pre-execution operand, present only for a committed item start.
+    pub(crate) item_handling_basis: Option<ItemHandlingBasis>,
 }
 
 #[derive(Clone, Debug)]
@@ -2130,6 +2140,22 @@ struct Boundary {
     /// Derived from journal content, never trusted from a checkpoint payload.
     selectable: bool,
     game: Game,
+}
+
+/// The pre-execution game already retained by the engine, shared for one result.
+/// Observer labels use that PC's knowledge rather than the acting PC's label.
+#[derive(Clone, Debug)]
+pub(crate) struct ItemHandlingBasis {
+    item: tor_simulation::ItemId,
+    basis: Arc<Boundary>,
+}
+
+impl ItemHandlingBasis {
+    pub(crate) fn observed_name(&self, observer: ActorId) -> Option<String> {
+        self.basis
+            .game
+            .observed_carried_item_name(SimActor(observer.0), self.item)
+    }
 }
 
 /// Opaque immutable rules boundary retained for issued presentation capabilities.
@@ -4033,9 +4059,38 @@ impl Engine {
         FULL_PICTURE_ADAPTATIONS.with(|count| count.get())
     }
 
+    /// Resolve a completion against its original item start on this branch.
+    /// A missing committed source must not guess from the current inventory.
+    fn completed_item_name(
+        &self,
+        actor: ActorId,
+        completion: &tor_simulation::ItemCompletionView,
+    ) -> Option<String> {
+        let start = self
+            .history_index
+            .item_start(self.branch(), completion.intention?)?;
+        let record = self.archive.records.get(start)?;
+        if record.entry.actor != actor {
+            return None;
+        }
+        let JournalContent::IntentionStarted {
+            event: crate::journal::Event::ItemStarted { action },
+            ..
+        } = &record.entry.content
+        else {
+            return None;
+        };
+        if adapt::work(action)? != completion.work {
+            return None;
+        }
+        // The completion references the original noun. Settlement effects and
+        // any newly learned knowledge have separate authorized outcomes.
+        Some(record.item_presentation.as_ref()?.text.clone())
+    }
+
     /// Outcome facts derive only from the observer's retained view, the
-    /// archive's privacy salt and the observer. They are memoized by the exact
-    /// retained view object, so an action that leaves the observer's view in
+    /// archive's immutable starts, privacy salt and the observer. The memo is
+    /// keyed by the retained view, so an action that leaves the observer's view in
     /// place (an AI admission, a distant step) does not derive them again.
     pub(crate) fn semantic_observation(
         &self,
@@ -4051,6 +4106,15 @@ impl Engine {
                     keys,
                     view.ready,
                     &self.target_scope(actor),
+                    |completion| {
+                        if completion.intention.is_some() {
+                            tor_protocol::OutcomeCompletionName::Committed(
+                                self.completed_item_name(actor, completion),
+                            )
+                        } else {
+                            tor_protocol::OutcomeCompletionName::Observation
+                        }
+                    },
                 )
             })
         };
@@ -4470,6 +4534,13 @@ impl Engine {
                         });
                     }
                     let mut narration = record.narration_for_actor(actor, player);
+                    let can_read_feedback = self
+                        .history_index
+                        .has_character_private(viewer, branch, position);
+                    let mut feedback = record
+                        .committed_action_feedback()
+                        .filter(|fact| can_read_feedback && fact.recipient().0 == actor.0)
+                        .peekable();
                     let visible = record.entry.visible_to(actor, user);
                     let disclosed = visible
                         .then(|| self.disclose_entry(&record.entry))
@@ -4495,9 +4566,31 @@ impl Engine {
                             content: HistoryContent::Narration {},
                             narration: Vec::new(),
                         }
+                    } else if feedback.peek().is_some() {
+                        HistoryEntry {
+                            id: record.entry.id.clone(),
+                            branch: record.entry.branch.clone(),
+                            actor,
+                            tick: record.after_tick,
+                            author: Author::Backend {
+                                component: "resolution".into(),
+                            },
+                            audience: Audience::Private,
+                            content: HistoryContent::PrivateNarration {
+                                recipient: user.to_owned(),
+                            },
+                            narration: Vec::new(),
+                        }
                     } else {
                         return None;
                     };
+                    let remaining = tor_protocol::MAX_HISTORY_NARRATION_LINES - narration.len();
+                    narration.extend(feedback.take(remaining).map(|fact| match fact {
+                        tor_simulation::scripting::CommittedActionFeedback::StrikeUnavailable {
+                            strike,
+                            ..
+                        } => tor_protocol::describe_unavailable_strike("You", strike),
+                    }));
                     if let (Some(recorded), HistoryContent::Action { event, .. }) = (
                         record
                             .item_presentation
@@ -4566,6 +4659,7 @@ impl Engine {
             duplicate: true,
             intention_failure: None,
             pickup_landing: None,
+            item_handling_basis: None,
         }))
     }
 
@@ -5612,7 +5706,30 @@ impl Engine {
         )
     }
 
+    fn capture_item_handling(&self, entry: &JournalEntry) -> Option<ItemHandlingBasis> {
+        use crate::journal::Event;
+        let action = match &entry.content {
+            JournalContent::Action {
+                event: Event::ItemStarted { action },
+                ..
+            }
+            | JournalContent::IntentionStarted {
+                event: Event::ItemStarted { action },
+                ..
+            }
+            | JournalContent::IntentionContinued {
+                event: Event::ItemStarted { action },
+                ..
+            } => action,
+            _ => return None,
+        };
+        let item = adapt::work(action)?.item()?;
+        let basis = self.boundaries.back()?.clone();
+        Some(ItemHandlingBasis { item, basis })
+    }
+
     fn capture_item_presentation(
+        &self,
         entry: &JournalEntry,
         candidate: &mut Candidate,
     ) -> Option<RecordedItemPresentation> {
@@ -5626,6 +5743,21 @@ impl Engine {
         let actor = SimActor(entry.actor.0);
         if candidate.game.is_ai(actor) {
             return None;
+        }
+        if let Event::ItemStarted { action } = event {
+            if let JournalContent::IntentionContinued { intention, .. } = &entry.content {
+                let source = self.history_index.item_start(&entry.branch, *intention)?;
+                let original = self.archive.records.get(source)?;
+                return (original.entry.actor == entry.actor)
+                    .then(|| original.item_presentation.clone())
+                    .flatten();
+            }
+            let work = crate::adapt::work(action)?;
+            let label = crate::adapt::prepared_operand_label(&self.game, actor, work.item()?)?;
+            return Some(RecordedItemPresentation::new(
+                ItemPresentationKind::Operand,
+                label,
+            ));
         }
         if !matches!(event, Event::Taken { .. } | Event::Dropped { .. })
             && !(matches!(event, Event::Moved { .. })
@@ -5788,7 +5920,8 @@ impl Engine {
             }
         }
         let timer = PhaseTimer::start(&profile);
-        record.item_presentation = Self::capture_item_presentation(&entry, &mut candidate);
+        record.item_presentation = self.capture_item_presentation(&entry, &mut candidate);
+        let item_handling_basis = self.capture_item_handling(&entry);
         let input_generations = self.prepare_input_generations(&candidate, &entry);
         timer.stop(profile.as_deref_mut(), |p| &mut p.input_generation);
         let copied = self.admit(&record, &candidate, profile.as_deref_mut())?;
@@ -5815,6 +5948,7 @@ impl Engine {
             duplicate: false,
             intention_failure: None,
             pickup_landing: None,
+            item_handling_basis,
         })
     }
 

@@ -3406,10 +3406,9 @@ fn public_plan_review_unavailable_target_has_no_attempt_but_preserves_source_and
             assert_eq!(
                 view.combat.unwrap().events.iter().any(|event| matches!(
                     event,
-                    DisclosedCombatEvent::Ability {
-                        strike: Some(1),
-                        outcome: OutcomeStatus::Miss,
-                        ..
+                    DisclosedCombatEvent::StrikeUnavailable {
+                        caster: ActorId(1),
+                        strike: 1
                     }
                 )),
                 expected,
@@ -3429,10 +3428,9 @@ fn public_plan_review_unavailable_target_has_no_attempt_but_preserves_source_and
             assert_eq!(
                 events.iter().any(|event| matches!(
                     event,
-                    DisclosedCombatEvent::Ability {
-                        strike: Some(1),
-                        outcome: OutcomeStatus::Miss,
-                        ..
+                    DisclosedCombatEvent::StrikeUnavailable {
+                        caster: ActorId(1),
+                        strike: 1
                     }
                 )),
                 expected
@@ -3452,6 +3450,129 @@ fn public_plan_review_unavailable_target_has_no_attempt_but_preserves_source_and
         assert_eq!(game.actors[&ActorId(1)].ready_at, 50);
         assert!(game.preparation(ActorId(1)).is_none());
     }
+}
+
+/// Keep a genuine paid prefix and identical planned check in both arms.
+/// Only moving the target decides whether the second check actually runs.
+fn follow_up_strike_projection(target_moves: bool) -> crate::combat::DisclosedCombatEvent {
+    use super::{CheckParticipation, OutcomeStatus, PayloadParticipation, UnselectedReason};
+    use crate::combat::{CombatEvent, DisclosedCombatEvent};
+    use crate::rules::{Against, CheckActor, CheckDef, Formula, SkillSelector, StrikeSource};
+    use crate::ActorId;
+
+    let source = ActorId(1);
+    let target = ActorId(2);
+    let (mut game, intention) = sequence_game_with(&[0, 10], |ability| {
+        let StrikeSource::Authored { strikes } = &mut ability.strikes else {
+            unreachable!()
+        };
+        strikes[1].check = Some(CheckDef {
+            actor: CheckActor::User,
+            skill: SkillSelector::Named {
+                skill: crate::attributes::Skill::Athletics,
+            },
+            against: Against::Difficulty {
+                formula: Formula {
+                    base: 1000,
+                    skill: None,
+                    attribute: None,
+                },
+            },
+        });
+    });
+    game.tick = 10;
+    game.resolve_preparations().unwrap();
+    assert_eq!(game.health(target).unwrap().0, 97);
+    assert_eq!(game.preparation(source).unwrap().next_strike(), Some(1));
+    if target_moves {
+        let mut distant = game.actors[&target].location;
+        distant.position.x = 4;
+        game.teleport(target, distant).unwrap();
+    }
+    game.host_region_continuation = true;
+    game.begin_event_batch().unwrap();
+    let rng = game.rules_rng;
+    game.tick = 20;
+    game.resolve_preparations().unwrap();
+    game.seal_participant_events().unwrap();
+    game.host_region_continuation = false;
+    assert_eq!(game.health(target).unwrap().0, 97);
+    assert_eq!(game.actors[&source].ready_at, 40);
+    assert!(game.preparation(source).is_none());
+    let committed = game
+        .combat_events()
+        .iter()
+        .find_map(|event| match event {
+            CombatEvent::Resolved {
+                outcome,
+                strike: Some(1),
+                ..
+            } if outcome.intention == Some(intention) => Some(outcome),
+            _ => None,
+        })
+        .expect("the second strike has an authoritative committed result");
+    assert_eq!(committed.result, OutcomeStatus::Miss);
+    assert!(committed.effects.is_empty());
+    if target_moves {
+        assert_eq!(game.rules_rng, rng);
+        assert!(committed.check.is_none());
+        assert_eq!(committed.participation.check, CheckParticipation::None);
+        assert_eq!(
+            committed.participation.payload,
+            PayloadParticipation::Unselected {
+                reason: UnselectedReason::UnavailableTarget,
+            }
+        );
+    } else {
+        assert_ne!(game.rules_rng, rng);
+        assert!(committed
+            .check
+            .is_some_and(|check| check.actor == CheckActor::User && !check.success));
+        assert_eq!(committed.participation.check, CheckParticipation::UserOnly);
+        assert_eq!(committed.participation.payload, PayloadParticipation::Empty);
+    }
+    game.observe(source)
+        .unwrap()
+        .combat
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|event| {
+            matches!(
+                event,
+                DisclosedCombatEvent::Ability {
+                    strike: Some(1),
+                    ..
+                } | DisclosedCombatEvent::StrikeUnavailable { strike: 1, .. }
+            )
+        })
+        .expect("the acting character gets a follow-up result")
+}
+
+#[test]
+fn follow_up_strike_projection_keeps_a_real_rolled_miss() {
+    use super::OutcomeStatus;
+    use crate::combat::DisclosedCombatEvent;
+    assert!(matches!(
+        follow_up_strike_projection(false),
+        DisclosedCombatEvent::Ability {
+            outcome: OutcomeStatus::Miss,
+            prose: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn follow_up_strike_projection_does_not_call_an_unavailable_target_a_rolled_miss() {
+    use crate::combat::DisclosedCombatEvent;
+    assert_eq!(
+        follow_up_strike_projection(true),
+        DisclosedCombatEvent::StrikeUnavailable {
+            caster: crate::ActorId(1),
+            strike: 1
+        },
+    );
 }
 
 #[test]

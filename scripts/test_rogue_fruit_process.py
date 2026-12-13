@@ -86,7 +86,7 @@ class RogueFruitProcesses(ProcessTestCase):
         text, _ = self.text_client()
         self.assertIn("fruit", text.command("inventory"))
         final_eat = text.command("eat fruit")
-        start = "You begin to eat the item."
+        start = "You begin to eat the fruit."
         finish = "You finish eating the fruit."
         self.assertEqual(final_eat.count(start), 1)
         self.assertEqual(final_eat.count(finish), 1)

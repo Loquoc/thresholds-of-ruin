@@ -345,6 +345,7 @@ impl Chronicler {
                         Beat::Died(self.who(Some(*actor), facts.self_target))
                     }
                     CombatEventView::Interrupted { .. } => Beat::Interrupted,
+                    CombatEventView::StrikeUnavailable { .. } => Beat::CombatDescription(line.text),
                     CombatEventView::Condition { condition } => {
                         Beat::Condition(condition.name.clone())
                     }
@@ -557,6 +558,9 @@ impl Chronicler {
                                 variant: self.blows,
                             }
                         }
+                        CombatEventView::StrikeUnavailable { .. } => Beat::CombatDescription(
+                            tor_client_common::narration::combat_event(e, b, a),
+                        ),
                         CombatEventView::Effect { .. }
                         | CombatEventView::UnseenAbility { .. }
                         | CombatEventView::AnonymousAbility { .. }

@@ -158,7 +158,14 @@ fn noncombat_armor_uses_anatomy_and_takes_three_turns_to_complete() {
     assert_eq!(interaction.inventory[0].equipped_slot, None);
     finish(&mut game, actor);
     assert_eq!(
-        game.observe(actor).unwrap().interactions.unwrap().completed,
+        game.observe(actor)
+            .unwrap()
+            .interactions
+            .unwrap()
+            .completed
+            .into_iter()
+            .map(|receipt| receipt.work)
+            .collect::<Vec<_>>(),
         vec![tor_simulation::Work::Equip {
             item: ItemId(10),
             slot: EquipmentSlotId(0)
@@ -309,7 +316,14 @@ fn drinking_consumes_at_completion_and_identifies_only_observable_effects() {
     finish(&mut game, actor);
     assert!(game.observe(actor).unwrap().inventory.is_empty());
     assert_eq!(
-        game.observe(actor).unwrap().interactions.unwrap().completed,
+        game.observe(actor)
+            .unwrap()
+            .interactions
+            .unwrap()
+            .completed
+            .into_iter()
+            .map(|receipt| receipt.work)
+            .collect::<Vec<_>>(),
         vec![tor_simulation::Work::Drink { item: ItemId(20) }]
     );
     assert_eq!(game.health(actor).unwrap().0, 30);
@@ -374,7 +388,12 @@ fn lethal_final_potion_reports_completion_without_anatomy_or_remaining_inventory
     let view = game.observe(actor).unwrap();
     assert!(view.inventory.is_empty());
     assert_eq!(
-        view.interactions.unwrap().completed,
+        view.interactions
+            .unwrap()
+            .completed
+            .into_iter()
+            .map(|receipt| receipt.work)
+            .collect::<Vec<_>>(),
         vec![tor_simulation::Work::Drink { item: ItemId(20) }]
     );
     assert!(game

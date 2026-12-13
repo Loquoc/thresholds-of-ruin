@@ -1173,6 +1173,27 @@ impl Game {
         Some(name.to_owned())
     }
 
+    /// Name and remembered facts of a physical item currently carried by the
+    /// character. This projection does not read the device's actual balance or
+    /// build a scene, and must be called on the pre-payment game.
+    pub fn carried_operand_label(
+        &self,
+        owner: ActorId,
+        item_id: ItemId,
+    ) -> Option<(&str, crate::ItemKnowledge, Option<u16>)> {
+        let actor = self.actors.get(&owner)?;
+        let item = self.items.get(&item_id)?;
+        if item.location != ItemLocation::Carried(owner) {
+            return None;
+        }
+        let (identified, _, name, _) = self.project_item_identity(owner, item, &BTreeSet::new());
+        let knowledge = Self::item_presentation_knowledge(actor, item_id, item, identified);
+        let charges = identified
+            .then(|| actor.known_charges.remembered(item_id))
+            .flatten();
+        Some((name, knowledge, charges))
+    }
+
     /// Fast, non-disclosing prefilter for recording a move's item encounter.
     /// Actual presentation must still use the disclosed committed view.
     pub fn has_physical_items_underfoot(&self, observer: ActorId) -> bool {
@@ -1439,10 +1460,15 @@ impl Game {
             .iter()
             .enumerate()
             .filter_map(|(index, event)| match event {
-                crate::combat::CombatEvent::ItemCompleted { actor, work, .. }
-                    if *actor == id && self.owns_event_receipt(id, index) =>
-                {
-                    Some(work.clone())
+                crate::combat::CombatEvent::ItemCompleted {
+                    actor,
+                    work,
+                    intention,
+                } if *actor == id && self.owns_event_receipt(id, index) => {
+                    Some(crate::interactions::ItemCompletionView {
+                        work: work.clone(),
+                        intention: *intention,
+                    })
                 }
                 _ => None,
             })

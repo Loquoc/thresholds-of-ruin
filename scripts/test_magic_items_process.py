@@ -591,12 +591,249 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                                        (fact["name"] or {}).get("last_known_charges")))
             return result
         owner_messages = item_receipts(player, own_at)
-        # A real prepared Zap carries its name but not a transfer charge label.
-        starts = [("item_started", None)] * 3
+        starts = [("item_started", count) for count in (3, 2, 1)]
         self.assertEqual([row[1:] for row in owner_messages], starts + [("dropped", 0), ("taken", 0)])
         self.assertEqual([row[1:] for row in item_receipts(peer, peer_at)],
-                         starts + [("dropped", None), ("taken", None)])
+                         [("item_started", None)] * 3 + [("dropped", None), ("taken", None)])
         self.known_zero_pickup_sample = owner_messages[-1][0]
+
+    @staticmethod
+    def item_work_phases(client, start, work):
+        phases = []
+        for raw in client.transcript[start:]:
+            if not raw.startswith("{"):
+                continue
+            message = json.loads(raw).get("message") or {}
+            body = (message.get("update") or {}).get("body") or {}
+            if body.get("type") != "outcome":
+                continue
+            for fact in body["facts"]["facts"]:
+                if fact["kind"] == "own_action":
+                    event = fact["event"]
+                    if event["type"] == "item_started" and event["action"]["type"] == work:
+                        phases.append(("start", fact["name"]))
+                elif fact["kind"] == "item_completed" and fact["work"] == work:
+                    phases.append(("completion", fact["name"]))
+        return phases
+
+    @non_graphical
+    def test_paid_last_zap_retains_its_start_count_separate_from_settlement(self):
+        package = self.package()
+        server = self.server("--checkpoint-interval", 0, scenario=package)
+        player, initial = self.client()
+        carried = self.collect(player, initial)
+        known, twin = items(carried, "wand")
+        scroll, = items(carried, "scroll")
+        pending = interactions(self.act(player, {"type": "read", "item": scroll["id"]}))["identification"]
+        self.assertIsNone(self.act(player, {"type": "identify", "choice": pending["choice"],
+                                             "item": known["id"]})["error"])
+        action = {"type": "zap", "item": known["id"], "aim": {"kind": "direction", "direction": "east"}}
+        for remaining in (2, 1):
+            paid = self.recorded_action(player, action)
+            self.assertEqual(charges(paid, known["id"]), remaining)
+        self.assertIsNone(charges(paid, twin["id"]))
+
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        marks = len(player.transcript), len(spectator.transcript)
+        settled = self.recorded_action(player, action)
+        self.snapshot(spectator)
+        self.assertEqual(charges(settled, known["id"]), 0)
+        self.assertIsNone(charges(settled, twin["id"]))
+
+        own = self.item_work_phases(player, marks[0], "zap")
+        observed = self.item_work_phases(spectator, marks[1], "zap")
+
+        def begun_wand_rows(frame):
+            rows = [entry for entry in frame["history"]
+                    if (entry["content"].get("event") or {}).get("type") == "item_started"
+                    and entry["content"]["event"]["action"]["type"] == "zap"]
+            return sorted(rows, key=lambda entry: int(entry["tick"]))
+
+        history = begun_wand_rows(self.snapshot(player))
+        public = begun_wand_rows(self.snapshot(spectator))
+        self.assertEqual(len(history), 3)
+        self.assertEqual([entry["id"] for entry in history], [entry["id"] for entry in public])
+        self.assertTrue(all("last known charges" not in " ".join(entry.get("narration", []))
+                            for entry in public))
+        self.flush_save()
+        player.stop(save=False)
+        spectator.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+
+        self.server("--checkpoint-interval", 0, seed=None)
+        _, reopened = self.client()
+        self.assertEqual(begun_wand_rows(reopened), history)
+        self.assertEqual(charges(reopened, known["id"]), 0)
+        self.assertIsNone(charges(reopened, twin["id"]))
+        with self.subTest(surface="history"):
+            for row, count in zip(history, (3, 2, 1), strict=True):
+                self.assertIn(f"[last known charges: {count}]", " ".join(row.get("narration", [])))
+
+        self.assertEqual([phase for phase, _ in own], ["start", "completion"])
+        self.assertEqual([phase for phase, _ in observed], ["start", "completion"])
+        self.assertEqual(own[0][1]["text"], "wand of embers")
+        self.assertEqual(observed[0][1]["text"], "wand of embers")
+        self.assertIsNone(observed[0][1].get("last_known_charges"))
+        self.assertEqual(own[0][1].get("last_known_charges"), 1,
+                         "the paid start should retain the character's count before the charge is spent")
+
+    @non_graphical
+    def test_consumed_reading_keeps_the_prepared_operands_disclosed_name(self):
+        self.server("--checkpoint-interval", 0, scenario=self.package())
+        player, initial = self.client()
+        ground, = [row["item"] for row in observation(initial)["ground_items"]
+                   if row["item"]["class"] == "scroll"]
+        self.assertIsNone(self.act(player, {"type": "take", "item": ground["id"], "quantity": "1"})["error"])
+        before = self.snapshot(player)
+        scroll, = items(before, "scroll")
+        self.assertEqual(scroll["quantity"], "1")
+        self.assertFalse(scroll["identified"])
+        start = len(player.transcript)
+        used = self.recorded_action(player, {"type": "read", "item": scroll["id"]})
+        self.assertEqual(items(used, "scroll"), [])
+        receipts = self.item_work_phases(player, start, "read")
+        self.assertEqual([phase for phase, _ in receipts], ["start", "completion"])
+        self.assertEqual((receipts[0][1] or {}).get("text"), scroll["name"],
+                         "the consumed scroll must still have its apparent name at start")
+        self.assertEqual(receipts[1][1], scroll["name"])
+
+    @non_graphical
+    def test_read_starts_use_the_prepared_name_even_when_the_stack_survives(self):
+        package = self.package()
+        server = self.server("--checkpoint-interval", 0, scenario=package)
+        owner, initial = self.client()
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        ground, = [entry["item"] for entry in observation(initial)["ground_items"]
+                   if entry["item"]["class"] == "scroll"]
+        carried = self.recorded_action(owner, {"type": "take", "item": ground["id"], "quantity": None})
+        apparent = ground["name"]
+        identity = "scroll of identify wand"
+        self.assertNotEqual(apparent, identity)
+        phases = []
+        spectator_phases = []
+        for remaining in (2, 1, 0):
+            before, = items(carried, "scroll")
+            expected_name = apparent if remaining == 2 else identity
+            self.assertEqual(before["name"], expected_name)
+            self.assertEqual(before["identified"], remaining != 2)
+            owner_start, spectator_start = len(owner.transcript), len(spectator.transcript)
+            used = self.recorded_action(owner, {"type": "read", "item": before["id"]})
+            self.snapshot(spectator)
+            phases.append(self.item_work_phases(owner, owner_start, "read"))
+            spectator_phases.append(self.item_work_phases(spectator, spectator_start, "read"))
+            if remaining:
+                after, = items(used, "scroll")
+                self.assertEqual((after["id"], after["quantity"], after["identified"], after["name"]),
+                                 (before["id"], str(remaining), True, identity))
+            else:
+                self.assertEqual(items(used, "scroll"), [])
+            choice = interactions(used)["identification"]
+            self.assertIsNone(self.act(owner, {"type": "identify", "choice": choice["choice"],
+                                               "item": None})["error"])
+            carried = self.advance(owner, ())
+
+        def started_reads(state):
+            rows = [row for row in state["history"]
+                    if (row["content"].get("event") or {}).get("type") == "item_started"
+                    and row["content"]["event"]["action"]["type"] == "read"]
+            return sorted(rows, key=lambda row: int(row["tick"]))
+
+        history = started_reads(self.snapshot(owner))
+        public = started_reads(self.snapshot(spectator))
+        self.assertEqual(len(history), 3)
+        self.assertEqual([row["id"] for row in history], [row["id"] for row in public])
+        self.flush_save()
+        owner.stop(save=False)
+        spectator.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", 0, seed=None)
+        _, reopened = self.client()
+        self.assertEqual(started_reads(reopened), history)
+        self.assertEqual(items(reopened, "scroll"), [])
+
+        recognition = f"You recognize the {identity}."
+        self.assertEqual(sum(line == recognition for row in history for line in row.get("narration", [])), 1)
+        for ordinal, expected in enumerate((apparent, identity, identity)):
+            for audience, observed in (("controller", phases), ("spectator", spectator_phases)):
+                with self.subTest(surface="live", reader=audience, ordinal=ordinal):
+                    steps = observed[ordinal]
+                    self.assertEqual([phase for phase, _ in steps], ["start", "completion"])
+                    self.assertEqual((steps[0][1] or {}).get("text"), expected)
+                    self.assertEqual(steps[1][1], expected)
+            with self.subTest(surface="history", ordinal=ordinal):
+                narration = [line for line in history[ordinal].get("narration", []) if line != recognition]
+                self.assertIn(expected, " ".join(narration))
+
+    @non_graphical
+    def test_reader_identity_is_not_used_for_other_pcs_consumed_scroll(self):
+        package = self.package(peer=True)
+        region_file = package / "regions/1.toml"
+        region_file.write_text(region_file.read_text().replace("turn_ticks = 100", "turn_ticks = 1000"),
+                               encoding="utf-8")
+        checked = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.server("--checkpoint-interval", 0, scenario=package)
+        peer, seen = self.client(actor=2)
+        reader, first = self.client(actor=1)
+        scroll, = [row["item"] for row in observation(first)["ground_items"]
+                   if row["item"]["class"] == "scroll"]
+        peer_scroll, = [row["item"] for row in observation(seen)["ground_items"]
+                        if row["item"]["class"] == "scroll"]
+        apparent = peer_scroll["name"]
+        self.assertEqual(scroll["name"], apparent)
+        self.assertFalse(peer_scroll["identified"])
+        self.assertIsNone(self.act(reader, {"type": "take", "item": scroll["id"], "quantity": "2"})["error"])
+        before = self.advance(reader, [peer])
+        held, = items(before, "scroll")
+        self.assertFalse(held["identified"])
+        self.snapshot(peer)
+        first_mark = len(peer.transcript)
+        self.assertIsNone(self.act(reader, {"type": "read", "item": held["id"]})["error"])
+        learned = self.advance(reader, [peer])
+        self.snapshot(peer)
+        initial_handling, = self.visible_reads(peer, first_mark)
+        self.assertEqual(initial_handling.get("name"), apparent)
+        last, = items(learned, "scroll")
+        self.assertTrue(last["identified"])
+        self.assertEqual(last["quantity"], "1")
+        self.assertNotEqual(last["name"], apparent)
+        choice = interactions(learned)["identification"]
+        self.assertIsNone(self.act(reader, {"type": "identify", "choice": choice["choice"], "item": None})["error"])
+        self.advance(reader, [peer])
+        refreshed_peer = self.snapshot(peer)
+        still_unknown, = [row["item"] for row in observation(refreshed_peer)["ground_items"]
+                          if row["item"]["class"] == "scroll"]
+        self.assertEqual((still_unknown["name"], still_unknown["identified"]), (apparent, False))
+        self.assertTrue(any(row["name"] == "figure"
+                            for row in observation(refreshed_peer)["visible_actors"]),
+                        observation(refreshed_peer)["visible_actors"])
+        mark = len(peer.transcript)
+        self.assertIsNone(self.act(reader, {"type": "read", "item": last["id"]})["error"])
+        final = self.advance(reader, [peer])
+        self.assertEqual(items(final, "scroll"), [])
+        self.snapshot(peer)
+        self.flush_save(actor=1)
+        witness, = self.visible_reads(peer, mark)
+        self.assertEqual(witness.get("name"), apparent,
+                         "preserve the witness's own apparent identity after the item is consumed")
+
+    @staticmethod
+    def visible_reads(peer, mark):
+        handling = []
+        for raw in peer.transcript[mark:]:
+            if not raw.startswith("{"):
+                continue
+            body = (((json.loads(raw).get("message") or {}).get("update") or {}).get("body") or {})
+            if body.get("type") != "outcome":
+                continue
+            handling.extend(fact["activity"] for fact in body["facts"]["facts"]
+                            if fact["kind"] == "activity"
+                            and fact["activity"].get("type") == "item_handling"
+                            and fact["activity"].get("work") == "read")
+        return handling
 
     def underfoot_movement_items(self, peer, start):
         receipts = []
@@ -2131,8 +2368,11 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         subject, restored = self.client()
         self.assertEqual(restored["intentions"], paused["intentions"])
         self.assertEqual(checkpoint(self, subject), saved, "source-free reopen must preserve the exact paid ray plan and RNG")
+        resume_mark = len(subject.transcript)
         self.assertIsNone(self.command(subject, {"type": "resume_intention"})["error"])
         completed = self.advance(subject, [peer])
+        phases = self.item_work_phases(subject, resume_mark, "zap")
+        self.assertEqual([name for phase, name in phases if phase == "completion"], [wand["name"]])
         final = checkpoint(self, subject)
         self.assertIsNone(final["actors"]["1"]["pending"])
         device = final["items"][str(pending["plan"]["item"])]

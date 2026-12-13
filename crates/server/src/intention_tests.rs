@@ -3883,6 +3883,156 @@ mod intention_execution_tests {
         );
     }
 
+    #[test]
+    fn item_start_follows_the_restored_execution_not_a_reused_intention_id() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/magic-items");
+        let mut engine =
+            Engine::memory(crate::scenario_package::load(&source, 42, None, true).unwrap())
+                .unwrap();
+        engine.enable_wizard().unwrap();
+        let actor = ActorId(1);
+        let admit = |engine: &mut Engine, request, action| {
+            engine
+                .command(
+                    "p",
+                    "test",
+                    actor,
+                    request,
+                    &engine.branch().clone(),
+                    Command::AdmitIntention {
+                        expected_boundary: engine.causal_boundary(actor).unwrap(),
+                        action,
+                    },
+                )
+                .unwrap()
+        };
+        let wizard = |engine: &mut Engine, request, operation| {
+            engine
+                .command(
+                    "p",
+                    "test",
+                    actor,
+                    request,
+                    &engine.branch().clone(),
+                    Command::Wizard {
+                        display_basis: None,
+                        expected_boundary: engine.causal_boundary(actor).unwrap(),
+                        operation,
+                    },
+                )
+                .unwrap()
+        };
+        admit(
+            &mut engine,
+            "take",
+            Action::Take {
+                item: 20,
+                quantity: None,
+            },
+        );
+        engine.execute_next_intention().unwrap().unwrap();
+        let admitted = admit(&mut engine, "read", Action::Read { item: 20 });
+        let JournalContent::IntentionAdmitted { intention, .. } = admitted.entry.content else {
+            panic!("read was not admitted");
+        };
+        let before = wizard(
+            &mut engine,
+            "before-start",
+            WizardOperation::SetPlaceHint {
+                position: Position {
+                    region: 1,
+                    x: 1,
+                    y: 2,
+                    z: 0,
+                },
+                present: true,
+            },
+        );
+        let original = engine.execute_next_intention().unwrap().unwrap();
+        let old_branch = engine.branch().clone();
+        assert!(
+            matches!(original.entry.content, JournalContent::IntentionStarted {
+            intention: current, event: crate::journal::Event::ItemStarted { .. }, ..
+        } if current == intention)
+        );
+        let source_id = |engine: &Engine, branch: &BranchId| {
+            engine
+                .history_index
+                .item_start(branch, intention)
+                .map(|position| engine.archive.records[position].entry.id.clone())
+        };
+        assert_eq!(
+            source_id(&engine, &old_branch),
+            Some(original.entry.id.clone())
+        );
+
+        wizard(
+            &mut engine,
+            "rewind-before-payment",
+            WizardOperation::Rewind {
+                target: Some(before.entry.id),
+            },
+        );
+        let repeated_branch = engine.branch().clone();
+        assert_eq!(source_id(&engine, &repeated_branch), None);
+        let repeated = engine.execute_next_intention().unwrap().unwrap();
+        assert_ne!(repeated.entry.id, original.entry.id);
+        assert!(
+            matches!(repeated.entry.content, JournalContent::IntentionStarted {
+            intention: current, event: crate::journal::Event::ItemStarted { .. }, ..
+        } if current == intention)
+        );
+        assert_eq!(
+            source_id(&engine, &repeated_branch),
+            Some(repeated.entry.id.clone())
+        );
+
+        wizard(
+            &mut engine,
+            "rewind-after-original-payment",
+            WizardOperation::Rewind {
+                target: Some(original.entry.id.clone()),
+            },
+        );
+        let inherited_branch = engine.branch().clone();
+        assert_ne!(inherited_branch, repeated_branch);
+        let replay = Engine::replay(engine.archive.clone(), None, None).unwrap();
+        let checkpoint = Checkpoint::capture(&engine)
+            .encode("item-start-lineage", 1)
+            .restore(engine.archive.clone())
+            .unwrap();
+        for restored in [&engine, &replay, &checkpoint] {
+            let receipt = tor_simulation::ItemCompletionView {
+                work: tor_simulation::Work::Read {
+                    item: tor_simulation::ItemId(20),
+                },
+                intention: Some(intention),
+            };
+            assert_eq!(
+                restored.completed_item_name(actor, &receipt).as_deref(),
+                Some("rune scroll")
+            );
+            assert_eq!(restored.completed_item_name(ActorId(2), &receipt), None);
+            let other_item = tor_simulation::ItemCompletionView {
+                work: tor_simulation::Work::Read {
+                    item: tor_simulation::ItemId(21),
+                },
+                ..receipt
+            };
+            assert_eq!(restored.completed_item_name(actor, &other_item), None);
+
+            assert_eq!(
+                source_id(restored, &inherited_branch),
+                Some(original.entry.id.clone())
+            );
+            assert_eq!(
+                source_id(restored, &repeated_branch),
+                Some(repeated.entry.id.clone())
+            );
+        }
+    }
+
     fn admit(engine: &mut Engine, action: Action) -> CommandResult {
         engine
             .command(

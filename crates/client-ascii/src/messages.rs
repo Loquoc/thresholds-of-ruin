@@ -301,39 +301,27 @@ impl Messages {
         }
     }
 
-    /// "You begin to drink the X." then "You finish drinking the X." reads as
-    /// one action once it's done. When the item was learned about on the
-    /// way (it has a new name), say what it turned out to be.
+    /// Coalesce the start and completion into one action. The start may carry
+    /// facts the character already knew, while the completion names the same
+    /// operand more briefly. Only separate outcomes can report new knowledge.
     fn finish(&mut self, finished: &str) {
-        let parts = |text: &str, prefix: &str| -> Option<(String, String)> {
+        fn verb<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
             let rest = text.strip_prefix(prefix)?.strip_suffix('.')?;
-            let (verb, name) = rest.split_once(" the ")?;
-            Some((verb.to_owned(), name.to_owned()))
-        };
-        let Some((completion, name)) = parts(finished, "You finish ")
-            .or_else(|| parts(finished, "You ").filter(|(verb, _)| verb == "zap"))
+            rest.split_once(" the ").map(|(verb, _)| verb)
+        }
+        let Some(completion) = verb(finished, "You finish ")
+            .or_else(|| verb(finished, "You ").filter(|verb| *verb == "zap"))
         else {
             return self.push(finished);
         };
-        let mut learned = None;
         self.turn.retain(|message| {
             let Message::Text(sentence, _) = message else {
                 return true;
             };
-            match parts(sentence, "You begin to ") {
-                Some((verb, began)) if completion.starts_with(verb.trim_end_matches('e')) => {
-                    if began != name && began != "item" {
-                        learned = Some(began);
-                    }
-                    false
-                }
-                _ => true,
-            }
+            !verb(sentence, "You begin to ")
+                .is_some_and(|start| completion.starts_with(start.trim_end_matches('e')))
         });
         self.push(finished);
-        if let Some(learned) = learned {
-            self.push(format!("It was {}.", crate::item_phrase(&learned, 1)));
-        }
     }
 
     /// This turn's sentences as one paragraph.

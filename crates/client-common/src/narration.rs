@@ -840,6 +840,9 @@ fn combat_event_with_names(
             format!("You are affected by {}.", condition.name)
         }
         CombatEventView::Interrupted { .. } => "Your attack was interrupted.".into(),
+        CombatEventView::StrikeUnavailable { caster, strike } => {
+            tor_protocol::describe_unavailable_strike(&subject(Some(*caster)), *strike)
+        }
         CombatEventView::Died { actor, cause } => match (*actor == observer, cause) {
             (true, DeathCause::Starvation) => "You starved to death.".into(),
             (true, DeathCause::Injury) => "You died.".into(),
@@ -1122,20 +1125,7 @@ fn action_with_name(event: &Event, name: Option<&OutcomeName>) -> String {
             let Some((work, _)) = ItemWorkKind::from_action(action) else {
                 return "You begin preparing.".into();
             };
-            let verb = match work {
-                ItemWorkKind::Equip => "equip",
-                ItemWorkKind::Unequip => "remove",
-                ItemWorkKind::Drink => "drink",
-                ItemWorkKind::Eat => "eat",
-                ItemWorkKind::Read => "read",
-                ItemWorkKind::Ignite => "ignite",
-                ItemWorkKind::Extinguish => "extinguish",
-                ItemWorkKind::Zap => "zap",
-            };
-            format!(
-                "You begin to {verb} the {}.",
-                named().unwrap_or_else(|| "item".into())
-            )
+            work.begin_line(&named().unwrap_or_else(|| "item".into()))
         }
         Event::Moved { direction } => format!("You move {}.", crate::direction_name(*direction)),
         Event::Crumbled { quantity, .. } => {

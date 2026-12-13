@@ -22,14 +22,19 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **93**, save format **98**, scenario format **38**,
+**Current formats:** protocol **94**, save format **99**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 98 journals
+Unsupported identities are rejected rather than migrated. Save format 99 retains
+unattempted follow-up strikes, perceptible resistance, and the item label known
+by the character when use began. Protocol 94 carries the resulting action facts;
+update clients with the server. Finish existing format-98 games with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/3d32bd48b36c2285b36c2fa5ca92ff66ced40e3e/README.md#play-from-source).
+Save format 98 journals
 each AI turn as one record that admits and executes its decision, rather than a
 separate admission record before the execution. Finish existing format-97 games
 with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/6b0eeb4c00485c7fd4cfa4de0f0716ea8f98d95b/README.md#play-from-source).
-Protocol 93 carries
+Witnesses receive
 plain combat wording for witnesses who could perceive both combatants, without
 exposing private contact effects. Visual effects remain independent. Save format
 97 retains the private History reason when a closed door stops an accepted

@@ -261,6 +261,20 @@ pub enum ItemWorkKind {
     Zap,
 }
 impl ItemWorkKind {
+    pub fn begin_line(self, item: &str) -> String {
+        let verb = match self {
+            Self::Equip => "equip",
+            Self::Unequip => "remove",
+            Self::Drink => "drink",
+            Self::Eat => "eat",
+            Self::Read => "read",
+            Self::Ignite => "ignite",
+            Self::Extinguish => "extinguish",
+            Self::Zap => "zap",
+        };
+        format!("You begin to {verb} the {item}.")
+    }
+
     pub fn from_action(action: &Action) -> Option<(Self, ItemTarget)> {
         Some(match action {
             Action::Equip { item, .. } => (Self::Equip, *item),
@@ -533,10 +547,25 @@ pub struct OutcomeMotion {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeInteractions {
-    pub completed: Vec<Action>,
+    pub completed: Vec<OutcomeItemCompletion>,
     pub refused: Vec<ItemRefusalView>,
     pub curse_blocked: Vec<ItemTarget>,
 }
+/// Host-only input for an already-authorized completion. The wire outcome
+/// still carries only its existing optional description, never this provenance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutcomeItemCompletion {
+    pub action: Action,
+    pub name: OutcomeCompletionName,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutcomeCompletionName {
+    /// A frame-only client fallback, not used for committed host outcomes.
+    Observation,
+    Committed(Option<String>),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeAbility {
     pub id: String,
@@ -612,7 +641,15 @@ impl From<&Observation> for OutcomeObservation {
                 .interactions
                 .as_ref()
                 .map(|interactions| OutcomeInteractions {
-                    completed: interactions.completed.clone(),
+                    completed: interactions
+                        .completed
+                        .iter()
+                        .cloned()
+                        .map(|action| OutcomeItemCompletion {
+                            action,
+                            name: OutcomeCompletionName::Observation,
+                        })
+                        .collect(),
                     refused: interactions.refused.clone(),
                     curse_blocked: interactions.curse_blocked.clone(),
                 }),
@@ -681,6 +718,14 @@ fn inventory_outcome_name(view: &Observation, item: &ItemView) -> OutcomeName {
         item.knowledge,
         observation_charge(view, item.id),
     )
+}
+
+fn accepts_item_operand(event: &Event) -> bool {
+    match event {
+        Event::Taken { .. } | Event::Dropped { .. } => true,
+        Event::ItemStarted { action } => ItemWorkKind::from_action(action).is_some(),
+        _ => false,
+    }
 }
 
 fn item_work_name(mut label: OutcomeName) -> OutcomeName {
@@ -1087,19 +1132,15 @@ impl OutcomeFacts {
                     return Err(InvalidState::InvalidCombat);
                 }
                 OutcomeFact::Combat { event, .. }
-                    if !event.valid_strike_prose(self.self_target) =>
+                    if !event.valid_strike_prose(self.self_target)
+                        || !event.valid_strike_ordinal() =>
                 {
                     return Err(InvalidState::InvalidCombat);
                 }
                 OutcomeFact::Combat {
-                    event:
-                        CombatEventView::Ability {
-                            ability, strike, ..
-                        },
+                    event: CombatEventView::Ability { ability, .. },
                     ..
-                } if !ability.valid()
-                    || strike.is_some_and(|ordinal| ordinal >= crate::MAX_SEQUENCE_STRIKES) =>
-                {
+                } if !ability.valid() => {
                     return Err(InvalidState::InvalidCombat);
                 }
                 OutcomeFact::Combat {
@@ -1111,23 +1152,9 @@ impl OutcomeFacts {
                     name: Some(label),
                     ..
                 } if label.knowledge.is_some_and(|facts| !facts.valid())
-                    || (label.knowledge.is_some()
-                        && !matches!(
-                            event,
-                            Event::Taken { .. } | Event::Dropped { .. } | Event::ItemStarted { .. }
-                        )) =>
+                    || ((label.knowledge.is_some() || label.last_known_charges.is_some())
+                        && !accepts_item_operand(event)) =>
                 {
-                    return Err(InvalidState::InvalidCombat);
-                }
-                OutcomeFact::OwnAction {
-                    event,
-                    name:
-                        Some(OutcomeName {
-                            last_known_charges: Some(_),
-                            ..
-                        }),
-                    ..
-                } if !matches!(event, Event::Taken { .. } | Event::Dropped { .. }) => {
                     return Err(InvalidState::InvalidCombat);
                 }
                 OutcomeFact::OwnAction {
@@ -1374,16 +1401,17 @@ fn interaction_facts(
                     .find(|item| item.id == id)
                     .map(|item| item.name.text.clone())
             };
-            for action in interactions
+            for completion in interactions
                 .completed
                 .iter()
                 .skip(receipts.map_or(0, |r| r.completed))
             {
-                if let Some((work, item)) = ItemWorkKind::from_action(action) {
-                    facts.push(OutcomeFact::ItemCompleted {
-                        work,
-                        name: name(item),
-                    });
+                if let Some((work, item)) = ItemWorkKind::from_action(&completion.action) {
+                    let name = match &completion.name {
+                        OutcomeCompletionName::Observation => name(item),
+                        OutcomeCompletionName::Committed(value) => value.clone(),
+                    };
+                    facts.push(OutcomeFact::ItemCompleted { work, name });
                 }
             }
             for refusal in interactions
@@ -1546,7 +1574,8 @@ fn event_subjects(event: &CombatEventView) -> Vec<ActorTarget> {
         | CombatEventView::Ability { caster, target, .. } => {
             caster.iter().chain(target.iter()).copied().collect()
         }
-        CombatEventView::Died { actor, .. } => vec![*actor],
+        CombatEventView::StrikeUnavailable { caster, .. }
+        | CombatEventView::Died { actor: caster, .. } => vec![*caster],
         _ => Vec::new(),
     }
 }
@@ -2281,7 +2310,54 @@ mod tests {
     }
 
     #[test]
-    fn remembered_charge_annotation_requires_a_transfer() {
+    fn committed_item_completion_keeps_its_name_and_receipt_suffix() {
+        let item = ItemTarget::from_digest([1; 32]);
+        let before = OutcomeObservation::from(&observation());
+        let mut after = before.clone();
+        after.inventory.push(OutcomeItemName {
+            id: item,
+            name: OutcomeName::bare("current inventory label".into(), OutcomeNameFallback::Item),
+        });
+        let completed = |name| OutcomeItemCompletion {
+            action: Action::Read { item },
+            name: OutcomeCompletionName::Committed(name),
+        };
+        after.interactions = Some(OutcomeInteractions {
+            completed: vec![
+                completed(Some("old receipt".into())),
+                completed(Some("rune scroll".into())),
+                completed(None),
+            ],
+            refused: vec![],
+            curse_blocked: vec![],
+        });
+        let mut facts = Vec::new();
+        let receipts = ReceiptSelection {
+            completed: 1,
+            combat: 0,
+            refused: 0,
+            curse: 0,
+            displaced: false,
+            impacted: false,
+        };
+        interaction_facts(&before, &after, Some(receipts), &mut facts);
+        assert_eq!(
+            facts,
+            [
+                OutcomeFact::ItemCompleted {
+                    work: ItemWorkKind::Read,
+                    name: Some("rune scroll".into())
+                },
+                OutcomeFact::ItemCompleted {
+                    work: ItemWorkKind::Read,
+                    name: None
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn remembered_charge_annotation_requires_a_physical_operand() {
         let before = observation();
         let mut exam = OutcomeFacts::capture(&before, &before, Some(&Event::Waited));
         let OutcomeFact::OwnAction { name, .. } = &mut exam.facts[0] else {
@@ -2300,12 +2376,20 @@ mod tests {
             unreachable!();
         };
         *event = Event::ItemStarted {
+            action: Action::Wait,
+        };
+        assert_eq!(exam.validate(), Err(InvalidState::InvalidCombat));
+
+        let OutcomeFact::OwnAction { event, .. } = &mut exam.facts[0] else {
+            unreachable!();
+        };
+        *event = Event::ItemStarted {
             action: Action::Zap {
                 item,
                 aim: DeviceAim::SelfTarget {},
             },
         };
-        assert_eq!(exam.validate(), Err(InvalidState::InvalidCombat));
+        assert!(exam.validate().is_ok());
         let OutcomeFact::OwnAction { event, .. } = &mut exam.facts[0] else {
             unreachable!();
         };
@@ -2354,6 +2438,39 @@ mod tests {
         }];
         assert_eq!(facts.validate(), Err(InvalidState::InvalidCombat));
     }
+    #[test]
+    fn unavailable_strike_has_a_bounded_ordinal_and_no_target() {
+        let observer = ActorTarget::from_digest([1; 32]);
+        for strike in [crate::MAX_SEQUENCE_STRIKES - 1, crate::MAX_SEQUENCE_STRIKES] {
+            let facts = OutcomeFacts {
+                self_target: observer,
+                status: None,
+                actor_names: vec![],
+                facts: vec![OutcomeFact::Combat {
+                    event: CombatEventView::StrikeUnavailable {
+                        caster: observer,
+                        strike,
+                    },
+                    basic_attack: false,
+                }],
+            };
+            let decoded: OutcomeFacts =
+                serde_json::from_slice(&serde_json::to_vec(&facts).unwrap()).unwrap();
+            assert_eq!(decoded, facts);
+            assert_eq!(
+                decoded.validate().is_ok(),
+                strike < crate::MAX_SEQUENCE_STRIKES
+            );
+        }
+        let event = CombatEventView::StrikeUnavailable {
+            caster: observer,
+            strike: 1,
+        };
+        let mut excess = serde_json::to_value(event).unwrap();
+        excess["target"] = serde_json::to_value(observer).unwrap();
+        assert!(serde_json::from_value::<CombatEventView>(excess).is_err());
+    }
+
     #[test]
     fn visible_natural_strike_prose_requires_the_right_combatant_references() {
         use crate::{ContentRef, StrikeProse};

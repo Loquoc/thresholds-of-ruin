@@ -857,9 +857,9 @@ fn interaction_view(
         completed: interaction
             .completed
             .into_iter()
-            .map(|work| {
+            .map(|completion| {
                 crate::wire_adapter::encode_action(
-                    &recorded_action(work.action()).expect("completed item action"),
+                    &recorded_action(completion.work.action()).expect("completed item action"),
                     targets,
                 )
             })
@@ -1673,6 +1673,10 @@ fn combat_event_view(
             strike,
             prose: prose.map(strike_prose),
         },
+        E::StrikeUnavailable { caster, strike } => p::CombatEventView::StrikeUnavailable {
+            caster: id(caster),
+            strike,
+        },
         E::Condition { id, name } => p::CombatEventView::Condition {
             condition: p::ContentRef {
                 id: id.to_string(),
@@ -2378,4 +2382,6 @@ mod boundary_face_style_tests {
     }
 }
 
-pub(crate) use outcomes::{recorded_item_line, singular_landing_label, transfer_label};
+pub(crate) use outcomes::{
+    prepared_operand_label, recorded_item_line, singular_landing_label, transfer_label,
+};

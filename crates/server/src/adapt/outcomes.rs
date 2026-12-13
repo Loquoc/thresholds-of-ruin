@@ -79,7 +79,9 @@ pub(crate) fn outcome_observation(
     targets: &crate::wire_adapter::TargetScope,
 ) -> p::OutcomeObservation {
     let mut keys = CellKeys::fresh(salt, view.actor.0);
-    outcome_observation_keyed(view, scene, &mut keys, ready, targets)
+    outcome_observation_keyed(view, scene, &mut keys, ready, targets, |_| {
+        p::OutcomeCompletionName::Observation
+    })
 }
 
 /// Outcome facts, taking cell keys from an observer's key memo.
@@ -89,6 +91,7 @@ pub(crate) fn outcome_observation_keyed(
     keys: &mut CellKeys,
     ready: bool,
     targets: &crate::wire_adapter::TargetScope,
+    completion_name: impl Fn(&s::ItemCompletionView) -> p::OutcomeCompletionName,
 ) -> p::OutcomeObservation {
     assert_eq!(
         keys.actor(),
@@ -255,11 +258,13 @@ pub(crate) fn outcome_observation_keyed(
                 completed: interaction
                     .completed
                     .iter()
-                    .map(|work| {
-                        crate::wire_adapter::encode_action(
-                            &recorded_action(work.action()).expect("completed item action"),
+                    .map(|completion| p::OutcomeItemCompletion {
+                        action: crate::wire_adapter::encode_action(
+                            &recorded_action(completion.work.action())
+                                .expect("completed item action"),
                             targets,
-                        )
+                        ),
+                        name: completion_name(completion),
                     })
                     .collect(),
                 refused: interaction
@@ -357,6 +362,19 @@ fn ground_item_label(item: &s::GroundItemView, charges: Option<u16>) -> p::Outco
     }
 }
 
+pub(crate) fn prepared_operand_label(
+    game: &s::Game,
+    owner: s::ActorId,
+    item: s::ItemId,
+) -> Option<p::OutcomeName> {
+    let (name, knowledge, remembered_charges) = game.carried_operand_label(owner, item)?;
+    Some(p::OutcomeName::physical(
+        name.to_owned(),
+        item_knowledge(knowledge),
+        remembered_charges,
+    ))
+}
+
 pub(crate) fn transfer_label(
     view: &s::Observation,
     event: &crate::journal::Event,
@@ -409,6 +427,14 @@ pub(crate) fn recorded_item_line(
     label: &p::OutcomeName,
 ) -> Option<String> {
     use crate::engine::ItemPresentationKind;
+    if let (ItemPresentationKind::Operand, p::Event::ItemStarted { action }) = (kind, event) {
+        let (work, _) = p::ItemWorkKind::from_action(action)?;
+        let name =
+            p::disclosed_item_name(label.bare_name(), label.knowledge.unwrap_or_default(), None);
+        let named = p::annotate_last_known_charges(name.into_owned(), label.last_known_charges);
+        let line = work.begin_line(&named);
+        return p::valid_history_narration_line(&line).then_some(line);
+    }
     let (verb, quantity) = match (kind, event) {
         (ItemPresentationKind::Operand, p::Event::Taken { quantity, .. }) => {
             ("You pick up".to_owned(), *quantity)

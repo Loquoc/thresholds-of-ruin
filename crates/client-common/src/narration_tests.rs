@@ -940,6 +940,20 @@ fn combat_lines_are_written_from_events_and_disclosed_names() {
         "Something used Basic Melee on you, but missed."
     );
     assert_eq!(
+        line(CombatEventView::StrikeUnavailable {
+            caster: after.self_target,
+            strike: 1
+        }),
+        "You couldn't complete strike 2."
+    );
+    assert_eq!(
+        line(CombatEventView::StrikeUnavailable {
+            caster: tor_protocol::ActorTarget::from_digest([2; 32]),
+            strike: 1,
+        }),
+        "The ruin scout couldn't complete strike 2."
+    );
+    assert_eq!(
         line(CombatEventView::Died {
             actor: tor_protocol::ActorTarget::from_digest([2; 32]),
             cause: DeathCause::Injury,

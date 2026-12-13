@@ -461,13 +461,20 @@ pub struct ItemRefusalView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InteractionView {
     pub identification: Option<crate::IdentificationChoiceView>,
-    pub completed: Vec<Work>,
+    pub completed: Vec<ItemCompletionView>,
     pub refused: Vec<ItemRefusalView>,
     pub curse_blocked: Vec<ItemId>,
     pub slots: Vec<EquipmentSlotView>,
     pub preparation: Option<PreparationView>,
     pub inventory: Vec<ItemInteractionView>,
 }
+/// An authorized completion receipt retains the exact preparation it ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemCompletionView {
+    pub work: Work,
+    pub intention: Option<crate::IntentionId>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparationView {
     pub work: Work,
