@@ -248,6 +248,7 @@ impl ActorRecord {
             recognized_abilities: self.recognized_abilities.clone(),
             public_plan: self.public_plan.clone(),
             asset: self.asset.clone(),
+            substance: Default::default(),
         };
         if state.natural_rest.is_some_and(|rest| !rest.valid())
             || !crate::hallucination_clock::valid_for(&state)

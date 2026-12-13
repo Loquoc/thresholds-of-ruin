@@ -676,6 +676,11 @@ struct Actor {
     public_plan: Option<Shared<public_plan::PublicPlanObservation>>,
     /// The asset clients draw it with.
     asset: Option<String>,
+    /// Unset while this record's latest publication may have changed more
+    /// than awareness. After awareness-only edits, the stamp of the
+    /// publication whose content the record still holds in every other
+    /// field. Derived: never saved or compared.
+    substance: tor_world::Derived<Option<crate::mutation::MutationStamp>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1113,6 +1118,7 @@ impl Game {
                 recognized_abilities: Shared::default(),
                 public_plan: None,
                 asset: None,
+                substance: Default::default(),
             },
         );
         self.next_actor_id = next;

@@ -418,6 +418,11 @@ impl Game {
         })
     }
 
+    /// The creature at this actor's clock. Without active time to apply, the
+    /// stored creature; otherwise the settlement projection advances it by
+    /// active time alone, split only at the engagement deadline. Any other
+    /// time input added to that projection must also end
+    /// `Game::creature_projection_span`.
     pub fn creature(&self, id: ActorId) -> Option<std::borrow::Cow<'_, CreatureState>> {
         let actor = self.actors.get(&id)?;
         let creature = actor.combat.as_ref()?.creature();
@@ -429,6 +434,40 @@ impl Game {
             Some(std::borrow::Cow::Owned(
                 outcome.state.combat?.creature().clone(),
             ))
+        }
+    }
+
+    /// The clocks at which [`Game::creature`] keeps every discrete creature
+    /// fact it has at this actor's current clock: liveness, build epoch,
+    /// derived abilities and held-cost funding. Active time changes those
+    /// only at the creature's next scheduled change, and the engagement
+    /// deadline splits the projection. A change can pass unsettled, so a
+    /// current clock outside the span proves only itself; so does a creature
+    /// that needs active time but schedules no change.
+    pub(crate) fn creature_projection_span(&self, id: ActorId) -> ProjectionSpan {
+        let Some(actor) = self.actors.get(&id) else {
+            return ProjectionSpan::Always;
+        };
+        let Some(creature) = actor.combat.as_ref().map(|combat| combat.creature()) else {
+            return ProjectionSpan::Always;
+        };
+        if !creature.needs_active_time() {
+            return ProjectionSpan::Always;
+        }
+        let since = actor.active_since;
+        let Some(change) = creature
+            .next_change_in()
+            .and_then(|ticks| since.checked_add(ticks))
+        else {
+            return ProjectionSpan::AtClock;
+        };
+        let end = actor
+            .engagement_deadline()
+            .map_or(change, |deadline| change.min(deadline));
+        if (since..end).contains(&self.actor_clock(id)) {
+            ProjectionSpan::Within { since, end }
+        } else {
+            ProjectionSpan::AtClock
         }
     }
     /// Body-changing transformations are outside this milestone. All supported
@@ -481,6 +520,30 @@ impl Game {
         }
         actor.combat = Some(CombatState::from_creature(combat.identity(), candidate));
         Ok((application, outcome))
+    }
+}
+
+/// Clocks at which an actor's creature projection keeps the facts it had
+/// when the span was taken; see [`Game::creature_projection_span`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProjectionSpan {
+    /// No active time applies: the stored creature at every clock.
+    Always,
+    /// From the record's settlement until, not including, its next creature
+    /// change or engagement deadline.
+    Within { since: u64, end: u64 },
+    /// Only the clock the span was taken at.
+    AtClock,
+}
+
+impl ProjectionSpan {
+    /// Whether `clock`, other than the one the span was taken at, is proven.
+    pub(crate) fn proves(self, clock: u64) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Within { since, end } => (since..end).contains(&clock),
+            Self::AtClock => false,
+        }
     }
 }
 

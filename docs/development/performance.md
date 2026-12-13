@@ -2834,6 +2834,62 @@ another look only if several phases' reads could be found ahead in one batch,
 or on a host whose thread wakes are much cheaper. The prototype patch is kept
 outside Git.
 
+### Preparation witnesses across awareness edits and stable clocks, December 13, 2026
+
+[Witnessed preparation availability](#witnessed-preparation-availability)
+reused an owner's answer only while every stamp and clock in its witness was
+unchanged. In 64 steps of `r20-ai100-s64`, 78,837 of 301,509 checks still ran
+the canonical check. A miss breakdown over 16 steps found 17,370 misses: 6,280
+changed only a clock, always inside the creatures' stable time projection, and
+the largest stamp cause was an awareness-only republication of the owner or
+target. Listeners republish their awareness on most commands, and the check
+never reads it.
+
+Awareness-only edits now keep a separate substance stamp, and an entry stores
+each party's stable clock span when it is recorded; see
+[witnessed preparation availability](../architecture/simulation.md#witnessed-preparation-availability).
+A first version held each party's shared actor record in the entry and compared
+everything but awareness. The existing copy-count contracts rejected it: later
+writes then copied the actor table. The stored span must also contain the clock
+it was recorded at, which the extended
+[TLA+ model](../../specs/tla/preparation-validity/README.md) showed.
+
+Measured on December 13, 2026 in a Linux cloud container with
+`scripts/perf_compare.py origin/main --case active-mobs --rounds 3 --order balanced`
+(`main` `3d32bd4`, 3 ABBA rounds, `r20-ai100-s64`):
+
+| Metric | n | `main` p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 38,100 | 0.300 / 0.584 ms | 0.302 / 0.509 ms (+0.7% / −12.9%) |
+| Player cycle | 192 | 80.6 / 94.9 ms | 80.3 / 93.7 ms (−0.4% / −1.2%) |
+| Workload | 3 | 5,144 / 5,210 ms | 5,066 / 5,164 ms (−1.5% / −0.9%) |
+
+Every gameplay count matched. Reused answers rose from 222,672 to 264,252, so
+canonical checks fell from 78,837 to 37,257 (−53%). Owner projections fell from
+83,537 to 41,957 and body-cell resolutions from 567,367 to 525,787. The p50
+changes are within noise; the AI-command p95 improved in every round.
+In callgrind over 16 steps, total instructions fell 0.8% (12.73B to 12.63B), the
+preparation pass 6.5% (1.565B to 1.463B) and canonical availability checks 30%
+(0.516B to 0.364B).
+
+The remaining misses are the target's own pending or combat republications,
+the owner's pending changes and the actor visibility epoch. Owner skipping
+across ticks would cover little: 119 passes and 9,700 owner visits followed a
+pass at an earlier tick, against 3,158 passes and 62,145 visits at the same
+tick.
+
+Letting awareness-only publications keep the same-tick owner skip was tried and
+not adopted. Each actor change in the mutation ledger recorded whether all its
+edits were awareness-only. The skip then ignored those actors and matched the
+owner's footprint by substance stamp. It was correct: every debug test replays
+each skipped visit, and six mutants of it were caught. But it skipped only 106
+more of 301,509 owner visits. Body-cell resolutions fell from 525,787 to
+509,787 and timings were within noise (workload p50 +0.8%). Awareness edits
+mostly land at command commits, where the tick changes, so the same-tick skip
+rarely meets them. A ledger flag, a second footprint stamp and parallel
+awareness-ignoring APIs were not worth that. The attempt is commit `88c725e`,
+reverted.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

@@ -377,19 +377,15 @@ impl Game {
                 let check = crate::discovery::FrozenDiscoveryCheck::capture_for(creature, id)?;
                 state.search_clock.advance(elapsed, check)?;
             }
+            // The creature advances by active time alone, split only at the
+            // engagement deadline. Any other time input to the creature must
+            // also end `Game::creature_projection_span`.
+            let deadline = state.engagement_deadline();
             if let Some(combat) = state.combat.as_mut() {
                 let denied = combat
                     .creature()
                     .condition_restricts(crate::rules::ConditionRestriction::VoluntaryActions);
-                let expires = state
-                    .behavior
-                    .engagement
-                    .and_then(|entry| {
-                        entry
-                            .last_seen
-                            .checked_add(combat.creature().derived().behavior.memory_ticks)
-                    })
-                    .filter(|deadline| *deadline <= clock);
+                let expires = deadline.filter(|deadline| *deadline <= clock);
                 let prefix = expires.map_or(elapsed, |deadline| {
                     deadline.saturating_sub(state.active_since).min(elapsed)
                 });

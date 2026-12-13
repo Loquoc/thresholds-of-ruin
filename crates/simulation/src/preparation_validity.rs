@@ -30,6 +30,30 @@
 //! references, so a removed or replaced dependency cannot be mistaken for a
 //! retained one. Clones copy the table; rewinds restore their own table.
 //!
+//! Without contextual health recovery, two relaxations keep a witness
+//! matching:
+//!
+//! - **Awareness-only republication.** A party whose stamp changed still
+//!   matches when its substance stamp did not: only awareness edits, which
+//!   the check never reads, followed. Listeners republish awareness on most
+//!   commands. A test replaces either party's awareness, empty or populated,
+//!   and requires every canonical answer to stay the same.
+//! - **Other clocks.** The check reads clocks only through the time
+//!   projection of each party's creature: liveness, build epoch, derived
+//!   abilities and a held cost's funding. These change only at the
+//!   creature's next scheduled change, and an engagement expiry splits the
+//!   projection. Any clock from the record's settlement until the earlier
+//!   of the two projects the same facts. A change can pass unsettled, so an
+//!   entry keeps that span only when its own clock lies inside it. A
+//!   creature that needs no active time is never projected; one that does
+//!   but schedules no change proves only its recorded clock. The span is
+//!   [`Game::creature_projection_span`], kept beside the projection it
+//!   describes, and settlement splits at the same engagement deadline.
+//!
+//! Contextual recovery reads sensed hostility at the projection's endpoint,
+//! so that work matches only exact stamps and clocks. A relaxed match
+//! replaces its entry with the current witness, keeping the same interval.
+//!
 //! # Skipping unchanged owners
 //!
 //! Reuse still builds a witness for every owner at every pass, and several
@@ -59,6 +83,7 @@
 //! publication, and it is dropped when the next pass begins. It never shares
 //! the actor table across the writes of a pass.
 use crate::abilities::Plan;
+use crate::actor_creatures::ProjectionSpan;
 use crate::affected_observers::ChangeBase;
 use crate::combat::Preparation;
 use crate::mutation::MutationStamp;
@@ -73,14 +98,35 @@ const MAX_OWNERS: usize = 512;
 #[derive(Clone, Default)]
 pub(crate) struct PreparationValidity(CacheCell<Shared<BTreeMap<ActorId, Entry>>>);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 struct Party {
+    id: ActorId,
     stamp: MutationStamp,
+    /// See [`crate::actor_store::ActorStore::substance_stamp`].
+    substance: MutationStamp,
     clock: u64,
+    /// Clocks at which this record projects the same creature facts. Only
+    /// a stored entry's span is consulted; a fresh witness leaves it
+    /// unproven until it is stored.
+    stable: ProjectionSpan,
     frozen: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl Party {
+    /// Whether `later` reads as this party for the eligible check. With
+    /// `relaxed`, an awareness-only republication and a later clock within
+    /// the record's stable interval are the same party.
+    fn matches(&self, later: &Party, relaxed: bool) -> bool {
+        if self.frozen != later.frozen {
+            return false;
+        }
+        let same_record =
+            self.stamp == later.stamp || (relaxed && self.substance == later.substance);
+        same_record && (self.clock == later.clock || (relaxed && self.stable.proves(later.clock)))
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Witness {
     owner: Party,
     target: (ActorId, Party),
@@ -98,9 +144,35 @@ struct Entry {
     world: SharedIdentity<World>,
     content: Weak<crate::creatures::Content>,
 }
+impl Witness {
+    /// Whether `later` proves the same eligible check as this witness. Sensed
+    /// hostility can change a contextual recovery's projection without any
+    /// new publication, so that work matches only exact stamps and clocks.
+    fn matches(&self, later: &Witness) -> bool {
+        let relaxed = self.recovery.is_none() && later.recovery.is_none();
+        self.owner.matches(&later.owner, relaxed)
+            && self.target.0 == later.target.0
+            && self.target.1.matches(&later.target.1, relaxed)
+            && self.weapon == later.weapon
+            && self.scene == later.scene
+            && self.target_scene == later.target_scene
+            && self.selected == later.selected
+            && self.visibility == later.visibility
+            && self.recovery == later.recovery
+    }
+
+    /// Whether `later` matches with exactly the same stamps and clocks.
+    fn exact(&self, later: &Witness) -> bool {
+        self.owner.stamp == later.owner.stamp
+            && self.owner.clock == later.owner.clock
+            && self.target.1.stamp == later.target.1.stamp
+            && self.target.1.clock == later.target.1.clock
+    }
+}
+
 impl Entry {
     fn matches(&self, game: &Game, witness: &Witness) -> bool {
-        self.witness == *witness
+        self.witness.matches(witness)
             && self.world.matches(&game.world)
             && std::ptr::eq(self.content.as_ptr(), std::sync::Arc::as_ptr(&game.content))
     }
@@ -175,9 +247,32 @@ impl Game {
             .0
             .lock()
             .get(&owner)
-            .is_some_and(|entry| entry.matches(self, &witness));
-        if reused {
+            .filter(|entry| entry.matches(self, &witness))
+            .map(|entry| {
+                let stored = &entry.witness;
+                (
+                    stored.exact(&witness),
+                    stored.owner.stable,
+                    stored.target.1.stable,
+                )
+            });
+        if let Some((exact, owner_stable, target_stable)) = reused {
             crate::diagnostics::preparation_validation_reuse();
+            if !exact {
+                // Later stamps then match exactly. Equal substance keeps the
+                // stored intervals, which are not computed again.
+                let mut renewed = witness.clone();
+                renewed.owner.stable = owner_stable;
+                renewed.target.1.stable = target_stable;
+                self.store_preparation_validity(
+                    owner,
+                    Entry {
+                        witness: renewed,
+                        world: self.world.weak_identity(),
+                        content: std::sync::Arc::downgrade(&self.content),
+                    },
+                );
+            }
             #[cfg(debug_assertions)]
             assert!(
                 self.preparation_still_available(preparation, None),
@@ -188,6 +283,10 @@ impl Game {
         let availability = self.preparation_availability(preparation, None);
         if availability != Available {
             return availability;
+        }
+        let mut witness = witness;
+        for party in [&mut witness.owner, &mut witness.target.1] {
+            party.stable = self.creature_projection_span(party.id);
         }
         self.store_preparation_validity(
             owner,
@@ -262,7 +361,10 @@ impl Game {
     fn preparation_validity_witness(&self, scope: &Scope) -> Option<Witness> {
         let party = |id: ActorId| {
             Some(Party {
+                id,
                 stamp: self.actors.mutation_stamp(&id)?,
+                substance: self.actors.substance_stamp(&id)?,
+                stable: ProjectionSpan::AtClock,
                 clock: self.actor_clock(id),
                 frozen: self.actor_frozen(id),
             })
@@ -385,4 +487,87 @@ fn actor_contextual_health_recovery(actor: &crate::Actor) -> bool {
         .combat
         .as_ref()
         .is_some_and(|combat| combat.creature().derived().contextual_health_recovery())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Party;
+    use crate::actor_creatures::ProjectionSpan;
+    use crate::mutation::fresh_stamp;
+    use crate::ActorId;
+
+    fn party(stable: ProjectionSpan) -> Party {
+        let stamp = fresh_stamp();
+        Party {
+            id: ActorId(1),
+            stamp,
+            substance: stamp,
+            clock: 10,
+            stable,
+            frozen: false,
+        }
+    }
+
+    fn at(stored: &Party, clock: u64) -> Party {
+        Party {
+            clock,
+            ..stored.clone()
+        }
+    }
+
+    #[test]
+    fn each_stability_proves_its_own_clocks() {
+        let within = party(ProjectionSpan::Within { since: 5, end: 20 });
+        let cases = [
+            (
+                party(ProjectionSpan::AtClock),
+                vec![(10, true), (11, false), (9, false)],
+            ),
+            (
+                party(ProjectionSpan::Always),
+                vec![(0, true), (10, true), (1_000, true)],
+            ),
+            (
+                within,
+                vec![(4, false), (5, true), (10, true), (19, true), (20, false)],
+            ),
+        ];
+        for (stored, clocks) in cases {
+            for (clock, expected) in clocks {
+                assert_eq!(
+                    stored.matches(&at(&stored, clock), true),
+                    expected,
+                    "{:?} at {clock}",
+                    stored.stable
+                );
+                assert_eq!(
+                    stored.matches(&at(&stored, clock), false),
+                    clock == stored.clock,
+                    "exact matching ignores {:?}",
+                    stored.stable
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_relaxed_match_accepts_the_same_substance() {
+        let stored = party(ProjectionSpan::Always);
+        let aware = Party {
+            stamp: fresh_stamp(),
+            ..stored.clone()
+        };
+        assert!(stored.matches(&aware, true));
+        assert!(!stored.matches(&aware, false));
+        let changed = Party {
+            substance: aware.stamp,
+            ..aware.clone()
+        };
+        assert!(!stored.matches(&changed, true));
+        let frozen = Party {
+            frozen: true,
+            ..stored.clone()
+        };
+        assert!(!stored.matches(&frozen, true));
+    }
 }

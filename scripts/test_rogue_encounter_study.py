@@ -154,8 +154,6 @@ class EncounterProcess(unittest.TestCase):
         self.assertIsNotNone(row["comparison"]["player_hit"]["measured"])
 
     def test_flytrap_encounters_complete_with_measured_attacks(self):
-        # A hold can make the adventurer's admitted attack fail; the arena counts
-        # that as a lost turn instead of rejecting the whole encounter.
         binaries = Path(os.environ.get("TOR_TEST_BINARIES", study.ROOT / "target/debug"))
         suffix = ".exe" if (binaries / "tor-arena.exe").exists() else ""
         with tempfile.TemporaryDirectory(dir=study.ROOT / "target") as output:
@@ -165,6 +163,45 @@ class EncounterProcess(unittest.TestCase):
         self.assertEqual(row["encounters"], 2 * study.EXTRA_SEEDS["F"])
         self.assertFalse([outcome for outcome in row["outcomes"] if outcome.startswith("failure")])
         self.assertGreater(row["counts"]["foe_checks"], 0)
+
+    def test_a_held_adventurer_attacks_after_the_clutch_resolves_first(self):
+        # A Clutch that resolves inside the adventurer's own turn, before its
+        # basic melee starts, once made that admitted attack fail with
+        # InvalidPlan. Every such turn must start the attack and lose nothing.
+        binaries = Path(os.environ.get("TOR_TEST_BINARIES", study.ROOT / "target/debug"))
+        suffix = ".exe" if (binaries / "tor-arena.exe").exists() else ""
+        manifest, actors = study.load_source()
+        target = {row.glyph: row for row in study.reference.targets()}["F"]
+        adventurer = str(manifest["characters"][0]["id"])
+        held_then_attacking = failed = 0
+        with tempfile.TemporaryDirectory(dir=study.ROOT / "target") as output:
+            for mirrored in (False, True):
+                directory = Path(output) / ("mirrored" if mirrored else "forward")
+                package, region = study.encounter(manifest, actors, "F", target.player_level,
+                                                  mirrored, target.depth)
+                study.write_package(directory, package, region, binaries / ("tor-scenario" + suffix))
+                for seed in range(study.EXTRA_SEEDS["F"]):
+                    report = study.run(binaries / ("tor-arena" + suffix), directory, seed,
+                                       timeline=True)
+                    self.assertIn("termination", report)
+                    for step in report["timeline"]:
+                        failed += sum(entry.get("type") == "intention_failed"
+                                      for entry in step["journal"])
+                        if str(step["actor"]) != adventurer:
+                            continue
+                        clutches = [event["Resolved"]["outcome"] for event in step["events"]
+                                    if event.get("Resolved", {}).get("outcome", {}).get("ability")
+                                    == "clutch"]
+                        if not clutches:
+                            continue
+                        attacked = any(entry.get("action", {}).get("id") == "basic_melee"
+                                       and entry.get("type") == "intention_started"
+                                       for entry in step["journal"])
+                        if any(outcome["check"]["success"] for outcome in clutches) and attacked:
+                            held_then_attacking += 1
+        self.assertEqual(failed, 0)
+        # The witness: the boundary that once failed is reached and attacks.
+        self.assertGreater(held_then_attacking, 0)
 
     def test_thieves_steal_on_a_floored_arena(self):
         # Theft needs floor context: a depth-scaled take and a same-floor vanish.

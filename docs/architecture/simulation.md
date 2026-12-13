@@ -635,8 +635,8 @@ witness is:
 
 | Input the check reads | Witness component |
 |---|---|
-| Owner and target records: frozen plan, progress, holds, equipment, body, location, combat and creature state | Actor mutation stamps |
-| Time projection of either creature, frozen-region reach gates | Actor clocks and frozen bits |
+| Owner and target records: frozen plan, progress, holds, equipment, body, location, combat and creature state | Actor mutation stamps, or substance stamps across awareness-only edits |
+| Time projection of either creature, frozen-region reach gates | Actor clocks within each creature's stable interval, and frozen bits |
 | Selected weapon's location and presence | Item mutation stamp |
 | Owner's eye scene (World perception, emitters, owner disclosure) | Owner `SceneWitness` |
 | Target body, location and disclosure | Target actor scene witness and selected actor |
@@ -655,6 +655,28 @@ debug test run is also a differential test. A bounded
 [TLA+ model](../../specs/tla/preparation-validity/README.md) checks the reuse
 protocol across clones, commits, rewinds, detaching, freezing and World
 reallocation; it assumes the read set itself is complete.
+
+Two relaxations keep a witness matching when neither party has contextual
+health recovery. Listeners republish their awareness on most commands, and the
+check never reads awareness. `ActorStore::awareness_mut` edits only an actor's
+awareness and leaves its *substance stamp*, the stamp of the last publication
+that may have changed anything else, in place. Every other edit or insert
+clears it, so the ledger stamp stands in. A party matches when either stamp is
+unchanged. The check reads clocks only through the time projection of each
+creature: liveness, build epoch, derived abilities and a held cost's funding.
+Those change only at the creature's next scheduled change or when an
+engagement expires. When an entry is recorded, it stores the span from the
+record's settlement until the earlier of the two, provided its own clock lies
+inside: a change can pass unsettled. A clock inside the span matches; a
+creature that needs no active time matches at any clock, and one that does but
+schedules no change only at the recorded clock. Contextual recovery reads sensed hostility at the
+projection's endpoint, so it matches only exact stamps and clocks. A relaxed
+match renews its entry with the current stamps and the stored spans.
+`Game::creature_projection_span` takes the span beside `Game::creature`, the
+projection it describes, and settlement splits time at the same engagement
+deadline, so a new time input meets both. A test replaces either party's
+awareness, empty or populated, and requires every canonical answer to stay the
+same; it fails if the check starts reading awareness.
 
 A tick can run several preparation passes, and most owners are waiting on work
 that nothing has touched since the previous pass. At the end of a pass the game

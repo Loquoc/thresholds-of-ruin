@@ -33,6 +33,12 @@ fn allocate_stamp(next: &AtomicU64) -> Option<MutationStamp> {
     }
 }
 
+/// A fresh process-wide stamp, for tests of stamp comparisons.
+#[cfg(test)]
+pub(crate) fn fresh_stamp() -> MutationStamp {
+    allocate_stamp(&NEXT_STAMP).expect("stamps remain")
+}
+
 /// Compose changes in chronological order, retaining any earliest-before and
 /// latest-after facts required by the consumer's exact invalidation contract.
 pub(crate) trait MutationChange: Clone {

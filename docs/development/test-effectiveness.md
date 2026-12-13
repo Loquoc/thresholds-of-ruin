@@ -581,6 +581,26 @@ zero. The parser now keeps each admission floor until a terminal phase arrives.
 The fixture checks trace accounting across floors. It does not measure how
 often this sequence occurs in campaigns.
 
+## Preparation witnesses and actor-copy contracts
+
+A first design for reusing preparation witnesses across awareness edits held
+each party's shared actor record in the stored entry and compared everything
+but awareness. Three existing copy-count contracts in `strike_tests` caught it
+during development, before publication: holding a record made later writes copy
+the actor table (5 copies instead of 0 in one, 3 instead of 2 in another). That
+is one root cause in three distinct methods. The accepted design compares
+substance stamps instead and holds no records; the three contracts pass
+unchanged. Equal gameplay counts alone would not have shown the regression.
+
+The extended [TLA+ reuse model](../../specs/tla/preparation-validity/README.md)
+then showed that a stored clock span must contain the clock it was recorded at.
+A creature's change can pass unsettled, so a span taken past it would accept an
+earlier clock with the old projection. Two regressions failed at their intended
+assertions before the fix. That flaw was found by the model, not by an existing
+test, and was never published. Mutation sensitivity is separate evidence: of 13
+Rust mutants, one (treating an unproven clock as always stable) first survived
+and is now caught by an inline test of party matching.
+
 ## Procedural models: independent geometry and visible quality
 
 ### Test emitted surfaces, not only recipe parameters
