@@ -2965,3 +2965,32 @@ The local checkpoint before publication ran the Rust unit and integration
 tests, which never removed an actor from a shared loaded bucket, and left the
 process tests to CI. That gap is what the selected process lanes are for. The
 evidence doesn't show whether other reuse paths have unchecked work counters.
+
+## Keyed rules draws and seed-dependent tests
+
+Keying rules draws by owner changed every random outcome for a given seed, as
+the maintainer approved. Five tests failed afterwards because each one depended
+on where the old shared sequence happened to land, not on a contract. These are
+stale tests, not production defects:
+
+- A payload-exposure test pinned the stream of an actor that no longer owns
+  the draw; it now pins the exposed actor.
+- A missed-attack test and an escape test reseeded the whole game to reach a
+  known roll; they now set the rolling actor's stream.
+- A wandering-population test teleported actors to fixed cells that a newly
+  spawned wanderer could occupy; it now chooses free cells.
+- A server test of a wraith's earned regrowth required that ring mail absorb
+  all of the first landed drain's damage. That held only for the old sequence.
+  The test now accepts either landed outcome and asserts each exactly. The
+  absorbed case stays pinned by
+  `sequence_rider_zero_post_protection_primary_damage_still_qualifies`.
+
+Process tests that predicted exact rolls from a seed whose first SplitMix word
+was zero now find their anchor seed with an independent Python oracle
+(`scripts/rules_draws.py`). Rust and Python check the same known stream starts.
+
+The conversion moved each draw site to store its owner's state immediately
+after drawing. No test showed that the old code repeated a roll, so this is
+recorded as a hardening, not a defect. Tests that compare draw state before and
+after an action still pass, which supports that the change left non-random
+behavior alone; it doesn't prove that every draw kept its owner.

@@ -2058,11 +2058,33 @@ fn canonical_wraith_earned_regrowth_survives_source_free_service_reopen() {
             .hit_dice
             .total;
         if actual_hd == 2 {
-            assert!(events.iter().any(|event| matches!(event,
-                CombatEventView::Ability { caster: Some(caster), target: Some(target), ability,
-                    outcome: AbilityOutcome::Unaffected, strike: Some(0), .. }
-                    if *caster == w_target && *target == owner_view.self_target && ability.id == DRAIN)),
-                "ring mail absorbs this contact's damage without preventing its rider");
+            // Whether ring mail absorbs all of the contact's damage depends on
+            // the wraith's roll; either way the rider drains. The absorbed case
+            // is pinned by sequence_rider_zero_post_protection_primary_damage_still_qualifies.
+            let outcomes: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    CombatEventView::Ability {
+                        caster: Some(caster),
+                        target: Some(target),
+                        ability,
+                        outcome,
+                        strike: Some(0),
+                        ..
+                    } if *caster == w_target
+                        && *target == owner_view.self_target
+                        && ability.id == DRAIN =>
+                    {
+                        Some(*outcome)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let absorbed = match outcomes.as_slice() {
+                [AbilityOutcome::Unaffected] => true,
+                [AbilityOutcome::Applied] => false,
+                _ => panic!("one landed primary drain contact: {events:?}"),
+            };
             let drained = progress(&case.service, 160, 0, 1);
             let primary: Vec<_> = drained["game"]["events"]
                 .as_array()
@@ -2078,10 +2100,11 @@ fn canonical_wraith_earned_regrowth_survives_source_free_service_reopen() {
                 .collect();
             assert_eq!(primary.len(), 1, "one real primary, not an immunity bypass");
             assert_eq!(primary[0]["outcome"]["check"]["success"], true);
-            assert_eq!(
-                primary[0]["outcome"]["effects"],
-                json!([{"kind":"damage","amount":0}])
-            );
+            let effects = primary[0]["outcome"]["effects"].as_array().unwrap();
+            assert_eq!(effects.len(), 1, "{effects:?}");
+            assert_eq!(effects[0]["kind"], "damage");
+            let amount = effects[0]["amount"].as_u64().unwrap();
+            assert_eq!(amount == 0, absorbed, "{effects:?}");
             let build = &creature(&drained, OWNER)["build"];
             assert_eq!(build["hd"], json!([paid["hd"][0], paid["hd"][1]]));
             assert_eq!(owned_rows(build, "body"), owned_rows(&paid, "body"));
