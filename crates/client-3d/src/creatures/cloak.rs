@@ -11,6 +11,7 @@ use bevy::tasks::ParallelSliceMut;
 use std::sync::{Arc, OnceLock};
 
 mod attachment;
+mod faces;
 
 #[cfg(test)]
 mod connected_yoke;
@@ -3186,8 +3187,8 @@ fn fit_radial_faces_impl(
     // extents. When arms or a head are present, all six sweep points are
     // fixed by the reference and keyed endpoints, even on the roof.
     // Inner-only roofs lack that key and always requery.
-    let finite_obstacles = support.arms.is_some() || support.head.is_some();
-    let mut face_cache = vec![None; ROWS * COLUMNS * 2];
+    let mut slots = Vec::with_capacity(ROWS * COLUMNS * 2);
+    slots.resize_with(ROWS * COLUMNS * 2, faces::FaceSlot::default);
     let mut membership_cache = vec![
         None;
         if support.arms.is_some() || support.head.is_some() {
@@ -3212,630 +3213,149 @@ fn fit_radial_faces_impl(
         travels.fill(0.0);
         radial_trace = None;
         volume_trace = None;
-        for row in 0..ROWS {
+        faces::Round {
+            reference: &reference,
+            directions: &directions,
+            axes: &axes,
+            budgets: &budgets,
+            support,
+            collar_ceiling,
+            cache_enabled,
             #[cfg(test)]
-            if work
-                .owned_band_probe
-                .is_some_and(|probe| row < probe.first_band || row >= probe.end_band)
-            {
-                continue;
+            iteration,
+            #[cfg(test)]
+            rotation,
+            #[cfg(test)]
+            audit: audit_context(),
+        }
+        .run(&mut slots, work);
+        for (id, slot) in slots.iter_mut().enumerate() {
+            let row = id / (2 * COLUMNS);
+            let column = (id / 2) % COLUMNS;
+            let face = faces::vertices(id);
+            #[cfg(test)]
+            if let Some(probe) = work.owned_band_probe {
+                if row < probe.first_band || row >= probe.end_band {
+                    continue;
+                }
+                work.owned_face_visits.push(id);
             }
-            for column in 0..COLUMNS {
-                let [a, b, c, d] = [
-                    index(row, column),
-                    index(row, column + 1),
-                    index(row + 1, column),
-                    index(row + 1, column + 1),
-                ];
-                for (face_number, face) in [[a, b, c], [b, d, c]].into_iter().enumerate() {
-                    #[cfg(test)]
-                    if work.owned_band_probe.is_some() {
-                        work.owned_face_visits
-                            .push((row * COLUMNS + column) * 2 + face_number);
-                    }
-                    let vertices = face.map(|i| reference[i]);
-                    let rays = face.map(|i| directions[i]);
-                    let horizontal = rays.iter().copied().sum::<Vec3>().normalize_or(Vec3::NEG_Z);
-                    if rays.iter().any(|ray| horizontal.dot(*ray) <= 0.05) {
-                        return Err(RadialFitFailure {
-                            row,
-                            column,
-                            reason: "nonconvex angular footprint",
-                            detail: [
-                                rays.iter()
-                                    .map(|r| horizontal.dot(*r))
-                                    .fold(f32::INFINITY, f32::min),
-                                0.0,
-                                0.0,
-                            ],
-                        });
-                    }
-                    let endpoints = face.map(|i| reference[i] + axes[i] * budgets[i]);
-                    let (low, high, radial_limit) =
-                        swept_face_bounds(vertices, endpoints, horizontal);
-                    let cache_index = (row * COLUMNS + column) * 2 + face_number;
-                    let cacheable = cache_enabled && (row >= ROOF_ROWS || finite_obstacles);
-                    let domain_key =
-                        swept_domain_key(high, radial_limit, finite_obstacles.then_some(endpoints));
-                    let cached = face_cache[cache_index].filter(|(key, _)| *key == domain_key);
-                    #[cfg(test)]
-                    if face_cache[cache_index].is_some() && cached.is_none() {
-                        work.invalidations += 1;
-                    }
-                    let outcome = if let Some((_, outcome)) = cached {
-                        #[cfg(test)]
-                        {
-                            work.hits += 1;
-                            work.roof_hits += usize::from(row < ROOF_ROWS);
-                            work.empty_hits += usize::from(matches!(outcome, FaceOutcome::Empty));
-                        }
-                        outcome
-                    } else {
-                        #[cfg(test)]
-                        {
-                            work.queries += 1;
-                        }
-                        let tangent = Vec3::new(horizontal.z, 0.0, -horizontal.x);
-                        let (lo, hi) = rays.iter().fold(
-                            (f32::INFINITY, f32::NEG_INFINITY),
-                            |(lo, hi), ray| {
-                                let angle = ray.dot(tangent).atan2(ray.dot(horizontal));
-                                (lo.min(angle), hi.max(angle))
-                            },
-                        );
-                        let left = horizontal * lo.cos() + tangent * lo.sin();
-                        let right = horizontal * hi.cos() + tangent * hi.sin();
-                        let planes = [
-                            (Vec3::Y, low - THICKNESS),
-                            (Vec3::NEG_Y, -high - THICKNESS),
-                            (Vec3::new(left.z, 0.0, -left.x), -THICKNESS),
-                            (Vec3::new(-right.z, 0.0, right.x), -THICKNESS),
-                            (-horizontal, -radial_limit - THICKNESS),
-                        ];
-                        // Hanging cloth must stay outside the outermost retained
-                        // surface, including peaks beyond every vertex ray. Only
-                        // the roof uses a finite swept radial footprint.
-                        let inner_planes = &planes[..if row < ROOF_ROWS { 5 } else { 4 }];
-
-                        let cross = (vertices[1] - vertices[0]).cross(vertices[2] - vertices[0]);
-                        let authored = if cross.dot(horizontal).abs() > 1e-6 {
-                            (cross.y / cross.dot(horizontal)).clamp(-128.0, 128.0)
-                        } else {
-                            0.0
-                        };
-                        let normals = face_normals(horizontal, authored, cross.normalize_or_zero());
-                        let admissible =
-                            normals.map(|n| face.iter().all(|&i| n.dot(axes[i]) > 1e-6));
-                        // One immutable hull per face/cache miss, shared by every
-                        // source evaluation. Inner containment keeps its own prism.
-                        let arm_planes = finite_obstacles
-                            .then(|| arm_contact_planes(vertices, endpoints, &planes));
-                        let evaluate =
-                            |work: &mut FaceFitWork,
-                             source_filter: Option<SupportSource>|
-                             -> Result<FaceOutcome, RadialFitFailure> {
-                                #[cfg(not(test))]
-                                let _ = work;
-                                let mut supports = [f32::NEG_INFINITY; FACE_NORMALS];
-                                let mut support_points = [Vec3::ZERO; FACE_NORMALS];
-                                let mut support_is_arm = [SupportSource::Inner; FACE_NORMALS];
-                                #[cfg(test)]
-                                let authored_normal =
-                                    cross
-                                        .try_normalize()
-                                        .map(|n| if n.y < 0.0 { -n } else { n });
-                                #[cfg(test)]
-                                let mut authored_support =
-                                    (f32::NEG_INFINITY, Vec3::ZERO, SupportSource::Inner);
-                                let mut found = false;
-                                for (surface, domain, is_arm) in [
-                                    (support.inner, inner_planes, SupportSource::Inner),
-                                    (
-                                        support.arms,
-                                        arm_planes.as_deref().unwrap_or(&[]),
-                                        SupportSource::Arms,
-                                    ),
-                                    (
-                                        support.head,
-                                        arm_planes.as_deref().unwrap_or(&[]),
-                                        SupportSource::Head,
-                                    ),
-                                ]
-                                .into_iter()
-                                .filter_map(|(surface, domain, is_arm)| {
-                                    surface
-                                        .filter(|_| {
-                                            source_filter.is_none_or(|wanted| wanted == is_arm)
-                                        })
-                                        .map(|s| (s, domain, is_arm))
-                                }) {
-                                    for &triangle in surface.clipped_candidates(domain) {
-                                        #[cfg(test)]
-                                        {
-                                            work.clips += 1;
-                                        }
-                                        if let Some((polygon, count)) =
-                                            clipped_polygon(triangle, domain)
-                                        {
-                                            if matches!(is_arm, SupportSource::Head)
-                                                && attachment::clear_of_sweep(
-                                                    vertices, endpoints, triangle,
-                                                )
-                                            {
-                                                continue;
-                                            }
-                                            found = true;
-                                            #[cfg(test)]
-                                            if let Some(n) = authored_normal {
-                                                for &p in &polygon[..count] {
-                                                    let value = n.dot(p);
-                                                    if value > authored_support.0 {
-                                                        authored_support = (value, p, is_arm);
-                                                    }
-                                                }
-                                            }
-                                            for ((((normal, value), witness), source), allowed) in
-                                                normals
-                                                    .iter()
-                                                    .zip(&mut supports)
-                                                    .zip(&mut support_points)
-                                                    .zip(&mut support_is_arm)
-                                                    .zip(admissible)
-                                            {
-                                                if !allowed {
-                                                    continue;
-                                                }
-                                                for p in &polygon[..count] {
-                                                    #[cfg(test)]
-                                                    {
-                                                        work.projections += 1;
-                                                    }
-                                                    let projection = normal.dot(*p);
-                                                    if projection > *value {
-                                                        *value = projection;
-                                                        *witness = *p;
-                                                        *source = is_arm;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                if !found {
-                                    return Ok(FaceOutcome::Empty);
-                                }
-                                let mut best: Option<([f32; 3], f32)> = None;
-                                let mut winning_plane =
-                                    (Vec3::ZERO, 0.0, Vec3::ZERO, SupportSource::Inner);
-                                let mut best_anchor_deficit = f32::INFINITY;
-                                #[cfg(test)]
-                                let mut rejected_plane = None;
-                                // Only unresolved bounded faces need more proposals.
-                                let mut extra = Vec::new();
-                                let mut candidate_index = 0;
-                                loop {
-                                    if candidate_index == FACE_NORMALS && best.is_none() {
-                                        let caps: Option<Vec<Vec3>> = face
-                                            .iter()
-                                            .map(|&i| {
-                                                let mut available =
-                                                    if i <= COLUMNS && axes[i].y > 0.0 {
-                                                        (collar_ceiling - reference[i].y).max(0.0)
-                                                            / axes[i].y
-                                                    } else {
-                                                        f32::INFINITY
-                                                    };
-                                                if let Some(&limit) =
-                                                    support.radial_limits.and_then(|v| v.get(i))
-                                                {
-                                                    let radial = axes[i].with_y(0.0).length();
-                                                    if radial > 0.0 {
-                                                        available = available.min(
-                                                            (limit
-                                                                - reference[i]
-                                                                    .with_y(0.0)
-                                                                    .length())
-                                                            .max(0.0)
-                                                                / radial,
-                                                        );
-                                                    }
-                                                }
-                                                available
-                                                    .is_finite()
-                                                    .then(|| reference[i] + axes[i] * available)
-                                            })
-                                            .collect();
-                                        if let Some(caps) = caps {
-                                            let caps = [caps[0], caps[1], caps[2]];
-                                            let sources = [
-                                                (support.inner, inner_planes, SupportSource::Inner),
-                                                (
-                                                    support.arms,
-                                                    arm_planes.as_deref().unwrap_or(&[]),
-                                                    SupportSource::Arms,
-                                                ),
-                                                (
-                                                    support.head,
-                                                    arm_planes.as_deref().unwrap_or(&[]),
-                                                    SupportSource::Head,
-                                                ),
-                                            ]
-                                            .map(|(surface, domain, kind)| {
-                                                (
-                                                    surface.filter(|_| {
-                                                        source_filter
-                                                            .is_none_or(|wanted| wanted == kind)
-                                                    }),
-                                                    domain,
-                                                    kind,
-                                                )
-                                            });
-                                            let mut propose = |normal: Vec3| {
-                                                if face.iter().all(|&i| normal.dot(axes[i]) > 1e-6)
-                                                {
-                                                    let (height, witness, source) =
-                                                        project_feature_support(
-                                                            normal, &sources, work,
-                                                        );
-                                                    extra.push((normal, height, witness, source));
-                                                }
-                                            };
-                                            for (surface, domain, _) in sources {
-                                                if let Some(n) = surface.and_then(|s| {
-                                                    attachment::cap_surface_normal(s, domain, caps)
-                                                }) {
-                                                    propose(n);
-                                                }
-                                            }
-                                            // A turning shoulder can displace the support to
-                                            // one side of the neck. Search both tangents, then
-                                            // certify each direction against the entire source.
-                                            if row == 0
-                                                && source_filter == Some(SupportSource::Inner)
-                                            {
-                                                for n in collar_planes(rays[0]) {
-                                                    propose(n);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    let i = candidate_index;
-                                    candidate_index += 1;
-                                    let (normal, height, witness, is_arm) = if i < FACE_NORMALS {
-                                        if !admissible[i] {
-                                            continue;
-                                        }
-                                        (
-                                            normals[i],
-                                            supports[i],
-                                            support_points[i],
-                                            support_is_arm[i],
-                                        )
-                                    } else if let Some(&candidate) = extra.get(i - FACE_NORMALS) {
-                                        candidate
-                                    } else {
-                                        break;
-                                    };
-                                    let plane = height + LAYER_GAP + THICKNESS;
-                                    let anchor_deficit = face
-                                        .iter()
-                                        .filter(|&&i| i <= COLUMNS)
-                                        .map(|&i| {
-                                            let mut available = if axes[i].y > 0.0 {
-                                                (collar_ceiling - reference[i].y).max(0.0)
-                                                    / axes[i].y
-                                            } else {
-                                                f32::INFINITY
-                                            };
-                                            if let Some(limit) = support
-                                                .radial_limits
-                                                .and_then(|limits| limits.get(i))
-                                            {
-                                                let radial = axes[i].with_y(0.0).length();
-                                                if radial > 0.0 {
-                                                    available = available.min(
-                                                        (limit - reference[i].with_y(0.0).length())
-                                                            .max(0.0)
-                                                            / radial,
-                                                    );
-                                                }
-                                            }
-                                            (plane
-                                                - normal.dot(reference[i])
-                                                - normal.dot(axes[i]) * available)
-                                                .max(0.0)
-                                        })
-                                        .fold(0.0, f32::max);
-                                    #[cfg(test)]
-                                    if anchor_deficit < best_anchor_deficit {
-                                        rejected_plane = Some((normal, plane, witness, is_arm));
-                                    }
-                                    best_anchor_deficit = best_anchor_deficit.min(anchor_deficit);
-                                    let mut shifts = [0.0; 3];
-                                    let mut feasible = true;
-                                    for (j, &i) in face.iter().enumerate() {
-                                        let deficit = (plane - normal.dot(reference[i])).max(0.0);
-                                        shifts[j] = deficit / normal.dot(axes[i]);
-                                        if i <= COLUMNS
-                                            && reference[i].y + shifts[j] * axes[i].y
-                                                > collar_ceiling
-                                        {
-                                            feasible = false;
-                                            break;
-                                        }
-                                        if support
-                                            .radial_limits
-                                            .and_then(|limits| limits.get(i))
-                                            .is_some_and(|&limit| {
-                                                !limit.is_finite()
-                                                    || (reference[i] + axes[i] * shifts[j])
-                                                        .with_y(0.0)
-                                                        .length()
-                                                        > limit
-                                            })
-                                        {
-                                            feasible = false;
-                                            break;
-                                        }
-                                    }
-                                    if !feasible {
-                                        continue;
-                                    }
-                                    let cost = shifts.iter().map(|s| s * s).sum::<f32>();
-                                    if best.is_none_or(|(_, old)| cost < old) {
-                                        best = Some((shifts, cost));
-                                        winning_plane = (normal, plane, witness, is_arm);
-                                    }
-                                }
-                                let Some((shifts, _)) = best else {
-                                    #[cfg(test)]
-                                    if std::env::var_os("TOR_CLOAK_SUPPORT_AUDIT").is_some() {
-                                        let mut count = 0usize;
-                                        for (surface, domain, source) in [
-                                            (support.inner, inner_planes, "inner"),
-                                            (
-                                                support.arms,
-                                                arm_planes.as_deref().unwrap_or(&[]),
-                                                "arms",
-                                            ),
-                                            (
-                                                support.head,
-                                                arm_planes.as_deref().unwrap_or(&[]),
-                                                "head",
-                                            ),
-                                        ]
-                                        .into_iter()
-                                        .filter_map(|(s, d, k)| {
-                                            s.filter(|_| {
-                                                source_filter
-                                                    .is_none_or(|wanted| wanted.name() == k)
-                                            })
-                                            .map(|s| (s, d, k))
-                                        }) {
-                                            for &triangle in surface.clipped_candidates(domain) {
-                                                if let Some((polygon, size)) =
-                                                    clipped_polygon(triangle, domain)
-                                                {
-                                                    eprintln!(
-                                                        "support audit polygon: {}",
-                                                        serde_json::json!({
-                                                            "context":audit_context(),"layer":if support.inner.is_some(){"mantle"}else{"main"},"rotation":rotation.to_array(),
-                                                        "face":face,"iteration":iteration,"source":source,
-                                                            "points":polygon[..size].iter().map(|p|p.to_array()).collect::<Vec<_>>()
-                                                        })
-                                                    );
-                                                    count += 1;
-                                                }
-                                            }
-                                        }
-                                        eprintln!(
-                                            "support audit complete: {}",
-                                            serde_json::json!({"context":audit_context(),"layer":if support.inner.is_some(){"mantle"}else{"main"},"rotation":rotation.to_array(),"face":face,"iteration":iteration,"polygons":count})
-                                        );
-                                    }
-                                    #[cfg(test)]
-                                    if let Some((normal, plane, witness, is_arm)) = rejected_plane {
-                                        eprintln!(
-                                            "infeasible face diagnostics: {}",
-                                            serde_json::json!({
-                                                "context":audit_context(),"layer":if support.inner.is_some(){"mantle"}else{"main"},"rotation":rotation.to_array(),
-                                                "face":face,"row":row,"column":column,"iteration":iteration,
-                                                "source_mode":if source_filter.is_some(){"separate_source_planes"}else{"merged_plane"},"evaluated_source":source_filter.map(|s|s.name()),
-                                                "normal":normal.to_array(),"plane":plane,"support_point":witness.to_array(),
-                                                "source":is_arm.name(),"collar_deficit":best_anchor_deficit,
-                                                "face_reference":vertices.map(|p|p.to_array()),
-                                                "face_budget_endpoints":endpoints.map(|p|p.to_array()),
-                                                "face_axes":face.map(|i|axes[i].to_array()),"face_budgets":face.map(|i|budgets[i]),
-                                                "face_radial_limits":face.map(|i|support.radial_limits.and_then(|limits|limits.get(i)).copied()),
-                                                "collar_ceiling":collar_ceiling,"required_clearance":LAYER_GAP+THICKNESS,
-                                                "authored_plane_probe": authored_normal.map(|n| serde_json::json!({
-                                                    "normal": n.to_array(), "plane": authored_support.0 + LAYER_GAP + THICKNESS,
-                                                    "support_point": authored_support.1.to_array(), "source":authored_support.2.name(),
-                                                    "axis_admissible":face.iter().all(|&i|n.dot(axes[i])>1e-6),
-                                                    "predicted_heights":face.map(|i| if n.dot(axes[i])>1e-6 {
-                                                        Some(reference[i].y + axes[i].y * (authored_support.0 + LAYER_GAP + THICKNESS - n.dot(reference[i])).max(0.0)/n.dot(axes[i]))
-                                                    } else {None})
-                                                }))
-                                            })
-                                        );
-                                    }
-                                    return Err(RadialFitFailure {
-                                        row,
-                                        column,
-                                        reason: match source_filter {
-                                            Some(SupportSource::Inner) => INNER_COLLAR_CONFLICT,
-                                            Some(SupportSource::Head) => "head conflicts with bounded collar attachment",
-                                            Some(SupportSource::Arms) => "arm conflicts with bounded collar attachment",
-                                            None => "no separating plane preserves bounded collar attachment",
-                                        },
-                                        detail: [best_anchor_deficit, low, high],
-                                    });
-                                };
-                                Ok(FaceOutcome::Fit {
-                                    shifts,
-                                    planes: [winning_plane; 3],
-                                    plane_count: 1,
-                                })
-                            };
-                        let outcome = if support.inner.is_some() && support.head.is_some() {
-                            // A mantle may pass between the head and inner cloth.
-                            // Each source needs a separate separating plane, but all
-                            // planes use the SAME frozen vertex axes and swept domains.
-                            // Nonnegative shared maxima therefore preserve every plane.
-                            let mut combined = [0.0f32; 3];
-                            let mut planes = [None; 3];
-                            let mut plane_count = 0;
-                            for source in [
-                                SupportSource::Inner,
-                                SupportSource::Arms,
-                                SupportSource::Head,
-                            ] {
-                                if let FaceOutcome::Fit {
-                                    shifts,
-                                    planes: selected,
-                                    plane_count: count,
-                                } = evaluate(work, Some(source))?
-                                {
-                                    plane_count += count;
-                                    for j in 0..3 {
-                                        if planes[j].is_none() || shifts[j] > combined[j] {
-                                            planes[j] = Some(selected[j]);
-                                        }
-                                        combined[j] = combined[j].max(shifts[j]);
-                                    }
-                                }
-                            }
-                            if plane_count == 0 {
-                                FaceOutcome::Empty
-                            } else {
-                                FaceOutcome::Fit {
-                                    shifts: combined,
-                                    planes: planes.map(Option::unwrap),
-                                    plane_count,
-                                }
-                            }
-                        } else {
-                            evaluate(work, None)?
-                        };
-                        if cacheable {
-                            face_cache[cache_index] = Some((domain_key, outcome));
-                        }
-                        outcome
-                    };
-                    let FaceOutcome::Fit {
-                        shifts,
-                        planes: winning_planes,
-                        plane_count,
-                    } = outcome
-                    else {
-                        continue;
-                    };
-                    #[cfg(test)]
-                    if row == 0 {
-                        let (j, &vertex) = face
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, i)| **i <= COLUMNS)
-                            .max_by(|(a, &ia), (b, &ib)| {
-                                (reference[ia].y + shifts[*a] * axes[ia].y)
-                                    .total_cmp(&(reference[ib].y + shifts[*b] * axes[ib].y))
-                            })
-                            .unwrap();
-                        let winning_plane = winning_planes[j];
-                        let peak = reference[vertex].y + shifts[j] * axes[vertex].y;
-                        if peak > collar_ceiling - 0.01
-                            && collar_trace.as_ref().is_none_or(|(old, _)| peak > *old)
-                        {
-                            let collar_cost = face
-                                .iter()
-                                .zip(shifts)
-                                .filter(|(i, _)| **i <= COLUMNS)
-                                .map(|(_, s)| s * s)
-                                .sum::<f32>();
-                            let radial_cost = face
-                                .iter()
-                                .zip(shifts)
-                                .filter(|(i, _)| **i > COLUMNS)
-                                .map(|(_, s)| s * s)
-                                .sum::<f32>();
-                            collar_trace = Some((
+            let [low, high, radial_limit] = slot.bounds;
+            let outcome = slot.take(work)?;
+            #[cfg(test)]
+            let vertices = face.map(|i| reference[i]);
+            #[cfg(test)]
+            let endpoints = face.map(|i| reference[i] + axes[i] * budgets[i]);
+            let FaceOutcome::Fit {
+                shifts,
+                planes: winning_planes,
+                plane_count,
+            } = outcome
+            else {
+                continue;
+            };
+            #[cfg(test)]
+            if row == 0 {
+                let (j, &vertex) = face
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| **i <= COLUMNS)
+                    .max_by(|(a, &ia), (b, &ib)| {
+                        (reference[ia].y + shifts[*a] * axes[ia].y)
+                            .total_cmp(&(reference[ib].y + shifts[*b] * axes[ib].y))
+                    })
+                    .unwrap();
+                let winning_plane = winning_planes[j];
+                let peak = reference[vertex].y + shifts[j] * axes[vertex].y;
+                if peak > collar_ceiling - 0.01
+                    && collar_trace.as_ref().is_none_or(|(old, _)| peak > *old)
+                {
+                    let collar_cost = face
+                        .iter()
+                        .zip(shifts)
+                        .filter(|(i, _)| **i <= COLUMNS)
+                        .map(|(_, s)| s * s)
+                        .sum::<f32>();
+                    let radial_cost = face
+                        .iter()
+                        .zip(shifts)
+                        .filter(|(i, _)| **i > COLUMNS)
+                        .map(|(_, s)| s * s)
+                        .sum::<f32>();
+                    collar_trace = Some((
                                 peak,
                                 format!(
                                     "collar solve vertex={vertex} row={row} column={column} iteration={iteration} reference_y={} final_y={peak} normal={:?} plane={} collar_cost={collar_cost} radial_cost={radial_cost}",
                                     reference[vertex].y, winning_plane.0, winning_plane.1
                                 ),
                             ));
-                        }
-                    }
-                    for ((i, shift), winning_plane) in
-                        face.into_iter().zip(shifts).zip(winning_planes)
-                    {
-                        #[cfg(test)]
-                        if work.owned_band_probe.is_some_and(|probe| {
-                            i / (COLUMNS + 1) == probe.pinned_row && shift > 0.0
-                        }) {
-                            work.rejected_boundary_travel = Some(serde_json::json!({
-                                "vertex":i, "face":face, "iteration":iteration,
-                                "requested_travel":shift, "source":winning_plane.3.name(),
-                                "normal":winning_plane.0.to_array(), "plane":winning_plane.1,
-                                "support_point":winning_plane.2.to_array(),
-                                "reference":reference[i].to_array(), "axis":axes[i].to_array(),
-                                "proposed":(reference[i] + axes[i] * shift).to_array(),
-                                "face_reference":vertices.map(|p|p.to_array()),
-                                "face_budget_endpoints":endpoints.map(|p|p.to_array()),
-                                "certified_plane_count":plane_count,
-                            }));
-                            return Err(RadialFitFailure {
-                                row,
-                                column,
-                                reason:
-                                    "diagnostic owned-band solve requires pinned boundary travel",
-                                detail: [i as f32, shift, axes[i].length()],
-                            });
-                        }
-                        #[cfg(test)]
-                        if shift > travels[i]
-                            && std::env::var("TOR_CLOAK_VERTEX_AUDIT")
-                                .ok()
-                                .and_then(|v| v.parse::<usize>().ok())
-                                == Some(i)
-                        {
-                            eprintln!(
-                                "attachment shared vertex constraint: {}",
-                                serde_json::json!({
-                                    "context": audit_context(), "vertex": i, "face": face,
-                                    "iteration": iteration, "shift": shift,
-                                    "previous_shift": travels[i], "source": winning_plane.3.name(),
-                                    "normal": winning_plane.0.to_array(), "plane": winning_plane.1,
-                                    "witness": winning_plane.2.to_array(),
-                                    "face_reference": vertices.map(|p| p.to_array()),
-                                    "face_budget_endpoints": endpoints.map(|p| p.to_array()),
-                                    "face_axes": face.map(|v| axes[v].to_array()),
-                                })
-                            );
-                        }
-                        travels[i] = travels[i].max(shift);
-                        if axes[i].with_y(0.0).length_squared() > 0.0
-                            && shift > 0.0
-                            && radial_trace.as_ref().is_none_or(|(old, _)| shift > *old)
-                        {
-                            radial_trace = Some((
-                                shift,
-                                (
-                                    i,
-                                    row,
-                                    column,
-                                    face,
-                                    winning_plane,
-                                    plane_count,
-                                    low,
-                                    high,
-                                    radial_limit,
-                                    iteration,
-                                ),
-                            ));
-                        }
-                    }
+                }
+            }
+            for ((i, shift), winning_plane) in face.into_iter().zip(shifts).zip(winning_planes) {
+                #[cfg(test)]
+                if work
+                    .owned_band_probe
+                    .is_some_and(|probe| i / (COLUMNS + 1) == probe.pinned_row && shift > 0.0)
+                {
+                    work.rejected_boundary_travel = Some(serde_json::json!({
+                        "vertex":i, "face":face, "iteration":iteration,
+                        "requested_travel":shift, "source":winning_plane.3.name(),
+                        "normal":winning_plane.0.to_array(), "plane":winning_plane.1,
+                        "support_point":winning_plane.2.to_array(),
+                        "reference":reference[i].to_array(), "axis":axes[i].to_array(),
+                        "proposed":(reference[i] + axes[i] * shift).to_array(),
+                        "face_reference":vertices.map(|p|p.to_array()),
+                        "face_budget_endpoints":endpoints.map(|p|p.to_array()),
+                        "certified_plane_count":plane_count,
+                    }));
+                    return Err(RadialFitFailure {
+                        row,
+                        column,
+                        reason: "diagnostic owned-band solve requires pinned boundary travel",
+                        detail: [i as f32, shift, axes[i].length()],
+                    });
+                }
+                #[cfg(test)]
+                if shift > travels[i]
+                    && std::env::var("TOR_CLOAK_VERTEX_AUDIT")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        == Some(i)
+                {
+                    eprintln!(
+                        "attachment shared vertex constraint: {}",
+                        serde_json::json!({
+                            "context": audit_context(), "vertex": i, "face": face,
+                            "iteration": iteration, "shift": shift,
+                            "previous_shift": travels[i], "source": winning_plane.3.name(),
+                            "normal": winning_plane.0.to_array(), "plane": winning_plane.1,
+                            "witness": winning_plane.2.to_array(),
+                            "face_reference": vertices.map(|p| p.to_array()),
+                            "face_budget_endpoints": endpoints.map(|p| p.to_array()),
+                            "face_axes": face.map(|v| axes[v].to_array()),
+                        })
+                    );
+                }
+                travels[i] = travels[i].max(shift);
+                if axes[i].with_y(0.0).length_squared() > 0.0
+                    && shift > 0.0
+                    && radial_trace.as_ref().is_none_or(|(old, _)| shift > *old)
+                {
+                    radial_trace = Some((
+                        shift,
+                        (
+                            i,
+                            row,
+                            column,
+                            face,
+                            winning_plane,
+                            plane_count,
+                            low,
+                            high,
+                            radial_limit,
+                            iteration,
+                        ),
+                    ));
                 }
             }
         }
@@ -6885,6 +6405,10 @@ mod tests {
                     .with_profile(&cloak.shoulder_profile),
             );
             assert!(success);
+            assert!(
+                cached.projections * 2 < uncached.projections,
+                "shared support vertices should avoid most projections"
+            );
             // An already clear pose may finish in one round; the synthetic
             // growth fixture independently requires strict clip/work savings.
             if cached.rounds > 1 {
@@ -6912,6 +6436,10 @@ mod tests {
                     .with_profile(&cloak.shoulder_profile),
             );
             assert!(success);
+            assert!(
+                cached.projections * 2 < uncached.projections,
+                "shared support vertices should avoid most projections"
+            );
             // An already clear pose may finish in one round; the synthetic
             // growth fixture independently requires strict clip/work savings.
             if cached.rounds > 1 {
