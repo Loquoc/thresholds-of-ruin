@@ -94,6 +94,15 @@ then the shared noun. The first leaves the paid choice pending; the second
 learns only the offered twin's charges and spends no additional turn. Parser
 controls retain true ambiguity and leave ordinary Zap matching unchanged.
 
+Equipment labels need both remembered facts and an authored channel that
+can use them. Paired same-class Rogue rings distinguish a known zero in an
+actual potency channel from an absent channel. A generated arrow has
+projectile enchantments without a worn attack, and a ring that protects the
+wearer's armor has no protection condition of its own. The ordinary Identify
+fixture distinguishes all three while verifying that fully learned gear is not
+offered again. Committed transfers and landings use the same projected
+knowledge; journal and checkpoint recovery retain the captured label.
+
 The recorded label belongs to the character: a successful handoff keeps the
 same History row and wording for both authorized player attachments, never for
 a spectator. Keep the separately private refusal witness, where the resuming
@@ -2657,6 +2666,14 @@ updated the preparation flags and readiness. Request a fresh snapshot after
 observing the pause and assert the preparation is inactive before checking
 the exact saved and reopened states. A lifecycle announcement alone is not
 a complete picture.
+
+The headless diagonal squeeze replay test also sampled before simulation
+settled. The failing Linux run already had admission permission at tick 0,
+but its snapshot caught the intervening tick 100, with the picture still not
+ready. The same 100-versus-178 mismatch reproduced on unchanged main. Wait
+for the ready observation as well as permission; keep the exact 178-tick
+cost, move-or-wait journal event and source-free replay comparisons. This
+is one harness timing failure, not a movement or save-format defect.
 
 ### A missing `lit` no longer means unknown
 

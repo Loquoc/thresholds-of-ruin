@@ -121,8 +121,15 @@ class DiagonalProcesses(ProcessTestCase):
                 player, start = self.client()
                 result = self.act(player, {"type": "move", "direction": direction})
                 self.assertIsNone(result["error"])
-                if not result["readiness"]["admission"]:
-                    self.frame(player, lambda frame: frame["readiness"]["admission"])
+                # Input permission can return before the picture settles;
+                # the autonomous turn can still advance between those frames.
+                def settled(frame):
+                    picture = (frame.get("state") or {}).get("observation")
+                    return (picture is not None and picture["ready"]
+                            and frame["readiness"]["admission"] and not frame["intentions"])
+
+                if not settled(result):
+                    self.frame(player, settled)
                 after = self.request(player, {"type": "snapshot"})
                 self.assertEqual(int(after["state"]["observation"]["tick"])
                                  - int(start["state"]["observation"]["tick"]), 178)

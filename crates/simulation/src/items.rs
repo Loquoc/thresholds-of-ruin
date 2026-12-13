@@ -390,6 +390,27 @@ impl Clone for ItemSpec {
 }
 
 impl ItemSpec {
+    /// Filter remembered presentation facts using the original, already
+    /// disclosed item's capabilities. This does not edit the memory ledger.
+    pub(crate) fn identified_presentation_knowledge(
+        &self,
+        mut knowledge: crate::ItemKnowledge,
+    ) -> crate::ItemKnowledge {
+        let equipment = self.equipment.as_ref();
+        if !equipment.is_some_and(|gear| gear.armor.is_some()) {
+            knowledge.enchantments.armor = None;
+            knowledge.condition = crate::KnownItemCondition::default();
+        }
+        if !equipment.is_some_and(|gear| gear.attack.is_some()) && self.projectile.is_none() {
+            knowledge.enchantments.hit = None;
+            knowledge.enchantments.damage = None;
+        }
+        if !equipment.is_some_and(|gear| !gear.potency_modifiers.is_empty()) {
+            knowledge.enchantments.potency = None;
+        }
+        knowledge
+    }
+
     /// Authored capability, never observer knowledge, controls instance provenance.
     pub(crate) fn has_instance_condition(&self) -> bool {
         self.equipment.is_some() || self.projectile.is_some() || self.ground_scare.is_some()

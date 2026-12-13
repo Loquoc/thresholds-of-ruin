@@ -759,6 +759,74 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(seen["item.buc.cursed"], [{**name_only, "knowledge": known_floor}])
 
     @non_graphical
+    def test_item_labels_follow_authored_capabilities_after_identify(self):
+        package = self.package()
+        manifest = package / "scenario.toml"
+        document = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        rogue = tomllib.loads((ROOT / "scenarios/rogue/catalog/items.toml").read_text(encoding="utf-8"))["items"]
+        archetypes = ("ring_add_strength", "ring_sustain_strength", "ring_maintain_armor", "generated_arrow")
+        for archetype in archetypes:
+            spec = dict(rogue[f"rogue.{archetype}"])
+            spec.pop("asset")
+            if "appearance_pool" in spec:
+                spec["appearance_pool"] = "fixture_rings"
+            if archetype == "ring_add_strength":
+                # Keep the authored potency channel but explicitly test a known zero.
+                del spec["equipment_generation"]
+            document["archetypes"][archetype] = spec
+        document["appearance_pools"]["fixture_rings"] = {
+            "appearances": [{"name": f"{stone} ring"} for stone in ("agate", "ruby", "slate")],
+        }
+        document["archetypes"]["identify"]["readable"]["identify"] = ["weapon", "ring"]
+        manifest.write_text(toml_source(document), encoding="utf-8")
+        region = package / "regions/1.toml"
+        area = tomllib.loads(region.read_text(encoding="utf-8"))
+        area["items"] = [
+            {"id": 20, "at": [1, 2, 0], "archetype": "identify", "quantity": 5},
+            *({"id": i, "at": [1, 2, 0], "archetype": archetype} for i, archetype in enumerate(archetypes, 30)),
+        ]
+        region.write_text(toml_source(area), encoding="utf-8")
+        validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                   capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        server = self.server(scenario=package)
+        owner, initial = self.client()
+        carried = self.collect(owner, initial)
+        candidates = items(carried, "ring") + items(carried, "weapon")
+        self.assertEqual(len(candidates), 4)
+        for ring in items(carried, "ring"):
+            self.assertFalse(ring["identified"])
+            self.assertTrue(all(value is None for value in ring["knowledge"]["enchantments"].values()))
+        learned = set()
+        for item in candidates:
+            scroll, = items(self.snapshot(owner), "scroll")
+            pending = interactions(self.act(owner, {"type": "read", "item": scroll["id"]}))["identification"]
+            self.assertIn(item["id"], pending["items"])
+            self.assertFalse(learned.intersection(pending["items"]))
+            self.assertIsNone(self.act(owner, {"type": "identify", "choice": pending["choice"],
+                                              "item": item["id"]})["error"])
+            learned.add(item["id"])
+        known = self.snapshot(owner)
+        catalog = {item["name"]: item for item in items(known, "ring") + items(known, "weapon")}
+        details = {item["item"]: item for item in interactions(known)["inventory"]}
+        self.assertEqual(set(catalog), {"ring of add strength", "ring of sustain strength",
+                                        "ring of maintain armor", "arrow"})
+        self.assertEqual(catalog["ring of add strength"]["knowledge"]["enchantments"],
+                         {"hit": None, "damage": None, "armor": None, "potency": 0})
+        for name in ("ring of sustain strength", "ring of maintain armor"):
+            item = catalog[name]
+            self.assertTrue(all(value is None for value in item["knowledge"]["enchantments"].values()))
+            self.assertTrue(all(value is None for value in item["knowledge"]["condition"].values()))
+            self.assertIsNone(details[item["id"]]["known_protected"])
+        arrow = catalog["arrow"]["knowledge"]["enchantments"]
+        self.assertIsNotNone(arrow["hit"])
+        self.assertIsNotNone(arrow["damage"])
+        self.assertIsNone(arrow["armor"])
+        self.assertIsNone(arrow["potency"])
+        owner.stop(save=False)
+        server.stop(save=False)
+
+    @non_graphical
     def test_known_item_labels_on_committed_transfers(self):
         self.server(scenario=self.damage_ring_package())
         owner, first = self.client()
@@ -773,7 +841,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
         mark = len(spectator.transcript)
         text, _ = self.text_client()
-        noun = "cursed +0 +0 -1 potency ring of increase damage"
+        noun = "cursed -1 potency ring of increase damage"
         self.assertIn(noun, text.command("inventory"))
         dropped = text.command("drop #" + ring["id"])
         self.assertIn(noun, text.command("look"))
@@ -859,7 +927,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.assertFalse(public[row["id"]].get("narration"))
         self.assertTrue(all("agate ring" in str(row.get("narration", ()))
                             and "cursed" not in str(row.get("narration", ())) for row in replay[:3]))
-        self.assertTrue(all("cursed +0 +0 -1 potency ring of increase damage"
+        self.assertTrue(all("cursed -1 potency ring of increase damage"
                             in str(row.get("narration", ())) for row in replay[3:]))
 
     @non_graphical
