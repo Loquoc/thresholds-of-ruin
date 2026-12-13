@@ -199,15 +199,15 @@ pub(crate) fn install(app: &mut App) {
                 .before_ignore_deferred(S::PrepareMeshes),
             mark::<3>
                 .after_ignore_deferred(S::PrepareMeshes)
-                .before_ignore_deferred(S::ManageViews),
+                .before_ignore_deferred(S::CreateViews),
             mark::<8>
-                .in_set(S::ManageViews)
+                .in_set(S::PrepareViews)
                 .before_ignore_deferred(prepare_windows),
             mark::<9>
-                .in_set(S::ManageViews)
+                .in_set(S::PrepareViews)
                 .after_ignore_deferred(prepare_windows),
             mark::<4>
-                .after_ignore_deferred(S::ManageViews)
+                .after_ignore_deferred(S::PrepareViews)
                 .before_ignore_deferred(S::Queue),
             mark::<5>
                 .after_ignore_deferred(S::PhaseSort)

@@ -63,8 +63,8 @@ pub(crate) fn setup(mut commands: Commands) {
             ScreenText,
             Text::new(""),
             TextFont {
-                font: crate::chrome::FONT,
-                font_size: 15.0,
+                font: crate::chrome::FONT.into(),
+                font_size: bevy::text::FontSize::Px(15.0),
                 ..default()
             },
             TextColor(crate::chrome::INK),

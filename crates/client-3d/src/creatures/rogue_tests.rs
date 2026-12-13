@@ -101,6 +101,7 @@ fn spawn_mounted(
     let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
     let mut meshes = Assets::<Mesh>::default();
     let mut world = World::new();
+    world.init_resource::<bevy::transform::StaticTransformOptimizations>();
     let parent = world.spawn(Transform::default()).id();
     let mut queue = bevy::ecs::world::CommandQueue::default();
     let rig = geometry::spawn_with_mount(

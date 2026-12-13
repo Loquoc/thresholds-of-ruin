@@ -3,7 +3,7 @@ use bevy::asset::{AssetEvent, AssetPlugin};
 
 #[test]
 fn dark_torch_leaves_light_visibility_and_recovers_without_changing_shadow_policy() {
-    for shadows_enabled in [true, false] {
+    for shadow_maps_enabled in [true, false] {
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<Game>()
@@ -13,7 +13,7 @@ fn dark_torch_leaves_light_visibility_and_recovers_without_changing_shadow_polic
             .spawn((
                 Torch,
                 PointLight {
-                    shadows_enabled,
+                    shadow_maps_enabled,
                     ..default()
                 },
             ))
@@ -40,7 +40,7 @@ fn dark_torch_leaves_light_visibility_and_recovers_without_changing_shadow_polic
             app.world_mut().resource_mut::<Game>().view = Some(view);
             app.update();
             let light = app.world().get::<PointLight>(torch).unwrap();
-            assert_eq!(light.shadows_enabled, shadows_enabled);
+            assert_eq!(light.shadow_maps_enabled, shadow_maps_enabled);
             assert_eq!(light.intensity > 0.0, lit);
             let expected = if lit {
                 Visibility::Inherited

@@ -13,6 +13,7 @@ use tor_client_3d_model::CreatureModel;
 
 fn spawn(look: &Look, library: &mut PropLibrary, meshes: &mut Assets<Mesh>) -> World {
     let mut world = World::new();
+    world.init_resource::<bevy::transform::StaticTransformOptimizations>();
     let parent = world.spawn(Transform::default()).id();
     let mut queue = bevy::ecs::world::CommandQueue::default();
     let rig = creatures::spawn(

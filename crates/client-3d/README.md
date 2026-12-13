@@ -567,8 +567,8 @@ Arrows, numpad or vi keys (`hjklyubn`) move relative to the camera. Combine
 two arrows for a diagonal or hold to repeat. F2/F3 turn the camera in
 45-degree steps. The mouse wheel zooms. Space waits, and PageUp/PageDown
 or `<`/`>` climb and descend. F7 requests a return to your home plane when
-available. M opens the map and journal, I opens the pack, and A opens the
-usable items filter. F6 or Ctrl+Tab takes control. Esc closes the pack or
+available. Tab toggles the overlay map. M opens the map and journal,
+I opens the pack, and A opens the usable items filter. F6 or Ctrl+Tab takes control. Esc closes the pack or
 quits. Stepping into a hostile creature attacks it, as in the ASCII client.
 
 Creature names share screen space. If names overlap, the hovered cell takes
@@ -647,7 +647,7 @@ Objects:
   The wheel scrolls inventory under the pointer without zooming the world.
   While the pack is open, number keys follow its action order through filters.
   Closing it returns the number keys to the world hotbar.
-- F6 opens Equipment. Its slots come from the server's disclosed anatomy, with
+- I opens the pack and paperdoll. Its slots come from the server's disclosed anatomy, with
   repeated slot kinds kept separate. Select carried gear to compare remembered
   properties with an equipped item; click a matching slot to choose the comparison.
   Unknown bonuses stay unknown. Remove and Equip use the same item actions as the
@@ -661,8 +661,9 @@ Objects:
   exploration camera. It follows the live model, including its loading stand-in,
   and closes with Equipment. Narrow windows keep equipment usable and hide the
   preview when there is insufficient room.
-  Tab switches Inventory/Equipment while the panel is open; outside the panel it
-  retains actor-control transfer. Switching pages clears search and resets scrolling.
+  The panel hides the overlay map without resetting its visibility preference.
+  In the open world, Tab toggles the overlay map and Ctrl+Tab takes control.
+  Switching pages clears search and resets scrolling.
 - A device zapped along a direction waits for one: the next movement key aims
   it, relative to the camera like a step, and Esc stops aiming. A device aimed
   at yourself is zapped at once. A device that allows either offers Zap, which
@@ -714,7 +715,7 @@ Objects:
   and browsing never takes game time.
 - M or the menu's Map entry opens a combined map and journal. The large north-up
   map fits the disclosed current-level terrain: bright cells are visible, dim
-  cells remembered, and dark areas unexplored. N separately shows or hides the
+  cells remembered, and dark areas unexplored. Tab separately shows or hides the
   see-through overlay map over the world.
   Places, History, Write note and Report tabs share this screen; Page Up / Down and the
   mouse wheel scroll the journal. Narrow windows stack the two panes.
@@ -1135,7 +1136,7 @@ richer resource presentation and pause/accessibility settings remain unfinished.
 - An intervening wall shows a solid cross section near the floor. Turning the
   camera restores the full wall when it clears the sightline. The character's
   current view determines which cells can open the cutaway.
-- Overlay map: N shows or hides a see-through map of the character's level
+- Overlay map: Tab shows or hides a see-through map of the character's level
   centred on the screen, turning with the camera so the camera's heading is
   always up (an N marker on the rim points north). It shows seen and (dimmer)
   remembered floor and walls, doors, stairs up and down, items, creatures

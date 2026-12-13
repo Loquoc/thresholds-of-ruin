@@ -1,4 +1,5 @@
 use super::*;
+use bevy::ecs::{resource::IsResource, system::SystemState};
 use std::any::TypeId;
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,7 @@ fn install_resources(world: &mut World) {
 fn request_in(world: &mut World, entity: Entity, look: &Look) {
     let mut state =
         SystemState::<(Commands, ResMut<PropLibrary>, ResMut<Assets<Mesh>>)>::new(world);
-    let (mut commands, mut library, mut meshes) = state.get_mut(world);
+    let (mut commands, mut library, mut meshes) = state.get_mut(world).unwrap();
     let rig = request(&mut commands, &mut library, &mut meshes, entity, look);
     commands.entity(entity).insert(rig);
     state.apply(world);
@@ -47,6 +48,27 @@ fn generator(world: &World) -> Generator {
 }
 
 #[test]
+fn stand_in_budget_survives_reuse_after_gpu_extraction() {
+    use bevy::asset::RenderAssetUsages;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Human, 17);
+    let first = GenericTemplate::from_prepared(generator.prepare(&look), &mut world, look.scale, 1);
+    let mut extracted = 0;
+    for (_, mesh) in world.resource_mut::<Assets<Mesh>>().iter_mut() {
+        if !mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD) {
+            mesh.take_gpu_data().unwrap();
+            extracted += 1;
+        }
+    }
+    assert!(extracted > 0);
+    let second =
+        GenericTemplate::from_prepared(generator.prepare(&look), &mut world, look.scale, 2);
+    assert!(first.payload_bytes > 0);
+    assert_eq!(first.payload_bytes, second.payload_bytes);
+}
+
+#[test]
 fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_bounds() {
     let mut world = world();
     let mut generator = generator(&world);
@@ -65,7 +87,8 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
         .map(|(entity, mesh, bounds)| (entity, mesh.0.id(), bounds.copied()))
         .collect();
     let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
-    rig.detail.select(25., &mut state.get_mut(&mut world));
+    rig.detail
+        .select(25., &mut state.get_mut(&mut world).unwrap());
     let mut changed = 0;
     for &(entity, source, bounds) in &before {
         let node = world.entity(entity);
@@ -86,7 +109,8 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
         }
     }
     assert!(changed > 0);
-    rig.detail.select(150., &mut state.get_mut(&mut world));
+    rig.detail
+        .select(150., &mut state.get_mut(&mut world).unwrap());
     for (entity, source, _) in before {
         assert_eq!(world.get::<Mesh3d>(entity).unwrap().0.id(), source);
     }
@@ -271,7 +295,10 @@ fn disappearance_and_replacement_discard_the_old_completion() {
             assert_eq!(world.get::<Rig>(entity).unwrap().plan, Plan::Bird);
         } else {
             assert_eq!(
-                world.entities().len(),
+                world
+                    .query_filtered::<Entity, Without<IsResource>>()
+                    .iter(&world)
+                    .count(),
                 0,
                 "abandoned geometry was installed"
             );
@@ -373,6 +400,9 @@ fn component_inventory(
 #[test]
 fn transfer_preserves_every_generated_component_and_deformation_reference() {
     let mut world = world();
+    // Preallocate the only resource that a skinned rig may need to create.
+    // Every new entity after this must belong to the actual rig hierarchy.
+    world.init_resource::<Assets<SkinnedMeshInverseBindposes>>();
     // Occupy the target IDs so accidentally retaining scratch-world entity IDs
     // cannot pass by coincidence.
     for _ in 0..600 {
@@ -409,7 +439,7 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
         let mut prepared = generator.prepare(&look);
         let source_ids: Vec<_> = prepared
             .world
-            .query::<Entity>()
+            .query_filtered::<Entity, Without<IsResource>>()
             .iter(&prepared.world)
             .collect();
         assert_eq!(
@@ -436,6 +466,7 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
                 (data.count_vertices(), data.indices().unwrap().len())
             })
             .collect();
+        let before = world.entities().count_spawned();
         let parent = world
             .spawn((Transform::default(), Visibility::default()))
             .id();
@@ -449,6 +480,12 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
             }
             next += 1;
         }
+        assert_eq!(
+            (world.entities().count_spawned() - before) as usize,
+            ids.len(),
+            "installation created an entity outside the rig: {}",
+            look.key
+        );
         assert_eq!(
             component_inventory(&world, &ids),
             expected,
@@ -822,7 +859,8 @@ fn palette_idle_prewarm_populates_generic_standin_and_replaces_egg_on_request() 
             ResMut<Assets<Mesh>>,
             ResMut<GenericStandIns>,
         )>::new(&mut world);
-        let (mut commands, mut library, mut meshes, mut generics) = state.get_mut(&mut world);
+        let (mut commands, mut library, mut meshes, mut generics) =
+            state.get_mut(&mut world).unwrap();
         let rig = request_with_generics(
             &mut commands,
             &mut library,
@@ -850,6 +888,15 @@ fn palette_idle_prewarm_populates_generic_standin_and_replaces_egg_on_request() 
     assert!(
         world.get::<PendingModel>(parent).is_none(),
         "individualized model must finish and replace the generic stand-in"
+    );
+    world.despawn(parent);
+    assert_eq!(
+        world
+            .query_filtered::<Entity, Without<IsResource>>()
+            .iter(&world)
+            .count(),
+        0,
+        "stand-in or replacement left orphan entities behind"
     );
 }
 

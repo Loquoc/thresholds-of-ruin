@@ -245,7 +245,7 @@ fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl 
         children![(
             Text::new(label),
             chrome::text(if touch { 14.0 } else { 13.0 }, chrome::INK),
-            TextLayout::new_with_justify(Justify::Center),
+            TextLayout::justify(Justify::Center),
         )],
     )
 }
@@ -340,7 +340,7 @@ pub(crate) fn setup(
                 Field::Message,
                 Text::new(""),
                 chrome::text(14.0, chrome::INK),
-                TextLayout::new_with_justify(Justify::Center),
+                TextLayout::justify(Justify::Center),
             ));
         });
 
@@ -418,7 +418,7 @@ pub(crate) fn setup(
                     Field::Goal,
                     Text::new(""),
                     chrome::text(12.0, chrome::MUTED),
-                    TextLayout::new_with_justify(Justify::Right),
+                    TextLayout::justify(Justify::Right),
                 ));
         });
 
@@ -535,7 +535,7 @@ pub(crate) fn setup(
                     Field::Health,
                     Text::new("— / —"),
                     chrome::text(14.0, Color::WHITE),
-                    TextLayout::new_with_justify(Justify::Center),
+                    TextLayout::justify(Justify::Center),
                 ));
 
                 // Center: Secondary resource bars + 1-0 Hotbar + RMB + Screen Icons
@@ -604,7 +604,7 @@ pub(crate) fn setup(
                     Field::Resource,
                     Text::new("—"),
                     chrome::text(13.0, Color::WHITE),
-                    TextLayout::new_with_justify(Justify::Center),
+                    TextLayout::justify(Justify::Center),
                 ));
             });
         });
@@ -626,7 +626,7 @@ pub(crate) fn update(
     }
     let hp = game.view.as_ref().and_then(|v| v.hp);
     if hp_orb.shown != hp {
-        if let Some(image) = images.get_mut(&hp_orb.image) {
+        if let Some(mut image) = images.get_mut(&hp_orb.image) {
             image.data = Some(health_orb_pixels(hp));
         }
         hp_orb.shown = hp;
@@ -634,7 +634,7 @@ pub(crate) fn update(
     let primary_res = game.view.as_ref().and_then(dock::primary_resource);
     let res_key = primary_res.map(|p| (p.id.clone(), p.balance, p.maximum));
     if res_orb.shown != res_key {
-        if let Some(image) = images.get_mut(&res_orb.image) {
+        if let Some(mut image) = images.get_mut(&res_orb.image) {
             image.data = Some(resource_orb_pixels(primary_res));
         }
         res_orb.shown = res_key;

@@ -220,7 +220,7 @@ pub(super) fn place(
                     .map(move |tri| tri.map(|p| xf.transform_point3(p)))
             })
             .collect();
-        let Some(mesh) = meshes.get_mut(&panel.mesh) else {
+        let Some(mut mesh) = meshes.get_mut(&panel.mesh) else {
             continue;
         };
         // A preceding robe solve publishes its own fresh baseline each frame.

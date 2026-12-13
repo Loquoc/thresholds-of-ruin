@@ -60,7 +60,7 @@ fn text(parent: &mut ChildSpawnerCommands, value: impl Into<String>, size: f32) 
     parent.spawn((
         Text::new(value),
         chrome::text(size, chrome::INK),
-        TextLayout::new_with_linebreak(bevy::text::LineBreak::WordOrCharacter),
+        TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter),
         Node {
             width: Val::Percent(100.),
             flex_shrink: 0.,
@@ -245,7 +245,7 @@ pub(crate) fn show(
             .as_ref()
             .and_then(|state| state.selected.as_ref())
             .map(|selection| selection.destination.position);
-        if let Some(image) = images.get_mut(&map.image) {
+        if let Some(mut image) = images.get_mut(&map.image) {
             let (data, fit) = game.view.as_ref().map_or_else(
                 || (raster::empty(), None),
                 |view| {

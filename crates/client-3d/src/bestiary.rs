@@ -380,11 +380,10 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     .add_systems(Last, crate::props::maintain_cache);
     load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
     app.add_plugins(crate::render_profile::plugin(profile));
-    if app.world().resource::<Diagnostics>().lineups {
-        prepare_first_shadows(&mut app);
-        if std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1") {
-            timing::install(&mut app);
-        }
+    if app.world().resource::<Diagnostics>().lineups
+        && std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1")
+    {
+        timing::install(&mut app);
     }
     let exit = app.run();
     if let Some(worker) = worker {
@@ -394,27 +393,6 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
         return Err("Bestiary exited with an error".into());
     }
     Ok(())
-}
-
-/// Bevy 0.16 checks shadow pipeline keys in PrepareAssets, before new light
-/// views exist. Refresh keys when the views are added so the first pose
-/// already has shadows and the next pose need not wait for their shaders.
-fn prepare_first_shadows(app: &mut App) {
-    use bevy::{
-        ecs::schedule::common_conditions::any_match_filter,
-        pbr::{
-            check_views_lights_need_specialization, prepare_lights, specialize_shadows, ShadowView,
-        },
-        render::{Render, RenderApp, RenderSystems},
-    };
-    app.sub_app_mut(RenderApp).add_systems(
-        Render,
-        check_views_lights_need_specialization
-            .in_set(RenderSystems::ManageViews)
-            .after(prepare_lights)
-            .before(specialize_shadows)
-            .run_if(any_match_filter::<Added<ShadowView>>),
-    );
 }
 
 fn spot(row: usize, i: usize) -> Vec3 {
@@ -686,7 +664,7 @@ fn setup(
                 Caption(home + Vec3::new(0.0, 0.0, 0.7), name.to_string(), row),
                 Text::new(*name),
                 TextFont {
-                    font_size: 13.0,
+                    font_size: bevy::text::FontSize::Px(13.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -704,7 +682,7 @@ fn setup(
                     color: Color::srgb(1.0, 0.75, 0.48),
                     intensity: 45_000.0,
                     range: 12.0,
-                    shadows_enabled: z < 2.0,
+                    shadow_maps_enabled: z < 2.0,
                     ..default()
                 },
                 Transform::from_xyz(x, 2.2, z),
@@ -714,7 +692,7 @@ fn setup(
     commands.spawn((
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
-        bevy::render::view::Hdr,
+        bevy::camera::Hdr,
         Camera {
             is_active: !diagnostics.lineups,
             ..default()

@@ -346,7 +346,7 @@ pub(super) fn place(
         return Fit::Reused;
     }
     for (panel, key, relief, points) in pending {
-        let Some(mesh) = meshes.get_mut(&panel.mesh) else {
+        let Some(mut mesh) = meshes.get_mut(&panel.mesh) else {
             continue;
         };
         let rest = points

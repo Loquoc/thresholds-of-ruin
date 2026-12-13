@@ -159,7 +159,10 @@ impl Drawn<'_, '_> {
         if views.next().is_some() {
             return None;
         }
-        let mut keys = self.keys.iter().filter(|(light, _)| light.shadows_enabled);
+        let mut keys = self
+            .keys
+            .iter()
+            .filter(|(light, _)| light.shadow_maps_enabled);
         let (_, visible) = keys.next()?;
         if keys.next().is_some() {
             return None;
@@ -339,7 +342,7 @@ pub(crate) fn frame_stats(
             "directional_casters": drawn.directional_casters(),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),
-            "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadows_enabled).count(),
+            "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadow_maps_enabled).count(),
             "posed_rigs": stats.rigs,
             "hip_wearer_frames": stats.hip_wearer_frames,
             "hip_fit_frames": stats.hip_fit_frames,
@@ -422,7 +425,7 @@ mod tests {
         let key = world
             .spawn((
                 DirectionalLight {
-                    shadows_enabled: true,
+                    shadow_maps_enabled: true,
                     ..default()
                 },
                 cascades,
@@ -433,7 +436,7 @@ mod tests {
         world
             .get_mut::<DirectionalLight>(key)
             .unwrap()
-            .shadows_enabled = false;
+            .shadow_maps_enabled = false;
         assert_eq!(world.run_system_once(read).unwrap(), None);
     }
 
@@ -653,7 +656,7 @@ mod tests {
         let parent = app.world_mut().spawn_empty().id();
         let mut state = SystemState::<Commands>::new(app.world_mut());
         creatures::loading::request(
-            &mut state.get_mut(app.world_mut()),
+            &mut state.get_mut(app.world_mut()).unwrap(),
             &mut library,
             &mut meshes,
             parent,

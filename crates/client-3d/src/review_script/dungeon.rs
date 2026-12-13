@@ -125,7 +125,6 @@ pub(super) fn setup(
                     intensity: 9000.0,
                     range: 4.5,
                     radius: 0.15,
-                    shadows_enabled: false,
                     ..default()
                 },
                 Transform::from_translation(at),

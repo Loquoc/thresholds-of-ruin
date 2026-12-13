@@ -54,6 +54,7 @@ pub(super) struct RenderEvidence<'w, 's> {
     hover: Option<Res<'w, interact::Hover>>,
     panel: Option<Res<'w, interact::Panel>>,
     minimap: Query<'w, 's, &'static Visibility, With<minimap::MiniMapFrame>>,
+    hud_menu: Query<'w, 's, &'static InheritedVisibility, With<crate::hud::MenuList>>,
     hud_buttons: Query<
         'w,
         's,
@@ -141,6 +142,7 @@ pub(super) fn capture(
         hover,
         panel,
         minimap,
+        hud_menu,
         hud_buttons,
         mouse,
         inventory_controls,
@@ -318,7 +320,7 @@ pub(super) fn capture(
         "hud": game.as_ref().map(|game| serde_json::json!({
             "readiness": crate::hud::readiness(game),
             "health": game.view.as_ref().and_then(|view| view.hp),
-            "menu_open": hud_buttons.iter().any(|(action, _, _, visible)| !matches!(action, crate::hud::Action::Menu | crate::hud::Action::Press(_) | crate::hud::Action::Zoom(_)) && visible.get()),
+            "menu_open": hud_menu.iter().any(|visible| visible.get()),
             "buttons": hud_buttons.iter().map(|(action, node, transform, visible)| {
                 let center = transform.translation;
                 let size = window.single().map_or(Vec2::ONE, |w| Vec2::new(w.physical_width() as f32, w.physical_height() as f32));

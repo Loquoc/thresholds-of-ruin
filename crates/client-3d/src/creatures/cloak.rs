@@ -1478,8 +1478,8 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
         }
     }
     surface_normals(&cloak.points, &mut cloak.normals);
-    if let Some(mesh) = meshes.get_mut(&cloak.mesh) {
-        write(mesh, &cloak.points, &cloak.normals);
+    if let Some(mut mesh) = meshes.get_mut(&cloak.mesh) {
+        write(&mut mesh, &cloak.points, &cloak.normals);
     }
     cloak.last_rotation = Some(rotation);
 }
@@ -4745,8 +4745,8 @@ pub(super) fn place_layers(
         cloak.contact_cpu_ms[3] += constraint_started.elapsed().as_secs_f64() * 1000.0;
         cloak.contact_solves += 1;
         surface_normals(&cloak.points, &mut cloak.normals);
-        if let Some(mesh) = meshes.get_mut(&cloak.mesh) {
-            write(mesh, &cloak.points, &cloak.normals);
+        if let Some(mut mesh) = meshes.get_mut(&cloak.mesh) {
+            write(&mut mesh, &cloak.points, &cloak.normals);
         }
         cloak.last_inner_rotation = Some(inner_rot);
     }

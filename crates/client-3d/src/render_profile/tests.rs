@@ -207,11 +207,11 @@ fn live_key_cascades_preserve_shadow_reach_and_torch_policy() {
         world.init_resource::<Assets<CaveMaterial>>();
         world.run_system_once(crate::setup).unwrap();
         let mut suns = world.query::<(&DirectionalLight, &CascadeShadowConfig)>();
-        let mut keys = suns.iter(&world).filter(|(sun, _)| sun.shadows_enabled);
+        let mut keys = suns.iter(&world).filter(|(sun, _)| sun.shadow_maps_enabled);
         assert_eq!(keys.next().unwrap().1.bounds, bounds, "{choice}");
         assert!(keys.next().is_none());
         let mut torch = world.query_filtered::<&PointLight, With<crate::Torch>>();
-        assert!(torch.single(&world).unwrap().shadows_enabled);
+        assert!(torch.single(&world).unwrap().shadow_maps_enabled);
     }
     let low = RenderProfile::parse(false, "low,cascades=2").unwrap();
     assert!(!low.shadows);
@@ -219,30 +219,68 @@ fn live_key_cascades_preserve_shadow_reach_and_torch_policy() {
 }
 
 #[test]
-fn lights_stop_casting_shadows() {
-    let mut world = World::new();
-    let point = world
+fn shadow_policy_covers_new_lights_and_later_scene_changes() {
+    let mut app = App::new();
+    app.add_systems(Last, lights);
+    let point = app
+        .world_mut()
         .spawn(PointLight {
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
+            contact_shadows_enabled: true,
             ..default()
         })
         .id();
-    let sun = world
+    let sun = app
+        .world_mut()
         .spawn(DirectionalLight {
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         })
         .id();
-    let spot = world
+    app.update();
+    let light = app.world().get::<PointLight>(point).unwrap();
+    assert!(!light.shadow_maps_enabled && !light.contact_shadows_enabled);
+    assert!(
+        !app.world()
+            .get::<DirectionalLight>(sun)
+            .unwrap()
+            .shadow_maps_enabled
+    );
+
+    let spot = app
+        .world_mut()
         .spawn(SpotLight {
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         })
         .id();
-    world.run_system_once(lights).unwrap();
-    assert!(!world.get::<PointLight>(point).unwrap().shadows_enabled);
-    assert!(!world.get::<DirectionalLight>(sun).unwrap().shadows_enabled);
-    assert!(!world.get::<SpotLight>(spot).unwrap().shadows_enabled);
+    app.world_mut()
+        .get_mut::<DirectionalLight>(sun)
+        .unwrap()
+        .contact_shadows_enabled = true;
+    app.world_mut()
+        .get_mut::<PointLight>(point)
+        .unwrap()
+        .shadow_maps_enabled = true;
+    app.update();
+    assert!(
+        !app.world()
+            .get::<SpotLight>(spot)
+            .unwrap()
+            .shadow_maps_enabled
+    );
+    assert!(
+        !app.world()
+            .get::<DirectionalLight>(sun)
+            .unwrap()
+            .contact_shadows_enabled
+    );
+    assert!(
+        !app.world()
+            .get::<PointLight>(point)
+            .unwrap()
+            .shadow_maps_enabled
+    );
 }
 
 fn material() -> CaveMaterial {

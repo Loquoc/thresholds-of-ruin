@@ -331,7 +331,7 @@ fn setup_live(world: &mut World) {
         world.spawn((
             DirectionalLight {
                 illuminance: 8000.0,
-                shadows_enabled: true,
+                shadow_maps_enabled: true,
                 ..default()
             },
             Transform::from_xyz(3.0, 5.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -762,7 +762,7 @@ pub(crate) fn cli(args: &[String]) -> Result<(), crate::Error> {
     })
     .add_systems(Startup, setup_live)
     .add_systems(Update, live_frame)
-    .add_systems(Last, on_exit);
+    .add_systems(Last, on_exit.after(bevy::window::ExitSystems));
     configure_animation(&mut app);
     app.sub_app_mut(RenderApp)
         .insert_resource(readiness)

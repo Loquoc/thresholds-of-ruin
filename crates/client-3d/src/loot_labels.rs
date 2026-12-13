@@ -255,7 +255,7 @@ pub(crate) fn spawn(commands: &mut Commands, labels: &[PlacedLabel]) {
         entity.with_child((
             Text::new(label.text.clone()),
             crate::chrome::text(14.0, crate::chrome::INK),
-            TextLayout::new_with_linebreak(bevy::text::LineBreak::NoWrap),
+            TextLayout::linebreak(bevy::text::LineBreak::NoWrap),
             FocusPolicy::Pass,
         ));
     }
@@ -422,7 +422,7 @@ mod tests {
             .add_message::<AssetEvent<Image>>()
             .add_systems(Update, (camera_system, show).chain());
         app.edit_schedule(Update, |schedule| {
-            schedule.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
         let window = app
             .world_mut()

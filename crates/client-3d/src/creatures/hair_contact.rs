@@ -454,7 +454,7 @@ pub(super) fn apply(solved: HairSolve, meshes: &mut Assets<Mesh>, current: Conta
             reused += 1;
             continue;
         }
-        if let Some(mesh) = meshes.get_mut(&handle) {
+        if let Some(mut mesh) = meshes.get_mut(&handle) {
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
             mesh.compute_smooth_normals();
         }

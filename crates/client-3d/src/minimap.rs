@@ -230,10 +230,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 .with_child((
                     NorthMark,
                     Text::new("N"),
-                    TextFont {
-                        font_size: 16.0,
-                        ..default()
-                    },
+                    TextFont::from_font_size(16.0),
                     TextColor(Color::srgba(0.92, 0.82, 0.6, 0.85)),
                     Node {
                         position_type: PositionType::Absolute,
@@ -322,7 +319,7 @@ pub(crate) fn draw(
         node.left = Val::Percent(north_at.x);
         node.top = Val::Percent(north_at.y);
     }
-    let Some(image) = images.get_mut(&map.image) else {
+    let Some(mut image) = images.get_mut(&map.image) else {
         return;
     };
     let Some(data) = image.data.as_mut() else {
@@ -598,6 +595,16 @@ mod cosmetic_tests {
         assert!(!visible(&app), "the overlay waits to be asked for");
         press(&mut app, KeyCode::KeyN);
         app.update();
+        assert!(!visible(&app), "N is diagonal movement");
+        press(&mut app, KeyCode::ControlLeft);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Tab);
+        app.update();
+        assert!(!visible(&app), "Ctrl+Tab requests actor control");
+        assert!(!app.world().resource::<MiniMap>().shown);
+        press(&mut app, KeyCode::Tab);
+        app.update();
         assert!(visible(&app));
         // The inventory and full screens cover it without forgetting the choice.
         app.world_mut()
@@ -614,11 +621,11 @@ mod cosmetic_tests {
         app.world_mut().resource_mut::<Game>().screen = Some(crate::screen::Screen::History);
         app.update();
         assert!(!visible(&app));
-        press(&mut app, KeyCode::KeyN);
+        press(&mut app, KeyCode::Tab);
         app.update();
         assert!(
             app.world().resource::<MiniMap>().shown,
-            "N belongs to the open screen"
+            "Tab belongs to the open screen"
         );
         app.world_mut().resource_mut::<Game>().screen = None;
         app.world_mut()
@@ -626,17 +633,17 @@ mod cosmetic_tests {
             .reset_all();
         app.update();
         assert!(visible(&app));
-        // A typing field keeps N as text.
+        // A typing field owns Tab while it holds keyboard focus.
         app.world_mut()
             .resource_mut::<crate::interact::Panel>()
             .keyboard_captured = true;
-        press(&mut app, KeyCode::KeyN);
+        press(&mut app, KeyCode::Tab);
         app.update();
         assert!(app.world().resource::<MiniMap>().shown);
         app.world_mut()
             .resource_mut::<crate::interact::Panel>()
             .keyboard_captured = false;
-        press(&mut app, KeyCode::KeyN);
+        press(&mut app, KeyCode::Tab);
         app.update();
         assert!(!visible(&app));
         assert!(

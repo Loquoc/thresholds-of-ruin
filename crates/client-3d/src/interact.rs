@@ -229,32 +229,17 @@ pub fn setup(
             tip.spawn((
                 TooltipLine::Title,
                 Text::new(""),
-                TextFont {
-                    font: crate::chrome::FONT,
-                    font_size: 16.0,
-                    ..default()
-                },
-                TextColor(INK),
+                crate::chrome::text(16.0, INK),
             ));
             tip.spawn((
                 TooltipLine::Hint,
                 Text::new(""),
-                TextFont {
-                    font: crate::chrome::FONT,
-                    font_size: 13.0,
-                    ..default()
-                },
-                TextColor(GOLD),
+                crate::chrome::text(13.0, GOLD),
             ));
             tip.spawn((
                 TooltipLine::Body,
                 Text::new(""),
-                TextFont {
-                    font: crate::chrome::FONT,
-                    font_size: 13.0,
-                    ..default()
-                },
-                TextColor(MUTED),
+                crate::chrome::text(13.0, MUTED),
             ));
         });
     commands.spawn((
@@ -1341,27 +1326,11 @@ pub(crate) fn draw_lines(ui: &mut ChildSpawnerCommands, lines: &[crate::pack::Li
 }
 
 fn heading(ui: &mut ChildSpawnerCommands, text: &str) {
-    ui.spawn((
-        Text::new(text),
-        TextFont {
-            font: crate::chrome::FONT,
-            font_size: 17.0,
-            ..default()
-        },
-        TextColor(GOLD),
-    ));
+    ui.spawn((Text::new(text), crate::chrome::text(17.0, GOLD)));
 }
 
 fn note(ui: &mut ChildSpawnerCommands, text: &str) {
-    ui.spawn((
-        Text::new(text),
-        TextFont {
-            font: crate::chrome::FONT,
-            font_size: 12.0,
-            ..default()
-        },
-        TextColor(MUTED),
-    ));
+    ui.spawn((Text::new(text), crate::chrome::text(12.0, MUTED)));
 }
 
 pub(crate) fn row(
@@ -1385,25 +1354,9 @@ pub(crate) fn row(
             ..default()
         })
         .with_children(|names| {
-            names.spawn((
-                Text::new(label),
-                TextFont {
-                    font: crate::chrome::FONT,
-                    font_size: 15.0,
-                    ..default()
-                },
-                TextColor(INK),
-            ));
+            names.spawn((Text::new(label), crate::chrome::text(15.0, INK)));
             if let Some(detail) = detail {
-                names.spawn((
-                    Text::new(detail),
-                    TextFont {
-                        font: crate::chrome::FONT,
-                        font_size: 12.0,
-                        ..default()
-                    },
-                    TextColor(MUTED),
-                ));
+                names.spawn((Text::new(detail), crate::chrome::text(12.0, MUTED)));
             }
         });
         line.spawn(Node {
@@ -1429,15 +1382,7 @@ pub(crate) fn row(
                         BackgroundColor(BUTTON),
                         BorderColor::all(GOLD),
                     ))
-                    .with_child((
-                        Text::new(text.as_str()),
-                        TextFont {
-                            font: crate::chrome::FONT,
-                            font_size: 13.0,
-                            ..default()
-                        },
-                        TextColor(INK),
-                    ));
+                    .with_child((Text::new(text.as_str()), crate::chrome::text(13.0, INK)));
             }
         });
     });

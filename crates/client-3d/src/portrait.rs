@@ -109,7 +109,7 @@ pub(crate) fn setup(
         PortraitCamera,
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
-        bevy::render::view::Hdr,
+        bevy::camera::Hdr,
         bevy::camera::RenderTarget::Image(image.clone().into()),
         Camera {
             order: -1,
@@ -798,7 +798,7 @@ pub(crate) fn update(
     if portrait.active {
         let size = texture_size(size);
         if size != portrait.size {
-            if let Some(image) = images.get_mut(&portrait.image) {
+            if let Some(mut image) = images.get_mut(&portrait.image) {
                 image.resize(Extent3d {
                     width: size.x,
                     height: size.y,

@@ -150,8 +150,10 @@ impl MaterialExtension for CaveExtension {
                     .specialize_forward(&mut fragment.shader_defs);
                 if crate::props::profile_builds() {
                     eprintln!(
-                        "3d_cave_pipeline sculpted_only={}",
-                        key.bind_group_data.sculpted_only
+                        "3d_cave_pipeline sculpted_only={} baked={} diffuse={}",
+                        key.bind_group_data.sculpted_only,
+                        key.bind_group_data.baked,
+                        key.bind_group_data.diffuse
                     );
                 }
             }

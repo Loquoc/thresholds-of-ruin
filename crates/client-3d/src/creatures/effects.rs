@@ -142,7 +142,6 @@ pub fn bolt(
                 color: accent.light(),
                 intensity: 12_000.0,
                 range: 4.0,
-                shadows_enabled: false,
                 ..default()
             });
         });

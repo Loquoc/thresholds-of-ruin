@@ -151,7 +151,7 @@ mod tests {
         });
         let mut query = SystemState::<Query<&mut Transform, Without<Rig>>>::new(&mut world);
         for _ in 0..48 {
-            let mut joints = query.get_mut(&mut world);
+            let mut joints = query.get_mut(&mut world).unwrap();
             for (piece, anim) in cloth.iter().zip(&cases) {
                 swing(std::slice::from_ref(piece), anim, 1.0 / 60.0, &mut joints);
             }
@@ -194,7 +194,7 @@ mod tests {
             action.time = time;
             let progress = time / Move::SpectralTouch.duration();
             action.action = (progress < 1.0).then_some((Move::SpectralTouch, progress));
-            let mut joints = query.get_mut(world);
+            let mut joints = query.get_mut(world).unwrap();
             swing(&resting, &control, dt, &mut joints);
             swing(&reaching, &action, dt, &mut joints);
         };

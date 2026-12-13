@@ -226,7 +226,7 @@ pub(crate) fn toggle_button(setting: Setting, settings: &Settings) -> impl Bundl
         children![(
             Text::new(setting.label(settings)),
             crate::chrome::text(16.0, crate::chrome::INK),
-            TextLayout::new_with_justify(Justify::Center),
+            TextLayout::justify(Justify::Center),
             SettingText(setting),
         )],
     )

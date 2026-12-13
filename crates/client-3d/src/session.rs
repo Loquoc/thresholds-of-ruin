@@ -12,6 +12,7 @@ use crate::{
     Game, Net,
 };
 use bevy::{
+    ecs::resource::IsResource,
     input::{
         keyboard::{Key, KeyboardInput},
         ButtonState,
@@ -324,8 +325,15 @@ impl Session {
         self.dirty = true;
     }
 
-    /// Stops a game still running when the window closes without the menu.
+    /// A native close can race the menu worker that owns the network and host.
     pub(crate) fn shutdown(&mut self) -> Result<(), String> {
+        if let Stage::Closing { job, .. } = &mut self.stage {
+            return job
+                .get_mut()
+                .unwrap()
+                .recv()
+                .unwrap_or_else(|_| Err("Saving stopped unexpectedly.".into()));
+        }
         self.host
             .take()
             .map_or(Ok(()), tor_server::in_process::Host::shutdown)
@@ -390,9 +398,13 @@ fn setup(mut commands: Commands) {
         ));
 }
 
-/// Everything that exists before the first game is kept when one is left.
+/// Keep startup scene entities across games. Bevy stores resources on
+/// separate entities with their own lifetime; they never need this marker.
 fn mark_persistent(world: &mut World) {
-    let entities: Vec<Entity> = world.query::<Entity>().iter(world).collect();
+    let entities: Vec<Entity> = world
+        .query_filtered::<Entity, Without<IsResource>>()
+        .iter(world)
+        .collect();
     for entity in entities {
         world.entity_mut(entity).insert(Persistent);
     }
@@ -637,6 +649,8 @@ fn drive(
             session.reset = true;
             match (then, result) {
                 (Then::Quit, Ok(())) => {
+                    // The close result is already consumed before Last runs.
+                    session.stage = Stage::Menu;
                     exit.write(AppExit::Success);
                 }
                 (_, result) => session.return_to_menu(error.or_else(|| {
@@ -674,7 +688,12 @@ fn spawn_warm_up(commands: &mut Commands, palette: &crate::Palette, meshes: &mut
 fn reset(world: &mut World) {
     world.resource_mut::<Session>().reset = false;
     let doomed: Vec<Entity> = world
-        .query_filtered::<Entity, (With<Transform>, Without<Persistent>, Without<ChildOf>)>()
+        .query_filtered::<Entity, (
+            With<Transform>,
+            Without<Persistent>,
+            Without<ChildOf>,
+            Without<IsResource>,
+        )>()
         .iter(world)
         .collect();
     for entity in doomed {
@@ -813,7 +832,7 @@ fn line(parent: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32, c
     parent.spawn((
         Text::new(text),
         chrome::text(size, color),
-        TextLayout::new_with_justify(Justify::Center),
+        TextLayout::justify(Justify::Center),
     ));
 }
 
@@ -854,7 +873,7 @@ fn button(
         .with_child((
             Text::new(label),
             chrome::text(19.0, if selected { Color::WHITE } else { chrome::INK }),
-            TextLayout::new_with_justify(Justify::Center),
+            TextLayout::justify(Justify::Center),
         ));
 }
 

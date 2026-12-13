@@ -106,7 +106,7 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
         (35., true),
         (f32::INFINITY, false),
     ] {
-        first.select(pixels, &mut state.get_mut(&mut world));
+        first.select(pixels, &mut state.get_mut(&mut world).unwrap());
         assert_eq!(
             world.get::<Mesh3d>(a).unwrap().0,
             if reduced { far.clone() } else { full.clone() }

@@ -1007,7 +1007,7 @@ impl RobeRig {
         meshes: &mut Assets<Mesh>,
     ) {
         assert_eq!(seam.len(), COLUMNS);
-        let Some(mesh) = meshes.get_mut(&self.mesh) else {
+        let Some(mut mesh) = meshes.get_mut(&self.mesh) else {
             return;
         };
         let start = BODY_VERTICES + self.trim.points.len();
@@ -1108,8 +1108,8 @@ impl RobeRig {
             self.points.copy_from_slice(self.candidate.as_ref());
             surface_normals(&self.points, &mut self.normals);
             place_trim(&mut self.trim, &self.points, &self.normals);
-            if let Some(mesh) = meshes.get_mut(&self.mesh) {
-                write_attributes(mesh, &self.points, &self.normals, &self.trim);
+            if let Some(mut mesh) = meshes.get_mut(&self.mesh) {
+                write_attributes(&mut mesh, &self.points, &self.normals, &self.trim);
             }
             place_waist(self, meshes);
             place_overlays(self, meshes);
@@ -1117,8 +1117,8 @@ impl RobeRig {
         }
         // The optional waist adds vertices after spawn. Capture only once the
         // final topology and neutral contact positions are available.
-        if let Some(mesh) = meshes.get_mut(&self.mesh) {
-            super::geometry::capture_rest_positions(mesh);
+        if let Some(mut mesh) = meshes.get_mut(&self.mesh) {
+            super::geometry::capture_rest_positions(&mut mesh);
         }
     }
 
@@ -2056,7 +2056,7 @@ fn place_waist(robe: &RobeRig, meshes: &mut Assets<Mesh>) {
     for normal in &mut normals {
         *normal = normal.normalize_or(Vec3::Y);
     }
-    let Some(mesh) = meshes.get_mut(&robe.mesh) else {
+    let Some(mut mesh) = meshes.get_mut(&robe.mesh) else {
         return;
     };
     if let Some(VertexAttributeValues::Float32x3(values)) =
@@ -2150,7 +2150,7 @@ fn place_overlays(robe: &RobeRig, meshes: &mut Assets<Mesh>) {
             .iter()
             .map(|&point| inverse.transform_point3(point + front * shift).to_array())
             .collect();
-        if let Some(mesh) = meshes.get_mut(&overlay.mesh) {
+        if let Some(mut mesh) = meshes.get_mut(&overlay.mesh) {
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, posed);
             mesh.compute_smooth_normals();
         }
@@ -2948,8 +2948,8 @@ pub(super) fn place(
     robe.dirty = true;
     surface_normals(&robe.points, &mut robe.normals);
     place_trim(&mut robe.trim, &robe.points, &robe.normals);
-    if let Some(mesh) = meshes.get_mut(&robe.mesh) {
-        write_attributes(mesh, &robe.points, &robe.normals, &robe.trim);
+    if let Some(mut mesh) = meshes.get_mut(&robe.mesh) {
+        write_attributes(&mut mesh, &robe.points, &robe.normals, &robe.trim);
         robe.last_rot = rotations;
         robe.last_off = offsets;
         robe.dirty = false;

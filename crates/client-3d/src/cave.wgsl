@@ -231,14 +231,14 @@ fn diffuse_lighting(in: PbrInput) -> vec4<f32> {
         view_bindings::view.view_from_world[2].z,
         view_bindings::view.view_from_world[3].z
     ), in.world_position);
-    let cluster = clustering::fragment_cluster_index(in.frag_coord.xy, view_z, in.is_orthographic);
+    let cluster = clustering::view_fragment_cluster_index(in.frag_coord.xy, view_z, in.is_orthographic);
     var ranges = clustering::unpack_clusterable_object_index_ranges(cluster);
     for (var i: u32 = ranges.first_point_light_index_offset;
             i < ranges.first_spot_light_index_offset;
             i = i + 1u) {
         let id = clustering::get_clusterable_object_id(i);
-        let to_light = view_bindings::clusterable_objects.data[id].position_radius.xyz - P;
-        let colour = view_bindings::clusterable_objects.data[id].color_inverse_square_range;
+        let to_light = view_bindings::clustered_lights.data[id].position_radius.xyz - P;
+        let colour = view_bindings::clustered_lights.data[id].color_inverse_square_range;
         let distance_square = max(dot(to_light, to_light), 0.0001);
         let factor = distance_square * colour.w;
         let smooth_factor = saturate(1.0 - factor * factor);
@@ -250,7 +250,7 @@ fn diffuse_lighting(in: PbrInput) -> vec4<f32> {
         var facing = saturate(dot(N, view_bindings::lights.directional_lights[i].direction_to_light.xyz));
         // Bit 1 marks a directional light whose shadows are enabled.
         if ((view_bindings::lights.directional_lights[i].flags & 1u) != 0u) {
-            facing *= shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z);
+            facing *= shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);
         }
         light += view_bindings::lights.directional_lights[i].color.rgb * (facing * 0.318309886);
     }

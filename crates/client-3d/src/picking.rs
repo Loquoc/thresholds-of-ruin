@@ -273,7 +273,10 @@ mod tests {
                 mesh.insert(LooseBounds);
             }
             let mut state = SystemState::<Models>::new(&mut world);
-            state.get(&world).select(ray, &view, IVec3::ZERO, true)
+            state
+                .get(&world)
+                .unwrap()
+                .select(ray, &view, IVec3::ZERO, true)
         };
         assert!(
             matches!(pick(false), Some(Focus::Cell(cell)) if cell == at),

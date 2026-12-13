@@ -7,12 +7,12 @@ use bevy::{
     render::{
         render_resource::PollType,
         renderer::{RenderAdapterInfo, RenderDevice},
-        settings::{Backends, Dx12Compiler, WgpuFeatures, WgpuSettings},
+        settings::{Backends, Dx12Compiler, WgpuSettings},
         Render, RenderApp, RenderPlugin, RenderSystems,
     },
 };
 use std::path::{Path, PathBuf};
-use wgpu_types::{Backend, DeviceType, DxcShaderModel};
+use wgpu_types::{Backend, DeviceType};
 
 /// Common vertex layout for untextured, vertex-painted triangles. Keeping
 /// crystals and model accents identical lets both use the same PBR pipeline.
@@ -162,7 +162,6 @@ fn discover_dxc(directories: &[PathBuf]) -> Option<Dx12Compiler> {
         let validator = directory.join("dxil.dll");
         (compiler.is_file() && validator.is_file()).then(|| Dx12Compiler::DynamicDxc {
             dxc_path: compiler.to_string_lossy().into_owned(),
-            max_shader_model: DxcShaderModel::V6_7,
         })
     })
 }
@@ -191,20 +190,6 @@ fn platform_settings(mut settings: WgpuSettings, windows: bool, explicit: bool) 
     // override and its normal platform defaults elsewhere.
     if windows && !explicit {
         settings.backends = Some(Backends::DX12);
-    }
-    // wgpu 27 validates indexed DX12 multidraws with a 20-byte stride
-    // even though the translated arguments include 12 extra bytes. Keep
-    // validation and GPU mesh preprocessing, but avoid indirect culling
-    // until the DX12 scene-script capture passes with a newer wgpu.
-    if windows
-        && settings
-            .backends
-            .is_some_and(|b| b.contains(Backends::DX12))
-    {
-        settings
-            .disabled_features
-            .get_or_insert_default()
-            .insert(WgpuFeatures::INDIRECT_FIRST_INSTANCE);
     }
     settings
 }
@@ -284,10 +269,7 @@ mod tests {
             "unversioned tool directories are not SDK versions"
         );
         let selected = |directories: &[PathBuf]| match discover_dxc(directories) {
-            Some(Dx12Compiler::DynamicDxc {
-                dxc_path,
-                max_shader_model: DxcShaderModel::V6_7,
-            }) => PathBuf::from(dxc_path),
+            Some(Dx12Compiler::DynamicDxc { dxc_path }) => PathBuf::from(dxc_path),
             other => panic!("unexpected DXC selection: {other:?}"),
         };
         assert_eq!(
@@ -324,13 +306,10 @@ mod tests {
                 explicit,
             );
             assert_eq!(settings.backends, Some(expected));
-            assert_eq!(
-                settings
-                    .disabled_features
-                    .unwrap_or_default()
-                    .contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
-                expected == Backends::DX12
-            );
+            assert!(!settings
+                .disabled_features
+                .unwrap_or_default()
+                .contains(bevy::render::settings::WgpuFeatures::INDIRECT_FIRST_INSTANCE));
         }
     }
 }

@@ -226,7 +226,7 @@ fn setup(
             Caption(at + Vec3::new(0.0, 0.0, 0.42), name),
             Text::new(*name),
             TextFont {
-                font_size: 13.0,
+                font_size: bevy::text::FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -269,7 +269,7 @@ fn setup(
             Caption(at + Vec3::new(0.0, 0.0, 0.5), label),
             Text::new(label),
             TextFont {
-                font_size: 13.0,
+                font_size: bevy::text::FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -300,7 +300,7 @@ fn setup(
             Caption(at + Vec3::new(0.0, 0.0, 0.7), name),
             Text::new(item),
             TextFont {
-                font_size: 13.0,
+                font_size: bevy::text::FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -332,7 +332,7 @@ fn setup(
             Caption(at + Vec3::new(0.0, 0.0, 0.55), label),
             Text::new(label),
             TextFont {
-                font_size: 13.0,
+                font_size: bevy::text::FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -347,7 +347,7 @@ fn setup(
     commands.spawn((
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
-        bevy::render::view::Hdr,
+        bevy::camera::Hdr,
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
         DistanceFog {
@@ -367,7 +367,7 @@ fn setup(
                 color: Color::srgb(1.0, 0.75, 0.48),
                 intensity: 55_000.0,
                 range: 14.0,
-                shadows_enabled: true,
+                shadow_maps_enabled: true,
                 ..default()
             },
             Transform::from_xyz(x, 1.8, 2.6),

@@ -1435,7 +1435,6 @@ pub(super) fn spawn_with_mount(
                     color,
                     intensity,
                     range: 5.0,
-                    shadows_enabled: false,
                     ..default()
                 },
                 Transform::from_translation(at),

@@ -927,7 +927,7 @@ fn spawn_hotbar_tile(
                 tile.spawn((
                     Text::new(label),
                     chrome::text(12.0, if dimmed { chrome::MUTED } else { chrome::INK }),
-                    TextLayout::new_with_justify(Justify::Center),
+                    TextLayout::justify(Justify::Center),
                 ));
             }
             if let Some(qty) = qty {

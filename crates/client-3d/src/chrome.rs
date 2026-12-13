@@ -25,8 +25,7 @@ pub(crate) fn setup(mut fonts: ResMut<Assets<Font>>, mut images: ResMut<Assets<I
     fonts
         .insert(
             FONT.id(),
-            Font::try_from_bytes(include_bytes!("../assets/ui/CrimsonPro.ttf").to_vec())
-                .expect("bundled Crimson Pro font"),
+            Font::from_bytes(include_bytes!("../assets/ui/CrimsonPro.ttf").to_vec()),
         )
         .expect("font uses a fixed UUID");
     for (handle, width, height, pixels) in [
@@ -206,11 +205,7 @@ pub(crate) fn frame(layout: Node) -> impl Bundle {
 
 pub(crate) fn text(size: f32, color: Color) -> impl Bundle {
     (
-        TextFont {
-            font: FONT,
-            font_size: size,
-            ..default()
-        },
+        TextFont::from_font_size(size).with_font(FONT),
         TextColor(color),
     )
 }
@@ -277,6 +272,7 @@ mod tests {
         for (y, expected) in [(-3., 84.), (-100., 200.), (100., 0.)] {
             app.world_mut().write_message(MouseWheel {
                 unit: MouseScrollUnit::Line,
+                phase: bevy::input::touch::TouchPhase::Moved,
                 x: 0.,
                 y,
                 window: entity,
@@ -293,6 +289,7 @@ mod tests {
             .insert(InheritedVisibility::HIDDEN);
         app.world_mut().write_message(MouseWheel {
             unit: MouseScrollUnit::Line,
+            phase: bevy::input::touch::TouchPhase::Moved,
             x: 0.,
             y: -3.,
             window: entity,
@@ -327,9 +324,11 @@ mod tests {
             }
             assert!(opaque > 300);
         }
-        assert!(
-            Font::try_from_bytes(include_bytes!("../assets/ui/CrimsonPro.ttf").to_vec()).is_ok()
-        );
+        assert!(fontdue::Font::from_bytes(
+            include_bytes!("../assets/ui/CrimsonPro.ttf") as &[u8],
+            fontdue::FontSettings::default(),
+        )
+        .is_ok());
     }
     #[test]
     fn known_weapon_and_armor_models_keep_their_disclosed_visual_identity() {

@@ -1099,11 +1099,12 @@ class Native3DProcesses(ProcessTestCase):
         ], executable=executable)
         initial = self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
         self.assertTrue("hud" in initial, "the live frame must present the action menu")
-        self.assertEqual(initial["hud"]["readiness"], "READY")
-        self.assertEqual({button["action"] for button in initial["hud"]["buttons"]},
-                         {"Menu", "Inventory", "Equipment", "Character", "Map", "Places", "Journal", "Screenshot", "Wait"})
-        self.assertFalse(initial["hud"]["menu_open"], "actions start folded away from the world")
-        self.assertEqual({button["action"] for button in initial["hud"]["buttons"] if button["visible"]}, {"Menu"})
+        self.assertTrue(initial["can_act"])
+        self.assertEqual(initial["hud"]["readiness"], "", "ready play leaves the banner clear")
+        dock = {"Menu", "Inventory", "Character", "Map", "Journal", "Charts", "Wait"}
+        self.assertEqual({button["action"] for button in initial["hud"]["buttons"]}, dock | {"Screenshot"})
+        self.assertFalse(initial["hud"]["menu_open"], "settings start folded away from the world")
+        self.assertEqual({button["action"] for button in initial["hud"]["buttons"] if button["visible"]}, dock)
         self.assertFalse(initial["minimap_open"], "the overlay map waits to be asked for")
 
         def visible(frame, action):
@@ -1130,7 +1131,7 @@ class Native3DProcesses(ProcessTestCase):
         menu = visible(initial, "Menu")
         unfolded = click(menu["screen"], lambda frame: frame["hud"]["menu_open"])
         self.assertEqual(unfolded["revision"], initial["revision"], "the menu must not click through into the world")
-        for action in ("Inventory", "Equipment", "Character", "Map", "Places", "Journal", "Screenshot", "Wait"):
+        for action in dock | {"Screenshot"}:
             visible(unfolded, action)
         pack = visible(unfolded, "Inventory")
         opened = click(pack["screen"], lambda frame: frame["panel_open"])
@@ -1142,9 +1143,10 @@ class Native3DProcesses(ProcessTestCase):
         closed = self.tap(window, native, "Escape", lambda frame: not frame["panel_open"])
         self.captured(window, lambda frame: "Left" not in frame["mouse"])
         unfolded = click(menu["screen"], lambda frame: frame["hud"]["menu_open"])
-        # The gap between two menu entries belongs to the framed menu, not the world.
-        first, second = visible(unfolded, "Inventory"), visible(unfolded, "Equipment")
-        gap = [(first["screen"][0] + second["screen"][0]) / 2, (first["screen"][1] + second["screen"][1]) / 2]
+        # The padding directly above Screenshot belongs to the settings frame.
+        first = visible(unfolded, "Screenshot")
+        height = struct.unpack(">I", Path(unfolded["png"]).read_bytes()[20:24])[0]
+        gap = [first["screen"][0], first["screen"][1] - (first["size"][1] / 2 + 3) / height]
         blank = click(gap, lambda frame: "Left" in frame["mouse"])
         self.assertEqual(blank["revision"], closed["revision"], "empty menu areas must also block world clicks")
         self.assertTrue(blank["hud"]["menu_open"])
@@ -1153,9 +1155,9 @@ class Native3DProcesses(ProcessTestCase):
         history = click(journal["screen"], lambda frame: frame["screen"] == "History")
         self.assertEqual(history["revision"], closed["revision"])
         self.tap(window, native, "Escape", lambda frame: frame["screen"] is None)
-        overlay = self.tap(window, native, "n", lambda frame: frame["minimap_open"])
+        overlay = self.tap(window, native, "Tab", lambda frame: frame["minimap_open"])
         self.assertEqual(overlay["revision"], history["revision"], "the overlay map is local presentation")
-        self.tap(window, native, "n", lambda frame: not frame["minimap_open"])
+        self.tap(window, native, "Tab", lambda frame: not frame["minimap_open"])
         self.assertIsNone(window.child.poll())
         native("Escape", True)
         self.assertEqual(window.child.wait(timeout=30), 0)
@@ -2824,6 +2826,29 @@ class Native3DProcesses(ProcessTestCase):
                                     stdout=output, stderr=subprocess.STDOUT, timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("live appearance is server-owned", log.read_text(encoding="utf-8"))
+
+    def test_tablet_cave_shader_lights_the_menagerie_floor(self):
+        from render_pixels import awareness_luminance, decode_png
+
+        self.server(scenario=CLIENT / "scenarios/menagerie")
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--capture", self.directory / "tablet-cave", "--capture-every", "0.4",
+        ], executable=executable, extra_env={
+            "TOR_3D_PROFILE_BUILD": "1",
+            "TOR_RENDER_PROFILE": "low,shadows=on",
+        }, capture_stderr=True)
+        frame = self.captured(window, lambda f: f["has_control"] and not f["busy"] and f["lit_cells"] > 0
+                              and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
+        self.assertGreater(frame["active_point_lights"], 0)
+        log = window.stderr_path.read_text(encoding="utf-8")
+        self.assertIn("baked=true diffuse=true", log)
+        output = log + window.stdout_path.read_text(encoding="utf-8")
+        errors = [line for line in output.splitlines() if "failed to process shader" in line]
+        self.assertEqual(errors, [])
+        observer = next(a for a in frame["actors"] if a["is_self"])
+        floor, _ = awareness_luminance(decode_png(Path(frame["png"]).read_bytes()), observer["screen"])
+        self.assertGreater(floor, 0)
 
     def test_dark_awareness_has_no_decorative_lights_and_a_dimmer_presented_scene(self):
         from render_pixels import awareness_luminance, decode_png
