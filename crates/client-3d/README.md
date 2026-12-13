@@ -389,6 +389,11 @@ shadow change compare `full,cascades=2` with `full` at the same camera distance.
 Desktop bestiary and lineup runs honor `TOR_RENDER_PROFILE` for lighting,
 shadows, material detail and scheduling. The desktop window stays at native
 resolution even under `low`. Use the same profile when comparing captures.
+The lineup uses the directional key for shadows and retains the warm point
+lights as fill. When shadows are off, the renderer binds 4×4 placeholder
+maps for the unused cube faces and directional layer. With shadows enabled
+the profile preserves the configured map sizes. Lineup timing reports
+`shadow_map_sizes` as the point and directional widths in pixels.
 
 The startup bake reuses adjacent planes of the four-octave noise field.
 An independent reference checks every quantized value and slope byte.

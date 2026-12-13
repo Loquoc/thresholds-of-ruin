@@ -389,7 +389,12 @@ impl Plugin for ProfilePlugin {
             app.add_systems(Last, cameras);
         }
         if !profile.shadows {
-            app.add_systems(Last, lights);
+            // Bevy binds at least one depth cube and one directional layer,
+            // even with no casters. Keep valid bindings without reserving
+            // full-resolution textures that the shaders will never sample.
+            app.insert_resource(bevy::light::PointLightShadowMap { size: 4 })
+                .insert_resource(bevy::light::DirectionalLightShadowMap { size: 4 })
+                .add_systems(Last, lights);
         }
         if profile.rock_switches() != Vec2::ZERO {
             app.add_systems(Last, rock);

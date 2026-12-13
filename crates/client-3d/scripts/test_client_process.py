@@ -2377,6 +2377,7 @@ class Native3DProcesses(ProcessTestCase):
         samples = self._jump_preview("low")
         for sample in samples:
             self.assertEqual(sample["shadow_keys"], 0)
+            self.assertEqual(sample["shadow_map_sizes"], [4, 4])
         self.assertTrue(any(s["model_materials"] > 0 for s in samples))
 
     def _jump_preview(self, profile):

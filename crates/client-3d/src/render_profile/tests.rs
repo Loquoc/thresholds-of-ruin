@@ -219,6 +219,27 @@ fn live_key_cascades_preserve_shadow_reach_and_torch_policy() {
 }
 
 #[test]
+fn disabled_shadow_maps_keep_only_small_binding_placeholders() {
+    use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap};
+    for choice in ["low", "full,shadows=off", "low,shadows=on", "full"] {
+        let profile = RenderProfile::parse(false, choice).unwrap();
+        let mut app = App::new();
+        app.insert_resource(PointLightShadowMap { size: 512 })
+            .insert_resource(DirectionalLightShadowMap { size: 1024 })
+            .add_plugins(plugin(profile));
+        let sizes = (
+            app.world().resource::<PointLightShadowMap>().size,
+            app.world().resource::<DirectionalLightShadowMap>().size,
+        );
+        assert_eq!(
+            sizes,
+            if profile.shadows { (512, 1024) } else { (4, 4) },
+            "{choice}"
+        );
+    }
+}
+
+#[test]
 fn shadow_policy_covers_new_lights_and_later_scene_changes() {
     let mut app = App::new();
     app.add_systems(Last, lights);
