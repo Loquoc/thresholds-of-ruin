@@ -43,7 +43,9 @@ wgpu-types = { version = "30", default-features = false }
 softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", "x11-dlopen"] }
 fontdue = { version = "=0.9.3", default-features = false, features = ["std", "simd"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+# Bevy enables Wayland alongside X11. Resolve libwayland at runtime so an
+# X11-only build host does not need Wayland headers or pkg-config files.
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland-dlopen"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["x11", "wayland"] }

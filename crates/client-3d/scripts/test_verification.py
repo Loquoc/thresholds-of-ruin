@@ -17,6 +17,14 @@ ROOT = HERE.parents[2]
 
 
 class IndependentVerification(unittest.TestCase):
+    def test_linux_x11_build_loads_wayland_at_runtime(self):
+        # The Xvfb smoke runner has no Wayland development files.
+        import tomllib
+        manifest = tomllib.loads((HERE.parent / "Cargo.toml").read_text(encoding="utf-8"))
+        features = manifest["dependencies"]["winit"]["features"]
+        self.assertIn("x11", features)
+        self.assertIn("wayland-dlopen", features)
+
     def test_windows_native_suite_has_bounded_headroom_for_the_expanded_selection(self):
         spec = importlib.util.spec_from_file_location("client_3d_verify_budget", HERE / "verify.py")
         module = importlib.util.module_from_spec(spec)
