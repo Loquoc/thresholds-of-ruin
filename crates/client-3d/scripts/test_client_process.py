@@ -1633,8 +1633,13 @@ class Native3DProcesses(ProcessTestCase):
         for shot, items in zip(report["captures"], looks):
             self.assertCountEqual(shot["actors"][0]["composition"]["equipment"], items)
         builds = [line for line in window.stderr_path.read_text(encoding="utf-8").splitlines()
-                  if "3d_model_build key=" in line and '/torso"' in line]
-        self.assertEqual(len(builds), 2, builds)
+                  if "3d_model_build key=" in line]
+        # Two shirts, two footwear states, two glove states. Forearms
+        # also depend on the shirt, since cuffs meet the sleeves.
+        for part in ("torso", "hips", "arml", "armr", "handl", "handr", "shinl", "shinr", "foot", "fore"):
+            with self.subTest(part=part):
+                matches = [line for line in builds if f'/{part}"' in line]
+                self.assertEqual(len(matches), 3 if part == "fore" else 2, matches)
 
     @model_generation.local
     def test_layered_collar_fits_through_walk_turn_and_strike(self):

@@ -4394,7 +4394,16 @@ fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
                 .cloaks
                 .first()
                 .map(|c| world.get::<Mesh3d>(c.entity).unwrap().0.id());
-            let handles = [J::Torso, J::FootL, J::HandL].map(|joint| {
+            let handles = [
+                J::Torso,
+                J::FootL,
+                J::HandL,
+                J::ArmL,
+                J::ArmR,
+                J::ForeL,
+                J::ShinL,
+            ]
+            .map(|joint| {
                 // Hands are mounted under a separate grip transform.
                 // Stop at the next animated joint or private drape.
                 let mut ids = Vec::new();
@@ -4426,9 +4435,25 @@ fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
             first_cloak, second_cloak,
             "animated cloth must stay private to each wearer"
         );
-        assert_eq!(a[0], b[0]);
-        assert_ne!(a[1], b[1]);
-        assert_ne!(a[2], b[2]);
+        let [torso, foot, hand, left, right, forearm, shin] = &a;
+        assert_eq!(torso, &b[0]);
+        assert_ne!(foot, &b[1]);
+        assert_ne!(hand, &b[2]);
+        assert_eq!(left, &b[3]);
+        assert_eq!(right, &b[4]);
+        assert_ne!(forearm, &b[5]);
+        assert_ne!(shin, &b[6]);
+        let (native, _) = draw(&plain);
+        let (tee, _) = draw(&dressed(&["t-shirt"]));
+        assert_ne!(native[3], tee[3]);
+        assert_ne!(native[4], tee[4]);
+        for i in [1, 2, 6] {
+            assert_eq!(native[i], tee[i]);
+        }
+        let (plate, _) = draw(&dressed(&["hawaiian-shirt", "plate-mail"]));
+        assert_eq!(native[1], plate[1]);
+        assert_eq!(native[2], plate[2]);
+        assert_ne!(native[6], plate[6]);
         for replacement in [
             dressed(&["t-shirt"]),
             dressed(&["hawaiian-shirt", "plate-mail"]),

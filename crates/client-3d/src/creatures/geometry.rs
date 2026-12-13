@@ -895,8 +895,7 @@ struct Kit<'a, 'w, 's> {
     library: &'a mut PropLibrary,
     meshes: &'a mut Assets<Mesh>,
     rig: Rig,
-    key: String,
-    torso_key: Option<String>,
+    keys: ModelKeys<'a>,
     /// The cache identity of parts that only some of the outfit shapes:
     /// the head (by its resolved adornments and neck coverage) and
     /// hanging hair (by its resolved cap envelope). Redressing reuses
@@ -1057,9 +1056,8 @@ impl Kit<'_, '_, '_> {
                 "creature/{}/{part}",
                 match part {
                     "head" => &self.head_key,
-                    "torso" => self.torso_key.as_ref().unwrap_or(&self.key),
                     _ if hair_part => &self.hair_key,
-                    _ => &self.key,
+                    _ => self.keys.for_part(part),
                 }
             ),
             self.meshes,
@@ -1236,18 +1234,65 @@ fn model_key(look: &Look) -> String {
     }
 }
 
-/// Only hands and footwear are independent of the biped torso. Keep the
-/// head and back slots because they can change the collar or fastenings.
-fn torso_key(look: &Look) -> Option<String> {
-    if look.plan != Plan::Biped || (look.equipment.hands.is_none() && look.equipment.feet.is_none())
-    {
-        return None;
+/// Only equipped bipeds need additional keys. Resolve each distinct
+/// selection once per spawn, sharing it between sides and adjacent parts.
+struct ModelKeys<'a> {
+    look: &'a Look,
+    full: String,
+    subsets: Vec<(Equipment, String)>,
+}
+
+impl ModelKeys<'_> {
+    fn for_part(&mut self, part: &str) -> &str {
+        let gear = self.look.equipment;
+        if self.look.plan != Plan::Biped || gear.is_empty() {
+            return &self.full;
+        }
+        // Retain the complete recipe for unknown parts and moving cloth.
+        // Gloves meet forearm sleeves, boots meet knee armor, and the
+        // torso collar can change with the head and back slots.
+        let selected = match part {
+            "torso" | "hips" | "arml" | "armr" => Equipment {
+                hands: None,
+                feet: None,
+                ..gear
+            },
+            "fore" | "forel" | "forer" => Equipment { feet: None, ..gear },
+            "handl" | "handr" => Equipment {
+                hands: gear.hands,
+                ..default()
+            },
+            "leg" | "legl" | "legr" => Equipment {
+                body: gear.body,
+                ..default()
+            },
+            "shin" | "shinl" | "shinr" => Equipment {
+                body: gear.body,
+                feet: gear.feet,
+                ..default()
+            },
+            "foot" => Equipment {
+                feet: gear.feet,
+                ..default()
+            },
+            _ => gear,
+        };
+        if selected == gear {
+            return &self.full;
+        }
+        if let Some(i) = self
+            .subsets
+            .iter()
+            .position(|(items, _)| *items == selected)
+        {
+            return &self.subsets[i].1;
+        }
+        let mut projected = self.look.clone();
+        projected.equipment = selected;
+        projected.refresh_clothing_key();
+        self.subsets.push((selected, model_key(&projected)));
+        &self.subsets.last().unwrap().1
     }
-    let mut torso = look.clone();
-    torso.equipment.hands = None;
-    torso.equipment.feet = None;
-    torso.refresh_clothing_key();
-    Some(model_key(&torso))
 }
 
 /// Spawn a creature's rig under `parent` (the actor's body entity).
@@ -1292,8 +1337,11 @@ pub fn spawn(
             ghost_cloth: Vec::new(),
             skirt_layers: Vec::new(),
         },
-        key: model_key(look),
-        torso_key: torso_key(look),
+        keys: ModelKeys {
+            look,
+            full: model_key(look),
+            subsets: Vec::new(),
+        },
         head_key: head_recipe.key(look),
         head_recipe,
         hair_key: hair_envelope::cache_key(look),
