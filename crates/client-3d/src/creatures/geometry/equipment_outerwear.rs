@@ -335,18 +335,12 @@ pub(super) fn emit_torso_fitted(
         }
         OuterwearNeck::None => {}
     }
-    if matches!(
-        r.fastening,
-        OuterwearFastening::None | OuterwearFastening::Cord
-    ) {
-        return;
-    }
-    let Some(at) = torso_surface_hit(support, 0.0, 0.425, true) else {
-        return;
-    };
-    let at = at + Vec3::Z * 0.035;
     match r.fastening {
         OuterwearFastening::Brooch => {
+            let Some(at) = torso_surface_hit(support, 0.0, 0.425, true) else {
+                return;
+            };
+            let at = at + Vec3::Z * 0.035;
             p.metal.torus(at, Vec3::Z, 0.023, 0.004, 16, 5, r.trim);
             p.metal
                 .torus(at + Vec3::Z * 0.002, Vec3::Z, 0.012, 0.003, 12, 4, r.trim);
@@ -357,34 +351,59 @@ pub(super) fn emit_torso_fitted(
             } else {
                 1
             };
+            // A paired closure shares two leather tabs under the collar.
+            // Recess them by slightly less than one strap thickness so the
+            // straps join them without coplanar faces.
+            let tab_x = 0.145 * body.build;
+            if count == 2 {
+                for side in [-1.0, 1.0] {
+                    let tab =
+                        [0.401, 0.481].map(|y| (Vec2::new(side * tab_x, y), 0.019 * body.build));
+                    fitting::fitted_ribbon(
+                        &mut p.satin,
+                        support,
+                        &tab,
+                        true,
+                        0.021,
+                        r.cloth * 0.78,
+                    );
+                }
+            }
             for index in 0..count {
                 let y = 0.425 - index as f32 * 0.047;
-                fitting::fitted_ribbon(
-                    &mut p.satin,
+                // Turn the ends up toward the collar leaves, leaving the
+                // middle horizontal for a stable buckle seat.
+                let half_span = tab_x + 0.008 * body.build;
+                let shoulder = 0.466 - 0.032 * index as f32;
+                let path = [-1.0f32, -0.65, -0.32, 0.32, 0.65, 1.0].map(|u| {
+                    let rise = ((u.abs() - 0.32) / 0.68).max(0.0);
+                    (
+                        Vec2::new(u * half_span, y + (shoulder - y) * rise * rise),
+                        0.0095,
+                    )
+                });
+                let strap = fitting::FittedStrap::fit(
                     support,
-                    &[
-                        (Vec2::new(-0.10 * body.build, y), 0.022),
-                        (Vec2::new(0.10 * body.build, y), 0.022),
-                    ],
+                    &path,
                     true,
                     0.027,
-                    r.cloth * 0.65,
+                    fitting::StrapEdgePolicy::EndUnsupportedRows,
                 );
-                let Some(center) = torso_surface_hit(support, 0.0, y, true) else {
-                    continue;
-                };
-                p.metal.torus(
-                    center + Vec3::Z * 0.038,
-                    Vec3::Z,
-                    0.018,
-                    0.003,
-                    4,
-                    4,
-                    r.trim,
-                );
+                strap.emit(&mut p.satin, r.cloth * 0.65, true);
+                if let Some(seat) = strap.at_x(0.0) {
+                    // Local Y follows the strap. Leave room for leather
+                    // inside the open frame, with its tongue facing out.
+                    fitting::buckle_frame(
+                        &mut p.metal,
+                        seat.position + seat.normal * 0.003,
+                        seat.rotation,
+                        Vec2::new(0.019, 0.026),
+                        r.trim,
+                    );
+                }
             }
         }
-        _ => {}
+        OuterwearFastening::None | OuterwearFastening::Cord => {}
     }
 }
 
@@ -869,6 +888,63 @@ fn emit_lower_with_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloak_buckles_leave_the_shirt_visible_between_separate_straps() {
+        for woman in [false, true] {
+            let body = wearer(woman);
+            let support = torso_shape(body, Some(TorsoMaterial::Leather), true);
+            for (appearance, count) in [
+                (OuterwearAppearance::CoarseMantelet, 1),
+                (OuterwearAppearance::LeatherCloak, 2),
+                (OuterwearAppearance::SlipperyCloak, 2),
+            ] {
+                let mut parts = Parts::default();
+                emit_torso(&mut parts, appearance, body, &support);
+                let triangles: Vec<_> = parts.satin.surface_triangles().collect();
+                assert!(!triangles.is_empty());
+                // Keep an open band of at least 14 mm between the two straps.
+                for triangle in &triangles {
+                    assert!(
+                        triangle.iter().all(|p| p.x.abs() > 0.035)
+                            || triangle.iter().all(|p| p.y >= 0.4085)
+                            || (count == 2 && triangle.iter().all(|p| p.y <= 0.3945)),
+                        "{appearance:?} {triangle:?}"
+                    );
+                }
+                if count == 2 {
+                    for side in [-1.0, 1.0] {
+                        let between = Vec3::new(side * 0.145 * body.build, 0.44, 0.0);
+                        let tab = parts
+                            .satin
+                            .outer_surface(between, Vec3::Z)
+                            .expect("tab joins both straps");
+                        assert!((support.distance(tab) - 0.021).abs() < 0.002);
+                    }
+                }
+                // A frame has four bars and a tongue. Its two open windows
+                // expose the leather on either side of the tongue.
+                assert_eq!(parts.metal.surface_triangles().count(), count * 5 * 12);
+                for index in 0..count {
+                    let y = 0.425 - index as f32 * 0.047;
+                    let origin = Vec3::Y * y;
+                    let leather = parts
+                        .satin
+                        .outer_surface(origin, Vec3::Z)
+                        .expect("strap center");
+                    assert!((support.distance(leather) - 0.027).abs() < 0.002);
+                    assert!(
+                        parts
+                            .metal
+                            .surface_triangles()
+                            .flatten()
+                            .any(|v| v.distance(leather) < 0.015),
+                        "{appearance:?} hardware must sit on its strap"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn apron_buckle_rule_retains_near_edge_and_interrupted_coverage() {

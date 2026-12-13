@@ -416,6 +416,20 @@ impl FittedStrap {
     /// Hardware follows the actual sampled centreline, never an independent ray.
     /// Height must lie within a contiguous supported strip; gaps stay explicit.
     pub fn at_height(&self, height: f32) -> Option<StrapAttachment> {
+        self.at_coordinate(height, |p| p.y)
+    }
+
+    /// Horizontal closures have no unique height crossing. Locate their
+    /// fittings across the chest with the same sampled frame as a baldric.
+    pub fn at_x(&self, x: f32) -> Option<StrapAttachment> {
+        self.at_coordinate(x, |p| p.x)
+    }
+
+    fn at_coordinate(
+        &self,
+        target: f32,
+        coordinate: impl Fn(Vec3) -> f32,
+    ) -> Option<StrapAttachment> {
         let center = |row: &StrapRow| {
             let hi = row.len() / 2;
             let lo = (row.len() - 1) / 2;
@@ -424,7 +438,7 @@ impl FittedStrap {
                 (row[lo].1 + row[hi].1).normalize_or(self.outward),
             )
         };
-        if !height.is_finite() {
+        if !target.is_finite() {
             return None;
         }
         for strip in &self.strips {
@@ -434,11 +448,11 @@ impl FittedStrap {
                 }
                 let (a, na) = center(&pair[0]);
                 let (b, nb) = center(&pair[1]);
-                let dy = b.y - a.y;
-                if dy.abs() < 1e-7 {
+                let delta = coordinate(b) - coordinate(a);
+                if delta.abs() < 1e-7 {
                     continue;
                 }
-                let t = (height - a.y) / dy;
+                let t = (target - coordinate(a)) / delta;
                 if !(0.0..=1.0).contains(&t) {
                     continue;
                 }
@@ -1584,6 +1598,38 @@ mod strap_attachment_tests {
                     assert!(strap.at_height(f32::NAN).is_none());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn horizontal_hardware_follows_the_strap_even_on_a_sloped_chest() {
+        let mut form = crate::sdf::Sculpt::default();
+        form.add(
+            crate::sdf::Shape::Ellipsoid(Vec3::new(-0.04, 0.2, 0.0), Vec3::new(0.25, 0.35, 0.17)),
+            0.0,
+        );
+        for side in [-1.0, 1.0] {
+            let path = [
+                (Vec2::new(-0.11 * side, 0.425), 0.012),
+                (Vec2::new(0.11 * side, 0.425), 0.012),
+            ];
+            let strap = FittedStrap::fit(
+                &form,
+                &path,
+                true,
+                0.027,
+                StrapEdgePolicy::EndUnsupportedRows,
+            );
+            let seat = strap.at_x(0.0).unwrap();
+            assert!(
+                seat.position
+                    .distance(strap.sample_projected(Vec2::new(0.0, 0.425)).unwrap())
+                    < 1e-5
+            );
+            assert!((seat.rotation * Vec3::Z).dot(seat.normal) > 0.999);
+            assert!((seat.rotation * Vec3::Y).x * side > 0.9);
+            assert!(seat.normal.y > 0.1);
+            assert!(strap.at_x(0.20).is_none() && strap.at_x(f32::NAN).is_none());
         }
     }
 
