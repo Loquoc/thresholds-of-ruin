@@ -2211,11 +2211,25 @@ class Native3DProcesses(ProcessTestCase):
 
     @model_generation.local
     def test_jump_preview_renders_each_actor_without_capture(self):
+        samples = self._jump_preview("full")
+        first = next(s for s in samples if s["family"] is not None)
+        self.assertGreater(first["shadow_keys"], 0, "first pose must have shadow pipelines")
+        self.assertGreater(first["model_materials"], 0, "first pose must use the final model shader")
+
+    @model_generation.local
+    def test_low_profile_jump_preview_uses_the_live_lighting_settings(self):
+        samples = self._jump_preview("low")
+        for sample in samples:
+            self.assertEqual(sample["shadow_keys"], 0)
+        self.assertTrue(any(s["model_materials"] > 0 for s in samples))
+
+    def _jump_preview(self, profile):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
             "--women", "--family", "Warrior", "--outfit", "sylvan-duelist", "--jump",
             "--capture-warmup", "2",
-        ], executable=executable, extra_env={"RUST_LOG": "info", "TOR_LINEUP_TIMING": "1"})
+        ], executable=executable, extra_env={"RUST_LOG": "info", "TOR_LINEUP_TIMING": "1",
+                                            "TOR_RENDER_PROFILE": profile})
         self.assertEqual(window.child.wait(timeout=180), 0)
         log = window.stdout_path.read_text(encoding="utf-8")
         samples = self.lineup_timings(log)
@@ -2223,10 +2237,12 @@ class Native3DProcesses(ProcessTestCase):
         self.assertIsNone(samples[0]["family"], "upload environment maps before drawing the lineup")
         first = next(s for s in samples if s["family"] is not None)
         self.assertEqual(first["phases"][0], 0)
-        self.assertGreater(first["shadow_keys"], 0, "first pose must have shadow pipelines")
-        self.assertGreater(first["model_materials"], 0, "first pose must use the final model shader")
         self.assertAlmostEqual(first["lead_yaw"], -0.45, delta=0.02, msg="first pose faces the camera")
         self.assertGreater(first["mesh_count"], 0, "attribute first uploads to their own frame")
+        # Five embroidered duellists plus stage. Dense thread rings used 53.6 MB.
+        self.assertGreater(first["mesh_bytes"], 0)
+        if profile == "full":
+            self.assertLess(first["mesh_bytes"], 48 * 1024 * 1024)
         for stage in ("main", "extract", "assets", "render"):
             self.assertGreater(first["pipeline_ms"][stage], 0)
         self.assertTrue(any(s["mesh_count"] < first["mesh_count"] for s in samples if s["family"] == 0))
@@ -2234,6 +2250,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertTrue(any(s["gap_ms"] for s in samples))
         if "device_type: Cpu" not in log:
             self.assert_jump_progress(samples)
+        return samples
 
     @staticmethod
     def lineup_timings(log):

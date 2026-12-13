@@ -367,8 +367,11 @@ An unknown name, setting or value stops the client with an error.
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
-Live play uses three cascades by default. To isolate the shadow change
-compare `full,cascades=2` with `full` at the same camera distance.
+Live play and the bestiary use three cascades by default. To isolate the
+shadow change compare `full,cascades=2` with `full` at the same camera distance.
+Desktop bestiary and lineup runs honor `TOR_RENDER_PROFILE` for lighting,
+shadows, material detail and scheduling. The desktop window stays at native
+resolution even under `low`. Use the same profile when comparing captures.
 
 The startup bake reuses adjacent planes of the four-octave noise field.
 An independent reference checks every quantized value and slope byte.

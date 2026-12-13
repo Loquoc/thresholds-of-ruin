@@ -310,6 +310,7 @@ struct Director {
 }
 
 pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
+    let profile = crate::render_profile::RenderProfile::from_environment()?;
     let mut app = App::new();
     let worker = (diagnostics.lineups && diagnostics.capture.is_some())
         .then(|| writer::Writer::start(&mut app))
@@ -379,10 +380,7 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     )
     .add_systems(Last, crate::props::maintain_cache);
     load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
-    #[cfg(target_os = "android")]
-    app.add_plugins(crate::render_profile::plugin(
-        crate::render_profile::RenderProfile::from_environment().expect("render profile"),
-    ));
+    app.add_plugins(crate::render_profile::plugin(profile));
     if app.world().resource::<Diagnostics>().lineups {
         prepare_first_shadows(&mut app);
         if std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1") {
@@ -575,6 +573,7 @@ fn redress(
 
 fn setup(
     diagnostics: Res<Diagnostics>,
+    profile: Res<crate::render_profile::RenderProfile>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -735,7 +734,7 @@ fn setup(
         },
         Transform::from_xyz(7.0, 4.0, 9.0).looking_at(Vec3::new(7.0, 0.5, 0.0), Vec3::Y),
     ));
-    crate::studio_lights(&mut commands);
+    crate::scene::studio_lights_with_cascades(&mut commands, profile.cascades);
     commands.insert_resource(library);
     if let (Some(started), Some(cave), Some(cast)) = (profile_started, cave_ms, cast_started) {
         eprintln!(
