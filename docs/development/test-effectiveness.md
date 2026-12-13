@@ -2667,6 +2667,14 @@ observing the pause and assert the preparation is inactive before checking
 the exact saved and reopened states. A lifecycle announcement alone is not
 a complete picture.
 
+The headless diagonal squeeze replay test also sampled before simulation
+settled. The failing Linux run already had admission permission at tick 0,
+but its snapshot caught the intervening tick 100, with the picture still not
+ready. The same 100-versus-178 mismatch reproduced on unchanged main. Wait
+for the ready observation as well as permission; keep the exact 178-tick
+cost, move-or-wait journal event and source-free replay comparisons. This
+is one harness timing failure, not a movement or save-format defect.
+
 ### A missing `lit` no longer means unknown
 
 The bot API documented that a cell without `lit` reads as `None` (unknown), and
