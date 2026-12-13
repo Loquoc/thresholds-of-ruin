@@ -48,16 +48,54 @@ impl Shape {
         self.evaluate::<false>(p).distance
     }
 
-    /// The range this shape's distance can take anywhere within `radius` of
-    /// `center`, when it can be bounded. A capsule's distance changes no
-    /// faster than one plus its taper; a plane's exactly as fast as the
-    /// point moves; the ellipsoid's approximation no faster than its
-    /// longest radius over its shortest.
+    /// Bound the ellipsoid approximation over a ball without assuming a
+    /// continuous slope at the center. For T = |p/r| and S = |p/r²| the
+    /// distance is (T-1) * T/S. The ratio is between the shortest and
+    /// longest radii, even when the ball includes several principal axes.
+    fn ellipsoid_bounds(offset: Vec3, radii: Vec3, radius: f32) -> Option<(f32, f32)> {
+        let short = radii.min_element();
+        let long = radii.max_element();
+        if short <= 0.0 || !radii.is_finite() {
+            return None;
+        }
+        let t = (offset / radii).length();
+        let s = (offset / (radii * radii)).length();
+        // Triangle inequality for the two scaled balls. Pad the intervals
+        // before checking the center branch and after the final product.
+        const PAD: f32 = 16.0 * f32::EPSILON;
+        let dt = radius / short;
+        let ds = dt / short;
+        let t_pad = dt + PAD * (t + dt);
+        let s_pad = ds + PAD * (s + ds);
+        let (t_lo, t_hi) = ((t - t_pad).max(0.0), t + t_pad);
+        let (s_lo, s_hi) = (s - s_pad, s + s_pad);
+        if !t_hi.is_finite() || !s_hi.is_finite() {
+            return None;
+        }
+        if s_hi < 1e-6 {
+            return Some((-short, -short));
+        }
+        let q_lo = short.max(t_lo / s_hi);
+        let q_hi = long.min(t_hi / s_lo.max(1e-6));
+        let mut lo = (t_lo - 1.0) * if t_lo < 1.0 { q_hi } else { q_lo };
+        let mut hi = (t_hi - 1.0) * if t_hi < 1.0 { q_lo } else { q_hi };
+        if s_lo < 1e-6 {
+            lo = lo.min(-short);
+            hi = hi.max(-short);
+        }
+        let margin = PAD * (lo.abs().max(hi.abs()) + long);
+        Some((lo - margin, hi + margin))
+    }
+
+    /// The range of distances inside a ball. Capsules add their taper
+    /// to the slope bound and a stretched torus scales its depth axis.
     fn bounds(self, center: Vec3, radius: f32) -> Option<(f32, f32)> {
         let slope = match self {
             Shape::Capsule(a, b, ra, rb) => 1.0 + (rb - ra).abs() / a.distance(b).max(1e-6),
             Shape::Beyond(..) => 1.0,
-            Shape::Ellipsoid(_, r) => r.max_element() / r.min_element().max(1e-6),
+            Shape::Ellipsoid(origin, r) => {
+                return Self::ellipsoid_bounds(center - origin, r, radius)
+            }
             Shape::Torus(_, _, depth) => 1.0f32.max(1.0 / depth),
         };
         let d = self.distance(center);
@@ -1168,10 +1206,30 @@ mod tests {
     }
 
     #[test]
-    fn shape_distances_change_no_faster_than_their_bounds_allow() {
-        // The slopes `bounds` relies on, over anisotropic ellipsoids and
-        // tapered capsules, between nearby points inside, outside and across
-        // their surfaces.
+    fn ellipsoid_bounds_cover_the_center_and_all_principal_directions() {
+        let radii = Vec3::new(0.2, 0.02, 0.05);
+        let shape = Shape::Ellipsoid(Vec3::ZERO, radii);
+        for h in [0.001, 0.00001, 1e-9, 0.04, 0.4] {
+            for at in [Vec3::ZERO, Vec3::Y * h * 0.1, Vec3::X * h, Vec3::Z * 0.05] {
+                let (lo, hi) = shape.bounds(at, h).unwrap();
+                for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                    for delta in [-h, 0.0, h] {
+                        let p = at + axis * delta;
+                        let distance = shape.distance(p);
+                        assert!(
+                            (lo..=hi).contains(&distance),
+                            "{distance} outside [{lo},{hi}] at {p}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shape_bounds_contain_nearby_samples_inside_outside_and_across_surfaces() {
+        // Check each local interval directly. The ellipsoid approximation
+        // has no global slope bound at its center.
         let shapes = [
             Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.1, 0.09, 0.11)),
             Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.2, 0.02, 0.05)),
@@ -1188,16 +1246,14 @@ mod tests {
             seed as f32 / u32::MAX as f32 * 2.0 - 1.0
         };
         for shape in shapes {
-            let (_, slope_bound) = shape.bounds(Vec3::ZERO, 1.0).unwrap();
-            let slope = slope_bound - shape.distance(Vec3::ZERO);
             for _ in 0..20_000 {
                 let p = Vec3::new(next(), next(), next()) * 0.4;
                 let q = p + Vec3::new(next(), next(), next()) * 0.03;
-                let change = (shape.distance(p) - shape.distance(q)).abs();
+                let distance = shape.distance(q);
+                let (lo, hi) = shape.bounds(p, p.distance(q)).unwrap();
                 assert!(
-                    change <= slope * p.distance(q) * 1.0001 + 1e-6,
-                    "{change} over {} at {p}",
-                    p.distance(q)
+                    distance >= lo - 1e-6 && distance <= hi + 1e-6,
+                    "{distance} outside [{lo},{hi}] at {q}"
                 );
             }
         }

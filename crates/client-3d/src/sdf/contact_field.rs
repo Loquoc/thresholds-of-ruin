@@ -115,6 +115,26 @@ mod tests {
             .sum()
     }
     #[test]
+    fn cached_program_keeps_a_long_axis_crossing_the_cell_center() {
+        let center = Vec3::splat(CELL * 0.5);
+        let along = center + Vec3::X * 0.04;
+        let mut source = Sculpt::default();
+        source
+            .add(Ellipsoid(center, Vec3::splat(0.70)), 0.0)
+            .add(Ellipsoid(center, Vec3::new(0.8, 0.4, 0.4)), 0.0);
+        for order in [[center, along], [along, center]] {
+            let cached = ContactField::new(source.clone());
+            for point in order {
+                assert_eq!(
+                    cached.distance(point),
+                    source.distance(point),
+                    "at {point:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn cached_program_matches_nested_blends_cuts_and_cell_boundaries() {
         let source = layers();
         for x in -8..=8 {
