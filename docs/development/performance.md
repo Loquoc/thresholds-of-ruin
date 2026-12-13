@@ -2758,7 +2758,41 @@ preloader, so its gain is horizon planning alone.
 Most of the rest of admission is a second commit for each AI turn: one admits
 the decision and one executes it, each with its own journal entry, rewind
 boundary and client update. Merging them would change the journal format, so it
-needs the maintainer's decision.
+needs the maintainer's decision. The maintainer approved that change, described
+[next](#one-record-per-ai-turn-december-13-2026).
+
+### One record per AI turn, December 13, 2026
+
+Save format 96 journals each AI turn as one record. The engine admits the AI's
+decision and executes it in the same candidate. It commits one start or failure
+record that names itself as its admission, stored as `"^0"`. Replay and
+checkpoint recovery admit the decision again before executing it. No AI
+decision is queued between steps any more, so a turn that fails is discarded
+whole. The session then pauses autonomy instead of retrying the same queued
+choice. Human, travel and pickup admissions keep their separate records.
+
+On the 12 real moves, `Service::step` fell from 4.68B to 4.36B instructions
+(−6.9%), and the per-client updates after each commit from 0.64B to 0.55B. Four
+balanced rounds of the `r20-ai100-s64` benchmark against `2e852ea` gave:
+
+| Metric | p50 | p95 |
+| --- | ---: | ---: |
+| Workload | −9.4% | −11.7% |
+| Player cycle | −10.9% | −8.1% |
+| AI command | −10.7% | −8.9% |
+
+Every gameplay count matched. The changed counts are the expected ones:
+
+| Count | Before | After |
+| --- | ---: | ---: |
+| Journal records | 25,464 | 12,764 |
+| Journal bytes | 11.6 MB | 8.0 MB |
+| Game clones | 63,716 | 38,304 |
+| Map disclosure examinations | 66,664 | 53,964 |
+| Records replayed on recovery | 888 | 476 |
+
+Recovery of the benchmark save took 438 ms instead of 557 ms in the compared
+run.
 
 ### Parallel per-observer reads, December 12, 2026
 
@@ -2802,10 +2836,11 @@ outside Git.
 
 ### Not yet investigated
 
-These follow-ups remain open after the December 12 work. None has a measurement
-or prototype yet. AI admission is broken down
-[above](#ai-admission-and-region-plan-reuse-december-12-2026), and parallel
-per-observer reads were
+These follow-ups remain open after the December 12 and 13 work. None has a
+measurement or prototype yet. AI admission is broken down
+[above](#ai-admission-and-region-plan-reuse-december-12-2026) and now shares
+[one record](#one-record-per-ai-turn-december-13-2026) with its execution.
+Parallel per-observer reads were
 [prototyped and not adopted](#parallel-per-observer-reads-december-12-2026).
 
 - **Speculative AI choices.** Choose the next few AI actions on other threads

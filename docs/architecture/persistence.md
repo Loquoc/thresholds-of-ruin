@@ -227,7 +227,8 @@ save file, like the view salt.
 A stored reference to one of the 64 records before the referring record (an
 intention's admission, a journey, a rewind target or an anchor) is written as
 `"^N"`, *N* records back, and expanded on load; references further back keep the
-full ID. Strict canonical decoding rejects a full ID where `"^N"` applies.
+full ID. An AI turn is its own admission and stores it as `"^0"`. Strict canonical
+decoding rejects a full ID where `"^N"` applies.
 Checkpoint boundary IDs are stored in full.
 
 Compact canonical JSON payloads omit empty default collections and `None`

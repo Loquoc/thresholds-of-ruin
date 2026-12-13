@@ -22,11 +22,16 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **92**, save format **95**, scenario format **38**,
+**Current formats:** protocol **92**, save format **96**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Protocol 92 carries
+Unsupported identities are rejected rather than migrated. Save format 96 journals
+each AI turn as one record that admits and executes its decision, rather than a
+separate admission record before the execution. Finish existing format-95 games
+with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/52133ed25c5d04e954d91224966fc30132c2aa11/README.md#play-from-source).
+Protocol 92 carries
 disclosed combat wording so clients can distinguish a missed bite from contact
-without repeating the felt-bite message. Save format 95 preserves character-owned
+without repeating the felt-bite message. Save format 95 preserved character-owned
 charge certainty across recovery and the committed distinction between a bite
 and its felt feedback. Update client and server together. Finish existing
 format-94 games with the

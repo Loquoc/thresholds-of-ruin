@@ -2571,9 +2571,9 @@ fn ai_turns_run_until_a_controlled_actor_is_due() {
 
 #[test]
 fn an_actions_before_capture_reuses_the_previous_after_capture_exactly() {
-    // Each AI turn is admitted then executed; each round's before-capture
-    // is the previous round's after-capture of the same commit. Reusing it
-    // must equal a fresh capture taken at that moment.
+    // Each round's before-capture is the previous round's after-capture of
+    // the same commit. Reusing it must equal a fresh capture taken at that
+    // moment.
     let (mut service, mut client) = character_waiting_on_a_guard();
     let reused = REUSED_SEMANTIC_CAPTURES.with(std::cell::Cell::get);
     let carried = crate::engine::REUSED_SEMANTIC_FACTS.with(std::cell::Cell::get);
@@ -2620,9 +2620,9 @@ fn an_actions_before_capture_reuses_the_previous_after_capture_exactly() {
         REUSED_SEMANTIC_CAPTURES.with(std::cell::Cell::get) > reused,
         "an action reused the previous outcome's capture"
     );
-    // An AI admission only queues a decision: the observer's retained view
-    // survives it, so its after-capture carries the facts over (each reuse
-    // is checked against freshly derived facts in test builds).
+    // An AI turn the observer cannot see leaves its retained view intact,
+    // so its after-capture carries the facts over (each reuse is checked
+    // against freshly derived facts in test builds).
     assert!(
         crate::engine::REUSED_SEMANTIC_FACTS.with(std::cell::Cell::get) > carried,
         "an action that left the observer's view unchanged reused its facts"
@@ -2646,6 +2646,93 @@ fn an_actions_before_capture_reuses_the_previous_after_capture_exactly() {
     assert!(
         service.settled_views.is_none(),
         "a request clears the reusable capture"
+    );
+}
+
+#[test]
+fn a_rejected_ai_turn_pauses_autonomy_once_and_queues_nothing() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/tests/dungeon-loop");
+    let scenario = || crate::scenario_package::load(&root, 1, None, false).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rejected-ai-turn.db");
+    let mut engine = Engine::open(&path, scenario()).unwrap();
+    engine
+        .command(
+            "wizard",
+            "test",
+            ActorId(1),
+            "wait",
+            &engine.branch().clone(),
+            crate::journal::Command::Act {
+                expected_boundary: engine.causal_boundary(ActorId(1)).unwrap(),
+                action: crate::journal::Action::Wait,
+            },
+        )
+        .unwrap();
+    if engine.next_intention_actor().is_some() {
+        engine.execute_next_intention().unwrap().unwrap();
+    }
+    engine.flush().unwrap();
+    drop(engine);
+    let rejecting = crate::SavePolicy {
+        max_pending_bytes: 1,
+        ..Default::default()
+    };
+    let engine = Engine::open_with_policy(&path, scenario(), rejecting).unwrap();
+    let guard = engine.next_actor().unwrap();
+    assert!(engine.is_ai(guard), "positive fixture: the guard is due");
+    let mut service = Service::new(engine);
+    let account = Account {
+        role: AccessRole::Player,
+        user: "player".into(),
+        token: "test".into(),
+        actors: BTreeSet::from([ActorId(1)]),
+    };
+    let mut client = service.connect(&account, "headless".into()).unwrap();
+    service.handle(
+        client.id,
+        "attach".into(),
+        Request::Attach { actor: ActorId(1) },
+    );
+    service.handle(client.id, "control".into(), Request::AcquireControl);
+    service.handle(client.id, "continue".into(), Request::Continue);
+    while client.messages.try_recv().is_ok() {}
+    assert!(service.autonomous_enabled);
+    let boundary = service.engine.causal_boundary(ActorId(1)).unwrap();
+    assert!(matches!(service.step(), Step::Blocked));
+    assert!(
+        !service.autonomous_enabled,
+        "a failed AI turn pauses autonomy"
+    );
+    assert_eq!(
+        service.engine.next_intention_actor(),
+        None,
+        "nothing stays queued"
+    );
+    assert_eq!(service.engine.next_actor(), Some(guard));
+    assert_eq!(
+        service.engine.causal_boundary(ActorId(1)).unwrap(),
+        boundary
+    );
+    let errors: Vec<_> = std::iter::from_fn(|| client.messages.try_recv().ok())
+        .filter_map(|message| match message {
+            ServerMessage::Error { code, message, .. } => Some((code, message)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        errors,
+        [(
+            ErrorCode::StorageFailure,
+            "Autonomous action failed; simulation paused.".to_string()
+        )]
+    );
+    assert!(matches!(service.step(), Step::Blocked));
+    assert!(
+        std::iter::from_fn(|| client.messages.try_recv().ok())
+            .all(|message| !matches!(message, ServerMessage::Error { .. })),
+        "a paused service does not retry the turn"
     );
 }
 

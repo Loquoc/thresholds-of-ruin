@@ -593,10 +593,6 @@ pub enum JournalContent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refusal: Option<RecordedRefusal>,
     },
-    /// A backend decision admitted without an authenticated RPC or chosen action.
-    AutonomousIntentionAdmitted {
-        intention: tor_simulation::IntentionId,
-    },
     /// Native movement linked to an accepted journey, without a fabricated RPC.
     TravelIntentionAdmitted {
         intention: tor_simulation::IntentionId,
@@ -735,16 +731,12 @@ impl JournalContent {
             Self::AutomaticPickupAdmitted {
                 intention, action, ..
             } => Some((*intention, AdmittedWork::AutomaticPickup(action))),
-            Self::AutonomousIntentionAdmitted { intention } => {
-                Some((*intention, AdmittedWork::AutonomousDecision))
-            }
             _ => None,
         }
     }
     pub(crate) fn rewindable(&self) -> bool {
         match self {
             Self::IntentionAdmitted { .. }
-            | Self::AutonomousIntentionAdmitted { .. }
             | Self::TravelIntentionAdmitted { .. }
             | Self::AutomaticPickupAdmitted { .. }
             | Self::IntentionFailed { .. }
@@ -820,12 +812,39 @@ pub struct JournalEntry {
 }
 
 impl JournalEntry {
+    /// The intention this record admits. An AI turn admits its decision and
+    /// resolves it in the same record, which therefore names itself as the
+    /// admission (see [`Self::ai_turn`]).
+    pub(crate) fn admission(&self) -> Option<(tor_simulation::IntentionId, AdmittedWork<'_>)> {
+        self.content.admission().or_else(|| {
+            self.ai_turn()
+                .map(|intention| (intention, AdmittedWork::AutonomousDecision))
+        })
+    }
+
+    /// The AI decision this record both admits and resolves: a start or
+    /// failure whose admission is the record itself.
+    pub(crate) fn ai_turn(&self) -> Option<tor_simulation::IntentionId> {
+        match &self.content {
+            JournalContent::IntentionStarted {
+                admission,
+                intention,
+                ..
+            }
+            | JournalContent::IntentionFailed {
+                admission,
+                intention,
+                ..
+            } if *admission == self.id => Some(*intention),
+            _ => None,
+        }
+    }
+
     pub fn visible_to(&self, actor: ActorId, user: &str) -> bool {
         !self.content.private_advancement()
             && !matches!(
                 self.content,
                 JournalContent::IntentionAdmitted { .. }
-                    | JournalContent::AutonomousIntentionAdmitted { .. }
                     | JournalContent::TravelIntentionAdmitted { .. }
                     | JournalContent::AutomaticPickupAdmitted { .. }
                     | JournalContent::IntentionFailed { .. }

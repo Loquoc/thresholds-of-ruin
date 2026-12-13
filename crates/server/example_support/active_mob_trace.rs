@@ -382,9 +382,7 @@ mod execution_trace_tests {
     #[test]
     fn trace_rejects_unreviewed_content_and_action_event_shapes() {
         let mut unsupported = entry();
-        unsupported.content = JournalContent::AutonomousIntentionAdmitted {
-            intention: tor_simulation::IntentionId(7),
-        };
+        unsupported.content = JournalContent::RogueQuit {};
         assert!(ExecutionTrace::default().observe(&unsupported).is_err());
         let mut inconsistent = entry();
         let JournalContent::IntentionStarted { event, .. } = &mut inconsistent.content else {
@@ -395,7 +393,7 @@ mod execution_trace_tests {
     }
 
     #[test]
-    fn inspection_prefix_counts_executions_not_admissions_and_defaults_to_all() {
+    fn inspection_prefix_counts_only_executions_and_defaults_to_all() {
         let first = entry();
         let mut continued = first.clone();
         continued.tick += 1;
@@ -420,14 +418,12 @@ mod execution_trace_tests {
             action: Action::Wait,
             event: Event::Waited,
         };
-        let mut admission = first.clone();
-        admission.content = JournalContent::AutonomousIntentionAdmitted {
-            intention: tor_simulation::IntentionId(7),
-        };
+        let mut other = first.clone();
+        other.content = JournalContent::RogueQuit {};
         let entries = [
-            admission.clone(),
+            other.clone(),
             first.clone(),
-            admission,
+            other,
             continued.clone(),
             immediate.clone(),
         ];

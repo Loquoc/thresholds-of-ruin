@@ -152,8 +152,7 @@ fn wizard_preload_physical_entry_and_teleport_share_one_saved_retrieval_batch() 
         .unwrap();
     engine.execute_next_intention().unwrap().unwrap();
     assert_eq!(engine.next_actor(), Some(ActorId(3)));
-    engine.admit_ai(ActorId(3)).unwrap();
-    let target_wait = engine.execute_next_intention().unwrap().unwrap();
+    let target_wait = engine.advance_ai(ActorId(3)).unwrap();
     assert!(matches!(
         target_wait.entry.content,
         JournalContent::IntentionStarted {

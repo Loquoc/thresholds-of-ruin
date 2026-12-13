@@ -162,12 +162,15 @@ impl HistoryIndex {
         {
             self.travel_steps.insert(journey.clone(), position);
         }
-        if let Some((intention, _)) = entry.content.admission() {
+        if let Some((intention, _)) = entry.admission() {
             assert!(
                 self.intentions.insert(intention, position).is_none(),
                 "unique intention identity"
             );
-            return;
+            // An AI turn also resolves its decision, below.
+            if entry.content.admission().is_some() {
+                return;
+            }
         }
         if matches!(
             entry.content,

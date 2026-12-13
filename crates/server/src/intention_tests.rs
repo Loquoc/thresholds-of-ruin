@@ -1075,66 +1075,118 @@ mod intention_admission_tests {
     }
 
     #[test]
-    fn autonomous_admission_is_effect_free_and_restores_the_exact_queued_decision() {
+    fn an_ai_turn_is_one_record_that_admits_and_executes_the_queue_decision() {
         let mut engine = autonomous_fixture();
         let actor = engine.next_actor().unwrap();
-        let causal_position = engine.archive.records.len();
+        let position = engine.archive.records.len();
+        // Independent oracle: the simulation's own admit-then-execute sequence.
         let mut expected = engine.game.clone();
         let identity = expected.admit_ai_intention(SimActor(actor.0)).unwrap();
-        let before = tor_simulation::diagnostics::work_counts();
-        let admission = engine.admit_ai(actor).unwrap();
-        let after = tor_simulation::diagnostics::work_counts();
-        assert_eq!(after.route_searches, before.route_searches);
-        assert_eq!(after.observations, before.observations);
-        assert_eq!(after.physics_steps, before.physics_steps);
+        let (tor_simulation::CandidateStep::Settled(execution)
+        | tor_simulation::CandidateStep::AwaitingRegions(execution)) =
+            expected.execute_next_intention_for_host().unwrap();
+        assert_eq!(execution.intention.id, identity);
+        let expected_action =
+            crate::adapt::recorded_action(execution.action.clone().unwrap()).unwrap();
+        let turn = engine.advance_ai(actor).unwrap();
         assert_eq!(
-            engine.game, expected,
-            "only the queue and identity counter may change"
+            engine.archive.records.len(),
+            position + 1,
+            "one record per turn"
         );
-        assert_eq!(engine.archive.records.len(), causal_position + 1);
-        let recorded = &engine.archive.records[causal_position];
-        assert_eq!(recorded.entry, admission.entry);
+        let recorded = &engine.archive.records[position];
+        assert_eq!(recorded.entry, turn.entry);
         assert!(
             recorded.receipt.is_none(),
-            "AI admission is not an authenticated RPC"
+            "an AI turn is not an authenticated RPC"
         );
-        assert_eq!(recorded.before_tick, recorded.after_tick);
-        assert!(admission.entry.intention_ends.is_empty());
-        assert!(admission.entry.intention_suspensions.is_empty());
-        assert!(engine.disclose_entry(&admission.entry).is_none());
-        assert!(matches!(admission.entry.content,
-            JournalContent::AutonomousIntentionAdmitted { intention } if intention == identity));
+        assert_eq!(
+            recorded.entry.author,
+            Author::Backend {
+                component: "scheduler".into()
+            }
+        );
+        assert_eq!(recorded.entry.audience, Audience::Actor);
+        let JournalContent::IntentionStarted {
+            admission,
+            intention,
+            action,
+            ..
+        } = &turn.entry.content
+        else {
+            panic!("AI turn starts its action: {:?}", turn.entry.content);
+        };
+        assert_eq!(admission, &turn.entry.id, "the turn is its own admission");
+        assert_eq!(*intention, identity);
+        assert_eq!(action, &expected_action);
+        assert_eq!(turn.entry.ai_turn(), Some(identity));
+        assert!(matches!(
+            turn.entry.admission(),
+            Some((id, crate::journal::AdmittedWork::AutonomousDecision)) if id == identity
+        ));
+        assert_eq!(
+            engine.history_index.intention_admission(identity),
+            Some(position)
+        );
+        assert_eq!(
+            engine
+                .history_index
+                .intention_resolution(engine.branch(), identity),
+            Some(position)
+        );
+        assert!(engine.game.pending_intention(SimActor(actor.0)).is_none());
+        let viewer = crate::history_index::Viewer {
+            actor,
+            user: "observer",
+            player: false,
+        };
+        let (page, _) = engine
+            .history_index
+            .page(viewer, engine.branch(), usize::MAX, 64);
         assert!(
-            engine.pending_intentions(actor).is_empty(),
-            "backend decisions are not human controls"
+            page.contains(&position),
+            "the turn is in its actor's history"
         );
         let replayed = Engine::replay(engine.archive.clone(), None, None).unwrap();
         let restored = Checkpoint::capture(&engine)
-            .encode("queued-ai", 1)
+            .encode("ai-turn", 1)
             .restore(engine.archive.clone())
             .unwrap();
-        let mut expected_executed = engine;
-        let execution = expected_executed.execute_next_intention().unwrap().unwrap();
-        for mut recovered in [replayed, restored] {
-            assert_eq!(recovered.game, expected);
-            let resumed = recovered.execute_next_intention().unwrap().unwrap();
-            assert_eq!(resumed.entry.content, execution.entry.content);
-            assert_eq!(recovered.game, expected_executed.game);
-            assert!(recovered.archive.records.last().unwrap().receipt.is_none());
+        for recovered in [replayed, restored] {
+            assert_eq!(recovered.game, engine.game);
+            assert_eq!(recovered.archive.records.len(), position + 1);
         }
     }
 
     #[test]
-    fn autonomous_admission_reuses_unchanged_disclosed_observations() {
-        let mut engine = autonomous_fixture();
-        let actor = engine.next_actor().unwrap();
+    fn effect_free_admission_reuses_unchanged_disclosed_observations() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/dungeon-loop");
+        let scenario = crate::scenario_package::load(&source, 42, None, false).unwrap();
+        let mut engine = Engine::memory(scenario).unwrap();
+        let actor = ActorId(1);
+        assert_eq!(engine.next_actor(), Some(actor));
         let before: Vec<_> = engine
             .actors()
             .into_iter()
             .map(|observer| (observer, engine.state(observer).unwrap()))
             .collect();
+        assert!(before.len() > 1, "other observers keep committed views");
         let counts = tor_simulation::diagnostics::work_counts();
-        engine.admit_ai(actor).unwrap();
+        let admitted = engine
+            .command(
+                "player",
+                "test",
+                actor,
+                "admit-wait",
+                &engine.branch().clone(),
+                Command::AdmitIntention {
+                    expected_boundary: engine.causal_boundary(actor).unwrap(),
+                    action: Action::Wait,
+                },
+            )
+            .unwrap();
+        assert!(admitted.entry.content.admission().is_some());
         for (observer, state) in before {
             assert_eq!(engine.state(observer).unwrap(), state);
         }
@@ -1146,35 +1198,37 @@ mod intention_admission_tests {
     }
 
     #[test]
-    fn autonomous_driver_retries_the_existing_admission_instead_of_allocating_another() {
+    fn an_ai_turn_captures_and_transitions_once_and_only_for_a_due_ai() {
         for profiled in [false, true] {
             let mut engine = autonomous_fixture();
             let actor = engine.next_actor().unwrap();
-            let admission = engine.admit_ai(actor).unwrap();
-            let first = engine.archive.records.len();
+            let player = ActorId(1);
+            assert_ne!(actor, player);
+            let before = engine.game.clone();
+            let records = engine.archive.records.len();
+            let refusal = engine.advance_ai(player).unwrap_err();
+            assert_eq!(refusal.code, ErrorCode::InvalidAction);
+            assert_eq!(engine.game, before);
+            assert_eq!(engine.archive.records.len(), records);
             let result = if profiled {
                 let (result, profile) = engine.advance_ai_profiled(actor).unwrap();
-                assert_eq!(
-                    profile.candidate_captures, 1,
-                    "retry only captures execution"
-                );
+                assert_eq!(profile.candidate_captures, 1, "one candidate per turn");
                 assert_eq!(profile.simulation_transitions, 1);
                 result
             } else {
                 engine.advance_ai(actor).unwrap()
             };
-            assert_eq!(engine.archive.records.len(), first + 1);
-            assert!(matches!(result.entry.content,
-                JournalContent::IntentionStarted { admission: original, .. } if original == admission.entry.id));
+            assert_eq!(engine.archive.records.len(), records + 1);
+            assert!(result.entry.ai_turn().is_some());
             assert!(engine.game.pending_intention(SimActor(actor.0)).is_none());
         }
     }
 
     #[test]
-    fn rejected_autonomous_execution_keeps_the_saved_admission_retryable() {
+    fn rejected_ai_turn_leaves_nothing_queued_and_retries_with_the_same_identity() {
         for interval in [1, 4096] {
             let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("queued-ai.db");
+            let path = directory.path().join("rejected-ai.db");
             let scenario = autonomous_fixture().archive.scenario.clone();
             let policy = crate::SavePolicy {
                 checkpoint_interval: interval,
@@ -1198,7 +1252,11 @@ mod intention_admission_tests {
                 .unwrap();
             let actor = engine.next_actor().unwrap();
             assert!(engine.is_ai(actor));
-            let admitted = engine.admit_ai(actor).unwrap();
+            let identity = engine
+                .game
+                .clone()
+                .admit_ai_intention(SimActor(actor.0))
+                .unwrap();
             engine.flush().unwrap();
             drop(engine);
             let mut rejected = Engine::open_with_policy(
@@ -1216,7 +1274,7 @@ mod intention_admission_tests {
             let counts = rejected.profile_counts();
             for _ in 0..2 {
                 assert!(rejected.advance_ai(actor).is_err());
-                assert_eq!(rejected.game, before);
+                assert_eq!(rejected.game, before, "nothing stays queued");
                 assert_eq!(rejected.archive.records.len(), records);
                 assert_eq!(rejected.save_status().accepted_sequence, sequence);
                 assert_eq!(rejected.profile_counts(), counts);
@@ -1225,10 +1283,19 @@ mod intention_admission_tests {
             let mut recovered = Engine::open_with_policy(&path, scenario, policy).unwrap();
             assert_eq!(recovered.game, before);
             let result = recovered.advance_ai(actor).unwrap();
-            assert!(matches!(result.entry.content,
-                JournalContent::IntentionStarted { admission, .. } if admission == admitted.entry.id));
+            assert!(matches!(&result.entry.content,
+                JournalContent::IntentionStarted { admission, intention, .. }
+                if *admission == result.entry.id && *intention == identity));
             assert!(recovered.archive.records.last().unwrap().receipt.is_none());
             recovered.flush().unwrap();
+            drop(recovered);
+            let reopened =
+                Engine::open(&path, autonomous_fixture().archive.scenario.clone()).unwrap();
+            assert_eq!(
+                reopened.archive.records.last().unwrap().entry,
+                result.entry,
+                "a stored self-admission decodes to the record's own ID"
+            );
         }
     }
 
@@ -1269,12 +1336,7 @@ mod intention_admission_tests {
                 let record = archive
                     .records
                     .iter_mut()
-                    .find(|record| {
-                        matches!(
-                            record.entry.content,
-                            JournalContent::AutonomousIntentionAdmitted { .. }
-                        )
-                    })
+                    .rfind(|record| record.entry.ai_turn().is_some())
                     .unwrap();
                 if corruption == "author" {
                     record.entry.author = Author::User {
@@ -1295,24 +1357,17 @@ mod intention_admission_tests {
     }
 
     #[test]
-    fn autonomous_rewind_restores_the_original_queue_and_preserves_future_identity_watermark() {
+    fn autonomous_rewind_leaves_no_queue_and_preserves_future_identity_watermark() {
         let mut engine = autonomous_fixture();
         engine.enable_wizard().unwrap();
         let player = ActorId(1);
         let actor = engine.next_actor().unwrap();
-        let first = engine.admit_ai(actor).unwrap();
-        let JournalContent::AutonomousIntentionAdmitted {
-            intention: first_id,
-        } = first.entry.content
-        else {
-            panic!("AI admission");
-        };
         let marker = engine
             .command(
                 "p",
                 "test",
                 player,
-                "retain-ai",
+                "before-ai",
                 &engine.branch().clone(),
                 Command::Wizard {
                     display_basis: None,
@@ -1329,7 +1384,7 @@ mod intention_admission_tests {
                 },
             )
             .unwrap();
-        engine.execute_next_intention().unwrap().unwrap();
+        let first = engine.advance_ai(actor).unwrap().entry.ai_turn().unwrap();
         engine
             .command(
                 "p",
@@ -1343,18 +1398,8 @@ mod intention_admission_tests {
                 },
             )
             .unwrap();
-        engine.advance_ai(actor).unwrap();
-        let abandoned_id = engine
-            .archive
-            .records
-            .iter()
-            .rev()
-            .find_map(|record| match record.entry.content {
-                JournalContent::AutonomousIntentionAdmitted { intention } => Some(intention),
-                _ => None,
-            })
-            .unwrap();
-        assert!(abandoned_id > first_id);
+        let abandoned = engine.advance_ai(actor).unwrap().entry.ai_turn().unwrap();
+        assert!(abandoned > first);
         let old_branch = engine.branch().clone();
         engine
             .command(
@@ -1373,41 +1418,95 @@ mod intention_admission_tests {
             )
             .unwrap();
         assert_ne!(engine.branch(), &old_branch);
-        assert_eq!(
-            engine.game.pending_intention(SimActor(actor.0)).unwrap().id,
-            first_id
-        );
-        for recovered in [
-            Engine::replay(engine.archive.clone(), None, None).unwrap(),
-            Checkpoint::capture(&engine)
-                .encode("rewound-ai", 1)
-                .restore(engine.archive.clone())
-                .unwrap(),
-        ] {
-            assert_eq!(recovered.game, engine.game);
-            assert_eq!(recovered.branch(), engine.branch());
-        }
-        let repeated = engine.advance_ai(actor).unwrap();
+        assert_eq!(engine.next_actor(), Some(actor));
         assert!(
-            matches!(repeated.entry.content, JournalContent::IntentionStarted { admission, intention, .. }
-            if admission == first.entry.id && intention == first_id)
+            engine.game.pending_intention(SimActor(actor.0)).is_none(),
+            "no AI decision is queued between boundaries"
         );
-        engine
-            .command(
-                "p",
-                "test",
-                player,
-                "new-player",
-                &engine.branch().clone(),
-                Command::Act {
-                    expected_boundary: engine.causal_boundary(player).unwrap(),
-                    action: Action::Wait,
-                },
+        let check = |engine: &Engine| {
+            for recovered in [
+                Engine::replay(engine.archive.clone(), None, None).unwrap(),
+                Checkpoint::capture(engine)
+                    .encode("rewound-ai", 1)
+                    .restore(engine.archive.clone())
+                    .unwrap(),
+            ] {
+                assert_eq!(recovered.game, engine.game);
+                assert_eq!(recovered.branch(), engine.branch());
+            }
+        };
+        check(&engine);
+        let repeated = engine.advance_ai(actor).unwrap();
+        let repeated_id = repeated.entry.ai_turn().unwrap();
+        assert!(
+            repeated_id > abandoned,
+            "a rewound branch never reuses an abandoned intention identity"
+        );
+        check(&engine);
+    }
+
+    #[test]
+    fn archives_reject_forged_ai_turn_self_admissions() {
+        let mut engine = autonomous_fixture();
+        let actor = engine.next_actor().unwrap();
+        let position = engine.archive.records.len();
+        engine.advance_ai(actor).unwrap();
+        let previous = engine.archive.records[position - 1].entry.id.clone();
+        let restores = |archive: &Archive| {
+            (
+                Engine::replay(archive.clone(), None, None).is_ok(),
+                Checkpoint::capture(&engine)
+                    .encode("forged-turn", 1)
+                    .restore(archive.clone())
+                    .is_ok(),
             )
-            .unwrap();
-        let latest = engine.admit_ai(actor).unwrap();
-        assert!(matches!(latest.entry.content,
-            JournalContent::AutonomousIntentionAdmitted { intention } if intention > abandoned_id));
+        };
+        assert_eq!(restores(&engine.archive), (true, true), "positive fixture");
+        for forgery in ["continued", "earlier admission", "failed", "player"] {
+            let mut archive = engine.archive.clone();
+            let entry = &mut archive.records[position].entry;
+            let JournalContent::IntentionStarted {
+                admission,
+                intention,
+                action,
+                event,
+            } = entry.content.clone()
+            else {
+                panic!("AI turn");
+            };
+            match forgery {
+                "continued" => {
+                    entry.content = JournalContent::IntentionContinued {
+                        admission,
+                        intention,
+                        action,
+                        event,
+                    }
+                }
+                "earlier admission" => {
+                    entry.content = JournalContent::IntentionStarted {
+                        admission: previous.clone(),
+                        intention,
+                        action,
+                        event,
+                    }
+                }
+                "failed" => {
+                    entry.content = JournalContent::IntentionFailed {
+                        admission,
+                        intention,
+                        cause: crate::journal::FailureCause::Simulation,
+                        refusal: None,
+                    }
+                }
+                _ => entry.actor = ActorId(1),
+            }
+            assert_eq!(
+                restores(&archive),
+                (false, false),
+                "forged {forgery} self-admission"
+            );
+        }
     }
 
     #[test]

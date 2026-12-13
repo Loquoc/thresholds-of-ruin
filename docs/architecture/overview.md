@@ -74,8 +74,9 @@ Gameplay has two explicit publication boundaries:
 Acceptance means queued, not completed. Readiness comes from the simulation
 stream. Queries, annotations and session metadata have their own immediate paths.
 Human, AI and travel work use the same simulation-owned queue; future scripts must
-use the same boundary rather than inventing another action executor. AI admission
-chooses no action and advances neither time nor RNG; execution decides once.
+use the same boundary rather than inventing another action executor. An AI turn
+admits and executes its decision in one candidate and one record; admission
+chooses no action, and execution decides once.
 Private AI/travel records have no authenticated RPC receipt. Retrying or reopening
 queued work preserves the original intention identity.
 

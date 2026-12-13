@@ -331,7 +331,8 @@ Current step ordering is important:
 2. Respect attached-client output headroom and arena execution policy.
 3. Execute a due queued intention, if one exists, with origin-specific authority.
 4. Otherwise find the next actor. Advance its journey if one is running.
-5. Otherwise admit and execute an eligible AI decision, or announce waiting.
+5. Otherwise run an eligible AI turn, which admits and executes its decision as
+   one record, or announce waiting.
 
 Human queued work requires its controller while alive. AI work requires autonomy
 and a driver. Adventures require a living controlled actor; bounded arenas can
