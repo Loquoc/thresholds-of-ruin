@@ -24,6 +24,8 @@ use std::time::Instant;
 #[cfg(target_os = "android")]
 mod android;
 mod baked;
+#[cfg(any(target_os = "android", test))]
+mod pointer;
 #[cfg(test)]
 mod tests;
 
