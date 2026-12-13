@@ -98,6 +98,7 @@ pub(crate) struct MotionProfile {
     pub rigs: usize,
     pub hip_wearers: usize,
     pub hip_fits: usize,
+    pub hip_reuses: usize,
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
@@ -409,6 +410,7 @@ pub fn animate(
 
         // Schedule the whole outfit together. Overlays with a dependent
         // contact solve must always receive this frame's baseline.
+        let was_paced = anim.idle_hip_wait.is_some();
         let fit_hips = if rig.hip_garments.is_empty() {
             true
         } else {
@@ -447,6 +449,7 @@ pub fn animate(
                 true
             }
         };
+        let reuse_hips = was_paced && anim.idle_hip_wait.is_some();
         let hair = present_pose(
             &mut rig,
             &mut anim,
@@ -459,6 +462,7 @@ pub fn animate(
             profile.as_deref_mut(),
             ClothFits {
                 hips: fit_hips,
+                reuse_hips,
                 cloaks: fit_cloaks,
             },
             if background {
@@ -579,6 +583,7 @@ pub(crate) fn refresh_pose(
             None,
             ClothFits {
                 hips: true,
+                reuse_hips: false,
                 cloaks: true,
             },
             HairWork::Now,
@@ -589,6 +594,7 @@ pub(crate) fn refresh_pose(
 
 struct ClothFits {
     hips: bool,
+    reuse_hips: bool,
     cloaks: bool,
 }
 
@@ -610,7 +616,6 @@ fn present_pose(
         profile.rigs += 1;
         if !rig.hip_garments.is_empty() {
             profile.hip_wearers += 1;
-            profile.hip_fits += usize::from(fits.hips);
         }
         if !rig.cloaks.is_empty() {
             profile.cloak_wearers += 1;
@@ -727,7 +732,7 @@ fn present_pose(
         } else {
             relief
         };
-        super::skirt_motion::place(
+        let published = super::skirt_motion::place(
             &mut rig.hip_garments,
             roots,
             legs,
@@ -735,7 +740,12 @@ fn present_pose(
             relief,
             |entity| joints.get(entity).ok().map(Transform::compute_affine),
             meshes,
+            fits.reuse_hips,
         );
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.hip_fits += 1;
+            profile.hip_reuses += usize::from(!published);
+        }
     }
     record_phase(&mut profile, 2, started);
     let has_apron = !rig.aprons.is_empty();
@@ -5808,6 +5818,7 @@ mod profile_tests {
                 rigs: 9,
                 hip_wearers: 1,
                 hip_fits: 1,
+                hip_reuses: 1,
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,

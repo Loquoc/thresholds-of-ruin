@@ -191,6 +191,21 @@ impl LegRelief {
     }
 }
 
+// Compare against the last published vertices so small changes accumulate.
+// At ten body heights this is a small fraction of a pixel at normal zoom.
+fn within_idle_tolerance(mesh: &Mesh, scale: Vec3, points: &[[f32; 3]]) -> bool {
+    let Some(VertexAttributeValues::Float32x3(current)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return false;
+    };
+    current.len() == points.len()
+        && current.iter().zip(points).all(|(a, b)| {
+            ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length_squared()
+                <= 0.003_f32.powi(2)
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn place(
     panels: &mut [Panel],
     roots: [Vec3; 2],
@@ -199,7 +214,10 @@ pub(super) fn place(
     relief: Option<ReliefLegs>,
     frame: impl Fn(Entity) -> Option<Affine3A>,
     meshes: &mut Assets<Mesh>,
-) {
+    distant_idle: bool,
+) -> bool {
+    let mut pending = Vec::new();
+    let mut publish = !distant_idle;
     for panel in panels {
         let Some(transform) = frame(panel.entity) else {
             continue;
@@ -252,6 +270,21 @@ pub(super) fn place(
                 inverse.transform_point3(worn).to_array()
             })
             .collect();
+        // Defer mutable asset access (and therefore GPU upload) until one
+        // layer needs a visible correction. All layers share the decision.
+        if !publish
+            && !meshes
+                .get(&panel.mesh)
+                .is_some_and(|mesh| within_idle_tolerance(mesh, panel.scale, &points))
+        {
+            publish = true;
+        }
+        pending.push((panel, key, relief, points));
+    }
+    if !publish {
+        return false;
+    }
+    for (panel, key, relief, points) in pending {
         let Some(mesh) = meshes.get_mut(&panel.mesh) else {
             continue;
         };
@@ -272,6 +305,7 @@ pub(super) fn place(
         panel.last = Some(key);
         panel.relief_last = relief;
     }
+    true
 }
 
 #[cfg(test)]
@@ -534,7 +568,7 @@ mod tests {
             let full = points(&reference, other);
             assert!(!shown.is_empty());
             assert_eq!(shown.len(), full.len());
-            if profile.hip_fits == 0 {
+            if profile.hip_fits == 0 || profile.hip_reuses > 0 {
                 assert!((1..60).contains(&step), "skipped frame {step}");
                 skipped += 1;
                 for (a, b) in shown.iter().zip(full) {
@@ -568,7 +602,9 @@ mod tests {
                     .own = false;
             }
         }
-        assert!(skipped >= 36, "only skipped {skipped} idle frames");
+        // The three-frame cadence alone skips at most 40 frames here.
+        // Subpixel changes on a scheduled fit should also reuse the mesh.
+        assert!(skipped > 40, "only skipped {skipped} idle frames");
         assert!(peak < 0.01, "idle panel drift {peak}");
     }
 
@@ -663,6 +699,7 @@ mod tests {
             None,
             |_| Some(Affine3A::IDENTITY),
             &mut meshes,
+            false,
         );
         assert!(rig
             .hip_garments
@@ -713,6 +750,7 @@ mod tests {
             None,
             |_| Some(Affine3A::IDENTITY),
             &mut meshes,
+            false,
         );
         for panel in &rig.hip_garments {
             assert_eq!(positions(&meshes, &panel.mesh), before[&panel.mesh.id()]);
