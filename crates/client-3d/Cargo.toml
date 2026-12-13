@@ -28,8 +28,9 @@ serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 # The renderer uses the same procedural asset, UI and shader stack on
 # desktop and tablet. Keep platform integration in the target tables below.
-bevy = { version = "0.17.3", default-features = false, features = [
+bevy = { version = "0.18.1", default-features = false, features = [
     "std", "async_executor", "multi_threaded", "bevy_asset", "bevy_color",
+    "keyboard", "mouse", "touch",
     "bevy_log", "bevy_input_focus", "bevy_window", "bevy_winit",
     "bevy_render", "bevy_camera", "bevy_image", "bevy_mesh", "bevy_light",
     "bevy_shader", "bevy_core_pipeline", "bevy_post_process", "bevy_anti_alias",
@@ -37,18 +38,18 @@ bevy = { version = "0.17.3", default-features = false, features = [
     "bevy_ui_render", "custom_cursor", "default_font", "png",
     "tonemapping_luts", "zstd_rust",
 ] }
-wgpu-types = { version = "26", default-features = false }
+wgpu-types = { version = "27", default-features = false }
 softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", "x11-dlopen"] }
 fontdue = { version = "=0.9.3", default-features = false, features = ["std", "simd"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-bevy = { version = "0.17.3", default-features = false, features = ["x11", "wayland"] }
+bevy = { version = "0.18.1", default-features = false, features = ["x11", "wayland"] }
 
 # NativeActivity packages with cargo-apk without the GameActivity Java glue.
 [target.'cfg(target_os = "android")'.dependencies]
-bevy = { version = "0.17.3", default-features = false, features = ["android-native-activity"] }
+bevy = { version = "0.18.1", default-features = false, features = ["android-native-activity"] }
 
 [profile.dev]
 opt-level = 3

@@ -192,12 +192,15 @@ pub(crate) const HOT: Color = Color::srgb(0.12, 0.24, 0.21);
 #[derive(Component)]
 pub(crate) struct BlockWorld;
 
-pub(crate) fn frame() -> impl Bundle {
+pub(crate) fn frame(layout: Node) -> impl Bundle {
     (
         FrameSkin,
         BackgroundColor(STONE),
         BorderColor::all(GOLD),
-        BorderRadius::all(Val::Px(3.0)),
+        Node {
+            border_radius: BorderRadius::all(Val::Px(3.0)),
+            ..layout
+        },
     )
 }
 
@@ -215,6 +218,22 @@ pub(crate) fn text(size: f32, color: Color) -> impl Bundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_frame_rounds_corners_without_replacing_layout() {
+        let mut world = World::new();
+        let panel = world.spawn(frame(Node {
+            width: Val::Percent(40.),
+            overflow: Overflow::clip(),
+            ..default()
+        }));
+        let node = panel.get::<Node>().unwrap();
+        assert_eq!(node.width, Val::Percent(40.));
+        assert_eq!(node.overflow, Overflow::clip());
+        assert_eq!(node.border_radius, BorderRadius::all(Val::Px(3.)));
+        assert!(panel.contains::<FrameSkin>());
+    }
+
     #[test]
     fn scrolling_is_clamped_and_does_not_zoom_the_world_camera() {
         for scale in [1., 2.] {

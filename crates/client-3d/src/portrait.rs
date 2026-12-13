@@ -110,10 +110,10 @@ pub(crate) fn setup(
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
         bevy::render::view::Hdr,
+        bevy::camera::RenderTarget::Image(image.clone().into()),
         Camera {
             order: -1,
             is_active: false,
-            target: image.clone().into(),
             clear_color: Color::srgb(0.018, 0.021, 0.025).into(),
             ..default()
         },
@@ -131,10 +131,9 @@ pub(crate) fn setup(
             Root,
             chrome::BlockWorld,
             Interaction::default(),
-            chrome::frame(),
             GlobalZIndex(4),
             Visibility::Hidden,
-            Node {
+            chrome::frame(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(16.),
                 top: Val::Px(16.),
@@ -146,7 +145,7 @@ pub(crate) fn setup(
                 row_gap: Val::Px(8.),
                 overflow: Overflow::clip(),
                 ..default()
-            },
+            }),
         ))
         .with_children(|ui| {
             ui.spawn((

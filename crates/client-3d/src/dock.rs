@@ -628,15 +628,14 @@ pub(crate) fn draw(
                 pop.spawn((
                     chrome::BlockWorld,
                     Interaction::default(),
-                    chrome::frame(),
-                    Node {
+                    chrome::frame(Node {
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(10.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         row_gap: Val::Px(5.0),
                         min_width: Val::Px(260.0),
                         ..default()
-                    },
+                    }),
                 ))
                 .with_children(|box_ui| {
                     box_ui.spawn((Text::new(&prompt.title), chrome::text(16.0, chrome::GOLD)));
@@ -671,15 +670,14 @@ pub(crate) fn draw(
                     pop.spawn((
                         chrome::BlockWorld,
                         Interaction::default(),
-                        chrome::frame(),
-                        Node {
+                        chrome::frame(Node {
                             flex_direction: FlexDirection::Column,
                             padding: UiRect::all(Val::Px(10.0)),
                             border: UiRect::all(Val::Px(1.0)),
                             row_gap: Val::Px(5.0),
                             min_width: Val::Px(220.0),
                             ..default()
-                        },
+                        }),
                     ))
                     .with_children(|box_ui| {
                         box_ui.spawn((
@@ -893,8 +891,8 @@ fn spawn_hotbar_tile(
             } else {
                 chrome::GOLD
             }),
-            BorderRadius::all(Val::Px(3.0)),
             Node {
+                border_radius: BorderRadius::all(Val::Px(3.0)),
                 width: Val::Px(size),
                 height: Val::Px(size),
                 border: UiRect::all(Val::Px(if highlight_border { 2.0 } else { 1.0 })),
@@ -955,8 +953,8 @@ fn spawn_pill(parent: &mut ChildSpawnerCommands, action: DockButton, label: &str
             chrome::BlockWorld,
             BackgroundColor(bg),
             BorderColor::all(chrome::GOLD),
-            BorderRadius::all(Val::Px(4.0)),
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 min_height: Val::Px(32.0),
@@ -972,8 +970,8 @@ fn spawn_static_pill(parent: &mut ChildSpawnerCommands, label: &str, bg: Color) 
         .spawn((
             BackgroundColor(bg),
             BorderColor::all(chrome::GOLD),
-            BorderRadius::all(Val::Px(4.0)),
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()

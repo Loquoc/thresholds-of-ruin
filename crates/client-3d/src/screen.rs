@@ -45,7 +45,7 @@ pub(crate) fn setup(mut commands: Commands) {
             ScreenRoot,
             crate::chrome::BlockWorld,
             Interaction::default(),
-            Node {
+            crate::chrome::frame(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(12.0),
                 right: Val::Percent(12.0),
@@ -55,8 +55,7 @@ pub(crate) fn setup(mut commands: Commands) {
                 border: UiRect::all(Val::Px(1.0)),
                 overflow: Overflow::clip(),
                 ..default()
-            },
-            crate::chrome::frame(),
+            }),
             GlobalZIndex(5),
             Visibility::Hidden,
         ))

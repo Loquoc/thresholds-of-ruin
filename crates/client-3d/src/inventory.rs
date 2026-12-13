@@ -484,6 +484,7 @@ pub(crate) fn tile(
             model: icon.1,
         },
         Node {
+            border_radius: BorderRadius::all(Val::Px(3.)),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -505,7 +506,6 @@ pub(crate) fn tile(
         } else {
             chrome::GOLD
         }),
-        BorderRadius::all(Val::Px(3.)),
     ))
     .with_children(|tile| {
         tile.spawn((
@@ -721,15 +721,14 @@ pub(crate) fn draw(
                 })
             });
         body.spawn((
-            chrome::frame(),
-            Node {
+            chrome::frame(Node {
                 flex_direction: FlexDirection::Row,
                 padding: UiRect::all(Val::Px(12.)),
                 border: UiRect::all(Val::Px(1.)),
                 column_gap: Val::Px(10.),
                 flex_shrink: 0.,
                 ..default()
-            },
+            }),
         ))
         .with_children(|inspector| {
             inspector

@@ -510,13 +510,21 @@ mod tests {
             .id();
         let held_prop = world.spawn((Mesh3d::default(), ChildOf(loose_only))).id();
         let label = world.spawn(ChildOf(loose_only)).id();
-        let offscreen_part = world.spawn((Mesh3d::default(), ChildOf(offscreen))).id();
+        // This isolated App has no visibility plugin to register mesh requirements.
+        let offscreen_part = world
+            .spawn((
+                Mesh3d::default(),
+                ViewVisibility::HIDDEN,
+                ChildOf(offscreen),
+            ))
+            .id();
+        use bevy::camera::visibility::SetViewVisibility;
         // Global visibility can come from another camera or a shadow view.
         world
             .entity_mut(offscreen_part)
             .get_mut::<ViewVisibility>()
             .unwrap()
-            .set();
+            .set_visible();
         camera(
             world,
             &[part, other_part, b, loose, ring, prop, held_prop, label],

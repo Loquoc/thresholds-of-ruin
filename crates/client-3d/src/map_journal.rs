@@ -106,7 +106,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         fit: None,
         route_generation: 0,
     });
-    commands.spawn((Root,chrome::BlockWorld,Interaction::default(),chrome::frame(),GlobalZIndex(6),Visibility::Hidden,Node {position_type:PositionType::Absolute,left:Val::Px(16.),right:Val::Px(16.),top:Val::Px(16.),bottom:Val::Px(184.),padding:UiRect::all(Val::Px(16.)),border:UiRect::all(Val::Px(1.)),column_gap:Val::Px(18.),row_gap:Val::Px(12.),overflow:Overflow::clip(),..default()})).with_children(|root|{
+    commands.spawn((Root,chrome::BlockWorld,Interaction::default(),GlobalZIndex(6),Visibility::Hidden,chrome::frame(Node {position_type:PositionType::Absolute,left:Val::Px(16.),right:Val::Px(16.),top:Val::Px(16.),bottom:Val::Px(184.),padding:UiRect::all(Val::Px(16.)),border:UiRect::all(Val::Px(1.)),column_gap:Val::Px(18.),row_gap:Val::Px(12.),overflow:Overflow::clip(),..default()}))).with_children(|root|{
   root.spawn((MapPane,Node {width:Val::Percent(60.),height:Val::Percent(100.),min_width:Val::Px(0.),flex_direction:FlexDirection::Column,row_gap:Val::Px(8.),..default()})).with_children(|map|{
    text(map,"MAP · NORTH UP",25.);
    map.spawn(Node {flex_grow:1.,min_height:Val::Px(0.),width:Val::Percent(100.),align_items:AlignItems::Center,justify_content:JustifyContent::Center,overflow:Overflow::clip(),..default()}).with_child((Picture,ImageNode::new(image),Node {height:Val::Percent(100.),max_width:Val::Percent(100.),aspect_ratio:Some(1.),..default()}));

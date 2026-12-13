@@ -332,7 +332,7 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     .add_plugins(MaterialPlugin::<CaveMaterial>::default())
     .add_plugins(crate::surface::ModelMaterialPlugin)
     .insert_resource(ClearColor(FOG))
-    .insert_resource(AmbientLight {
+    .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.5, 0.6, 0.85),
         brightness: 110.0,
         ..default()

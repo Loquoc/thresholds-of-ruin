@@ -4192,7 +4192,7 @@ pub fn soften<const PROPAGATED: bool>(
         }
         // A slow breath lifts a chest a little forward and up, each body on
         // its own rhythm.
-        let phase = parent.parent().index() as f32 * 1.37;
+        let phase = parent.parent().index_u32() as f32 * 1.37;
         let breath = if breathing {
             (time.elapsed_secs() * 1.7 + phase).sin() * bone.breath
         } else {

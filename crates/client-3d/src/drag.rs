@@ -54,8 +54,8 @@ pub(crate) fn setup(mut commands: Commands) {
             Visibility::Hidden,
             BackgroundColor(Color::srgba(0.08, 0.06, 0.04, 0.90)),
             BorderColor::all(Color::srgb(0.95, 0.78, 0.34)),
-            BorderRadius::all(Val::Px(4.0)),
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 position_type: PositionType::Absolute,
                 width: Val::Px(54.0),
                 height: Val::Px(54.0),

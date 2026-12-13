@@ -429,7 +429,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_plugins(surface::ModelMaterialPlugin)
     .add_systems(Update, camera::update_mist_sky)
     .insert_resource(ClearColor(FOG))
-    .insert_resource(AmbientLight {
+    .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.5, 0.6, 0.85),
         brightness: 190.0,
         ..default()

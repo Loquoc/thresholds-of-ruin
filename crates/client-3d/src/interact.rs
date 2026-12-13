@@ -211,6 +211,7 @@ pub fn setup(
         .spawn((
             Tooltip,
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Column,
                 max_width: Val::Px(320.0),
@@ -221,7 +222,6 @@ pub fn setup(
             },
             BackgroundColor(STONE),
             BorderColor::all(GOLD),
-            BorderRadius::all(Val::Px(4.0)),
             Visibility::Hidden,
             GlobalZIndex(10),
         ))
@@ -264,6 +264,7 @@ pub fn setup(
         GlobalZIndex(5),
         Interaction::default(),
         Node {
+            border_radius: BorderRadius::all(Val::Px(6.0)),
             position_type: PositionType::Absolute,
             right: Val::Px(16.0),
             top: Val::Px(16.0),
@@ -279,7 +280,6 @@ pub fn setup(
         },
         BackgroundColor(STONE),
         BorderColor::all(GOLD),
-        BorderRadius::all(Val::Px(6.0)),
         Visibility::Hidden,
     ));
 }
@@ -1421,13 +1421,13 @@ pub(crate) fn row(
                         Button,
                         *action,
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(3.0)),
                             padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
                             border: UiRect::all(Val::Px(1.0)),
                             ..default()
                         },
                         BackgroundColor(BUTTON),
                         BorderColor::all(GOLD),
-                        BorderRadius::all(Val::Px(3.0)),
                     ))
                     .with_child((
                         Text::new(text.as_str()),

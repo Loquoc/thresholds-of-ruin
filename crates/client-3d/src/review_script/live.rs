@@ -725,7 +725,7 @@ pub(crate) fn cli(args: &[String]) -> Result<(), crate::Error> {
         unfocused_mode: bevy::winit::UpdateMode::Continuous,
     })
     .insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
-    .insert_resource(AmbientLight {
+    .insert_resource(GlobalAmbientLight {
         color: Color::WHITE,
         brightness: 180.0,
         ..default()

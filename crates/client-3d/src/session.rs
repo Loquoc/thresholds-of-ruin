@@ -991,30 +991,27 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
 }
 
 fn confirm(body: &mut ChildSpawnerCommands) {
-    body.spawn((
-        chrome::frame(),
-        Node {
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: Val::Px(14.0),
-            padding: UiRect::all(Val::Px(28.0)),
-            border: UiRect::all(Val::Px(2.0)),
-            ..default()
-        },
-    ))
-    .with_children(|panel| {
-        line(panel, "Leave this game?", 26.0, chrome::INK);
-        line(panel, "Your game is saved either way.", 17.0, chrome::MUTED);
-        button(
-            panel,
-            Control::ReturnToMenu,
-            "Save and return to menu",
-            true,
-            320.0,
-        );
-        button(panel, Control::SaveAndQuit, "Save and quit", false, 320.0);
-        button(panel, Control::KeepPlaying, "Keep playing", false, 320.0);
-    });
+    body.spawn((chrome::frame(Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        row_gap: Val::Px(14.0),
+        padding: UiRect::all(Val::Px(28.0)),
+        border: UiRect::all(Val::Px(2.0)),
+        ..default()
+    }),))
+        .with_children(|panel| {
+            line(panel, "Leave this game?", 26.0, chrome::INK);
+            line(panel, "Your game is saved either way.", 17.0, chrome::MUTED);
+            button(
+                panel,
+                Control::ReturnToMenu,
+                "Save and return to menu",
+                true,
+                320.0,
+            );
+            button(panel, Control::SaveAndQuit, "Save and quit", false, 320.0);
+            button(panel, Control::KeepPlaying, "Keep playing", false, 320.0);
+        });
 }
 
 /// How long tests wait for the private server's background work.

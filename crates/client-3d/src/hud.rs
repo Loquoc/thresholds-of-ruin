@@ -230,8 +230,8 @@ fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl 
         chrome::BlockWorld,
         BackgroundColor(chrome::BUTTON),
         BorderColor::all(chrome::GOLD),
-        BorderRadius::all(Val::Px(3.0)),
         Node {
+            border_radius: BorderRadius::all(Val::Px(3.0)),
             padding: UiRect::axes(
                 Val::Px(if touch { 11.0 } else { 8.0 }),
                 Val::Px(if touch { 8.0 } else { 4.0 }),
@@ -314,12 +314,11 @@ pub(crate) fn setup(
                 StatusFrame::Readiness,
                 chrome::BlockWorld,
                 Interaction::default(),
-                chrome::frame(),
-                Node {
+                chrome::frame(Node {
                     padding: UiRect::axes(Val::Px(18.0), Val::Px(5.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     ..default()
-                },
+                }),
             ))
             .with_child((
                 Field::Readiness,
@@ -330,8 +329,8 @@ pub(crate) fn setup(
                 StatusFrame::Prompt,
                 Visibility::Hidden,
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, LOG_BACKDROP)),
-                BorderRadius::all(Val::Px(3.0)),
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(3.0)),
                     max_width: Val::Percent(44.0),
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                     ..default()
@@ -353,8 +352,8 @@ pub(crate) fn setup(
             dock::DockButton::ToggleLog,
             Visibility::Hidden,
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, LOG_BACKDROP)),
-            BorderRadius::all(Val::Px(3.0)),
             Node {
+                border_radius: BorderRadius::all(Val::Px(3.0)),
                 position_type: PositionType::Absolute,
                 left: Val::Px(14.0),
                 top: Val::Px(12.0),
@@ -389,8 +388,8 @@ pub(crate) fn setup(
                 .spawn((
                     BackgroundColor(Color::srgba(0.02, 0.02, 0.02, 0.65)),
                     BorderColor::all(chrome::GOLD),
-                    BorderRadius::all(Val::Px(3.0)),
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(3.0)),
                         padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
@@ -408,8 +407,8 @@ pub(crate) fn setup(
                     chrome::BlockWorld,
                     BackgroundColor(Color::srgba(0.03, 0.025, 0.02, 0.72)),
                     BorderColor::all(chrome::GOLD),
-                    BorderRadius::all(Val::Px(3.0)),
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(3.0)),
                         padding: UiRect::axes(Val::Px(9.0), Val::Px(3.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
@@ -456,8 +455,7 @@ pub(crate) fn setup(
                 Visibility::Hidden,
                 chrome::BlockWorld,
                 Interaction::default(),
-                chrome::frame(),
-                Node {
+                chrome::frame(Node {
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
                     padding: UiRect::all(Val::Px(8.0)),
@@ -465,7 +463,7 @@ pub(crate) fn setup(
                     row_gap: Val::Px(4.0),
                     min_width: Val::Px(200.0),
                     ..default()
-                },
+                }),
             ))
             .with_children(|list| {
                 list.spawn(action_button(
@@ -511,15 +509,14 @@ pub(crate) fn setup(
                 DockFootprint,
                 chrome::BlockWorld,
                 Interaction::default(),
-                chrome::frame(),
-                Node {
+                chrome::frame(Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     column_gap: Val::Px(10.0),
                     ..default()
-                },
+                }),
             ))
             .with_children(|bar| {
                 // Left: Health Orb

@@ -42,10 +42,9 @@ pub(crate) fn setup(mut commands: Commands) {
             Root,
             chrome::BlockWorld,
             Interaction::default(),
-            chrome::frame(),
             GlobalZIndex(5),
             Visibility::Hidden,
-            Node {
+            chrome::frame(Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(16.),
                 width: Val::Percent(54.),
@@ -57,7 +56,7 @@ pub(crate) fn setup(mut commands: Commands) {
                 row_gap: Val::Px(10.),
                 overflow: Overflow::clip(),
                 ..default()
-            },
+            }),
         ))
         .with_children(|sheet| {
             sheet.spawn((

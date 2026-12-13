@@ -211,7 +211,7 @@ fn run(path: &Path, output: &Path, offscreen: bool) -> Result<(), crate::Error> 
     app.add_plugins(crate::surface::ModelMaterialPlugin);
     bevy::asset::load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
     app.insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
-        .insert_resource(AmbientLight {
+        .insert_resource(GlobalAmbientLight {
             color: Color::WHITE,
             brightness: 180.0,
             ..default()
@@ -486,10 +486,7 @@ fn setup(
     commands.spawn((
         ReviewCamera,
         bevy::ui::IsDefaultUiCamera,
-        Camera {
-            target,
-            ..default()
-        },
+        target,
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
         Transform::from_xyz(0.0, 1.5, 4.0).looking_at(Vec3::Y * 0.5, Vec3::Y),

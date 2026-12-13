@@ -234,6 +234,7 @@ pub(crate) fn spawn(commands: &mut Commands, labels: &[PlacedLabel]) {
             GroundLabel,
             GlobalZIndex(2),
             Node {
+                border_radius: BorderRadius::all(Val::Px(3.0)),
                 position_type: PositionType::Absolute,
                 left: Val::Px(label.left),
                 top: Val::Px(label.top),
@@ -245,7 +246,6 @@ pub(crate) fn spawn(commands: &mut Commands, labels: &[PlacedLabel]) {
             },
             BackgroundColor(Color::srgba(0.055, 0.045, 0.035, 0.94)),
             BorderColor::all(crate::chrome::GOLD),
-            BorderRadius::all(Val::Px(3.0)),
         ));
         if let Some(pos) = label.position {
             entity.insert((Button, GroundLootPill(pos), crate::chrome::BlockWorld));
