@@ -363,7 +363,7 @@ pub(super) fn place(
         } else {
             panel.published_radius = radius(&points, panel.scale);
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
-            mesh.compute_smooth_normals();
+            mesh.compute_area_weighted_normals();
         }
         panel.last = Some(key);
         panel.relief_last = relief;
@@ -735,6 +735,37 @@ mod tests {
             }).expect("retained garment template");
             assert_eq!(template.asset_usage, RenderAssetUsages::MAIN_WORLD);
         }
+    }
+
+    #[test]
+    fn deformed_normals_follow_fine_hip_panels_and_seams() {
+        let (_, mut rig, _, mut meshes) = rogue_tests::spawn_one(&look());
+        let roots = [rig.rest[J::LegL as usize], rig.rest[J::LegR as usize]];
+        let moving = [
+            Affine3A::from_rotation_translation(Quat::from_rotation_x(0.6), roots[0]),
+            Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.4), roots[1]),
+        ];
+        place(
+            &mut rig.hip_garments,
+            roots,
+            moving,
+            Affine3A::IDENTITY,
+            None,
+            |_| Some(Affine3A::IDENTITY),
+            &mut meshes,
+            false,
+        );
+        super::super::animation::publication::assert_deformed_normals(
+            rig.hip_garments.iter().filter_map(|panel| {
+                let mesh = meshes.get(&panel.mesh).unwrap();
+                let points = positions(&meshes, &panel.mesh);
+                points
+                    .iter()
+                    .zip(&panel.rest)
+                    .any(|(p, r)| Vec3::from_array(*p).distance_squared(*r) >= 1e-14)
+                    .then_some(mesh)
+            }),
+        );
     }
 
     #[test]

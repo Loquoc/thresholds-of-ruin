@@ -456,7 +456,7 @@ pub(super) fn apply(solved: HairSolve, meshes: &mut Assets<Mesh>, current: Conta
         }
         if let Some(mut mesh) = meshes.get_mut(&handle) {
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
-            mesh.compute_smooth_normals();
+            mesh.compute_area_weighted_normals();
         }
     }
     reused
@@ -848,6 +848,24 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn deformed_normals_follow_fine_locks_and_caps() {
+        let (_, mut rig, _, mut meshes) =
+            super::super::rogue_tests::spawn_one(&long_haired_woman());
+        let hair = rig.hair.as_mut().unwrap();
+        let frame = hair.rest_frame.unwrap() * Affine3A::from_rotation_x(0.2);
+        let solved = solve(hair, frame, 0.06, false, ContactDetail::Surface).unwrap();
+        let handles: Vec<_> = solved
+            .writes
+            .iter()
+            .map(|(handle, _)| handle.clone())
+            .collect();
+        assert_eq!(apply(solved, &mut meshes, ContactDetail::Surface), 0);
+        super::super::animation::publication::assert_deformed_normals(
+            handles.iter().map(|handle| meshes.get(handle).unwrap()),
+        );
     }
 
     #[test]
