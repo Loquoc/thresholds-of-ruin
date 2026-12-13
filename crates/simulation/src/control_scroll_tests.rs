@@ -246,7 +246,8 @@ fn occupied_scroll_applies_no_roll_flee_snapshot_and_queries_do_not_refresh() {
     game.reconcile_control_contacts().unwrap();
     assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
     assert_eq!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "Scare has no resistance or activation roll"
     );
     let stored = serde_json::to_value(&game.actors[&ActorId(2)].control).unwrap();
@@ -1006,7 +1007,8 @@ fn horizontal_body_receives_one_hold_check_and_one_token_consumption() {
             landed
         );
         assert_eq!(
-            actual.draws.clone(), expected.draws.clone(),
+            actual.draws.clone(),
+            expected.draws.clone(),
             "one Lore roll per creature"
         );
         assert_eq!(
@@ -1063,7 +1065,8 @@ fn tall_eye_hold_uses_body_plane_and_has_landed_and_resisted_outcomes() {
             .resolve_control_read(ActorId(1), &spec, false)
             .unwrap();
         assert_ne!(
-            trial.draws.clone(), before,
+            trial.draws.clone(),
+            before,
             "the ordinary tall target must actually receive the Lore test"
         );
         assert_eq!(!trial.condition_allows_voluntary_input(ActorId(2)), landed);

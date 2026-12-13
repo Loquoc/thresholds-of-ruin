@@ -1856,7 +1856,8 @@ fn ordered_strikes_death_ends_source_once_but_dead_target_keeps_tail_timing() {
             game.resolve_preparations().unwrap();
         }
         assert_eq!(
-            game.draws.clone(), rng,
+            game.draws.clone(),
+            rng,
             "unavailable target tails never draw dice"
         );
         assert!(game.preparation(ActorId(1)).is_none());
@@ -3982,7 +3983,8 @@ fn fatal_opening_strike_growth_preserves_paid_frozen_tail_and_recovery() {
     assert!(game.preparation(ActorId(1)).is_none());
     assert_eq!(game.actors[&ActorId(1)].ready_at, 50);
     assert_eq!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "dead-target tail never rerolls the paid opening"
     );
     assert_eq!(

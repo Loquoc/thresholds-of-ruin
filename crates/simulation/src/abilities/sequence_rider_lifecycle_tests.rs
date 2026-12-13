@@ -222,7 +222,8 @@ fn sequence_rider_pause_resume_preserves_prefix_and_once_receipt() {
         game.tick += 1000;
         game.resolve_preparations().unwrap();
         assert_eq!(
-            game.draws.clone(), rng,
+            game.draws.clone(),
+            rng,
             "suspension cannot catch up checks or damage rolls"
         );
         assert_eq!(game.health(ActorId(2)), hp);
@@ -560,7 +561,8 @@ fn sequence_rider_lethal_eligible_primary_preserves_valid_unattempted_paid_tail(
         );
         resolve_at(&mut game, 40);
         assert_eq!(
-            game.draws.clone(), rng,
+            game.draws.clone(),
+            rng,
             "dead-target tails do not create checks or rider attempts"
         );
         assert_eq!(rider_count(&game), 0);

@@ -771,7 +771,9 @@ impl Game {
         id: ActorId,
         denominator: u32,
     ) -> Result<(), GameError> {
-        let word = self.draws.with(crate::DrawOwner::Actor(id), crate::dice::random_word);
+        let word = self
+            .draws
+            .with(crate::DrawOwner::Actor(id), crate::dice::random_word);
         if word.is_multiple_of(u64::from(denominator)) {
             self.alert_location_pulse(id)?;
         }
@@ -1152,7 +1154,8 @@ mod event_tests {
             game.lifecycle.awareness_contexts = Default::default();
             game.reconcile_awareness().unwrap();
             assert_eq!(
-                game.draws.clone(), rng,
+                game.draws.clone(),
+                rng,
                 "cache eviction must not reroll persisted event"
             );
         }
@@ -1195,12 +1198,14 @@ mod event_tests {
         game.lifecycle.awareness_contexts = Default::default();
         game.reconcile_awareness().unwrap();
         assert_eq!(
-            game.draws.clone(), after_first,
+            game.draws.clone(),
+            after_first,
             "no duplicate first-contact trial"
         );
         game.teleport(SUBJECT, at(1, 5, 2)).unwrap();
         assert_eq!(
-            game.draws.clone(), after_first,
+            game.draws.clone(),
+            after_first,
             "more movement at range is not entry"
         );
         game.teleport(SUBJECT, at(1, 3, 2)).unwrap();
@@ -1259,7 +1264,8 @@ mod event_tests {
                 cardinal
             );
             assert_eq!(
-                game.draws.clone(), rolled_rng,
+                game.draws.clone(),
+                rolled_rng,
                 "continuous adjacency must not get an extra trial"
             );
             assert!(game.naturally_asleep(OWNER), "{mode}");
@@ -1304,7 +1310,8 @@ mod cadence_tests {
         crate::dice::random_word(&mut expected_rng);
         assert_eq!(game.advance_physics(2000).unwrap(), 500);
         assert_eq!(
-            game.draw_stream(OWNER), expected_rng,
+            game.draw_stream(OWNER),
+            expected_rng,
             "one wearer stream, not one trial per source"
         );
         let source_at = game.actors[&OWNER].location;
@@ -1504,7 +1511,8 @@ mod attack_witness_tests {
             assert_eq!(check.roll(&mut oracle_rng, false) >= 10, expect_awake);
             game.apply_attack_awareness(witness).unwrap();
             assert_eq!(
-                game.draw_stream(OWNER), oracle_rng,
+                game.draw_stream(OWNER),
+                oracle_rng,
                 "one fresh hearing roll per attack"
             );
             assert_eq!(
@@ -1695,14 +1703,16 @@ mod attack_witness_tests {
             game.apply_attack_awareness(witness).unwrap();
             assert_eq!(game.draws.clone(), expected.draws.clone());
             assert_ne!(
-                game.draws.clone(), crate::draws::Draws::new(seed),
+                game.draws.clone(),
+                crate::draws::Draws::new(seed),
                 "the battle must actually contest the failed contact"
             );
             successes.insert(game.actors[&OWNER].awareness.detected(SUBJECT));
             let before = game.draws.clone();
             game.reconcile_awareness().unwrap();
             assert_eq!(
-                game.draws.clone(), before,
+                game.draws.clone(),
+                before,
                 "query/reconciliation must not repeat battle contest"
             );
         }

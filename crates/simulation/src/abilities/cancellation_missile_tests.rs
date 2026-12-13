@@ -352,7 +352,8 @@ fn paid_contact_empty_wall_and_noncombat_interception_do_not_roll_or_reach_behin
             let events = game.combat_events().len();
             complete(&mut game, item);
             assert_eq!(
-                game.draws.clone(), rng,
+                game.draws.clone(),
+                rng,
                 "mode {cancellation}, obstruction {obstruction}"
             );
             let after = game.creature(ActorId(2)).unwrap();
@@ -552,7 +553,10 @@ fn paid_missile_uses_shared_bonus_and_energy_reduction_once() {
         });
         let before = game.health(ActorId(2)).unwrap().0;
         complete(&mut game, item);
-        results.push((before - game.health(ActorId(2)).unwrap().0, game.draws.clone()));
+        results.push((
+            before - game.health(ActorId(2)).unwrap().0,
+            game.draws.clone(),
+        ));
     }
     assert!((5..=8).contains(&results[0].0));
     assert_eq!(results[0].0 - results[1].0, 3, "one universal bonus");

@@ -86,7 +86,8 @@ fn environmental_checks_spend_only_available_incoming_tokens_after_an_actual_che
                     .unwrap();
                 assert_eq!(applied, hit && !immune);
                 assert_eq!(
-                    game.draw_stream(ActorId(1)), expected_rng,
+                    game.draw_stream(ActorId(1)),
+                    expected_rng,
                     "Only the selected incoming token contributes to an actual check"
                 );
                 assert_eq!(

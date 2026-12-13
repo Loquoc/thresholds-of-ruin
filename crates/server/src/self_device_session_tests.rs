@@ -3301,10 +3301,7 @@ fn paid_first_contact_chain(noncombat: bool, ordinary: bool) {
         );
         let repeated = wire.checkpoint();
         assert_eq!(nothing_items(&repeated)[&physical]["charges"], 1);
-        assert_eq!(
-            repeated["game"]["draws"],
-            before_repeat["game"]["draws"]
-        );
+        assert_eq!(repeated["game"]["draws"], before_repeat["game"]["draws"]);
     }
 }
 #[test]

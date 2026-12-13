@@ -47,7 +47,8 @@ fn adjacent_tactile_uses_middle_total_once_for_darkness_blindness_or_both() {
         assert!(game.feature_known(OWNER, low), "dark={dark}, blind={blind}");
         assert_eq!(game.feature_known(OWNER, high), !dark && !blind);
         assert_eq!(
-            game.draws.clone(), before_rng,
+            game.draws.clone(),
+            before_rng,
             "applying a sample never rerolls"
         );
         assert!(!game.feature_known(SUBJECT, low));
@@ -83,7 +84,11 @@ fn real_paid_search_feels_adjacent_trap_and_secret_without_sight() {
             game.actors[&OWNER].ready_at > game.tick,
             "normal recovery remains"
         );
-        assert_ne!(game.draws.clone(), before_rng, "paid Search samples its check");
+        assert_ne!(
+            game.draws.clone(),
+            before_rng,
+            "paid Search samples its check"
+        );
         assert!(game.feature_known(OWNER, nearby));
         assert!(game.feature_known(OWNER, door));
         assert!(
@@ -408,7 +413,8 @@ fn mixed_visual_and_tactile_features_share_one_correlated_sample_and_penalty() {
         let sample = captured.sample(&mut expected_rng);
         game.run_active_discovery(OWNER, &captured).unwrap();
         assert_eq!(
-            game.draw_stream(OWNER), expected_rng,
+            game.draw_stream(OWNER),
+            expected_rng,
             "one sample for both modalities"
         );
         assert_eq!(game.feature_known(OWNER, visual), sample.near >= 12);

@@ -414,7 +414,7 @@ fn carried_stock_seed_vectors_pin_independent_chance_and_content_domains() {
 }
 
 #[test]
-fn carried_stock_changes_cannot_perturb_actor_selection_placement_or_rules_rng() {
+fn carried_stock_changes_cannot_perturb_actor_selection_placement_or_rules_draws() {
     let mut reference = None;
     for case in 0..4 {
         let mut game = game();

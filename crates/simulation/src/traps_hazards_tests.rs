@@ -297,7 +297,8 @@ fn plain_body_paid_trap_contacts_preserve_disclosure_and_reentry_without_creatur
             vec![1]
         );
         assert_eq!(
-            game.draws.clone(), rng,
+            game.draws.clone(),
+            rng,
             "no invented creature check or payload roll"
         );
         assert!(game.creature(actor).is_none() && game.health(actor).is_none());
@@ -374,7 +375,8 @@ fn plain_body_known_teleport_trap_still_relocates_and_restores_without_repeat() 
     );
     assert_eq!(game.tick, 100);
     assert_ne!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "real relocation still spends its destination draw"
     );
     assert!(game.creature(actor).is_none());
@@ -446,7 +448,8 @@ fn plain_body_known_trapdoor_still_opens_and_falls_with_loose_stock() {
     assert!(matches!(game.items[&item].location,
         crate::ItemLocation::Ground(location) if location.region == target.region));
     assert_eq!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "no fabricated avoidance or injury roll"
     );
     assert!(game.creature(actor).is_none() && game.health(actor).is_none());
@@ -1314,7 +1317,8 @@ fn environmental_check_uses_ordinary_incoming_edge_but_has_no_fabricated_opponen
         .resolve_environmental_attack_in_transaction(actor, -100, &[], &[])
         .unwrap());
     assert_eq!(
-        game.draw_stream(actor), expected,
+        game.draw_stream(actor),
+        expected,
         "one ordinary incoming advantage, no three VersusSource advantages"
     );
 }
@@ -1649,7 +1653,8 @@ fn known_trap_avoidance_is_one_paid_entry_check_not_a_query_or_save_reroll() {
     game.act(actor, crate::Action::Move(Direction::East))
         .unwrap();
     assert_eq!(
-        game.draw_stream(actor), expected,
+        game.draw_stream(actor),
+        expected,
         "a distinct paid re-entry gets one new attempt"
     );
 }
@@ -1704,7 +1709,8 @@ fn another_observers_knowledge_does_not_license_avoidance_and_forced_entry_gets_
                 .unwrap();
         }
         assert_eq!(
-            game.draws.clone(), before,
+            game.draws.clone(),
+            before,
             "no unilateral avoidance check without own knowledge and deliberate entry"
         );
         assert!(game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
@@ -1898,7 +1904,8 @@ fn poison_immunity_blocks_gas_without_a_check_but_does_not_classify_ordinary_sle
     )
     .unwrap();
     assert_eq!(
-        game.draws.clone(), before,
+        game.draws.clone(),
+        before,
         "immunity precedes and prevents the Athletics check"
     );
     assert!(!game
@@ -1966,7 +1973,8 @@ fn walking_into_an_already_open_known_trapdoor_falls_without_an_avoidance_roll()
     game.act(actor, crate::Action::Move(Direction::East))
         .unwrap();
     assert_eq!(
-        game.draws.clone(), before,
+        game.draws.clone(),
+        before,
         "an open physical hole cannot be avoided by a pressure-plate check"
     );
     game.advance_physics(200).unwrap();

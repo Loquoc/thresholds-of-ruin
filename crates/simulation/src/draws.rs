@@ -131,8 +131,12 @@ mod tests {
         let mut second = Draws::new(7);
         // Only `second` draws for `b` first; `a`'s draws must not notice.
         second.with(b, crate::dice::random_word);
-        let left: Vec<_> = (0..4).map(|_| first.with(a, crate::dice::random_word)).collect();
-        let right: Vec<_> = (0..4).map(|_| second.with(a, crate::dice::random_word)).collect();
+        let left: Vec<_> = (0..4)
+            .map(|_| first.with(a, crate::dice::random_word))
+            .collect();
+        let right: Vec<_> = (0..4)
+            .map(|_| second.with(a, crate::dice::random_word))
+            .collect();
         assert_eq!(left, right);
         assert_ne!(
             Draws::new(7).with(a, crate::dice::random_word),
@@ -142,6 +146,22 @@ mod tests {
             Draws::new(7).with(a, crate::dice::random_word),
             Draws::new(8).with(a, crate::dice::random_word)
         );
+    }
+
+    /// Saved games and process tests depend on these exact values; the Python
+    /// oracle in `scripts/rules_draws.py` asserts the same answers.
+    #[test]
+    fn stream_starts_are_stable_known_answers() {
+        let draws = Draws::new(42);
+        assert_eq!(
+            draws.stream(DrawOwner::Actor(ActorId(1))),
+            0x1631_ad30_75f9_369f
+        );
+        assert_eq!(
+            draws.stream(DrawOwner::Region(RegionId(1))),
+            0x0a11_b701_abe2_3e20
+        );
+        assert_eq!(draws.stream(DrawOwner::World), 0x8baa_3aae_a2af_dd77);
     }
 
     #[test]

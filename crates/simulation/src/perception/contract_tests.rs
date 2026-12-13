@@ -49,7 +49,8 @@ fn initialize_unrecognized(game: &mut Game, pairs: &[(ActorId, ActorId)]) {
                     .unwrap();
             }
             assert_eq!(
-                candidate.draws.clone(), rng,
+                candidate.draws.clone(),
+                rng,
                 "failed passive receipts must suppress retries"
             );
             *game = candidate;
@@ -602,7 +603,8 @@ fn search_pays_one_hundred_ticks_and_privately_checks_only_physical_guises() {
     game.resolve_preparations().unwrap();
     assert_eq!(game.actors[&OWNER].ready_at, 100);
     assert_eq!(
-        game.draw_stream(ActorId(1)), rng,
+        game.draw_stream(ActorId(1)),
+        rng,
         "one paid discovery sample covers every candidate distance"
     );
     for (actor, distance) in [(SUBJECT, 1), (diagonal, 1), (distant, 4)] {

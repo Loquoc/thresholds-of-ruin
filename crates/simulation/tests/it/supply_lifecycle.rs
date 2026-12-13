@@ -990,8 +990,7 @@ fn failed_second_supply_cost_preserves_first_stack_tokens_resources_rng_and_cool
     let before_creature = game.creature(actor).unwrap().into_owned();
     let before_tick = game.tick();
     let mut shared = tor_simulation::checkpoint::SharedState::default();
-    let before_rng =
-        serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["draws"].clone();
+    let before_rng = serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["draws"].clone();
     let failed = game.execute_next_intention().unwrap();
     assert_eq!(failed.intention.actor, actor);
     assert_eq!(

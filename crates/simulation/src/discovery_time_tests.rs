@@ -684,7 +684,11 @@ fn real_worn_ring_preserves_fraction_across_unequip_and_re_equip() {
     for _ in 0..12 {
         game.act(actor, crate::Action::Wait).unwrap();
     }
-    assert_eq!(game.draw_stream(actor), rng, "unworn time cannot accrue scans");
+    assert_eq!(
+        game.draw_stream(actor),
+        rng,
+        "unworn time cannot accrue scans"
+    );
     let worn_at = game.tick();
     game.equip_authored(actor, ring, slot).unwrap();
     assert_eq!(game.draw_stream(actor), rng, "re-equipping cannot pulse");

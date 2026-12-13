@@ -307,7 +307,11 @@ fn compact_awareness_reconciliation_matches_cold_contact_order_and_rng() {
         contacts.sort_by_key(|c| c.subject);
         cold.actors.get_mut(&OWNER).unwrap().awareness.contacts = contacts;
         game.reconcile_awareness().unwrap();
-        assert_eq!(game.draws.clone(), cold.draws.clone(), "same ordered contest draws");
+        assert_eq!(
+            game.draws.clone(),
+            cold.draws.clone(),
+            "same ordered contest draws"
+        );
         assert_eq!(
             game, cold,
             "canonical body-row oracle retains contacts and all rules state"
@@ -500,7 +504,11 @@ fn tall_visible_subject_owns_one_contest_and_strict_checkpoint_receipt() {
     let mut expected = game.clone();
     let detected = expected.resolve_awareness_contest(OWNER, SUBJECT).unwrap();
     game.reconcile_awareness().unwrap();
-    assert_eq!(game.draws.clone(), expected.draws.clone(), "one actor, one contest");
+    assert_eq!(
+        game.draws.clone(),
+        expected.draws.clone(),
+        "one actor, one contest"
+    );
     let contacts = &game.actors[&OWNER].awareness.contacts;
     assert_eq!(contacts.len(), 1);
     assert_eq!(contacts[0].source_at, game.actors[&SUBJECT].location);
@@ -570,7 +578,8 @@ fn visible_upper_body_contact_uses_occluded_actor_anchor() {
     game.lifecycle.awareness_contexts = Default::default();
     game.reconcile_awareness().unwrap();
     assert_eq!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "head-only receipt is still the same contact"
     );
 }

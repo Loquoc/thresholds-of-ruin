@@ -184,7 +184,8 @@ fn expiring_temporary_mana_cancels_completion_identically_with_moving_physics() 
         assert!(creature.costs().reservations().is_empty());
         assert_eq!(game.health(ActorId(2)).unwrap().0, 100);
         assert_eq!(
-            game.draws.clone(), rng,
+            game.draws.clone(),
+            rng,
             "canceled work cannot roll even on a physics tick"
         );
         assert_eq!(

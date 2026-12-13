@@ -6028,7 +6028,7 @@ fn visible_projectile_near_miss_investigates_without_revealing_the_shooter() {
     sleeping.actors.get_mut(&watcher).unwrap().natural_rest = Some(lair);
     let mut sleeping_dark = sleeping.clone();
     sleeping_dark.set_region_light(region, false).unwrap();
-    let mut sleeping_rules_rngs = Vec::new();
+    let mut sleeping_draws = Vec::new();
 
     for (mut candidate, expected_cue, is_sleeping) in [
         (game, Some(at(2, 1, 0)), false),
@@ -6079,7 +6079,7 @@ fn visible_projectile_near_miss_investigates_without_revealing_the_shooter() {
                 "no impact or sound wakes this creature"
             );
             assert_eq!(rest.rng, lair.rng);
-            sleeping_rules_rngs.push(candidate.draws.clone());
+            sleeping_draws.push(candidate.draws.clone());
             assert!(candidate.wake_from_natural_rest(watcher).unwrap());
             assert!(candidate.actors[&watcher]
                 .awareness
@@ -6087,5 +6087,5 @@ fn visible_projectile_near_miss_investigates_without_revealing_the_shooter() {
                 .is_none());
         }
     }
-    assert_eq!(sleeping_rules_rngs[0], sleeping_rules_rngs[1]);
+    assert_eq!(sleeping_draws[0], sleeping_draws[1]);
 }

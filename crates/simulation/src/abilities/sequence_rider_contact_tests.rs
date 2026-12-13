@@ -415,7 +415,8 @@ fn sequence_rider_nonqualifying_primary_does_not_advance_the_hit_prefix() {
             Nonqualifying::WholeImmunity => {
                 assert!(primary(&game, 1).check.is_none());
                 assert_eq!(
-                    game.draws.clone(), rng,
+                    game.draws.clone(),
+                    rng,
                     "whole immunity skips the primary check"
                 );
             }
@@ -675,7 +676,8 @@ fn sequence_rider_lethal_primary_or_earlier_rider_skips_without_consuming_the_at
         let rng = game.draws.clone();
         resolve(&mut game, 2);
         assert_eq!(
-            game.draws.clone(), rng,
+            game.draws.clone(),
+            rng,
             "dead target tail cannot check or attempt a rider"
         );
         assert!(primary(&game, 2).check.is_none());

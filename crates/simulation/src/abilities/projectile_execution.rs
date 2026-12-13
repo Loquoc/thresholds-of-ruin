@@ -114,7 +114,8 @@ impl Game {
             resolve::resolve_batch(plan, &snapshot, &mut rng, &mut (), &mut budget)
         }?;
         result.outcome.intention = intention;
-        self.draws.store(crate::DrawOwner::Actor(projectile.actor), rng);
+        self.draws
+            .store(crate::DrawOwner::Actor(projectile.actor), rng);
         if result.outcome.check.is_some() {
             let mut holders: BTreeMap<ActorId, Vec<TokenReservation>> = BTreeMap::new();
             for token in conditional.into_iter().chain(incoming) {

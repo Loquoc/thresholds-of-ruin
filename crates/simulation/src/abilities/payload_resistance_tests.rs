@@ -355,7 +355,8 @@ fn primary_damage_survives_resisted_or_immune_poison_rider() {
                 strength - u16::from(!immune && dc == 100)
             );
             assert_eq!(
-                game.draw_stream(ActorId(1)), expected_rng,
+                game.draw_stream(ActorId(1)),
+                expected_rng,
                 "unconditional delivered rider has no second Physical attack"
             );
         }
@@ -615,7 +616,8 @@ fn actual_ray_primary_claim_cannot_be_reused_by_secondary_resistance() {
             )
             .unwrap();
         assert_eq!(
-            game.draw_stream(ActorId(1)), expected,
+            game.draw_stream(ActorId(1)),
+            expected,
             "primary token must not lend an edge to resistance too"
         );
         assert_eq!(

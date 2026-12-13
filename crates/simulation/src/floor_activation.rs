@@ -1324,7 +1324,7 @@ impl PreparedScope {
 }
 
 // Versioned, length-delimited domain separation from immutable Game.seed. This
-// FNV-1a key mixer feeds the existing splitmix word stream, never rules_rng. No
+// FNV-1a key mixer feeds the existing splitmix word stream, never the rules draws. No
 // package hash, entity ID, speculative load tick or worker order is an input.
 fn stream(
     seed: u64,

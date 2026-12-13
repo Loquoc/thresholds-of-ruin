@@ -203,7 +203,8 @@ fn gaze_uses_presence_spellcasting_three_dice_and_own_seven_hundred_cooldown() {
     game.tick = 100;
     game.resolve_preparations().unwrap();
     assert_eq!(
-        game.draw_stream(ActorId(1)), expected_rng,
+        game.draw_stream(ActorId(1)),
+        expected_rng,
         "one ordinary unmodified 3d6 check"
     );
     assert_eq!(game.actors[&ActorId(1)].ready_at, 200);

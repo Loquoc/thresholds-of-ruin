@@ -274,7 +274,8 @@ fn paid_theft_relocation_preserves_destination_trap_rng_after_selection() {
     );
     assert_ne!(clear.draw_stream(ActorId(1)), expected_rng);
     assert_eq!(
-        trapped.draw_stream(ActorId(1)), expected_rng,
+        trapped.draw_stream(ActorId(1)),
+        expected_rng,
         "The theft caller must keep the destination damage and poison check draws"
     );
 }
@@ -428,7 +429,8 @@ fn equal_offset_theft_freezes_the_paid_tail_until_destination_thaws() {
     );
     assert_eq!(game.items[&ItemId(10)].quantity, 1);
     assert_eq!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "out-of-reach tail does not reroll theft"
     );
     assert_eq!(

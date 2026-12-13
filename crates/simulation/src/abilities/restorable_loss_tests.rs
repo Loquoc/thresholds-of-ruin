@@ -377,7 +377,8 @@ fn checked_loss_immunity_skips_its_draw_without_suppressing_the_primary() {
     game.resolve_preparations().unwrap();
     assert_eq!(game.health(ActorId(2)), Some((97, 100)));
     assert_eq!(
-        game.draws.clone(), before_rng,
+        game.draws.clone(),
+        before_rng,
         "fixed bite and immune rider consume no RNG"
     );
 }

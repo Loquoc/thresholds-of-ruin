@@ -289,7 +289,11 @@ fn paid_search_always_rolls_once_and_uses_only_outgoing_reserved_tokens() {
     let mut expected = game.draw_stream(OWNER);
     captured.sample(&mut expected);
     paid(&mut game);
-    assert_eq!(game.draw_stream(OWNER), expected, "empty Search still rolls once");
+    assert_eq!(
+        game.draw_stream(OWNER),
+        expected,
+        "empty Search still rolls once"
+    );
     assert!(!game.combat_events().iter().any(|event| matches!(
         event,
         crate::combat::CombatEvent::Effect { effect } if effect.source == crate::combat::SpatialEffectSource::Ability(id("fixture_search"))
@@ -402,7 +406,8 @@ fn seeing_an_open_secret_entrance_is_retained_after_another_actor_closes_it() {
     game.reconcile_passive_discovery().unwrap();
     assert!(game.feature_known(OWNER, feature) && game.feature_known(SUBJECT, feature));
     assert_eq!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "an exposed opening needs no hidden-feature roll"
     );
     game.world.set_door(location, false);
@@ -854,7 +859,8 @@ fn periodic_search_during_paid_preparation_never_borrows_or_spends_its_token() {
     automatic.sample(&mut expected);
     assert_eq!(game.advance_physics(100).unwrap(), 100);
     assert_eq!(
-        game.draw_stream(OWNER), expected,
+        game.draw_stream(OWNER),
+        expected,
         "periodic scan used no reserved edge"
     );
     let pending = game.preparation(OWNER).unwrap();
@@ -876,7 +882,8 @@ fn periodic_search_during_paid_preparation_never_borrows_or_spends_its_token() {
     assert_eq!(game.advance_physics(150).unwrap(), 150);
     game.resolve_preparations().unwrap();
     assert_eq!(
-        game.draw_stream(OWNER), expected,
+        game.draw_stream(OWNER),
+        expected,
         "only the paid Search consumes the captured token"
     );
     assert!(game.preparation(OWNER).is_none());
@@ -929,7 +936,8 @@ fn one_moving_observer_does_not_rescan_unchanged_observers_cached_sight() {
         "source-free restore rebuilds only derived witnesses"
     );
     assert_eq!(
-        restored.draws.clone(), rng,
+        restored.draws.clone(),
+        rng,
         "rebuilt caches cannot erase first-observation receipts"
     );
 }

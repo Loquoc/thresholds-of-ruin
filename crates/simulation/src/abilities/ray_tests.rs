@@ -464,7 +464,8 @@ fn first_contact_whole_payload_immunity_stops_without_target_roll_or_token_spend
     assert!(resolved[0].check.is_none());
     assert!(resolved[0].effects.is_empty());
     assert_eq!(
-        game.draw_stream(ActorId(1)), expected_rng,
+        game.draw_stream(ActorId(1)),
+        expected_rng,
         "only the source launch rolled"
     );
     assert_eq!(game.creature(ActorId(2)).unwrap().as_ref(), &before_target);
@@ -1070,7 +1071,8 @@ fn six_clear_visits_include_source_return_and_reentry_without_multicell_duplicat
         crate::dice::roll_check(&mut expected_rng, crate::dice::Edge::default());
         crate::dice::roll_check(&mut expected_rng, crate::dice::Edge::from_counts(0, 1));
         assert_eq!(
-            game.draw_stream(ActorId(1)), expected_rng,
+            game.draw_stream(ActorId(1)),
+            expected_rng,
             "one source roll and three actual dodge checks"
         );
     }
@@ -1350,7 +1352,11 @@ fn unavailable_or_ambiguous_geometry_stops_without_reversing_or_checking() {
         super::resolve::resolve_ray_launch(captured.as_ray().unwrap(), &mut expected, &mut ());
         game.resolve_ray(captured.as_ray().unwrap(), None).unwrap();
         assert!(outcomes(&game).is_empty());
-        assert_eq!(game.draw_stream(ActorId(1)), expected, "ambiguous={ambiguous}");
+        assert_eq!(
+            game.draw_stream(ActorId(1)),
+            expected,
+            "ambiguous={ambiguous}"
+        );
     }
 }
 

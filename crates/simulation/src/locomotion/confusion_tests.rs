@@ -550,7 +550,8 @@ fn confused_rotated_samples_pay_without_widening_vertical_capability() {
                 assert_eq!(game.actors[&actor].ready_at, 125);
                 assert_eq!((outcome.at_tick, outcome.next_tick), (0, 125));
                 assert_eq!(
-                    game.draw_stream(actor), after,
+                    game.draw_stream(actor),
+                    after,
                     "no replacement draw for a denied sample"
                 );
             }
@@ -647,7 +648,8 @@ fn confused_vertical_guise_samples_cannot_bypass_cardinal_or_diagonal_flight_gat
                 let settled_rng = game.draws.clone();
                 game.reconcile_passive_discovery_for(actor).unwrap();
                 assert_eq!(
-                    game.draws.clone(), settled_rng,
+                    game.draws.clone(),
+                    settled_rng,
                     "failed opportunity is persisted"
                 );
                 game.pin_draws(actor, seed);
@@ -859,7 +861,8 @@ fn confused_held_simulation_move_rejects_before_rng_and_explicit_escape_stays_us
     let outcome = game.act(actors[0], Action::Escape { hold }).unwrap();
     assert_eq!(outcome.kind, OutcomeKind::EscapeStarted { hold });
     assert_eq!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "preparing Escape does not sample confusion"
     );
     assert!(matches!(

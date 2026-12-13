@@ -119,7 +119,11 @@ fn two_exact_worn_sources_can_both_proc_in_source_order_at_one_deadline() {
         .expect("bounded deterministic two-hit seed");
     game.pin_draws(actor, seed);
     game.advance_physics(99).unwrap();
-    assert_eq!(game.draw_stream(actor), seed, "neither source may fire early");
+    assert_eq!(
+        game.draw_stream(actor),
+        seed,
+        "neither source may fire early"
+    );
     let mut expected = game.clone();
     let mut rng = seed;
     assert_eq!(trial.sample(&mut rng).unwrap(), 1);
@@ -141,7 +145,8 @@ fn two_exact_worn_sources_can_both_proc_in_source_order_at_one_deadline() {
     game.advance_physics(100).unwrap();
     assert_eq!(game.actors[&actor].location, second.location);
     assert_eq!(
-        game.draw_stream(actor), rng,
+        game.draw_stream(actor),
+        rng,
         "both independent trials and both placements are committed"
     );
     assert!(!game.actors[&actor].periodic_relocations.pending());
@@ -174,7 +179,8 @@ fn sleeping_counts_active_ticks_but_queries_and_source_free_restore_never_pulse(
     game.advance_physics(100).unwrap();
     restored.advance_physics(100).unwrap();
     assert_ne!(
-        game.draws.clone(), rng,
+        game.draws.clone(),
+        rng,
         "sleep does not suppress the independent trial"
     );
     assert_eq!(game, restored);
@@ -336,19 +342,22 @@ fn earned_trial_survives_source_removal_at_its_publication_boundary() {
     assert!(game.actors[&actor].periodic_relocations.pending());
     assert_eq!(game.items[&item].relocation_elapsed, Some(0));
     assert_eq!(
-        game.draw_stream(actor), seed,
+        game.draw_stream(actor),
+        seed,
         "projection/publication do not draw early"
     );
     let mut expected = seed;
     assert_ne!(trial.sample(&mut expected).unwrap(), 1);
     game.settle_periodic_relocations().unwrap();
     assert_eq!(
-        game.draw_stream(actor), expected,
+        game.draw_stream(actor),
+        expected,
         "removing a source cannot erase its earned draw"
     );
     game.settle_periodic_relocations().unwrap();
     assert_eq!(
-        game.draw_stream(actor), expected,
+        game.draw_stream(actor),
+        expected,
         "earned trial retires exactly once"
     );
 }
@@ -459,7 +468,8 @@ fn detached_exact_sources_restore_strictly_without_time_or_query_catchup() {
         )
         .unwrap();
     assert_eq!(
-        restored.draws.clone(), rng,
+        restored.draws.clone(),
+        rng,
         "source-free reattach cannot pulse or accrue remote time"
     );
     assert_eq!(restored.items[&ItemId(72)].relocation_elapsed, Some(0));

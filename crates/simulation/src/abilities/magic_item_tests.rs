@@ -925,7 +925,8 @@ fn random_teleport_callers_preserve_rng_consumed_by_ordinary_destination_contact
             start_owned_item_work(&mut game, plan);
         }
         assert_eq!(
-            game.draw_stream(ActorId(1)), setup_rng,
+            game.draw_stream(ActorId(1)),
+            setup_rng,
             "setup must not draw before relocation"
         );
         assert_eq!(
@@ -960,7 +961,8 @@ fn random_teleport_callers_preserve_rng_consumed_by_ordinary_destination_contact
             assert_eq!(current.items.contains_key(&scroll), !paid);
             assert_ne!(expected_rng, selection_rng);
             assert_eq!(
-                current.draw_stream(ActorId(1)), expected_rng,
+                current.draw_stream(ActorId(1)),
+                expected_rng,
                 "Publishing the parent teleport must not overwrite the nested contact's draws"
             );
         }
@@ -2498,7 +2500,8 @@ fn device_creation_samples_owned_rng_once_and_failed_placement_never_spends_it()
         .unwrap();
     assert_eq!(game.items[&item].charges, Some(0));
     assert_eq!(
-        game.draws.clone(), before.draws.clone(),
+        game.draws.clone(),
+        before.draws.clone(),
         "explicit fixed zero is not rerolled"
     );
     assert_eq!(game, roundtrip(&game));

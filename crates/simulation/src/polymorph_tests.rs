@@ -749,7 +749,8 @@ fn pending_return_moves_and_contacts_in_old_form_before_residency_independent_re
         loaded.teleport_for_host(actor, target).unwrap();
         unloaded.teleport_for_host(actor, target).unwrap();
         assert_ne!(
-            loaded.draws.clone(), initial_rng,
+            loaded.draws.clone(),
+            initial_rng,
             "the old-form arrow really rolls"
         );
         assert_eq!(loaded.draws.clone(), unloaded.draws.clone());
@@ -790,7 +791,8 @@ fn pending_return_moves_and_contacts_in_old_form_before_residency_independent_re
             unloaded.host_region_continuation = false;
         }
         assert_eq!(
-            unloaded.draws.clone(), drawn,
+            unloaded.draws.clone(),
+            drawn,
             "residency neither rerolls movement nor repeats the arrow"
         );
         assert_eq!(unloaded.tick, loaded.tick);
@@ -1016,7 +1018,8 @@ fn captured_active_return_finishes_after_host_freeze_without_thawing_neighbors()
     cold.resume_trap_region_boundary().unwrap();
     cold.host_region_continuation = false;
     assert_eq!(
-        cold.draws.clone(), warm.draws.clone(),
+        cold.draws.clone(),
+        warm.draws.clone(),
         "new-body arrow contact is identical after captured continuation"
     );
     assert_eq!(cold.creature(actor).unwrap(), warm.creature(actor).unwrap());
