@@ -157,6 +157,7 @@ impl EffectScope {
             | JournalContent::IntentionAdmitted { .. }
             | JournalContent::AutonomousIntentionAdmitted { .. }
             | JournalContent::TravelIntentionAdmitted { .. }
+            | JournalContent::TravelStopped { .. }
             | JournalContent::AutomaticPickupAdmitted { .. }
             | JournalContent::PlaceRenamed { .. }
             | JournalContent::RogueQuit { .. }
@@ -220,7 +221,7 @@ pub(super) struct JournalLifecycle<'a> {
     roots: BTreeMap<Id, &'a Record>,
     previous: Option<&'a Record>,
     journeys: BTreeMap<EntryId, &'a JournalEntry>,
-    travel_steps: BTreeMap<EntryId, &'a JournalEntry>,
+    travel_boundaries: BTreeMap<EntryId, &'a JournalEntry>,
     travel_resolutions: BTreeMap<Id, &'a JournalEntry>,
     branch: BranchId,
     phases: Arc<Phases>,
@@ -239,7 +240,7 @@ impl<'a> JournalLifecycle<'a> {
             roots: BTreeMap::new(),
             previous: None,
             journeys: BTreeMap::new(),
-            travel_steps: BTreeMap::new(),
+            travel_boundaries: BTreeMap::new(),
             travel_resolutions: BTreeMap::new(),
             branch,
             phases,
@@ -370,9 +371,11 @@ impl<'a> JournalLifecycle<'a> {
                 return Err(invalid_archive());
             }
         }
-        if let JournalContent::TravelIntentionAdmitted { journey, step, .. } = &entry.content {
+        if let JournalContent::TravelIntentionAdmitted { journey, step, .. }
+        | JournalContent::TravelStopped { journey, step, .. } = &entry.content
+        {
             let root = self.journeys.get(journey).ok_or_else(invalid_archive)?;
-            let previous = match self.travel_steps.get(journey) {
+            let previous = match self.travel_boundaries.get(journey) {
                 None => None,
                 Some(admitted) => {
                     let (id, _) = admitted.content.admission().ok_or_else(invalid_archive)?;
@@ -394,7 +397,7 @@ impl<'a> JournalLifecycle<'a> {
             ) {
                 return Err(invalid_archive());
             }
-            self.travel_steps.insert(journey.clone(), entry);
+            self.travel_boundaries.insert(journey.clone(), entry);
         }
         if let JournalContent::IntentionAdmitted { action, .. } = &entry.content {
             if action.advancement_basis().is_some_and(|basis| {

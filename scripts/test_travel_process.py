@@ -32,7 +32,7 @@ class TravelJournalProcesses(ProcessTestCase):
         self.assertEqual(current["travel"], terminal["travel"])
         return current
 
-    def test_adventure_does_not_blame_the_off_route_door_closer(self):
+    def _close_door_during_adventure_travel(self, checkpoint_interval):
         package = self.directory / "door-closure-travel"
         shutil.copytree(ROOT / "scenarios/tests/magic-items", package)
         manifest = tomllib.loads((package / "scenario.toml").read_text(encoding="utf-8"))
@@ -48,7 +48,7 @@ class TravelJournalProcesses(ProcessTestCase):
                                  capture_output=True, text=True, timeout=30)
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
-        self.server(scenario=package)
+        server = self.server("--checkpoint-interval", checkpoint_interval, scenario=package)
         peer, peer_before = self.client(actor=2, omit_memory=True)
         spectator, before = self.client(SPECTATOR_TOKEN, observe=True, omit_memory=True)
         door, = [cell["door"] for cell in peer_before["state"]["observation"]["visible_cells"]
@@ -77,6 +77,30 @@ class TravelJournalProcesses(ProcessTestCase):
         self.assertNotIn("the way is blocked", told)
         self.assertIn("door to the east swings shut", told)
         self.assertNotIn("bars the way", told)
+        return package, server, peer, spectator, text, told
+
+    def test_adventure_does_not_blame_the_off_route_door_closer(self):
+        self._close_door_during_adventure_travel(0)
+
+    def test_closed_door_travel_reason_is_private_and_stays_in_text_history_after_restart(self):
+        line = "Travel stopped: a closed door blocks the way."
+        _, server, peer, spectator, adventure, told = self._close_door_during_adventure_travel(0)
+        self.assertEqual(told.count("a closed door blocks the way"), 1)
+        observer, _ = self.text_client(SPECTATOR_TOKEN, observe=True)
+        self.assertNotIn(line, observer.command("history"))
+        adventure.stop(save=False)
+        text, _ = self.text_client()
+        self.assertEqual(text.command("history").count(line), 1)
+        self.flush_save(actor=1)
+        for process in (text, observer, peer, spectator):
+            process.stop(save=False)
+        server.stop(save=False)
+
+        self.server("--checkpoint-interval", 0, seed=None)
+        watcher, _ = self.text_client(SPECTATOR_TOKEN, observe=True)
+        recovered, _ = self.text_client()
+        self.assertEqual(recovered.command("history").count(line), 1)
+        self.assertNotIn(line, watcher.command("history"))
 
     def test_backend_steps_have_private_admission_linked_execution_and_durable_history(self):
         server = self.server(scenario="travel")
