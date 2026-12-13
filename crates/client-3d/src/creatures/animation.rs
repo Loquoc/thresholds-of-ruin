@@ -99,6 +99,7 @@ pub(crate) struct MotionProfile {
     pub hip_wearers: usize,
     pub hip_fits: usize,
     pub hip_reuses: usize,
+    pub hip_bound_reuses: usize,
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
@@ -732,7 +733,7 @@ fn present_pose(
         } else {
             relief
         };
-        let published = super::skirt_motion::place(
+        let fit = super::skirt_motion::place(
             &mut rig.hip_garments,
             roots,
             legs,
@@ -744,7 +745,8 @@ fn present_pose(
         );
         if let Some(profile) = profile.as_deref_mut() {
             profile.hip_fits += 1;
-            profile.hip_reuses += usize::from(!published);
+            profile.hip_reuses += usize::from(!matches!(fit, skirt_motion::Fit::Published));
+            profile.hip_bound_reuses += usize::from(matches!(fit, skirt_motion::Fit::Bounded));
         }
     }
     record_phase(&mut profile, 2, started);
@@ -5819,6 +5821,7 @@ mod profile_tests {
                 hip_wearers: 1,
                 hip_fits: 1,
                 hip_reuses: 1,
+                hip_bound_reuses: 1,
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,

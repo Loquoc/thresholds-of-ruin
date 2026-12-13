@@ -1835,9 +1835,10 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(report["hip_wearer_frames"], 0)
         self.assertGreater(report["hip_fit_frames"], 0)
         self.assertLessEqual(report["hip_reuse_frames"], report["hip_fit_frames"])
-        if check_shared:
-            if not os.environ.get("TOR_RENDER_PROFILE"):
-                self.assertGreater(report["hip_reuse_frames"], 0)
+        self.assertLessEqual(report["hip_bound_reuse_frames"], report["hip_reuse_frames"])
+        if check_shared and not os.environ.get("TOR_RENDER_PROFILE"):
+            self.assertGreater(report["hip_reuse_frames"], 0)
+            self.assertGreater(report["hip_bound_reuse_frames"], 0)
         self.assertLessEqual(report["hip_fit_frames"], report["hip_wearer_frames"])
         uploads = report["asset_work"]
         self.assertEqual(uploads["frames"], report["frames"])
