@@ -404,8 +404,7 @@ pub fn animate(
             Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
             _ => ContactDetail::Surface,
         };
-        let eligible = (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty())
-            && detail != ContactDetail::Surface
+        let idle = (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty())
             && !placed
             && !moving
             && delta.y.abs() <= 0.001
@@ -420,20 +419,27 @@ pub fn animate(
             && anim.rest > 0.99
             && (fun == 0.0 || antic(&anim).0 == 0.0);
 
+        let eligible = idle && detail != ContactDetail::Surface;
+        // Check every pose between three and six body heights. Limit
+        // corrections to half the distant error and never pace the player,
+        // portrait, active movements or outfits with dependent layers.
+        let nearby =
+            idle && !eligible && body.is_some_and(|b| !b.own && distance > 3.0 * b.height.max(1.0));
+
         // Schedule the whole outfit together. Overlays with a dependent
         // contact solve must always receive this frame's baseline.
         let was_paced = anim.idle_hip_wait.is_some();
         let fit_hips = if rig.hip_garments.is_empty() {
             true
         } else {
-            let can_wait = eligible
+            let can_reuse = (eligible || nearby)
                 && scheduling.render.as_deref().is_some_and(|p| p.pace_hips)
                 && rig.robe.is_none()
                 && rig.aprons.is_empty()
                 && rig.hip_garments.iter().all(skirt_motion::Panel::fitted);
             let due = hip_ordinal % 3 == slot;
             hip_ordinal += 1;
-            fit_idle_layer(&mut anim.idle_hip_wait, can_wait, due, elapsed)
+            fit_idle_layer(&mut anim.idle_hip_wait, can_reuse, nearby || due, elapsed)
         };
         // Re-enter the automatic budget with a full fit, including after
         // switching from an explicit cloak policy.
@@ -467,7 +473,13 @@ pub fn animate(
                 true
             }
         };
-        let reuse_hips = was_paced && anim.idle_hip_wait.is_some();
+        let hip_tolerance = if !was_paced || anim.idle_hip_wait.is_none() {
+            0.0
+        } else if nearby {
+            publication::DISTANT_TOLERANCE * 0.5
+        } else {
+            publication::DISTANT_TOLERANCE
+        };
         let hair = present_pose(
             &mut rig,
             &mut anim,
@@ -480,7 +492,7 @@ pub fn animate(
             profile.as_deref_mut(),
             ClothFits {
                 hips: fit_hips,
-                reuse_hips,
+                hip_tolerance,
                 cloaks: fit_cloaks,
                 reuse_cloak,
             },
@@ -599,7 +611,7 @@ pub(crate) fn refresh_pose(
             None,
             ClothFits {
                 hips: true,
-                reuse_hips: false,
+                hip_tolerance: 0.0,
                 cloaks: true,
                 reuse_cloak: false,
             },
@@ -611,7 +623,7 @@ pub(crate) fn refresh_pose(
 
 struct ClothFits {
     hips: bool,
-    reuse_hips: bool,
+    hip_tolerance: f32,
     cloaks: bool,
     reuse_cloak: bool,
 }
@@ -769,7 +781,7 @@ fn present_pose(
             relief,
             |entity| joints.get(entity).ok().map(Transform::compute_affine),
             meshes,
-            fits.reuse_hips,
+            fits.hip_tolerance,
         );
         if let Some(profile) = profile.as_deref_mut() {
             profile.hip_fits += 1;

@@ -6,11 +6,12 @@ use bevy::prelude::*;
 pub(in crate::creatures) const DISTANT_TOLERANCE: f32 = 0.003;
 
 // Compare against the last published vertices so small changes accumulate.
-// Beyond six body heights this is subpixel at normal zoom.
+// The caller supplies the maximum displacement in scaled mesh space.
 pub(in crate::creatures) fn within_tolerance(
     mesh: &Mesh,
     scale: Vec3,
     points: &[[f32; 3]],
+    tolerance: f32,
 ) -> bool {
     let Some(VertexAttributeValues::Float32x3(current)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
     else {
@@ -19,7 +20,7 @@ pub(in crate::creatures) fn within_tolerance(
     current.len() == points.len()
         && current.iter().zip(points).all(|(a, b)| {
             ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length_squared()
-                <= DISTANT_TOLERANCE.powi(2)
+                <= tolerance * tolerance
         })
 }
 

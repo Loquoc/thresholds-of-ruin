@@ -448,7 +448,8 @@ pub(super) fn apply(solved: HairSolve, meshes: &mut Assets<Mesh>, current: Conta
     for (handle, points) in solved.writes {
         if can_reuse
             && meshes.get(&handle).is_some_and(|mesh| {
-                super::animation::publication::within_tolerance(mesh, solved.scale, &points)
+                use super::animation::publication::{within_tolerance, DISTANT_TOLERANCE};
+                within_tolerance(mesh, solved.scale, &points, DISTANT_TOLERANCE)
             })
         {
             reused += 1;
