@@ -4,6 +4,7 @@
 //! attached; the lower sides follow their respective thighs. Long skirts and
 //! robes can yield to the posed knees and ankles horizontally, maintaining
 //! the cut and attachment without lifting the hem.
+use super::animation::publication::{within_tolerance, DISTANT_TOLERANCE};
 use super::*;
 use bevy::render::mesh::VertexAttributeValues;
 
@@ -108,7 +109,7 @@ impl Panel {
         // Account for the moving drape node as well. Transform the error
         // back to scaled mesh space, with some room for floating point drift.
         let drift = displacement(old_frame, frame, self.published_radius);
-        (change + drift) * matrix_bound(frame.matrix3.inverse()) < IDLE_TOLERANCE * 0.99
+        (change + drift) * matrix_bound(frame.matrix3.inverse()) < DISTANT_TOLERANCE * 0.99
     }
 
     pub fn last_relief(&self) -> Option<ReliefLegs> {
@@ -230,8 +231,6 @@ impl LegRelief {
     }
 }
 
-const IDLE_TOLERANCE: f32 = 0.003;
-
 fn radius(points: &[[f32; 3]], scale: Vec3) -> f32 {
     points
         .iter()
@@ -257,20 +256,6 @@ pub(super) enum Fit {
     Published,
     Reused,
     Bounded,
-}
-
-// Compare against the last published vertices so small changes accumulate.
-// At ten body heights this is a small fraction of a pixel at normal zoom.
-fn within_idle_tolerance(mesh: &Mesh, scale: Vec3, points: &[[f32; 3]]) -> bool {
-    let Some(VertexAttributeValues::Float32x3(current)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-    else {
-        return false;
-    };
-    current.len() == points.len()
-        && current.iter().zip(points).all(|(a, b)| {
-            ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length_squared()
-                <= IDLE_TOLERANCE.powi(2)
-        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -351,7 +336,7 @@ pub(super) fn place(
         if !publish
             && !meshes
                 .get(&panel.mesh)
-                .is_some_and(|mesh| within_idle_tolerance(mesh, panel.scale, &points))
+                .is_some_and(|mesh| within_tolerance(mesh, panel.scale, &points))
         {
             publish = true;
         }

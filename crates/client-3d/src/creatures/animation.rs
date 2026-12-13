@@ -103,6 +103,7 @@ pub(crate) struct MotionProfile {
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
+    pub hair_mesh_reuses: u64,
     pub cloak_fits: usize,
     pub cloak_reuses: usize,
     pub phases: [std::time::Duration; 4],
@@ -481,7 +482,12 @@ pub fn animate(
             },
         );
         if let Some(frame) = hair {
-            let distance = eye.map_or(0.0, |eye| eye.distance(root.translation));
+            // A portrait renders this same rig in close-up regardless of world distance.
+            let distance = if portrait == Some(entity) {
+                0.0
+            } else {
+                eye.map_or(0.0, |eye| eye.distance(root.translation))
+            };
             let detail = match body {
                 Some(b) if !b.own && distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
                 Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
@@ -535,7 +541,10 @@ fn solve_hair(
                         *total += stage;
                     }
                 }
-                super::hair_contact::apply(solved, meshes);
+                let reused = super::hair_contact::apply(solved, meshes, *detail);
+                if let Some(profile) = profile.as_deref_mut() {
+                    profile.hair_mesh_reuses += reused;
+                }
             }
             hair.wait += dt;
             busy += usize::from(hair.is_away());
@@ -5854,6 +5863,7 @@ mod profile_tests {
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,
+                hair_mesh_reuses: 1,
                 cloak_fits: 1,
                 cloak_reuses: 1,
                 phases: [std::time::Duration::from_secs(1); 4],

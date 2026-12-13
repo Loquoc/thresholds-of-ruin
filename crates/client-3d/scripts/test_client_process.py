@@ -1872,6 +1872,7 @@ class Native3DProcesses(ProcessTestCase):
             self.assertTrue(any(key.endswith('/head"') for key in keys))
             self.assertEqual(len(keys), len(set(keys)), "shared equine parts rebuilt in this crowd")
             self.assertGreater(report["hair_distant_solves"], 0)
+            self.assertGreater(report["hair_mesh_reuses"], 0)
             self.assertLessEqual(report["hair_distant_solves"], report["hair_chain_solves"])
         self.assertGreater(report["cloak_wearer_frames"], 0)
         self.assertGreater(report["cloak_fit_frames"], 0)
