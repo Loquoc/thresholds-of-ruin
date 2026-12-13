@@ -2052,8 +2052,13 @@ impl Game {
                         strike: *strike,
                         prose: contact_prose.or_else(|| {
                             use crate::combat::StrikeProse;
-                            // Only a disclosed incoming strike can name its attacker.
-                            if outcome.target != observer
+                            // The target can feel contact. A nonparticipant sees
+                            // a public primary only with both event-time references.
+                            let witnessed = outcome.target != observer
+                                && outcome.actor != outcome.target
+                                && receipt.source == Some(ActorReferenceKind::Creature)
+                                && receipt.target == Some(ActorReferenceKind::Creature);
+                            if (outcome.target != observer && !witnessed)
                                 || outcome.actor == observer
                                 || *source_disclosure != SourceAbilityDisclosure::Public
                             {
@@ -2063,9 +2068,15 @@ impl Game {
                                 && crate::abilities::is_natural_bite(definition)
                             {
                                 Some(StrikeProse::BiteAttempt)
-                            } else if !definition.basic_attack
-                                && definition.is_unstyled_hostile_natural_melee()
+                            } else if witnessed
+                                && *contact_cue == Some(crate::combat::ContactCue::Bite)
+                                && outcome.result != crate::abilities::OutcomeStatus::Miss
                             {
+                                Some(StrikeProse::ObservedBite)
+                            } else if !definition.basic_attack
+                                && definition.is_hostile_natural_melee()
+                            {
+                                // A visual treatment does not replace the primary wording.
                                 // The primary does not tell us whether its rider
                                 // changed anything (e.g. already-exhausted armor).
                                 Some(StrikeProse::NaturalAttack)

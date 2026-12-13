@@ -87,6 +87,22 @@ including zero, and confirms a later picture does not rewrite it. Compact/full
 projection tests distinguish a real device at the feet from a remote device or
 cosmetic guise while retaining the same scene iteration.
 
+The returned-wand fixture also exposed inconsistent Script selection after
+reload: the prompt listed only the offered twin, but the same noun produced
+an ambiguity with both wands. The test now submits the rejected handle and
+then the shared noun. The first leaves the paid choice pending; the second
+learns only the offered twin's charges and spends no additional turn. Parser
+controls retain true ambiguity and leave ordinary Zap matching unchanged.
+
+Equipment labels need both remembered facts and an authored channel that
+can use them. Paired same-class Rogue rings distinguish a known zero in an
+actual potency channel from an absent channel. A generated arrow has
+projectile enchantments without a worn attack, and a ring that protects the
+wearer's armor has no protection condition of its own. The ordinary Identify
+fixture distinguishes all three while verifying that fully learned gear is not
+offered again. Committed transfers and landings use the same projected
+knowledge; journal and checkpoint recovery retain the captured label.
+
 The recorded label belongs to the character: a successful handoff keeps the
 same History row and wording for both authorized player attachments, never for
 a spectator. Keep the separately private refusal witness, where the resuming
@@ -162,6 +178,13 @@ Adventure compacted distinct natural attacks when identical sentences arrived
 in one passage. A grouped-passage regression preserves both misses while
 still compacting repeated ambient time notices. Compare real Text output
 against counted combat outcomes rather than the number of wakeups or prompts.
+
+A third character could still see an internal ability label while the target
+received plain wording. The three-character process witness compares actual
+Script output for the separate observer, including a real miss and contact,
+with the target's private rust or felt-bite cue. Both disclosed event-time
+references are required; a visible part of a creature cannot stand in for its
+hidden reference cell. The public primary does not report private riders.
 
 ## Melee interruption is not a miss
 
@@ -2643,6 +2666,14 @@ updated the preparation flags and readiness. Request a fresh snapshot after
 observing the pause and assert the preparation is inactive before checking
 the exact saved and reopened states. A lifecycle announcement alone is not
 a complete picture.
+
+The headless diagonal squeeze replay test also sampled before simulation
+settled. The failing Linux run already had admission permission at tick 0,
+but its snapshot caught the intervening tick 100, with the picture still not
+ready. The same 100-versus-178 mismatch reproduced on unchanged main. Wait
+for the ready observation as well as permission; keep the exact 178-tick
+cost, move-or-wait journal event and source-free replay comparisons. This
+is one harness timing failure, not a movement or save-format defect.
 
 ### A missing `lit` no longer means unknown
 

@@ -97,7 +97,7 @@ queued work.
 
 An AI turn admits `AiDecision` and executes it in one candidate. Admission does no
 observation, path search or random choice; those occur when the same candidate
-executes the decision against current state. Since archive v96 the turn commits
+executes the decision against current state. Since archive v97 the turn commits
 one journal record, its start or failure, which names itself as its admission.
 It passes persistence admission like any other candidate. A rejected turn leaves
 nothing queued, so the next turn admits again with the same intention identity.

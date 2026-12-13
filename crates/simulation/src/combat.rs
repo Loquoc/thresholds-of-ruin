@@ -380,6 +380,7 @@ pub struct SpatialEffect {
 pub enum StrikeProse {
     DescribedContact,
     BiteAttempt,
+    ObservedBite,
     NaturalAttack,
 }
 

@@ -776,6 +776,9 @@ fn combat_event_with_names(
                     object(*target)
                 );
             }
+            if *prose == Some(StrikeProse::ObservedBite) {
+                return format!("{} bites {}.", subject(*caster), object(*target));
+            }
             if *prose == Some(StrikeProse::NaturalAttack) {
                 let (subject, object) = (subject(*caster), object(*target));
                 return if *outcome == AbilityOutcome::Miss {

@@ -155,7 +155,11 @@ Its neutral narration does not classify the activity as an attack or infer a sou
 
 A strike's optional `prose` field affects narration only. `bite_attempt` describes
 a visible missed bite. `natural_attack` uses plain strike language instead of the
-ability label for a visible unstyled attack. Neither describes a rider's effect.
+ability label for a visible natural attack, whether or not it has a visual
+effect. Bystanders receive these facts only when both creature references were
+disclosed at the event. For a bite
+that made contact, a bystander receives `observed_bite`. These facts describe
+the primary, not any private rider effect.
 `described_contact` tells the target's client that the same committed strike has
 a separate sensory message. Skip only that strike's generic line, not its
 mechanical result, other attacks or their visuals. Anonymous contact permits
@@ -354,7 +358,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":92,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":93,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -400,11 +404,13 @@ observe without controlling the actor. `acquire_control` and `release_control`
 transfer exclusive control; acquisition fails while another connection controls
 the actor. Disconnecting releases control. Switching actors requires reconnecting.
 
-Protocol 92 adds disclosure-scoped combat wording to strike facts; it does not
-make anonymous attacks identify their source. Save format 95 records charge
-certainty and committed bite-contact feedback. Update client and server together.
-Committed underfoot, pickup and drop messages still carry the character's
-known item details. History retains these labels.
+Protocol 93 extends the typed strike wording to witnesses with both combatants
+disclosed at the time of the event. Anonymous attacks still do not identify
+their source, and private contact cues are unchanged. Visual effects do not
+choose strike wording. Save format 96 records only the character's known
+item facts that apply to each item's actual capabilities. Live underfoot,
+pickup and drop messages and History share the committed labels. Save format
+96 does not change the wire protocol.
 Controller-private pickup refusal History uses `private_narration` with
 recipient `local`.
 

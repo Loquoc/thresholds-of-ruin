@@ -1503,6 +1503,7 @@ fn strike_prose(prose: s::combat::StrikeProse) -> p::StrikeProse {
     match prose {
         s::combat::StrikeProse::DescribedContact => p::StrikeProse::DescribedContact,
         s::combat::StrikeProse::BiteAttempt => p::StrikeProse::BiteAttempt,
+        s::combat::StrikeProse::ObservedBite => p::StrikeProse::ObservedBite,
         s::combat::StrikeProse::NaturalAttack => p::StrikeProse::NaturalAttack,
     }
 }
