@@ -766,6 +766,16 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             &|at| equipment_shirts::covers(body, outfit.bodice, neckline, at),
             false,
         );
+    } else if l.equipment.shirt.is_some() {
+        // The separate shirt owns the cut and pattern. Skin needs no
+        // pigment seam, and remains complete beneath open necklines.
+        body_shape.mesh(
+            &mut p.matte,
+            Vec3::new(-0.38, -0.06, -0.21) * b.max(1.0),
+            Vec3::new(0.38, 0.64, 0.24) * b.max(1.0),
+            0.0085,
+            &skin_shade,
+        );
     } else {
         body_shape.mesh_partitioned(
             &mut p.matte,
@@ -773,9 +783,6 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             Vec3::new(0.38, 0.64, 0.24) * b.max(1.0),
             0.0085,
             &|at, normal| {
-                if l.equipment.shirt.is_some() {
-                    return skin_shade(at, normal);
-                }
                 if outfit.bodice.cover == Cover::Bikini {
                     // Each cup's rim is bound in a darker edge.
                     return match bikini_cover(body, at) {

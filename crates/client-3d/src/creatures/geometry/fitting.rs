@@ -1278,7 +1278,11 @@ pub(super) fn torso_layer_support(
     garment: &crate::sdf::Sculpt,
 ) -> crate::sdf::Sculpt {
     let mut support = skin.clone();
-    support.union(garment.clone(), 0.0);
+    // With no separate outer shell both arguments are the same field.
+    // A hard union with itself doubles the work of every strap sample.
+    if !std::ptr::eq(skin, garment) {
+        support.union(garment.clone(), 0.0);
+    }
     support
 }
 
@@ -1509,6 +1513,32 @@ mod strap_attachment_tests {
             .chain(&b)
             .all(|(at, _)| form.distance(*at).abs() < 1e-5));
         assert!(try_ribbon_surface_turn(&form, &a, &b, Vec3::Y).is_none());
+    }
+
+    #[test]
+    fn single_layer_support_keeps_exact_samples_without_a_duplicate_field() {
+        let mut skin = crate::sdf::Sculpt::default();
+        skin.add(
+            crate::sdf::Shape::Ellipsoid(Vec3::Y * 0.2, Vec3::new(0.2, 0.31, 0.12)),
+            0.0,
+        );
+        skin.inflate(0.005);
+        let support = torso_layer_support(&skin, &skin);
+        assert_eq!(support.steps.len(), skin.steps.len());
+        let mut original = skin.clone();
+        original.union(skin.clone(), 0.0);
+        for i in -30..=30 {
+            let p = Vec3::new(0.01, 0.02, 0.005) * i as f32;
+            assert_eq!(
+                support.distance(p).to_bits(),
+                original.distance(p).to_bits()
+            );
+        }
+        let mut outer = skin.clone();
+        outer.inflate(0.025);
+        assert!(
+            torso_layer_support(&skin, &outer).distance(Vec3::ZERO) < support.distance(Vec3::ZERO)
+        );
     }
 
     #[test]
