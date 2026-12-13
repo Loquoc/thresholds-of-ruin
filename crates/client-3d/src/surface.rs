@@ -650,7 +650,7 @@ fn sync_model_surface_table(
 }
 
 #[allow(clippy::type_complexity)]
-fn upgrade_model_materials(
+pub(crate) fn upgrade_model_materials(
     mut commands: Commands,
     table: Res<ModelSurfaceTable>,
     added: Query<

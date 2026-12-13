@@ -328,6 +328,7 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
         ..default()
     }))
     .add_plugins(crate::review_clock::ReviewClockPlugin)
+    .add_plugins(crate::startup::PresentationPlugin)
     .add_plugins(MaterialPlugin::<CaveMaterial>::default())
     .add_plugins(crate::surface::ModelMaterialPlugin)
     .insert_resource(ClearColor(FOG))
@@ -355,6 +356,7 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     )
     .init_resource::<Lineup>()
     .add_systems(Startup, configure_jump_clock)
+    .add_systems(PreUpdate, prepare_lineup_view)
     .add_systems(
         Update,
         (
@@ -369,7 +371,10 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
             camera,
             captions,
         )
-            .chain(),
+            .chain()
+            .run_if(stage_ready)
+            // Resolve newly spawned outfits before their first extraction.
+            .before(crate::surface::upgrade_model_materials),
     )
     .add_systems(Last, crate::props::maintain_cache);
     load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
@@ -377,10 +382,11 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     app.add_plugins(crate::render_profile::plugin(
         crate::render_profile::RenderProfile::from_environment().expect("render profile"),
     ));
-    if app.world().resource::<Diagnostics>().lineups
-        && std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1")
-    {
-        timing::install(&mut app);
+    if app.world().resource::<Diagnostics>().lineups {
+        prepare_first_shadows(&mut app);
+        if std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1") {
+            timing::install(&mut app);
+        }
     }
     let exit = app.run();
     if let Some(worker) = worker {
@@ -390,6 +396,29 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
         return Err("Bestiary exited with an error".into());
     }
     Ok(())
+}
+
+/// Bevy 0.16 checks shadow pipeline keys in PrepareAssets, before new light
+/// views exist. Refresh keys when the views are added so the first pose
+/// already has shadows and the next pose need not wait for their shaders.
+fn prepare_first_shadows(app: &mut App) {
+    use bevy::{
+        ecs::schedule::common_conditions::any_match_filter,
+        pbr::{
+            check_views_lights_need_specialization, prepare_lights, specialize_shadows, ShadowView,
+        },
+        render::{Render, RenderApp, RenderSet},
+    };
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        check_views_lights_need_specialization
+            .in_set(RenderSet::ManageViews)
+            .after(prepare_lights)
+            .before(specialize_shadows::<StandardMaterial>)
+            .before(specialize_shadows::<crate::surface::ModelMaterial>)
+            .before(specialize_shadows::<CaveMaterial>)
+            .run_if(any_match_filter::<Added<ShadowView>>),
+    );
 }
 
 fn spot(row: usize, i: usize) -> Vec3 {
@@ -689,6 +718,7 @@ fn setup(
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
         Camera {
+            is_active: !diagnostics.lineups,
             hdr: true,
             ..default()
         },
@@ -972,6 +1002,32 @@ struct Lineup {
     next_motion: f32,
 }
 
+/// Render once with the camera off so the cavern maps are resident before
+/// Bevy specializes the stage and character shaders for the first view.
+fn prepare_lineup_view(
+    diagnostics: Res<Diagnostics>,
+    frames: Res<crate::startup::Presented>,
+    mut camera: Single<&mut Camera, With<Camera3d>>,
+    mut clock: ResMut<Time<Virtual>>,
+    mut time: ResMut<Time>,
+) {
+    if !diagnostics.lineups || camera.is_active {
+        return;
+    }
+    let ready = crate::startup::ready_for_scene(frames);
+    // Keep the first explicit review tick. Real-time previews start at zero
+    // regardless of how long the renderer took to prepare the maps.
+    if !ready || diagnostics.review_step_hz.is_none() {
+        *clock = Time::<Virtual>::from_max_delta(clock.max_delta());
+        *time = clock.as_generic();
+    }
+    camera.is_active = ready;
+}
+
+fn stage_ready(camera: Single<&Camera, With<Camera3d>>) -> bool {
+    camera.is_active
+}
+
 /// Use the same bounded step for pose advancement and jump cues. Spending
 /// a startup stall in one step can cross a whole 100 ms launch window.
 /// Keep explicit review steps and slow software capture deadlines unchanged.
@@ -1065,6 +1121,9 @@ fn lineup(
     if pending.is_empty() {
         let delta = if state.bounded_jump || diagnostics.review_step_hz.is_some() {
             presentation.delta_secs()
+        } else if state.shown.is_none() {
+            // The first real delta includes lighting preparation.
+            0.0
         } else {
             time.delta_secs()
         };

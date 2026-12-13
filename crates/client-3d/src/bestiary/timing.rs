@@ -13,6 +13,7 @@ struct Sample {
     previous: Option<Instant>,
     step_ms: f64,
     held: bool,
+    model_materials: usize,
     family: Option<usize>,
     phases: Vec<Option<f32>>,
 }
@@ -28,9 +29,11 @@ fn sample(
     time: Extract<Res<Time<Virtual>>>,
     lineup: Extract<Res<Lineup>>,
     actors: Extract<Query<&Anim>>,
+    models: Extract<Query<&MeshMaterial3d<crate::surface::ModelMaterial>>>,
     mut sample: ResMut<Sample>,
 ) {
     sample.family = lineup.shown;
+    sample.model_materials = models.iter().len();
     sample.held = time.is_paused();
     sample.step_ms = time.delta().as_secs_f64() * 1000.0;
     sample.phases.clear();
@@ -44,7 +47,7 @@ fn sample(
     }
 }
 
-fn report(mut sample: ResMut<Sample>) {
+fn report(mut sample: ResMut<Sample>, shadows: Res<bevy::pbr::LightKeyCache>) {
     let now = Instant::now();
     let gap = sample
         .previous
@@ -53,6 +56,7 @@ fn report(mut sample: ResMut<Sample>) {
     println!(
         "{}",
         serde_json::json!({
+            "model_materials":sample.model_materials, "shadow_keys":shadows.len(),
             "type":"3d_lineup_frame", "family":sample.family, "gap_ms":gap,
             "step_ms":sample.step_ms, "held":sample.held, "phases":sample.phases,
         })

@@ -2189,6 +2189,12 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(window.child.wait(timeout=180), 0)
         log = window.stdout_path.read_text(encoding="utf-8")
         samples = self.lineup_timings(log)
+        self.assertTrue(samples)
+        self.assertIsNone(samples[0]["family"], "upload environment maps before drawing the lineup")
+        first = next(s for s in samples if s["family"] is not None)
+        self.assertEqual(first["phases"][0], 0)
+        self.assertGreater(first["shadow_keys"], 0, "first pose must have shadow pipelines")
+        self.assertGreater(first["model_materials"], 0, "first pose must use the final model shader")
         self.assertFalse(any(s["held"] for s in samples))
         self.assertTrue(any(s["gap_ms"] for s in samples))
         if "device_type: Cpu" not in log:

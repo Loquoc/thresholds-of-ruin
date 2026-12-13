@@ -3,6 +3,12 @@ use bevy::time::TimeUpdateStrategy;
 use std::time::Duration;
 
 fn lineup_app() -> App {
+    let mut app = lineup_resources();
+    app.add_systems(Update, lineup);
+    app
+}
+
+fn lineup_resources() -> App {
     let mut app = App::new();
     let mut materials = Assets::<StandardMaterial>::default();
     let library = PropLibrary::new(PropMaterials::new(&mut materials));
@@ -18,9 +24,42 @@ fn lineup_app() -> App {
         .insert_resource(library)
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<CaveMaterial>>()
-        .init_resource::<Lineup>()
-        .add_systems(Update, lineup);
+        .init_resource::<Lineup>();
     app
+}
+
+#[test]
+fn lighting_warmup_spends_no_preview_or_review_time() {
+    for hz in [None, Some(50)] {
+        let mut app = lineup_resources();
+        let frames = crate::startup::Presented::default();
+        app.insert_resource(frames.clone())
+            .add_systems(PreUpdate, prepare_lineup_view)
+            .add_systems(Update, lineup.run_if(stage_ready));
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera {
+                is_active: false,
+                ..default()
+            },
+        ));
+        if let Some(rate) = hz {
+            app.world_mut().resource_mut::<Diagnostics>().review_step_hz = hz;
+            app.insert_resource(crate::review_clock::ReviewStep::new(rate).unwrap());
+        }
+        for _ in 0..2 {
+            app.update();
+            assert!(app.world().resource::<Lineup>().shown.is_none());
+            assert_eq!(app.world().resource::<Time>().elapsed(), Duration::ZERO);
+        }
+        frames.record();
+        app.update();
+        let state = app.world().resource::<Lineup>();
+        assert_eq!(state.shown, Some(0));
+        let elapsed = if hz.is_some() { 0.02 } else { 0.0 };
+        assert_eq!(state.elapsed, elapsed);
+        assert_eq!(app.world().resource::<Time>().elapsed_secs(), elapsed);
+    }
 }
 
 #[test]
