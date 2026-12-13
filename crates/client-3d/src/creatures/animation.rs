@@ -392,11 +392,20 @@ pub fn animate(
             }
             continue;
         }
+        // Clothing and loose hair share a close-up boundary. A portrait
+        // shows this same rig at full size regardless of world distance.
+        let distance = if portrait == Some(entity) {
+            0.0
+        } else {
+            eye.map_or(0.0, |eye| eye.distance(at))
+        };
+        let detail = match body {
+            Some(b) if !b.own && distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
+            Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
+            _ => ContactDetail::Surface,
+        };
         let eligible = (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty())
-            && portrait != Some(entity)
-            && body.zip(eye).is_some_and(|(body, eye)| {
-                !body.own && eye.distance_squared(at) > (10.0 * body.height.max(1.0)).powi(2)
-            })
+            && detail != ContactDetail::Surface
             && !placed
             && !moving
             && delta.y.abs() <= 0.001
@@ -482,17 +491,6 @@ pub fn animate(
             },
         );
         if let Some(frame) = hair {
-            // A portrait renders this same rig in close-up regardless of world distance.
-            let distance = if portrait == Some(entity) {
-                0.0
-            } else {
-                eye.map_or(0.0, |eye| eye.distance(root.translation))
-            };
-            let detail = match body {
-                Some(b) if !b.own && distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
-                Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
-                _ => ContactDetail::Surface,
-            };
             wearers.push((rig, frame, distance, detail));
         }
     }

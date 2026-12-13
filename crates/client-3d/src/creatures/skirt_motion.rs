@@ -580,6 +580,15 @@ mod tests {
 
     #[test]
     fn idle_distance_budget_keeps_panels_together_and_rejoins_full_motion() {
+        check_idle_panels(34.);
+    }
+
+    #[test]
+    fn mid_range_idle_panels_reuse_meshes_and_rejoin_motion() {
+        check_idle_panels(14.);
+    }
+
+    fn check_idle_panels(distance: f32) {
         use crate::render_profile::RenderProfile;
         let setup = |pace| {
             let (mut app, root) = rogue_tests::animate_look(look(), 2, |_| Vec3::ZERO);
@@ -590,7 +599,10 @@ mod tests {
             });
             let world = app.world_mut();
             let camera = world
-                .spawn((Camera3d::default(), GlobalTransform::from_xyz(0., 0., 34.)))
+                .spawn((
+                    Camera3d::default(),
+                    GlobalTransform::from_xyz(0., 0., distance),
+                ))
                 .id();
             let label = world.spawn_empty().id();
             let ring = world.spawn_empty().id();

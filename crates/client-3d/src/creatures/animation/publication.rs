@@ -6,7 +6,7 @@ use bevy::prelude::*;
 pub(in crate::creatures) const DISTANT_TOLERANCE: f32 = 0.003;
 
 // Compare against the last published vertices so small changes accumulate.
-// At ten body heights this is a small fraction of a pixel at normal zoom.
+// Beyond six body heights this is subpixel at normal zoom.
 pub(in crate::creatures) fn within_tolerance(
     mesh: &Mesh,
     scale: Vec3,

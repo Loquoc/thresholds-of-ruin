@@ -282,10 +282,10 @@ and stops it on exit. Other options:
   delays. The probes run only for frame statistics and TOR_LINEUP_TIMING=1.
   `hip_fit_frames` counts scheduled fits across `hip_wearer_frames` actor
   samples. The drapes timer includes the hip panel deformation work.
-  Both profiles stagger distant resting NPCs across three frames with a
-  100 ms refresh deadline. Joints still move every frame. The player, nearby
-  figures, portraits, moving actors and dependent robe or apron layers keep
-  full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
+  Beyond six body heights, both profiles stagger idle NPC hip panel
+  fits across three frames with a 100 ms refresh deadline. Joints still
+  move every frame. The player, nearby figures, portraits, moving actors
+  and dependent robe or apron layers keep full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
   `asset_work` totals extracted mesh and image counts and raw vertex, index
   and image bytes over its reported frames. Divide by those frames for means.
   The data excludes padding and does not measure actual bus traffic.
@@ -305,6 +305,8 @@ and stops it on exit. Other options:
   go to the wearers that have waited longest, sooner the nearer they are to the
   camera. Beyond six body heights (minimum six world units), other characters
   keep scalp pins and body-aware lock motion but skip per-face correction.
+  Between solves at the same reduced detail level, locks reuse their
+  last uploaded mesh until any vertex moves more than 0.003 world units.
   Beyond ten body heights (minimum ten units), motion keeps swept contact
   and up to four relaxation passes per lock instead of 48.
   At most one distant fit starts per frame, chosen by wait and proximity.
@@ -431,7 +433,7 @@ including offscreen rigs. These are mesh counts before clipping and exclude
 additional depth and shadow submissions.
 
 In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
-than ten body heights from the camera (at least ten world units). It skips
+than six body heights from the camera (at least six world units). It skips
 at most two consecutive frames and fits again once 100 ms has elapsed.
 The player's cloak, nearby actors, movement, actions and reactions keep
 full-rate fitting. All poses and drape joints still advance every frame.
