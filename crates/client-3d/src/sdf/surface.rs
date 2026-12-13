@@ -16,7 +16,58 @@ pub(super) struct SurfaceVertex {
 
 pub(super) struct Surface {
     pub vertices: Box<[SurfaceVertex]>,
-    pub faces: Box<[[usize; 3]]>,
+    faces: Faces,
+}
+
+enum Faces {
+    Small(Box<[[u16; 3]]>),
+    Large(Box<[[usize; 3]]>),
+}
+
+impl Faces {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Small(faces) => size_of_val(&**faces),
+            Self::Large(faces) => size_of_val(&**faces),
+        }
+    }
+}
+
+impl Surface {
+    // Keep refinement in native indices. Compact only the finished triangles,
+    // which can outlive many builders in the shared surface cache.
+    pub(super) fn new(vertices: Vec<SurfaceVertex>, faces: Vec<[usize; 3]>) -> Self {
+        let faces = if vertices.len() <= usize::from(u16::MAX) + 1 {
+            Faces::Small(
+                faces
+                    .into_iter()
+                    .map(|tri| {
+                        tri.map(|i| {
+                            debug_assert!(i < vertices.len());
+                            i as u16
+                        })
+                    })
+                    .collect(),
+            )
+        } else {
+            Faces::Large(faces.into_boxed_slice())
+        };
+        Self {
+            vertices: vertices.into_boxed_slice(),
+            faces,
+        }
+    }
+
+    pub(super) fn triangles(&self) -> impl Iterator<Item = [usize; 3]> + '_ {
+        let (small, large): (&[[u16; 3]], &[[usize; 3]]) = match &self.faces {
+            Faces::Small(faces) => (faces, &[]),
+            Faces::Large(faces) => (&[], faces),
+        };
+        small
+            .iter()
+            .map(|tri| tri.map(usize::from))
+            .chain(large.iter().copied())
+    }
 }
 
 // Use complete ordered bit patterns. Neither a part name nor a digest can
@@ -95,9 +146,8 @@ impl Recent {
     }
 
     fn store(&mut self, key: Key, surface: Arc<Surface>, limit: usize) {
-        let bytes =
-            size_of_val(&*key.0) + size_of_val(&*surface.vertices) + size_of_val(&*surface.faces);
-        if bytes > limit || surface.faces.is_empty() {
+        let bytes = size_of_val(&*key.0) + size_of_val(&*surface.vertices) + surface.faces.bytes();
+        if bytes > limit || surface.faces.bytes() == 0 {
             return;
         }
         while self.bytes + bytes > limit || self.entries.len() >= 128 {
@@ -257,6 +307,26 @@ mod tests {
         };
         child.steps.push(Step::Inflate(0.001));
         assert!(key != Key::new(&sculpt, min, max, sampling));
+    }
+
+    #[test]
+    fn surface_budget_tracks_index_width_without_changing_winding() {
+        let vertex = SurfaceVertex {
+            position: Vec3::ZERO,
+            normal: Vec3::Y,
+            shade: 1.0,
+        };
+        for (last, width) in [(65535, 2), (65536, std::mem::size_of::<usize>())] {
+            let faces = [[last, 1, 0], [0, last - 1, last]];
+            let surface = Arc::new(Surface::new(vec![vertex; last + 1], faces.to_vec()));
+            assert!(surface.triangles().eq(faces));
+            let mut recent = Recent::default();
+            let limit = 4 + size_of_val(&*surface.vertices) + 6 * width;
+            recent.store(Key(Box::new([0])), surface.clone(), limit - 1);
+            assert_eq!(recent.bytes, 0);
+            recent.store(Key(Box::new([0])), surface, limit);
+            assert_eq!(recent.bytes, limit);
+        }
     }
 
     #[test]

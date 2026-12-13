@@ -595,7 +595,7 @@ impl Sculpt {
             .iter()
             .map(|v| paint(v.position, v.normal))
             .collect();
-        for &indices in &surface.faces {
+        for indices in surface.triangles() {
             let tri = indices.map(|index| surface.vertices[index]);
             if let Some(region) = coverage {
                 let input = tri.map(|v| partition::Vertex {
@@ -973,10 +973,7 @@ impl Sculpt {
                 elapsed.as_secs_f64() * 1000.0,
             );
         }
-        Surface {
-            vertices: vertex.into_boxed_slice(),
-            faces: faces.into_boxed_slice(),
-        }
+        Surface::new(vertex, faces)
     }
 }
 
