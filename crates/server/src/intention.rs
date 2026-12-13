@@ -548,7 +548,7 @@ impl Engine {
         journey: &EntryId,
         ordinal: u64,
         step: tor_simulation::TravelStep,
-    ) -> Result<CommandResult, TravelAdmissionFailure> {
+    ) -> Result<CommandResult, Failure> {
         self.admit_travel_inner(actor, journey, ordinal, step, None)
     }
 
@@ -559,11 +559,11 @@ impl Engine {
         ordinal: u64,
         step: tor_simulation::TravelStep,
         recorded_id: Option<EntryId>,
-    ) -> Result<CommandResult, TravelAdmissionFailure> {
+    ) -> Result<CommandResult, Failure> {
         let unavailable = || Failure::new(ErrorCode::InvalidAction, "Journey step is unavailable");
         let source = self.history_index.find(journey).ok_or_else(unavailable)?;
         let root = &self.archive.records[source].entry;
-        let previous = match self.history_index.latest_travel_step(journey) {
+        let previous = match self.history_index.latest_travel_boundary(journey) {
             None => None,
             Some(position) => {
                 let admitted = &self.archive.records[position].entry;
@@ -578,20 +578,36 @@ impl Engine {
         if !valid_travel_link(root, previous, actor, self.branch(), ordinal)
             || self.next_actor() != Some(actor)
         {
-            return Err(unavailable().into());
+            return Err(unavailable());
         }
         let mut candidate = self.capture_command_candidate(None);
-        let intention = candidate
+        let Some(Action::Move { direction }) =
+            adapt::recorded_action(tor_simulation::Action::Move(step.direction))
+        else {
+            return Err(unavailable());
+        };
+        let content = match candidate
             .game
             .admit_travel_intention(SimActor(actor.0), step)
-            .map_err(|error| TravelAdmissionFailure {
-                failure: unavailable(),
-                obstruction: (error == tor_simulation::GameError::TravelBlockedByClosedDoor
-                    && recorded_id.is_none())
-                .then_some(tor_protocol::TravelObstruction::ClosedDoor),
-            })?;
-        let action = adapt::recorded_action(tor_simulation::Action::Move(step.direction))
-            .ok_or_else(unavailable)?;
+        {
+            Ok(intention) => JournalContent::TravelIntentionAdmitted {
+                intention,
+                journey: journey.clone(),
+                step: ordinal,
+                action: Action::Move { direction },
+                destination: step.destination,
+            },
+            Err(tor_simulation::GameError::TravelBlockedByClosedDoor) => {
+                JournalContent::TravelStopped {
+                    journey: journey.clone(),
+                    step: ordinal,
+                    direction,
+                    destination: step.destination,
+                    obstruction: tor_protocol::TravelObstruction::ClosedDoor,
+                }
+            }
+            Err(_) => return Err(unavailable()),
+        };
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
@@ -603,16 +619,9 @@ impl Engine {
                 component: "scheduler".into(),
             },
             audience: Audience::Private,
-            content: JournalContent::TravelIntentionAdmitted {
-                intention,
-                journey: journey.clone(),
-                step: ordinal,
-                action,
-                destination: step.destination,
-            },
+            content,
         };
         self.commit_candidate(candidate, entry, None, None)
-            .map_err(Into::into)
     }
 
     /// Settle a pending journey step without permitting manual human resumption.

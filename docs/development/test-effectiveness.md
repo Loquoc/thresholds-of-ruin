@@ -147,6 +147,12 @@ to stop the command chain without starting an attack. A scripted possible
 obstruction also keeps its no-pickup check; generic Blocked carries no
 evidence that identifies the blocker.
 
+The same ordinary journey reproduced a second defect: the correct live
+reason was missing from History. The real Text process now checks the
+traveler and spectator before and after restarting. The server regression
+also checks handoff and storage refusal, and rejects altered journey IDs,
+step ordinals, directions, and destinations in both recovery modes.
+
 ## Duplicate natural bite prose in the two Text modes
 
 Three fixed real-process cases failed in both scripted and Adventure Text:

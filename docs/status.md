@@ -22,12 +22,15 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **93**, save format **96**, scenario format **38**,
+**Current formats:** protocol **93**, save format **97**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
 Unsupported identities are rejected rather than migrated. Protocol 93 carries
 plain combat wording for witnesses who could perceive both combatants, without
 exposing private contact effects. Visual effects remain independent. Save format
-96 keeps only applicable, character-known facts in committed item labels.
+97 retains the private History reason when a closed door stops an accepted
+Travel journey before its next step. Finish existing format-96 games with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/8c47dad9ddb27638f833d51020e6163a7b2dd371/README.md#play-from-source).
+Format 96 keeps only applicable, character-known facts in committed item labels.
 Finish existing format-95 games with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/81722d78b48e4e4d66b9fe5465707860e54dc33d/README.md#play-from-source).
 Format 95 introduced character-owned charge certainty and committed bite

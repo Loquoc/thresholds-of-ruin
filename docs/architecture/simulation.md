@@ -355,6 +355,14 @@ seen actors; changes while waiting can end the journey. Arrival, a blocked move,
 displacement or damage can stop it after execution. Only the server ends travel;
 client playback skip does not cancel it. See [travel](../reference/movement.md).
 
+A verified closed door can also stop an accepted journey before its next step
+is admitted. The server commits the perceived obstruction as the terminal
+result for that journey, without creating a move, spending a turn, or advancing
+the route. The live Travel message and the character's History use that
+committed reason. A different authorized controller of the same character can
+read it in History; spectators and other characters cannot. Save recovery
+retains the reason, not the active journey.
+
 Action or travel requests during an active journey reject with `actor_busy`.
 Queries and other eligible metadata commands run at the next boundary. Wizard
 changes stop journeys with `world_changed`; release/disconnect stop them with

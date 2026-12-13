@@ -607,6 +607,17 @@ pub enum JournalContent {
         action: Action,
         destination: tor_world::Location,
     },
+    /// A perceived obstruction ended an accepted journey before its next
+    /// step could be admitted. This is not an intention or a move.
+    TravelStopped {
+        #[serde(with = "crate::storage::schema::entry_ref")]
+        journey: EntryId,
+        step: u64,
+        #[serde(with = "crate::storage::schema::Direction")]
+        direction: Direction,
+        destination: tor_world::Location,
+        obstruction: tor_protocol::TravelObstruction,
+    },
     /// A private pickup bound to the immediately preceding committed move.
     AutomaticPickupAdmitted {
         intention: tor_simulation::IntentionId,
@@ -746,6 +757,7 @@ impl JournalContent {
             Self::IntentionAdmitted { .. }
             | Self::AutonomousIntentionAdmitted { .. }
             | Self::TravelIntentionAdmitted { .. }
+            | Self::TravelStopped { .. }
             | Self::AutomaticPickupAdmitted { .. }
             | Self::IntentionFailed { .. }
             | Self::IntentionContinuationFailed { .. }
