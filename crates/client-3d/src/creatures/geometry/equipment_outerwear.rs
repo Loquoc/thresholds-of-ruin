@@ -355,7 +355,7 @@ fn cloak_medallion(metal: &mut Builder, anchor: Vec3, gold: Vec3) {
     use super::super::anatomy::HIP_SCALE;
     let at = anchor - Vec3::Z * 0.008;
     let inside = (at + Vec3::Z * 0.004) / HIP_SCALE;
-    let back = (at + Vec3::Z * 0.009) / HIP_SCALE;
+    let back = (at + Vec3::Z * 0.014) / HIP_SCALE;
     let boss = (at - Vec3::Z * 0.007) / HIP_SCALE;
     let ring = |i: usize| {
         let (sin, cos) = (i as f32 * TAU / 16.0).sin_cos();
@@ -363,7 +363,7 @@ fn cloak_medallion(metal: &mut Builder, anchor: Vec3, gold: Vec3) {
         // Eight stamped rays share the rim vertices and need no overlay mesh.
         let radius = if i & 1 == 0 { 0.020 } else { 0.012 };
         [
-            (at + radial * 0.022 + Vec3::Z * 0.009) / HIP_SCALE,
+            (at + radial * 0.022 + Vec3::Z * 0.014) / HIP_SCALE,
             (at + radial * 0.024) / HIP_SCALE,
             (at + radial * radius - Vec3::Z * 0.003) / HIP_SCALE,
         ]

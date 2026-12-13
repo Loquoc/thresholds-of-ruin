@@ -127,12 +127,23 @@ pub(super) struct Recipe {
 
 impl Recipe {
     pub fn new(body: HumanoidBody, exterior: Vec3, lining: Vec3, ragged: bool) -> Self {
-        let shoulders = 0.205 * body.shoulders * body.build * anatomy::HIP_SCALE.x;
         // The upper back has the same supports in the existing fitted torso
         // layers. Leather's ease keeps this yoke just above the cloth beneath.
         let support = geometry::torso_shape(body, Some(geometry::TorsoMaterial::Leather), false);
-        let mut recipe = Self {
-            shoulders,
+        let mut recipe = Self::with_support(body, exterior, lining, ragged, support);
+        recipe.reserve_back_layer(0.0);
+        recipe
+    }
+
+    fn with_support(
+        body: HumanoidBody,
+        exterior: Vec3,
+        lining: Vec3,
+        ragged: bool,
+        support: crate::sdf::Sculpt,
+    ) -> Self {
+        Self {
+            shoulders: 0.205 * body.shoulders * body.build * anatomy::HIP_SCALE.x,
             yoke: Vec2::new(
                 0.25 * body.shoulders * body.build + 0.115 * body.build,
                 0.17 * body.build,
@@ -156,9 +167,7 @@ impl Recipe {
             scene: None,
             contact_surface: None,
             head_contact_surface: None,
-        };
-        recipe.reserve_back_layer(0.0);
-        recipe
+        }
     }
 
     /// Actual rendered arm, sleeve and pauldron profiles, in torso query space.

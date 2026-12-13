@@ -421,6 +421,7 @@ impl FittedStrap {
 
     /// Horizontal closures have no unique height crossing. Locate their
     /// fittings across the chest with the same sampled frame as a baldric.
+    #[cfg(test)]
     pub fn at_x(&self, x: f32) -> Option<StrapAttachment> {
         self.at_coordinate(x, |p| p.x)
     }

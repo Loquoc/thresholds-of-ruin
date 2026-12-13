@@ -121,6 +121,16 @@ impl Figure {
         }))
     }
 
+    // Shoulder coverage on a bodice does not imply an actual strap mesh.
+    fn has_cloak_harness(&self) -> bool {
+        self.outfit.baldric.is_some()
+            || matches!(
+                self.outfit.torso_ornament,
+                Some(TorsoOrnament::RivetedVest { .. } | TorsoOrnament::Harness { .. })
+            )
+            || matches!(self.outfit.bodice.straps, Straps::Panels { .. })
+    }
+
     pub(super) fn bare_shoulders(&self) -> bool {
         self.bare_arms && self.look.equipment.shirt.is_none()
     }
@@ -1399,8 +1409,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         if matches!(
             kind.recipe().cut,
             super::outfit::outerwear::OuterwearCut::Drape(_)
-        ) && (outfit.baldric.is_some()
-            || (bare_shoulders && outfit.bodice.straps == Straps::Shoulders))
+        ) && figure.has_cloak_harness()
         {
             equipment_outerwear::emit_cloak_harness(p, body, &support, true);
         } else {
@@ -2610,7 +2619,8 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     body,
                     style,
                     pattern,
-                    &figure.outerwear_support(),
+                    figure.outerwear_support(),
+                    matches!(outfit.head, super::outfit::Headwear::Hood { .. }),
                 );
                 kit.cloak(torso, recipe);
                 return;
@@ -2877,6 +2887,20 @@ mod retained_layer_tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn cloak_reuses_visible_harnesses_and_keeps_straps_on_plain_bodices() {
+        for model in [CreatureModel::Troll, CreatureModel::Hobgoblin] {
+            let mut look = Look::of(model, 17);
+            look.equipment.select("opera-cloak").unwrap();
+            let mut figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            assert!(figure.has_cloak_harness(), "{model:?}");
+            figure.outfit.baldric = None;
+            figure.outfit.torso_ornament = None;
+            figure.outfit.bodice.straps = Straps::Shoulders;
+            assert!(!figure.has_cloak_harness());
         }
     }
 

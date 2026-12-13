@@ -1646,6 +1646,10 @@ class Native3DProcesses(ProcessTestCase):
         self.check_layered_collar(["hawaiian-shirt", "leather-cloak"])
 
     @model_generation.local
+    def test_short_mantelet_stays_narrow_over_plate(self):
+        self.check_layered_collar(["plate-mail", "coarse-mantelet"])
+
+    @model_generation.local
     def test_plate_cope_keeps_attachment_through_strike(self):
         self.check_layered_collar(["plate-mail", "ornamental-cope"])
 
@@ -1689,6 +1693,8 @@ class Native3DProcesses(ProcessTestCase):
             self.assertLess(panel["top_max_z"], -0.1)
             self.assertTrue(0.14 < panel["anchor_width"] < 0.26)
             self.assertGreater(panel["hem_width"], 2 * panel["anchor_width"])
+            if "coarse-mantelet" in equipment:
+                self.assertLess(panel["hem_width"], 3 * panel["anchor_width"])
             if shot["name"] == "rest":
                 rest = panel["hem"]
             elif shot["name"] == "walk":

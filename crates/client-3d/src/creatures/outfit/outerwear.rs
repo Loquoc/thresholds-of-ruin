@@ -216,8 +216,7 @@ impl OuterwearAppearance {
                         r.trim = gold;
                     }
                     Self::SlipperyCloak => {
-                        r.cloth = Vec3::new(0.55, 0.34, 0.07);
-                        r.hood = OuterwearHood::Lowered;
+                        r.cloth = Vec3::new(0.78, 0.48, 0.09);
                         r.fastening = DoubleBuckle;
                         r.satin = true;
                     }
@@ -317,6 +316,10 @@ mod tests {
         assert_eq!(
             OuterwearAppearance::HoodedCloak.recipe().hood,
             OuterwearHood::Raised
+        );
+        assert_eq!(
+            OuterwearAppearance::SlipperyCloak.recipe().hood,
+            OuterwearHood::None
         );
         assert!(OuterwearAppearance::OrnamentalCope.recipe().embroidered);
     }
