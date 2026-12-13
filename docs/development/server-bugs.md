@@ -319,6 +319,31 @@ reached their expected next decision on the fixed server.
 
 ## Investigated reports
 
+### A held adventurer's melee failed after a flytrap Clutch
+
+The Rogue tuning notes recorded that an adventurer's AI basic melee against
+an adjacent venus flytrap failed execution with `InvalidPlan` when the
+flytrap's Clutch resolved first in the same turn, and that the rollback made
+the same choice repeat. The encounter study's arena counts such a failure as
+a lost turn, so that defect never rejected a study encounter.
+
+**This no longer reproduces.** On December 13, 2026, the study's own flytrap
+packages ran under `tor-arena --all-ai --timeline`, forward and mirrored:
+
+- seeds 0–999 on `2f3e4536`, which journals each AI turn as one record:
+  2,000 encounters, no failed AI turn;
+- seeds 0–39 on `2e852ea`, before that change: 80 encounters, none.
+
+Seeds 0–49 gave identical counts on both builds. Across those 100 encounters,
+the adventurer took 194 turns in which a Clutch resolved before its own
+action. 118 of those Clutches applied a hold, and every one of the 194 turns
+went on to start the basic melee. The fix predates the repository's imported
+history, so its commit cannot be identified.
+`test_rogue_encounter_study.EncounterProcess.test_a_held_adventurer_attacks_after_the_clutch_resolves_first`
+pins this boundary: over seeds 0–3 in both orientations, it requires a turn
+in which a held adventurer attacks after the Clutch and no failed AI turn.
+The arena's lost-turn rule remains as general protection.
+
 ### Concurrent Rogue campaigns lost their local connections
 
 On Windows on December 7, 2026, local bot clients on several independent

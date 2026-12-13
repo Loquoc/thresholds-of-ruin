@@ -254,12 +254,13 @@ player is already confused and grants no immunity afterwards, so `rogue.confused
 extends and has no expiry protection; with `keep` and 400 protected ticks, the
 medusa confused at about half Rogue's rate.
 
-Open engine defect: a held adventurer's AI basic-melee plan against an adjacent
-flytrap fails execution with `InvalidPlan` when the flytrap's Clutch resolves
-first, and the rollback makes the same choice repeat. The arena behavior above
-keeps flytrap encounters measurable; AI turn execution needs its own fix. Since
-archive v98 the failed turn discards its admission and pauses autonomy rather
-than retrying the same queued choice.
+Resolved engine defect: a held adventurer's AI basic melee against an adjacent
+flytrap once failed with `InvalidPlan` when the flytrap's Clutch resolved first.
+It no longer reproduces in 2,000 study encounters. A process test now requires
+a held adventurer to attack after the Clutch with no failed turn; see the
+[server bug register](../development/server-bugs.md#a-held-adventurers-melee-failed-after-a-flytrap-clutch).
+Since archive v98 a failed AI turn discards its admission and pauses autonomy
+rather than retrying the same queued choice.
 
 ## Layer 2: run-shape targets
 
