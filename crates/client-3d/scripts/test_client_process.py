@@ -2889,7 +2889,10 @@ class Native3DProcesses(ProcessTestCase):
             "embers" in item["name"] for item in frame["inventory"]))
         frame = tap(action(frame, "embers: Zap"), lambda frame: frame["aiming"] is not None)
         self.assertFalse(frame["panel_open"], "aiming hands the direction to the map")
-        tap("d", lambda frame: frame["aiming"] is None)
+        # D opens the inventory. Right is the camera-relative movement key.
+        resolved = tap("Right", lambda frame: frame["aiming"] is None)
+        self.assertFalse(resolved["panel_open"])
+        self.assertEqual(resolved["foot_cell"], foot, "choosing a direction must not walk")
         _, observed = self.client(token=SPECTATOR_TOKEN, observe=True)
         view = observed["state"]["observation"]
         wands = [row for row in view["inventory"] if row["class"] == "wand"]

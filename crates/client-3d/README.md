@@ -632,9 +632,10 @@ Objects:
   All, Gear and Usable filter carried items; Usable follows disclosed use
   capabilities. Arrows select items locally. Ctrl+F or the search field captures
   typing for a name search of at most 64 Unicode characters. Enter or the first
-  Esc leaves search; another Esc closes inventory. WASD still moves while browsing
-  outside search. The wheel scrolls inventory under the pointer without zooming the
-  world. Number-key item actions retain their original plan order through filters.
+  Esc leaves search and another Esc closes inventory. D opens the all-items filter.
+  The wheel scrolls inventory under the pointer without zooming the world.
+  While the pack is open, number keys follow its action order through filters.
+  Closing it returns the number keys to the world hotbar.
 - F6 opens Equipment. Its slots come from the server's disclosed anatomy, with
   repeated slot kinds kept separate. Select carried gear to compare remembered
   properties with an equipped item; click a matching slot to choose the comparison.
