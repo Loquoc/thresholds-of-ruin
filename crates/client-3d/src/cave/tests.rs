@@ -131,7 +131,10 @@ fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
             ),
         ];
         let mesh = rock.finish().unwrap();
-        assert_eq!(mesh.primitive_topology(), PrimitiveTopology::TriangleList);
+        assert_eq!(
+            mesh.primitive_topology(),
+            bevy::render::mesh::PrimitiveTopology::TriangleList
+        );
         assert_eq!(mesh.count_vertices(), 6);
         for (attribute, expected) in corners {
             assert_eq!(
@@ -334,6 +337,16 @@ fn current_unlit_and_memory_have_distinct_mesh_coverage_and_neither_glows() {
         .expect("positive crystal control");
     let lit = cave(key, true, true, true).build(IVec3::ZERO);
     assert!(lit.crystals.iter().any(Option::is_some));
+    for mesh in lit.crystals.iter().flatten() {
+        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL));
+        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR));
+        assert!(!mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0));
+        assert!(!mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1));
+        assert_eq!(mesh.get_vertex_buffer_size(), mesh.count_vertices() * 40);
+    }
+    let rock = lit.rock.as_ref().unwrap();
+    assert!(rock.contains_attribute(Mesh::ATTRIBUTE_UV_0));
+    assert!(rock.contains_attribute(Mesh::ATTRIBUTE_UV_1));
     for (seen, lit, above_lit, coverage) in [(true, false, false, 0.5), (false, true, false, 0.0)] {
         let built = cave(key, seen, lit, above_lit).build(IVec3::ZERO);
         assert!(built.lights.is_empty());

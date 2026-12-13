@@ -12,10 +12,9 @@ use bevy::{
     render::{
         mesh::{
             skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
-            Indices, MeshAabb, PrimitiveTopology, VertexAttributeValues,
+            Indices, MeshAabb, VertexAttributeValues,
         },
         primitives::Aabb,
-        render_asset::RenderAssetUsages,
     },
 };
 use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
@@ -3068,14 +3067,8 @@ impl Builder {
         let indices = compact_indices(indices, unique_count);
         let reuse_ms = started
             .map(|time| time.elapsed().as_secs_f64() * 1000.0 - color_done_ms.unwrap_or(0.0));
-        let mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
-        .with_inserted_indices(indices);
+        let mesh = crate::graphics::painted_triangles(self.positions, self.normals, self.colors)
+            .with_inserted_indices(indices);
         if let Some(started) = started {
             let total_ms = started.elapsed().as_secs_f64() * 1000.0;
             eprintln!(

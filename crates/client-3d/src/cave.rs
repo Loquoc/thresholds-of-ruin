@@ -15,8 +15,7 @@ use bevy::{
     },
     prelude::*,
     render::{
-        mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
-        render_asset::RenderAssetUsages,
+        mesh::MeshVertexBufferLayoutRef,
         render_resource::{
             AsBindGroup, FragmentState, RenderPipelineDescriptor, ShaderDefVal, ShaderRef,
             SpecializedMeshPipelineError,
@@ -2145,7 +2144,7 @@ impl CaveWorld {
             rock,
             styled_rock,
             mixed_rock,
-            crystals: crystals.map(Builder::finish),
+            crystals: crystals.map(Builder::finish_crystals),
             lights,
         }
     }
@@ -4758,6 +4757,12 @@ impl Builder {
         self.tri_shaded(p, [1.0; 3], dim);
     }
 
+    // Emissive StandardMaterial uses neither rock cutaway owners nor biome weights.
+    fn finish_crystals(self) -> Option<Mesh> {
+        (!self.positions.is_empty())
+            .then(|| crate::graphics::painted_triangles(self.positions, self.normals, self.colors))
+    }
+
     fn finish(self) -> Option<Mesh> {
         self.finish_smoothed(0.0)
     }
@@ -4808,14 +4813,9 @@ impl Builder {
         // Every triangle already owns three consecutive corners. Drawing them
         // directly avoids allocating and uploading an identity index buffer.
         let count = self.positions.len();
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners);
+        let mut mesh =
+            crate::graphics::painted_triangles(self.positions, self.normals, self.colors)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners);
         // Always emit ATTRIBUTE_UV_1 so unmixed and mixed cave meshes share one
         // GPU pipeline layout (avoiding a duplicate full cave.wgsl compile).
         let mix_uvs = if self.track_mix_uv && !self.mix_uvs.is_empty() {
