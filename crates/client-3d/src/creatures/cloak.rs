@@ -463,6 +463,25 @@ fn profile_direction(at: Vec3, coefficient: Vec2) -> Vec3 {
     at.with_y(0.0).normalize_or(Vec3::NEG_Z) * coefficient.x + Vec3::Y * coefficient.y
 }
 
+const MAX_BODY_STEP: f32 = 0.02;
+
+/// Keep the original sequence of floating-point steps. A query known to be
+/// farther than the reserve plus one maximum step always takes that step.
+fn fit_body_in_box(
+    at: Vec3,
+    axis: Vec3,
+    bounds: Option<(Vec3, Vec3)>,
+    distance: &impl Fn(Vec3) -> f32,
+) -> Vec3 {
+    fit_profile_body(at, axis, &|p| {
+        if bounds.is_some_and(|(lo, hi)| p.cmplt(lo).any() || p.cmpgt(hi).any()) {
+            f32::INFINITY
+        } else {
+            distance(p)
+        }
+    })
+}
+
 fn fit_profile_body(at: Vec3, axis: Vec3, distance: &impl Fn(Vec3) -> f32) -> Vec3 {
     // Trace inward from a known remote point along the SAME fixed axis used
     // by layer seating and certification. Keep the previous body's gap.
@@ -478,7 +497,7 @@ fn fit_profile_body(at: Vec3, axis: Vec3, distance: &impl Fn(Vec3) -> f32) -> Ve
         if gap <= 0.0002 {
             return probe;
         }
-        travel -= gap.clamp(0.002, 0.02);
+        travel -= gap.clamp(0.002, MAX_BODY_STEP);
     }
     at
 }
@@ -1271,6 +1290,14 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
         shoulder_profile,
         ..
     } = cloak;
+    // Only the mesh-contact path queries the torso alone. The cylinder
+    // path must still test limbs even where the torso cannot contribute.
+    let bounds = mesh_contact.as_ref().and_then(|_| {
+        scene
+            .as_ref()?
+            .body
+            .sublevel_bounds((LAYER_GAP + 0.010).max(0.025) + MAX_BODY_STEP)
+    });
     let place_row = |row: usize, points: &mut [Vec3]| {
         let swing = row_swing(&bindings[row], rotation);
         for (column, point) in points.iter_mut().enumerate() {
@@ -1312,7 +1339,7 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
                         || contact_axis(i, at.with_y(0.0).normalize_or(Vec3::NEG_Z)),
                         |&coefficient| profile_direction(at, coefficient),
                     );
-                    let body_fit = fit_profile_body(at, axis, &|p| scene.body.distance(p));
+                    let body_fit = fit_body_in_box(at, axis, bounds, &|p| scene.body.distance(p));
                     surface.outside_point(body_fit, axis).unwrap_or(body_fit)
                 } else {
                     let axis = shoulder_profile.get(i).map_or_else(
@@ -6521,6 +6548,42 @@ mod tests {
         ];
         assert!(clipped_support(obstacle, Vec3::Y, &[(Vec3::NEG_Y, -initial.1)]).is_none());
         assert!(clipped_support(obstacle, Vec3::Y, &[(Vec3::NEG_Y, -grown.1)]).is_some());
+    }
+
+    #[test]
+    fn bounded_body_march_matches_every_step_at_the_contact_and_skips_remote_queries() {
+        use std::cell::Cell;
+        let mut body = crate::sdf::Sculpt::default();
+        body.add(
+            crate::sdf::Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.22, 0.45, 0.16)),
+            0.0,
+        );
+        let bounds = body.sublevel_bounds(LAYER_GAP + 0.010 + MAX_BODY_STEP);
+        let old = Cell::new(0);
+        let new = Cell::new(0);
+        for axis in [
+            Vec3::X,
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::new(-0.2, 0.7, 0.5).normalize(),
+        ] {
+            for i in 0..30 {
+                let at = Vec3::new(0.005, 0.02, -0.01) * i as f32;
+                let expected = fit_profile_body(at, axis, &|p| {
+                    old.set(old.get() + 1);
+                    body.distance(p)
+                });
+                let fitted = fit_body_in_box(at, axis, bounds, &|p| {
+                    new.set(new.get() + 1);
+                    body.distance(p)
+                });
+                assert_eq!(
+                    expected.to_array().map(f32::to_bits),
+                    fitted.to_array().map(f32::to_bits)
+                );
+            }
+        }
+        assert!(new.get() * 3 < old.get());
     }
 
     #[test]
