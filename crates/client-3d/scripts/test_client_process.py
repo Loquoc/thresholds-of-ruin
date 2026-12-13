@@ -2098,6 +2098,20 @@ class Native3DProcesses(ProcessTestCase):
                 native("Escape", False)
 
     @model_generation.local
+    def test_close_crowd_skips_unreachable_far_shadows(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",
+            "--save-root", self.directory / "close-saves", "--seed", "7", "--distance", "8.5", "--frame-stats", "2",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "full"})
+        report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=240)
+        self.assertEqual(window.child.wait(timeout=40), 0)
+        self.assertGreater(report["frustum_creatures"]["min"], 0)
+        near, _, far = report["directional_casters"]
+        self.assertGreater(near, 0)
+        self.assertEqual(far, 0)
+
+    @model_generation.local
     def test_two_cascades_keep_the_whole_crowd(self):
         report = self.hundred_crowd_stats(profile="full,cascades=2")
         detail = report["mesh_detail"]

@@ -62,6 +62,7 @@ mod playback;
 mod scene;
 mod screen;
 mod settings;
+mod shadow_slices;
 use camera::{follow_actors, input, rig_camera, torch_flicker, update_cave_params};
 use scene::{animate_props, react, receive, stand, studio_lights, tend_the_dead};
 
@@ -599,6 +600,12 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             boredom,
             cursor::update,
         ),
+    )
+    .add_systems(
+        PostUpdate,
+        shadow_slices::trim
+            .after(bevy::light::SimulationLightSystems::CheckLightVisibility)
+            .before(bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
     )
     .add_systems(
         PostUpdate,
