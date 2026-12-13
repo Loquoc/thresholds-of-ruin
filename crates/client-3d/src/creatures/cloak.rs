@@ -4726,39 +4726,86 @@ mod tests {
         points.iter().map(|p| Vec3::from_array(*p)).collect()
     }
 
-    fn rendered_head_surface(world: &World, rig: &Rig, meshes: &Assets<Mesh>) -> LayerSurface {
+    /// Walk the emitted meshes independently of contact extraction. The
+    /// swinging locks follow their own rig. Keep the fitted scalp, ears,
+    /// accessories and every other rigid descendant in the head check.
+    fn rendered_head_parts(
+        world: &World,
+        rig: &Rig,
+        meshes: &Assets<Mesh>,
+    ) -> (LayerSurface, Vec<[Vec3; 3]>) {
         let head = rig.joint(J::Head).expect("head joint");
         let frame = world.get::<Transform>(head).unwrap().compute_affine();
-        let mut stack = vec![(head, frame)];
-        let mut triangles = Vec::new();
-        while let Some((entity, to_torso)) = stack.pop() {
+        let mut stack = vec![(head, frame, false)];
+        let mut rigid = Vec::new();
+        let mut loose = Vec::new();
+        while let Some((entity, to_torso, hanging)) = stack.pop() {
             if let Some(mesh) = world.get::<Mesh3d>(entity).and_then(|m| meshes.get(&m.0)) {
                 let vertices = positions(mesh);
-                if let Some(indices) = mesh.indices() {
-                    let indices: Vec<_> = indices.iter().collect();
-                    triangles.extend(
-                        indices
-                            .as_chunks::<3>()
-                            .0
-                            .iter()
-                            .map(|face| face.map(|i| to_torso.transform_point3(vertices[i]))),
-                    );
-                }
+                let indices: Vec<_> = mesh
+                    .indices()
+                    .map(|i| i.iter().collect())
+                    .unwrap_or_else(|| (0..vertices.len()).collect());
+                let triangles = if hanging { &mut loose } else { &mut rigid };
+                triangles.extend(
+                    indices
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|face| face.map(|i| to_torso.transform_point3(vertices[i]))),
+                );
             }
             if let Some(children) = world.get::<Children>(entity) {
                 for child in children.iter() {
                     let local = world
                         .get::<Transform>(child)
                         .map_or(Affine3A::IDENTITY, |t| t.compute_affine());
-                    stack.push((child, to_torso * local));
+                    let hair = rig.hair.as_ref().is_some_and(|h| h.entity == child);
+                    stack.push((child, to_torso * local, hanging || hair));
                 }
             }
         }
-        assert!(
-            !triangles.is_empty(),
-            "actual head/neck meshes must be present"
-        );
-        LayerSurface::from_triangles(triangles)
+        assert!(!rigid.is_empty(), "actual head/neck meshes must be present");
+        if !rig.cloth_head_contacts.is_empty() {
+            assert_eq!(
+                rigid.len(),
+                rig.cloth_head_contacts
+                    .iter()
+                    .map(|p| p.retained_triangle_count())
+                    .sum::<usize>()
+            );
+        }
+        (LayerSurface::from_triangles(rigid), loose)
+    }
+
+    #[test]
+    fn independent_head_clearance_keeps_the_scalp_and_separates_swinging_locks() {
+        let mut equipment = Equipment::default();
+        equipment.select("plate-mail").unwrap();
+        equipment.select("ornamental-cope").unwrap();
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            17,
+            Some(Variant {
+                woman: true,
+                build: 2,
+                ..default()
+            }),
+        )
+        .equipped(equipment);
+        let (world, rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+        let hair = rig.hair.as_ref().expect("loose hair fixture");
+        assert!(rig
+            .drapes
+            .iter()
+            .any(|(e, d)| *e == hair.entity && matches!(d, Drape::Hair)));
+        let (head, locks) = rendered_head_parts(&world, &rig, &meshes);
+        assert!(!locks.is_empty() && !rig.cloth_head_contacts.is_empty());
+        let p = Vec3::new(-0.103242785, 0.6033572, 0.1313267);
+        let rigid = rendered_clearance_checked(&head, p, true);
+        let loose = rendered_clearance_checked(&LayerSurface::from_triangles(locks), p, true);
+        eprintln!("cope clearance at previous failure: rigid={rigid} hair={loose}");
+        assert!(rigid > 0.001);
     }
 
     fn assert_supported_attachment_clear(
@@ -8648,7 +8695,7 @@ mod tests {
                 "must reproduce the captured rearward wind-up, not a forward strike: {hand:?}"
             );
             let meshes = world.resource::<Assets<Mesh>>();
-            let head_surface = rendered_head_surface(&world, rig, meshes);
+            let (head_surface, _) = rendered_head_parts(&world, rig, meshes);
             for cloak in &rig.cloaks {
                 eprintln!(
                     "tick93 cloth diagnostics: {}",
@@ -8755,7 +8802,7 @@ mod tests {
             serde_json::json!({"actor":"ornamental-cope+plate-mail","fixture":"posed_cope","stage":"spawn"}),
         );
         let (world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
-        let head_surface = rendered_head_surface(&world, &rig, &meshes);
+        let (head_surface, _) = rendered_head_parts(&world, &rig, &meshes);
         assert_eq!(
             rig.visual_contacts.len(),
             6,
