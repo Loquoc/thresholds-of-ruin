@@ -360,6 +360,233 @@ fn current_unlit_and_memory_have_distinct_mesh_coverage_and_neither_glows() {
 }
 
 #[test]
+fn indexed_floor_pins_match_lattice_distances_at_tile_and_level_boundaries() {
+    let mut world = CaveWorld::default();
+    let mut blockers = HashSet::from([
+        IVec3::new(-9, 0, 1),
+        IVec3::new(9, 0, 0),
+        IVec3::new(1, -8, 8),
+        IVec3::new(-7, 8, -1),
+    ]);
+    for _ in 0..2 {
+        world.update(HashMap::new(), HashMap::new(), blockers.clone());
+        for level in [-8, -1, 0, 1, 8] {
+            for x in -66..=66 {
+                for z in (-18..=66).step_by(2) {
+                    let lattice = IVec3::new(x, level * 2 * N - N, z);
+                    let p = lattice.as_vec3() / (2 * N) as f32;
+                    let distance = blockers
+                        .iter()
+                        .filter(|cell| cell.y == level)
+                        .map(|cell| p.xz().distance_squared(cell.as_vec3().xz()))
+                        .fold(f32::INFINITY, f32::min);
+                    let expected = ((distance.sqrt() - 0.85) / 0.80).clamp(0.0, 1.0);
+                    assert_eq!(world.floor_pins.scale(lattice), expected, "{lattice:?}");
+                    if expected < 1.0 {
+                        let base = IVec3::new(p.x.round() as i32, level, p.z.round() as i32);
+                        for at in [base, base - IVec3::Y] {
+                            assert!(world.floor_pins.near(chunk_of(at)));
+                        }
+                    }
+                }
+            }
+        }
+        blockers.clear();
+    }
+}
+
+#[test]
+fn face_lighting_matches_direct_neighbor_queries_for_every_corner_mask() {
+    let mut world = CaveWorld::default();
+    let cell = IVec3::ZERO;
+    let d = IVec3::Y;
+    let (u, v) = (IVec3::X, IVec3::NEG_Z);
+    let solid = Solid {
+        seen: true,
+        lit: true,
+        key: 7,
+    };
+    let surface = CaveSurface::Sculpted;
+    for (offset, other) in [
+        (-u, CaveSurface::Wood),
+        (u, CaveSurface::Stone),
+        (-v, CaveSurface::Ice),
+        (v, CaveSurface::Sculpted),
+    ] {
+        world.solids.insert(offset, solid);
+        world.cell_styles.insert(
+            offset,
+            CaveStyle {
+                surface: other,
+                ..default()
+            },
+        );
+    }
+    for mask in 0..256 {
+        for (bit, offset) in [-u, u, -v, v, -u - v, -u + v, u - v, u + v]
+            .into_iter()
+            .enumerate()
+        {
+            if mask & (1 << bit) != 0 {
+                world.solids.insert(d + offset, solid);
+            } else {
+                world.solids.remove(&(d + offset));
+            }
+        }
+        for buried in [true, false] {
+            let lighting = neighborhood::FaceLighting::new(&world, cell, d, u, v, surface, buried);
+            for i in 0..=N {
+                for j in 0..=N {
+                    let a = (2 * i - N) as f32 / N as f32;
+                    let b = (2 * j - N) as f32 / N as f32;
+                    let du = if a > 0.0 { u } else { -u };
+                    let dv = if b > 0.0 { v } else { -v };
+                    let occ = |delta| f32::from(u8::from(world.solid(d + delta)));
+                    let shade = (1.0
+                        - 0.42
+                            * (occ(du) * a.powi(2)
+                                + occ(dv) * b.powi(2)
+                                + occ(du + dv) * a.powi(2) * b.powi(2) * 0.6))
+                        .max(0.35);
+                    let mut tint = Vec3::ZERO;
+                    let mut total = 0.0;
+                    for (coord, delta) in [(a, du), (b, dv)] {
+                        let other = world.cell_styles[&delta].surface;
+                        if buried || world.solid(d + delta) || other == surface {
+                            continue;
+                        }
+                        let t = ((coord.abs() - 0.20) / 0.80).clamp(0.0, 1.0);
+                        let w = t * t * (3.0 - 2.0 * t);
+                        let ratio = (other.boundary_albedo()
+                            / surface.boundary_albedo().max(Vec3::splat(0.08)))
+                        .clamp(Vec3::splat(0.68), Vec3::splat(1.38));
+                        tint += Vec3::ONE.lerp(ratio, 0.46 * w) * w;
+                        total += w;
+                    }
+                    assert_eq!(
+                        lighting.sample(a, b),
+                        (shade, if total > 0.0 { tint / total } else { Vec3::ONE })
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_a_blocker_refreshes_the_other_side_of_the_chunk_seam() {
+    let solid = Solid {
+        key: 88,
+        seen: true,
+        lit: true,
+    };
+    for axis in [IVec3::X, IVec3::Z] {
+        for boundary in [-CHUNK, 0, CHUNK] {
+            let mut cave = CaveWorld::default();
+            let left = axis * (boundary - 1) - IVec3::Y;
+            let right = left + axis;
+            let blocker = right + axis + IVec3::Y;
+            let solids = HashMap::from([(left, solid), (right, solid)]);
+            let open = HashMap::from([
+                (left + IVec3::Y, Appearance::Lit),
+                (right + IVec3::Y, Appearance::Lit),
+            ]);
+            cave.update(solids.clone(), open.clone(), HashSet::new());
+            let grid = |world: &mut CaveWorld, cell| {
+                let mut grid = FaceGrid::default();
+                world.face_with_blocked(
+                    &mut Builder::default(),
+                    cell,
+                    IVec3::Y,
+                    Vec3::ONE,
+                    CaveStyle::default(),
+                    true,
+                    Some(&mut grid),
+                );
+                grid
+            };
+            let initial = grid(&mut cave, left);
+            for blocked in [true, false] {
+                let dirty = cave.update(
+                    solids.clone(),
+                    open.clone(),
+                    if blocked {
+                        HashSet::from([blocker])
+                    } else {
+                        HashSet::new()
+                    },
+                );
+                let a = grid(&mut cave, left);
+                let b = grid(&mut cave, right);
+                assert_eq!(
+                    initial != a,
+                    blocked,
+                    "the blocker must actually change the far face"
+                );
+                for i in 0..=N as usize {
+                    if axis == IVec3::X {
+                        assert_eq!(a[N as usize][i], b[0][i]);
+                    } else {
+                        assert_eq!(a[i][0], b[i][N as usize]);
+                    }
+                }
+                assert!(
+                    dirty.contains(&chunk_of(left)),
+                    "stale floor at {left:?} after changing {blocker:?}"
+                );
+                assert!(dirty.contains(&chunk_of(right)));
+            }
+        }
+    }
+}
+
+#[test]
+fn clearance_across_chunks_tracks_disclosure_but_not_distant_light_changes() {
+    let floor = IVec3::new(4, CHUNK - 1, 4);
+    let upper = floor + 2 * IVec3::Y;
+    let solid = Solid {
+        key: 7,
+        seen: true,
+        lit: true,
+    };
+    let base = HashMap::from([(floor, solid)]);
+    let mut world = CaveWorld::default();
+    world.update(base.clone(), HashMap::new(), HashSet::new());
+    let open = HashMap::from([(upper, Appearance::Lit)]);
+    let dirty = world.update(base.clone(), open.clone(), HashSet::new());
+    assert!(
+        dirty.contains(&chunk_of(floor)),
+        "tall root clearance changed"
+    );
+    let dirty = world.update(
+        base.clone(),
+        HashMap::from([(upper, Appearance::Unlit)]),
+        HashSet::new(),
+    );
+    assert!(!dirty.contains(&chunk_of(floor)));
+    let mut wall = base.clone();
+    wall.insert(upper + IVec3::X, solid);
+    let dirty = world.update(wall, open.clone(), HashSet::new());
+    assert!(dirty.contains(&chunk_of(floor)));
+    let dirty = world.update(base, open, HashSet::new());
+    assert!(dirty.contains(&chunk_of(floor)));
+}
+
+#[test]
+fn open_or_item_changes_keep_the_solid_index() {
+    let mut world = cave(75, true, true, true);
+    let (&chunk, cells) = world.chunk_solids.iter_mut().next().unwrap();
+    cells.reserve(100);
+    let capacity = cells.capacity();
+    let mut open = world.open.clone();
+    open.insert(IVec3::Y, Appearance::Unlit);
+    for blocked in [HashSet::new(), HashSet::from([IVec3::Y])] {
+        world.update(world.solids.clone(), open.clone(), blocked);
+        assert_eq!(world.chunk_solids[&chunk].capacity(), capacity);
+    }
+}
+
+#[test]
 fn changing_only_illumination_rebuilds_the_affected_chunks() {
     let mut world = cave(12, true, true, true);
     let solids = world

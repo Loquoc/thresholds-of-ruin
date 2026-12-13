@@ -2850,7 +2850,7 @@ class Native3DProcesses(ProcessTestCase):
         window = self.launch("tor-client-3d", [
             "--connect", self.address, "--capture", self.directory / "captures", "--capture-every", "0.4",
             "--quit-after", "600",
-        ], executable=executable)
+        ], executable=executable, extra_env={"TOR_3D_PROFILE_BUILD": "1"})
         frame = self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
         native = self.native_keys(window)
 
@@ -2862,9 +2862,24 @@ class Native3DProcesses(ProcessTestCase):
             self.assertLess(position, 10, "the action must have a number key")
             return str((position + 1) % 10)
 
+        # All supplies share a single tile. Only the last pickup frees it.
+        def terrain_updates():
+            log = window.stdout_path.read_text(encoding="utf-8")
+            return [(int(b), int(c)) for b, c in re.findall(r"3d_cave_update blockers=(\d+) chunks=(\d+)", log)]
+
+        self.assertGreater(len(frame["ground_items"]), 1)
+        foot = frame["foot_cell"]
         for _ in range(len(frame["ground_items"])):
             held = len(frame["inventory"])
+            previous = len(terrain_updates())
             frame = tap("g", lambda frame, held=held: len(frame["inventory"]) > held)
+            self.assertEqual(frame["foot_cell"], foot)
+            updates = terrain_updates()[previous:]
+            self.assertTrue(updates, "each pickup updates the view")
+            if frame["ground_items"]:
+                self.assertEqual(set(updates), {(1, 0)}, "reuse terrain under the remaining supplies")
+            else:
+                self.assertTrue(any(b == 0 and c > 0 for b, c in updates), "last pickup unpins the floor")
         self.assertFalse(frame["ground_items"], "every supply is picked up with G")
         frame = tap("i", lambda frame: frame["panel_open"] and any(text.endswith(": Read") for text in frame["panel_actions"]))
         frame = tap(action(frame, ": Read"), lambda frame: any(

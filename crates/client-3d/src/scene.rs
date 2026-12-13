@@ -746,7 +746,14 @@ fn build_cells(
     dirty.extend(game.cave.update_styles(cell_styles, face_styles));
     let count = dirty.len();
     rebuild_chunks(commands, game, palette, meshes, cave_materials, dirty);
-    if std::env::var_os("TOR_3D_DEBUG").is_some() {
+    if props::profile_builds() {
+        eprintln!(
+            "3d_cave_update blockers={} chunks={count} ms={:.3}",
+            game.cave.blocked.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    if debug {
         eprintln!(
             "cave: {count} chunks in {:.1} ms",
             started.elapsed().as_secs_f64() * 1000.0
