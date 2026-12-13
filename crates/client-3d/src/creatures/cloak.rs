@@ -66,10 +66,19 @@ impl ContactSurface {
     fn surface(&self) -> Arc<LayerSurface> {
         self.cached
             .get_or_init(|| {
-                let mut triangles = Vec::new();
-                let mut groups = Vec::new();
+                let total = self.parts.iter().map(|p| p.triangles.len()).sum();
+                let mut triangles = Vec::with_capacity(total);
+                let mut groups = Vec::with_capacity(total);
+                let mut ids = Vec::with_capacity(total);
+                let mut ranges = Vec::with_capacity(self.parts.len());
                 let mut offset = 0;
                 for part in &self.parts {
+                    if part.triangles.is_empty() {
+                        continue;
+                    }
+                    let start = triangles.len();
+                    ids.extend(part.spatial_order().iter().map(|&id| start + id));
+                    ranges.push(start..ids.len());
                     triangles.extend(
                         part.triangles
                             .iter()
@@ -82,7 +91,7 @@ impl ContactSurface {
                     );
                     offset += part.closed_component_count();
                 }
-                let surface = LayerSurface::from_triangles(triangles);
+                let surface = LayerSurface::from_ordered(triangles, ids, &ranges);
                 let _ = surface.obstacle_components.set(groups);
                 Arc::new(surface)
             })
@@ -1400,55 +1409,58 @@ struct ContactNode {
     children: Option<[usize; 2]>,
 }
 
+/// Join a balanced tree of parts above each part's balanced tree of leaves.
+/// Posed bounds come directly from the transformed triangles, so arbitrary
+/// rotations and nonuniform scale cannot leave a stale or rounded box.
 fn contact_tree(
     triangles: &[[Vec3; 3]],
-    ids: &mut [usize],
-    start: usize,
+    ids: &[usize],
+    parts: &[std::ops::Range<usize>],
     nodes: &mut Vec<ContactNode>,
 ) -> usize {
-    let low = ids
-        .iter()
-        .flat_map(|&i| triangles[i])
-        .fold(Vec3::splat(f32::INFINITY), Vec3::min);
-    let high = ids
-        .iter()
-        .flat_map(|&i| triangles[i])
-        .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+    let start = parts[0].start;
+    let end = parts.last().unwrap().end;
     let node = nodes.len();
     nodes.push(ContactNode {
-        low,
-        high,
+        low: Vec3::splat(f32::INFINITY),
+        high: Vec3::splat(f32::NEG_INFINITY),
         start,
-        count: ids.len(),
+        count: end - start,
         children: None,
     });
-    if ids.len() > 8 {
-        let span = high - low;
-        let axis = if span.x >= span.y && span.x >= span.z {
-            0
-        } else if span.y >= span.z {
-            1
-        } else {
-            2
-        };
-        let middle = ids.len() / 2;
-        ids.select_nth_unstable_by(middle, |&a, &b| {
-            let center = |i: usize| triangles[i].iter().map(|p| p[axis]).sum::<f32>();
-            center(a).total_cmp(&center(b))
-        });
-        let (left, right) = ids.split_at_mut(middle);
-        let a = contact_tree(triangles, left, start, nodes);
-        let b = contact_tree(triangles, right, start + middle, nodes);
-        nodes[node].children = Some([a, b]);
-    }
+    let (a, b) = if parts.len() > 1 {
+        let (left, right) = parts.split_at(parts.len() / 2);
+        (
+            contact_tree(triangles, ids, left, nodes),
+            contact_tree(triangles, ids, right, nodes),
+        )
+    } else if end - start > super::visual_contact::LEAF_SIZE {
+        let mid = start + (end - start) / 2;
+        (
+            contact_tree(triangles, ids, std::slice::from_ref(&(start..mid)), nodes),
+            contact_tree(triangles, ids, std::slice::from_ref(&(mid..end)), nodes),
+        )
+    } else {
+        let leaf = &mut nodes[node];
+        for &id in &ids[start..end] {
+            for p in triangles[id] {
+                leaf.low = leaf.low.min(p);
+                leaf.high = leaf.high.max(p);
+            }
+        }
+        return node;
+    };
+    nodes[node].low = nodes[a].low.min(nodes[b].low);
+    nodes[node].high = nodes[a].high.max(nodes[b].high);
+    nodes[node].children = Some([a, b]);
     node
 }
 
 struct ContactCandidates<'a> {
     surface: &'a LayerSurface,
     planes: &'a [(Vec3, f32)],
-    // Median splitting bounds stack depth by usize::BITS for any Vec length.
-    stack: [usize; usize::BITS as usize],
+    // Two balanced levels, one over parts and one over local triangles.
+    stack: [usize; 2 * usize::BITS as usize],
     count: usize,
     leaf: std::ops::Range<usize>,
     support_floor: Option<(Vec3, f32)>,
@@ -1711,21 +1723,23 @@ impl LayerSurface {
     }
 
     fn from_triangles(triangles: Vec<[Vec3; 3]>) -> Self {
-        let bottom = triangles
-            .iter()
-            .flatten()
-            .map(|p| p.y)
-            .fold(f32::INFINITY, f32::min);
-        let top = triangles
-            .iter()
-            .flatten()
-            .map(|p| p.y)
-            .fold(f32::NEG_INFINITY, f32::max);
-        let mut tree_ids: Vec<_> = (0..triangles.len()).collect();
-        let mut tree = Vec::new();
-        if !triangles.is_empty() {
-            contact_tree(&triangles, &mut tree_ids, 0, &mut tree);
-        }
+        let ids = super::visual_contact::spatial_order(&triangles);
+        let range = 0..ids.len();
+        Self::from_ordered(triangles, ids, std::slice::from_ref(&range))
+    }
+
+    fn from_ordered(
+        triangles: Vec<[Vec3; 3]>,
+        tree_ids: Vec<usize>,
+        parts: &[std::ops::Range<usize>],
+    ) -> Self {
+        let mut tree = Vec::with_capacity(triangles.len() / 2);
+        let (bottom, top) = if triangles.is_empty() {
+            (f32::INFINITY, f32::NEG_INFINITY)
+        } else {
+            let root = contact_tree(&triangles, &tree_ids, parts, &mut tree);
+            (tree[root].low.y, tree[root].high.y)
+        };
         let mut surface = Self {
             obstacle_components: OnceLock::new(),
             #[cfg(test)]
@@ -1733,8 +1747,8 @@ impl LayerSurface {
             tree,
             tree_ids,
             bins: vec![Vec::new(); 64],
+            first_bin: Vec::with_capacity(triangles.len()),
             triangles,
-            first_bin: Vec::new(),
             bottom,
             height: (top - bottom).max(0.001),
         };
@@ -1757,7 +1771,7 @@ impl LayerSurface {
         ContactCandidates {
             surface: self,
             planes,
-            stack: [0; usize::BITS as usize],
+            stack: [0; 2 * usize::BITS as usize],
             count: usize::from(!self.tree.is_empty()),
             leaf: 0..0,
             support_floor: None,
@@ -8248,6 +8262,58 @@ mod tests {
         // Quat-vector multiplication reconstructs all components; even a
         // pure Y rotation may round the unchanged Y coordinate by one ULP.
         assert!((released.y - left.y).abs() <= 4.0 * f32::EPSILON * left.y.abs().max(1.0));
+    }
+
+    #[test]
+    fn reused_partition_tracks_each_scaled_joint_against_exhaustive_triangles() {
+        use super::super::visual_contact::PosedTriangles;
+        let mut part = PosedTriangles::new(Arc::new(rounded_cap()), Affine3A::IDENTITY);
+        let empty = PosedTriangles::new(Arc::new(Vec::new()), Affine3A::IDENTITY);
+        let fixed = part.clone();
+        let mut expected_order = None;
+        for x in [-0.5, 0.45, 0.0] {
+            part.transform = Affine3A::from_scale_rotation_translation(
+                Vec3::new(1.4, 0.7, 0.9),
+                Quat::from_rotation_y(3.2 * x),
+                Vec3::new(x, 0.02, 0.0),
+            );
+            let contact = ContactSurface::new(vec![fixed.clone(), empty.clone(), part.clone()]);
+            let surface = contact.surface();
+            assert_eq!(surface.triangles.len(), 2 * fixed.triangles.len());
+            assert_eq!(
+                surface.clipped_candidates(&[]).count(),
+                surface.triangles.len()
+            );
+            assert_eq!(
+                &surface.tree_ids,
+                expected_order.get_or_insert_with(|| surface.tree_ids.clone())
+            );
+            for n in [Vec3::X, Vec3::NEG_X, Vec3::new(0.4, 0.6, -0.8).normalize()] {
+                for d in [-0.2, 0.0, 0.35] {
+                    let planes = [(n, d), (Vec3::Y, -0.03)];
+                    let mut expected: Vec<_> = surface
+                        .triangles
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(id, &t)| clipped_polygon(t, &planes).map(|_| id))
+                        .collect();
+                    let mut actual: Vec<_> = surface
+                        .clipped_candidates(&planes)
+                        .filter_map(|t| {
+                            clipped_polygon(*t, &planes)?;
+                            Some(
+                                (std::ptr::from_ref(t) as usize
+                                    - surface.triangles.as_ptr() as usize)
+                                    / std::mem::size_of::<[Vec3; 3]>(),
+                            )
+                        })
+                        .collect();
+                    expected.sort_unstable();
+                    actual.sort_unstable();
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
     }
 
     #[test]

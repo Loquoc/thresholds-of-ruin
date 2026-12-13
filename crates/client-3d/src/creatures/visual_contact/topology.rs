@@ -5,6 +5,7 @@ use std::collections::HashMap;
 pub(super) struct Topology {
     pub(super) faces: Vec<Option<usize>>,
     pub(super) count: usize,
+    pub(super) spatial_order: std::sync::OnceLock<Vec<usize>>,
 }
 
 impl Topology {
@@ -73,6 +74,10 @@ impl Topology {
                 }))
             })
             .collect();
-        Self { faces, count }
+        Self {
+            faces,
+            count,
+            spatial_order: Default::default(),
+        }
     }
 }

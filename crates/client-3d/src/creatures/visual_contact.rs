@@ -106,6 +106,15 @@ impl PosedTriangles {
         }
     }
 
+    /// Rigid joint motion preserves the local mesh partition. Cache only the
+    /// index permutation, never a world-space box or a transformed position.
+    pub(super) fn spatial_order(&self) -> &[usize] {
+        self.topology
+            .get_or_init(|| topology::Topology::new(&self.triangles))
+            .spatial_order
+            .get_or_init(|| spatial_order(&self.triangles))
+    }
+
     /// Dense component IDs only for closed, consistently oriented components.
     /// Open/degenerate faces remain None and still participate in proximity.
     pub(super) fn closed_components(&self) -> &[Option<usize>] {
@@ -120,6 +129,45 @@ impl PosedTriangles {
             .get_or_init(|| topology::Topology::new(&self.triangles))
             .count
     }
+}
+
+pub(super) const LEAF_SIZE: usize = 8;
+
+/// Recursive median splits give a balanced binary tree. The leaf ranges can
+/// be recovered from the length alone, including for non-power-of-two meshes.
+pub(super) fn spatial_order(triangles: &[[Vec3; 3]]) -> Vec<usize> {
+    fn partition(triangles: &[[Vec3; 3]], ids: &mut [usize]) {
+        if ids.len() <= LEAF_SIZE {
+            return;
+        }
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = Vec3::splat(f32::NEG_INFINITY);
+        for &i in ids.iter() {
+            for p in triangles[i] {
+                low = low.min(p);
+                high = high.max(p);
+            }
+        }
+        let span = high - low;
+        let axis = if span.x >= span.y && span.x >= span.z {
+            0
+        } else if span.y >= span.z {
+            1
+        } else {
+            2
+        };
+        let middle = ids.len() / 2;
+        ids.select_nth_unstable_by(middle, |&a, &b| {
+            let center = |i: usize| triangles[i].iter().map(|p| p[axis]).sum::<f32>();
+            center(a).total_cmp(&center(b))
+        });
+        let (left, right) = ids.split_at_mut(middle);
+        partition(triangles, left);
+        partition(triangles, right);
+    }
+    let mut ids: Vec<_> = (0..triangles.len()).collect();
+    partition(triangles, &mut ids);
+    ids
 }
 
 /// Classify immutable fixture/local geometry without treating open patches as solids.
@@ -485,6 +533,12 @@ mod tests {
         assert!(Arc::ptr_eq(&moved[0].topology, &mantle.topology));
         assert!(std::ptr::eq(first, moved[0].closed_components()));
         assert!(std::ptr::eq(first, mantle.closed_components()));
+        let order = neutral[0].spatial_order();
+        assert!(std::ptr::eq(order, moved[0].spatial_order()));
+        assert!(std::ptr::eq(order, mantle.spatial_order()));
+        let mut sorted = order.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..neutral[0].triangles.len()).collect::<Vec<_>>());
         assert!(posed_triangles(&parts, |joint| (joint != J::ForeR)
             .then_some(Affine3A::IDENTITY))
         .is_empty());
