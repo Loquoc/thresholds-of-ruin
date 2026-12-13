@@ -999,7 +999,7 @@ fn rebuild_chunks(
                 for (surface, mesh) in built.styled_rock {
                     parent.spawn((
                         Mesh3d(meshes.add(mesh)),
-                        MeshMaterial3d(palette.surface_mat(surface)),
+                        MeshMaterial3d(palette.surface_mat(surface, cave_materials)),
                     ));
                 }
                 for (mat, mesh) in mixed_handles {

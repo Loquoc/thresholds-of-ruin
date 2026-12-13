@@ -234,6 +234,7 @@ impl FrustumWindow {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Timings<'w> {
+    cave_materials: Option<Res<'w, Assets<crate::cave::CaveMaterial>>>,
     motion: Option<Res<'w, creatures::MotionProfile>>,
     pipeline: Option<ResMut<'w, pipeline::MainClock>>,
 }
@@ -322,6 +323,7 @@ pub(crate) fn frame_stats(
                 "unavailable_frames": stats.frustum.unavailable,
             },
             "mesh_entities": drawn.meshes.iter().count(),
+            "cave_materials": timings.cave_materials.as_deref().map(Assets::len),
             "mesh_detail": drawn.mesh_detail(),
             "directional_casters": drawn.directional_casters(),
             "skinned_meshes": drawn.skinned.iter().count(),

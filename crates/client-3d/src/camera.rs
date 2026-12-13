@@ -332,50 +332,26 @@ pub(super) fn update_cave_params(
     let floor = rig.focus.y - 0.65;
     let player = (rig.focus + Vec3::Y * 0.1).extend(floor);
     let camera = eye.translation.extend(1.55);
-    for (idx, handle) in palette.surface_mats.iter().enumerate() {
-        let Some(material) = materials.get(handle) else {
-            continue;
-        };
-        let surface_haze = crate::cave::CaveSurface::ALL[idx]
-            .visual_def()
-            .wall_a
-            .w
-            .max(obs_haze);
-        // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
-        // causing the renderer to recreate this material's GPU bind group.
-        let params = &material.extension.params;
-        if params.player == player
-            && params.camera == camera
-            && (params.wall_a.w - surface_haze).abs() < 1e-4
-            && (params.floor_a.w - obs_rough_delta).abs() < 1e-4
-            && cut.is_none_or(|(origin, words)| {
-                params.cut_origin == origin && &params.cut_columns == words
-            })
-        {
-            continue;
-        }
-        if let Some(material) = materials.get_mut(handle) {
-            material.extension.params.player = player;
-            material.extension.params.camera = camera;
-            material.extension.params.wall_a.w = surface_haze;
-            material.extension.params.floor_a.w = obs_rough_delta;
-            if let Some((origin, words)) = cut {
-                material.extension.params.cut_origin = origin;
-                material.extension.params.cut_columns = *words;
-            }
-        }
-    }
-    for (key, handle) in &palette.mixed_mats {
-        let Some(material) = materials.get(handle) else {
-            continue;
-        };
-        let surface_haze = key
+    let single = palette
+        .surface_mats
+        .iter()
+        .map(|(surface, handle)| (handle, surface.visual_def().wall_a.w));
+    let mixed = palette.mixed_mats.iter().map(|(key, handle)| {
+        let haze = key
             .primary
             .visual_def()
             .wall_a
             .w
-            .max(key.secondary.visual_def().wall_a.w)
-            .max(obs_haze);
+            .max(key.secondary.visual_def().wall_a.w);
+        (handle, haze)
+    });
+    for (handle, base_haze) in single.chain(mixed) {
+        let Some(material) = materials.get(handle) else {
+            continue;
+        };
+        let surface_haze = base_haze.max(obs_haze);
+        // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
+        // causing the renderer to recreate this material's GPU bind group.
         let params = &material.extension.params;
         if params.player == player
             && params.camera == camera

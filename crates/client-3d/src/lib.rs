@@ -1076,37 +1076,51 @@ enum CellLook {
 struct Palette {
     ring: Handle<Mesh>,
     cave_mat: Handle<CaveMaterial>,
-    surface_mats: [Handle<CaveMaterial>; cave::CaveSurface::COUNT],
+    // Allocate other surface materials only as their chunks are disclosed.
+    surface_mats: HashMap<cave::CaveSurface, Handle<CaveMaterial>>,
     mixed_mats: HashMap<cave::MixKey, Handle<CaveMaterial>>,
     crystal_mat: [Handle<StandardMaterial>; 2],
     hostile_ring: Handle<StandardMaterial>,
 }
 
+fn terrain_material(params: cave::CaveParams, roughness: f32) -> CaveMaterial {
+    CaveMaterial {
+        base: StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: roughness,
+            ..default()
+        },
+        extension: CaveExtension {
+            params,
+            lattice: None,
+            sums: None,
+        },
+    }
+}
+
 impl Palette {
-    fn surface_mat(&self, surface: cave::CaveSurface) -> Handle<CaveMaterial> {
-        self.surface_mats[surface.index()].clone()
+    fn surface_mat(
+        &mut self,
+        surface: cave::CaveSurface,
+        materials: &mut Assets<CaveMaterial>,
+    ) -> Handle<CaveMaterial> {
+        self.surface_mats
+            .entry(surface)
+            .or_insert_with(|| {
+                materials.add(terrain_material(surface.cave_params(), surface.roughness()))
+            })
+            .clone()
     }
 
     fn mixed_mat(
         &mut self,
         key: cave::MixKey,
-        cave_materials: &mut Assets<CaveMaterial>,
+        materials: &mut Assets<CaveMaterial>,
     ) -> Handle<CaveMaterial> {
         self.mixed_mats
             .entry(key)
             .or_insert_with(|| {
-                cave_materials.add(CaveMaterial {
-                    base: StandardMaterial {
-                        base_color: Color::WHITE,
-                        perceptual_roughness: key.base_roughness(),
-                        ..default()
-                    },
-                    extension: CaveExtension {
-                        params: key.cave_params(),
-                        lattice: None,
-                        sums: None,
-                    },
-                })
+                materials.add(terrain_material(key.cave_params(), key.base_roughness()))
             })
             .clone()
     }
@@ -1190,25 +1204,13 @@ fn setup(
             ..default()
         })
     };
-    let surface_mats = cave::CaveSurface::ALL.map(|surface| {
-        cave_materials.add(CaveMaterial {
-            base: StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: surface.roughness(),
-                ..default()
-            },
-            extension: CaveExtension {
-                params: surface.cave_params(),
-                lattice: None,
-                sums: None,
-            },
-        })
-    });
-    let cave_mat = surface_mats[cave::CaveSurface::Sculpted.index()].clone();
+    // The loading room draws the default rock before the first live view.
+    let rock = cave::CaveSurface::Sculpted;
+    let cave_mat = cave_materials.add(terrain_material(rock.cave_params(), rock.roughness()));
     let palette = Palette {
         ring: meshes.add(Torus::new(0.36, 0.44)),
+        surface_mats: HashMap::from([(rock, cave_mat.clone())]),
         cave_mat,
-        surface_mats,
         mixed_mats: HashMap::new(),
         crystal_mat: [
             materials.add(StandardMaterial {

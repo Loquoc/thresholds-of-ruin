@@ -92,6 +92,24 @@ fn inventory_framing_centers_the_actor_in_the_uncovered_region_without_turning_t
     );
 }
 
+#[test]
+fn live_terrain_allocates_only_the_warmup_surface_before_disclosure() {
+    let mut app = App::new();
+    app.insert_resource(crate::render_profile::RenderProfile::full())
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<CaveMaterial>>()
+        .init_resource::<CameraRig>()
+        .add_systems(Startup, crate::setup)
+        .add_systems(Update, update_cave_params);
+    app.update();
+    let palette = app.world().resource::<Palette>();
+    let materials = app.world().resource::<Assets<CaveMaterial>>();
+    assert_eq!(materials.len(), 1);
+    let rock = materials.get(&palette.cave_mat).unwrap();
+    assert_eq!(rock.extension.params.light.w, 0.0);
+}
+
 fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -112,7 +130,7 @@ fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
     app.insert_resource(Palette {
         ring: default(),
         cave_mat: material.clone(),
-        surface_mats: std::array::from_fn(|i| if i == 0 { material.clone() } else { default() }),
+        surface_mats: HashMap::from([(cave::CaveSurface::Sculpted, material.clone())]),
         mixed_mats: default(),
         crystal_mat: default(),
         hostile_ring: default(),
@@ -124,6 +142,49 @@ fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
     app.update();
     modifications(&mut app, &material);
     (app, material, camera)
+}
+
+#[test]
+fn newly_disclosed_surfaces_share_handles_and_receive_the_current_camera() {
+    use cave::CaveSurface::{GreyMist, Sculpted, Stone};
+
+    let (mut app, warm, camera) = fixture();
+    let (key, _) =
+        cave::MixKey::canonical(Stone, default(), GreyMist, default(), 0.5, default()).unwrap();
+    let (stone, mix) = app
+        .world_mut()
+        .resource_scope(|world, mut palette: Mut<Palette>| {
+            let mut materials = world.resource_mut::<Assets<CaveMaterial>>();
+            assert_eq!(palette.surface_mat(Sculpted, &mut materials), warm);
+            let stone = palette.surface_mat(Stone, &mut materials);
+            let mix = palette.mixed_mat(key, &mut materials);
+            assert_eq!(palette.surface_mat(Stone, &mut materials), stone);
+            assert_eq!(palette.mixed_mat(key, &mut materials), mix);
+            assert_eq!(materials.len(), 3);
+            (stone, mix)
+        });
+    let eye = Vec3::new(4.0, 5.0, 6.0);
+    app.world_mut()
+        .get_mut::<Transform>(camera)
+        .unwrap()
+        .translation = eye;
+    app.update();
+    let materials = app.world().resource::<Assets<CaveMaterial>>();
+    let stone = materials.get(&stone).unwrap();
+    let mix = materials.get(&mix).unwrap();
+    assert_eq!(stone.base.perceptual_roughness, Stone.roughness());
+    assert_eq!(
+        stone.extension.params.light.w,
+        Stone.visual_def().shader_mode
+    );
+    assert_eq!(stone.extension.params.camera, eye.extend(1.55));
+    assert_eq!(stone.extension.params.wall_a.w, Stone.visual_def().wall_a.w);
+    assert_eq!(mix.extension.params.camera, eye.extend(1.55));
+    assert_eq!(
+        mix.extension.params.wall_a.w,
+        GreyMist.visual_def().wall_a.w
+    );
+    assert_eq!(mix.extension.params.mix_meta, key.cave_params().mix_meta);
 }
 
 fn modifications(app: &mut App, material: &Handle<CaveMaterial>) -> usize {
