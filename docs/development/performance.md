@@ -2763,7 +2763,7 @@ needs the maintainer's decision. The maintainer approved that change, described
 
 ### One record per AI turn, December 13, 2026
 
-Save format 97 journals each AI turn as one record. The engine admits the AI's
+Save format 98 journals each AI turn as one record. The engine admits the AI's
 decision and executes it in the same candidate. It commits one start or failure
 record that names itself as its admission, stored as `"^0"`. Replay and
 checkpoint recovery admit the decision again before executing it. No AI

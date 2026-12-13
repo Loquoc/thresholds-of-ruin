@@ -10,13 +10,15 @@ struct Scope {
     public: Vec<usize>,
     private: BTreeMap<String, Vec<usize>>,
     refusals: BTreeMap<String, Vec<usize>>,
+    /// Observed facts stay with the PC, regardless of the account controlling it.
+    character_private: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HistoryIndex {
     entries: BTreeMap<EntryId, usize>,
     intentions: BTreeMap<tor_simulation::IntentionId, usize>,
-    travel_steps: BTreeMap<EntryId, usize>,
+    travel_boundaries: BTreeMap<EntryId, usize>,
     resolutions: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
     ends: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
     branches: BTreeMap<String, BTreeMap<ActorId, Scope>>,
@@ -157,10 +159,19 @@ impl HistoryIndex {
         {
             branch_mut(&mut self.resolutions, &entry.branch.0).insert(intention, position);
         }
-        if let crate::journal::JournalContent::TravelIntentionAdmitted { journey, .. } =
+        use JournalContent::{TravelIntentionAdmitted, TravelStopped};
+        if let TravelIntentionAdmitted { journey, .. } | TravelStopped { journey, .. } =
             &entry.content
         {
-            self.travel_steps.insert(journey.clone(), position);
+            self.travel_boundaries.insert(journey.clone(), position);
+        }
+        if let TravelStopped { .. } = entry.content {
+            branch_mut(&mut self.branches, &entry.branch.0)
+                .entry(entry.actor)
+                .or_default()
+                .character_private
+                .push(position);
+            return;
         }
         if let Some((intention, _)) = entry.admission() {
             assert!(
@@ -203,8 +214,8 @@ impl HistoryIndex {
         self.entries.get(id).copied()
     }
 
-    pub fn latest_travel_step(&self, journey: &EntryId) -> Option<usize> {
-        self.travel_steps.get(journey).copied()
+    pub fn latest_travel_boundary(&self, journey: &EntryId) -> Option<usize> {
+        self.travel_boundaries.get(journey).copied()
     }
 
     pub fn intention_admission(&self, id: tor_simulation::IntentionId) -> Option<usize> {
@@ -241,6 +252,18 @@ impl HistoryIndex {
                 .is_some_and(|rows| rows.binary_search(&position).is_ok())
     }
 
+    pub fn has_character_private(
+        &self,
+        viewer: Viewer<'_>,
+        branch: &BranchId,
+        position: usize,
+    ) -> bool {
+        viewer.player
+            && self
+                .scope(viewer.actor, branch)
+                .is_some_and(|scope| scope.character_private.binary_search(&position).is_ok())
+    }
+
     fn scope(&self, actor: ActorId, branch: &BranchId) -> Option<&Scope> {
         self.branches.get(&branch.0)?.get(&actor)
     }
@@ -272,8 +295,18 @@ impl HistoryIndex {
         } else {
             &[]
         };
-        let mut cursors = [scope.public.as_slice(), private, refusals]
-            .map(|rows| &rows[..rows.partition_point(|&position| position < end)]);
+        let character_private = if viewer.player {
+            scope.character_private.as_slice()
+        } else {
+            &[]
+        };
+        let mut cursors = [
+            scope.public.as_slice(),
+            private,
+            refusals,
+            character_private,
+        ]
+        .map(|rows| &rows[..rows.partition_point(|&position| position < end)]);
         let mut positions =
             Vec::with_capacity(limit.min(cursors.iter().map(|rows| rows.len()).sum()));
         while positions.len() < limit {

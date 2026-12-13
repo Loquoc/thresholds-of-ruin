@@ -1197,6 +1197,7 @@ pub fn disclose_entry(
         JournalContent::RogueQuit { .. }
         | JournalContent::IntentionAdmitted { .. }
         | JournalContent::TravelIntentionAdmitted { .. }
+        | JournalContent::TravelStopped { .. }
         | JournalContent::AutomaticPickupAdmitted { .. }
         | JournalContent::IntentionFailed { .. }
         | JournalContent::IntentionContinuationFailed { .. }

@@ -1,5 +1,74 @@
 use super::*;
 
+impl Engine {
+    pub(crate) fn assert_travel_stop_recovery_validates_causality(&self) {
+        let sequence = self.archive.records.len() as u64;
+        let checkpoint = || Checkpoint::capture(self).encode("travel-stop", sequence);
+        assert_eq!(
+            Engine::replay(self.archive.clone(), None, None)
+                .unwrap()
+                .game,
+            self.game
+        );
+        assert_eq!(
+            checkpoint().restore(self.archive.clone()).unwrap().game,
+            self.game
+        );
+
+        #[derive(Debug)]
+        enum Change {
+            OtherRoot,
+            WrongOrdinal,
+            WrongDirection,
+            WrongDestination,
+        }
+
+        for change in [
+            Change::OtherRoot,
+            Change::WrongOrdinal,
+            Change::WrongDirection,
+            Change::WrongDestination,
+        ] {
+            let mut archive = self.archive.clone();
+            let first = archive.records.first().unwrap().entry.id.clone();
+            let JournalContent::TravelStopped {
+                journey,
+                step,
+                direction,
+                destination,
+                ..
+            } = &mut archive.records.last_mut().unwrap().entry.content
+            else {
+                panic!("the retained boundary must end in the actual Travel stop");
+            };
+            match change {
+                Change::OtherRoot => {
+                    assert_ne!(*journey, first);
+                    *journey = first;
+                }
+                Change::WrongOrdinal => *step += 1,
+                Change::WrongDirection => {
+                    assert_ne!(*direction, Direction::West);
+                    *direction = Direction::West;
+                }
+                Change::WrongDestination => destination.region.0 += 1,
+            }
+            assert_eq!(
+                Engine::replay(archive.clone(), None, None)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::InvalidArchive,
+                "journal replay: {change:?}"
+            );
+            assert_eq!(
+                checkpoint().restore(archive).unwrap_err().code,
+                ErrorCode::InvalidArchive,
+                "checkpoint restore: {change:?}"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod intention_admission_tests {
     use super::*;
@@ -474,8 +543,10 @@ mod intention_admission_tests {
             .unwrap();
         assert_eq!(restored.game, engine.game);
         assert_eq!(
-            restored.history_index.latest_travel_step(&root.entry.id),
-            engine.history_index.latest_travel_step(&root.entry.id)
+            restored
+                .history_index
+                .latest_travel_boundary(&root.entry.id),
+            engine.history_index.latest_travel_boundary(&root.entry.id)
         );
         let mut cancelled = Engine::replay(engine.archive.clone(), None, None).unwrap();
         assert!(cancelled
@@ -822,12 +893,9 @@ mod intention_admission_tests {
                 let counts = rejected.profile_counts();
                 for _ in 0..2 {
                     let error = match operation {
-                        "admission" => {
-                            rejected
-                                .admit_travel(actor, &root.entry.id, 1, step)
-                                .unwrap_err()
-                                .failure
-                        }
+                        "admission" => rejected
+                            .admit_travel(actor, &root.entry.id, 1, step)
+                            .unwrap_err(),
                         "execution" => rejected.execute_next_intention().unwrap_err(),
                         _ => rejected.cancel_travel(actor).unwrap_err(),
                     };

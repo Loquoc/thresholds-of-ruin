@@ -62,6 +62,19 @@ The test checks both recovery modes, a same-account spectator, another
 controller, and paging and annotation anchors. A command rejected before
 admission still creates no History entry.
 
+### A closed door stops Travel without leaving its reason in History
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
+`8c47dad9`, let a second player close the next door after the first step of
+an ordinary seed-42 Travel journey. The traveler receives the correct live
+reason, but History omits it, including after a source-free restart.
+
+Commit the verified stop without creating or charging a move. Live status
+and History read the same reason. Both recovery modes retain it for the
+character, including after control changes, without disclosing it to other
+characters or spectators. The fix added archive version 97 and uses the
+existing wire message.
+
 ### Visible melee interruptions do not explain why the attack failed
 
 [Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On

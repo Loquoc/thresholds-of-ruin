@@ -1884,25 +1884,31 @@ impl Service {
             .admit_travel(actor, &status.id.clone(), ordinal, step)
         {
             Ok(result) => {
-                self.travels
-                    .get_mut(&actor)
-                    .expect("admitted journey")
-                    .pending = Some(result.entry.id);
+                if let crate::journal::JournalContent::TravelStopped { obstruction, .. } =
+                    result.entry.content
+                {
+                    self.finish_travel(actor, TravelPhase::Blocked, Some(obstruction));
+                } else {
+                    self.travels
+                        .get_mut(&actor)
+                        .expect("admitted journey")
+                        .pending = Some(result.entry.id);
+                }
                 Step::Progress
             }
-            Err(error) if error.failure.code == ErrorCode::StorageFailure => {
-                self.save_warning = Some(error.failure.to_string());
+            Err(error) if error.code == ErrorCode::StorageFailure => {
+                self.save_warning = Some(error.to_string());
                 Step::Blocked
             }
             Err(error) => {
                 self.finish_travel(
                     actor,
-                    if error.failure.code == ErrorCode::InvalidAction {
+                    if error.code == ErrorCode::InvalidAction {
                         TravelPhase::Blocked
                     } else {
                         TravelPhase::Failed
                     },
-                    error.obstruction,
+                    None,
                 );
                 Step::Progress
             }

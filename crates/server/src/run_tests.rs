@@ -50,7 +50,10 @@ fn setup(service: &mut Service, client: &mut Connection, operation: &str) {
         .any(|m| matches!(m, ServerMessage::Error { .. })));
 }
 fn fixture() -> (Service, Connection) {
-    let mut engine = Engine::memory(Scenario::two_room(42)).unwrap();
+    corridor_fixture(Engine::memory(Scenario::two_room(42)).unwrap())
+}
+
+fn corridor_fixture(mut engine: Engine) -> (Service, Connection) {
     engine.enable_wizard().unwrap();
     let mut service = Service::new(engine);
     let mut client = connect(&mut service, AccessRole::Wizard);
@@ -684,7 +687,21 @@ fn another_players_action_can_interrupt_a_waiting_journey() {
 
 #[test]
 fn an_accepted_journey_stops_before_admitting_a_step_through_a_newly_closed_door() {
-    let (mut service, mut traveller) = fixture();
+    for checkpoint_interval in [1, 0] {
+        verify_closed_door_stop_history(checkpoint_interval);
+    }
+}
+
+fn verify_closed_door_stop_history(checkpoint_interval: u64) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("stopped-travel.db");
+    let scenario = Scenario::two_room(42);
+    let policy = crate::SavePolicy {
+        checkpoint_interval,
+        ..Default::default()
+    };
+    let engine = Engine::open_with_policy(&path, scenario.clone(), policy.clone()).unwrap();
+    let (mut service, mut traveller) = corridor_fixture(engine);
     let actor = ActorId(1);
     let closer = ActorId(2);
     setup(&mut service, &mut traveller, "door 3 2 0 0 open");
@@ -725,8 +742,39 @@ fn an_accepted_journey_stops_before_admitting_a_step_through_a_newly_closed_door
     }));
     assert_eq!(service.engine.queued_travel_admission(actor), None);
 
+    let attempted = service.travels[&actor].steps[0];
+    let journey = service.travel_status[&actor].id.clone();
     let boundary = service.engine.causal_boundary(actor).unwrap();
     let accepted = service.engine.save_status().accepted_sequence;
+
+    // Exercise failed storage admission on the very same pre-stop world,
+    // without letting the separate engine consume the live Session's work.
+    service.engine.flush().unwrap();
+    let refused_path = directory.path().join("refused-stop.db");
+    std::fs::copy(&path, &refused_path).unwrap();
+    let mut refused = Engine::open_with_policy(
+        &refused_path,
+        scenario.clone(),
+        crate::SavePolicy {
+            max_pending_bytes: 1,
+            ..policy.clone()
+        },
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            refused
+                .admit_travel(actor, &journey, 2, attempted)
+                .unwrap_err()
+                .code,
+            ErrorCode::StorageFailure
+        );
+        assert_eq!(refused.causal_boundary(actor).unwrap(), boundary);
+        assert_eq!(refused.save_status().accepted_sequence, accepted);
+        assert_eq!(refused.observation(actor).unwrap(), before);
+        assert!(refused.queued_travel_admission(actor).is_none());
+    }
+
     drain(&mut traveller);
     drain(&mut spectator);
     assert!(matches!(service.step(), Step::Progress));
@@ -737,9 +785,14 @@ fn an_accepted_journey_stops_before_admitting_a_step_through_a_newly_closed_door
     );
     assert_eq!(service.engine.queued_travel_admission(actor), None);
     assert_eq!(service.engine.observation(actor).unwrap(), before);
-    assert_eq!(service.engine.causal_boundary(actor).unwrap(), boundary);
-    assert_eq!(service.engine.save_status().accepted_sequence, accepted);
+    assert_eq!(service.engine.causal_boundary(actor).unwrap(), boundary + 1);
+    assert_eq!(service.engine.save_status().accepted_sequence, accepted + 1);
     let stopped = status.clone();
+    if checkpoint_interval == 1 {
+        service
+            .engine
+            .assert_travel_stop_recovery_validates_causality();
+    }
 
     // The same terminal status is shared, but only its controller gets the reason.
     for (connection, obstruction) in [
@@ -771,8 +824,112 @@ fn an_accepted_journey_stops_before_admitting_a_step_through_a_newly_closed_door
     let ServerMessage::Snapshot { snapshot, .. } = drain(&mut late).pop().unwrap() else {
         panic!("replacement snapshot");
     };
-    assert_eq!(snapshot.travel, Some(stopped));
+    assert_eq!(snapshot.travel, Some(stopped.clone()));
     assert!(!snapshot.has_control);
+
+    // Both live delivery and later History use a reason from the same stop.
+    let line = "Travel stopped: a closed door blocks the way.";
+    let page = |service: &mut Service, connection: &mut Connection| {
+        service.handle(
+            connection.id,
+            "stopped-travel-history".into(),
+            Request::History {
+                before: None,
+                limit: 32,
+            },
+        );
+        drain(connection)
+            .into_iter()
+            .find_map(|message| match message {
+                ServerMessage::History { page, .. } => Some(page),
+                _ => None,
+            })
+            .expect("History reply")
+    };
+    let history = page(&mut service, &mut traveller);
+    let [stop]: [&HistoryEntry; 1] = history
+        .entries
+        .iter()
+        .filter(|entry| entry.narration.iter().any(|text| text == line))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("exactly one terminal reason");
+
+    for connection in [&mut spectator, &mut other, &mut late] {
+        assert!(page(&mut service, connection)
+            .entries
+            .iter()
+            .all(|entry| entry.id != stop.id));
+        service.handle(
+            connection.id,
+            "private-stop-cursor".into(),
+            Request::History {
+                before: Some(stop.id.clone()),
+                limit: 1,
+            },
+        );
+        assert!(drain(connection).iter().any(|message| matches!(message,
+            ServerMessage::Error { request_id: Some(id), code: ErrorCode::InvalidAnchor, .. }
+                if id == "private-stop-cursor")));
+    }
+
+    // Lease changes must not transfer the private observation to another PC,
+    // or erase it for a different account entitled to play the same PC.
+    service.handle(traveller.id, "release".into(), Request::ReleaseControl);
+    let mut successor = service
+        .connect(
+            &Account {
+                user: "successor".into(),
+                token: "successor".into(),
+                role: AccessRole::Player,
+                actors: BTreeSet::from([actor]),
+            },
+            "test".into(),
+        )
+        .unwrap();
+    service.handle(successor.id, "attach".into(), Request::Attach { actor });
+    service.handle(successor.id, "control".into(), Request::AcquireControl);
+    assert_eq!(service.controllers.get(&actor), Some(&successor.id));
+    let inherited = page(&mut service, &mut successor);
+    assert!(inherited
+        .entries
+        .iter()
+        .any(|entry| entry.id == stop.id && entry.narration == stop.narration));
+
+    service.engine.flush().unwrap();
+    drop(service);
+    let mut recovered = Engine::open_with_policy(&path, scenario, policy).unwrap();
+    let recovery = recovered.recovery_profile();
+    if checkpoint_interval == 0 {
+        assert_eq!(recovery.checkpoint_sequence, 0);
+        assert_eq!(recovery.records_replayed, recovery.records_loaded);
+    } else {
+        assert!(recovery.checkpoint_sequence > 0);
+    }
+    assert_eq!(recovered.causal_boundary(actor).unwrap(), boundary + 1);
+    assert!(recovered
+        .admit_travel(actor, &stopped.id, 2, attempted)
+        .is_err());
+    assert_eq!(recovered.causal_boundary(actor).unwrap(), boundary + 1);
+    assert_eq!(recovered.observation(actor).unwrap(), before);
+    assert!(recovered.queued_travel_admission(actor).is_none());
+    let mut restored = Service::new(recovered);
+    assert!(!restored.travel_status.contains_key(&actor));
+    let mut restored_controller = connect(&mut restored, AccessRole::Player);
+    let restored_history = page(&mut restored, &mut restored_controller);
+    assert_eq!(
+        restored_history
+            .entries
+            .iter()
+            .filter(|entry| entry.id == stop.id)
+            .collect::<Vec<_>>(),
+        [stop]
+    );
+    let mut restored_spectator = connect(&mut restored, AccessRole::Spectator);
+    assert!(page(&mut restored, &mut restored_spectator)
+        .entries
+        .iter()
+        .all(|entry| entry.id != stop.id));
 }
 
 #[test]

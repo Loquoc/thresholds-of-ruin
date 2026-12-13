@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 97;
+pub(crate) const ARCHIVE_VERSION: u32 = 98;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -806,22 +806,6 @@ mod seed_equivalence_tests {
                 assert_eq!(a.entry.content, b.entry.content);
                 assert_eq!(a.entry.tick, b.entry.tick);
             }
-        }
-    }
-}
-
-/// A live route failure may explain an obstruction without changing replay.
-#[derive(Debug)]
-pub(crate) struct TravelAdmissionFailure {
-    pub failure: Failure,
-    pub obstruction: Option<tor_protocol::TravelObstruction>,
-}
-
-impl From<Failure> for TravelAdmissionFailure {
-    fn from(failure: Failure) -> Self {
-        Self {
-            failure,
-            obstruction: None,
         }
     }
 }
@@ -1803,6 +1787,34 @@ impl Record {
                         }
             }
             (JournalContent::TravelIntentionAdmitted { .. }, Some(_)) => false,
+            (
+                JournalContent::TravelStopped {
+                    journey,
+                    step,
+                    destination,
+                    ..
+                },
+                receipt,
+            ) => {
+                receipt.is_none()
+                    && *step != 0
+                    && uuid::Uuid::parse_str(&journey.0).is_ok()
+                    && destination.region.0 != 0
+                    && self.entry.audience == Audience::Private
+                    && self.entry.author
+                        == Author::Backend {
+                            component: "scheduler".into(),
+                        }
+                    && self.entry.tick == self.before_tick
+                    && self.before_tick == self.after_tick
+                    && self.entry.intention_suspensions.is_empty()
+                    && self.entry.intention_ends.is_empty()
+                    && self.activations.is_empty()
+                    && self.hooks.is_none()
+                    && self.retrievals.is_empty()
+                    && self.retrieval_before == self.retrieval_after
+                    && matches!(self.action_resolution, ActionResolution::Unchanged)
+            }
             (
                 JournalContent::AutomaticPickupAdmitted {
                     intention,
@@ -3432,14 +3444,18 @@ impl Engine {
             } else if let JournalContent::TravelIntentionAdmitted {
                 journey,
                 step,
-                action,
+                action: Action::Move { direction },
+                destination,
+                ..
+            }
+            | JournalContent::TravelStopped {
+                journey,
+                step,
+                direction,
                 destination,
                 ..
             } = &record.entry.content
             {
-                let Action::Move { direction } = action else {
-                    return Err(invalid_archive());
-                };
                 engine
                     .admit_travel_inner(
                         record.entry.actor,
@@ -3451,7 +3467,6 @@ impl Engine {
                         },
                         Some(record.entry.id.clone()),
                     )
-                    .map_err(|error| error.failure)
                     .map(|result| result.entry)
             } else if let Some(bytes) = record.attachment.clone() {
                 let receipt = record.receipt.as_ref().ok_or_else(invalid_archive)?;
@@ -4405,7 +4420,10 @@ impl Engine {
                 if &entry.branch != branch
                     || !(entry.visible_to(actor, user)
                         || record.extra_history_cue_visible_to(actor)
-                        || self.history_index.has_refusal(viewer, branch, position))
+                        || self.history_index.has_refusal(viewer, branch, position)
+                        || self
+                            .history_index
+                            .has_character_private(viewer, branch, position))
                 {
                     return Err(invalid_anchor());
                 }
@@ -4421,27 +4439,35 @@ impl Engine {
                 .iter()
                 .filter_map(|&position| {
                     let record = &self.archive.records[position];
-                    if let JournalContent::IntentionFailed {
-                        refusal: Some(detail),
-                        ..
-                    } = record.entry.content
-                    {
-                        if self.history_index.has_refusal(viewer, branch, position) {
-                            return Some(HistoryEntry {
-                                id: record.entry.id.clone(),
-                                branch: record.entry.branch.clone(),
-                                actor,
-                                tick: record.after_tick,
-                                author: Author::Backend {
-                                    component: "scheduler".into(),
-                                },
-                                audience: Audience::Private,
-                                content: HistoryContent::PrivateNarration {
-                                    recipient: user.to_owned(),
-                                },
-                                narration: vec![detail.player_message().into()],
-                            });
+                    let private_reason = match record.entry.content {
+                        JournalContent::IntentionFailed {
+                            refusal: Some(detail),
+                            ..
+                        } if self.history_index.has_refusal(viewer, branch, position) => {
+                            Some(detail.player_message().to_owned())
                         }
+                        JournalContent::TravelStopped { obstruction, .. }
+                            if self
+                                .history_index
+                                .has_character_private(viewer, branch, position) =>
+                        {
+                            Some(format!("Travel stopped: {}.", obstruction.description()))
+                        }
+                        _ => None,
+                    };
+                    if let Some(reason) = private_reason {
+                        return Some(HistoryEntry {
+                            id: record.entry.id.clone(),
+                            branch: record.entry.branch.clone(),
+                            actor,
+                            tick: record.after_tick,
+                            author: record.entry.author.clone(),
+                            audience: Audience::Private,
+                            content: HistoryContent::PrivateNarration {
+                                recipient: user.to_owned(),
+                            },
+                            narration: vec![reason],
+                        });
                     }
                     let mut narration = record.narration_for_actor(actor, player);
                     let visible = record.entry.visible_to(actor, user);
@@ -5996,8 +6022,10 @@ impl Engine {
         // candidate publication. Rewind's target was validated by apply_wizard;
         // restoring it is not an entry and cannot carry a new receipt batch.
         if !record.valid_action_resolution_at(&self.game)
-            || (matches!(record.entry.content, JournalContent::RogueQuit { .. })
-                && !record.valid_admission())
+            || (matches!(
+                record.entry.content,
+                JournalContent::RogueQuit { .. } | JournalContent::TravelStopped { .. }
+            ) && !record.valid_admission())
             || record.retrieval_before != RetrievalBoundaryState::capture(&self.game)
             || record.retrieval_after != RetrievalBoundaryState::capture(&candidate.game)
         {

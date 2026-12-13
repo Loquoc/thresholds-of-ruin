@@ -410,7 +410,10 @@ their source, and private contact cues are unchanged. Visual effects do not
 choose strike wording. Save format 96 records only the character's known
 item facts that apply to each item's actual capabilities. Live underfoot,
 pickup and drop messages and History share the committed labels. Save format
-96 does not change the wire protocol.
+96 does not change the wire protocol. Save format 97 retains the verified
+closed-door Travel reason in the character's private History, using the
+existing `private_narration` row. Protocol 93 is unchanged. Save format 98
+journals each AI turn as one record and does not change the wire protocol.
 Controller-private pickup refusal History uses `private_narration` with
 recipient `local`.
 

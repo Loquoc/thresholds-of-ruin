@@ -257,6 +257,25 @@ fn replay_private_boundary(game: &mut Game, record: &Record) -> Result<(), Failu
                 return Err(invalid_archive());
             }
         }
+        JournalContent::TravelStopped {
+            direction,
+            destination,
+            obstruction,
+            ..
+        } => {
+            let result = game.admit_travel_intention(
+                SimActor(record.entry.actor.0),
+                tor_simulation::TravelStep {
+                    direction: adapt::simulation_direction(*direction),
+                    destination: *destination,
+                },
+            );
+            match obstruction {
+                tor_protocol::TravelObstruction::ClosedDoor
+                    if result == Err(tor_simulation::GameError::TravelBlockedByClosedDoor) => {}
+                _ => return Err(invalid_archive()),
+            }
+        }
         JournalContent::IntentionChanged {
             intention,
             change:
@@ -551,6 +570,7 @@ fn index_journal(archive: &Archive) -> Result<JournalIndex<'_>, Failure> {
                     record.entry.content,
                     JournalContent::Annotation { .. }
                         | JournalContent::TravelIntentionAdmitted { .. }
+                        | JournalContent::TravelStopped { .. }
                         | JournalContent::AutomaticPickupAdmitted { .. }
                 ))
         {
