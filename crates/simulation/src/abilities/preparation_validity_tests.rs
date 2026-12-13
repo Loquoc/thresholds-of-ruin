@@ -82,7 +82,19 @@ fn each_witness_component_alone_forces_a_canonical_check() {
                 game.actors.get_mut(&OWNER).unwrap().ready_at = ready;
             }),
         ),
-        ("actor clock", Box::new(|game| game.tick += 1)),
+        (
+            "awareness written through an ordinary publication",
+            Box::new(|game| {
+                let location = game.actors[&OWNER].location;
+                game.actors.get_mut(&OWNER).unwrap().awareness.alert =
+                    Some(crate::awareness::LocationAlert {
+                        location,
+                        expires: 1,
+                    });
+            }),
+        ),
+        ("owner creature", Box::new(|game| injure(game, OWNER))),
+        ("target creature", Box::new(|game| injure(game, TARGET))),
         (
             "World allocation",
             Box::new(move |game| game.world.set_wall(wall, true).unwrap()),
@@ -131,6 +143,238 @@ fn each_witness_component_alone_forces_a_canonical_check() {
             "{name}: re-recorded"
         );
     }
+}
+
+/// Publish one point of health loss, which schedules health recovery.
+fn injure(game: &mut Game, id: ActorId) {
+    let mut injury = game.actor_outcome(id).unwrap();
+    injury
+        .state
+        .combat
+        .as_mut()
+        .unwrap()
+        .with_recovery_context(None, |creature| {
+            creature.damage(1);
+            Ok::<(), crate::GameError>(())
+        })
+        .unwrap();
+    game.apply_outcome(injury).unwrap();
+}
+
+/// An awareness-only publication, as listeners make on most commands.
+fn alert(game: &mut Game, id: ActorId) {
+    let location = game.actors[&id].location;
+    let expires = game.tick + 1_000;
+    game.actors.awareness_mut(&id).unwrap().alert =
+        Some(crate::awareness::LocationAlert { location, expires });
+}
+
+#[test]
+fn awareness_only_publications_and_later_stable_clocks_reuse() {
+    let warmed = game();
+    check(&warmed);
+    let changes: Vec<(&str, Change)> = vec![
+        ("later clock", Box::new(|game| game.tick += 1_000)),
+        ("owner awareness", Box::new(|game| alert(game, OWNER))),
+        ("target awareness", Box::new(|game| alert(game, TARGET))),
+        (
+            "both awareness records and a later clock",
+            Box::new(|game| {
+                alert(game, OWNER);
+                alert(game, TARGET);
+                game.tick += 1_000;
+            }),
+        ),
+    ];
+    for (name, change) in changes {
+        let mut game = warmed.clone();
+        assert!(!game.creature(OWNER).unwrap().needs_active_time());
+        change(&mut game);
+        let stamps =
+            |game: &Game| [OWNER, TARGET].map(|id| game.actors.mutation_stamp(&id).unwrap());
+        assert!(
+            stamps(&game) != stamps(&warmed) || game.tick != warmed.tick,
+            "{name}: a publication or clock changed"
+        );
+        assert_eq!(check(&game), (true, true, true), "{name}");
+    }
+}
+
+#[test]
+fn a_later_clock_reuses_only_before_the_next_creature_change() {
+    let mut warmed = game();
+    injure(&mut warmed, OWNER);
+    let owner = &warmed.actors[&OWNER];
+    let creature = owner.combat.as_ref().unwrap().creature();
+    assert!(creature.needs_active_time());
+    let change = owner.active_since + creature.next_change_in().expect("scheduled recovery");
+    assert!(change > warmed.tick + 1);
+    assert_eq!(check(&warmed), (true, false, true));
+    let mut before = warmed.clone();
+    before.tick = change - 1;
+    assert_eq!(
+        check(&before),
+        (true, true, true),
+        "within the stable interval"
+    );
+    let mut at = warmed.clone();
+    at.tick = change;
+    let (witnessed, reused, canonical) = check(&at);
+    assert!(!reused, "the next change ends the interval");
+    assert!(witnessed && canonical);
+    // A relaxed match renews its entry at the current clock and stamps.
+    alert(&mut before, OWNER);
+    assert_eq!(check(&before), (true, true, true));
+    before.tick = change;
+    assert!(
+        !check(&before).1,
+        "the renewed entry keeps the same interval"
+    );
+}
+
+/// An entry checked after an unsettled change point proves only that clock:
+/// the same record at an earlier clock still projects the old creature.
+#[test]
+fn an_entry_checked_past_the_change_proves_no_earlier_clock() {
+    let mut warmed = game();
+    injure(&mut warmed, OWNER);
+    let owner = &warmed.actors[&OWNER];
+    let change = owner.active_since
+        + owner
+            .combat
+            .as_ref()
+            .unwrap()
+            .creature()
+            .next_change_in()
+            .unwrap();
+    let mut earlier = warmed.clone();
+    earlier.tick = change - 1;
+    warmed.tick = change;
+    assert_eq!(check(&warmed), (true, false, true));
+    // A copy of that table, as a shared table would offer a rewound branch.
+    earlier.preparation_validity = warmed.preparation_validity.clone();
+    let (witnessed, reused, canonical) = check(&earlier);
+    assert!(!reused, "the recorded clock lies outside the settled span");
+    assert!(witnessed && canonical);
+}
+
+/// The settled span starts at the record's settlement.
+#[test]
+fn a_clock_before_the_settlement_proves_nothing() {
+    let mut warmed = game();
+    warmed.tick += 100;
+    for id in [OWNER, TARGET] {
+        warmed.settle_actor_time(id).unwrap();
+    }
+    injure(&mut warmed, OWNER);
+    let since = warmed.actors[&OWNER].active_since;
+    assert!(since > 0);
+    let mut earlier = warmed.clone();
+    earlier.tick = since - 1;
+    warmed.tick = since;
+    assert_eq!(check(&warmed), (true, false, true));
+    earlier.preparation_validity = warmed.preparation_validity.clone();
+    let (witnessed, reused, _) = check(&earlier);
+    assert!(!reused, "before the settlement");
+    assert!(witnessed);
+}
+
+#[test]
+fn an_engagement_expiry_also_ends_the_interval() {
+    let mut warmed = game();
+    // Late enough that an engagement can expire before the next change.
+    warmed.tick += warmed
+        .creature(OWNER)
+        .unwrap()
+        .derived()
+        .behavior
+        .memory_ticks;
+    for id in [OWNER, TARGET] {
+        warmed.settle_actor_time(id).unwrap();
+    }
+    injure(&mut warmed, OWNER);
+    let owner = &warmed.actors[&OWNER];
+    let creature = owner.combat.as_ref().unwrap().creature();
+    let change = owner.active_since + creature.next_change_in().unwrap();
+    let memory = creature.derived().behavior.memory_ticks;
+    let expiry = warmed.tick + (change - warmed.tick) / 2;
+    assert!(
+        warmed.tick + 1 < expiry && expiry + 1 < change,
+        "the expiry falls first"
+    );
+    let last_seen = expiry.checked_sub(memory).expect("an expiry this soon");
+    let location = owner.location;
+    warmed.actors.get_mut(&OWNER).unwrap().behavior.engagement =
+        Some(crate::behavior::Engagement {
+            reference: crate::perception::ActorReferenceKind::Creature,
+            target: TARGET,
+            location,
+            last_seen,
+        });
+    assert_eq!(check(&warmed), (true, false, true));
+    let mut before = warmed.clone();
+    before.tick = expiry - 1;
+    assert_eq!(check(&before), (true, true, true), "before the expiry");
+    let mut after = warmed.clone();
+    after.tick = expiry;
+    assert!(!check(&after).1, "the expiry splits the projection");
+}
+
+#[test]
+fn contextual_recovery_matches_only_exact_stamps_and_clocks() {
+    use crate::rules::{Modifier, ModifierOp, Scope, Stat};
+    let (warmed, _) = super::strike_tests::sequence_game_custom(
+        &[0, 10, 20],
+        |_| {},
+        |_, species| {
+            species.modifiers.push(Modifier {
+                cancellable: false,
+                scope: Scope::WhileNoSensedHostile,
+                op: ModifierOp::Add {
+                    stat: Stat::HealthRecoveryPeriodPercent,
+                    value: -25,
+                },
+            });
+        },
+    );
+    assert_eq!(check(&warmed), (true, false, true));
+    assert_eq!(check(&warmed), (true, true, true));
+    let changes: Vec<(&str, Change)> = vec![
+        ("later clock", Box::new(|game| game.tick += 1)),
+        ("owner awareness", Box::new(|game| alert(game, OWNER))),
+        ("target awareness", Box::new(|game| alert(game, TARGET))),
+    ];
+    for (name, change) in changes {
+        let mut game = warmed.clone();
+        change(&mut game);
+        let (witnessed, reused, canonical) = check(&game);
+        assert!(!reused, "{name}: contextual work is exact");
+        assert_eq!(witnessed, canonical, "{name}");
+    }
+}
+
+#[test]
+fn only_awareness_edits_keep_the_substance_stamp() {
+    let mut game = game();
+    let key = |game: &Game| game.actors.substance_stamp(&OWNER).unwrap();
+    let stamp = |game: &Game| game.actors.mutation_stamp(&OWNER).unwrap();
+    let published = stamp(&game);
+    assert_eq!(key(&game), published, "a fresh publication names itself");
+    alert(&mut game, OWNER);
+    alert(&mut game, OWNER);
+    assert_ne!(stamp(&game), published);
+    assert_eq!(key(&game), published, "awareness edits keep the key");
+    let aware = game.clone();
+    drop(game.actors.get_mut(&OWNER));
+    assert_eq!(key(&game), stamp(&game), "any other publication renews it");
+    assert_ne!(key(&game), published);
+    // A reinserted copy carries the stale key; insertion must renew it.
+    let mut stale = aware.clone();
+    let copy = stale.actors[&OWNER].clone();
+    assert_eq!(*copy.substance, Some(published));
+    stale.actors.insert(OWNER, copy);
+    assert_eq!(key(&stale), stamp(&stale));
+    assert_ne!(key(&stale), published);
 }
 
 #[test]

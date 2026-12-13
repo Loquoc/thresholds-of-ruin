@@ -10,6 +10,11 @@
 (* The game copies its table with each clone. This model instead lets      *)
 (* every branch read and write one shared table, a strictly harder case:   *)
 (* any entry a copied table could offer some branch is offered here too.   *)
+(*                                                                         *)
+(* Awareness edits republish a record without changing anything the check  *)
+(* reads, and a creature's time projection is constant from its record's   *)
+(* settlement until its next change. Without contextual recovery, a        *)
+(* witness matches across both; see Stable and PartyMatch.                 *)
 (***************************************************************************)
 EXTENDS Naturals
 
@@ -17,6 +22,8 @@ CONSTANTS Values, MaxStamp, MaxTick, Ids, MaxSteps, None
 
 Actors == {1, 2}
 Other(a) == 3 - a
+\* A change point past every tick: the creature needs no active time.
+Never == MaxTick + 1
 Branches == {"live", "cand", "snap"}
 
 VARIABLES
@@ -24,7 +31,7 @@ VARIABLES
     cache,      \* owner -> [w |-> witness, r |-> result], or None
     nextStamp,  \* process-wide stamp allocator
     snapNext,   \* allocator value when the snapshot was taken (mutant use only)
-    lastCheck,  \* <<branch, "hit" or "miss", result>> of the latest check
+    lastCheck,  \* <<branch, "hit", "relaxed" or "miss", result>> of the latest check
     lastEvent,  \* latest structural event on the live branch
     steps       \* bounded exploration depth
 
@@ -32,29 +39,74 @@ vars == <<br, cache, nextStamp, snapNext, lastCheck, lastEvent, steps>>
 
 Clock(b, a) == IF b.frozen[a] THEN b.frozenAt[a] ELSE b.tick
 
-(* The canonical check reads both records, both clocks and frozen bits,   *)
-(* and the World. Any answer sensitive to every input serves; stamp 0 is   *)
-(* an absent (detached) actor.                                             *)
+(* A creature's time projection: the settled creature from its record's  *)
+(* settlement until its next change, something else outside that span.     *)
+Projection(b, x) ==
+    IF b.change[x] = Never \/ (b.since[x] <= Clock(b, x) /\ Clock(b, x) < b.change[x])
+    THEN 0 ELSE 1
+
+(* Contextual recovery reads sensed hostility at the projection's          *)
+(* endpoint, which no record publication tracks: here, the raw clock.      *)
+Recovery(b, a) ==
+    IF b.recov[a] \/ b.recov[Other(a)] THEN Clock(b, a) ELSE 0
+
+(* The canonical check reads both records (never their awareness), both   *)
+(* projections and frozen bits, and the World. Any answer sensitive to      *)
+(* every input serves; stamp 0 is an absent (detached) actor.              *)
 Truth(b, a) ==
     /\ b.stamp[a] # 0 /\ b.stamp[Other(a)] # 0
     /\ ~b.frozen[a] /\ ~b.frozen[Other(a)]
-    /\ (b.rec[a] + b.rec[Other(a)] + Clock(b, a) + b.world) % 2 = 0
+    /\ (b.rec[a] + b.rec[Other(a)] + Projection(b, a) + Projection(b, Other(a))
+        + Recovery(b, a) + b.world) % 2 = 0
+
+(* The stamp of the last publication that may have changed more than      *)
+(* awareness: the record's own stamp unless only awareness edits followed. *)
+Substance(b, x) == IF b.subst[x] # 0 THEN b.subst[x] ELSE b.stamp[x]
+
+Party(b, x) ==
+    [stamp |-> b.stamp[x], subst |-> Substance(b, x), clock |-> Clock(b, x),
+     frozen |-> b.frozen[x]]
 
 Witness(b, a) ==
-    <<b.stamp[a], b.stamp[Other(a)], Clock(b, a), Clock(b, Other(a)),
-      b.frozen[a], b.frozen[Other(a)], b.wid>>
+    [owner |-> Party(b, a), target |-> Party(b, Other(a)),
+     recov |-> <<b.recov[a], b.recov[Other(a)]>>, wid |-> b.wid]
+
+(* Clocks at which a stored entry's party projects the same creature:     *)
+(* every clock without active time, the settled span when the recorded     *)
+(* clock lies inside it, otherwise none (only the recorded clock).          *)
+Stable(b, x) ==
+    IF b.change[x] = Never THEN <<0, Never + 1>>
+    ELSE IF b.since[x] <= Clock(b, x) /\ Clock(b, x) < b.change[x]
+    THEN <<b.since[x], b.change[x]>>
+    ELSE <<1, 0>>
+
+PartyMatch(p, q, span, relaxed) ==
+    /\ p.frozen = q.frozen
+    /\ p.stamp = q.stamp \/ (relaxed /\ p.subst = q.subst)
+    /\ p.clock = q.clock \/ (relaxed /\ span[1] <= q.clock /\ q.clock < span[2])
+
+Matches(e, w) ==
+    LET relaxed == ~(e.w.recov[1] \/ e.w.recov[2]) /\ ~(w.recov[1] \/ w.recov[2])
+    IN /\ PartyMatch(e.w.owner, w.owner, e.spans[1], relaxed)
+       /\ PartyMatch(e.w.target, w.target, e.spans[2], relaxed)
+       /\ e.w.recov = w.recov
+       /\ e.w.wid = w.wid
+
+Exact(e, w) ==
+    /\ e.w.owner.stamp = w.owner.stamp /\ e.w.owner.clock = w.owner.clock
+    /\ e.w.target.stamp = w.target.stamp /\ e.w.target.clock = w.target.clock
 
 (* Absent stamps are unknown evidence: canonical path, nothing recorded.  *)
 Eligible(b, a) == b.stamp[a] # 0 /\ b.stamp[Other(a)] # 0
 
-Hit(b, a) == Eligible(b, a) /\ cache[a] # None /\ cache[a].w = Witness(b, a)
+Hit(b, a) == Eligible(b, a) /\ cache[a] # None /\ Matches(cache[a], Witness(b, a))
 
 Present == {n \in Branches : br[n] # None}
 Mutable == {"live", "cand"} \cap Present
 
 (* World allocations held strongly by a branch, and weakly by an entry.   *)
 Strong == {br[n].wid : n \in Present}
-Weak == {cache[a].w[7] : a \in {x \in Actors : cache[x] # None}}
+Weak == {cache[a].w.wid : a \in {x \in Actors : cache[x] # None}}
 Held == Strong \cup Weak
 FreeIds == Ids \ Held
 
@@ -63,6 +115,10 @@ Init ==
                 IF n = "live"
                 THEN [rec |-> [a \in Actors |-> 0],
                       stamp |-> [a \in Actors |-> a],
+                      subst |-> [a \in Actors |-> 0],
+                      since |-> [a \in Actors |-> 0],
+                      change |-> [a \in Actors |-> IF a = 1 THEN 1 ELSE Never],
+                      recov |-> [a \in Actors |-> FALSE],
                       pending |-> [a \in Actors |-> TRUE],
                       frozen |-> [a \in Actors |-> FALSE],
                       frozenAt |-> [a \in Actors |-> 0],
@@ -82,11 +138,38 @@ SetBranch(n, b) == br' = [br EXCEPT ![n] = b]
 Quiet == UNCHANGED <<cache, snapNext, lastCheck, lastEvent>>
 
 (* Any record edit, including one that restores an earlier value, and    *)
-(* replacing or resuming work: the record is republished.                 *)
+(* replacing or resuming work: the record is republished. Its creature     *)
+(* keeps an earlier settlement, whose change may already have passed.      *)
 Mutate(n, a, v) ==
     /\ Fresh /\ br[n].stamp[a] # 0
     /\ SetBranch(n, [br[n] EXCEPT !.rec[a] = v, !.pending[a] = TRUE,
-                                  !.stamp[a] = nextStamp])
+                                  !.stamp[a] = nextStamp, !.subst[a] = 0])
+    /\ nextStamp' = nextStamp + 1
+    /\ Quiet
+
+(* Settling the creature at its clock schedules its next change.          *)
+Settle(n, a, c) ==
+    LET b == br[n] IN
+    /\ Fresh /\ b.stamp[a] # 0
+    /\ SetBranch(n, [b EXCEPT !.stamp[a] = nextStamp, !.subst[a] = 0,
+                              !.since[a] = Clock(b, a), !.change[a] = c])
+    /\ nextStamp' = nextStamp + 1
+    /\ Quiet
+
+(* Gaining or losing contextual recovery republishes the record.          *)
+ToggleRecovery(n, a) ==
+    /\ Fresh /\ br[n].stamp[a] # 0
+    /\ SetBranch(n, [br[n] EXCEPT !.recov[a] = ~@, !.stamp[a] = nextStamp,
+                                  !.subst[a] = 0])
+    /\ nextStamp' = nextStamp + 1
+    /\ Quiet
+
+(* An awareness-only edit republishes the record and keeps its substance.  *)
+Aware(n, a) ==
+    LET b == br[n] IN
+    /\ Fresh /\ b.stamp[a] # 0
+    /\ SetBranch(n, [b EXCEPT !.stamp[a] = nextStamp,
+                              !.subst[a] = Substance(b, a)])
     /\ nextStamp' = nextStamp + 1
     /\ Quiet
 
@@ -98,7 +181,8 @@ Detach(n, a) ==
 
 Reattach(n, a, v) ==
     /\ Fresh /\ br[n].stamp[a] = 0
-    /\ SetBranch(n, [br[n] EXCEPT !.rec[a] = v, !.stamp[a] = nextStamp])
+    /\ SetBranch(n, [br[n] EXCEPT !.rec[a] = v, !.stamp[a] = nextStamp,
+                                  !.subst[a] = 0])
     /\ nextStamp' = nextStamp + 1
     /\ Quiet
 
@@ -128,7 +212,9 @@ EditWorld(n, v) ==
     /\ UNCHANGED nextStamp /\ Quiet
 
 (* One ordered-resolution check. Only available results are recorded: an *)
-(* unavailable result interrupts the work and republishes its owner.       *)
+(* unavailable result interrupts the work and republishes its owner. A     *)
+(* relaxed reuse renews its entry with the current witness and keeps the   *)
+(* stored spans.                                                           *)
 Check(n, a) ==
     LET b == br[n]
         reused == Hit(b, a)
@@ -137,13 +223,19 @@ Check(n, a) ==
     /\ b.pending[a]
     /\ result \/ b.stamp[a] = 0 \/ Fresh
     /\ cache' = IF Eligible(b, a) /\ ~reused /\ result
-                THEN [cache EXCEPT ![a] = [w |-> Witness(b, a), r |-> result]]
+                THEN [cache EXCEPT ![a] = [w |-> Witness(b, a), r |-> result,
+                                           spans |-> <<Stable(b, a), Stable(b, Other(a))>>]]
+                ELSE IF reused /\ ~Exact(cache[a], Witness(b, a))
+                THEN [cache EXCEPT ![a].w = Witness(b, a)]
                 ELSE cache
     /\ IF result \/ b.stamp[a] = 0
        THEN UNCHANGED <<br, nextStamp>>
-       ELSE /\ SetBranch(n, [b EXCEPT !.pending[a] = FALSE, !.stamp[a] = nextStamp])
+       ELSE /\ SetBranch(n, [b EXCEPT !.pending[a] = FALSE, !.stamp[a] = nextStamp,
+                                      !.subst[a] = 0])
             /\ nextStamp' = nextStamp + 1
-    /\ lastCheck' = <<n, IF reused THEN "hit" ELSE "miss", result>>
+    /\ lastCheck' = <<n, IF ~reused THEN "miss"
+                         ELSE IF Exact(cache[a], Witness(b, a)) THEN "hit"
+                         ELSE "relaxed", result>>
     /\ UNCHANGED <<snapNext, lastEvent>>
 
 Fork ==
@@ -181,8 +273,10 @@ Next ==
   /\ steps' = steps + 1
   /\ \/ \E n \in Mutable, a \in Actors, v \in Values :
            Mutate(n, a, v) \/ Reattach(n, a, v)
+     \/ \E n \in Mutable, a \in Actors, c \in 1..Never : Settle(n, a, c)
      \/ \E n \in Mutable, a \in Actors :
-           Detach(n, a) \/ Freeze(n, a) \/ Thaw(n, a) \/ Check(n, a)
+           \/ Detach(n, a) \/ Freeze(n, a) \/ Thaw(n, a) \/ Check(n, a)
+           \/ Aware(n, a) \/ ToggleRecovery(n, a)
      \/ \E n \in Mutable : Tick(n)
      \/ \E n \in Mutable, v \in Values : EditWorld(n, v)
      \/ Fork \/ Commit \/ Discard \/ Save \/ Rewind

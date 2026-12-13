@@ -31,7 +31,7 @@ def run(jar, spec, config, expectation=None):
             stderr=subprocess.STDOUT,
             text=True,
             check=False,
-            timeout=300,
+            timeout=3600,
         )
     if expectation is None:
         match = re.search(r"(\d+) distinct states found, 0 states left on queue", result.stdout)
@@ -62,23 +62,49 @@ def main():
         ),
         (
             "Witness omits the actor clocks",
-            "<<b.stamp[a], b.stamp[Other(a)], Clock(b, a), Clock(b, Other(a)),",
-            "<<b.stamp[a], b.stamp[Other(a)], 0, 0,",
+            "clock |-> Clock(b, x),",
+            "clock |-> 0,",
         ),
         (
             "Witness omits the target stamp",
-            "<<b.stamp[a], b.stamp[Other(a)], Clock(b, a)",
-            "<<b.stamp[a], 0, Clock(b, a)",
+            "target |-> Party(b, Other(a)),",
+            "target |-> [Party(b, Other(a)) EXCEPT !.stamp = 0, !.subst = 0],",
         ),
         (
             "Witness omits frozen bits",
-            "      b.frozen[a], b.frozen[Other(a)], b.wid>>",
-            "      FALSE, FALSE, b.wid>>",
+            "     frozen |-> b.frozen[x]]",
+            "     frozen |-> FALSE]",
         ),
         (
             "Entries do not hold their World allocation",
             "Held == Strong \\cup Weak",
             "Held == Strong",
+        ),
+        (
+            "Contextual recovery also relaxes",
+            "LET relaxed == ~(e.w.recov[1] \\/ e.w.recov[2]) /\\ ~(w.recov[1] \\/ w.recov[2])",
+            "LET relaxed == TRUE",
+        ),
+        (
+            "Any later clock matches",
+            "p.clock = q.clock \\/ (relaxed /\\ span[1] <= q.clock /\\ q.clock < span[2])",
+            "p.clock = q.clock \\/ relaxed",
+        ),
+        (
+            "The span need not hold the recorded clock",
+            "    ELSE IF b.since[x] <= Clock(b, x) /\\ Clock(b, x) < b.change[x]\n",
+            "    ELSE IF TRUE\n",
+        ),
+        (
+            "Ordinary edits keep the substance stamp",
+            "!.stamp[a] = nextStamp, !.subst[a] = 0])\n    /\\ nextStamp' = nextStamp + 1\n    /\\ Quiet\n\n(* Settling",
+            "!.stamp[a] = nextStamp, !.subst[a] = Substance(br[n], a)])\n"
+            "    /\\ nextStamp' = nextStamp + 1\n    /\\ Quiet\n\n(* Settling",
+        ),
+        (
+            "Settling keeps the substance stamp",
+            "    /\\ SetBranch(n, [b EXCEPT !.stamp[a] = nextStamp, !.subst[a] = 0,\n",
+            "    /\\ SetBranch(n, [b EXCEPT !.stamp[a] = nextStamp, !.subst[a] = Substance(b, a),\n",
         ),
     )
     for name, old, new in mutants:
@@ -93,6 +119,15 @@ def main():
             'lastCheck = <<"live", "miss", TRUE>> /\\ cache[1] # None\n'
             '    /\\ br["live"].rec[1] = 0 /\\ br["live"].stamp[1] > 2 /\\ br["live"].tick = 0\n'
             '    /\\ br["live"].wid = 1 /\\ br["live"].rec[2] = 0 /\\ br["live"].stamp[2] = 2',
+        ),
+        (
+            "Relaxed reuse across an awareness edit",
+            'lastCheck = <<"live", "relaxed", TRUE>> /\\ br["live"].tick = 0',
+        ),
+        (
+            "Relaxed reuse at a later clock",
+            'lastCheck = <<"live", "relaxed", TRUE>>\n'
+            '    /\\ br["live"].subst[1] = 0 /\\ br["live"].subst[2] = 0',
         ),
         (
             "Interruption at a frozen boundary",

@@ -431,9 +431,8 @@ impl Game {
             // and falsely invalidate independent observer dependencies.
             if contacts != self.actors[&observer].awareness.contacts {
                 self.actors
-                    .get_mut(&observer)
+                    .awareness_mut(&observer)
                     .expect("observer")
-                    .awareness
                     .contacts = contacts;
             }
             if projected {
@@ -751,17 +750,16 @@ impl Game {
             return Ok(false);
         }
         self.actors
-            .get_mut(&listener)
+            .awareness_mut(&listener)
             .expect("listener")
-            .awareness
             .alert = alert;
         Ok(true)
     }
     pub(crate) fn settle_aggravation_for(&mut self, id: ActorId) -> Result<(), GameError> {
         let pending = self
             .actors
-            .get_mut(&id)
-            .and_then(|mut a| a.awareness.pending.take());
+            .awareness_mut(&id)
+            .and_then(|mut awareness| awareness.pending.take());
         if let Some(denominator) = pending {
             self.run_aggravation_trial(id, denominator)?;
         }
@@ -998,8 +996,11 @@ impl Game {
         };
         let lair_adjacent =
             self.observed_lair_adjacency(observer, contact.observer_at, contact.source_at);
-        let mut actor = self.actors.get_mut(&observer).expect("eligible observer");
-        let contacts = &mut actor.awareness.contacts;
+        let mut awareness = self
+            .actors
+            .awareness_mut(&observer)
+            .expect("eligible observer");
+        let contacts = &mut awareness.contacts;
         let receipt = Contact {
             subject: contact.subject,
             observer_at: contact.observer_at,
@@ -1061,11 +1062,11 @@ impl Game {
             let source_at = self.actors[&witness.source].location;
             let lair_adjacent =
                 self.observed_lair_adjacency(cue.listener, view.location, source_at);
-            let mut actor = self
+            let mut awareness = self
                 .actors
-                .get_mut(&cue.listener)
+                .awareness_mut(&cue.listener)
                 .expect("eligible listener");
-            let contacts = &mut actor.awareness.contacts;
+            let contacts = &mut awareness.contacts;
             match contacts.binary_search_by_key(&witness.source, |contact| contact.subject) {
                 Ok(index) => contacts[index].detected = true,
                 Err(index) => {

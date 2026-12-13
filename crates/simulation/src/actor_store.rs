@@ -301,6 +301,14 @@ impl ActorStore {
     pub(crate) fn mutation_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
         self.mutations.stamp(id)
     }
+    /// The publication whose content this actor's record still holds in
+    /// every field but awareness: its latest publication, unless only
+    /// awareness edits followed. Equal keys prove equal non-awareness
+    /// content; see [`Actor::substance`].
+    pub(crate) fn substance_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
+        let actor = self.entries.get(id)?;
+        actor.substance.or_else(|| self.mutations.stamp(id))
+    }
     /// Every present actor's publication stamp, in identity order.
     pub(crate) fn mutation_stamp_table(&self) -> &BTreeMap<ActorId, MutationStamp> {
         self.mutations.stamp_table()
@@ -652,7 +660,9 @@ impl ActorStore {
         actor.into_inner()
     }
 
-    pub fn insert(&mut self, id: ActorId, actor: Actor) -> Option<Actor> {
+    pub fn insert(&mut self, id: ActorId, mut actor: Actor) -> Option<Actor> {
+        // An inserted copy may differ from the publication its key names.
+        *actor.substance = None;
         update_pending_search(
             &mut self.guised_owners,
             id,
@@ -773,12 +783,20 @@ impl ActorStore {
         }
     }
 
+    /// Edit only `id`'s awareness. The publication keeps its substance key.
+    pub(crate) fn awareness_mut(&mut self, id: &ActorId) -> Option<AwarenessEdit<'_>> {
+        let mut edit = self.get_mut(id)?;
+        edit.awareness_only = true;
+        Some(AwarenessEdit(edit))
+    }
+
     pub fn get_mut(&mut self, id: &ActorId) -> Option<ActorEdit<'_>> {
         let actor = Self::actor_for_write(Self::entries_for_write(&mut self.entries).get_mut(id)?);
         let timer_active = !self.suspended_timers.contains(id);
         let before_deadline = timer_active.then(|| next_timer(actor)).flatten();
         self.bodies.get_mut().dirty.insert(*id);
         Some(ActorEdit {
+            awareness_only: false,
             mutations: &mut self.mutations,
             id: *id,
             before: actor.location.region,
@@ -809,6 +827,8 @@ impl ActorStore {
 }
 
 pub(crate) struct ActorEdit<'a> {
+    /// Set only by [`AwarenessEdit`], which exposes nothing but awareness.
+    awareness_only: bool,
     mutations: &'a mut MutationLedger<ActorId, ActorMutation>,
     id: ActorId,
     before: RegionId,
@@ -834,6 +854,21 @@ pub(crate) struct ActorEdit<'a> {
     guised_owners: &'a mut Shared<BTreeSet<ActorId>>,
     hallucination_clocks: &'a mut Shared<BTreeSet<ActorId>>,
 }
+/// An actor publication that can change only awareness. See
+/// [`ActorStore::awareness_mut`].
+pub(crate) struct AwarenessEdit<'a>(ActorEdit<'a>);
+impl Deref for AwarenessEdit<'_> {
+    type Target = crate::awareness::Awareness;
+    fn deref(&self) -> &Self::Target {
+        &self.0.actor.awareness
+    }
+}
+impl DerefMut for AwarenessEdit<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0.actor.awareness
+    }
+}
+
 impl Deref for ActorEdit<'_> {
     type Target = Actor;
     fn deref(&self) -> &Self::Target {
@@ -889,8 +924,14 @@ impl Drop for ActorEdit<'_> {
             orientation: self.before_visibility.orientation,
             body: self.before_visibility.body.clone(),
         });
+        let previous = self.mutations.stamp(&self.id);
         self.mutations
             .publish(self.id, ActorMutation { before }, true);
+        if !self.awareness_only {
+            *self.actor.substance = None;
+        } else if self.actor.substance.is_none() {
+            *self.actor.substance = previous;
+        }
         let changed = self.before_perception.as_ref().map_or_else(
             || watches_recovery(self.actor),
             |before| !before.matches(self.actor),
