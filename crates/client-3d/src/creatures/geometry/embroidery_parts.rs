@@ -80,12 +80,7 @@ impl StitchProfile {
         let mut fitted = Vec::new();
         let flush = |b: &mut Builder, points: &mut Vec<Vec3>| {
             if points.len() >= 2 {
-                tube(
-                    b,
-                    points,
-                    &vec![(self.radius, self.radius); points.len()],
-                    color,
-                );
+                b.thread(points, self.radius, color);
             }
             points.clear();
         };
@@ -247,6 +242,92 @@ mod profile_tests {
             }
         }
         flush(b, &mut fitted);
+    }
+
+    #[test]
+    fn compact_embroidery_keeps_fitted_thread_surfaces_and_openings() {
+        let surface = ClothSurface::new(
+            SkirtCut::straight(Vec2::splat(0.21), Vec2::splat(0.39)),
+            0.86,
+            12,
+            0.18,
+            0,
+        )
+        .with_hem(Hem::Points {
+            count: 4,
+            depth: 0.28,
+        });
+        for motif in [
+            Motif::Leaf,
+            Motif::Sun,
+            Motif::Lily,
+            Motif::Knot,
+            Motif::Bone,
+            Motif::Scroll,
+        ] {
+            let mut before = 0;
+            let mut after = 0;
+            for path in paths(motif) {
+                let project = |p: Vec2| {
+                    // A gap in the projected stroke must remain a gap.
+                    (p.y.abs() > 0.035)
+                        .then(|| surface.point(0.76 + 0.11 * p.y, 0.79 + 0.30 * p.x, false))
+                };
+                let mut original = Builder::default();
+                let mut compact = Builder::default();
+                original.smooth = true;
+                compact.smooth = true;
+                legacy(&mut original, &path, &project, Vec3::X);
+                fitted_stitches(&mut compact, &path, &project, Vec3::X);
+                let old: Vec<_> = original.surface_triangles().collect();
+                let new: Vec<_> = compact.surface_triangles().collect();
+                before += old.len();
+                after += new.len();
+                // The end disks and their centers are independent of wall spacing.
+                let caps = |tris: &[[Vec3; 3]]| {
+                    tris.iter()
+                        .filter(|tri| {
+                            // Both spokes are radii, unlike a wall triangle
+                            // whose circumferential edge is a shorter chord.
+                            (tri[0].distance(tri[1]) - 0.0012).abs() < 1e-6
+                                && (tri[0].distance(tri[2]) - 0.0012).abs() < 1e-6
+                        })
+                        .copied()
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(caps(&old), caps(&new));
+                let corners: std::collections::HashSet<_> = old
+                    .iter()
+                    .flatten()
+                    .map(|v| v.to_array().map(f32::to_bits))
+                    .collect();
+                assert!(new
+                    .iter()
+                    .flatten()
+                    .all(|v| corners.contains(&v.to_array().map(f32::to_bits))));
+                for p in old.iter().flatten() {
+                    assert!(
+                        new.iter()
+                            .any(|&[a, b, c]| [(a, b), (b, c), (c, a)].into_iter().any(
+                                |(a, b)| {
+                                    let d = b - a;
+                                    let t = ((*p - a).dot(d) / d.length_squared().max(1e-20))
+                                        .clamp(0.0, 1.0);
+                                    p.distance_squared(a + d * t) <= 0.000151_f32.powi(2)
+                                }
+                            )),
+                        "lost a thread vertex on {motif:?} at {p:?}"
+                    );
+                }
+            }
+            assert!(after > 0 && after <= before);
+            if matches!(motif, Motif::Leaf) {
+                assert!(
+                    after * 4 <= before * 3,
+                    "leaf triangles {before} -> {after}"
+                );
+            }
+        }
     }
 
     #[test]

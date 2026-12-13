@@ -2094,6 +2094,40 @@ pub fn rand(key: u64, i: u32) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 
+enum TubeStyle {
+    Closed,
+    OpenStart,
+    Thread { radius: f32 },
+}
+
+// Keep the original frame at every retained ring. Only uniform thread can
+// omit intermediate rings without losing paint or changing a tapered tip.
+fn next_thread_ring(rings: &[Vec<(Vec3, Vec3)>], first: usize, radius: f32) -> usize {
+    let limit = (radius * 0.125).min(0.00015);
+    let start = &rings[first];
+    // A small search window bounds the work even on a tightly folded seam.
+    for end in (first + 2..=(first + 4).min(rings.len() - 1)).rev() {
+        let finish = &rings[end];
+        if start[0].0.distance_squared(finish[0].0) > 0.010_f32.powi(2) {
+            continue;
+        }
+        // Check every vertex around the circumference. A nearly straight
+        // centerline can still have a sharp change of tangent at a corner.
+        if (first + 1..end).all(|i| {
+            let t = (i - first) as f32 / (end - first) as f32;
+            rings[i].iter().enumerate().all(|(k, &(point, _))| {
+                let a = start[k].0;
+                let b = finish[k].0;
+                a.distance_squared(b) <= 0.010_f32.powi(2)
+                    && point.distance_squared(a.lerp(b, t)) <= limit * limit
+            })
+        }) {
+            return end;
+        }
+    }
+    first + 1
+}
+
 /// Triangles with artist-authored sRGB per-vertex colour.
 /// Convert to Bevy's linear PBR colour space only when uploading the mesh.
 pub(crate) struct Builder {
@@ -2773,7 +2807,7 @@ impl Builder {
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
         across: Option<Vec3>,
     ) {
-        self.tube_ends(path, radii, sides, paint, across, true);
+        self.tube_ends(path, radii, sides, paint, across, TubeStyle::Closed);
     }
 
     /// A hollow garment crown's mouth must not be capped through its wearer.
@@ -2784,7 +2818,20 @@ impl Builder {
         sides: usize,
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
     ) {
-        self.tube_ends(path, radii, sides, paint, None, false);
+        self.tube_ends(path, radii, sides, paint, None, TubeStyle::OpenStart);
+    }
+
+    /// One uninterrupted stroke of fitted embroidery. Never cross a gap
+    /// between strokes or move a vertex away from the fitted thread.
+    pub(crate) fn thread(&mut self, path: &[Vec3], radius: f32, color: Vec3) {
+        self.tube_ends(
+            path,
+            &vec![Vec2::splat(radius); path.len()],
+            10,
+            &|_, _, _| color,
+            None,
+            TubeStyle::Thread { radius },
+        );
     }
 
     fn tube_ends(
@@ -2794,7 +2841,7 @@ impl Builder {
         sides: usize,
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
         across: Option<Vec3>,
-        close_start: bool,
+        style: TubeStyle,
     ) {
         if path.len() < 2 {
             return;
@@ -2846,11 +2893,16 @@ impl Builder {
                     .collect()
             })
             .collect();
-        for i in 0..n - 1 {
-            let inside = (sampled[i].center + sampled[i + 1].center) * 0.5;
+        let mut i = 0;
+        while i + 1 < n {
+            let next = match style {
+                TubeStyle::Thread { radius } => next_thread_ring(&ring, i, radius),
+                _ => i + 1,
+            };
+            let inside = (sampled[i].center + sampled[next].center) * 0.5;
             for k in 0..sides {
                 let m = (k + 1) % sides;
-                let quad = [(i, k), (i + 1, k), (i + 1, m), (i, m)];
+                let quad = [(i, k), (next, k), (next, m), (i, m)];
                 for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
                     let mut ps = tri.map(|(r, c)| ring[r][c].0);
                     let mut cs = tri.map(|(r, c)| ring[r][c].1);
@@ -2862,10 +2914,11 @@ impl Builder {
                     self.tri_colors(ps, cs);
                 }
             }
+            i = next;
         }
         // Close the ends.
         for (i, outward) in [(0, -tangent(0)), (n - 1, tangent(n - 1))] {
-            if sampled[i].radius.x <= 0.0 || (i == 0 && !close_start) {
+            if sampled[i].radius.x <= 0.0 || (i == 0 && matches!(style, TubeStyle::OpenStart)) {
                 continue;
             }
             let center = sampled[i].center;
