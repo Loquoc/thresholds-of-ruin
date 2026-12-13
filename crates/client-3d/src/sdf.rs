@@ -284,15 +284,24 @@ impl Sculpt {
         // within reach of it; any other block evaluates exactly, from only
         // the steps that can shape the field within it.
         const BLOCK: usize = 4;
-        let blocks = (nx.div_ceil(BLOCK), ny.div_ceil(BLOCK), nz.div_ceil(BLOCK));
-        let half = step * BLOCK as f32 * 0.5;
         let clear = 2.0 * step;
         let mut steps = Vec::new();
-        for bk in 0..blocks.2 {
-            for bj in 0..blocks.1 {
-                for bi in 0..blocks.0 {
-                    let center = at(bi * BLOCK, bj * BLOCK, bk * BLOCK) + Vec3::splat(half);
-                    let (lo, hi) = self.steps_near(center, half * 3f32.sqrt(), &mut steps);
+        for z in (0..nz).step_by(BLOCK) {
+            let end_z = (z + BLOCK).min(nz);
+            for y in (0..ny).step_by(BLOCK) {
+                let end_y = (y + BLOCK).min(ny);
+                for x in (0..nx).step_by(BLOCK) {
+                    let end_x = (x + BLOCK).min(nx);
+                    // A block of four samples spans three intervals. Bound the
+                    // actual endpoints, including shorter blocks at grid edges.
+                    let first = at(x, y, z);
+                    let last = at(end_x - 1, end_y - 1, end_z - 1);
+                    let center = (first + last) * 0.5;
+                    // The rounded midpoint may be closer to either endpoint on
+                    // each axis. Include the farthest corner and roundoff.
+                    let reach = (center - first).max(last - center);
+                    let radius = reach.length() * (1.0 + 4.0 * f32::EPSILON);
+                    let (lo, hi) = self.steps_near(center, radius, &mut steps);
                     let settled = if lo > clear {
                         Some(lo)
                     } else if hi < -clear {
@@ -300,15 +309,18 @@ impl Sculpt {
                     } else {
                         None
                     };
-                    for k in bk * BLOCK..((bk + 1) * BLOCK).min(nz) {
-                        for j in bj * BLOCK..((bj + 1) * BLOCK).min(ny) {
-                            for i in bi * BLOCK..((bi + 1) * BLOCK).min(nx) {
-                                field[index(i, j, k)] = settled.unwrap_or_else(|| {
-                                    self.distance_among(
-                                        at(i, j, k),
+                    for k in z..end_z {
+                        for j in y..end_y {
+                            let row = &mut field[index(x, j, k)..index(end_x, j, k)];
+                            if let Some(bound) = settled {
+                                row.fill(bound);
+                            } else {
+                                for (i, sample) in row.iter_mut().enumerate() {
+                                    *sample = self.distance_among(
+                                        at(x + i, j, k),
                                         steps.iter().map(|&s| &self.steps[s]),
-                                    )
-                                });
+                                    );
+                                }
                             }
                         }
                     }
@@ -1041,6 +1053,41 @@ mod tests {
             steps.len() < layers.steps.len(),
             "distant child layers are still culled"
         );
+    }
+
+    #[test]
+    fn field_culls_only_distant_samples_in_full_and_partial_blocks() {
+        // Four samples span three intervals. A plane 6.5 steps away lets the
+        // first block use a single bound, but a four-interval box misses it.
+        // The final two columns of the shorter grid also fit a tighter box.
+        let step = 0.0075;
+        let min = Vec3::new(-0.17, 0.023, -0.06);
+        for (nx, plane, culled) in [(11, 6.5, 0..4), (6, 9.0, 4..6)] {
+            for side in [-1.0, 1.0] {
+                let mut form = Sculpt::default();
+                form.add(
+                    Shape::Beyond(Vec3::X * side, (min.x + plane * step) * side),
+                    0.0,
+                );
+                let field = form.field(min, step, (nx, 6, 5));
+                for (k, layer) in field.chunks_exact(nx * 6).enumerate() {
+                    for (j, row) in layer.chunks_exact(nx).enumerate() {
+                        for (i, &sample) in row.iter().enumerate() {
+                            let p = min + Vec3::new(i as f32, j as f32, k as f32) * step;
+                            let exact = form.distance(p);
+                            assert_eq!(sample > 0.0, exact > 0.0);
+                            if exact.abs() <= 2.0 * step {
+                                assert_eq!(sample, exact, "near the plane at {p}");
+                            }
+                        }
+                        // The exact distances vary along X. Identical values
+                        // here demonstrate that the block skipped point sampling.
+                        let block = &row[culled.clone()];
+                        assert!(block.iter().all(|&v| v == block[0]), "{block:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
