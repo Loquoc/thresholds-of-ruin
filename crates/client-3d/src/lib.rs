@@ -567,8 +567,10 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             (
                 animate_props,
                 torch_flicker,
-                lighting::effects,
-                lighting::shade,
+                // A dark copy loses the authored handle used to look up the
+                // model shader. Resolve new rigs before shading this view.
+                lighting::effects.before(surface::upgrade_model_materials),
+                lighting::shade.after(surface::upgrade_model_materials),
                 lighting::shade_models,
                 lighting::lamps,
                 dock::reconcile,

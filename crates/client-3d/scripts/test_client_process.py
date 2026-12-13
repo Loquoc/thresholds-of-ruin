@@ -1786,9 +1786,13 @@ class Native3DProcesses(ProcessTestCase):
         window = self.launch("tor-client-3d", [
             "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",
             "--save-root", self.directory / "crowd-saves", "--seed", "7", "--distance", "16", "--frame-stats", "2",
-        ], executable=executable)
+        ], executable=executable, extra_env={"TOR_3D_PROFILE_BUILD": "1"})
         report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=240)
         self.assertEqual(window.child.wait(timeout=40), 0)
+        log = window.stdout_path.read_text(encoding="utf-8")
+        self.assertTrue(re.search(r"3d_model_materials count=[1-9]", log))
+        self.assertEqual(re.findall(r"3d_late_materials count=(\d+)", log), [],
+                         "new procedural surfaces must be upgraded before darkness is applied")
         self.assertEqual(report["creatures"], 25, "the character and the crowd's 24 creatures")
         self.assertEqual(report["posed_rigs"], 25)
         self.assertEqual(report["frustum_creatures"], {

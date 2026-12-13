@@ -2498,8 +2498,23 @@ fn current_stairs_keep_their_recipe_in_darkness_then_use_only_map_memory() {
         Some(&Appearance::Lit)
     );
 
+    let tick = |app: &App| {
+        app.world()
+            .entity(current)
+            .get_ref::<Appearance>()
+            .unwrap()
+            .last_changed()
+    };
+    let original = tick(&app);
+    update(&mut app);
+    assert_eq!(
+        tick(&app),
+        original,
+        "unchanged stairs must not invalidate scene lighting"
+    );
     app.world_mut().resource_mut::<Fixture>().0.visible[1].lit = false;
     update(&mut app);
+    assert_ne!(tick(&app), original);
     assert_eq!(app.world().resource::<Game>().cells[&ivec(at)].0, current);
     assert_eq!(
         app.world().get::<Appearance>(current),

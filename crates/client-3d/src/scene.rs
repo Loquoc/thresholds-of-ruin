@@ -792,9 +792,9 @@ fn build_cells(
         let appearance = lighting::Appearance::terrain(cell.seen, cell.lit);
         let remembered = !cell.seen;
         if let Some((entity, _, _)) = game.cells.get(&at) {
-            commands.entity(*entity).insert((
-                appearance,
-                crate::picking::Pick(tor_client_3d_model::Focus::Cell(cell.position)),
+            appearance.apply(commands, *entity);
+            commands.entity(*entity).insert(crate::picking::Pick(
+                tor_client_3d_model::Focus::Cell(cell.position),
             ));
             continue;
         }
@@ -1213,9 +1213,9 @@ fn build_actors(
                     && creatures::Equipment::disclosed(&body.wearing)
                         == creatures::Equipment::disclosed(&actor.wearing)
                 {
-                    commands.entity(entity).insert((
-                        lit,
-                        crate::picking::Pick(tor_client_3d_model::Focus::Actor(actor.id)),
+                    lit.apply(commands, entity);
+                    commands.entity(entity).insert(crate::picking::Pick(
+                        tor_client_3d_model::Focus::Actor(actor.id),
                     ));
                     if let Some(hand) = dormant_hand {
                         commands
@@ -1824,9 +1824,9 @@ fn build_items(
                 z: local_cell.z,
             },
         );
+        lit.apply(commands, body.entity);
         commands
             .entity(body.entity)
-            .insert(lit)
             .remove::<crate::picking::Pick>();
     }
     // Corpses stay where they lie: keep the ones still seen in place.
@@ -1867,9 +1867,9 @@ fn build_items(
                     && d.appearance_seed == item.corpse_seed
             }) {
                 body.holds = true;
-                commands.entity(body.entity).insert((
-                    lit,
-                    crate::picking::Pick(tor_client_3d_model::Focus::Item(item.id)),
+                lit.apply(commands, body.entity);
+                commands.entity(body.entity).insert(crate::picking::Pick(
+                    tor_client_3d_model::Focus::Item(item.id),
                 ));
                 continue;
             }
@@ -1879,7 +1879,7 @@ fn build_items(
                     && body.model == item.corpse_model
                     && body.appearance_seed == item.corpse_seed
             }) {
-                commands.entity(body.entity).insert(lit);
+                lit.apply(commands, body.entity);
                 continue;
             }
             if let Some(old) = game.corpses.remove(&item.id) {

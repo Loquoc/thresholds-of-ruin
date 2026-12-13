@@ -15,6 +15,17 @@ pub(super) enum Appearance {
 }
 
 impl Appearance {
+    /// A repeated observation must not mark every root as newly illuminated.
+    pub(super) fn apply(self, commands: &mut Commands, entity: Entity) {
+        commands
+            .entity(entity)
+            .entry::<Self>()
+            .and_modify(move |mut old| {
+                old.set_if_neq(self);
+            })
+            .or_insert(self);
+    }
+
     pub(super) fn terrain(seen: bool, lit: bool) -> Self {
         match (seen, lit) {
             (true, true) => Self::Lit,
@@ -260,18 +271,16 @@ fn shade_with<M: ShadeMaterial>(
 ) {
     let materials_removed = removed_materials.read().count() > 0;
     let fading_ended = ended_fades.read().count() > 0;
-    let refresh = !changed_roots.is_empty()
-        || dead_changed
-        || materials_removed
-        || fading_ended
+    let refresh = !changed_roots.is_empty() || dead_changed || fading_ended;
+    let changed = refresh
         || materials
             .iter_mut()
             .any(|(_, material, _)| material.is_changed());
-    if !refresh && changed_fades.is_empty() {
+    if !changed && !materials_removed && changed_fades.is_empty() {
         return;
     }
     let dark = state.dark.get_or_insert_with(|| make_dark(assets)).clone();
-    if refresh {
+    if refresh || materials_removed {
         state.meshes.retain(|entity, _| materials.contains(*entity));
         state
             .readable
@@ -280,7 +289,9 @@ fn shade_with<M: ShadeMaterial>(
     if fading_ended {
         state.fades.retain(|(root, _), _| fading.contains(*root));
     }
+    let mut visits = 0usize;
     let mut apply = |entity, mut material: Mut<MeshMaterial3d<M>>, shadowless: bool| {
+        visits += 1;
         let mesh = state.meshes.entry(entity).or_insert_with(|| MeshShade {
             source: material.0.clone(),
             applied: material.0.id(),
@@ -325,11 +336,16 @@ fn shade_with<M: ShadeMaterial>(
             material.0 = wanted;
         }
     };
-    if refresh {
-        for (entity, material, shadowless) in materials {
-            apply(entity, material, shadowless);
+    if changed {
+        // Installing one asynchronously prepared rig changes its materials,
+        // but leaves the lighting of every existing rig alone.
+        for (entity, material, shadowless) in materials.iter_mut() {
+            if refresh || material.is_changed() {
+                apply(entity, material, shadowless);
+            }
         }
-    } else {
+    }
+    if !refresh {
         // Normal dissolve frames touch only the affected rigs, not the dungeon.
         for root in changed_fades {
             for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
@@ -338,6 +354,9 @@ fn shade_with<M: ShadeMaterial>(
                 }
             }
         }
+    }
+    if props::profile_builds() && visits > 0 {
+        eprintln!("3d_shade visits={visits}");
     }
 }
 
@@ -369,6 +388,18 @@ pub(super) fn shade(
     >,
     mut state: Local<MaterialShadeState<StandardMaterial>>,
 ) {
+    if props::profile_builds() {
+        let sources = library.materials.model_surfaces();
+        let late = materials
+            .iter_mut()
+            .filter(|(_, mat, _)| {
+                mat.is_added() && sources.iter().any(|(source, _)| **source == mat.0)
+            })
+            .count();
+        if late > 0 {
+            eprintln!("3d_late_materials count={late}");
+        }
+    }
     let dead_changed = !changed_dead.is_empty() || removed_dead.read().count() > 0;
     shade_with(
         &mut commands,
@@ -426,6 +457,15 @@ pub(super) fn shade_models(
     >,
     mut state: Local<MaterialShadeState<crate::surface::ModelMaterial>>,
 ) {
+    if props::profile_builds() {
+        let added = materials
+            .iter_mut()
+            .filter(|(_, mat, _)| mat.is_added())
+            .count();
+        if added > 0 {
+            eprintln!("3d_model_materials count={added}");
+        }
+    }
     shade_with(
         &mut commands,
         &mut assets,
