@@ -746,7 +746,14 @@ fn build_cells(
     dirty.extend(game.cave.update_styles(cell_styles, face_styles));
     let count = dirty.len();
     rebuild_chunks(commands, game, palette, meshes, cave_materials, dirty);
-    if std::env::var_os("TOR_3D_DEBUG").is_some() {
+    if props::profile_builds() {
+        eprintln!(
+            "3d_cave_update blockers={} chunks={count} ms={:.3}",
+            game.cave.blocked.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    if debug {
         eprintln!(
             "cave: {count} chunks in {:.1} ms",
             started.elapsed().as_secs_f64() * 1000.0
@@ -792,9 +799,9 @@ fn build_cells(
         let appearance = lighting::Appearance::terrain(cell.seen, cell.lit);
         let remembered = !cell.seen;
         if let Some((entity, _, _)) = game.cells.get(&at) {
-            commands.entity(*entity).insert((
-                appearance,
-                crate::picking::Pick(tor_client_3d_model::Focus::Cell(cell.position)),
+            appearance.apply(commands, *entity);
+            commands.entity(*entity).insert(crate::picking::Pick(
+                tor_client_3d_model::Focus::Cell(cell.position),
             ));
             continue;
         }
@@ -999,7 +1006,7 @@ fn rebuild_chunks(
                 for (surface, mesh) in built.styled_rock {
                     parent.spawn((
                         Mesh3d(meshes.add(mesh)),
-                        MeshMaterial3d(palette.surface_mat(surface)),
+                        MeshMaterial3d(palette.surface_mat(surface, cave_materials)),
                     ));
                 }
                 for (mat, mesh) in mixed_handles {
@@ -1114,7 +1121,7 @@ fn build_actors(
                     body.walk = Default::default();
                     commands
                         .entity(*entity)
-                        .insert(Visibility::Hidden)
+                        .insert((Visibility::Hidden, creatures::Parked))
                         .remove::<crate::picking::Pick>();
                     commands.entity(body.label).insert(Visibility::Hidden);
                     commands.entity(body.ring).insert(Visibility::Hidden);
@@ -1213,12 +1220,15 @@ fn build_actors(
                     && creatures::Equipment::disclosed(&body.wearing)
                         == creatures::Equipment::disclosed(&actor.wearing)
                 {
-                    commands.entity(entity).insert((
-                        lit,
-                        crate::picking::Pick(tor_client_3d_model::Focus::Actor(actor.id)),
+                    lit.apply(commands, entity);
+                    commands.entity(entity).insert(crate::picking::Pick(
+                        tor_client_3d_model::Focus::Actor(actor.id),
                     ));
                     if let Some(hand) = dormant_hand {
-                        commands.entity(entity).insert(Visibility::Inherited);
+                        commands
+                            .entity(entity)
+                            .remove::<creatures::Parked>()
+                            .insert(Visibility::Inherited);
                         game.actors.insert(actor.id, entity);
                         if let Some(hand) = hand {
                             game.hands.insert(entity, hand);
@@ -1280,6 +1290,7 @@ fn build_actors(
             .spawn((
                 Label,
                 Text::new(name.clone()),
+                TextLayout::new_with_no_wrap(),
                 TextFont {
                     font_size: 14.0,
                     ..default()
@@ -1820,9 +1831,9 @@ fn build_items(
                 z: local_cell.z,
             },
         );
+        lit.apply(commands, body.entity);
         commands
             .entity(body.entity)
-            .insert(lit)
             .remove::<crate::picking::Pick>();
     }
     // Corpses stay where they lie: keep the ones still seen in place.
@@ -1863,9 +1874,9 @@ fn build_items(
                     && d.appearance_seed == item.corpse_seed
             }) {
                 body.holds = true;
-                commands.entity(body.entity).insert((
-                    lit,
-                    crate::picking::Pick(tor_client_3d_model::Focus::Item(item.id)),
+                lit.apply(commands, body.entity);
+                commands.entity(body.entity).insert(crate::picking::Pick(
+                    tor_client_3d_model::Focus::Item(item.id),
                 ));
                 continue;
             }
@@ -1875,7 +1886,7 @@ fn build_items(
                     && body.model == item.corpse_model
                     && body.appearance_seed == item.corpse_seed
             }) {
-                commands.entity(body.entity).insert(lit);
+                lit.apply(commands, body.entity);
                 continue;
             }
             if let Some(old) = game.corpses.remove(&item.id) {
@@ -2071,6 +2082,13 @@ fn spawn_ground_item_inner(
 /// A warm key sculpts forms; generous cool fill opens their shadow faces while
 /// the backdrop palette, set design and local light contrast carry the mood.
 pub(crate) fn studio_lights(commands: &mut Commands) {
+    studio_lights_with_cascades(
+        commands,
+        crate::render_profile::RenderProfile::full().cascades,
+    );
+}
+
+pub(super) fn studio_lights_with_cascades(commands: &mut Commands, num_cascades: usize) {
     for (color, lux, from, shadows) in [
         (
             Color::srgb(1.0, 0.94, 0.86),
@@ -2105,7 +2123,7 @@ pub(crate) fn studio_lights(commands: &mut Commands) {
             // than the engine's 150-unit outdoor default range.
             light.insert(
                 bevy::pbr::CascadeShadowConfigBuilder {
-                    num_cascades: 3,
+                    num_cascades,
                     first_cascade_far_bound: 12.0,
                     maximum_distance: 48.0,
                     ..default()
@@ -2432,6 +2450,8 @@ mod residency_tests {
             world.get::<crate::picking::Pick>(mob_entity).is_none(),
             "dormant mob must not remain pickable"
         );
+        assert!(world.get::<creatures::Parked>(mob_entity).is_some());
+        assert!(world.get::<creatures::Parked>(player_entity).is_none());
 
         // Return to Material plane: both player and Orc reuse their exact entities!
         let mut back = crate::test_support::view(3);
@@ -2447,6 +2467,7 @@ mod residency_tests {
             "returning mob must reactivate its parked entity in O(1)"
         );
         assert!(game.dormant_actors.is_empty());
+        assert!(world.get::<creatures::Parked>(mob_entity).is_none());
         assert_eq!(
             world.get::<Visibility>(mob_entity),
             Some(&Visibility::Inherited)

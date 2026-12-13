@@ -81,7 +81,7 @@ impl EchoScene {
                     built
                         .styled_rock
                         .into_iter()
-                        .map(|(surface, mesh)| (palette.surface_mat(surface), mesh)),
+                        .map(|(surface, mesh)| (palette.surface_mat(surface, materials), mesh)),
                 );
                 surfaces.extend(
                     built

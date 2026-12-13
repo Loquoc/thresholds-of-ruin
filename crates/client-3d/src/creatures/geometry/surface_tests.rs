@@ -204,42 +204,96 @@ fn world_space_oracle_accepts_actual_crossing_and_rejects_bad_cuff_point() {
 fn assert_radial_silhouette(triangles: &[[Vec3; 3]], length: f32, field: &crate::sdf::Sculpt) {
     for fraction in [0.1, 0.5, 0.9] {
         let origin = Vec3::new(0.0, -length * fraction, 0.0);
-        assert!(field.distance(origin) < 0.0);
         for angle in [0.0, 0.7, 1.6, 2.5, 3.3, 4.4, 5.7] {
             let direction = Vec3::new(f32::cos(angle), 0.0, f32::sin(angle));
-            // Bracket the exact composed field independently of its voxel grid.
-            let (mut inside, mut outside) = (0.0, 0.4);
-            assert!(field.distance(origin + direction * outside) > 0.0);
-            for _ in 0..24 {
-                let middle = (inside + outside) * 0.5;
-                if field.distance(origin + direction * middle) < 0.0 {
-                    inside = middle;
-                } else {
-                    outside = middle;
-                }
-            }
-            let mut hit = f32::INFINITY;
-            for &[a, b, c] in triangles {
-                let (ab, ac) = (b - a, c - a);
-                let cross = direction.cross(ac);
-                let determinant = ab.dot(cross);
-                if determinant.abs() < 1e-10 {
-                    continue;
-                }
-                let to = origin - a;
-                let u = to.dot(cross) / determinant;
-                let q = to.cross(ab);
-                let v = direction.dot(q) / determinant;
-                let t = ac.dot(q) / determinant;
-                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 {
-                    hit = hit.min(t);
-                }
-            }
+            assert_silhouette_ray(triangles, field, origin, direction);
+        }
+    }
+}
+
+fn assert_silhouette_ray(
+    triangles: &[[Vec3; 3]],
+    field: &crate::sdf::Sculpt,
+    origin: Vec3,
+    direction: Vec3,
+) {
+    assert!(field.distance(origin) < 0.0);
+    // Bracket the exact composed field independently of its voxel grid.
+    let (mut inside, mut outside) = (0.0, 0.4);
+    assert!(field.distance(origin + direction * outside) > 0.0);
+    for _ in 0..24 {
+        let middle = (inside + outside) * 0.5;
+        if field.distance(origin + direction * middle) < 0.0 {
+            inside = middle;
+        } else {
+            outside = middle;
+        }
+    }
+    let mut hit = f32::INFINITY;
+    for &[a, b, c] in triangles {
+        let (ab, ac) = (b - a, c - a);
+        let cross = direction.cross(ac);
+        let determinant = ab.dot(cross);
+        if determinant.abs() < 1e-10 {
+            continue;
+        }
+        let to = origin - a;
+        let u = to.dot(cross) / determinant;
+        let q = to.cross(ab);
+        let v = direction.dot(q) / determinant;
+        let t = ac.dot(q) / determinant;
+        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 {
+            hit = hit.min(t);
+        }
+    }
+    assert!(
+        (hit - outside).abs() <= 0.001,
+        "ray silhouette error {} from {origin:?} along {direction:?}",
+        (hit - outside).abs()
+    );
+}
+
+#[test]
+fn smooth_equine_barrels_keep_their_shape_with_fewer_triangles() {
+    use crate::creatures::rogue_tests::spawn_one;
+
+    for build in 0..3 {
+        let look = |model| Look::with_choice(model, 42, Some(Variant { build, ..default() }));
+        let barrel = |look: &Look| {
+            let (world, rig, _, meshes) = spawn_one(look);
+            let joint = rig.joint(J::Body).unwrap();
+            let surfaces = test_support::joint_meshes(&world, &rig, &meshes, joint);
+            assert_eq!(surfaces.len(), 1, "one continuous hide");
+            triangles(surfaces[0].mesh)
+        };
+        // The quagga needs the original 12 mm grid for its painted stripes.
+        let reference = barrel(&look(CreatureModel::Quagga)).len();
+        assert!(
+            (30_000..45_000).contains(&reference),
+            "striped barrel used {reference} triangles"
+        );
+        for model in [
+            CreatureModel::Centaur,
+            CreatureModel::Equine,
+            CreatureModel::BlackUnicorn,
+        ] {
+            let resolved = look(model);
+            let faces = barrel(&resolved);
             assert!(
-                (hit - outside).abs() <= 0.001,
-                "ray silhouette error {} at fraction {fraction}, angle {angle}",
-                (hit - outside).abs()
+                faces.len() * 10 <= reference * 7,
+                "{model:?} build {build}: {} triangles against {reference} on the 12 mm grid",
+                faces.len()
             );
+
+            let field = equine_barrel(super::anatomy::EquineBody::resolve(&resolved).breadth);
+            assert_surface(&faces, |p| geometric_error_bound(&field, p));
+            // Across the haunches, rib cage and shoulders, independently of grid placement.
+            for z in [-0.35, 0.0, 0.30] {
+                for angle in [0.1_f32, 0.7, 1.6, 2.5, 3.3, 4.4, 5.7] {
+                    let direction = Vec3::new(angle.cos(), angle.sin(), 0.0);
+                    assert_silhouette_ray(&faces, &field, Vec3::Z * z, direction);
+                }
+            }
         }
     }
 }

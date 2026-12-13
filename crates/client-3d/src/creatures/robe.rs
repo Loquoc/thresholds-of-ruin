@@ -6,7 +6,7 @@
 use super::anatomy::{BootShape, HumanoidBody, LimbShape, FOOT_SCALE, HIP_SCALE, LIMB_SCALE};
 use super::*;
 use bevy::render::{
-    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    mesh::{PrimitiveTopology, VertexAttributeValues},
     primitives::Aabb,
     render_asset::RenderAssetUsages,
 };
@@ -48,6 +48,7 @@ const POSE_JOINTS: [J; 9] = [
 #[cfg(test)]
 mod art_contract_tests {
     use super::*;
+    use bevy::render::mesh::Indices;
 
     #[test]
     fn modular_robe_waist_closes_to_torso_and_tracks_torso_only_motion() {
@@ -91,6 +92,8 @@ mod art_contract_tests {
             );
             let mesh = meshes.get(&robe.mesh).unwrap();
             assert_eq!(mesh.count_vertices(), vertex_count, "fixed owned topology");
+            assert!(matches!(mesh.indices(), Some(Indices::U16(_))));
+            assert_eq!(mesh.indices().unwrap().iter().max(), Some(vertex_count - 1));
             let VertexAttributeValues::Float32x3(rendered) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {
@@ -147,6 +150,16 @@ mod art_contract_tests {
         let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
         let robe = rig.robe.as_mut().unwrap();
         assert!(robe.waist.is_none(), "native topology is unchanged");
+        let native = meshes.get(&robe.mesh).unwrap();
+        assert_eq!(
+            native
+                .attribute(crate::surface::REST_POSITION)
+                .and_then(VertexAttributeValues::as_float3),
+            native
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+        );
         assert!(robe.retained.is_empty() && robe.overlays.is_empty());
         let seam = (0..COLUMNS)
             .map(|col| robe.rest[col].with_y(0.16))
@@ -167,6 +180,15 @@ mod art_contract_tests {
             assert_eq!(values[waist.start + i], point.to_array());
             assert!(point.length() > 0.1, "no collapsed first-frame join");
         }
+        assert_eq!(
+            meshes
+                .get(&robe.mesh)
+                .unwrap()
+                .attribute(crate::surface::REST_POSITION)
+                .and_then(VertexAttributeValues::as_float3),
+            Some(values.as_slice()),
+            "the rest stream must include both sides of the fitted waist"
+        );
     }
 
     fn retained_skirt_fixture() -> Vec<[Vec3; 3]> {
@@ -721,6 +743,10 @@ mod art_contract_tests {
             second.mesh.id(),
             "cached appearances must not share mutable cloth"
         );
+        assert!(matches!(
+            meshes.get(&first.mesh).unwrap().indices(),
+            Some(Indices::U16(_))
+        ));
         let positions = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
             VertexAttributeValues::Float32x3(values) => values.clone(),
             _ => panic!("cloth must expose positions"),
@@ -1023,7 +1049,10 @@ impl RobeRig {
                 ]);
             }
         }
-        mesh.insert_indices(Indices::U32(indices));
+        mesh.insert_indices(crate::props::compact_indices(
+            indices,
+            start + WAIST_GRID * 2,
+        ));
         self.waist = Some(WaistJoin {
             start,
             seam: seam.try_into().unwrap(),
@@ -1073,20 +1102,24 @@ impl RobeRig {
     /// are registered, before the first rendered frame. Authored leg joints are
     /// not needed here; place() still initializes its neutral body budget later.
     pub(super) fn refresh_layers(&mut self, meshes: &mut Assets<Mesh>) {
-        if self.retained.is_empty() && self.overlays.is_empty() && self.waist.is_none() {
-            return;
+        if !self.retained.is_empty() || !self.overlays.is_empty() || self.waist.is_some() {
+            self.candidate.copy_from_slice(self.rest.as_ref());
+            fit_retained_layers(self, false);
+            self.points.copy_from_slice(self.candidate.as_ref());
+            surface_normals(&self.points, &mut self.normals);
+            place_trim(&mut self.trim, &self.points, &self.normals);
+            if let Some(mesh) = meshes.get_mut(&self.mesh) {
+                write_attributes(mesh, &self.points, &self.normals, &self.trim);
+            }
+            place_waist(self, meshes);
+            place_overlays(self, meshes);
+            self.dirty = true;
         }
-        self.candidate.copy_from_slice(self.rest.as_ref());
-        fit_retained_layers(self, false);
-        self.points.copy_from_slice(self.candidate.as_ref());
-        surface_normals(&self.points, &mut self.normals);
-        place_trim(&mut self.trim, &self.points, &self.normals);
+        // The optional waist adds vertices after spawn. Capture only once the
+        // final topology and neutral contact positions are available.
         if let Some(mesh) = meshes.get_mut(&self.mesh) {
-            write_attributes(mesh, &self.points, &self.normals, &self.trim);
+            super::geometry::capture_rest_positions(mesh);
         }
-        place_waist(self, meshes);
-        place_overlays(self, meshes);
-        self.dirty = true;
     }
 
     /// Invoke after publishing this frame's synchronized skirt rotations and
@@ -2751,7 +2784,7 @@ pub(super) fn spawn(
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; vertices])
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; vertices])
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices));
+    .with_inserted_indices(crate::props::compact_indices(indices, vertices));
     write_attributes(&mut mesh, &points, &normals, &trim);
     let mesh = meshes.add(mesh);
     let entity = commands

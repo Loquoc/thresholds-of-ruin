@@ -66,6 +66,7 @@ rather than treating a historical plan as current behavior.
 - [CI cost baseline](development/ci-cost-baseline.md): measured runner cost, elapsed time and comparison limits
 - [Exact-tree CI proof reuse](development/ci-proof-reuse.md): selected/native seals, fresh main integration and conservative fallback
 - [GitHub Actions usage review](development/ci-usage.md): workload, network and review boundaries
+- [3D client performance review](development/3d-performance-review.md) covers frame pacing, procedural models and tablet priorities.
 - [Hosted 3D smoke check](development/3d-compilation.md): build, launch, and native input
 - [Reviewed CI test owners](development/ci-owner-review.md): assertion/resource mapping for the 53-class migration backlog and preserved escalation guards
 - [Hosted CI reduction proposal](plans/hosted-ci-reduction.md): migration workflow review, local-only diagnostics and staged push/merge cost reductions

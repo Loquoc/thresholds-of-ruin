@@ -72,6 +72,74 @@ fn emit(parts: Parts) -> Vec<Triangle> {
     result
 }
 
+#[test]
+fn human_and_centaur_heads_keep_skin_separate_from_eyes_and_hair() {
+    use crate::surface::SurfaceKind;
+    for kind in [CreatureModel::Human, CreatureModel::Centaur] {
+        let look = Look::with_choice(
+            kind,
+            42,
+            Some(Variant {
+                woman: true,
+                hair: 1,
+                ..default()
+            }),
+        );
+        let (world, rig, library, meshes) = crate::creatures::rogue_tests::spawn_one(&look);
+        let head = rig.joint(J::Head).unwrap();
+        let surface = |wanted| {
+            let (handle, _) = library
+                .materials
+                .model_surfaces()
+                .into_iter()
+                .find(|(_, recipe)| recipe.kind == wanted)
+                .unwrap();
+            world
+                .get::<Children>(head)
+                .unwrap()
+                .iter()
+                .find_map(|child| {
+                    let material = world.get::<MeshMaterial3d<StandardMaterial>>(child)?;
+                    (material.0 == *handle)
+                        .then(|| meshes.get(&world.get::<Mesh3d>(child).unwrap().0).unwrap())
+                })
+                .unwrap_or_else(|| panic!("{kind:?} missing {wanted:?} head surface"))
+        };
+        let skin = surface(SurfaceKind::Skin);
+        let matte = surface(SurfaceKind::Cloth);
+        let positions = skin
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(positions.iter().any(|p| p[1] < 0.02), "{kind:?} neck");
+        assert!(
+            positions.iter().any(|p| p[1] > 0.20 && p[2] > 0.04),
+            "{kind:?} forehead"
+        );
+        let painted = |mesh: &Mesh, pigment| {
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("missing head colors")
+            };
+            colors
+                .iter()
+                .any(|c| Vec3::new(c[0], c[1], c[2]).distance(linear(pigment)) < 1e-5)
+        };
+        for pigment in [WHITE, hair_color(&look) * 0.9] {
+            assert!(
+                painted(matte, pigment),
+                "{kind:?} missing pigment {pigment:?}"
+            );
+            assert!(
+                !painted(skin, pigment),
+                "{kind:?} skin includes pigment {pigment:?}"
+            );
+        }
+    }
+}
+
 fn fixture(
     kind: CreatureModel,
     build: u8,

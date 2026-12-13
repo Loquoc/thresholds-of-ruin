@@ -4,6 +4,7 @@
 //! attached; the lower sides follow their respective thighs. Long skirts and
 //! robes can yield to the posed knees and ankles horizontally, maintaining
 //! the cut and attachment without lifting the hem.
+use super::animation::publication::{within_tolerance, DISTANT_TOLERANCE};
 use super::*;
 use bevy::render::mesh::VertexAttributeValues;
 
@@ -12,6 +13,8 @@ pub(super) struct Panel {
     mesh: Handle<Mesh>,
     scale: Vec3,
     rest: Vec<Vec3>,
+    rest_radius: f32,
+    published_radius: f32,
     normals: Vec<[f32; 3]>,
     last: Option<[Affine3A; 4]>,
     relief_last: Option<ReliefLegs>,
@@ -37,6 +40,8 @@ impl Panel {
             mesh,
             scale,
             rest: points.iter().map(|p| Vec3::from_array(*p)).collect(),
+            rest_radius: radius(points, scale),
+            published_radius: 0.0,
             normals: normals.clone(),
             last: None,
             relief_last: None,
@@ -72,8 +77,46 @@ impl Panel {
         }
         self
     }
+    // The two leg influences and belt anchor blend with fixed weights.
+    // Vertical lift only contracts the change. A bound on their largest
+    // displacement therefore covers the whole panel in hip space.
+    fn can_reuse(
+        &self,
+        roots: [Vec3; 2],
+        legs: [Affine3A; 2],
+        torso: Affine3A,
+        frame: Affine3A,
+    ) -> bool {
+        let Some([old_frame, left, right, anchor]) = self.last else {
+            return false;
+        };
+        if self.leg_relief.is_some() {
+            return self.relief_last.is_none();
+        }
+        if self.front_swing.is_some()
+            && [left, right, legs[0], legs[1]]
+                .iter()
+                .any(|leg| leg.transform_vector3(Vec3::NEG_Y).z > 0.04)
+        {
+            return false;
+        }
+        let mut change = displacement(left, legs[0], self.rest_radius + roots[0].length()).max(
+            displacement(right, legs[1], self.rest_radius + roots[1].length()),
+        );
+        if self.follow_belt {
+            change = change.max(displacement(anchor, torso, self.rest_radius));
+        }
+        // Account for the moving drape node as well. Transform the error
+        // back to scaled mesh space, with some room for floating point drift.
+        let drift = displacement(old_frame, frame, self.published_radius);
+        (change + drift) * matrix_bound(frame.matrix3.inverse()) < DISTANT_TOLERANCE * 0.99
+    }
+
     pub fn last_relief(&self) -> Option<ReliefLegs> {
         self.relief_last
+    }
+    pub fn fitted(&self) -> bool {
+        self.last.is_some()
     }
     pub fn invalidate(&mut self) {
         self.last = None;
@@ -188,6 +231,34 @@ impl LegRelief {
     }
 }
 
+fn radius(points: &[[f32; 3]], scale: Vec3) -> f32 {
+    points
+        .iter()
+        .map(|p| (Vec3::from_array(*p) * scale).length_squared())
+        .fold(0.0, f32::max)
+        .sqrt()
+}
+
+// The largest absolute row sum of MᵀM bounds its largest eigenvalue.
+// This gives unit stretch for rigid frames and still covers nonuniform scale.
+fn matrix_bound(matrix: bevy::math::Mat3A) -> f32 {
+    let gram = matrix.transpose() * matrix;
+    (gram.x_axis.abs() + gram.y_axis.abs() + gram.z_axis.abs())
+        .max_element()
+        .sqrt()
+}
+
+fn displacement(old: Affine3A, new: Affine3A, radius: f32) -> f32 {
+    (new.translation - old.translation).length() + matrix_bound(new.matrix3 - old.matrix3) * radius
+}
+
+pub(super) enum Fit {
+    Published,
+    Reused,
+    Bounded,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn place(
     panels: &mut [Panel],
     roots: [Vec3; 2],
@@ -196,7 +267,18 @@ pub(super) fn place(
     relief: Option<ReliefLegs>,
     frame: impl Fn(Entity) -> Option<Affine3A>,
     meshes: &mut Assets<Mesh>,
-) {
+    distant_idle: bool,
+) -> Fit {
+    if distant_idle
+        && relief.is_none()
+        && panels.iter().all(|panel| {
+            frame(panel.entity).is_some_and(|at| panel.can_reuse(roots, legs, torso_delta, at))
+        })
+    {
+        return Fit::Bounded;
+    }
+    let mut pending = Vec::new();
+    let mut publish = !distant_idle;
     for panel in panels {
         let Some(transform) = frame(panel.entity) else {
             continue;
@@ -249,6 +331,21 @@ pub(super) fn place(
                 inverse.transform_point3(worn).to_array()
             })
             .collect();
+        // Defer mutable asset access (and therefore GPU upload) until one
+        // layer needs a visible correction. All layers share the decision.
+        if !publish
+            && !meshes
+                .get(&panel.mesh)
+                .is_some_and(|mesh| within_tolerance(mesh, panel.scale, &points))
+        {
+            publish = true;
+        }
+        pending.push((panel, key, relief, points));
+    }
+    if !publish {
+        return Fit::Reused;
+    }
+    for (panel, key, relief, points) in pending {
         let Some(mesh) = meshes.get_mut(&panel.mesh) else {
             continue;
         };
@@ -257,23 +354,43 @@ pub(super) fn place(
             .zip(&panel.rest)
             .all(|(p, r)| Vec3::from_array(*p).distance_squared(*r) < 1e-14);
         if rest {
+            panel.published_radius = panel.rest_radius;
             mesh.insert_attribute(
                 Mesh::ATTRIBUTE_POSITION,
                 panel.rest.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
             );
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, panel.normals.clone());
         } else {
+            panel.published_radius = radius(&points, panel.scale);
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
             mesh.compute_smooth_normals();
         }
         panel.last = Some(key);
         panel.relief_last = relief;
     }
+    Fit::Published
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_bound_is_tight_for_rigid_frames_and_conservative_for_scaled_frames() {
+        use bevy::math::Mat3A;
+        let rotation = Mat3A::from_quat(Quat::from_rotation_y(0.72));
+        assert!((matrix_bound(rotation) - 1.0).abs() < 1e-5);
+        let stretch = Mat3A::from_diagonal(Vec3::new(1.4, 0.7, 1.1));
+        for m in [
+            rotation - Mat3A::IDENTITY,
+            stretch * rotation,
+            rotation * stretch,
+        ] {
+            for direction in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE.normalize()] {
+                assert!((m * direction).length() <= matrix_bound(m) + 1e-6);
+            }
+        }
+    }
 
     fn look() -> Look {
         Look::preview_adjusted(CreatureModel::Human, 22, |v| {
@@ -462,6 +579,153 @@ mod tests {
     }
 
     #[test]
+    fn idle_distance_budget_keeps_panels_together_and_rejoins_full_motion() {
+        use crate::render_profile::RenderProfile;
+        let setup = |pace| {
+            let (mut app, root) = rogue_tests::animate_look(look(), 2, |_| Vec3::ZERO);
+            app.init_resource::<animation::MotionProfile>();
+            app.insert_resource(RenderProfile {
+                pace_hips: pace,
+                ..RenderProfile::full()
+            });
+            let world = app.world_mut();
+            let camera = world
+                .spawn((Camera3d::default(), GlobalTransform::from_xyz(0., 0., 34.)))
+                .id();
+            let label = world.spawn_empty().id();
+            let ring = world.spawn_empty().id();
+            world.entity_mut(root).insert(crate::ActorBody {
+                appearance_seed: None,
+                appearance_key: String::new(),
+                model: CreatureModel::Human,
+                wearing: default(),
+                hostile: false,
+                goal: Vec3::ZERO,
+                walk: default(),
+                own: false,
+                label,
+                ring,
+                name: String::new(),
+                height: 1.8,
+            });
+            (app, root, camera)
+        };
+        let (mut paced, actor, camera) = setup(true);
+        let (mut reference, other, _) = setup(false);
+        let points = |app: &App, actor| {
+            let world = app.world();
+            let meshes = world.resource::<Assets<Mesh>>();
+            world
+                .get::<Rig>(actor)
+                .unwrap()
+                .hip_garments
+                .iter()
+                .flat_map(|panel| positions(meshes, &panel.mesh))
+                .collect::<Vec<_>>()
+        };
+        let mut skipped = 0;
+        let mut bounded = 0;
+        let mut peak = 0.0_f32;
+        for step in 0..96 {
+            for (app, id) in [(&mut paced, actor), (&mut reference, other)] {
+                if step == 60 {
+                    app.world_mut()
+                        .get_mut::<Anim>(id)
+                        .unwrap()
+                        .snap(Vec3::ZERO);
+                }
+                if step >= 80 {
+                    app.world_mut()
+                        .get_mut::<Transform>(id)
+                        .unwrap()
+                        .translation
+                        .z += 0.03;
+                }
+                app.update();
+            }
+            let profile = paced.world().resource::<animation::MotionProfile>();
+            assert_eq!(profile.hip_wearers, 1);
+            let shown = points(&paced, actor);
+            let full = points(&reference, other);
+            assert!(!shown.is_empty());
+            assert_eq!(shown.len(), full.len());
+            bounded += profile.hip_bound_reuses;
+            if profile.hip_bound_reuses > 0 {
+                assert_eq!(profile.hip_reuses, 1);
+                let world = paced.world();
+                let garments = &world.get::<Rig>(actor).unwrap().hip_garments;
+                let scales = garments
+                    .iter()
+                    .flat_map(|p| std::iter::repeat_n(p.scale, p.rest.len()));
+                for ((a, b), scale) in shown.iter().zip(&full).zip(scales) {
+                    assert!(
+                        ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length() <= 0.003
+                    );
+                }
+            }
+            if profile.hip_fits == 0 || profile.hip_reuses > 0 {
+                assert!((1..60).contains(&step), "skipped frame {step}");
+                skipped += 1;
+                for (a, b) in shown.iter().zip(full) {
+                    peak = peak.max(Vec3::from_array(*a).distance(Vec3::from_array(b)));
+                }
+            } else {
+                assert_eq!(shown, full, "all layers must catch up together");
+            }
+            if step == 60 {
+                *paced
+                    .world_mut()
+                    .get_mut::<GlobalTransform>(camera)
+                    .unwrap() = GlobalTransform::IDENTITY;
+            }
+            if step == 70 {
+                *paced
+                    .world_mut()
+                    .get_mut::<GlobalTransform>(camera)
+                    .unwrap() = GlobalTransform::from_xyz(0., 0., 34.);
+                paced
+                    .world_mut()
+                    .get_mut::<crate::ActorBody>(actor)
+                    .unwrap()
+                    .own = true;
+            }
+            if step == 79 {
+                paced
+                    .world_mut()
+                    .get_mut::<crate::ActorBody>(actor)
+                    .unwrap()
+                    .own = false;
+            }
+        }
+        // The three-frame cadence alone skips at most 40 frames here.
+        // Subpixel changes on a scheduled fit should also reuse the mesh.
+        assert!(bounded > 0, "idle fits still evaluate every vertex");
+        assert!(skipped > 40, "only skipped {skipped} idle frames");
+        assert!(peak < 0.01, "idle panel drift {peak}");
+    }
+
+    #[test]
+    fn private_panel_templates_stay_off_the_gpu() {
+        use bevy::asset::RenderAssetUsages;
+        let (_, rig, _, meshes) = rogue_tests::spawn_one(&look());
+        assert!(!rig.hip_garments.is_empty());
+        for panel in &rig.hip_garments {
+            let worn = meshes.get(&panel.mesh).unwrap();
+            assert!(worn
+                .asset_usage
+                .contains(RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD));
+            let (_, template) = meshes.iter().find(|(id, mesh)| {
+                *id != panel.mesh.id()
+                    && mesh.count_vertices() == panel.rest.len()
+                    && matches!(mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+                        Some(VertexAttributeValues::Float32x3(points)) if points.iter().zip(&panel.rest)
+                            .all(|(p, rest)| Vec3::from_array(*p) == *rest))
+            }).expect("retained garment template");
+            assert_eq!(template.asset_usage, RenderAssetUsages::MAIN_WORLD);
+        }
+    }
+
+    #[test]
     fn instances_own_meshes_and_restore_immutable_rest_after_reset() {
         let look = look();
         let (mut world, mut rig, mut library, mut meshes) = rogue_tests::spawn_one(&look);
@@ -552,6 +816,7 @@ mod tests {
             None,
             |_| Some(Affine3A::IDENTITY),
             &mut meshes,
+            false,
         );
         assert!(rig
             .hip_garments
@@ -571,6 +836,15 @@ mod tests {
             }
         }
         for (panel, expected) in rig.hip_garments.iter().zip(&topology) {
+            assert_eq!(
+                meshes
+                    .get(&panel.mesh)
+                    .unwrap()
+                    .attribute(crate::surface::REST_POSITION)
+                    .and_then(VertexAttributeValues::as_float3),
+                Some(before[&panel.mesh.id()].as_slice()),
+                "the fitted panel moves without sliding its pattern"
+            );
             assert_eq!(
                 &meshes
                     .get(&panel.mesh)
@@ -593,6 +867,7 @@ mod tests {
             None,
             |_| Some(Affine3A::IDENTITY),
             &mut meshes,
+            false,
         );
         for panel in &rig.hip_garments {
             assert_eq!(positions(&meshes, &panel.mesh), before[&panel.mesh.id()]);

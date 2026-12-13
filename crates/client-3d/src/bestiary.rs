@@ -24,6 +24,8 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 mod tests;
+mod timing;
+mod writer;
 
 const PEOPLE: [&str; 10] = [
     "Warrior",
@@ -307,8 +309,12 @@ struct Director {
     study_time: f32,
 }
 
-pub fn run(diagnostics: Diagnostics) {
+pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
+    let profile = crate::render_profile::RenderProfile::from_environment()?;
     let mut app = App::new();
+    let worker = (diagnostics.lineups && diagnostics.capture.is_some())
+        .then(|| writer::Writer::start(&mut app))
+        .transpose()?;
     if let Some(hz) = diagnostics.review_step_hz {
         app.insert_resource(
             crate::review_clock::ReviewStep::new(hz).expect("validated review rate"),
@@ -323,6 +329,7 @@ pub fn run(diagnostics: Diagnostics) {
         ..default()
     }))
     .add_plugins(crate::review_clock::ReviewClockPlugin)
+    .add_plugins(crate::startup::PresentationPlugin)
     .add_plugins(MaterialPlugin::<CaveMaterial>::default())
     .add_plugins(crate::surface::ModelMaterialPlugin)
     .insert_resource(ClearColor(FOG))
@@ -349,6 +356,8 @@ pub fn run(diagnostics: Diagnostics) {
         },
     )
     .init_resource::<Lineup>()
+    .add_systems(Startup, configure_jump_clock)
+    .add_systems(PreUpdate, prepare_lineup_view)
     .add_systems(
         Update,
         (
@@ -356,22 +365,59 @@ pub fn run(diagnostics: Diagnostics) {
             lineup,
             lineup_jumps,
             redress,
+            creatures::refresh_pose,
             creatures::animate,
-            creatures::soften,
+            creatures::soften::<false>,
             creatures::snuff,
             creatures::effects,
             camera,
             captions,
         )
-            .chain(),
+            .chain()
+            .run_if(stage_ready)
+            // Resolve newly spawned outfits before their first extraction.
+            .before(crate::surface::upgrade_model_materials),
     )
     .add_systems(Last, crate::props::maintain_cache);
     load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
-    #[cfg(target_os = "android")]
-    app.add_plugins(crate::render_profile::plugin(
-        crate::render_profile::RenderProfile::from_environment().expect("render profile"),
-    ));
-    app.run();
+    app.add_plugins(crate::render_profile::plugin(profile));
+    if app.world().resource::<Diagnostics>().lineups {
+        prepare_first_shadows(&mut app);
+        if std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1") {
+            timing::install(&mut app);
+        }
+    }
+    let exit = app.run();
+    if let Some(worker) = worker {
+        worker.join().map_err(|_| "Lineup PNG worker panicked")??;
+    }
+    if exit.is_error() {
+        return Err("Bestiary exited with an error".into());
+    }
+    Ok(())
+}
+
+/// Bevy 0.16 checks shadow pipeline keys in PrepareAssets, before new light
+/// views exist. Refresh keys when the views are added so the first pose
+/// already has shadows and the next pose need not wait for their shaders.
+fn prepare_first_shadows(app: &mut App) {
+    use bevy::{
+        ecs::schedule::common_conditions::any_match_filter,
+        pbr::{
+            check_views_lights_need_specialization, prepare_lights, specialize_shadows, ShadowView,
+        },
+        render::{Render, RenderApp, RenderSet},
+    };
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        check_views_lights_need_specialization
+            .in_set(RenderSet::ManageViews)
+            .after(prepare_lights)
+            .before(specialize_shadows::<StandardMaterial>)
+            .before(specialize_shadows::<crate::surface::ModelMaterial>)
+            .before(specialize_shadows::<CaveMaterial>)
+            .run_if(any_match_filter::<Added<ShadowView>>),
+    );
 }
 
 fn spot(row: usize, i: usize) -> Vec3 {
@@ -527,6 +573,7 @@ fn redress(
 
 fn setup(
     diagnostics: Res<Diagnostics>,
+    profile: Res<crate::render_profile::RenderProfile>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -671,6 +718,7 @@ fn setup(
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
         Camera {
+            is_active: !diagnostics.lineups,
             hdr: true,
             ..default()
         },
@@ -686,7 +734,7 @@ fn setup(
         },
         Transform::from_xyz(7.0, 4.0, 9.0).looking_at(Vec3::new(7.0, 0.5, 0.0), Vec3::Y),
     ));
-    crate::studio_lights(&mut commands);
+    crate::scene::studio_lights_with_cascades(&mut commands, profile.cascades);
     commands.insert_resource(library);
     if let (Some(started), Some(cave), Some(cast)) = (profile_started, cave_ms, cast_started) {
         eprintln!(
@@ -943,6 +991,8 @@ fn perform(
 /// `--fallen-lineups` reuses those individuals in their settled corpse poses.
 #[derive(Resource, Default)]
 struct Lineup {
+    bounded_jump: bool,
+    jump_start: JumpStart,
     elapsed: f32,
     shown: Option<usize>,
     group: Vec<Entity>,
@@ -951,6 +1001,91 @@ struct Lineup {
     fallen_bounds: Vec<(Vec3, Vec3)>,
     /// When the next `--capture-every` motion frame is due.
     next_motion: f32,
+}
+
+/// Keep the initial takeoff pose while the first submissions drain. A pipelined
+/// renderer can still have one lighting-only frame in flight at activation.
+#[derive(Default)]
+struct JumpStart {
+    activated: Option<u64>,
+    steady: u8,
+}
+
+impl JumpStart {
+    fn warming(&mut self, completed: u64, real_delta: f32) -> bool {
+        let Some(start) = self.activated else {
+            return false;
+        };
+        let frames = completed.saturating_sub(start);
+        if real_delta > 0.0 && real_delta <= 1.0 / 30.0 {
+            self.steady = self.steady.saturating_add(1);
+        } else {
+            self.steady = 0;
+        }
+        // Require three short intervals after the initial burst. Always
+        // release on a slow adapter, and never rearm during a later stall.
+        if frames >= 12 || (frames >= 6 && self.steady >= 3) {
+            self.activated = None;
+            return false;
+        }
+        true
+    }
+}
+
+/// Render once with the camera off so the cavern maps are resident before
+/// Bevy specializes the stage and character shaders for the first view.
+fn prepare_lineup_view(
+    diagnostics: Res<Diagnostics>,
+    frames: Res<crate::startup::Presented>,
+    mut state: ResMut<Lineup>,
+    real: Res<Time<Real>>,
+    mut camera: Single<&mut Camera, With<Camera3d>>,
+    mut clock: ResMut<Time<Virtual>>,
+    mut time: ResMut<Time>,
+) {
+    if !diagnostics.lineups {
+        return;
+    }
+    let completed = frames.count();
+    if camera.is_active {
+        if !state.jump_start.warming(completed, real.delta_secs()) {
+            return;
+        }
+    } else if crate::startup::ready_for_scene(frames) {
+        camera.is_active = true;
+        if diagnostics.review_step_hz.is_some() {
+            return; // Keep the first explicit review tick.
+        }
+        if state.bounded_jump {
+            state.jump_start.activated = Some(completed);
+        }
+    }
+    // Keep pose and cue time together without pausing the capture clock.
+    *clock = Time::<Virtual>::from_max_delta(clock.max_delta());
+    *time = clock.as_generic();
+}
+
+fn stage_ready(camera: Single<&Camera, With<Camera3d>>) -> bool {
+    camera.is_active
+}
+
+/// Use the same bounded step for pose advancement and jump cues. Spending
+/// a startup stall in one step can cross a whole 100 ms launch window.
+/// Keep explicit review steps and slow software capture deadlines unchanged.
+fn configure_jump_clock(
+    diagnostics: Res<Diagnostics>,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
+    mut time: ResMut<Time<Virtual>>,
+    mut state: ResMut<Lineup>,
+) {
+    if diagnostics.lineups
+        && diagnostics.jump
+        && diagnostics.review_step_hz.is_none()
+        && !adapter.is_some_and(|a| a.device_type == wgpu_types::DeviceType::Cpu)
+    {
+        time.set_max_delta(std::time::Duration::from_secs_f64(1.0 / 30.0));
+        state.bounded_jump = true;
+    }
 }
 
 /// Seconds each line-up stands before the next.
@@ -1025,8 +1160,11 @@ fn lineup(
         diagnostics.capture.as_ref().and(diagnostics.capture_every),
     );
     if pending.is_empty() {
-        let delta = if diagnostics.review_step_hz.is_some() {
+        let delta = if state.bounded_jump || diagnostics.review_step_hz.is_some() {
             presentation.delta_secs()
+        } else if state.shown.is_none() {
+            // The first real delta includes lighting preparation.
+            0.0
         } else {
             time.delta_secs()
         };
@@ -1120,6 +1258,12 @@ fn lineup(
                 diagnostics.outfit,
             );
             commands.entity(entity).insert((rig, wearer));
+            // The first real-time frame starts at zero. Publish the authored
+            // facing and fitted clothes before extraction even though animate
+            // correctly leaves a stopped clock alone.
+            if presentation.delta().is_zero() {
+                commands.entity(entity).insert(creatures::PoseRefresh);
+            }
             state.group.push(entity);
         }
         state.height = height;
@@ -1196,7 +1340,7 @@ fn lineup(
                 );
                 commands
                     .spawn(Screenshot::primary_window())
-                    .observe(save_to_disk(path));
+                    .observe(writer::save(path));
                 requested_named = true;
             }
         }
@@ -1218,7 +1362,7 @@ fn lineup(
             ));
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(path));
+                .observe(writer::save(path));
         }
     }
 }

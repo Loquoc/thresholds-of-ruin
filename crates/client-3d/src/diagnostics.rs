@@ -17,6 +17,7 @@ type ConfirmationButton = (
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct RenderEvidence<'w, 's> {
     game: Option<Res<'w, Game>>,
+    motion: Option<Res<'w, creatures::MotionProfile>>,
     bodies: Query<
         'w,
         's,
@@ -29,6 +30,17 @@ pub(super) struct RenderEvidence<'w, 's> {
         ),
     >,
     lamps: Query<'w, 's, &'static PointLight>,
+    labels: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static GlobalTransform,
+            &'static InheritedVisibility,
+        ),
+        With<Label>,
+    >,
+    torch: Query<'w, 's, &'static ViewVisibility, With<Torch>>,
     pending_models: Query<'w, 's, (), With<creatures::loading::PendingModel>>,
     failed_models: Query<'w, 's, (), With<creatures::loading::LoadFailed>>,
     adapter: Option<Res<'w, bevy::render::renderer::RenderAdapterInfo>>,
@@ -116,8 +128,11 @@ pub(super) fn capture(
 ) {
     let RenderEvidence {
         game,
+        motion,
         bodies,
+        labels,
         lamps,
+        torch,
         pending_models,
         failed_models,
         adapter,
@@ -203,8 +218,25 @@ pub(super) fn capture(
                             .any(|actor| actor.id == id && actor.is_self)
                     })
             });
+            let label_bounds = labels
+                .get(body.label)
+                .ok()
+                .and_then(|(node, frame, visible)| {
+                    visible.get().then(|| {
+                        let center = frame.translation().truncate();
+                        let half = node.size() * 0.5;
+                        [
+                            center.x - half.x,
+                            center.y - half.y,
+                            center.x + half.x,
+                            center.y + half.y,
+                        ]
+                    })
+                });
             serde_json::json!({
                 "target": target, "is_self": is_self, "hostile": body.hostile,
+                "label_bounds": label_bounds,
+                "distant_meshes": rig.is_some_and(|r| r.detail.distant()),
                 "world": transform.translation().to_array(),
                 "screen": project_world(transform.translation() + Vec3::Y * body.height * 0.5),
                 "motion": anim.action.map(|(action, _)| format!("{action:?}")),
@@ -345,7 +377,10 @@ pub(super) fn capture(
         ).collect::<Vec<_>>()),
         "lit_cells": view.map_or(0, |view| view.visible.iter().filter(|cell| cell.lit).count()),
         "active_point_lights": lamps.iter().filter(|light| light.intensity > 0.0).count(),
+        "torch_visible": torch.single().ok().map(|visible| visible.get()),
         "pending_models": pending_models.iter().count(),
+        "posed_rigs": motion.as_deref().map(|profile| profile.rigs),
+        "parked_rigs": game.as_deref().map(|game| game.dormant_actors.len()),
         "failed_models": failed_models.iter().count(),
         "fatal": game.as_ref().is_some_and(|game| game.fatal),
         "busy": game.as_ref().is_some_and(|game| game.busy),

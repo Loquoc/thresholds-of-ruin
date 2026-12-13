@@ -6,6 +6,8 @@
 use super::*;
 use bevy::render::{mesh::skinning::SkinnedMesh, view::VisibleEntities};
 
+pub(crate) mod pipeline;
+
 /// Seconds without a stall before frames are timed.
 pub(crate) const SETTLE_SECS: f32 = 5.0;
 /// A frame this long restarts the settling wait.
@@ -21,13 +23,24 @@ pub(crate) struct FrameStats {
     timing_since: Option<f32>,
     worst_settling_ms: f32,
     frames_ms: Vec<f32>,
+    pipeline: pipeline::Window,
     frustum: FrustumWindow,
     /// Animation work summed over the timed frames: pose/joints, robe
     /// fitting, drapes/segments and hair/contact fitting, then hair's own
     /// control, deformation, constraint and mesh-write stages.
     motion_ms: [f64; 4],
     hair_ms: [f64; 4],
+    hair_chain_solves: u64,
+    hair_distant_solves: u64,
+    hair_mesh_reuses: u64,
     rigs: usize,
+    hip_wearer_frames: u64,
+    hip_fit_frames: u64,
+    hip_reuse_frames: u64,
+    hip_bound_reuse_frames: u64,
+    cloak_wearer_frames: u64,
+    cloak_fit_frames: u64,
+    cloak_reuse_frames: u64,
 }
 
 impl FrameStats {
@@ -38,10 +51,21 @@ impl FrameStats {
             timing_since: None,
             worst_settling_ms: 0.0,
             frames_ms: Vec::new(),
+            pipeline: pipeline::Window::default(),
             frustum: FrustumWindow::default(),
             motion_ms: [0.0; 4],
             hair_ms: [0.0; 4],
+            hair_chain_solves: 0,
+            hair_distant_solves: 0,
+            hair_mesh_reuses: 0,
             rigs: 0,
+            hip_wearer_frames: 0,
+            hip_fit_frames: 0,
+            hip_reuse_frames: 0,
+            hip_bound_reuse_frames: 0,
+            cloak_wearer_frames: 0,
+            cloak_fit_frames: 0,
+            cloak_reuse_frames: 0,
         }
     }
 }
@@ -88,15 +112,25 @@ type UnfinishedModel = Or<(
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Drawn<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     unfinished: Query<'w, 's, (), UnfinishedModel>,
     bodies: Query<'w, 's, &'static ActorBody>,
-    meshes: Query<'w, 's, (), With<Mesh3d>>,
+    meshes: Query<'w, 's, &'static Mesh3d>,
+    rigs: Query<'w, 's, &'static creatures::Rig>,
     skinned: Query<'w, 's, (), With<SkinnedMesh>>,
     lamps: Query<'w, 's, &'static PointLight>,
+    keys: Query<
+        'w,
+        's,
+        (
+            &'static DirectionalLight,
+            &'static bevy::pbr::CascadesVisibleEntities,
+        ),
+    >,
     views: Query<
         'w,
         's,
-        (&'static Camera, &'static VisibleEntities),
+        (Entity, &'static Camera, &'static VisibleEntities),
         crate::portrait::ExplorationCamera,
     >,
     parents: Query<'w, 's, &'static ChildOf>,
@@ -104,11 +138,53 @@ pub(crate) struct Drawn<'w, 's> {
 }
 
 impl Drawn<'_, '_> {
+    fn mesh_detail(&self) -> Option<serde_json::Value> {
+        let mut views = self.views.iter().filter(|(_, camera, _)| camera.is_active);
+        let (_, _, visible) = views.next()?;
+        if views.next().is_some() {
+            return None;
+        }
+        Some(creatures::detail::report(
+            &self.rigs,
+            &self.meshes,
+            visible.get(std::any::TypeId::of::<Mesh3d>()),
+        ))
+    }
+
+    /// Last visibility update for the single active exploration camera.
+    /// Report the number of body mesh candidates per directional shadow map.
+    fn directional_casters(&self) -> Option<Vec<usize>> {
+        let mut views = self.views.iter().filter(|(_, camera, _)| camera.is_active);
+        let (view, _, _) = views.next()?;
+        if views.next().is_some() {
+            return None;
+        }
+        let mut keys = self.keys.iter().filter(|(light, _)| light.shadows_enabled);
+        let (_, visible) = keys.next()?;
+        if keys.next().is_some() {
+            return None;
+        }
+        Some(
+            visible
+                .entities
+                .get(&view)?
+                .iter()
+                .map(|cascade| {
+                    cascade
+                        .entities
+                        .iter()
+                        .filter(|&&entity| self.shaped.contains(entity))
+                        .count()
+                })
+                .collect(),
+        )
+    }
+
     /// Distinct bodies in the sole active exploration camera's frustum.
     /// Unavailable/ambiguous cameras cannot establish a count.
     fn frustum_creatures(&self) -> Option<usize> {
-        let mut views = self.views.iter().filter(|(camera, _)| camera.is_active);
-        let (_, visible) = views.next()?;
+        let mut views = self.views.iter().filter(|(_, camera, _)| camera.is_active);
+        let (_, _, visible) = views.next()?;
         if views.next().is_some() {
             return None;
         }
@@ -159,11 +235,22 @@ impl FrustumWindow {
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Timings<'w> {
+    cave_materials: Option<Res<'w, Assets<crate::cave::CaveMaterial>>>,
+    motion: Option<Res<'w, creatures::MotionProfile>>,
+    pipeline: Option<ResMut<'w, pipeline::MainClock>>,
+}
+
+fn over_budget(frames_ms: &[f32], hz: f32) -> usize {
+    frames_ms.iter().filter(|&&ms| ms > 1000.0 / hz).count()
+}
+
 pub(crate) fn frame_stats(
     time: Res<Time<Real>>,
     game: Res<Game>,
     stats: Option<ResMut<FrameStats>>,
-    motion: Option<Res<creatures::MotionProfile>>,
+    timings: Timings,
     drawn: Drawn,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut exit: EventWriter<AppExit>,
@@ -195,8 +282,11 @@ pub(crate) fn frame_stats(
     let timing_since = stats.timing_since.expect("timing began");
     if now < timing_since + stats.measure_secs {
         stats.frames_ms.push(frame_ms);
+        if let Some(mut clock) = timings.pipeline {
+            stats.pipeline.record(&mut clock);
+        }
         stats.frustum.record(drawn.frustum_creatures());
-        if let Some(motion) = motion {
+        if let Some(motion) = timings.motion {
             for (sum, phase) in stats.motion_ms.iter_mut().zip(motion.phases) {
                 *sum += phase.as_secs_f64() * 1000.0;
             }
@@ -204,6 +294,16 @@ pub(crate) fn frame_stats(
                 *sum += phase.as_secs_f64() * 1000.0;
             }
             stats.rigs = motion.rigs;
+            stats.hair_chain_solves += motion.hair_chain_solves;
+            stats.hair_distant_solves += motion.hair_distant_solves;
+            stats.hair_mesh_reuses += motion.hair_mesh_reuses;
+            stats.hip_wearer_frames += motion.hip_wearers as u64;
+            stats.hip_fit_frames += motion.hip_fits as u64;
+            stats.hip_reuse_frames += motion.hip_reuses as u64;
+            stats.hip_bound_reuse_frames += motion.hip_bound_reuses as u64;
+            stats.cloak_wearer_frames += motion.cloak_wearers as u64;
+            stats.cloak_fit_frames += motion.cloak_fits as u64;
+            stats.cloak_reuse_frames += motion.cloak_reuses as u64;
         }
         return;
     }
@@ -216,6 +316,9 @@ pub(crate) fn frame_stats(
         serde_json::json!({
             "type": "3d_frame_stats",
             "frames": summary.frames,
+            "present_mode": drawn.windows.single().ok().map(|w| format!("{:?}", w.present_mode)),
+            "over_60hz": over_budget(&stats.frames_ms, 60.0),
+            "over_30hz": over_budget(&stats.frames_ms, 30.0),
             "mean_ms": summary.mean_ms,
             "fps": 1000.0 / summary.mean_ms,
             "p50_ms": summary.p50_ms,
@@ -231,16 +334,31 @@ pub(crate) fn frame_stats(
                 "unavailable_frames": stats.frustum.unavailable,
             },
             "mesh_entities": drawn.meshes.iter().count(),
+            "cave_materials": timings.cave_materials.as_deref().map(Assets::len),
+            "mesh_detail": drawn.mesh_detail(),
+            "directional_casters": drawn.directional_casters(),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),
             "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadows_enabled).count(),
             "posed_rigs": stats.rigs,
+            "hip_wearer_frames": stats.hip_wearer_frames,
+            "hip_fit_frames": stats.hip_fit_frames,
+            "hip_reuse_frames": stats.hip_reuse_frames,
+            "hip_bound_reuse_frames": stats.hip_bound_reuse_frames,
+            "cloak_wearer_frames": stats.cloak_wearer_frames,
+            "cloak_fit_frames": stats.cloak_fit_frames,
+            "cloak_reuse_frames": stats.cloak_reuse_frames,
             "motion_ms_per_frame": {
                 "pose": per_frame(stats.motion_ms)[0], "robes": per_frame(stats.motion_ms)[1],
                 "drapes": per_frame(stats.motion_ms)[2], "hair": per_frame(stats.motion_ms)[3],
             },
+            "hair_chain_solves": stats.hair_chain_solves,
+            "hair_distant_solves": stats.hair_distant_solves,
+            "hair_mesh_reuses": stats.hair_mesh_reuses,
             "hair_ms_per_frame": per_frame(stats.hair_ms),
             "passes_ms": passes(&diagnostics),
+            "pipeline_ms": stats.pipeline.report(),
+            "asset_work": stats.pipeline.asset_work(),
         })
     );
     exit.write(AppExit::Success);
@@ -275,6 +393,48 @@ mod tests {
 
     fn observe(drawn: Drawn, mut observed: ResMut<Observed>) {
         observed.0 = drawn.frustum_creatures();
+    }
+
+    #[test]
+    fn directional_stats_exclude_loose_meshes_and_unrelated_views() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::pbr::{CascadesVisibleEntities, VisibleMeshEntities};
+        let mut world = World::new();
+        let view = camera(&mut world, &[], true);
+        let inactive = camera(&mut world, &[], false);
+        let part = world
+            .spawn((Mesh3d::default(), creatures::BodySurface))
+            .id();
+        let decor = world.spawn(Mesh3d::default()).id();
+        let mut cascades = CascadesVisibleEntities::default();
+        cascades.entities.insert(
+            view,
+            vec![
+                VisibleMeshEntities {
+                    entities: vec![decor],
+                },
+                VisibleMeshEntities {
+                    entities: vec![part, decor],
+                },
+            ],
+        );
+        cascades.entities.insert(inactive, vec![]);
+        let key = world
+            .spawn((
+                DirectionalLight {
+                    shadows_enabled: true,
+                    ..default()
+                },
+                cascades,
+            ))
+            .id();
+        let read = |drawn: Drawn| drawn.directional_casters();
+        assert_eq!(world.run_system_once(read).unwrap(), Some(vec![0, 1]));
+        world
+            .get_mut::<DirectionalLight>(key)
+            .unwrap()
+            .shadows_enabled = false;
+        assert_eq!(world.run_system_once(read).unwrap(), None);
     }
 
     fn actor(world: &mut World) -> Entity {
@@ -455,6 +615,13 @@ mod tests {
         let mut empty = FrustumWindow::default();
         empty.record(Some(0));
         assert_eq!(empty.complete_range(), Some([0, 0]));
+    }
+
+    #[test]
+    fn frame_budgets_count_long_intervals_once_and_exclude_exact_deadlines() {
+        let samples = [10.0, 1000.0 / 60.0, 20.0, 1000.0 / 30.0, 99.0];
+        assert_eq!(over_budget(&samples, 60.0), 3);
+        assert_eq!(over_budget(&samples, 30.0), 1);
     }
 
     #[test]

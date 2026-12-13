@@ -44,24 +44,45 @@ pub(super) fn hair_color(l: &Look) -> Vec3 {
 /// to its tip, laid along `path`.
 pub(super) fn lock(b: &mut Builder, path: &[Vec3], width: f32, thick: f32, color: Vec3) {
     let n = path.len().max(2);
-    let radii: Vec<Vec2> = (0..path.len())
-        .map(|i| {
-            let t = i as f32 / (n - 1) as f32;
-            Vec2::new(
-                (width * (1.0 - 0.97 * t * t)).max(0.0015),
-                (thick * (1.0 - 0.95 * t * t)).max(0.0015),
-            )
-        })
+    let radii: Vec<_> = (0..path.len())
+        .map(|i| lock_radius(width, thick, i as f32 / (n - 1) as f32))
         .collect();
-    lock_with_radii(b, path, &radii, color);
+    lock_with_radii(b, path, &radii, &|_, _, _| color);
 }
 
-fn lock_with_radii(b: &mut Builder, path: &[Vec3], radii: &[Vec2], color: Vec3) {
+fn lock_radius(width: f32, thick: f32, t: f32) -> Vec2 {
+    Vec2::new(
+        (width * (1.0 - 0.97 * t * t)).max(0.0015),
+        (thick * (1.0 - 0.95 * t * t)).max(0.0015),
+    )
+}
+
+const SKULL_CENTER: Vec3 = Vec3::new(0.0, 0.17, -0.005);
+
+fn lock_with_radii(
+    b: &mut Builder,
+    path: &[Vec3],
+    radii: &[Vec2],
+    paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
+) {
     // Broad side along the scalp: across the lock and around the head.
     let tangent = (path[1] - path[0]).normalize_or(Vec3::Y);
-    let outward = (path[0] - Vec3::new(0.0, 0.17, -0.005)).normalize_or(Vec3::Y);
+    let outward = (path[0] - SKULL_CENTER).normalize_or(Vec3::Y);
     let across = tangent.cross(outward).normalize_or(Vec3::X);
-    b.tube_framed(path, radii, 10, &|_, _, _| color, Some(across));
+    b.tube_framed(path, radii, 10, paint, Some(across));
+}
+
+/// Paint a soft crest into the existing rings. Taper the sheen away at both
+/// ends so each closed cap and its rim agree even on very dark hair.
+fn scalp_lock(b: &mut Builder, path: &[Vec3], radii: &[Vec2], color: Vec3) {
+    let sheen = color * 0.12 + Vec3::splat(0.025);
+    lock_with_radii(b, path, radii, &|outward, at, along| {
+        let crest = 4.0 * along * (1.0 - along);
+        let facing = outward
+            .dot((at - SKULL_CENTER).normalize_or_zero())
+            .max(0.0);
+        color * (0.86 + 0.10 * crest) + sheen * (crest * facing * facing)
+    });
 }
 
 /// One strand of a sculpted hairstyle: points down its length and its
@@ -78,7 +99,25 @@ pub(super) const HAIR_SCALP_END_Y: f32 = 0.1;
 const SCALP_CAP_CENTER: Vec3 = Vec3::new(0.0, 0.205, -0.02);
 const SCALP_CAP_RADII: Vec3 = Vec3::new(0.105, 0.094, 0.110);
 
+const NAPE_TAIL: [Vec3; 4] = [
+    Vec3::new(0.0, 0.165, -0.13),
+    Vec3::new(0.0, 0.11, -0.148),
+    Vec3::new(0.0, 0.04, -0.142),
+    Vec3::new(0.0, -0.04, -0.125),
+];
+
 pub(super) fn loose_strands(l: &Look) -> Vec<Strand> {
+    if !l.v.woman && hair_style(l) == 4 {
+        // The tie stays on the head. Only the short tail below it can
+        // swing and should never displace a rigid collar like a skull.
+        return vec![Strand {
+            attached: vec![true, true, false, false],
+            support_side: Some(super::deformation::SupportSide::Back),
+            path: NAPE_TAIL.to_vec(),
+            root: 0.030,
+            tip: 0.002,
+        }];
+    }
     // A fitted brim owns the shape of its covered roots. Seat starts only
     // on exposed scalp, before the independently moving fall is built.
     let uncovered = uses_uncovered_hair_profile(l);
@@ -118,7 +157,7 @@ pub(super) fn long_hair_strands(seed: u64) -> Vec<Strand> {
 }
 
 fn long_hair_profile(seed: u64, seat_rear_roots: bool) -> Vec<Strand> {
-    let skull = Vec3::new(0.0, 0.17, -0.005);
+    let skull = SKULL_CENTER;
     // The skull's horizontal radius at a height, a little proud of the scalp.
     let around = |y: f32| {
         let h = ((y - skull.y) / 0.118).clamp(-1.0, 1.0);
@@ -366,7 +405,7 @@ fn crown_with_roots(
     roots: CrownRoots,
 ) {
     let seated = roots != CrownRoots::Authored;
-    let skull = Vec3::new(0.0, 0.17, -0.005);
+    let skull = SKULL_CENTER;
     for k in 0..count {
         let a = k as f32 / count as f32 * TAU;
         let facing = a.cos(); // 1 at the front, -1 at the back.
@@ -402,8 +441,8 @@ fn crown_with_roots(
             on_skull(mid_y, 1.16)
         } + Vec3::X * sweep * 0.5;
         let end = on_skull(end_y, 1.1) + Vec3::X * sweep;
-        if seated {
-            let radii = [
+        let radii = if seated {
+            [
                 Vec2::new(0.012, 0.009),
                 if roots == CrownRoots::Comb {
                     Vec2::new(width * 0.7575, 0.012)
@@ -411,11 +450,11 @@ fn crown_with_roots(
                     Vec2::new(width * 0.7575, 0.03 * 0.7625)
                 },
                 Vec2::new((width * 0.03).max(0.0015), 0.0015),
-            ];
-            lock_with_radii(&mut p.matte, &[root, mid, end], &radii, tone(k));
+            ]
         } else {
-            lock(&mut p.matte, &[root, mid, end], width, 0.03, tone(k));
-        }
+            [0.0, 0.5, 1.0].map(|t| lock_radius(width, 0.03, t))
+        };
+        scalp_lock(&mut p.matte, &[root, mid, end], &radii, tone(k));
     }
 }
 
@@ -475,10 +514,11 @@ pub(super) fn grows_scalp_hair(l: &Look) -> bool {
     )
 }
 
-/// Whether a person wears long loose hair, which hangs from the crown on
-/// its own and swings as she moves.
+/// A long fall or tied tail carried by the independent hair rig.
 pub(in crate::creatures) fn loose_fall(l: &Look) -> bool {
-    l.plan == Plan::Biped && l.v.woman && shows_hair(l) && hair_style(l) == 0
+    l.plan == Plan::Biped
+        && matches!((l.v.woman, hair_style(l)), (true, 0) | (false, 4))
+        && shows_hair(l)
 }
 
 /// The point on the crown long hair hangs from, in the head's space.
@@ -726,7 +766,7 @@ fn bob_temple_lock(p: &mut Parts, side: f32, color: Vec3) {
         Vec2::new(0.045, 0.027),
         Vec2::new(0.002, 0.002),
     ];
-    lock_with_radii(&mut p.matte, &path, &radii, color);
+    scalp_lock(&mut p.matte, &path, &radii, color);
 }
 
 fn feminine_crown(p: &mut Parts, l: &Look, tone: &dyn Fn(u32) -> Vec3) {
@@ -817,19 +857,9 @@ fn authored_hair_parts(p: &mut Parts, l: &Look, with_fall: bool, with_bun: bool)
                     4,
                     c * 0.6,
                 );
-                // A slim tail that lies along the nape instead of jutting out.
-                lock(
-                    &mut p.matte,
-                    &[
-                        Vec3::new(0.0, 0.165, -0.13),
-                        Vec3::new(0.0, 0.11, -0.148),
-                        Vec3::new(0.0, 0.04, -0.142),
-                        Vec3::new(0.0, -0.04, -0.125),
-                    ],
-                    0.034,
-                    0.026,
-                    c,
-                );
+                if with_fall {
+                    lock(&mut p.matte, &NAPE_TAIL, 0.034, 0.026, c);
+                }
             }
         }
         return;
@@ -1034,6 +1064,53 @@ pub(super) fn equipment_hair(p: &mut Parts, l: &Look, kind: equipment_headwear::
 mod scalp_root_tests {
     use super::*;
     use bevy::render::mesh::VertexAttributeValues;
+
+    #[test]
+    fn crown_and_temple_locks_carry_soft_highlights_within_each_lock() {
+        // A single pigment isolates the lock's own colour from per-lock variation.
+        let tone = Vec3::splat(0.5);
+        for roots in [
+            Some(CrownRoots::Authored),
+            Some(CrownRoots::Seated),
+            Some(CrownRoots::Comb),
+            None,
+        ] {
+            let mut p = Parts::default();
+            p.soften();
+            if let Some(roots) = roots {
+                crown_with_roots(&mut p, &|_| tone, 0.235, 0.12, 0.09, 0.015, 0.068, 1, roots);
+            } else {
+                bob_temple_lock(&mut p, 1.0, tone);
+            }
+            let mut meshes = Assets::<Mesh>::default();
+            let model = p.finish(
+                &mut meshes,
+                &crate::props::PropMaterials::new(&mut Assets::<StandardMaterial>::default()),
+            );
+            let mesh = meshes.get(&model.0[0].0).unwrap();
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("missing lock pigment")
+            };
+            let mut shades = std::collections::HashSet::new();
+            let mut darkest = 1.0_f32;
+            let mut lightest = 0.0_f32;
+            for &[r, g, b, _] in colors {
+                assert_eq!([r, r], [g, b], "neutral hair must stay neutral");
+                let red = Color::linear_rgb(r, g, b).to_srgba().red;
+                darkest = darkest.min(red);
+                lightest = lightest.max(red);
+                shades.insert((red * 255.0).round() as u8);
+            }
+            assert!(
+                darkest < 0.47 && lightest > 0.53,
+                "flat lock {darkest}..{lightest}"
+            );
+            assert!(darkest >= 0.38 && lightest <= 0.62, "excessive contrast");
+            assert!(shades.len() >= 8, "expected a graduated highlight");
+        }
+    }
 
     #[test]
     fn bob_and_uncovered_long_crown_lock_start_fans_stay_under_the_scalp() {

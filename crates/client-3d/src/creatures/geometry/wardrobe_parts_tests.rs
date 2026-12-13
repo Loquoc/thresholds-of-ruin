@@ -2081,14 +2081,13 @@ fn winged_helm_roof_seats_near_actual_uncovered_cranium() {
                     ..default()
                 }),
             );
-            let mut skin = Parts::default();
-            human_face(&mut skin, &look, true);
+            let skin = face_support(&look);
             let mut helm = Parts::default();
             headwear_parts::winged_helm(&mut helm, STEEL, Vec3::Z);
             for x in [-0.04, 0.0, 0.04] {
                 for z in [-0.05, -0.012, 0.025] {
                     let origin = Vec3::new(x, 0.235, z);
-                    let scalp = skin.matte.outer_surface(origin, Vec3::Y).unwrap();
+                    let scalp = skin.outer_surface(origin, Vec3::Y).unwrap();
                     let roof = helm.metal.outer_surface(origin, Vec3::Y).unwrap();
                     let gap = roof.y - scalp.y;
                     minimum = minimum.min(gap);

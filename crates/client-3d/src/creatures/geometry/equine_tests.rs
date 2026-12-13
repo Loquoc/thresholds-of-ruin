@@ -21,6 +21,146 @@ fn vertices(world: &World, rig: &Rig, meshes: &Assets<Mesh>, joint: Entity) -> V
 }
 
 #[test]
+fn equine_cache_shares_rigid_parts_without_recoloring_or_linking_poses() {
+    use super::test_support::joint_meshes;
+    for species in [CreatureModel::Quagga, CreatureModel::BlackUnicorn] {
+        let look = |build, pattern, shade| {
+            Look::with_choice(
+                species,
+                42,
+                Some(Variant {
+                    build,
+                    pattern,
+                    shade,
+                    ..default()
+                }),
+            )
+        };
+        let (mut world, first, mut library, mut meshes) = spawn_one(&look(0, 0, 2));
+        for shade in [2, 4] {
+            let other = look(2, 1, shade);
+            let parent = world.spawn(Transform::default()).id();
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let second = spawn(
+                &mut Commands::new(&mut queue, &world),
+                &mut library,
+                &mut meshes,
+                parent,
+                &other,
+            );
+            queue.apply(&mut world);
+            let (reference, independent, _, original) = spawn_one(&other);
+            for j in [
+                J::Body,
+                J::Neck,
+                J::Snout,
+                J::Tail,
+                J::FL,
+                J::FR,
+                J::BL,
+                J::BR,
+                J::FLs,
+                J::FRs,
+                J::BLs,
+                J::BRs,
+                J::HoofFL,
+                J::HoofBR,
+            ] {
+                let a = first.joint(j).unwrap();
+                let b = second.joint(j).unwrap();
+                assert_ne!(a, b);
+                let initial = joint_meshes(&world, &first, &meshes, a);
+                let actual = joint_meshes(&world, &second, &meshes, b);
+                let expected = joint_meshes(
+                    &reference,
+                    &independent,
+                    &original,
+                    independent.joint(j).unwrap(),
+                );
+                assert!(!actual.is_empty());
+                assert_eq!(actual.len(), expected.len());
+                for (part, fresh) in actual.iter().zip(&expected) {
+                    assert_eq!(part.transform, fresh.transform);
+                    assert_eq!(
+                        part.mesh.get_index_buffer_bytes(),
+                        fresh.mesh.get_index_buffer_bytes()
+                    );
+                    assert!(
+                        part.mesh.create_packed_vertex_buffer_data()
+                            == fresh.mesh.create_packed_vertex_buffer_data(),
+                        "{species:?} {j:?} shade {shade}"
+                    );
+                }
+                let reused = std::ptr::eq(initial[0].mesh, actual[0].mesh);
+                let same = match j {
+                    J::Body => false,
+                    J::HoofFL | J::HoofBR => true,
+                    J::Neck => species == CreatureModel::Quagga || shade == 2,
+                    J::Snout | J::Tail => shade == 2,
+                    _ => species == CreatureModel::BlackUnicorn || shade == 2,
+                };
+                assert_eq!(reused, same, "{species:?} {j:?} shade {shade}");
+            }
+        }
+    }
+}
+
+#[test]
+fn barrel_reuse_tracks_build_and_painted_coat_independently_of_mane_and_rider() {
+    use super::test_support::joint_meshes;
+    use CreatureModel::{BlackUnicorn, Centaur, Quagga};
+
+    let mane_or_coat = Variant {
+        shade: 4,
+        ..default()
+    };
+    let rider = Variant {
+        skin: 4,
+        ..default()
+    };
+    let stripes = Variant {
+        pattern: 2,
+        ..default()
+    };
+    let sturdy = Variant {
+        build: 2,
+        ..default()
+    };
+    for (species, choice, shared) in [
+        (BlackUnicorn, mane_or_coat, true),
+        (Centaur, rider, true),
+        (Centaur, mane_or_coat, false),
+        (Centaur, sturdy, false),
+        (Quagga, stripes, false),
+    ] {
+        let look = |variant| Look::with_choice(species, 42, Some(variant));
+        let (mut world, first, mut library, mut meshes) = spawn_one(&look(Variant::default()));
+        let parent = world.spawn(Transform::default()).id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let second = spawn(
+            &mut Commands::new(&mut queue, &world),
+            &mut library,
+            &mut meshes,
+            parent,
+            &look(choice),
+        );
+        queue.apply(&mut world);
+        let a = first.joint(J::Body).unwrap();
+        let b = second.joint(J::Body).unwrap();
+        assert_ne!(a, b);
+        let initial = joint_meshes(&world, &first, &meshes, a);
+        let actual = joint_meshes(&world, &second, &meshes, b);
+        assert_eq!(initial.len(), 1);
+        assert_eq!(actual.len(), 1);
+        assert_eq!(
+            std::ptr::eq(initial[0].mesh, actual[0].mesh),
+            shared,
+            "{species:?} {choice:?}"
+        );
+    }
+}
+
+#[test]
 fn equine_masses_and_fore_hind_links_share_compact_support_proportions() {
     for model in [
         CreatureModel::Quagga,

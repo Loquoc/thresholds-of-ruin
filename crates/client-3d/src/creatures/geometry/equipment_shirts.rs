@@ -138,11 +138,16 @@ pub(super) fn emit_short_sleeve(
     let cloth = short_sleeve_form(body, side, arm_length);
     let hem = -0.155 * arm_length;
     let color = kind.color(body.woman);
+    // The fold is painted. Resolve the arm and print on the grid and
+    // let projection refine the cut. Centre the grid on the joint so
+    // mirrored sleeves sample the same distances from the arm axis.
+    let step = closed_surface_step(0.016 * build);
+    let half_width = (0.15 * build / step).ceil() * step;
     cloth.mesh_projected(
         &mut p.matte,
-        Vec3::new(-0.15 * build, hem - 0.012 * build, -0.115 * build),
-        Vec3::new(0.15 * build, 0.09 * build.max(1.0), 0.115 * build),
-        closed_surface_step(0.009 * build),
+        Vec3::new(-half_width, hem - 0.012 * build, -0.115 * build),
+        Vec3::new(half_width, 0.09 * build.max(1.0), 0.115 * build),
+        step,
         &|at, _| {
             // Continuous print scale across the torso and shoulder, rather
             // than a plain-colored shoulder pad attached to a floral vest.
@@ -1025,6 +1030,51 @@ mod tests {
                     "short sleeve leaves lower upper-arm exposed"
                 );
                 assert!(p.metal.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn short_sleeve_keeps_its_hem_and_triangle_budget_across_body_scales() {
+        use CreatureModel::*;
+        for model in [Vampire, Zombie, Nymph, Human, Hobgoblin, Orc, Troll] {
+            for build in 0..=2 {
+                let body = HumanoidBody::resolve(&Look::with_choice(
+                    model,
+                    7,
+                    Some(Variant { build, ..default() }),
+                ));
+                for side in [-1.0, 1.0] {
+                    let mut parts = Parts::default();
+                    emit_short_sleeve(
+                        &mut parts,
+                        ShirtAppearance::HawaiianShirt,
+                        body,
+                        side,
+                        body.arm_length,
+                    );
+                    let triangles = parts.matte.surface_triangles().count();
+                    let hem = -0.155 * body.arm_length;
+                    let cap = parts
+                        .matte
+                        .outer_surface(Vec3::Y * (-0.11 * body.arm_length), Vec3::NEG_Y)
+                        .expect("closed cut at the hem");
+                    assert!(
+                        (cap.y - hem).abs() < 0.001,
+                        "{model:?} build {build} side {side}: {cap:?} vs {hem}"
+                    );
+                    assert!(parts
+                        .matte
+                        .surface_triangles()
+                        .flatten()
+                        .all(|p| p.y >= hem - 0.001));
+                    // A failed projection retries with a much finer mesh.
+                    // Both sleeves are also queried on every cloak pose.
+                    assert!(
+                        triangles < 20_000,
+                        "{model:?} build {build} side {side}: {triangles} triangles"
+                    );
+                }
             }
         }
     }

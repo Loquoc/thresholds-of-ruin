@@ -121,11 +121,30 @@ impl Figure {
         }))
     }
 
+    // Shoulder coverage on a bodice does not imply an actual strap mesh.
+    fn has_cloak_harness(&self) -> bool {
+        self.outfit.baldric.is_some()
+            || matches!(
+                self.outfit.torso_ornament,
+                Some(TorsoOrnament::RivetedVest { .. } | TorsoOrnament::Harness { .. })
+            )
+            || matches!(self.outfit.bodice.straps, Straps::Panels { .. })
+    }
+
     pub(super) fn bare_shoulders(&self) -> bool {
         self.bare_arms && self.look.equipment.shirt.is_none()
     }
 
+    #[cfg(test)]
     pub(super) fn resolve(body: HumanoidBody, look: &Look) -> Self {
+        Self::resolve_with_surfaces(body, look, None)
+    }
+
+    fn resolve_with_surfaces(
+        body: HumanoidBody,
+        look: &Look,
+        surfaces: Option<crate::sdf::SurfaceCache>,
+    ) -> Self {
         let l = look.clone();
         let style = l.style;
         let fem = body.woman;
@@ -198,6 +217,7 @@ impl Figure {
             && !furry
         {
             let mut support = Builder::default();
+            support.surfaces = surfaces;
             if trousered {
                 trouser_leg(&mut support, body.shin, b, true, pants);
             } else {
@@ -332,7 +352,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         .rig
         .humanoid
         .expect("biped anatomy resolved before generation");
-    let figure = Figure::resolve(body, look);
+    let figure = Figure::resolve_with_surfaces(body, look, kit.library.surfaces.clone());
     let &Figure { body, outfit, .. } = &figure;
     kit.rig.scalp_exposed = matches!(outfit.head, Headwear::Bare | Headwear::HoodDown(_));
     let trailing = look.style.trailing_ghost();
@@ -756,6 +776,16 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             &|at| equipment_shirts::covers(body, outfit.bodice, neckline, at),
             false,
         );
+    } else if l.equipment.shirt.is_some() {
+        // The separate shirt owns the cut and pattern. Skin needs no
+        // pigment seam, and remains complete beneath open necklines.
+        body_shape.mesh(
+            &mut p.matte,
+            Vec3::new(-0.38, -0.06, -0.21) * b.max(1.0),
+            Vec3::new(0.38, 0.64, 0.24) * b.max(1.0),
+            0.0085,
+            &skin_shade,
+        );
     } else {
         body_shape.mesh_partitioned(
             &mut p.matte,
@@ -763,9 +793,6 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             Vec3::new(0.38, 0.64, 0.24) * b.max(1.0),
             0.0085,
             &|at, normal| {
-                if l.equipment.shirt.is_some() {
-                    return skin_shade(at, normal);
-                }
                 if outfit.bodice.cover == Cover::Bikini {
                     // Each cup's rim is bound in a darker edge.
                     return match bikini_cover(body, at) {
@@ -1074,6 +1101,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             top,
             quilted,
             underbust,
+            leather,
+            opening,
+            sleeveless,
             ..
         }),
     ) = (shell, outfit.outer)
@@ -1082,11 +1112,22 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         let c = color;
         // Padded cloth is matte; leather and fine cloth keep their sheen.
         let builder = if quilted { &mut p.matte } else { &mut p.satin };
+        // A plain vest can use a coarser grid. Center one column of surface
+        // cells on the painted seam regardless of the wearer's build.
+        let mut min = Vec3::new(-0.36, -0.03, -0.2) * b.max(1.0);
+        let step =
+            if leather && sleeveless && !quilted && !underbust && opening == ShellOpening::Closed {
+                let spacing = 0.009;
+                min.x = ((min.x / spacing).floor() - 0.5) * spacing;
+                spacing
+            } else {
+                0.0075
+            };
         shell.mesh(
             builder,
-            Vec3::new(-0.36, -0.03, -0.2) * b.max(1.0),
+            min,
             Vec3::new(0.36, top + 0.03, 0.22) * b.max(1.0),
-            0.0075,
+            step,
             &move |at, n| {
                 // Seams darken the front opening and the edges.
                 let seam = if at.x.abs() < 0.006 && n.z > 0.5 {
@@ -1365,7 +1406,15 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         p.set_transform(Affine3A::IDENTITY);
     }
     if let Some((kind, support, bib)) = outerwear {
-        equipment_outerwear::emit_torso_fitted(p, kind, body, &support, bib.as_ref());
+        if matches!(
+            kind.recipe().cut,
+            super::outfit::outerwear::OuterwearCut::Drape(_)
+        ) && figure.has_cloak_harness()
+        {
+            equipment_outerwear::emit_cloak_harness(p, body, &support, true);
+        } else {
+            equipment_outerwear::emit_torso_fitted(p, kind, body, &support, bib.as_ref());
+        }
     }
 }
 
@@ -1546,7 +1595,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     if let Some(outerwear) = l.equipment.outerwear() {
         if let Some(length) = equipment_outerwear::lower_length(outerwear) {
             let belt = super::robe::belt_on(body, BELT_CENTER_Y, waist_support);
-            let mut model = kit.part("equipment-lower", |p| {
+            let build = |p: &mut Parts| {
                 equipment_outerwear::emit_lower(
                     p,
                     outerwear,
@@ -1555,15 +1604,16 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                     &lower_support,
                     &figure.outerwear_support(),
                 )
-            });
-            // Posed robe contacts mutate these vertices. Never mutate the
-            // appearance cache shared by other wearers of the same outfit.
-            if thigh_following
+            };
+            // Only a rigid lower layer can render directly from the cache.
+            let model = if thigh_following
                 || outfit.robe.is_some()
                 || outerwear == outfit::outerwear::OuterwearAppearance::Apron
             {
-                kit.make_meshes_private(&mut model);
-            }
+                kit.private_garment("equipment-lower", build)
+            } else {
+                kit.part("equipment-lower", build)
+            };
             let entity = kit
                 .commands
                 .spawn((Transform::IDENTITY, Visibility::default()))
@@ -1824,6 +1874,64 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     detail_support
 }
 
+/// Share local geometry within one appearance when a recipe has no handed
+/// features. Each joint still owns its transform, bones and contact path.
+fn limb_key(part: &str, side: f32, sided: bool) -> String {
+    let suffix = if !sided {
+        ""
+    } else if side > 0.0 {
+        "l"
+    } else {
+        "r"
+    };
+    format!("{part}{suffix}")
+}
+
+/// The exact local inputs to the two organic upper arm emitters. Shoulder
+/// placement, torso shape and the rest of the outfit belong to the wearer.
+#[derive(Clone, Copy)]
+struct UpperArmSurface {
+    side: f32,
+    build: f32,
+    length: f32,
+    muscle: f32,
+    bare: bool,
+    color: Vec3,
+}
+
+impl UpperArmSurface {
+    fn emit(self, mesh: &mut Builder) {
+        let Self {
+            side,
+            build,
+            length,
+            muscle,
+            bare,
+            color,
+        } = self;
+        if bare {
+            organic_upper_arm(mesh, side, build, length, muscle, true, color);
+        } else {
+            organic_upper_sleeve(mesh, side, build, length, muscle, color);
+        }
+    }
+
+    fn source(self) -> JointSource {
+        let finish = if self.bare { "bare" } else { "sleeve" };
+        let side = if self.side > 0.0 { "l" } else { "r" };
+        let shape = [self.build, self.length, self.muscle].map(f32::to_bits);
+        let pigment = self.color.to_array().map(f32::to_bits);
+        let key = format!("creature/upper-arm/{finish}/{side}/{shape:x?}/{pigment:x?}");
+        // Skin tones multiply the number of distinct meshes. Keep the
+        // worker's limited preferred space for common uniform sleeves.
+        if self.bare {
+            JointSource::Ordinary(key)
+        } else {
+            JointSource::Frequent(key)
+        }
+    }
+}
+
 /// Both arms, from the shoulder to the hand, with their sleeves and armour.
 fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
     let &Figure {
@@ -1843,14 +1951,35 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         armor_item,
         ..
     } = figure;
+    let metal = outfit.arms == Arms::Plate;
+    // Anything attached to or fitted over the arm needs the complete recipe.
+    let plain = !kit.ghost
+        && !style.trailing_ghost()
+        && !blocky
+        && !furry
+        && !metal
+        && armor_item.is_none()
+        && styled.is_none()
+        && outfit.trimmings.shoulders.is_none()
+        && outfit.trimmings.armlets.is_none()
+        && outfit.trimmings.peaks.is_none()
+        && outfit.regalia.is_none()
+        && l.equipment.outerwear().is_none();
     for (side, arm, fore, hand) in [
         (1.0f32, J::ArmL, J::ForeL, J::HandL),
         (-1.0, J::ArmR, J::ForeR, J::HandR),
     ] {
         let tag = if side > 0.0 { "l" } else { "r" };
         let shoulder = body.shoulder(side);
-        let metal = outfit.arms == Arms::Plate;
-        let upper = kit.joint(arm, torso, shoulder, &format!("arm{tag}"), |p| {
+        let surface = UpperArmSurface {
+            side,
+            build: b,
+            length: arm_len,
+            muscle: body.profile.muscle,
+            bare: metal || bare_arms,
+            color: sleeve,
+        };
+        let build = |p: &mut Parts| {
             let m = if metal { &mut p.metal } else { &mut p.matte };
             if blocky {
                 stone(m, Vec3::Y * -0.16, Vec3::new(0.085, 0.17, 0.085), sleeve, 8);
@@ -1865,10 +1994,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     29 + side as u64,
                 )
                 .emit(p);
-            } else if metal || bare_arms {
-                organic_upper_arm(m, side, b, arm_len, body.profile.muscle, true, sleeve);
             } else {
-                organic_upper_sleeve(m, side, b, arm_len, body.profile.muscle, sleeve);
+                surface.emit(m);
             }
 
             if style.trailing_ghost() {
@@ -1929,8 +2056,18 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             if let Some(outerwear) = l.equipment.outerwear() {
                 equipment_outerwear::emit_robe_sleeve(p, outerwear, 0.31 * arm_len, b, true);
             }
-        });
-        let lower = kit.joint(fore, upper, body.elbow(), &format!("fore{tag}"), |p| {
+        };
+        let upper = if plain {
+            kit.shared_joint(arm, torso, shoulder, surface.source(), build)
+        } else {
+            kit.joint(arm, torso, shoulder, &format!("arm{tag}"), build)
+        };
+        let fore_key = limb_key(
+            "fore",
+            side,
+            forearm.is_sided() || styled.is_some_and(|s| s.cut == SleeveCut::Bishop),
+        );
+        let lower = kit.joint(fore, upper, body.elbow(), &fore_key, |p| {
             forearm.emit(p, body, side);
             if let Some(sleeve) = styled.filter(|s| s.cut == SleeveCut::Bishop) {
                 bishop_sleeve::lower(
@@ -2028,12 +2165,22 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
         boot,
         ..
     } = figure;
+    // Only plain cloth has no side-specific geometry or special material.
+    // For organic bipeds these are all the inputs to HumanoidBody's thigh
+    // (including its optional muscle contour), the fabric ease and the dye.
+    let trousers =
+        (trousered && !kit.ghost && !blocky && !furry && outfit.trimmings.garter.is_none()).then(
+            || {
+                let cut = [b, body.profile.muscle].map(f32::to_bits);
+                let pigment = pants.to_array().map(f32::to_bits);
+                format!("creature/trousers/{}/{cut:x?}/{pigment:x?}", body.woman)
+            },
+        );
     for (side, leg, shin, foot) in [
         (1.0f32, J::LegL, J::ShinL, J::FootL),
         (-1.0, J::LegR, J::ShinR, J::FootR),
     ] {
-        let tag = if side > 0.0 { "l" } else { "r" };
-        let thigh = kit.joint(leg, hips, body.leg_root(side), &format!("leg{tag}"), |p| {
+        let build = |p: &mut Parts| {
             if blocky {
                 stone(
                     &mut p.matte,
@@ -2067,8 +2214,23 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             if let Some(garter) = outfit.trimmings.garter.filter(|_| side > 0.0 && !blocky) {
                 accessory_parts::garter(p, garter, b);
             }
-        });
-        let lower_leg = kit.joint(shin, thigh, body.knee(), &format!("shin{tag}"), |p| {
+        };
+        let root = body.leg_root(side);
+        let thigh = if let Some(key) = &trousers {
+            kit.shared_joint(leg, hips, root, JointSource::Frequent(key.clone()), build)
+        } else {
+            let key = limb_key("leg", side, furry || outfit.trimmings.garter.is_some());
+            kit.joint(leg, hips, root, &key, build)
+        };
+        let shin_key = limb_key(
+            "shin",
+            side,
+            furry
+                || outfit.legs == Legs::Plate
+                || l.equipment.footwear().is_some()
+                || boots.is_some_and(|boot| boot.buckles),
+        );
+        let lower_leg = kit.joint(shin, thigh, body.knee(), &shin_key, |p| {
             if blocky {
                 stone(
                     &mut p.matte,
@@ -2245,7 +2407,7 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 }
             }
         });
-        kit.joint(foot, lower_leg, body.ankle(), &format!("foot{tag}"), |p| {
+        kit.joint(foot, lower_leg, body.ankle(), "foot", |p| {
             p.set_transform(Affine3A::from_translation(Vec3::Y * 0.4));
             if blocky {
                 // The same stone foot, now articulated at the ankle
@@ -2368,8 +2530,7 @@ fn loose_hair(kit: &mut Kit, figure: &Figure, head: Entity) {
         ref equipped_plate,
         ..
     } = figure;
-    // Long loose hair hangs from the crown on its own and swings as she
-    // moves, cut in the head's space exactly as it would sit on the head.
+    // Moving locks share the head's sculpt frame and keep pinned roots.
     if loose_fall(l) {
         let size = if fem { 1.1 } else { 1.14 };
         let face = Affine3A::from_translation(Vec3::Y * 0.08)
@@ -2452,6 +2613,21 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
             super::outfit::outerwear::OuterwearCut::Drape(cut) => Some(cut),
             _ => None,
         });
+        if let (Some(style), Some(pattern)) = (figure.look.equipment.outerwear(), cut) {
+            if !kit.study_hand_contacts {
+                let panel = super::cloak::high_back::Panel::new(
+                    body,
+                    style,
+                    pattern,
+                    figure.outerwear_support(),
+                    matches!(outfit.head, super::outfit::Headwear::Hood { .. }),
+                );
+                let skin = panel.spawn(kit.commands, kit.library, kit.meshes, torso, kit.ghost);
+                kit.rig.drapes.push((skin.pivot, Drape::Cloak));
+                kit.rig.high_back = Some(Box::new(skin));
+                return;
+            }
+        }
         let neutral_contacts = if cut.is_some() {
             super::visual_contact::posed(&kit.rig.visual_contacts, |joint| {
                 Some(Affine3A::from_scale_rotation_translation(
@@ -2551,6 +2727,10 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bilateral_tests.rs"]
+mod bilateral_tests;
 
 #[cfg(test)]
 mod retained_layer_tests {
@@ -2709,6 +2889,20 @@ mod retained_layer_tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn cloak_reuses_visible_harnesses_and_keeps_straps_on_plain_bodices() {
+        for model in [CreatureModel::Troll, CreatureModel::Hobgoblin] {
+            let mut look = Look::of(model, 17);
+            look.equipment.select("opera-cloak").unwrap();
+            let mut figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            assert!(figure.has_cloak_harness(), "{model:?}");
+            figure.outfit.baldric = None;
+            figure.outfit.torso_ornament = None;
+            figure.outfit.bodice.straps = Straps::Shoulders;
+            assert!(!figure.has_cloak_harness());
         }
     }
 

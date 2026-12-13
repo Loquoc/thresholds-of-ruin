@@ -873,12 +873,29 @@ mod art_contract_tests {
 // ---------------------------------------------------------------------------
 // Building rigs.
 
+/// Only private meshes whose positions are rewritten on the CPU need a
+/// separate material frame. Rigid and GPU-skinned parts use vertex.position.
+pub(super) fn capture_rest_positions(mesh: &mut Mesh) {
+    let positions = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .expect("a deforming surface has positions")
+        .clone();
+    mesh.insert_attribute(crate::surface::REST_POSITION, positions);
+}
+
+/// Both kinds of source can be shared across appearances. Only compact,
+/// frequently repeated families get priority in the worker's bounded cache.
+enum JointSource {
+    Frequent(String),
+    Ordinary(String),
+}
+
 struct Kit<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     library: &'a mut PropLibrary,
     meshes: &'a mut Assets<Mesh>,
     rig: Rig,
-    key: String,
+    keys: ModelKeys<'a>,
     /// The cache identity of parts that only some of the outfit shapes:
     /// the head (by its resolved adornments and neck coverage) and
     /// hanging hair (by its resolved cap envelope). Redressing reuses
@@ -922,6 +939,34 @@ impl Kit<'_, '_, '_> {
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
         let model = self.part(part, build);
+        self.attach_joint(j, parent, at, model)
+    }
+
+    /// The source key includes every input baked into this rigid surface.
+    /// Keep joint placement and pose state local to the current rig.
+    fn shared_joint(
+        &mut self,
+        joint: J,
+        parent: Entity,
+        at: Vec3,
+        source: JointSource,
+        build: impl FnOnce(&mut Parts),
+    ) -> Entity {
+        debug_assert!(!self.ghost);
+        let surfaces = self.library.surfaces.clone();
+        let parts = || {
+            let mut parts = Parts::creature(surfaces);
+            build(&mut parts);
+            parts
+        };
+        let model = match source {
+            JointSource::Frequent(key) => self.library.get_shared(key, self.meshes, parts),
+            JointSource::Ordinary(key) => self.library.get(key, self.meshes, parts),
+        };
+        self.attach_joint(joint, parent, at, model)
+    }
+
+    fn attach_joint(&mut self, j: J, parent: Entity, at: Vec3, model: Model) -> Entity {
         let e = self
             .commands
             .spawn((Transform::from_translation(at), Visibility::default()))
@@ -1000,7 +1045,7 @@ impl Kit<'_, '_, '_> {
         build: impl FnOnce(&mut Parts),
         prepare_mesh: impl Fn(&mut Mesh),
     ) -> Model {
-        let soft = true;
+        let surfaces = self.library.surfaces.clone();
         // A phantom's face and hair stay solid, as on its sheet, so its
         // hair can never show through its face; the rest is translucent.
         // Long hair hangs as its own part, and stays solid with the head.
@@ -1012,15 +1057,12 @@ impl Kit<'_, '_, '_> {
                 match part {
                     "head" => &self.head_key,
                     _ if hair_part => &self.hair_key,
-                    _ => &self.key,
+                    _ => self.keys.for_part(part),
                 }
             ),
             self.meshes,
             || {
-                let mut p = Parts::default();
-                if soft {
-                    p.soften();
-                }
+                let mut p = Parts::creature(surfaces);
                 build(&mut p);
                 if ghost {
                     p.ghostify();
@@ -1064,14 +1106,20 @@ impl Kit<'_, '_, '_> {
         e
     }
 
-    /// Detach mutable garment geometry from the appearance cache. Materials
-    /// remain shared, and CPU positions stay available after render extraction.
-    fn make_meshes_private(&mut self, model: &mut Model) {
+    /// Only the fitted copies are drawn. Keep the shared template on the CPU
+    /// and separate from any rigid version of the same outfit part.
+    fn private_garment(&mut self, part: &str, build: impl FnOnce(&mut Parts)) -> Model {
+        use bevy::asset::RenderAssetUsages;
+        let mut model = self.part_prepared(&format!("template/{part}"), build, |mesh| {
+            mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        });
         for (handle, _) in &mut model.0 {
-            let mut private = super::retained_mesh(self.meshes, handle).clone();
-            private.asset_usage |= bevy::asset::RenderAssetUsages::MAIN_WORLD;
+            let mut private = self.meshes.get(&*handle).expect("garment template").clone();
+            private.asset_usage |= RenderAssetUsages::RENDER_WORLD;
+            capture_rest_positions(&mut private);
             *handle = self.meshes.add(private);
         }
+        model
     }
 
     /// Mutable short garments own meshes, while their materials stay cached.
@@ -1086,8 +1134,7 @@ impl Kit<'_, '_, '_> {
         swing_ease: f32,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
-        let mut model = self.part(part, build);
-        self.make_meshes_private(&mut model);
+        let model = self.private_garment(part, build);
         let entity = self
             .commands
             .spawn((Transform::IDENTITY, Visibility::default()))
@@ -1179,6 +1226,75 @@ impl Kit<'_, '_, '_> {
     }
 }
 
+fn model_key(look: &Look) -> String {
+    // Authored recipe overrides may share the same catalog ID.
+    match &look.outfit {
+        Some(recipe) => format!("{}:recipe:{recipe:?}", look.key),
+        None => look.key.clone(),
+    }
+}
+
+/// Only equipped bipeds need additional keys. Resolve each distinct
+/// selection once per spawn, sharing it between sides and adjacent parts.
+struct ModelKeys<'a> {
+    look: &'a Look,
+    full: String,
+    subsets: Vec<(Equipment, String)>,
+}
+
+impl ModelKeys<'_> {
+    fn for_part(&mut self, part: &str) -> &str {
+        let gear = self.look.equipment;
+        if self.look.plan != Plan::Biped || gear.is_empty() {
+            return &self.full;
+        }
+        // Retain the complete recipe for unknown parts and moving cloth.
+        // Gloves meet forearm sleeves, boots meet knee armor, and the
+        // torso collar can change with the head and back slots.
+        let selected = match part {
+            "torso" | "hips" | "arml" | "armr" => Equipment {
+                hands: None,
+                feet: None,
+                ..gear
+            },
+            "fore" | "forel" | "forer" => Equipment { feet: None, ..gear },
+            "handl" | "handr" => Equipment {
+                hands: gear.hands,
+                ..default()
+            },
+            "leg" | "legl" | "legr" => Equipment {
+                body: gear.body,
+                ..default()
+            },
+            "shin" | "shinl" | "shinr" => Equipment {
+                body: gear.body,
+                feet: gear.feet,
+                ..default()
+            },
+            "foot" => Equipment {
+                feet: gear.feet,
+                ..default()
+            },
+            _ => gear,
+        };
+        if selected == gear {
+            return &self.full;
+        }
+        if let Some(i) = self
+            .subsets
+            .iter()
+            .position(|(items, _)| *items == selected)
+        {
+            return &self.subsets[i].1;
+        }
+        let mut projected = self.look.clone();
+        projected.equipment = selected;
+        projected.refresh_clothing_key();
+        self.subsets.push((selected, model_key(&projected)));
+        &self.subsets.last().unwrap().1
+    }
+}
+
 /// Spawn a creature's rig under `parent` (the actor's body entity).
 pub fn spawn(
     commands: &mut Commands,
@@ -1187,6 +1303,31 @@ pub fn spawn(
     parent: Entity,
     look: &Look,
 ) -> Rig {
+    spawn_with_mount(
+        commands,
+        library,
+        meshes,
+        parent,
+        look,
+        CloakMount::HighBack,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum CloakMount {
+    HighBack,
+    #[cfg(test)]
+    Wrapped,
+}
+
+pub(super) fn spawn_with_mount(
+    commands: &mut Commands,
+    library: &mut PropLibrary,
+    meshes: &mut Assets<Mesh>,
+    parent: Entity,
+    look: &Look,
+    mount: CloakMount,
+) -> Rig {
     let head_recipe = head::Recipe::resolve(look);
     let mut kit = Kit {
         commands,
@@ -1194,6 +1335,7 @@ pub fn spawn(
         meshes,
         rig: Rig {
             plan: look.plan,
+            detail: default(),
             humanoid: (look.plan == Plan::Biped).then(|| HumanoidBody::resolve(look)),
             joints: [None; JOINTS],
             rest: [Vec3::ZERO; JOINTS],
@@ -1207,6 +1349,7 @@ pub fn spawn(
             hip_garments: Vec::new(),
             apron_contacts: Vec::new(),
             cloaks: Vec::new(),
+            high_back: None,
             hair: None,
             veil: None,
             visual_contacts: Vec::new(),
@@ -1220,26 +1363,25 @@ pub fn spawn(
             ghost_cloth: Vec::new(),
             skirt_layers: Vec::new(),
         },
-        // Catalog keys alone do not describe direct authored-recipe overrides.
-        // Keep the complete local value, rather than a collision-prone truncated
-        // digest; these entries retain the library's existing eviction lifetime.
-        // Head and immutable hair retain their narrower dependency keys below.
-        key: match &look.outfit {
-            Some(recipe) => format!("{}:recipe:{recipe:?}", look.key),
-            None => look.key.clone(),
+        keys: ModelKeys {
+            look,
+            full: model_key(look),
+            subsets: Vec::new(),
         },
         head_key: head_recipe.key(look),
         head_recipe,
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
-        study_hand_contacts: look.plan == Plan::Biped
+        study_hand_contacts: mount != CloakMount::HighBack
+            && look.plan == Plan::Biped
             && look.equipment.outerwear().is_some_and(|kind| {
                 matches!(
                     kind.recipe().cut,
                     super::outfit::outerwear::OuterwearCut::Drape(_)
                 )
             }),
-        study_head_contacts: look.plan == Plan::Biped
+        study_head_contacts: mount != CloakMount::HighBack
+            && look.plan == Plan::Biped
             && look.equipment.outerwear().is_some_and(|kind| {
                 matches!(
                     kind.recipe().cut,
@@ -1350,7 +1492,7 @@ mod mantle_head_contact_tests {
     #[test]
     fn only_dependent_study_mantles_retain_head_geometry() {
         let base = Look::of(CreatureModel::Human, 17);
-        let (_, native, _, _) = super::super::rogue_tests::spawn_one(&base);
+        let (_, native, _, _) = super::super::rogue_tests::spawn_wrapped(&base);
         assert!(native.cloth_head_contacts.is_empty());
         for (name, study, mantle) in [
             ("cloak", false, false),
@@ -1363,7 +1505,7 @@ mod mantle_head_contact_tests {
             let mut equipment = Equipment::default();
             equipment.select(name).unwrap();
             let (_, rig, _, _) =
-                super::super::rogue_tests::spawn_one(&base.clone().equipped(equipment));
+                super::super::rogue_tests::spawn_wrapped(&base.clone().equipped(equipment));
             assert_eq!(rig.cloth_head_contacts.len(), usize::from(mantle), "{name}");
             assert!(rig
                 .cloth_head_contacts
@@ -1376,7 +1518,7 @@ mod mantle_head_contact_tests {
             );
         }
         let (_, other_plan, _, _) =
-            super::super::rogue_tests::spawn_one(&Look::of(CreatureModel::Centaur, 17));
+            super::super::rogue_tests::spawn_wrapped(&Look::of(CreatureModel::Centaur, 17));
         assert!(other_plan.cloth_head_contacts.is_empty());
     }
 
@@ -1394,7 +1536,7 @@ mod mantle_head_contact_tests {
             }),
         )
         .equipped(equipment);
-        let (mut world, mut rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (mut world, mut rig, _, meshes) = super::super::rogue_tests::spawn_wrapped(&look);
         let head = rig.joint(J::Head).unwrap();
         let neutral =
             super::super::visual_contact::posed_triangles(&rig.cloth_head_contacts, |joint| {

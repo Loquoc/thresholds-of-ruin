@@ -1,8 +1,6 @@
 //! Fitted pieces which are not shoulder capes: strips, apron and closures.
 use super::*;
-use crate::creatures::outfit::outerwear::{
-    OuterwearAppearance, OuterwearCut, OuterwearFastening, OuterwearNeck,
-};
+use crate::creatures::outfit::outerwear::{OuterwearAppearance, OuterwearCut, OuterwearNeck};
 
 /// Shared torso-local winding recipe. Attachment consumers select a winding,
 /// never reconstruct its slope, station or support clearance independently.
@@ -287,104 +285,96 @@ pub(super) fn emit_torso_fitted(
                 r.cloth * 0.9,
             );
         }
-        _ => {}
+        OuterwearCut::Drape(_) => return emit_cloak_harness(p, body, support, false),
     }
-    match r.neck {
-        OuterwearNeck::Cowl => {
-            for layer in 0..3 {
-                let path: Vec<_> = (0..17)
-                    .map(|i| {
-                        let u = i as f32 / 16.0 * 2.0 - 1.0;
-                        (
-                            Vec2::new(
-                                u * 0.18 * body.build,
-                                0.405 + 0.070 * u.abs() + 0.018 * layer as f32,
-                            ),
-                            0.025,
-                        )
-                    })
-                    .collect();
-                fitting::fitted_ribbon(
-                    &mut p.matte,
-                    support,
-                    &path,
-                    true,
-                    0.024 + layer as f32 * 0.004,
-                    r.cloth * (0.88 + 0.06 * layer as f32),
-                );
-            }
+    if r.neck == OuterwearNeck::Cowl {
+        for layer in 0..3 {
+            let path: Vec<_> = (0..17)
+                .map(|i| {
+                    let u = i as f32 / 16.0 * 2.0 - 1.0;
+                    (
+                        Vec2::new(
+                            u * 0.18 * body.build,
+                            0.405 + 0.070 * u.abs() + 0.018 * layer as f32,
+                        ),
+                        0.025,
+                    )
+                })
+                .collect();
+            fitting::fitted_ribbon(
+                &mut p.matte,
+                support,
+                &path,
+                true,
+                0.024 + layer as f32 * 0.004,
+                r.cloth * (0.88 + 0.06 * layer as f32),
+            );
         }
-        OuterwearNeck::StandingCollar => {
-            // Two stiff flared collar leaves, each anchored to the actual
-            // shoulder surface, with the throat deliberately left open.
-            for sign in [-1.0, 1.0] {
-                let Some(root) = torso_surface_hit(support, sign * 0.09 * body.build, 0.47, true)
-                else {
-                    continue;
-                };
-                let q = [
-                    root + Vec3::Z * 0.025,
-                    root + Vec3::new(sign * 0.09 * body.build, -0.015, 0.025),
-                    root + Vec3::new(sign * 0.07 * body.build, 0.14, -0.015),
-                    root + Vec3::new(-sign * 0.025, 0.10, 0.01),
-                ];
-                p.matte.quad_out(q, root - Vec3::Z, r.cloth);
-                p.matte
-                    .quad_out(q.map(|v| v - Vec3::Z * 0.004), root + Vec3::Z, r.lining);
-            }
+    }
+}
+
+pub(super) fn emit_cloak_harness(
+    p: &mut Parts,
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    has_harness: bool,
+) {
+    let core = super::super::anatomy::TorsoCoreProfile::biped(body);
+    let gold = Vec3::new(0.86, 0.61, 0.24);
+    for side in [-1.0, 1.0] {
+        let anchor = crate::creatures::cloak::high_back::clasp(body, side);
+        cloak_medallion(&mut p.metal, anchor, gold);
+        if has_harness {
+            continue;
         }
-        OuterwearNeck::None => {}
+        let path = fitting::ShoulderStrapProfile {
+            chest_fraction: 0.74,
+            shoulder_fraction: 0.52,
+            chest_drop: 0.15,
+            half_width: 0.013,
+        }
+        .path(core, side);
+        let strap =
+            fitting::FittedShoulderStrap::fit(support, &path, fitting::RIBBON_THICKNESS + 0.002);
+        strap.emit(&mut p.satin, LEATHER);
+        if let Some(seat) = strap.front.at_height(0.425) {
+            fitting::buckle_frame(
+                &mut p.metal,
+                seat.position + seat.normal * 0.003,
+                seat.rotation,
+                Vec2::new(0.018, 0.022),
+                gold,
+            );
+        }
     }
-    if matches!(
-        r.fastening,
-        OuterwearFastening::None | OuterwearFastening::Cord
-    ) {
-        return;
-    }
-    let Some(at) = torso_surface_hit(support, 0.0, 0.425, true) else {
-        return;
+}
+
+/// The cloth pins are already in scaled torso space. Construct the circular
+/// relief there and undo the scale once when attaching it to the torso mesh.
+fn cloak_medallion(metal: &mut Builder, anchor: Vec3, gold: Vec3) {
+    use super::super::anatomy::HIP_SCALE;
+    let at = anchor - Vec3::Z * 0.008;
+    let inside = (at + Vec3::Z * 0.004) / HIP_SCALE;
+    let back = (at + Vec3::Z * 0.014) / HIP_SCALE;
+    let boss = (at - Vec3::Z * 0.007) / HIP_SCALE;
+    let ring = |i: usize| {
+        let (sin, cos) = (i as f32 * TAU / 16.0).sin_cos();
+        let radial = Vec3::new(cos, sin, 0.0);
+        // Eight stamped rays share the rim vertices and need no overlay mesh.
+        let radius = if i & 1 == 0 { 0.020 } else { 0.012 };
+        [
+            (at + radial * 0.022 + Vec3::Z * 0.014) / HIP_SCALE,
+            (at + radial * 0.024) / HIP_SCALE,
+            (at + radial * radius - Vec3::Z * 0.003) / HIP_SCALE,
+        ]
     };
-    let at = at + Vec3::Z * 0.035;
-    match r.fastening {
-        OuterwearFastening::Brooch => {
-            p.metal.torus(at, Vec3::Z, 0.023, 0.004, 16, 5, r.trim);
-            p.metal
-                .torus(at + Vec3::Z * 0.002, Vec3::Z, 0.012, 0.003, 12, 4, r.trim);
-        }
-        OuterwearFastening::Buckle | OuterwearFastening::DoubleBuckle => {
-            let count = if r.fastening == OuterwearFastening::DoubleBuckle {
-                2
-            } else {
-                1
-            };
-            for index in 0..count {
-                let y = 0.425 - index as f32 * 0.047;
-                fitting::fitted_ribbon(
-                    &mut p.satin,
-                    support,
-                    &[
-                        (Vec2::new(-0.10 * body.build, y), 0.022),
-                        (Vec2::new(0.10 * body.build, y), 0.022),
-                    ],
-                    true,
-                    0.027,
-                    r.cloth * 0.65,
-                );
-                let Some(center) = torso_surface_hit(support, 0.0, y, true) else {
-                    continue;
-                };
-                p.metal.torus(
-                    center + Vec3::Z * 0.038,
-                    Vec3::Z,
-                    0.018,
-                    0.003,
-                    4,
-                    4,
-                    r.trim,
-                );
-            }
-        }
-        _ => {}
+    for i in 0..16 {
+        let [base, rim, ray] = ring(i);
+        let [next_base, next_rim, next_ray] = ring((i + 1) % 16);
+        metal.tri_out([back, base, next_base], inside, gold * 0.6);
+        metal.quad_out([base, next_base, next_rim, rim], inside, gold);
+        metal.quad_out([rim, next_rim, next_ray, ray], inside, gold * 0.62);
+        metal.tri_out([ray, next_ray, boss], inside, gold);
     }
 }
 
@@ -869,6 +859,89 @@ fn emit_lower_with_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloak_buckles_leave_the_shirt_visible_between_separate_straps() {
+        for woman in [false, true] {
+            let body = wearer(woman);
+            let support = torso_shape(body, Some(TorsoMaterial::Leather), true);
+            for appearance in OuterwearAppearance::ALL {
+                if !matches!(appearance.recipe().cut, OuterwearCut::Drape(_)) {
+                    continue;
+                }
+                let mut parts = Parts::default();
+                emit_torso(&mut parts, appearance, body, &support);
+                assert!(
+                    parts.matte.is_empty(),
+                    "{appearance:?} retained a collar or cowl"
+                );
+                assert!(
+                    parts
+                        .satin
+                        .surface_triangles()
+                        .flatten()
+                        .all(|v| v.x.abs() > 0.07 * body.build),
+                    "{appearance:?} obscures the shirt"
+                );
+                for side in [-1.0, 1.0] {
+                    let x = body.shoulder(side).x * 0.52;
+                    let chest = Vec3::new(x, 0.425, 0.0);
+                    let leather = parts
+                        .satin
+                        .outer_surface(chest, Vec3::Z)
+                        .expect("vertical strap");
+                    assert!(
+                        (support.distance(leather) - 0.009).abs() < 0.002,
+                        "{appearance:?} strap fit"
+                    );
+                    assert!(
+                        parts
+                            .metal
+                            .surface_triangles()
+                            .flatten()
+                            .any(|v| v.distance(leather) < 0.016),
+                        "{appearance:?} buckle must sit on its strap"
+                    );
+                    let shoulder = parts
+                        .satin
+                        .outer_surface(chest, Vec3::Y)
+                        .expect("strap must turn over shoulder");
+                    assert!(
+                        support.distance(shoulder) < 0.014,
+                        "{appearance:?} bulky shoulder"
+                    );
+                    let scale = super::super::super::anatomy::HIP_SCALE;
+                    let anchor = crate::creatures::cloak::high_back::clasp(body, side);
+                    for offset in [Vec3::ZERO, Vec3::X * 0.020, Vec3::Y * 0.020] {
+                        let stud = parts
+                            .metal
+                            .outer_surface((anchor + offset) / scale, Vec3::NEG_Z)
+                            .expect("round clasp on each cloth pin")
+                            * scale;
+                        assert!(
+                            (0.007..0.020).contains(&(anchor.z - stud.z)),
+                            "{appearance:?} clasp fit"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn existing_harness_keeps_clasps_without_another_pair_of_straps() {
+        let body = wearer(false);
+        let support = torso_shape(body, None, true);
+        let mut parts = Parts::default();
+        emit_cloak_harness(&mut parts, body, &support, true);
+        assert!(parts.satin.is_empty());
+        assert!(!parts.metal.is_empty());
+        assert!(parts
+            .metal
+            .surface_triangles()
+            .flatten()
+            .all(|v| v.z < -0.10));
+    }
 
     #[test]
     fn apron_buckle_rule_retains_near_edge_and_interrupted_coverage() {

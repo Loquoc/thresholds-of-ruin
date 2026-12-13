@@ -2,6 +2,153 @@ use super::*;
 use bevy::render::mesh::VertexAttributeValues;
 
 #[test]
+fn preview_rock_uses_the_live_palette_without_adding_haze_or_roughness() {
+    let palette = |p: CaveParams| [p.wall_a, p.wall_b, p.floor_a, p.floor_b, p.moss, p.accent];
+    let preview = CaveParams::default();
+    assert_eq!((preview.wall_a.w, preview.floor_a.w), (0.0, 0.0));
+    assert_eq!(
+        preview.light.w,
+        CaveSurface::Sculpted.visual_def().shader_mode
+    );
+    assert_eq!(
+        palette(preview),
+        palette(CaveSurface::Sculpted.cave_params())
+    );
+    for surface in CaveSurface::ALL {
+        let def = surface.visual_def();
+        let params = surface.cave_params();
+        assert_eq!(params.light.w, def.shader_mode);
+        assert_eq!(
+            palette(params),
+            [
+                def.wall_a,
+                def.wall_b,
+                def.floor_a,
+                def.floor_b,
+                def.moss,
+                def.accent
+            ]
+        );
+    }
+}
+
+#[test]
+fn only_unmixed_sculpted_rock_can_skip_general_biome_shading() {
+    for surface in CaveSurface::ALL {
+        for second in [None, Some(CaveSurface::Sculpted), Some(CaveSurface::Basalt)] {
+            let mut params = surface.cave_params();
+            if let Some(other) = second {
+                params.mix_meta.x = other.cave_params().light.w;
+            }
+            let key = CaveShaderKey::from(&CaveExtension {
+                params,
+                lattice: None,
+                sums: None,
+            });
+            let mut defs = Vec::new();
+            key.specialize_forward(&mut defs);
+            assert_eq!(
+                defs.contains(&ShaderDefVal::from("CAVE_SCULPTED_ONLY")),
+                surface == CaveSurface::Sculpted && second.is_none(),
+                "{surface:?} with {second:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_noise_and_lighting_specialize_the_general_cave_shader() {
+    let mut extension = CaveExtension {
+        params: CaveParams::default(),
+        lattice: None,
+        sums: None,
+    };
+    for (noise, lighting, expected) in [
+        (0.0, 0.0, vec![]),
+        (1.0, 0.0, vec!["CAVE_BAKED_NOISE"]),
+        (0.0, 1.0, vec!["CAVE_DIFFUSE"]),
+        (1.0, 1.0, vec!["CAVE_BAKED_NOISE", "CAVE_DIFFUSE"]),
+    ] {
+        extension.params.light = Vec4::new(0.2, noise, lighting, 1.0);
+        let key = CaveShaderKey::from(&extension);
+        let mut defs = vec!["VERTEX_UVS_B".into()];
+        key.specialize_forward(&mut defs);
+        let mut wanted: Vec<ShaderDefVal> = vec!["VERTEX_UVS_B".into()];
+        wanted.extend(expected.into_iter().map(ShaderDefVal::from));
+        assert_eq!(defs, wanted);
+        extension.params.light.x = 0.9;
+        extension.params.light.w = 15.0;
+        extension.params.mix_meta = Vec4::new(8.0, 1.0, 1.0, 16.0);
+        assert_eq!(CaveShaderKey::from(&extension), key);
+    }
+}
+
+#[test]
+fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
+    for mixed in [false, true] {
+        let mut rock = if mixed {
+            Builder::mixed()
+        } else {
+            Builder::default()
+        };
+        // The shared edge has distinct normals, cutaway owners and light coverage.
+        rock.owner = [1.0, 2.0];
+        rock.tri_colored_mixed(
+            [Vec3::ZERO, Vec3::X, Vec3::Y],
+            [Vec3::X, Vec3::Y, Vec3::Z],
+            [[0.0, 0.2], [0.5, 0.3], [1.0, 0.4]],
+        );
+        rock.owner = [3.0, 4.0];
+        rock.coverage = Appearance::Remembered;
+        rock.tri_colored(
+            [Vec3::X, Vec3::ZERO, Vec3::Z],
+            [Vec3::ONE, Vec3::Z, Vec3::Y],
+        );
+        let corners = [
+            (
+                Mesh::ATTRIBUTE_POSITION,
+                VertexAttributeValues::Float32x3(rock.positions.clone()),
+            ),
+            (
+                Mesh::ATTRIBUTE_NORMAL,
+                VertexAttributeValues::Float32x3(rock.normals.clone()),
+            ),
+            (
+                Mesh::ATTRIBUTE_COLOR,
+                VertexAttributeValues::Float32x4(rock.colors.clone()),
+            ),
+            (
+                Mesh::ATTRIBUTE_UV_0,
+                VertexAttributeValues::Float32x2(rock.owners.clone()),
+            ),
+            (
+                Mesh::ATTRIBUTE_UV_1,
+                VertexAttributeValues::Float32x2(if mixed {
+                    rock.mix_uvs.clone()
+                } else {
+                    vec![[0.0, 0.5]; 6]
+                }),
+            ),
+        ];
+        let mesh = rock.finish().unwrap();
+        assert_eq!(
+            mesh.primitive_topology(),
+            bevy::render::mesh::PrimitiveTopology::TriangleList
+        );
+        assert_eq!(mesh.count_vertices(), 6);
+        for (attribute, expected) in corners {
+            assert_eq!(
+                mesh.attribute(attribute).unwrap().get_bytes(),
+                expected.get_bytes(),
+                "mixed={mixed} attribute={}",
+                attribute.name
+            );
+        }
+        assert!(mesh.get_index_buffer_bytes().is_none());
+    }
+}
+
+#[test]
 fn concept_silhouettes_fit_wall_feet_and_travel_lanes() {
     use tor_client_common::atmosphere::ResolvedFace;
     use tor_protocol::{AtmosphereView, DecorationCoverage, DecorationRuleView, FaceSelector};
@@ -190,6 +337,16 @@ fn current_unlit_and_memory_have_distinct_mesh_coverage_and_neither_glows() {
         .expect("positive crystal control");
     let lit = cave(key, true, true, true).build(IVec3::ZERO);
     assert!(lit.crystals.iter().any(Option::is_some));
+    for mesh in lit.crystals.iter().flatten() {
+        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL));
+        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR));
+        assert!(!mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0));
+        assert!(!mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1));
+        assert_eq!(mesh.get_vertex_buffer_size(), mesh.count_vertices() * 40);
+    }
+    let rock = lit.rock.as_ref().unwrap();
+    assert!(rock.contains_attribute(Mesh::ATTRIBUTE_UV_0));
+    assert!(rock.contains_attribute(Mesh::ATTRIBUTE_UV_1));
     for (seen, lit, above_lit, coverage) in [(true, false, false, 0.5), (false, true, false, 0.0)] {
         let built = cave(key, seen, lit, above_lit).build(IVec3::ZERO);
         assert!(built.lights.is_empty());
@@ -213,6 +370,233 @@ fn current_unlit_and_memory_have_distinct_mesh_coverage_and_neither_glows() {
             .is_empty(),
         "a lit floor must not grow a light into a dark open cell"
     );
+}
+
+#[test]
+fn indexed_floor_pins_match_lattice_distances_at_tile_and_level_boundaries() {
+    let mut world = CaveWorld::default();
+    let mut blockers = HashSet::from([
+        IVec3::new(-9, 0, 1),
+        IVec3::new(9, 0, 0),
+        IVec3::new(1, -8, 8),
+        IVec3::new(-7, 8, -1),
+    ]);
+    for _ in 0..2 {
+        world.update(HashMap::new(), HashMap::new(), blockers.clone());
+        for level in [-8, -1, 0, 1, 8] {
+            for x in -66..=66 {
+                for z in (-18..=66).step_by(2) {
+                    let lattice = IVec3::new(x, level * 2 * N - N, z);
+                    let p = lattice.as_vec3() / (2 * N) as f32;
+                    let distance = blockers
+                        .iter()
+                        .filter(|cell| cell.y == level)
+                        .map(|cell| p.xz().distance_squared(cell.as_vec3().xz()))
+                        .fold(f32::INFINITY, f32::min);
+                    let expected = ((distance.sqrt() - 0.85) / 0.80).clamp(0.0, 1.0);
+                    assert_eq!(world.floor_pins.scale(lattice), expected, "{lattice:?}");
+                    if expected < 1.0 {
+                        let base = IVec3::new(p.x.round() as i32, level, p.z.round() as i32);
+                        for at in [base, base - IVec3::Y] {
+                            assert!(world.floor_pins.near(chunk_of(at)));
+                        }
+                    }
+                }
+            }
+        }
+        blockers.clear();
+    }
+}
+
+#[test]
+fn face_lighting_matches_direct_neighbor_queries_for_every_corner_mask() {
+    let mut world = CaveWorld::default();
+    let cell = IVec3::ZERO;
+    let d = IVec3::Y;
+    let (u, v) = (IVec3::X, IVec3::NEG_Z);
+    let solid = Solid {
+        seen: true,
+        lit: true,
+        key: 7,
+    };
+    let surface = CaveSurface::Sculpted;
+    for (offset, other) in [
+        (-u, CaveSurface::Wood),
+        (u, CaveSurface::Stone),
+        (-v, CaveSurface::Ice),
+        (v, CaveSurface::Sculpted),
+    ] {
+        world.solids.insert(offset, solid);
+        world.cell_styles.insert(
+            offset,
+            CaveStyle {
+                surface: other,
+                ..default()
+            },
+        );
+    }
+    for mask in 0..256 {
+        for (bit, offset) in [-u, u, -v, v, -u - v, -u + v, u - v, u + v]
+            .into_iter()
+            .enumerate()
+        {
+            if mask & (1 << bit) != 0 {
+                world.solids.insert(d + offset, solid);
+            } else {
+                world.solids.remove(&(d + offset));
+            }
+        }
+        for buried in [true, false] {
+            let lighting = neighborhood::FaceLighting::new(&world, cell, d, u, v, surface, buried);
+            for i in 0..=N {
+                for j in 0..=N {
+                    let a = (2 * i - N) as f32 / N as f32;
+                    let b = (2 * j - N) as f32 / N as f32;
+                    let du = if a > 0.0 { u } else { -u };
+                    let dv = if b > 0.0 { v } else { -v };
+                    let occ = |delta| f32::from(u8::from(world.solid(d + delta)));
+                    let shade = (1.0
+                        - 0.42
+                            * (occ(du) * a.powi(2)
+                                + occ(dv) * b.powi(2)
+                                + occ(du + dv) * a.powi(2) * b.powi(2) * 0.6))
+                        .max(0.35);
+                    let mut tint = Vec3::ZERO;
+                    let mut total = 0.0;
+                    for (coord, delta) in [(a, du), (b, dv)] {
+                        let other = world.cell_styles[&delta].surface;
+                        if buried || world.solid(d + delta) || other == surface {
+                            continue;
+                        }
+                        let t = ((coord.abs() - 0.20) / 0.80).clamp(0.0, 1.0);
+                        let w = t * t * (3.0 - 2.0 * t);
+                        let ratio = (other.boundary_albedo()
+                            / surface.boundary_albedo().max(Vec3::splat(0.08)))
+                        .clamp(Vec3::splat(0.68), Vec3::splat(1.38));
+                        tint += Vec3::ONE.lerp(ratio, 0.46 * w) * w;
+                        total += w;
+                    }
+                    assert_eq!(
+                        lighting.sample(a, b),
+                        (shade, if total > 0.0 { tint / total } else { Vec3::ONE })
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_a_blocker_refreshes_the_other_side_of_the_chunk_seam() {
+    let solid = Solid {
+        key: 88,
+        seen: true,
+        lit: true,
+    };
+    for axis in [IVec3::X, IVec3::Z] {
+        for boundary in [-CHUNK, 0, CHUNK] {
+            let mut cave = CaveWorld::default();
+            let left = axis * (boundary - 1) - IVec3::Y;
+            let right = left + axis;
+            let blocker = right + axis + IVec3::Y;
+            let solids = HashMap::from([(left, solid), (right, solid)]);
+            let open = HashMap::from([
+                (left + IVec3::Y, Appearance::Lit),
+                (right + IVec3::Y, Appearance::Lit),
+            ]);
+            cave.update(solids.clone(), open.clone(), HashSet::new());
+            let grid = |world: &mut CaveWorld, cell| {
+                let mut grid = FaceGrid::default();
+                world.face_with_blocked(
+                    &mut Builder::default(),
+                    cell,
+                    IVec3::Y,
+                    Vec3::ONE,
+                    CaveStyle::default(),
+                    true,
+                    Some(&mut grid),
+                );
+                grid
+            };
+            let initial = grid(&mut cave, left);
+            for blocked in [true, false] {
+                let dirty = cave.update(
+                    solids.clone(),
+                    open.clone(),
+                    if blocked {
+                        HashSet::from([blocker])
+                    } else {
+                        HashSet::new()
+                    },
+                );
+                let a = grid(&mut cave, left);
+                let b = grid(&mut cave, right);
+                assert_eq!(
+                    initial != a,
+                    blocked,
+                    "the blocker must actually change the far face"
+                );
+                for i in 0..=N as usize {
+                    if axis == IVec3::X {
+                        assert_eq!(a[N as usize][i], b[0][i]);
+                    } else {
+                        assert_eq!(a[i][0], b[i][N as usize]);
+                    }
+                }
+                assert!(
+                    dirty.contains(&chunk_of(left)),
+                    "stale floor at {left:?} after changing {blocker:?}"
+                );
+                assert!(dirty.contains(&chunk_of(right)));
+            }
+        }
+    }
+}
+
+#[test]
+fn clearance_across_chunks_tracks_disclosure_but_not_distant_light_changes() {
+    let floor = IVec3::new(4, CHUNK - 1, 4);
+    let upper = floor + 2 * IVec3::Y;
+    let solid = Solid {
+        key: 7,
+        seen: true,
+        lit: true,
+    };
+    let base = HashMap::from([(floor, solid)]);
+    let mut world = CaveWorld::default();
+    world.update(base.clone(), HashMap::new(), HashSet::new());
+    let open = HashMap::from([(upper, Appearance::Lit)]);
+    let dirty = world.update(base.clone(), open.clone(), HashSet::new());
+    assert!(
+        dirty.contains(&chunk_of(floor)),
+        "tall root clearance changed"
+    );
+    let dirty = world.update(
+        base.clone(),
+        HashMap::from([(upper, Appearance::Unlit)]),
+        HashSet::new(),
+    );
+    assert!(!dirty.contains(&chunk_of(floor)));
+    let mut wall = base.clone();
+    wall.insert(upper + IVec3::X, solid);
+    let dirty = world.update(wall, open.clone(), HashSet::new());
+    assert!(dirty.contains(&chunk_of(floor)));
+    let dirty = world.update(base, open, HashSet::new());
+    assert!(dirty.contains(&chunk_of(floor)));
+}
+
+#[test]
+fn open_or_item_changes_keep_the_solid_index() {
+    let mut world = cave(75, true, true, true);
+    let (&chunk, cells) = world.chunk_solids.iter_mut().next().unwrap();
+    cells.reserve(100);
+    let capacity = cells.capacity();
+    let mut open = world.open.clone();
+    open.insert(IVec3::Y, Appearance::Unlit);
+    for blocked in [HashSet::new(), HashSet::from([IVec3::Y])] {
+        world.update(world.solids.clone(), open.clone(), blocked);
+        assert_eq!(world.chunk_solids[&chunk].capacity(), capacity);
+    }
 }
 
 #[test]
@@ -2109,7 +2493,29 @@ fn blended_wall_relief_uses_both_materials_in_all_contact_recipes() {
             assert_ne!(build(true), build(false), "{key:?}");
         }
     }
-    assert_eq!(heroes.len(), 15);
+    assert_eq!(
+        heroes,
+        std::collections::BTreeSet::from([
+            HeroPair::StoneEarth,
+            HeroPair::BasaltIce,
+            HeroPair::WoodEarth,
+            HeroPair::AncientSand,
+            HeroPair::LimestoneBasalt,
+            HeroPair::MetalIce,
+            HeroPair::SewerEarth,
+            HeroPair::SewerStone,
+            HeroPair::FungalStone,
+            HeroPair::ObsidianIce,
+            HeroPair::SewerOutfall,
+            HeroPair::RootedStone,
+            HeroPair::MineGeode,
+            HeroPair::MineFall,
+            HeroPair::ThawVent,
+            HeroPair::MegalithIce,
+            HeroPair::MegalithEarth,
+            HeroPair::MegalithRoots,
+        ])
+    );
     assert_eq!(automatic.len(), 4);
 }
 
@@ -3413,6 +3819,9 @@ fn deposits_cross_incised_paving_and_stop_at_a_grate() {
         // Measure the vertical change at the same rendered vertex before/after
         // a grate pins the shared edge, preserving that underlying displacement.
         let relief = cave.floor_relief(style, left, edge);
+        // Use the displaced joint, not the nearest point to the flat grid.
+        // A subdivided engraving inside one tile may be closer to the latter.
+        let base = edge + displacement(edge) * form.displacement();
         let joint = |cave: &mut CaveWorld, cell| {
             let mut mesh = Builder::default();
             cave.face(&mut mesh, cell, IVec3::Y, Vec3::ONE, style);
@@ -3420,18 +3829,21 @@ fn deposits_cross_incised_paving_and_stop_at_a_grate() {
                 .iter()
                 .map(|p| Vec3::from_array(*p))
                 .min_by(|a, b| {
-                    let planar_distance = |p: Vec3| (p.x - edge.x).powi(2) + (p.z - edge.z).powi(2);
+                    let planar_distance = |p: Vec3| (p.x - base.x).powi(2) + (p.z - base.z).powi(2);
                     planar_distance(*a).total_cmp(&planar_distance(*b))
                 })
                 .unwrap()
         };
         let moved = cells.map(|c| joint(&mut cave, c));
-        if form == CaveForm::Coursed {
-            assert!(moved
-                .iter()
-                .all(|p| (*p - edge - Vec3::Y * offset).length() < 0.003));
-        }
-        assert!((moved[0] - moved[1]).length() < 0.003);
+        let target = base.with_y(edge.y + offset);
+        assert!(
+            moved.iter().all(|p| p.distance(target) < 0.003),
+            "{host:?} joint misses support {target:?}: {moved:?}"
+        );
+        assert!(
+            (moved[0] - moved[1]).length() < 0.003,
+            "{host:?}: {moved:?}"
+        );
         cave.face_styles.get_mut(&right).unwrap().marks[5].add("relief.grate");
         for (cell, before) in cells.into_iter().zip(moved) {
             let pinned = joint(&mut cave, cell);

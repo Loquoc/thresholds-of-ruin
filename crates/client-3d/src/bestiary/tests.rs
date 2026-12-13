@@ -3,6 +3,12 @@ use bevy::time::TimeUpdateStrategy;
 use std::time::Duration;
 
 fn lineup_app() -> App {
+    let mut app = lineup_resources();
+    app.add_systems(Update, lineup);
+    app
+}
+
+fn lineup_resources() -> App {
     let mut app = App::new();
     let mut materials = Assets::<StandardMaterial>::default();
     let library = PropLibrary::new(PropMaterials::new(&mut materials));
@@ -18,9 +24,135 @@ fn lineup_app() -> App {
         .insert_resource(library)
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<CaveMaterial>>()
-        .init_resource::<Lineup>()
-        .add_systems(Update, lineup);
+        .init_resource::<Lineup>();
     app
+}
+
+#[test]
+fn lighting_warmup_spends_no_preview_or_review_time() {
+    for hz in [None, Some(50)] {
+        let mut app = lineup_resources();
+        let frames = crate::startup::Presented::default();
+        app.insert_resource(frames.clone())
+            .add_systems(PreUpdate, prepare_lineup_view)
+            .add_systems(Update, lineup.run_if(stage_ready));
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera {
+                is_active: false,
+                ..default()
+            },
+        ));
+        if let Some(rate) = hz {
+            app.world_mut().resource_mut::<Diagnostics>().review_step_hz = hz;
+            app.insert_resource(crate::review_clock::ReviewStep::new(rate).unwrap());
+        }
+        for _ in 0..2 {
+            app.update();
+            assert!(app.world().resource::<Lineup>().shown.is_none());
+            assert_eq!(app.world().resource::<Time>().elapsed(), Duration::ZERO);
+        }
+        frames.record();
+        app.update();
+        let state = app.world().resource::<Lineup>();
+        assert_eq!(state.shown, Some(0));
+        let elapsed = if hz.is_some() { 0.02 } else { 0.0 };
+        assert_eq!(state.elapsed, elapsed);
+        assert_eq!(app.world().resource::<Time>().elapsed_secs(), elapsed);
+    }
+}
+
+#[test]
+fn jump_start_waits_for_stable_intervals_once_and_caps_the_wait() {
+    for slow in [false, true] {
+        let mut app = lineup_resources();
+        let frames = crate::startup::Presented::default();
+        app.insert_resource(frames.clone())
+            .add_systems(Startup, configure_jump_clock)
+            .add_systems(PreUpdate, prepare_lineup_view);
+        app.world_mut().resource_mut::<Diagnostics>().jump = true;
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera {
+                is_active: false,
+                ..default()
+            },
+        ));
+        app.update();
+        for i in 0..=14 {
+            let ms = if !slow && (4..=8).contains(&i) && i != 5 {
+                16
+            } else {
+                120
+            };
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                ms,
+            )));
+            frames.record();
+            app.update();
+            let advancing = i >= if slow { 12 } else { 8 };
+            assert_eq!(
+                !app.world().resource::<Time>().delta().is_zero(),
+                advancing,
+                "frame {i}"
+            );
+            assert_eq!(
+                !app.world().resource::<Time<Virtual>>().elapsed().is_zero(),
+                advancing
+            );
+        }
+    }
+}
+
+#[test]
+fn jumping_lineup_keeps_cues_and_pose_steps_together_after_a_stall() {
+    let mut app = lineup_app();
+    {
+        let mut diagnostics = app.world_mut().resource_mut::<Diagnostics>();
+        diagnostics.jump = true;
+        diagnostics.capture = None;
+    }
+    app.add_systems(Startup, configure_jump_clock);
+    app.add_systems(
+        Update,
+        (lineup_jumps, creatures::refresh_pose, creatures::animate)
+            .chain()
+            .after(lineup),
+    );
+    let mut seen = [false; 5];
+    for _ in 0..44 {
+        app.update();
+        let world = app.world();
+        let state = world.resource::<Lineup>();
+        let clock = world.resource::<Time<Virtual>>();
+        assert!(clock.delta_secs() <= 0.033334);
+        assert!((state.elapsed - clock.elapsed_secs()).abs() < 1e-5);
+        if clock.elapsed().is_zero() {
+            let lead = state.group[0];
+            let lift = world
+                .get::<creatures::Rig>(lead)
+                .unwrap()
+                .joint(creatures::J::Lift)
+                .unwrap();
+            let yaw = world
+                .get::<Transform>(lift)
+                .unwrap()
+                .rotation
+                .to_euler(EulerRot::YXZ)
+                .0;
+            assert!((yaw - world.get::<Anim>(lead).unwrap().yaw).abs() < 0.02);
+            assert!(world.get::<creatures::PoseRefresh>(lead).is_none());
+        }
+        for (index, actor) in state.group.iter().enumerate() {
+            if let Some((Move::Jump, phase)) = world.get::<Anim>(*actor).unwrap().action {
+                if !seen[index] {
+                    assert!(phase < 0.03, "actor {index} entered at {phase}");
+                }
+                seen[index] = true;
+            }
+        }
+    }
+    assert_eq!(seen, [true; 5]);
 }
 
 #[test]

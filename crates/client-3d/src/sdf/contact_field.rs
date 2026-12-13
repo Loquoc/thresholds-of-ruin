@@ -55,6 +55,65 @@ impl std::ops::Deref for ContactField {
     }
 }
 
+/// A conservative box for a nonnegative field threshold. Walk the ordered
+/// operations backwards. A smooth union can lower its smaller input by at
+/// most k/4, inflation lowers the whole preceding field, and a carve can
+/// only raise it. A child layer's inflation stays local to that layer.
+impl Sculpt {
+    pub(crate) fn sublevel_bounds(&self, mut threshold: f32) -> Option<(Vec3, Vec3)> {
+        use super::Shape;
+        if !threshold.is_finite() || threshold < 0.0 {
+            return None;
+        }
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = Vec3::splat(f32::NEG_INFINITY);
+        for step in self.steps.iter().rev() {
+            // Include a small numerical margin at each blend and inflation.
+            threshold += 1e-5;
+            let (a, b) = match *step {
+                Step::Carve(..) => continue,
+                Step::Inflate(amount) => {
+                    threshold += amount.max(0.0);
+                    continue;
+                }
+                Step::Union(ref child, k) => {
+                    threshold += k.max(0.0) * 0.25;
+                    child.sublevel_bounds(threshold)?
+                }
+                Step::Add(shape, k) => {
+                    threshold += k.max(0.0) * 0.25;
+                    match shape {
+                        // For t=|p/r| and s=|p/r²|, t/s >= min(r).
+                        // Thus d=(t-1)t/s <= threshold implies this extent.
+                        Shape::Ellipsoid(c, r)
+                            if r.min_element() >= 1e-5 && r.max_element() <= 100.0 =>
+                        {
+                            let extent = r * (1.0 + threshold / r.min_element());
+                            (c - extent, c + extent)
+                        }
+                        Shape::Capsule(a, b, ra, rb) => {
+                            let extent = Vec3::splat(ra.max(rb).max(0.0) + threshold);
+                            (a.min(b) - extent, a.max(b) + extent)
+                        }
+                        Shape::Torus(c, r, z) if z > 0.0 && r.min_element() >= 0.0 => {
+                            let radius = r.x + r.y + threshold;
+                            let extent = Vec3::new(radius, r.y + threshold, radius * z);
+                            (c - extent, c + extent)
+                        }
+                        _ => return None,
+                    }
+                }
+            };
+            if !a.is_finite() || !b.is_finite() {
+                return None;
+            }
+            low = low.min(a);
+            high = high.max(b);
+        }
+        (low.is_finite() && high.is_finite()).then_some((low, high))
+    }
+}
+
 fn localize(source: &Sculpt, center: Vec3, radius: f32) -> Sculpt {
     let mut indices = Vec::new();
     source.steps_near(center, radius, &mut indices);
@@ -115,6 +174,26 @@ mod tests {
             .sum()
     }
     #[test]
+    fn cached_program_keeps_a_long_axis_crossing_the_cell_center() {
+        let center = Vec3::splat(CELL * 0.5);
+        let along = center + Vec3::X * 0.04;
+        let mut source = Sculpt::default();
+        source
+            .add(Ellipsoid(center, Vec3::splat(0.70)), 0.0)
+            .add(Ellipsoid(center, Vec3::new(0.8, 0.4, 0.4)), 0.0);
+        for order in [[center, along], [along, center]] {
+            let cached = ContactField::new(source.clone());
+            for point in order {
+                assert_eq!(
+                    cached.distance(point),
+                    source.distance(point),
+                    "at {point:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn cached_program_matches_nested_blends_cuts_and_cell_boundaries() {
         let source = layers();
         for x in -8..=8 {
@@ -152,6 +231,32 @@ mod tests {
         let p = Vec3::new(1e8, 0.0, 0.0);
         assert_eq!(field.distance(p).to_bits(), source.distance(p).to_bits());
     }
+    #[test]
+    fn sublevel_bounds_include_blended_inflated_and_stretched_surfaces() {
+        let mut body = layers();
+        body.add(
+            Torus(Vec3::new(0.0, 0.4, 0.5), Vec2::new(0.32, 0.06), 2.0),
+            0.035,
+        );
+        body.inflate(0.04);
+        let (lo, hi) = body.sublevel_bounds(0.05).unwrap();
+        let mut inside = 0;
+        for x in -12..=12 {
+            for y in -14..=14 {
+                for z in -12..=32 {
+                    let p = Vec3::new(x as f32, y as f32, z as f32) * 0.05;
+                    if body.distance(p) <= 0.05 {
+                        inside += 1;
+                        assert!(p.cmpge(lo).all() && p.cmple(hi).all(), "{p:?}");
+                    }
+                }
+            }
+        }
+        assert!(inside > 100);
+        body.add(Beyond(Vec3::Y, 0.7), 0.0);
+        assert!(body.sublevel_bounds(0.05).is_none());
+    }
+
     #[test]
     fn regional_bounds_include_coordinate_rounding() {
         let center = Vec3::new(10_000.0, -10_000.0, 10_000.0);

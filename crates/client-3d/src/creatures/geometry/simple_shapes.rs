@@ -31,7 +31,7 @@ pub(super) fn fist(p: &mut Parts, at: Vec3, side: f32, b: f32, color: Vec3) {
         let z = (1.5 - k as f32) * 0.019 * b;
         let knuckle = at + Vec3::new(side * 0.004, -0.036 * b, z);
         let r = (0.0115 - k as f32 * 0.0008) * b;
-        tube(
+        rounded_digit(
             &mut p.matte,
             &fist_finger_path(knuckle, at, inward, b),
             &[(r, r), (r, r), (r * 0.95, r * 0.95), (r * 0.8, r * 0.8)],
@@ -39,7 +39,7 @@ pub(super) fn fist(p: &mut Parts, at: Vec3, side: f32, b: f32, color: Vec3) {
         );
     }
     let base = at + Vec3::new(inward * 0.012, -0.004, 0.03) * b;
-    tube(
+    rounded_digit(
         &mut p.matte,
         &[
             base,
@@ -66,7 +66,7 @@ pub(super) fn open_hand(p: &mut Parts, at: Vec3, side: f32, build: f32, color: V
         let short = [0.012, 0.0, 0.006, 0.023][finger];
         let root = at + open_finger_root(side, spread) * build;
         let radius = (0.011 - finger as f32 * 0.00065) * build;
-        tube(
+        rounded_digit(
             &mut p.matte,
             &[
                 root,
@@ -103,22 +103,28 @@ pub(super) fn open_hand(p: &mut Parts, at: Vec3, side: f32, build: f32, color: V
     );
 }
 
-/// Round the exposed thumb tip, retaining its authored terminal pole.
-/// Finger recipes and shared tube defaults remain untouched; clenched grips
-/// deliberately keep their existing recipe. The final span bounds the rounding
-/// depth so a short hooked claw does not acquire a bulbous extra segment.
+/// Roll the last ring into a rounded pad ending at the authored grip or
+/// gesture point. Keep the pad within the last segment even on hooked claws.
 fn rounded_digit(b: &mut Builder, path: &[Vec3], radii: &[(f32, f32)], color: Vec3) {
+    // Four authored knots at most, plus two rings for the cap.
+    assert!((2..=4).contains(&path.len()));
+    assert_eq!(path.len(), radii.len());
     let last = path.len() - 1;
     let tip = path[last];
     let span = tip - path[last - 1];
     let axis = span.normalize();
     let radius = radii[last];
     let depth = radius.0.max(radius.1).min(span.length() * 0.45);
-    let mut rounded_path = path[..last].to_vec();
-    let mut rounded_radii = radii[..last].to_vec();
-    rounded_path.extend([tip - axis * depth, tip - axis * depth * 0.293, tip]);
-    rounded_radii.extend([radius, (radius.0 * 0.707, radius.1 * 0.707), (0.0, 0.0)]);
-    tube(b, &rounded_path, &rounded_radii, color);
+    let mut centers = [tip; 6];
+    let mut sections = [(0.0, 0.0); 6];
+    centers[..last].copy_from_slice(&path[..last]);
+    sections[..=last].copy_from_slice(radii);
+    // A 45-degree ring softens the transition into the zero-radius pole.
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    centers[last] = tip - axis * depth;
+    centers[last + 1] = tip - axis * depth * (1.0 - diagonal);
+    sections[last + 1] = (radius.0 * diagonal, radius.1 * diagonal);
+    tube(b, &centers[..=last + 2], &sections[..=last + 2], color);
 }
 
 /// Tufts of hair or fur: `count` tapered strands rising from around a
@@ -463,6 +469,25 @@ mod hand_root_tests {
         }
     }
 
+    fn assert_rounded_tip(hand: &Builder, previous: Vec3, tip: Vec3) {
+        let axis = (tip - previous).normalize();
+        let mut count = 0;
+        for triangle in hand.surface_triangles() {
+            if triangle.iter().any(|p| p.distance(tip) < 1e-6) {
+                let normal = (triangle[1] - triangle[0])
+                    .cross(triangle[2] - triangle[0])
+                    .normalize();
+                let slope = normal.dot(axis);
+                assert!(
+                    (0.6..0.999).contains(&slope),
+                    "flat or inverted tip at {tip:?}: {slope}"
+                );
+                count += 1;
+            }
+        }
+        assert!(count >= 6, "missing fingertip fan at {tip:?}");
+    }
+
     #[test]
     fn fist_finger_caps_are_embedded_without_moving_the_grip() {
         for smooth in [false, true] {
@@ -477,6 +502,12 @@ mod hand_root_tests {
                     let mut hand = Parts::default();
                     hand.matte.smooth = smooth;
                     fist(&mut hand, at, side, build, Vec3::ONE);
+                    let thumb = at + Vec3::new(-side * 0.012, -0.004, 0.03) * build;
+                    assert_rounded_tip(
+                        &hand.matte,
+                        thumb + Vec3::new(-side * 0.014, -0.02, 0.016) * build,
+                        thumb + Vec3::new(-side * 0.03, -0.032, 0.004) * build,
+                    );
                     assert_eq!(
                         hand.matte
                             .surface_triangles()
@@ -525,6 +556,7 @@ mod hand_root_tests {
                                 (point.distance(at)-surface.distance(at))*1000.0);
                         }
                         let tip = knuckle + Vec3::new(-side * 0.036, 0.008, 0.0) * build;
+                        assert_rounded_tip(&hand.matte, path[2], tip);
                         assert!(
                             hand.matte
                                 .surface_triangles()
@@ -561,6 +593,13 @@ mod hand_root_tests {
                                 -0.112 + short + if claw { 0.012 } else { 0.0 },
                                 (1.5 - finger as f32) * 0.021 * 1.4,
                             ) * build;
+                        let previous = at
+                            + Vec3::new(
+                                -side * 0.012,
+                                -0.103 + short,
+                                (1.5 - finger as f32) * 0.021 * 1.35,
+                            ) * build;
+                        assert_rounded_tip(&hand.matte, previous, tip);
                         assert!(
                             points.iter().any(|point| point.distance(tip) < 1e-6),
                             "authored fingertip cap center is unchanged"

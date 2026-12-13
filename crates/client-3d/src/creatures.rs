@@ -1151,6 +1151,7 @@ pub(crate) struct AuthoredCentaurSpear;
 #[derive(Component)]
 pub struct Rig {
     pub plan: Plan,
+    pub(crate) detail: detail::Levels,
     /// Resolved anatomy; shared by mesh generation, fitting and support.
     humanoid: Option<anatomy::HumanoidBody>,
     joints: [Option<Entity>; JOINTS],
@@ -1164,6 +1165,7 @@ pub struct Rig {
     apron_contacts: Vec<visual_contact::Part>,
     /// Instance-owned connected shoulder sheets; materials remain shared.
     cloaks: Vec<cloak::CloakRig>,
+    high_back: Option<Box<cloak::high_back::Skin>>,
     /// Instance-owned loose hair fitted against the composed torso layers.
     hair: Option<hair_contact::HairRig>,
     veil: Option<geometry::veil::GroundDrape>,
@@ -1209,11 +1211,21 @@ pub(crate) enum Drape {
 
 impl Rig {
     /// Bounded per-layer shape and CPU evidence for review captures.
-    pub(crate) fn cloth_contact_diagnostics(&self) -> Vec<serde_json::Value> {
-        self.cloaks
+    pub(crate) fn cloth_contact_diagnostics(
+        &self,
+        meshes: &Assets<Mesh>,
+        skins: &Query<(&Mesh3d, &bevy::render::mesh::skinning::SkinnedMesh)>,
+        joints: &Query<&GlobalTransform>,
+    ) -> Vec<serde_json::Value> {
+        let mut layers: Vec<_> = self
+            .cloaks
             .iter()
             .filter_map(cloak::CloakRig::contact_diagnostics)
-            .collect()
+            .collect();
+        if let Some(skin) = &self.high_back {
+            layers.extend(skin.diagnostics(meshes, skins, joints));
+        }
+        layers
     }
 
     /// Cumulative failed solves for this rig only; cache hits are not failures.
@@ -1264,6 +1276,9 @@ impl Rig {
         for apron in &mut self.aprons {
             apron.map_references(&entity, &mut mesh);
         }
+        if let Some(skin) = &mut self.high_back {
+            skin.remap(&entity);
+        }
         for cloak in &mut self.cloaks {
             cloak.map_references(&entity, &mut mesh);
         }
@@ -1311,6 +1326,7 @@ impl Rig {
     pub(crate) fn clone_standin(&self, entity: impl Fn(Entity) -> Entity) -> Self {
         Self {
             plan: self.plan,
+            detail: default(),
             humanoid: self.humanoid,
             joints: self.joints.map(|j| j.map(&entity)),
             rest: self.rest,
@@ -1320,6 +1336,10 @@ impl Rig {
             hip_garments: Vec::new(),
             apron_contacts: Vec::new(),
             cloaks: Vec::new(),
+            high_back: self.high_back.clone().map(|mut skin| {
+                skin.remap(&entity);
+                skin
+            }),
             hair: None,
             veil: None,
             visual_contacts: Vec::new(),
@@ -1671,6 +1691,12 @@ pub struct Anim {
     rest: f32,
     /// Hold the rest pose without fidgets, for portraits.
     pub quiet: bool,
+    /// Skipped frames and seconds since fitting a distant idle cloak. None forces a fresh fit.
+    idle_cloak_wait: Option<(u8, f32)>,
+    /// Independent of cloak slots because a rig may own either or both.
+    idle_hip_wait: Option<(u8, f32)>,
+    /// Priority scheduling age travels with the wearer across query reorderings.
+    cloak_skips: u32,
     /// Cosmetic walking expression, independent of body and outfit identity.
     pub carriage: WalkingCarriage,
     /// Play this antic from the start of the clock, for studies.
@@ -1679,6 +1705,9 @@ pub struct Anim {
 
 impl Anim {
     pub(crate) fn snap(&mut self, at: Vec3) {
+        self.idle_cloak_wait = None;
+        self.idle_hip_wait = None;
+        self.cloak_skips = 0;
         self.last = at;
         self.speed = 0.0;
         self.contacts = WalkContacts::default();
@@ -1706,6 +1735,9 @@ impl Anim {
             fallen: 0.0,
             rest: 1.0,
             quiet: false,
+            idle_cloak_wait: None,
+            idle_hip_wait: None,
+            cloak_skips: 0,
             carriage: WalkingCarriage::Native,
             antic: None,
         }
@@ -1827,12 +1859,17 @@ mod visual_contact;
 pub use animation::{animate, soften, Boredom, WalkingCarriage, BORED_AFTER};
 pub(crate) use animation::{refresh_pose, PoseRefresh};
 pub(crate) use animation::{CloakPacing, MotionProfile};
+
+/// A living rig retained for reuse after leaving the disclosed view.
+#[derive(Component)]
+pub(crate) struct Parked;
 pub use corpse::{snuff, spawn_corpse, Snuffed};
 pub(crate) use effects::is_authoritative_missile;
 pub use effects::{
     effects, public_effect, stage, stage_authoritative, Bolt, Fade, MISSILE_CELLS_PER_SECOND,
 };
 pub use geometry::spawn;
+pub(crate) mod detail;
 pub(crate) mod loading;
 pub(crate) use hair_budget::HairSolving;
 pub(crate) use outfit::Equipment;

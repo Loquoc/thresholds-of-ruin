@@ -142,6 +142,69 @@ fn centaur_forearm_band(b: &mut Builder, width: f32, muscle: f32) {
     .emit(b, &support, LEATHER);
 }
 
+pub(super) fn equine_barrel(breadth: f32) -> crate::sdf::Sculpt {
+    // One continuous hide over the rib cage, scapulae and haunches. The
+    // limbs emerge inside these masses; separate round shoulder patches
+    // make every horse, unicorn and centaur look assembled from toys.
+    use crate::sdf::{Sculpt, Shape::*};
+    let wide = Vec3::new(breadth, 1.0, 1.0);
+    let mut barrel = Sculpt::default();
+    barrel
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, -0.015, -0.015),
+                Vec3::new(0.215, 0.265, 0.43) * wide,
+            ),
+            0.0,
+        )
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, -0.055, 0.30),
+                Vec3::new(0.18, 0.245, 0.20) * wide,
+            ),
+            0.075,
+        )
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, 0.025, -0.36),
+                Vec3::new(0.225, 0.245, 0.215) * wide,
+            ),
+            0.075,
+        )
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, 0.18, 0.25),
+                Vec3::new(0.105, 0.09, 0.19) * wide,
+            ),
+            0.06,
+        );
+    for side in [-1.0f32, 1.0] {
+        barrel
+            .add(
+                Ellipsoid(
+                    Vec3::new(side * 0.09 * breadth, -0.10, 0.34),
+                    Vec3::new(0.11, 0.18, 0.14) * wide,
+                ),
+                0.05,
+            )
+            .add(
+                Ellipsoid(
+                    Vec3::new(side * 0.11 * breadth, 0.015, 0.29),
+                    Vec3::new(0.125, 0.22, 0.17) * wide,
+                ),
+                0.075,
+            )
+            .add(
+                Ellipsoid(
+                    Vec3::new(side * 0.125 * breadth, 0.015, -0.35),
+                    Vec3::new(0.14, 0.24, 0.205) * wide,
+                ),
+                0.075,
+            );
+    }
+    barrel
+}
+
 /// Blue-violet charcoal keeps a black coat readable under ordinary light.
 /// The dorsal planes carry a little more pigment value; this is not emission.
 pub(super) fn equine_hide(base: Vec3, style: Style, normal: Vec3) -> Vec3 {
@@ -153,11 +216,32 @@ pub(super) fn equine_hide(base: Vec3, style: Style, normal: Vec3) -> Vec3 {
     }
 }
 
+impl Kit<'_, '_, '_> {
+    /// Equine limbs and features share rigid geometry, never pose entities.
+    /// Each call supplies just the inputs baked into that mesh.
+    fn equine_joint(
+        &mut self,
+        joint: J,
+        parent: Entity,
+        at: Vec3,
+        key: String,
+        build: impl FnOnce(&mut Parts),
+    ) -> Entity {
+        let source = JointSource::Frequent(format!("creature/equine/{key}"));
+        self.shared_joint(joint, parent, at, source, build)
+    }
+}
+
 /// Horses and their kin; with `centaur`, a rider's torso rises from the withers.
 pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool) {
     let l = look.clone();
     let style = l.style;
     let quagga = style == Style::Quagga;
+    let mane = if style == Style::Unicorn {
+        l.cloth
+    } else {
+        l.trim
+    };
     // All four unposed soles meet the floor; movement crouches this linked
     // rest height rather than inheriting unrelated horse-length dimensions.
     let equine = super::anatomy::EquineBody::resolve(&l);
@@ -192,80 +276,28 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         let striped = cream.lerp(dark, ((wave - 0.15) * 6.0).clamp(0.0, 1.0));
         l.skin.lerp(striped, front)
     };
-    let body = kit.joint(
-        J::Body,
-        lift,
-        Vec3::new(0.0, body_height, 0.0),
-        "body",
-        |p| {
-            // One continuous hide over the rib cage, scapulae and haunches. The
-            // limbs emerge inside these masses; separate round shoulder patches
-            // make every horse, unicorn and centaur look assembled from toys.
-            use crate::sdf::{Sculpt, Shape::*};
-            let wide = Vec3::new(equine.breadth, 1.0, 1.0);
-            let mut barrel = Sculpt::default();
-            barrel
-                .add(
-                    Ellipsoid(
-                        Vec3::new(0.0, -0.015, -0.015),
-                        Vec3::new(0.215, 0.265, 0.43) * wide,
-                    ),
-                    0.0,
-                )
-                .add(
-                    Ellipsoid(
-                        Vec3::new(0.0, -0.055, 0.30),
-                        Vec3::new(0.18, 0.245, 0.20) * wide,
-                    ),
-                    0.075,
-                )
-                .add(
-                    Ellipsoid(
-                        Vec3::new(0.0, 0.025, -0.36),
-                        Vec3::new(0.225, 0.245, 0.215) * wide,
-                    ),
-                    0.075,
-                )
-                .add(
-                    Ellipsoid(
-                        Vec3::new(0.0, 0.18, 0.25),
-                        Vec3::new(0.105, 0.09, 0.19) * wide,
-                    ),
-                    0.06,
-                );
-            for side in [-1.0f32, 1.0] {
-                barrel
-                    .add(
-                        Ellipsoid(
-                            Vec3::new(side * 0.09 * equine.breadth, -0.10, 0.34),
-                            Vec3::new(0.11, 0.18, 0.14) * wide,
-                        ),
-                        0.05,
-                    )
-                    .add(
-                        Ellipsoid(
-                            Vec3::new(side * 0.11 * equine.breadth, 0.015, 0.29),
-                            Vec3::new(0.125, 0.22, 0.17) * wide,
-                        ),
-                        0.075,
-                    )
-                    .add(
-                        Ellipsoid(
-                            Vec3::new(side * 0.125 * equine.breadth, 0.015, -0.35),
-                            Vec3::new(0.14, 0.24, 0.205) * wide,
-                        ),
-                        0.075,
-                    );
-            }
-            barrel.mesh(
-                &mut p.matte,
-                Vec3::new(-0.37, -0.38, -0.65),
-                Vec3::new(0.37, 0.34, 0.62),
-                0.012,
-                &|at, normal| coat(normal, at),
-            );
-        },
-    );
+    let build_barrel = |p: &mut Parts| {
+        let barrel = equine_barrel(equine.breadth);
+        let low = Vec3::new(-0.37, -0.38, -0.65);
+        let high = Vec3::new(0.37, 0.34, 0.62);
+        let paint = |at, normal| coat(normal, at);
+        // Project the smooth hide back to the sculpt, refining curved
+        // areas locally. Stripes still need dense pigment samples.
+        if quagga {
+            barrel.mesh(&mut p.matte, low, high, 0.012, &paint);
+        } else {
+            barrel.mesh_projected(&mut p.matte, low, high, 0.0195, &paint);
+        }
+    };
+    let body_at = Vec3::new(0.0, body_height, 0.0);
+    let body = if quagga {
+        // Keep individually painted stripes out of the high-reuse cache.
+        kit.joint(J::Body, lift, body_at, "body", build_barrel)
+    } else {
+        // Neither the rider nor the mane affects the underlying coat.
+        let key = format!("{style:?}:{:?}:{:?}/body", equine.breadth, l.skin);
+        kit.equine_joint(J::Body, lift, body_at, key, build_barrel)
+    };
     let neck_at = Vec3::new(0.0, 0.12, 0.45);
     if centaur {
         let torso = kit.joint(J::Torso, body, Vec3::new(0.0, 0.15, 0.42), "torso", |p| {
@@ -351,7 +383,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 skin: l.cloth,
                 ..l.clone()
             };
-            biped_neck(&mut p.matte, 1.0, neck_slim(rider.v.woman), l.cloth);
+            biped_neck(&mut p.skin, 1.0, neck_slim(rider.v.woman), l.cloth);
             p.set_transform(
                 Affine3A::from_translation(Vec3::Y * 0.08)
                     * Affine3A::from_scale(Vec3::splat(1.1))
@@ -455,7 +487,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             },
         );
     } else {
-        let neck = kit.joint(J::Neck, body, neck_at, "neck", |p| {
+        let coat = if quagga { l.cloth } else { l.skin };
+        let key = format!("{style:?}:{coat:?}:{mane:?}/neck");
+        let neck = kit.equine_joint(J::Neck, body, neck_at, key, |p| {
             let top = Vec3::new(0.0, 0.36, 0.3);
             let neck_coat = |dir: Vec3, at: Vec3| -> Vec3 {
                 if quagga {
@@ -499,11 +533,6 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     }
                 },
             );
-            let mane = if style == Style::Unicorn {
-                l.cloth
-            } else {
-                l.trim
-            };
             // The mane: locks along the crest. A unicorn's falls long and
             // sweeps to one side; a quagga's stands up in a short brush.
             let locks = if style == Style::Unicorn { 20 } else { 18 };
@@ -553,7 +582,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 }
             }
         });
-        kit.joint(J::Snout, neck, Vec3::new(0.0, 0.4, 0.31), "head", |p| {
+        let key = format!("{style:?}:{coat:?}:{mane:?}:{:?}:{:?}/head", l.skin, l.eyes);
+        let snout_at = Vec3::new(0.0, 0.4, 0.31);
+        kit.equine_joint(J::Snout, neck, snout_at, key, |p| {
             let face = |normal: Vec3, at: Vec3| -> Vec3 {
                 if quagga && (at.z * 30.0 - at.y * 20.0).sin() > 0.35 && at.z < 0.2 {
                     Vec3::new(0.38, 0.21, 0.11)
@@ -659,18 +690,13 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 );
             }
             // The forelock spills over the brow.
-            let lock = if style == Style::Unicorn {
-                l.cloth
-            } else {
-                l.trim
-            };
             hair_tufts(
                 p,
                 Vec3::new(0.0, 0.1, 0.0),
                 0.05,
                 5,
                 Vec3::new(0.0, -0.3, 1.0),
-                lock,
+                mane,
                 11,
             );
             animal_eyes(
@@ -712,12 +738,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             }
         });
     }
-    kit.joint(J::Tail, body, Vec3::new(0.0, 0.1, -0.50), "tail", |p| {
-        let c = if style == Style::Unicorn {
-            l.cloth
-        } else {
-            l.trim
-        };
+    let key = format!("{style:?}:{:?}:{mane:?}/tail", l.skin);
+    let tail_at = Vec3::new(0.0, 0.1, -0.50);
+    kit.equine_joint(J::Tail, body, tail_at, key, |p| {
         tube(
             &mut p.matte,
             &[
@@ -742,31 +765,17 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     Vec3::new(a * 0.32 + sway, -0.56, -0.12),
                 ],
                 &[(0.034, 0.034), (0.034, 0.03), (0.024, 0.02), (0.002, 0.002)],
-                c * (0.8 + 0.4 * rand(13, k)),
+                mane * (0.8 + 0.4 * rand(13, k)),
             );
         }
     });
     let legs = [
-        (J::FL, J::FLs, J::HoofFL, equine.hip(1.0, true), "fl", true),
-        (J::FR, J::FRs, J::HoofFR, equine.hip(-1.0, true), "fr", true),
-        (
-            J::BL,
-            J::BLs,
-            J::HoofBL,
-            equine.hip(1.0, false),
-            "bl",
-            false,
-        ),
-        (
-            J::BR,
-            J::BRs,
-            J::HoofBR,
-            equine.hip(-1.0, false),
-            "br",
-            false,
-        ),
+        (J::FL, J::FLs, J::HoofFL, equine.hip(1.0, true), true),
+        (J::FR, J::FRs, J::HoofFR, equine.hip(-1.0, true), true),
+        (J::BL, J::BLs, J::HoofBL, equine.hip(1.0, false), false),
+        (J::BR, J::BRs, J::HoofBR, equine.hip(-1.0, false), false),
     ];
-    for (thigh, shin, hoof, at, tag, front) in legs {
+    for (thigh, shin, hoof, at, front) in legs {
         let leg_color = if quagga { l.cloth } else { l.skin };
         let upper_at = super::anatomy::EquineBody::upper(front);
         let ankle_at = super::anatomy::EquineBody::lower(front);
@@ -781,7 +790,8 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             + 0.0015;
         let joint_radii = Vec3::splat(joint_radius) / upper_scale;
         let root_overlap = lower_root.min_element() * 0.25;
-        let upper = kit.joint(thigh, body, at, &format!("leg{tag}"), |p| {
+        let key = format!("{front}:{:?}:{upper_scale:?}:{joint_radii:?}/leg", l.skin);
+        let upper = kit.equine_joint(thigh, body, at, key, |p| {
             // A muscled upper leg tapering to a bony knee.
             let (top, mid) = if front { (0.125, 0.092) } else { (0.15, 0.11) };
             let path = [
@@ -817,7 +827,8 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 l.skin,
             );
         });
-        let lower = kit.joint(shin, upper, upper_at, &format!("shin{tag}"), |p| {
+        let key = format!("{front}:{:?}:{leg_color:?}:{lower_scale:?}/shin", l.skin);
+        let lower = kit.equine_joint(shin, upper, upper_at, key, |p| {
             // Keep the hidden overlap separate: tube paint uses arc length,
             // so inserting it into the cannon would shift the stocking fade.
             p.matte.tube(
@@ -848,7 +859,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 &|_, _, t| l.skin.lerp(leg_color, ease((t - 0.08) / 0.28)),
             );
         });
-        kit.joint(hoof, lower, ankle_at, &format!("hoof{tag}"), |p| {
+        kit.equine_joint(hoof, lower, ankle_at, "hoof".into(), |p| {
             equine_parts::hoof(&mut p.chitin, DARK * 2.4);
         });
     }

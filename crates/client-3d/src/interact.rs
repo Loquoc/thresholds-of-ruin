@@ -911,7 +911,8 @@ pub fn keys(
         return;
     }
 
-    // Universal 1-0 MMO Hotbar (works directly in the world!).
+    // Number keys follow the visible pack labels while the panel is open.
+    // The world hotbar owns those keys again once the panel closes.
     const DIGITS: [KeyCode; 10] = [
         KeyCode::Digit1,
         KeyCode::Digit2,
@@ -926,17 +927,15 @@ pub fn keys(
     ];
     if !ctrl && !shift {
         if let Some(slot) = DIGITS.iter().position(|key| keys.just_pressed(*key)) {
-            if let Some(dock) = dock.as_deref_mut() {
+            if panel.open {
+                if let Some((_, action)) = panel.actions.get(slot).cloned() {
+                    activate(action, &net, &mut panel, &mut game);
+                }
+            } else if let Some(dock) = dock.as_deref_mut() {
                 if let Some(entry) = dock.hotbar.slots[slot].clone() {
                     crate::dock::activate_entry(
                         &entry, None, None, &net, &mut game, &mut panel, dock,
                     );
-                    return;
-                }
-            }
-            if panel.open {
-                if let Some((_, action)) = panel.actions.get(slot).cloned() {
-                    activate(action, &net, &mut panel, &mut game);
                 }
             }
             return;
@@ -1653,6 +1652,56 @@ mod pile_tests {
             }
         }
     }
+    #[test]
+    fn pack_numbers_take_precedence_until_the_panel_closes() {
+        let mut view = fixture();
+        view.has_control = true;
+        view.can_act = true;
+        let (net, mut sent) = crate::net::test_channel();
+        let mut app = App::new();
+        app.insert_resource(net)
+            .init_resource::<Game>()
+            .init_resource::<Hover>()
+            .init_resource::<Panel>()
+            .init_resource::<crate::dock::DockState>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_event::<AppExit>()
+            .add_systems(Update, keys);
+        app.world_mut().resource_mut::<Game>().view = Some(view);
+        app.world_mut()
+            .resource_mut::<crate::dock::DockState>()
+            .hotbar
+            .slots[0] = Some(tor_client_3d_model::HotbarEntry::Ability(
+            "unavailable".into(),
+        ));
+        let target = ItemTarget::from_digest([1; 32]);
+        {
+            let mut panel = app.world_mut().resource_mut::<Panel>();
+            panel.open = true;
+            panel
+                .actions
+                .push(("Identify".into(), PanelButton::Identify(Some(target))));
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Digit1);
+        app.update();
+        assert!(matches!(sent.try_recv().unwrap().command,Cmd::Identify(Some(id)) if id==target));
+        assert!(sent.try_recv().is_err());
+        app.world_mut().resource_mut::<Panel>().open = false;
+        app.world_mut().resource_mut::<Game>().busy = false;
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        input.reset_all();
+        input.press(KeyCode::Digit1);
+        app.update();
+        assert!(app
+            .world()
+            .resource::<Game>()
+            .status
+            .contains("unavailable"));
+        assert!(sent.try_recv().is_err());
+    }
+
     #[test]
     fn open_picker_blocks_world_keyboard_movement_abilities_and_camera_turn() {
         let mut view = fixture();

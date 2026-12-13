@@ -561,6 +561,7 @@ fn open_neck_outfits_keep_the_same_anatomical_head_and_neck_band() {
             open_recipe.emit(&mut open, &look, body);
             for (actual, expected) in [
                 (&open.matte, &closed.matte),
+                (&open.skin, &closed.skin),
                 (&open.satin, &closed.satin),
                 (&open.metal, &closed.metal),
                 (&open.glow, &closed.glow),

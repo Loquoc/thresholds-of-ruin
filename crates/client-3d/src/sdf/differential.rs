@@ -68,6 +68,17 @@ impl Shape {
             Shape::Capsule(a, b, ra, rb) => {
                 let ab = b - a;
                 let length_squared = ab.length_squared();
+                if length_squared == 0.0 {
+                    let offset = point - a;
+                    return FieldSample {
+                        distance: offset.length() - ra.max(rb),
+                        gradient: if WITH_GRADIENT {
+                            offset.normalize_or_zero()
+                        } else {
+                            Vec3::ZERO
+                        },
+                    };
+                }
                 let raw_t = (point - a).dot(ab) / length_squared;
                 let t = raw_t.clamp(0.0, 1.0);
                 let offset = point - (a + ab * t);

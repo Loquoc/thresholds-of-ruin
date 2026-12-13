@@ -183,9 +183,31 @@ fn independent_inner_and_head_planes_clear_shared_vertices_in_the_full_solver() 
         }
     }
 
-    // Both patches are within the first-band finite obstacle footprint. Treat
-    // them as one source to exercise the previous common-plane requirement.
+    // The original patches are inside the conservative footprint but
+    // individually clear the first face by more than 32 mm. Head fitting
+    // can certify them separately against the actual movement sweep.
     let union = LayerSurface::from_triangles(vec![inner_patch, head_patch]);
+    let (clear, _) = solve(
+        &reference,
+        support(None, Some(&union), Some(&profile), &radial_limits),
+        true,
+    );
+    assert_clear_faces(&clear, &[inner_patch, head_patch]);
+
+    // Move both patches within 32 mm of the initial face. Neither can
+    // be discarded by the sweep test. Each is feasible separately, but
+    // the union cannot share a plane below the collar ceiling.
+    let near = [patch(0.1698, 0.635), patch(0.248, 0.639)];
+    for patch in near {
+        let single = LayerSurface::from_triangles(vec![patch]);
+        let (clear, _) = solve(
+            &reference,
+            support(None, Some(&single), Some(&profile), &radial_limits),
+            true,
+        );
+        assert_clear_faces(&clear, &[patch]);
+    }
+    let union = LayerSurface::from_triangles(near.to_vec());
     let mut rejected = reference.clone();
     let error = fit_radial_supports_traced(
         &mut rejected,
@@ -254,7 +276,14 @@ fn an_impossible_individual_source_rolls_back_the_combined_full_solve() {
         support(None, Some(&head), Some(&profile), &radial_limits),
         true,
     );
-    for (inner, head) in [(&impossible, &head), (&inner, &impossible)] {
+    for (inner, head, reason) in [
+        (&impossible, &head, INNER_COLLAR_CONFLICT),
+        (
+            &inner,
+            &impossible,
+            "head conflicts with bounded collar attachment",
+        ),
+    ] {
         let mut candidate = reference.clone();
         let error = fit_radial_supports_traced(
             &mut candidate,
@@ -263,10 +292,7 @@ fn an_impossible_individual_source_rolls_back_the_combined_full_solve() {
             &mut None,
         )
         .unwrap_err();
-        assert_eq!(
-            error.reason,
-            "no separating plane preserves bounded collar attachment"
-        );
+        assert_eq!(error.reason, reason);
         assert_eq!(
             candidate, reference,
             "one impossible source must not publish any other source's partial fit"

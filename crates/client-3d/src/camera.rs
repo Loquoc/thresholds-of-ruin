@@ -332,50 +332,26 @@ pub(super) fn update_cave_params(
     let floor = rig.focus.y - 0.65;
     let player = (rig.focus + Vec3::Y * 0.1).extend(floor);
     let camera = eye.translation.extend(1.55);
-    for (idx, handle) in palette.surface_mats.iter().enumerate() {
-        let Some(material) = materials.get(handle) else {
-            continue;
-        };
-        let surface_haze = crate::cave::CaveSurface::ALL[idx]
-            .visual_def()
-            .wall_a
-            .w
-            .max(obs_haze);
-        // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
-        // causing the renderer to recreate this material's GPU bind group.
-        let params = &material.extension.params;
-        if params.player == player
-            && params.camera == camera
-            && (params.wall_a.w - surface_haze).abs() < 1e-4
-            && (params.floor_a.w - obs_rough_delta).abs() < 1e-4
-            && cut.is_none_or(|(origin, words)| {
-                params.cut_origin == origin && &params.cut_columns == words
-            })
-        {
-            continue;
-        }
-        if let Some(material) = materials.get_mut(handle) {
-            material.extension.params.player = player;
-            material.extension.params.camera = camera;
-            material.extension.params.wall_a.w = surface_haze;
-            material.extension.params.floor_a.w = obs_rough_delta;
-            if let Some((origin, words)) = cut {
-                material.extension.params.cut_origin = origin;
-                material.extension.params.cut_columns = *words;
-            }
-        }
-    }
-    for (key, handle) in &palette.mixed_mats {
-        let Some(material) = materials.get(handle) else {
-            continue;
-        };
-        let surface_haze = key
+    let single = palette
+        .surface_mats
+        .iter()
+        .map(|(surface, handle)| (handle, surface.visual_def().wall_a.w));
+    let mixed = palette.mixed_mats.iter().map(|(key, handle)| {
+        let haze = key
             .primary
             .visual_def()
             .wall_a
             .w
-            .max(key.secondary.visual_def().wall_a.w)
-            .max(obs_haze);
+            .max(key.secondary.visual_def().wall_a.w);
+        (handle, haze)
+    });
+    for (handle, base_haze) in single.chain(mixed) {
+        let Some(material) = materials.get(handle) else {
+            continue;
+        };
+        let surface_haze = base_haze.max(obs_haze);
+        // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
+        // causing the renderer to recreate this material's GPU bind group.
         let params = &material.extension.params;
         if params.player == player
             && params.camera == camera
@@ -410,11 +386,68 @@ fn observed_position(at: Vec3, goal: Vec3, dt: f32) -> Vec3 {
     }
 }
 
+struct Nameplate {
+    label: Entity,
+    top_left: Vec2,
+    reserved: Rect,
+    hovered: bool,
+    hostile: bool,
+    distance: f32,
+}
+
+#[derive(Default)]
+pub(super) struct Nameplates {
+    candidates: Vec<Nameplate>,
+    occupied: Vec<Rect>,
+}
+
+impl Nameplates {
+    fn place(
+        &mut self,
+        obstacles: impl IntoIterator<Item = Rect>,
+        mut update: impl FnMut(Entity, Option<Vec2>),
+    ) {
+        // Prefer the requested name, then danger, then nearby actors. Stable
+        // ties keep ECS iteration order from changing which names are shown.
+        self.candidates
+            .sort_unstable_by_key(|p| (!p.hovered, !p.hostile, p.distance.floor() as u32, p.label));
+        self.occupied.clear();
+        self.occupied.extend(obstacles);
+        for p in self.candidates.drain(..) {
+            let free = self
+                .occupied
+                .iter()
+                .all(|r| r.intersect(p.reserved).is_empty());
+            if free {
+                self.occupied.push(p.reserved);
+            }
+            update(p.label, free.then_some(p.top_left));
+        }
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct NameplateUi<'w, 's> {
+    hover: Option<Res<'w, interact::Hover>>,
+    dock: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static GlobalTransform,
+            &'static InheritedVisibility,
+        ),
+        With<crate::hud::DockFootprint>,
+    >,
+}
+
 pub(super) fn follow_actors(
     time: Res<Time>,
     game: Option<Res<crate::Game>>,
+    ui: NameplateUi,
+    mut layout: Local<Nameplates>,
     mut bodies: Query<(&mut ActorBody, &mut Transform, Option<&Visibility>)>,
-    mut labels: Query<(&mut Node, &mut Visibility), ActorLabelFilter>,
+    mut labels: Query<(&mut Node, &mut Visibility, &ComputedNode), ActorLabelFilter>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
 ) {
     let smooth = 1.0 - (-time.delta_secs() * 12.0).exp();
@@ -433,11 +466,13 @@ pub(super) fn follow_actors(
         .as_ref()
         .and_then(|game| game.view.as_ref())
         .map(|view| view.picture_sequence);
+    let hovered = ui.hover.and_then(|h| h.cell);
+    let viewport = camera.logical_viewport_size().unwrap_or_default();
     for (mut body, mut transform, body_visibility) in &mut bodies {
         // Parked dormant actors stay hidden; never project or unhide their labels.
         if matches!(body_visibility, Some(Visibility::Hidden)) {
-            if let Ok((_, mut visibility)) = labels.get_mut(body.label) {
-                *visibility = Visibility::Hidden;
+            if let Ok((_, mut visibility, _)) = labels.get_mut(body.label) {
+                visibility.set_if_neq(Visibility::Hidden);
             }
             continue;
         }
@@ -461,24 +496,67 @@ pub(super) fn follow_actors(
                 }
             }
         }
-        if let Ok((mut node, mut visibility)) = labels.get_mut(body.label) {
+        if let Ok((_, mut visibility, measured)) = labels.get_mut(body.label) {
             let head = transform.translation + Vec3::Y * (body.height + 0.15);
-            match camera.world_to_viewport(eye, head) {
-                Ok(at) if !body.name.is_empty() => {
-                    node.left = Val::Px(at.x - body.name.len() as f32 * 3.6);
-                    node.top = Val::Px(at.y - 10.0);
-                    *visibility = Visibility::Visible;
-                }
-                _ => *visibility = Visibility::Hidden,
-            }
+            // Layout sizes are physical pixels, projections are logical.
+            // Wait for first layout rather than guessing from UTF-8 length.
+            let size = measured.size() * measured.inverse_scale_factor();
+            let at = camera.world_to_viewport(eye, head).ok().filter(|at| {
+                !body.own
+                    && !body.name.is_empty()
+                    && size.min_element() > 0.0
+                    && at.cmpge(Vec2::ZERO).all()
+                    && at.cmple(viewport).all()
+            });
+            let Some(at) = at else {
+                visibility.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            let distance = eye.translation().distance(head);
+            let top_left = (at - Vec2::new(size.x * 0.5, size.y))
+                .round()
+                .clamp(Vec2::ZERO, (viewport - size).max(Vec2::ZERO));
+            let gap = if distance > 10.0 * body.height.max(1.0) {
+                Vec2::new(32.0, 20.0)
+            } else {
+                Vec2::new(4.0, 2.0)
+            };
+            let cell = (body.goal.xzy() + Vec3::Z * 0.5).round().as_ivec3();
+            layout.candidates.push(Nameplate {
+                label: body.label,
+                top_left,
+                reserved: Rect::from_corners(top_left - gap, top_left + size + gap),
+                hovered: hovered == Some(cell),
+                hostile: body.hostile,
+                distance,
+            });
         }
     }
+    let obstacles = ui.dock.iter().filter_map(|(node, frame, visible)| {
+        let scale = node.inverse_scale_factor();
+        (visible.get() && node.size().min_element() > 0.0).then(|| {
+            Rect::from_center_size(frame.translation().truncate() * scale, node.size() * scale)
+        })
+    });
+    layout.place(obstacles, |label, position| {
+        if let Ok((mut node, mut visibility, _)) = labels.get_mut(label) {
+            if let Some(at) = position {
+                if node.left != Val::Px(at.x) || node.top != Val::Px(at.y) {
+                    node.left = Val::Px(at.x);
+                    node.top = Val::Px(at.y);
+                }
+                visibility.set_if_neq(Visibility::Visible);
+            } else {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
+        }
+    });
 }
 
 pub(super) fn torch_flicker(
     time: Res<Time>,
     mut game: ResMut<Game>,
-    mut torch: Query<&mut PointLight, With<Torch>>,
+    mut torch: Query<(&mut PointLight, &mut Visibility), With<Torch>>,
 ) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
@@ -499,11 +577,18 @@ pub(super) fn torch_flicker(
     }
     let red = game.hurt / 0.35;
     let flicker = 1.0 + 0.06 * (t * 11.0).sin() + 0.04 * (t * 23.7).sin() + 0.03 * (t * 5.3).cos();
-    if let Ok(mut light) = torch.single_mut() {
+    if let Ok((mut light, mut visibility)) = torch.single_mut() {
         let lit = game
             .view
             .as_ref()
             .is_some_and(|view| lighting::is_lit(view, view.feet));
+        // A visible point light can still enter clustering and shadow passes
+        // at zero intensity. Keep the profile's shadow policy across relighting.
+        visibility.set_if_neq(if lit {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
         light.intensity = if lit {
             260_000.0 * flicker * (1.0 + red)
         } else {

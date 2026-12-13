@@ -4,6 +4,7 @@ use super::geometry::{
     snake_fang_rotation, snake_ground_height, snake_link, SnakeLivePath, BIRD_ANKLE, SNAKE,
     SNAKE_WARNING_LIFT,
 };
+use super::hair_contact::ContactDetail;
 use super::*;
 
 mod carriage;
@@ -95,6 +96,16 @@ impl CloakPacing {
 #[derive(Resource, Default, Debug, PartialEq)]
 pub(crate) struct MotionProfile {
     pub rigs: usize,
+    pub hip_wearers: usize,
+    pub hip_fits: usize,
+    pub hip_reuses: usize,
+    pub hip_bound_reuses: usize,
+    pub cloak_wearers: usize,
+    pub hair_chain_solves: u64,
+    pub hair_distant_solves: u64,
+    pub hair_mesh_reuses: u64,
+    pub cloak_fits: usize,
+    pub cloak_reuses: usize,
     pub phases: [std::time::Duration; 4],
     pub hair_phases: [std::time::Duration; 4],
 }
@@ -115,14 +126,93 @@ pub struct HairScheduling<'w, 's> {
     camera: Query<'w, 's, &'static GlobalTransform, crate::portrait::ExplorationCamera>,
     solving: Option<Res<'w, super::hair_budget::HairSolving>>,
     cloaks: Option<ResMut<'w, CloakPacing>>,
+    render: Option<Res<'w, crate::render_profile::RenderProfile>>,
+    idle_slot: Local<'s, u32>,
+    portrait: Option<Res<'w, crate::portrait::Portrait>>,
 }
 
-/// Advance timers and pose every creature.
+/// A distant resting figure barely stirs. Stagger the costly mesh fit while
+/// the joint swing and pose continue every frame. Bound the wait even if
+/// adding or removing wearers changes the scheduling order.
+fn fit_idle_layer(
+    history: &mut Option<(u8, f32)>,
+    eligible: bool,
+    slot: bool,
+    elapsed: f32,
+) -> bool {
+    if !eligible {
+        *history = None;
+        return true;
+    }
+    if let Some((skips, wait)) = *history {
+        if !slot && skips < 2 && wait + elapsed < 0.1 {
+            *history = Some((skips + 1, wait + elapsed));
+            return false;
+        }
+    }
+    *history = Some((0, 0.0));
+    true
+}
+
+/// Reserve one place for motion and proximity and the other for the longest
+/// wait among the remaining wearers. Displacing the current winner puts it
+/// back in contention for the second place. One pass, no per-frame allocation.
+#[derive(Default)]
+struct CloakSlots {
+    priority: Option<(u64, u32, Entity)>,
+    oldest: Option<(u32, Entity)>,
+}
+
+impl CloakSlots {
+    fn offer(&mut self, entity: Entity, age: u32, weight: u32) {
+        let score = (u64::from(age) + 1) * u64::from(weight);
+        let candidate = (score, age, entity);
+        let other = if self.priority.is_none_or(|best| candidate > best) {
+            self.priority.replace(candidate)
+        } else {
+            Some(candidate)
+        };
+        if let Some((_, wait, id)) = other {
+            self.oldest = self.oldest.max(Some((wait, id)));
+        }
+    }
+
+    fn fits(&self, entity: Entity, player: bool) -> bool {
+        player
+            || self.priority.is_some_and(|(_, _, id)| id == entity)
+            || self.oldest.is_some_and(|(_, id)| id == entity)
+    }
+}
+
+fn cloak_weight(anim: &Anim, at: Vec3, near: bool) -> u32 {
+    let reacting = anim.action.is_some()
+        || anim.hurt.is_some()
+        || anim.dodge.is_some()
+        || anim.dead.is_some_and(|progress| progress < 1.0)
+        || (anim.dead.is_none() && anim.fallen > 0.0);
+    let moving = anim.speed > 0.01
+        || at.distance_squared(anim.last) > 1e-6
+        || anim
+            .target_yaw
+            .is_some_and(|yaw| (yaw - anim.yaw).cos() < 0.999);
+    1 + 3 * u32::from(near) + 3 * u32::from(moving) + 7 * u32::from(reacting)
+}
+
+type AnimatedRig<'a> = (
+    Entity,
+    &'a mut Rig,
+    &'a mut Anim,
+    &'a Transform,
+    Option<&'a crate::ActorBody>,
+    Has<Parked>,
+);
+
+/// Advance all timers, but only pose creatures in the current presentation.
 pub fn animate(
     (time, pace): (Res<Time>, Option<Res<crate::playback::Pace>>),
     bored: Option<Res<Boredom>>,
     mut profile: Option<ResMut<MotionProfile>>,
-    mut rigs: Query<(&mut Rig, &mut Anim, &Transform, Option<&crate::ActorBody>)>,
+    mut rigs: Query<AnimatedRig<'_>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut joints: Query<&mut Transform, Without<Rig>>,
     mut scheduling: HairScheduling,
@@ -155,7 +245,30 @@ pub fn animate(
     // distance from the camera; solved together once every pose is set.
     let mut wearers = Vec::new();
     let mut cloaked = 0;
-    for (mut rig, mut anim, root, body) in &mut rigs {
+    let mut hip_ordinal = 0;
+    let portrait = scheduling.portrait.as_deref().and_then(|p| p.owner);
+    use crate::render_profile::CloakPolicy;
+    let policy = scheduling.render.as_deref().map(|p| p.cloaks);
+    let mut slots = CloakSlots::default();
+    if policy == Some(CloakPolicy::Priority) {
+        for (entity, rig, anim, root, body, parked) in &rigs {
+            if parked || rig.cloaks.is_empty() || body.is_some_and(|b| b.own) {
+                continue;
+            }
+            let near = body.zip(eye).is_some_and(|(b, eye)| {
+                eye.distance_squared(root.translation) <= (6.0 * b.height.max(1.0)).powi(2)
+            });
+            slots.offer(
+                entity,
+                anim.cloak_skips,
+                cloak_weight(anim, root.translation, near),
+            );
+        }
+    }
+    let slot = *scheduling.idle_slot;
+    *scheduling.idle_slot = (slot + 1) % 3;
+    let mut parked_jobs = 0;
+    for (entity, mut rig, mut anim, root, body, parked) in &mut rigs {
         // Actor roots are unparented. Their current Transform already includes
         // this Update's interpolation; GlobalTransform still describes last frame.
         let at = root.translation;
@@ -176,9 +289,12 @@ pub fn animate(
         } else {
             distance
         };
-        let target_speed = (step / dt.max(1e-4) / (4.0 * rig.scale.max(0.2))).clamp(0.0, 1.0);
-        anim.speed += (target_speed - anim.speed) * (1.0 - (-dt * 10.0).exp());
-        let moving = step > dt * 0.04 * rig.scale.max(0.2);
+        // The displacement spans the whole frame, even when the contact
+        // solver bounds its own step. Facing and footing share one threshold.
+        let travel_speed = step / elapsed.max(1e-4) / rig.scale.max(0.2);
+        let target_speed = (travel_speed / 4.0).min(1.0);
+        anim.speed += (target_speed - anim.speed) * (1.0 - (-elapsed * 10.0).exp());
+        let moving = travel_speed > 0.04;
         // The attack has already landed. If the Hobgoblin moves during
         // the final support fade, start world footing there and carry it
         // forward instead of rebuilding it when the action clock expires.
@@ -211,7 +327,7 @@ pub fn animate(
             1.0
         };
         anim.walk += step * TAU * 0.9 * rig.stride / (rig.scale.max(0.2) * stride);
-        if step > 0.002 && anim.action.is_none() {
+        if moving && anim.action.is_none() {
             anim.target_yaw = Some(moved.x.atan2(moved.z));
         }
         // Scene death chooses a corridor-aware heading during the negative
@@ -227,7 +343,7 @@ pub fn animate(
             } else if d < -PI {
                 d += TAU;
             }
-            anim.yaw += d * (1.0 - (-dt * 12.0).exp());
+            anim.yaw += d * (1.0 - (-elapsed * 12.0).exp());
             d
         } else {
             0.0
@@ -266,11 +382,83 @@ pub fn animate(
             // A revived creature gets up over most of a second.
             anim.fallen = (anim.fallen - elapsed / 0.8).max(0.0);
         }
-        let fit_cloaks = rig.cloaks.is_empty()
-            || scheduling.cloaks.as_ref().is_none_or(|pacing| {
-                cloaked += 1;
-                pacing.fits(cloaked - 1)
-            });
+        // Keep reaction clocks moving, but don't consume pose or cloth slots.
+        // Reclaim finished jobs without publishing a hidden frame. Re-entry
+        // resets presentation, including any solve still away at that point.
+        if parked {
+            if let Some(hair) = rig.hair.as_mut().filter(|hair| hair.is_away()) {
+                let _ = hair.receive(false);
+                parked_jobs += usize::from(hair.is_away());
+            }
+            continue;
+        }
+        let eligible = (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty())
+            && portrait != Some(entity)
+            && body.zip(eye).is_some_and(|(body, eye)| {
+                !body.own && eye.distance_squared(at) > (10.0 * body.height.max(1.0)).powi(2)
+            })
+            && !placed
+            && !moving
+            && delta.y.abs() <= 0.001
+            && turn.abs() < 0.01
+            && anim.speed < 0.005
+            && anim.contacts.blend < 0.01
+            && anim.action.is_none()
+            && anim.hurt.is_none()
+            && anim.dodge.is_none()
+            && anim.dead.is_none()
+            && anim.fallen == 0.0
+            && anim.rest > 0.99
+            && (fun == 0.0 || antic(&anim).0 == 0.0);
+
+        // Schedule the whole outfit together. Overlays with a dependent
+        // contact solve must always receive this frame's baseline.
+        let was_paced = anim.idle_hip_wait.is_some();
+        let fit_hips = if rig.hip_garments.is_empty() {
+            true
+        } else {
+            let can_wait = eligible
+                && scheduling.render.as_deref().is_some_and(|p| p.pace_hips)
+                && rig.robe.is_none()
+                && rig.aprons.is_empty()
+                && rig.hip_garments.iter().all(skirt_motion::Panel::fitted);
+            let due = hip_ordinal % 3 == slot;
+            hip_ordinal += 1;
+            fit_idle_layer(&mut anim.idle_hip_wait, can_wait, due, elapsed)
+        };
+        // Re-enter the automatic budget with a full fit, including after
+        // switching from an explicit cloak policy.
+        if scheduling.cloaks.is_some() || policy != Some(CloakPolicy::Auto) {
+            anim.idle_cloak_wait = None;
+        }
+        let reuse_cloak = eligible && anim.idle_cloak_wait.is_some();
+        let fit_cloaks = if rig.cloaks.is_empty() {
+            true
+        } else {
+            let ordinal = cloaked;
+            cloaked += 1;
+            if let Some(pacing) = &scheduling.cloaks {
+                pacing.fits(ordinal)
+            } else if policy == Some(CloakPolicy::Priority) {
+                let fit = slots.fits(entity, body.is_some_and(|b| b.own));
+                anim.cloak_skips = if fit {
+                    0
+                } else {
+                    anim.cloak_skips.saturating_add(1)
+                };
+                fit
+            } else if policy == Some(CloakPolicy::Auto) {
+                fit_idle_layer(
+                    &mut anim.idle_cloak_wait,
+                    eligible,
+                    ordinal % 3 == slot,
+                    elapsed,
+                )
+            } else {
+                true
+            }
+        };
+        let reuse_hips = was_paced && anim.idle_hip_wait.is_some();
         let hair = present_pose(
             &mut rig,
             &mut anim,
@@ -281,7 +469,12 @@ pub fn animate(
             &mut meshes,
             &mut joints,
             profile.as_deref_mut(),
-            fit_cloaks,
+            ClothFits {
+                hips: fit_hips,
+                reuse_hips,
+                cloaks: fit_cloaks,
+                reuse_cloak,
+            },
             if background {
                 HairWork::Defer
             } else {
@@ -289,14 +482,30 @@ pub fn animate(
             },
         );
         if let Some(frame) = hair {
-            let distance = eye.map_or(0.0, |eye| eye.distance(root.translation));
-            wearers.push((rig, frame, distance));
+            // A portrait renders this same rig in close-up regardless of world distance.
+            let distance = if portrait == Some(entity) {
+                0.0
+            } else {
+                eye.map_or(0.0, |eye| eye.distance(root.translation))
+            };
+            let detail = match body {
+                Some(b) if !b.own && distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
+                Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
+                _ => ContactDetail::Surface,
+            };
+            wearers.push((rig, frame, distance, detail));
         }
     }
     if let Some(pacing) = scheduling.cloaks.as_deref_mut() {
         pacing.finish_frame(cloaked);
     }
-    solve_hair(wearers, dt, &mut meshes, profile.as_deref_mut());
+    solve_hair(
+        wearers,
+        parked_jobs,
+        dt,
+        &mut meshes,
+        profile.as_deref_mut(),
+    );
 }
 
 /// Whether a pose fits its hair at once or leaves it to the frame's budget.
@@ -309,7 +518,8 @@ enum HairWork {
 /// Background hair: write the solves that have finished, then send the
 /// wearers that waited longest to the free workers (see `hair_budget`).
 fn solve_hair(
-    mut wearers: Vec<(Mut<Rig>, Affine3A, f32)>,
+    mut wearers: Vec<(Mut<Rig>, Affine3A, f32, ContactDetail)>,
+    mut busy: usize,
     dt: f32,
     meshes: &mut Assets<Mesh>,
     mut profile: Option<&mut MotionProfile>,
@@ -318,18 +528,23 @@ fn solve_hair(
         return;
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
-    let mut busy = 0;
     let waiting: Vec<_> = wearers
         .iter_mut()
-        .map(|(rig, _, distance)| {
+        .map(|(rig, _, distance, detail)| {
             let hair = rig.hair.as_mut().expect("only wearers of hair wait");
             if let Some(Some(solved)) = hair.receive(false) {
                 if let Some(profile) = profile.as_deref_mut() {
+                    profile.hair_chain_solves += u64::from(solved.detail != ContactDetail::Surface);
+                    profile.hair_distant_solves +=
+                        u64::from(solved.detail == ContactDetail::Distant);
                     for (total, stage) in profile.hair_phases.iter_mut().zip(solved.stages()) {
                         *total += stage;
                     }
                 }
-                super::hair_contact::apply(solved, meshes);
+                let reused = super::hair_contact::apply(solved, meshes, *detail);
+                if let Some(profile) = profile.as_deref_mut() {
+                    profile.hair_mesh_reuses += reused;
+                }
             }
             hair.wait += dt;
             busy += usize::from(hair.is_away());
@@ -337,6 +552,7 @@ fn solve_hair(
             super::hair_budget::Waiting {
                 wait,
                 distance: *distance,
+                distant: *detail != ContactDetail::Surface,
             }
         })
         .collect();
@@ -344,12 +560,12 @@ fn solve_hair(
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default).thread_num();
     let timing = profile.is_some();
     for index in super::hair_budget::choose(&waiting, workers.saturating_sub(busy)) {
-        let (rig, frame, _) = &mut wearers[index];
+        let (rig, frame, _, detail) = &mut wearers[index];
         let hair = rig.hair.as_mut().expect("chosen wearers have hair");
         // A solve covers all the motion since the last one; the chain's
         // recovery is exponential in time, so it catches up.
         let step = hair.wait.min(super::hair_budget::MAX_STEP);
-        hair.send(*frame, step, timing);
+        hair.send(*frame, step, timing, *detail);
     }
     record_phase(&mut profile, 3, started);
 }
@@ -383,11 +599,23 @@ pub(crate) fn refresh_pose(
             &mut meshes,
             &mut joints,
             None,
-            true,
+            ClothFits {
+                hips: true,
+                reuse_hips: false,
+                cloaks: true,
+                reuse_cloak: false,
+            },
             HairWork::Now,
         );
         commands.entity(entity).remove::<PoseRefresh>();
     }
+}
+
+struct ClothFits {
+    hips: bool,
+    reuse_hips: bool,
+    cloaks: bool,
+    reuse_cloak: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -401,11 +629,18 @@ fn present_pose(
     meshes: &mut Assets<Mesh>,
     joints: &mut Query<&mut Transform, Without<Rig>>,
     mut profile: Option<&mut MotionProfile>,
-    fit_cloaks: bool,
+    fits: ClothFits,
     hair_work: HairWork,
 ) -> Option<Affine3A> {
     if let Some(profile) = profile.as_deref_mut() {
         profile.rigs += 1;
+        if !rig.hip_garments.is_empty() {
+            profile.hip_wearers += 1;
+        }
+        if !rig.cloaks.is_empty() {
+            profile.cloak_wearers += 1;
+            profile.cloak_fits += usize::from(fits.cloaks);
+        }
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let pose = pose(rig, anim, fun, dt, supported, moving);
@@ -463,11 +698,21 @@ fn present_pose(
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     place_segments(rig, anim, fun, joints);
     swing_drapes(rig, anim, dt, joints);
+    // The nape must counter-rotate on every pivot change, including on
+    // frames where the CPU garment scheduler skips contact fitting.
+    if let Some(skin) = &rig.high_back {
+        if let Ok(pivot) = joints.get(skin.pivot) {
+            skin.pose(pivot.rotation, |id, rot| {
+                if let Ok(mut row) = joints.get_mut(id) {
+                    publication::rotation(&mut row, rot);
+                }
+            });
+        }
+    }
     if !rig.ghost_cloth.is_empty() {
         super::ghost_motion::swing(&rig.ghost_cloth, anim, dt, joints);
     }
-    record_phase(&mut profile, 2, started);
-    if !rig.hip_garments.is_empty() {
+    if fits.hips && !rig.hip_garments.is_empty() {
         let roots = [rig.rest[J::LegL as usize], rig.rest[J::LegR as usize]];
         let legs = [J::LegL, J::LegR].map(|j| {
             Affine3A::from_rotation_translation(
@@ -518,7 +763,7 @@ fn present_pose(
         } else {
             relief
         };
-        super::skirt_motion::place(
+        let fit = super::skirt_motion::place(
             &mut rig.hip_garments,
             roots,
             legs,
@@ -526,8 +771,15 @@ fn present_pose(
             relief,
             |entity| joints.get(entity).ok().map(Transform::compute_affine),
             meshes,
+            fits.reuse_hips,
         );
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.hip_fits += 1;
+            profile.hip_reuses += usize::from(!matches!(fit, skirt_motion::Fit::Published));
+            profile.hip_bound_reuses += usize::from(matches!(fit, skirt_motion::Fit::Bounded));
+        }
     }
+    record_phase(&mut profile, 2, started);
     let has_apron = !rig.aprons.is_empty();
     let has_lower_cloth = rig.robe.is_some() || has_apron;
     let Rig { rest, robe, .. } = rig;
@@ -554,6 +806,7 @@ fn present_pose(
     }
     record_phase(&mut profile, 1, started);
     let started = profile.as_ref().map(|_| std::time::Instant::now());
+    let fit_cloaks = fits.cloaks;
     let needs_cloth_contacts = fit_cloaks && rig.cloaks.iter().any(|cloak| cloak.needs_contacts());
     let contacts = if rig.hair.is_some() || needs_cloth_contacts {
         super::visual_contact::posed(&rig.visual_contacts, |joint| {
@@ -594,11 +847,17 @@ fn present_pose(
         }
     }
     if fit_cloaks {
-        super::cloak::place_layers(
-            &mut rig.cloaks,
-            |entity| joints.get(entity).ok().map(|transform| transform.rotation),
-            meshes,
-        );
+        let rotation = |entity| joints.get(entity).ok().map(|transform| transform.rotation);
+        let reuse = fits.reuse_cloak
+            && matches!(rig.cloaks.as_slice(),
+            [cloak] if rotation(cloak.entity).is_some_and(|rot| cloak.can_reuse_idle(rot)));
+        if reuse {
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.cloak_reuses += 1;
+            }
+        } else {
+            super::cloak::place_layers(&mut rig.cloaks, rotation, meshes);
+        }
     }
     record_phase(&mut profile, 2, started);
     let started = (profile.is_some() && rig.hair.is_some()).then(std::time::Instant::now);
@@ -1786,13 +2045,20 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
         // planted until takeoff and tuck beneath it in the air.
         let (gather, rise, tuck) = jump_profile(t);
         let scale = rig.humanoid.map_or(1.0, |body| body.build);
+        let standing_y = p.off[J::Lift as usize].y;
         p.off[J::Lift as usize].y += (rise - 0.16 * gather) * scale;
         let mut contacts = biped_rest_contacts(rig);
         for contact in &mut contacts {
             contact.y += (rise + 0.09 * tuck) * scale;
         }
         fit_biped_support(p, rig, &contacts, 1.0);
-        solve_biped_contacts(p, rig, &contacts, 1.0);
+        // Compute the reachable target at full crouch, then blend the knees
+        // from the incoming pose. Near a straight leg the height lost to a
+        // bend is proportional to angle squared. A linear drop here would
+        // drive the ankles through the floor during entry and recovery.
+        solve_biped_contacts(p, rig, &contacts, weight);
+        let lift = &mut p.off[J::Lift as usize].y;
+        *lift = standing_y + (*lift - standing_y) * weight * weight;
         p.r(J::FootL, bow(-0.5 * tuck));
         p.r(J::FootR, bow(-0.5 * tuck));
         return;
@@ -2274,13 +2540,16 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                 // left hand comes to rest on that hip.
                 let mood = ease(((time * 0.045 + seed * 1.7).sin() - 0.1) / 0.4);
                 let hand = side.max(0.0) * mood * k;
+                // Let the elbow travel outward. The forearm already has a
+                // resting bend from biped_pose, so leave room for the hand
+                // to wrap forward over the belt instead of through the ribs.
                 p.r(
                     J::ArmL,
-                    Quat::from_rotation_z(0.52 * hand)
-                        * fwd(-0.32 * hand)
-                        * Quat::from_rotation_y(-1.25 * hand),
+                    Quat::from_rotation_z(0.59 * hand)
+                        * fwd(-0.13 * hand)
+                        * Quat::from_rotation_y(-1.19 * hand),
                 );
-                p.r(J::ForeL, fwd(1.75 * hand));
+                p.r(J::ForeL, fwd(1.35 * hand));
                 // Every so often she tosses her head back and aside; long
                 // hair, hung as its own drape, swings with it.
                 let beat = (time / 11.0 + seed * 0.37).fract();
@@ -2295,7 +2564,7 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                     Quat::from_rotation_y(0.4 * aside * toss) * bow(-0.22 * toss),
                 );
                 p.r(J::Torso, Quat::from_rotation_y(-0.08 * aside * toss));
-                p.r(J::HandL, Quat::from_rotation_z(-0.4 * hand));
+                p.r(J::HandL, Quat::from_rotation_z(0.55 * hand));
             }
             p.r(J::LegL, Quat::from_rotation_z(sway * 0.03 * k));
             p.r(J::LegR, Quat::from_rotation_z(sway * 0.03 * k));
@@ -3833,31 +4102,82 @@ const SOFT_DAMPING: f32 = 10.0;
 /// The furthest a soft region strays from rest, in model units.
 const SOFT_REACH: f32 = 0.02;
 
-/// Soft regions lag and settle as the body carrying them moves: each is a
-/// damped spring driven by its frame's own acceleration, so every motion
-/// that moves the body moves them too, without per-animation keys.
-pub fn soften(
+/// Velocities are averages over intervals. Their midpoints are half the
+/// sum of the intervals apart, even when the display cadence varies.
+fn sample_acceleration(
+    history: &mut Option<crate::props::SoftSample>,
+    position: Vec3,
+    interval: f32,
+) -> Vec3 {
+    let mut sample = crate::props::SoftSample {
+        position,
+        velocity: Vec3::ZERO,
+        interval: 0.0,
+    };
+    let mut acceleration = Vec3::ZERO;
+    if let Some(last) = history.filter(|_| interval > 0.0) {
+        sample.interval = interval;
+        sample.velocity = (position - last.position) / interval;
+        if last.interval > 0.0 {
+            acceleration = (sample.velocity - last.velocity) * (2.0 / (interval + last.interval));
+        }
+    }
+    *history = Some(sample);
+    acceleration
+}
+
+/// Live Update reads the previous frame's global transforms. Review playback
+/// propagates transforms before this system, so its sample is already current.
+pub fn soften<const PROPAGATED: bool>(
     time: Res<Time>,
+    mut previous_dt: Local<f32>,
+    mut resumed: RemovedComponents<Parked>,
     frames: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
-    owners: Query<&Anim>,
+    owners: Query<(&Anim, Has<Parked>)>,
     mut bones: Query<(&mut crate::props::SoftBone, &mut Transform, &ChildOf)>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
+    let sample_dt = if PROPAGATED {
+        dt
+    } else {
+        std::mem::replace(&mut *previous_dt, dt)
+    };
+    let waking: Vec<_> = resumed.read().collect();
     let dt = dt.min(0.05);
-    for (mut bone, mut transform, parent) in &mut bones {
+    'bones: for (mut bone, mut transform, parent) in &mut bones {
+        // Resolve ownership after asynchronous model transfer. Corpses still
+        // respond passively. Parked frames and the stale transform on wake
+        // must never feed a discontinuity into the spring.
+        let mut ancestor = parent.parent();
+        let breathing = loop {
+            if let Ok((owner, parked)) = owners.get(ancestor) {
+                if parked || waking.contains(&ancestor) {
+                    if bone.history.is_some() {
+                        bone.history = None;
+                        bone.offset = Vec3::ZERO;
+                        bone.velocity = Vec3::ZERO;
+                    }
+                    if !parked {
+                        transform.translation = bone.rest;
+                    }
+                    continue 'bones;
+                }
+                break owner.dead.is_none();
+            }
+            let Ok(parent) = parents.get(ancestor) else {
+                break true;
+            };
+            ancestor = parent.parent();
+        };
         let Ok(frame) = frames.get(parent.parent()) else {
             continue;
         };
         let world = frame.transform_point(bone.rest);
-        let accel = match bone.history {
-            Some((last, before)) => (world - 2.0 * last + before) / (dt * dt),
-            None => Vec3::ZERO,
-        };
-        bone.history = Some((world, bone.history.map_or(world, |(last, _)| last)));
+        let accel = sample_acceleration(&mut bone.history, world, sample_dt);
         // Teleports and spawns are not motion the flesh should answer.
         let accel = accel.clamp_length_max(40.0);
         let (scale, rotation, _) = frame.to_scale_rotation_translation();
@@ -3870,20 +4190,6 @@ pub fn soften(
             let next = bone.offset + bone.velocity * h;
             bone.offset = next.clamp_length_max(SOFT_REACH);
         }
-        // Soft frames sit below the rig's joints. Resolve their current owner
-        // through the hierarchy, including after asynchronous model transfer.
-        // Death stops only breathing; the passive spring above still settles.
-        let mut ancestor = parent.parent();
-        let breathing = loop {
-            if let Ok(owner) = owners.get(ancestor) {
-                break owner.dead.is_none();
-            }
-            let Ok(parent) = parents.get(ancestor) else {
-                // Standalone soft models retain their independent breathing.
-                break true;
-            };
-            ancestor = parent.parent();
-        };
         // A slow breath lifts a chest a little forward and up, each body on
         // its own rhythm.
         let phase = parent.parent().index() as f32 * 1.37;
@@ -3947,6 +4253,48 @@ mod support_tests {
                     sole_up.dot(Vec3::Y) > 0.998,
                     "{foot:?} tips off the floor while pecking at {time:.2}s"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn idle_hand_sweeps_outside_the_waist_and_settles_above_the_belt() {
+        for build in 0..3 {
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                7,
+                Some(Variant {
+                    woman: true,
+                    build,
+                    ..default()
+                }),
+            );
+            let (_, rig, _, _) = spawn_one(&look);
+            let [arm, fore, hand] = [J::ArmL, J::ForeL, J::HandL].map(|j| j as usize);
+            for frame in 0..=20 {
+                let mut pose = Pose::new();
+                // Full leftward weight shift and hand gesture at this phase.
+                idle(&mut pose, &rig, 0.0, 1.0, frame as f32 / 20.0);
+                biped_pose(
+                    &mut pose,
+                    &rig,
+                    0.0,
+                    0.0,
+                    0.0,
+                    None,
+                    WalkingCarriage::Native,
+                );
+                let elbow = rig.rest[arm] + pose.rot[arm] * rig.rest[fore];
+                let lower = pose.rot[arm] * pose.rot[fore];
+                let wrist = elbow + lower * rig.rest[hand];
+                let tip = wrist + lower * pose.rot[hand] * (Vec3::NEG_Y * 0.09);
+                for point in [wrist, tip] {
+                    assert!(point.xz().length() > 0.15, "{build}/{frame}: {point:?}");
+                }
+                if frame == 20 {
+                    assert!((0.05..0.14).contains(&wrist.y), "{wrist:?}");
+                    assert!(tip.z > wrist.z && tip.y < wrist.y, "{tip:?}");
+                }
             }
         }
     }
@@ -4632,6 +4980,69 @@ mod support_tests {
     }
 
     #[test]
+    fn jump_returns_to_the_authored_stance_without_a_knee_snap() {
+        for woman in [false, true] {
+            let (_, rig, _, _) = spawn_one(&Look::with_choice(
+                CreatureModel::Human,
+                7,
+                Some(Variant { woman, ..default() }),
+            ));
+            let anim = Anim::new(7, Vec3::ZERO);
+            let legs = walk_legs(&rig, &anim);
+            assert_eq!(legs.iter().flatten().count(), 2);
+            let sample = |phase: Option<f32>| {
+                let mut p = Pose::new();
+                biped_pose(
+                    &mut p,
+                    &rig,
+                    0.0,
+                    0.0,
+                    0.0,
+                    phase.map(|t| (Move::Jump, t)),
+                    WalkingCarriage::Native,
+                );
+                if let Some(t) = phase {
+                    grounded_action(&mut p, &rig, &anim, Move::Jump, t);
+                }
+                p
+            };
+            let rest = sample(None);
+            for t in [0., 0.0001, 0.9999, 1.] {
+                let p = sample(Some(t));
+                for leg in legs.into_iter().flatten() {
+                    for joint in [leg.thigh, leg.shin, leg.foot] {
+                        let angle = p.rot[joint as usize].angle_between(rest.rot[joint as usize]);
+                        assert!(
+                            angle < 0.003,
+                            "woman={woman} t={t} joint={joint:?} angle={angle}"
+                        );
+                    }
+                    let displacement =
+                        posed_ankle(&p, &rig, leg).distance(posed_ankle(&rest, &rig, leg));
+                    assert!(displacement < 0.0001, "ankle moved {displacement} at {t}");
+                }
+            }
+            let scale = rig.humanoid.unwrap().build;
+            for tick in 0..=200 {
+                let t = tick as f32 / 200.0;
+                let p = sample(Some(t));
+                for leg in legs.into_iter().flatten() {
+                    let height = posed_ankle(&p, &rig, leg).y - leg.rest.y;
+                    if t <= JUMP_TAKEOFF || t >= JUMP_LANDING {
+                        assert!(
+                            height.abs() < 0.004 * scale,
+                            "woman={woman} t={t} ankle height={height}"
+                        );
+                    } else if tick == 100 {
+                        assert!((height - 0.39 * scale).abs() < 0.001);
+                        assert!((p.off[J::Lift as usize].y - 0.30 * scale).abs() < 0.001);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn jump_crouch_has_bounded_speed_at_phase_boundaries() {
         for boundary in [0.0_f32, JUMP_TAKEOFF, JUMP_LANDING, 1.0] {
             let start = (boundary - 0.0001).max(0.0);
@@ -5170,6 +5581,72 @@ mod cloak_pacing_tests {
     use super::CloakPacing;
 
     #[test]
+    fn priority_slots_follow_motion_without_starving_reordered_crowds() {
+        use super::{cloak_weight, Anim, CloakSlots, Entity, Vec3};
+        let mut app = bevy::prelude::App::new();
+        let player = app.world_mut().spawn_empty().id();
+        let ids: [Entity; 18] = std::array::from_fn(|_| app.world_mut().spawn_empty().id());
+        let mut age = [0; 18];
+        let mut count = [0; 18];
+        let mut anim = Anim::new(1, Vec3::ZERO);
+        let idle = cloak_weight(&anim, Vec3::ZERO, false);
+        let moving = cloak_weight(&anim, Vec3::X, false);
+        let close = cloak_weight(&anim, Vec3::ZERO, true);
+        anim.hit(0.0);
+        let hit = cloak_weight(&anim, Vec3::ZERO, true);
+        assert!(hit > moving && hit > close && moving > idle && close > idle);
+        for frame in 0..180 {
+            let mut slots = CloakSlots::default();
+            for j in 0..18 {
+                let i = (j + frame) % 18;
+                slots.offer(
+                    ids[i],
+                    age[i],
+                    match i {
+                        0 => hit,
+                        1 => moving,
+                        2 => close,
+                        _ => idle,
+                    },
+                );
+            }
+            assert!(slots.fits(player, true));
+            assert!(!slots.fits(player, false));
+            let mut fitted = 0;
+            for i in 0..18 {
+                if slots.fits(ids[i], false) {
+                    fitted += 1;
+                    age[i] = 0;
+                    count[i] += 1;
+                } else {
+                    age[i] += 1;
+                    assert!(age[i] < 18, "starved wearer {i}");
+                }
+            }
+            assert_eq!(fitted, 2);
+        }
+        assert!(
+            count[0] > count[1] && count[1] > count[3] && count[2] > count[3],
+            "{count:?}"
+        );
+    }
+
+    #[test]
+    fn idle_fit_deadlines_survive_slot_churn_and_slow_frames() {
+        let mut anim = super::Anim::new(3, bevy::prelude::Vec3::ZERO);
+        let mut advance =
+            |eligible, dt| super::fit_idle_layer(&mut anim.idle_cloak_wait, eligible, false, dt);
+        assert!(advance(true, 0.016));
+        assert!(!advance(true, 0.016));
+        assert!(!advance(true, 0.016));
+        assert!(advance(true, 0.016));
+        assert!(!advance(true, 0.060));
+        assert!(advance(true, 0.060));
+        assert!(advance(false, 0.016));
+        assert!(advance(true, 0.016));
+    }
+
+    #[test]
     fn an_interval_of_zero_fits_every_wearer_every_frame() {
         let mut pacing = CloakPacing::every(0);
         for _ in 0..5 {
@@ -5254,12 +5731,152 @@ mod profile_tests {
     use super::*;
 
     #[test]
+    fn distant_idle_cloaks_share_work_without_skipping_visible_motion() {
+        let model = CreatureModel::Human;
+        let (mut app, root) =
+            crate::creatures::rogue_tests::animate_look(Look::of(model, 9), 2, |_| Vec3::ZERO);
+        app.init_resource::<MotionProfile>();
+        app.insert_resource(crate::render_profile::RenderProfile::full());
+        let world = app.world_mut();
+        let camera = world
+            .spawn((Camera3d::default(), GlobalTransform::from_xyz(0., 0., 34.)))
+            .id();
+        let label = world.spawn_empty().id();
+        let ring = world.spawn_empty().id();
+        world.entity_mut(root).insert(crate::ActorBody {
+            appearance_seed: None,
+            appearance_key: String::new(),
+            model,
+            wearing: default(),
+            hostile: false,
+            goal: Vec3::ZERO,
+            walk: default(),
+            own: false,
+            label,
+            ring,
+            name: String::new(),
+            height: 1.8,
+        });
+        let fits = |app: &mut App| {
+            app.update();
+            let p = app.world().resource::<MotionProfile>();
+            assert_eq!((p.rigs, p.cloak_wearers), (1, 1));
+            p.cloak_fits
+        };
+        assert_eq!(fits(&mut app), 1, "fit on entering distant idle");
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
+        let mut reuses = 0;
+        let history: Vec<_> = (0..12)
+            .map(|_| {
+                let scheduled = fits(&mut app);
+                let reused = app.world().resource::<MotionProfile>().cloak_reuses;
+                assert!(reused <= scheduled);
+                reuses += reused;
+                scheduled
+            })
+            .collect();
+        assert!(reuses > 0, "distant idle cape must retain small movements");
+        assert!(
+            history.windows(3).all(|w| w.contains(&1)),
+            "bounded wait: {history:?}"
+        );
+        assert!(
+            history.iter().sum::<usize>() <= 5,
+            "idle budget: {history:?}"
+        );
+        app.insert_resource(
+            crate::render_profile::RenderProfile::parse(false, "full,cloaks=0").unwrap(),
+        );
+        assert!(
+            (0..4).all(|_| fits(&mut app) == 1),
+            "explicit full-rate reference"
+        );
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
+        app.insert_resource(crate::render_profile::RenderProfile::full());
+        app.world_mut()
+            .get_mut::<Anim>(root)
+            .unwrap()
+            .snap(Vec3::ZERO);
+        assert_eq!(fits(&mut app), 1, "re-entry");
+        app.world_mut()
+            .get_mut::<crate::ActorBody>(root)
+            .unwrap()
+            .own = true;
+        assert!((0..4).all(|_| fits(&mut app) == 1), "player");
+        app.world_mut()
+            .get_mut::<crate::ActorBody>(root)
+            .unwrap()
+            .own = false;
+        *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() = GlobalTransform::IDENTITY;
+        assert!((0..4).all(|_| fits(&mut app) == 1), "close-up");
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
+        *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
+            GlobalTransform::from_xyz(0., 0., 34.);
+        app.world_mut().get_mut::<Anim>(root).unwrap().hit(0.0);
+        assert!((0..4).all(|_| fits(&mut app) == 1), "hurt");
+        for i in 1..35 {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z = i as f32 * 0.03;
+            assert_eq!(fits(&mut app), 1, "walking");
+        }
+        app.world_mut()
+            .get_mut::<Anim>(root)
+            .unwrap()
+            .die(false, 0.0);
+        assert!((0..4).all(|_| fits(&mut app) == 1), "death");
+    }
+
+    #[test]
+    fn uneven_samples_recover_constant_acceleration_after_two_intervals() {
+        let mut history = None;
+        let mut t = 0.0;
+        for (i, dt) in [0.0, 0.016, 0.033, 0.022, 0.016].into_iter().enumerate() {
+            t += dt;
+            let a = sample_acceleration(&mut history, Vec3::X * (t * t), dt);
+            let expected = if i < 2 { 0.0 } else { 2.0 };
+            assert!((a.x - expected).abs() < 1e-4, "{a:?}");
+        }
+    }
+
+    #[test]
+    fn parked_rig_ages_reactions_without_publishing_poses_then_resumes() {
+        let (mut app, root) =
+            crate::creatures::rogue_tests::animate_look(Look::of(CreatureModel::Orc, 9), 2, |_| {
+                Vec3::ZERO
+            });
+        app.init_resource::<MotionProfile>();
+        app.update();
+        assert_eq!(app.world().resource::<MotionProfile>().rigs, 1);
+        app.world_mut().get_mut::<Anim>(root).unwrap().hurt = Some(0.39);
+        app.world_mut().entity_mut(root).insert(Parked);
+        app.update();
+        assert_eq!(app.world().resource::<MotionProfile>().rigs, 0);
+        assert!(app.world().get::<Anim>(root).unwrap().hurt.is_none());
+        app.world_mut().entity_mut(root).remove::<Parked>();
+        app.update();
+        assert_eq!(app.world().resource::<MotionProfile>().rigs, 1);
+    }
+
+    #[test]
     fn held_frame_clears_profile_and_profile_is_optional() {
         let mut app = App::new();
         app.insert_resource(Time::<()>::default())
             .init_resource::<Assets<Mesh>>()
             .insert_resource(MotionProfile {
                 rigs: 9,
+                hip_wearers: 1,
+                hip_fits: 1,
+                hip_reuses: 1,
+                hip_bound_reuses: 1,
+                cloak_wearers: 1,
+                hair_chain_solves: 1,
+                hair_distant_solves: 1,
+                hair_mesh_reuses: 1,
+                cloak_fits: 1,
+                cloak_reuses: 1,
                 phases: [std::time::Duration::from_secs(1); 4],
                 hair_phases: [std::time::Duration::from_secs(1); 4],
             })

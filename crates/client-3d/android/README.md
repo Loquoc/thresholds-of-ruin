@@ -50,7 +50,10 @@ per game with a `launch.json` naming its scenario and seed.
 
 ## Measured
 
-On the Fire HD 10, with the `low` profile and a server on another machine:
+These historical Fire HD 10 measurements used the `low` profile and a
+server on another machine. The default still fits one wearer every two
+frames. The optional `low,cloaks=priority` mode spends more CPU time on
+the player and nearby movement. Its tablet frame cost remains unmeasured.
 
 | Scene | Frame rate |
 | --- | --- |
@@ -83,7 +86,16 @@ rustup target add aarch64-linux-android
 cargo install cargo-apk
 ```
 
-Set `ANDROID_HOME` and `ANDROID_NDK_ROOT`, then from this directory:
+Set `ANDROID_HOME` and `ANDROID_NDK_ROOT`. This crate has a separate
+`Cargo.lock`. After server or client dependency changes, check the Android
+graph from this directory with the NDK C and C++ compilers configured for
+ARM64 API 26. The check catches missing lockfile entries before packaging.
+
+```sh
+cargo check --locked --target aarch64-linux-android
+```
+
+Then build the APK from the same directory:
 
 ```sh
 cargo apk build

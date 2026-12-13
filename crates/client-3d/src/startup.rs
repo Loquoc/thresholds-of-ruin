@@ -280,7 +280,18 @@ impl Plugin for PresentationPlugin {
     }
 }
 fn record_frame(frame: Res<Presented>) {
+    if frame.count() == 0 && crate::props::profile_builds() {
+        eprintln!("3d_first_render");
+    }
     frame.0.fetch_add(1, Ordering::Release);
+}
+
+/// The first update attaches the cavern light. Its cube maps reach the GPU
+/// during rendering, after Bevy has selected that frame's pipeline variants.
+/// Leave the initial view queued until then to avoid compiling unlit terrain
+/// only to replace it with the environment-lit variant one frame later.
+pub(crate) fn ready_for_scene(frames: Res<Presented>) -> bool {
+    frames.count() > 0
 }
 pub(crate) fn renderer_ready(mut splash: ResMut<Splash>) {
     splash.advance(
@@ -398,6 +409,27 @@ pub(crate) fn window_cli(arguments: &[String]) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_scene_waits_for_rendering_not_update_count() {
+        #[derive(Resource, Default)]
+        struct Receives(u32);
+
+        let mut app = App::new();
+        app.init_resource::<Presented>()
+            .init_resource::<Receives>()
+            .add_systems(
+                Update,
+                (|mut n: ResMut<Receives>| n.0 += 1).run_if(ready_for_scene),
+            );
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Receives>().0, 0);
+        app.world().resource::<Presented>().record();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Receives>().0, 2);
+    }
 
     #[test]
     fn the_game_window_fits_small_monitors_and_keeps_its_size_on_large_ones() {

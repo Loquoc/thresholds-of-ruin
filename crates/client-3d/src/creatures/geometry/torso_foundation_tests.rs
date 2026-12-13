@@ -274,6 +274,113 @@ fn native_vest_rounding_reaches_the_actual_torso_without_moving_rivets() {
 }
 
 #[test]
+fn closed_leather_vest_preserves_profile_and_seam_with_fewer_triangles() {
+    use bevy::render::mesh::VertexAttributeValues;
+
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::with_choice(
+                CreatureModel::Hobgoblin,
+                22,
+                Some(Variant {
+                    woman,
+                    build,
+                    ..default()
+                }),
+            );
+            let body = HumanoidBody::resolve(&look);
+            let mut figure = Figure::resolve(body, &look);
+            // Keep the native shell and its peplum. Isolate the satin surface
+            // from the straps and belt that would intercept the profile rays.
+            figure.outfit.torso_ornament = None;
+            figure.outfit.belt = false;
+            let Some(Outer::Shell {
+                top,
+                peplum: Some(_),
+                ..
+            }) = figure.outfit.outer
+            else {
+                panic!("expected the native leather vest");
+            };
+            let mut actual = Parts::default();
+            torso_parts(&mut actual, &figure);
+
+            // Freeze the original grid independently of the production step.
+            let mut reference = Builder::default();
+            figure.shell_shape.as_ref().unwrap().mesh(
+                &mut reference,
+                Vec3::new(-0.36, -0.03, -0.2) * body.build.max(1.0),
+                Vec3::new(0.36, top + 0.03, 0.22) * body.build.max(1.0),
+                0.0075,
+                &|_, _| Vec3::ONE,
+            );
+            let before = reference.surface_triangles().count();
+            let after = actual.satin.surface_triangles().count();
+            assert!(
+                after > 0 && after * 5 <= before * 4,
+                "woman {woman} build {build}: {after} vest triangles vs {before}"
+            );
+            for y in [0.07, 0.18, 0.27, 0.34, 0.40] {
+                let origin = Vec3::Y * y;
+                for i in 0..12 {
+                    let (x, z) = (i as f32 * std::f32::consts::TAU / 12.0).sin_cos();
+                    let direction = Vec3::new(x, 0.0, z);
+                    let expected = reference
+                        .outer_surface(origin, direction)
+                        .expect("reference vest");
+                    let hit = actual
+                        .satin
+                        .outer_surface(origin, direction)
+                        .expect("emitted vest");
+                    assert!(
+                        hit.distance(expected) <= 0.001,
+                        "woman {woman} build {build}: vest profile changed from {expected:?} to {hit:?}"
+                    );
+                }
+            }
+
+            // The narrow center seam is vertex-painted. Check contrast against
+            // the adjacent leather in each band below the chest after upload conversion.
+            let shell = Parts {
+                satin: actual.satin,
+                ..default()
+            };
+            let mut meshes = Assets::default();
+            let palette = crate::props::PropMaterials::new(&mut Assets::default());
+            let model = shell.finish(&mut meshes, &palette);
+            let mesh = meshes.get(&model.0[0].0).unwrap();
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("vest positions");
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("vest colors");
+            };
+            for y in [0.09, 0.12, 0.15, 0.18, 0.21] {
+                let mut seam = f32::INFINITY;
+                let mut leather = 0.0_f32;
+                for (&[x, height, z], color) in positions.iter().zip(colors) {
+                    if z > 0.0 && (height - y).abs() < 0.015 {
+                        if x.abs() < 0.006 {
+                            seam = seam.min(color[0]);
+                        } else if x.abs() < 0.03 {
+                            leather = leather.max(color[0]);
+                        }
+                    }
+                }
+                assert!(
+                    seam < 0.75 * leather,
+                    "woman {woman} build {build}: missing front seam at {y} ({seam} vs {leather})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn sleeveless_vest_covers_native_lower_rib_foundation() {
     for woman in [false, true] {
         for build in 0..3 {

@@ -333,6 +333,7 @@ struct Finished {
 }
 
 struct Prepared {
+    detail: Vec<detail::Candidate>,
     world: World,
     root: Entity,
     meshes: Vec<(AssetId<Mesh>, Mesh)>,
@@ -394,7 +395,7 @@ impl Generator {
             .remove_resource::<Assets<Mesh>>()
             .expect("worker meshes");
         Self {
-            library: PropLibrary::new(materials),
+            library: PropLibrary::worker(materials),
             meshes,
             maintenance: std::mem::take(app.world_mut()),
         }
@@ -446,14 +447,9 @@ impl Generator {
         );
         world.entity_mut(root).insert(rig);
         let models = self.library.prepared_models(&used);
-        for (_, model) in &models {
-            used.extend(model.0.iter().map(|(h, _)| h.id()));
-        }
-        let meshes = used
-            .into_iter()
-            .map(|id| (id, self.meshes.get(id).expect("prepared mesh").clone()))
-            .collect();
+        let meshes = self.export_meshes(used, &models);
         let prepared = Prepared {
+            detail: Vec::new(),
             world,
             root,
             meshes,
@@ -461,6 +457,30 @@ impl Generator {
         };
         self.collect();
         prepared
+    }
+
+    fn export_meshes(
+        &mut self,
+        mut used: HashSet<AssetId<Mesh>>,
+        models: &[(String, crate::props::Model)],
+    ) -> Vec<(AssetId<Mesh>, Mesh)> {
+        // A cached model must travel with all of its sibling meshes. Private
+        // deformations, on the other hand, leave the worker exactly once.
+        let cached: HashSet<_> = models
+            .iter()
+            .flat_map(|(_, model)| model.0.iter().map(|(h, _)| h.id()))
+            .collect();
+        used.extend(cached.iter().copied());
+        used.into_iter()
+            .map(|id| {
+                let mesh = if cached.contains(&id) {
+                    self.meshes.get(id).expect("cached source").clone()
+                } else {
+                    self.meshes.remove(id).expect("private deformation")
+                };
+                (id, mesh)
+            })
+            .collect()
     }
 }
 
@@ -550,6 +570,7 @@ impl Prepared {
             .take::<Rig>()
             .expect("prepared rig");
         rig.map_render_references(map, |h| meshes[&h.id()].clone());
+        rig.detail.install(world, self.detail, &entities, &meshes);
         rig
     }
 }
@@ -651,13 +672,23 @@ pub(crate) fn poll(world: &mut World) {
             Some((Job::Generic { model, base_scale }, look))
         });
         if let Some((job, look)) = next {
+            let reduce = matches!(job, Job::Live { entity, .. }
+                if world.get::<crate::ActorBody>(entity).is_some_and(|b| !b.own))
+                && world
+                    .get_resource::<crate::render_profile::RenderProfile>()
+                    .is_some_and(|profile| profile.lod);
             let generator = loading.generator.take();
             let materials = world.resource::<PropLibrary>().materials.clone();
             let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
             loading.task = Some(pool.spawn(async move {
                 let mut generator = generator.unwrap_or_else(|| Generator::new(materials));
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    generator.prepare(&look)
+                    let mut prepared = generator.prepare(&look);
+                    if reduce {
+                        prepared.detail =
+                            detail::prepare(&prepared.world, &prepared.meshes, &prepared.models);
+                    }
+                    prepared
                 }))
                 .map_err(|panic| {
                     panic

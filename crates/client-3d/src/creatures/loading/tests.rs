@@ -46,6 +46,98 @@ fn generator(world: &World) -> Generator {
 }
 
 #[test]
+fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_bounds() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    for _ in 0..500 {
+        world.spawn_empty();
+    }
+    let mut prepared = generator.prepare(&Look::of(CreatureModel::Hobgoblin, 22));
+    prepared.detail = detail::prepare(&prepared.world, &prepared.meshes, &prepared.models);
+    assert!(!prepared.detail.is_empty());
+    let root = world.spawn_empty().id();
+    let mut rig = prepared.install(&mut world, root);
+    assert!(!rig.detail.distant());
+    let before: Vec<_> = world
+        .iter_entities()
+        .filter_map(|node| {
+            Some((
+                node.id(),
+                node.get::<Mesh3d>()?.0.id(),
+                node.get::<Aabb>().copied(),
+            ))
+        })
+        .collect();
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    rig.detail.select(25., &mut state.get_mut(&mut world));
+    let mut changed = 0;
+    for &(entity, source, bounds) in &before {
+        let node = world.entity(entity);
+        let selected = node.get::<Mesh3d>().unwrap().0.id();
+        if selected != source {
+            assert!(node.contains::<BodySurface>());
+            assert!(!node.contains::<SkinnedMesh>());
+            assert!(!node.contains::<crate::picking::LooseBounds>());
+            let current = node.get::<Aabb>().unwrap();
+            assert_eq!(current.center, bounds.unwrap().center);
+            assert_eq!(current.half_extents, bounds.unwrap().half_extents);
+            let assets = world.resource::<Assets<Mesh>>();
+            assert!(
+                assets.get(selected).unwrap().count_vertices()
+                    < assets.get(source).unwrap().count_vertices()
+            );
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    rig.detail.select(150., &mut state.get_mut(&mut world));
+    for (entity, source, _) in before {
+        assert_eq!(world.get::<Mesh3d>(entity).unwrap().0.id(), source);
+    }
+}
+
+#[test]
+fn worker_moves_private_vertex_buffers_and_keeps_cached_siblings() {
+    use bevy::render::mesh::VertexAttributeValues;
+    fn positions(mesh: &Mesh) -> *const [f32; 3] {
+        let Some(VertexAttributeValues::Float32x3(data)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("expected positions")
+        };
+        assert!(!data.is_empty());
+        data.as_ptr()
+    }
+    let mut generator = generator(&world());
+    let private = generator.meshes.add(Mesh::from(Cuboid::default()));
+    let original = positions(generator.meshes.get(&private).unwrap());
+    let model = generator
+        .library
+        .get("siblings".into(), &mut generator.meshes, || {
+            let mut parts = Parts::default();
+            for builder in [&mut parts.matte, &mut parts.metal] {
+                builder.tri([Vec3::ZERO, Vec3::X, Vec3::Y], Vec3::ONE);
+            }
+            parts
+        });
+    assert_eq!(model.0.len(), 2);
+    let used = HashSet::from([private.id(), model.0[0].0.id()]);
+    let models = generator.library.prepared_models(&used);
+    let exported = generator.export_meshes(used, &models);
+    assert_eq!(exported.len(), 3);
+    for (id, mesh) in exported {
+        if id == private.id() {
+            assert!(!generator.meshes.contains(id));
+            assert_eq!(positions(&mesh), original);
+        } else {
+            assert_ne!(
+                positions(&mesh),
+                positions(generator.meshes.get(id).unwrap())
+            );
+        }
+    }
+}
+
+#[test]
 fn worker_collection_drains_asset_bookkeeping_and_preserves_cached_sources() {
     use bevy::asset::AssetEvent;
     let world = world();
@@ -286,6 +378,8 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
     }
     let mut generator = generator(&world);
     let mut witnessed = [false; 5];
+    let mut cloak = Equipment::default();
+    cloak.select("leather-cloak").unwrap();
     let mut apron = Equipment::default();
     apron.select("apron").unwrap();
     for look in [
@@ -306,6 +400,7 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
         .dressed(Wardrobe::Courtier),
         Look::of(CreatureModel::Mage, 1),
         Look::of(CreatureModel::Human, 22).equipped(apron),
+        Look::of(CreatureModel::Human, 22).equipped(cloak),
         Look::of(CreatureModel::Snake, 3),
         Look::of(CreatureModel::Wisp, 3),
     ] {
@@ -397,6 +492,39 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
 }
 
 #[test]
+fn high_back_skin_tracks_only_its_installed_wearer() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let mut look = Look::of(CreatureModel::Human, 18);
+    look.equipment.select("ornamental-cope").unwrap();
+    let mut actors = Vec::new();
+    for _ in 0..2 {
+        let root = world.spawn_empty().id();
+        let rig = generator.prepare(&look).install(&mut world, root);
+        let cape = rig.high_back.as_ref().unwrap();
+        let skin = world.get::<SkinnedMesh>(cape.pivot).unwrap();
+        let mut driven = Vec::new();
+        cape.pose(Quat::from_rotation_x(0.27), |entity, _| driven.push(entity));
+        assert_eq!(driven, skin.joints);
+        assert_eq!(driven.len(), 20);
+        assert!(driven
+            .iter()
+            .all(|&id| world.get::<ChildOf>(id).unwrap().parent() == cape.pivot));
+        actors.push((root, driven));
+        world.entity_mut(root).insert(rig);
+    }
+    world.despawn(actors[0].0);
+    assert!(actors[0]
+        .1
+        .iter()
+        .all(|&id| world.get::<Transform>(id).is_none()));
+    assert!(actors[1]
+        .1
+        .iter()
+        .all(|&id| world.get::<Transform>(id).is_some()));
+}
+
+#[test]
 fn repeated_preparation_reuses_sources_but_keeps_deforming_meshes_private() {
     let mut world = world();
     let mut generator = generator(&world);
@@ -408,13 +536,21 @@ fn repeated_preparation_reuses_sources_but_keeps_deforming_meshes_private() {
         let root = world.spawn_empty().id();
         let rig = prepared.install(&mut world, root);
         let head = rig.joint(J::Head).unwrap();
-        let mesh = world
+        // Installation walks a hash map. Skin and eye meshes can arrive in
+        // either order, so compare every material and source as a pair.
+        let mut surfaces: Vec<_> = world
             .get::<Children>(head)
             .unwrap()
             .iter()
-            .find_map(|e| world.get::<Mesh3d>(e))
-            .unwrap();
-        source_meshes.push(mesh.0.id());
+            .filter_map(|e| {
+                let mesh = world.get::<Mesh3d>(e)?;
+                let material = world.get::<MeshMaterial3d<StandardMaterial>>(e).unwrap();
+                Some((material.0.id(), mesh.0.id()))
+            })
+            .collect();
+        assert!(surfaces.len() >= 2, "expected multiple head surfaces");
+        surfaces.sort_unstable();
+        source_meshes.push(surfaces);
         // The robe helper exposes its handle through the same remapper used by
         // transfer; the last mesh here is not assumed to be the robe.
         let mut robe_ids = Vec::new();

@@ -2,6 +2,57 @@ use super::*;
 use bevy::asset::{AssetEvent, AssetPlugin};
 
 #[test]
+fn dark_torch_leaves_light_visibility_and_recovers_without_changing_shadow_policy() {
+    for shadows_enabled in [true, false] {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Game>()
+            .add_systems(Update, torch_flicker);
+        let torch = app
+            .world_mut()
+            .spawn((
+                Torch,
+                PointLight {
+                    shadows_enabled,
+                    ..default()
+                },
+            ))
+            .id();
+        for lit in [true, false, true] {
+            let mut view = crate::test_support::view(1);
+            view.visible.push(tor_protocol::CellView {
+                key: "foot".into(),
+                position: view.feet,
+                wall: false,
+                lit,
+                door: None,
+                trap: None,
+                stairs_up: false,
+                stairs_down: false,
+                material: String::new(),
+                asset: None,
+                object_presentation: None,
+                place_hint: false,
+                style: None,
+                visible_faces: 0,
+                face_overrides: vec![],
+            });
+            app.world_mut().resource_mut::<Game>().view = Some(view);
+            app.update();
+            let light = app.world().get::<PointLight>(torch).unwrap();
+            assert_eq!(light.shadows_enabled, shadows_enabled);
+            assert_eq!(light.intensity > 0.0, lit);
+            let expected = if lit {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            assert_eq!(app.world().get::<Visibility>(torch), Some(&expected));
+        }
+    }
+}
+
+#[test]
 fn observer_interpolates_a_neighbor_and_places_a_coalesced_or_cross_floor_move() {
     let start = stand(IVec3::ZERO);
     let neighbor = stand(IVec3::X);
@@ -41,6 +92,24 @@ fn inventory_framing_centers_the_actor_in_the_uncovered_region_without_turning_t
     );
 }
 
+#[test]
+fn live_terrain_allocates_only_the_warmup_surface_before_disclosure() {
+    let mut app = App::new();
+    app.insert_resource(crate::render_profile::RenderProfile::full())
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<CaveMaterial>>()
+        .init_resource::<CameraRig>()
+        .add_systems(Startup, crate::setup)
+        .add_systems(Update, update_cave_params);
+    app.update();
+    let palette = app.world().resource::<Palette>();
+    let materials = app.world().resource::<Assets<CaveMaterial>>();
+    assert_eq!(materials.len(), 1);
+    let rock = materials.get(&palette.cave_mat).unwrap();
+    assert_eq!(rock.extension.params.light.w, 0.0);
+}
+
 fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -61,7 +130,7 @@ fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
     app.insert_resource(Palette {
         ring: default(),
         cave_mat: material.clone(),
-        surface_mats: std::array::from_fn(|i| if i == 0 { material.clone() } else { default() }),
+        surface_mats: HashMap::from([(cave::CaveSurface::Sculpted, material.clone())]),
         mixed_mats: default(),
         crystal_mat: default(),
         hostile_ring: default(),
@@ -73,6 +142,49 @@ fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
     app.update();
     modifications(&mut app, &material);
     (app, material, camera)
+}
+
+#[test]
+fn newly_disclosed_surfaces_share_handles_and_receive_the_current_camera() {
+    use cave::CaveSurface::{GreyMist, Sculpted, Stone};
+
+    let (mut app, warm, camera) = fixture();
+    let (key, _) =
+        cave::MixKey::canonical(Stone, default(), GreyMist, default(), 0.5, default()).unwrap();
+    let (stone, mix) = app
+        .world_mut()
+        .resource_scope(|world, mut palette: Mut<Palette>| {
+            let mut materials = world.resource_mut::<Assets<CaveMaterial>>();
+            assert_eq!(palette.surface_mat(Sculpted, &mut materials), warm);
+            let stone = palette.surface_mat(Stone, &mut materials);
+            let mix = palette.mixed_mat(key, &mut materials);
+            assert_eq!(palette.surface_mat(Stone, &mut materials), stone);
+            assert_eq!(palette.mixed_mat(key, &mut materials), mix);
+            assert_eq!(materials.len(), 3);
+            (stone, mix)
+        });
+    let eye = Vec3::new(4.0, 5.0, 6.0);
+    app.world_mut()
+        .get_mut::<Transform>(camera)
+        .unwrap()
+        .translation = eye;
+    app.update();
+    let materials = app.world().resource::<Assets<CaveMaterial>>();
+    let stone = materials.get(&stone).unwrap();
+    let mix = materials.get(&mix).unwrap();
+    assert_eq!(stone.base.perceptual_roughness, Stone.roughness());
+    assert_eq!(
+        stone.extension.params.light.w,
+        Stone.visual_def().shader_mode
+    );
+    assert_eq!(stone.extension.params.camera, eye.extend(1.55));
+    assert_eq!(stone.extension.params.wall_a.w, Stone.visual_def().wall_a.w);
+    assert_eq!(mix.extension.params.camera, eye.extend(1.55));
+    assert_eq!(
+        mix.extension.params.wall_a.w,
+        GreyMist.visual_def().wall_a.w
+    );
+    assert_eq!(mix.extension.params.mix_meta, key.cave_params().mix_meta);
 }
 
 fn modifications(app: &mut App, material: &Handle<CaveMaterial>) -> usize {
@@ -106,6 +218,62 @@ fn portrait_camera_never_drives_the_cave_cutaway() {
         .params;
     assert_eq!(params.camera, Vec3::new(5., 12., 4.).extend(1.55));
     assert_eq!(*app.world().get::<Transform>(portrait).unwrap(), pose);
+}
+
+#[test]
+fn overlapping_names_prefer_hover_then_hostility_and_release_space_each_frame() {
+    let mut world = World::new();
+    let [neutral, hostile, remote, separate] = std::array::from_fn(|_| world.spawn_empty().id());
+    let mut layout = Nameplates::default();
+    for (hovered, expected) in [(true, neutral), (false, hostile)] {
+        for reverse in [false, true] {
+            for label in [neutral, hostile, remote, separate] {
+                let top_left = if label == separate {
+                    Vec2::X * 140.0
+                } else {
+                    Vec2::ZERO
+                };
+                layout.candidates.push(Nameplate {
+                    label,
+                    top_left,
+                    reserved: Rect::from_corners(top_left, top_left + Vec2::new(130., 25.)),
+                    hovered: hovered && label == neutral,
+                    hostile: label == hostile || label == remote,
+                    distance: if label == remote { 14.0 } else { 3.0 },
+                });
+            }
+            if reverse {
+                layout.candidates.reverse();
+            }
+            let mut shown = Vec::new();
+            let mut hidden = Vec::new();
+            layout.place([], |id, at| {
+                if at.is_some() {
+                    shown.push(id)
+                } else {
+                    hidden.push(id)
+                }
+            });
+            assert_eq!(shown.len(), 2);
+            assert!(shown.contains(&expected) && shown.contains(&separate));
+            assert_eq!(hidden.len(), 2);
+            assert!(hidden.contains(&remote));
+            assert!(layout.candidates.is_empty());
+
+            let dock = Rect::from_corners(Vec2::new(20., 5.), Vec2::new(90., 30.));
+            layout.candidates.push(Nameplate {
+                label: neutral,
+                top_left: Vec2::ZERO,
+                reserved: Rect::from_corners(Vec2::ZERO, Vec2::new(130., 25.)),
+                hovered: true,
+                hostile: true,
+                distance: 1.0,
+            });
+            let mut result = Vec::new();
+            layout.place([dock], |id, pos| result.push((id, pos)));
+            assert_eq!(result, [(neutral, None)]);
+        }
+    }
 }
 
 #[test]

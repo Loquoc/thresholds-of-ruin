@@ -165,12 +165,13 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 diagnostics.review_step_hz = Some(hz);
             }
             "--capture-every" => diagnostics.capture_every = Some(value()?.parse()?),
-            "--frame-stats" => {
+            "--frame-stats" | "--frame-stats-vsync" => {
                 let seconds: f32 = value()?.parse()?;
                 if !seconds.is_finite() || !(1.0..=600.0).contains(&seconds) {
                     return Err("--frame-stats must be between 1 and 600 seconds".into());
                 }
                 diagnostics.frame_stats = Some(seconds);
+                diagnostics.frame_stats_vsync = arg == "--frame-stats-vsync";
             }
             "--distance" => diagnostics.distance = Some(value()?.parse()?),
             "--azimuth" => {
@@ -353,8 +354,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         return Ok(());
     }
     if bestiary {
-        bestiary::run(diagnostics);
-        return Ok(());
+        return bestiary::run(diagnostics);
     }
     let render_profile = render_profile::RenderProfile::from_environment()?;
     let connection = connect
@@ -414,7 +414,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             visible: shown_at_once,
             focused: shown_at_once,
             // Timing frames measures headroom, so it lifts the display cap.
-            present_mode: if diagnostics.frame_stats.is_some() {
+            present_mode: if diagnostics.frame_stats.is_some() && !diagnostics.frame_stats_vsync {
                 bevy::window::PresentMode::AutoNoVsync
             } else {
                 bevy::window::PresentMode::default()
@@ -495,7 +495,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         Update,
         (
             (
-                receive,
+                receive.run_if(startup::ready_for_scene),
                 creatures::loading::poll,
                 scene::evict_dormant,
                 startup::fit_window,
@@ -561,15 +561,17 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             update_cave_params,
             follow_actors,
             creatures::animate,
-            creatures::soften,
+            creatures::soften::<false>,
             creatures::snuff,
             creatures::effects,
             tend_the_dead,
             (
                 animate_props,
                 torch_flicker,
-                lighting::effects,
-                lighting::shade,
+                // A dark copy loses the authored handle used to look up the
+                // model shader. Resolve new rigs before shading this view.
+                lighting::effects.before(surface::upgrade_model_materials),
+                lighting::shade.after(surface::upgrade_model_materials),
                 lighting::shade_models,
                 lighting::lamps,
                 dock::reconcile,
@@ -587,6 +589,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         (
             demo,
             portrait::update.after(lighting::lamps),
+            creatures::detail::update.after(portrait::update),
             autoplay::run,
             autoplay::hunt,
             minimap::toggle.after(inventory::typing),
@@ -600,7 +603,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_systems(
         PostUpdate,
         frame_stats::frame_stats
-            .after(bevy::render::view::VisibilitySystems::CheckVisibility)
+            .after(bevy::render::view::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
             .run_if(|diagnostics: Res<Diagnostics>| diagnostics.frame_stats.is_some()),
     )
     .add_systems(
@@ -614,6 +617,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     // Timing frames also attributes the animation work in them.
     if app.world().resource::<Diagnostics>().frame_stats.is_some() {
         app.insert_resource(creatures::MotionProfile::default());
+        frame_stats::pipeline::install(&mut app);
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     load_internal_asset!(app, cave::SHADER, "cave.wgsl", Shader::from_wgsl);
@@ -670,8 +674,9 @@ pub(crate) struct Diagnostics {
     turn: f32,
     /// Seconds between screenshots with --capture.
     capture_every: Option<f32>,
-    /// Live play: time this many seconds of frames, uncapped, then report and exit.
+    /// Live play: time this many seconds of frames, then report and exit.
     frame_stats: Option<f32>,
+    frame_stats_vsync: bool,
     review_step_hz: Option<u32>,
     /// In the bestiary, go straight to the close-ups.
     portraits: bool,
@@ -1073,37 +1078,51 @@ enum CellLook {
 struct Palette {
     ring: Handle<Mesh>,
     cave_mat: Handle<CaveMaterial>,
-    surface_mats: [Handle<CaveMaterial>; cave::CaveSurface::COUNT],
+    // Allocate other surface materials only as their chunks are disclosed.
+    surface_mats: HashMap<cave::CaveSurface, Handle<CaveMaterial>>,
     mixed_mats: HashMap<cave::MixKey, Handle<CaveMaterial>>,
     crystal_mat: [Handle<StandardMaterial>; 2],
     hostile_ring: Handle<StandardMaterial>,
 }
 
+fn terrain_material(params: cave::CaveParams, roughness: f32) -> CaveMaterial {
+    CaveMaterial {
+        base: StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: roughness,
+            ..default()
+        },
+        extension: CaveExtension {
+            params,
+            lattice: None,
+            sums: None,
+        },
+    }
+}
+
 impl Palette {
-    fn surface_mat(&self, surface: cave::CaveSurface) -> Handle<CaveMaterial> {
-        self.surface_mats[surface.index()].clone()
+    fn surface_mat(
+        &mut self,
+        surface: cave::CaveSurface,
+        materials: &mut Assets<CaveMaterial>,
+    ) -> Handle<CaveMaterial> {
+        self.surface_mats
+            .entry(surface)
+            .or_insert_with(|| {
+                materials.add(terrain_material(surface.cave_params(), surface.roughness()))
+            })
+            .clone()
     }
 
     fn mixed_mat(
         &mut self,
         key: cave::MixKey,
-        cave_materials: &mut Assets<CaveMaterial>,
+        materials: &mut Assets<CaveMaterial>,
     ) -> Handle<CaveMaterial> {
         self.mixed_mats
             .entry(key)
             .or_insert_with(|| {
-                cave_materials.add(CaveMaterial {
-                    base: StandardMaterial {
-                        base_color: Color::WHITE,
-                        perceptual_roughness: key.base_roughness(),
-                        ..default()
-                    },
-                    extension: CaveExtension {
-                        params: key.cave_params(),
-                        lattice: None,
-                        sums: None,
-                    },
-                })
+                materials.add(terrain_material(key.cave_params(), key.base_roughness()))
             })
             .clone()
     }
@@ -1174,6 +1193,7 @@ struct Label;
 
 fn setup(
     mut commands: Commands,
+    profile: Res<render_profile::RenderProfile>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cave_materials: ResMut<Assets<CaveMaterial>>,
@@ -1186,25 +1206,13 @@ fn setup(
             ..default()
         })
     };
-    let surface_mats = cave::CaveSurface::ALL.map(|surface| {
-        cave_materials.add(CaveMaterial {
-            base: StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: surface.roughness(),
-                ..default()
-            },
-            extension: CaveExtension {
-                params: surface.cave_params(),
-                lattice: None,
-                sums: None,
-            },
-        })
-    });
-    let cave_mat = surface_mats[cave::CaveSurface::Sculpted.index()].clone();
+    // The loading room draws the default rock before the first live view.
+    let rock = cave::CaveSurface::Sculpted;
+    let cave_mat = cave_materials.add(terrain_material(rock.cave_params(), rock.roughness()));
     let palette = Palette {
         ring: meshes.add(Torus::new(0.36, 0.44)),
+        surface_mats: HashMap::from([(rock, cave_mat.clone())]),
         cave_mat,
-        surface_mats,
         mixed_mats: HashMap::new(),
         crystal_mat: [
             materials.add(StandardMaterial {
@@ -1258,7 +1266,7 @@ fn setup(
         },
         Transform::from_xyz(0.0, 1.5, 0.0),
     ));
-    studio_lights(&mut commands);
+    scene::studio_lights_with_cascades(&mut commands, profile.cascades);
 }
 
 /// Observer-frame (x south-positive y, z up) to Bevy (y up, z south).

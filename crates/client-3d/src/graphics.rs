@@ -14,6 +14,23 @@ use bevy::{
 use std::path::{Path, PathBuf};
 use wgpu_types::{Backend, DeviceType};
 
+/// Common vertex layout for untextured, vertex-painted triangles. Keeping
+/// crystals and model accents identical lets both use the same PBR pipeline.
+pub(super) fn painted_triangles(
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+) -> Mesh {
+    use bevy::render::{mesh::PrimitiveTopology, render_asset::RenderAssetUsages};
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 pub(super) fn plugins() -> PluginGroupBuilder {
     let requested_compiler =
         std::env::var_os("WGPU_DX12_COMPILER").map(|value| value.to_string_lossy().into_owned());
@@ -39,6 +56,7 @@ pub(super) fn plugins() -> PluginGroupBuilder {
             synchronous_pipeline_compilation: true,
             ..default()
         })
+        .add(crate::surface::brocade::BrocadePlugin)
         .add(SoftwareFramePacingPlugin)
         .add(compiler_log)
 }

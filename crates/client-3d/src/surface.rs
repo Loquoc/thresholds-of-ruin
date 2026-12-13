@@ -1,28 +1,43 @@
 //! Data-driven PBR surface recipes and procedural `ModelMaterial` extension.
 //!
-//! Models (creatures, garments, equipment, props) are built without UV maps
+//! Most models (creatures, garments, equipment, props) are built without UV maps
 //! or tangent attributes and encode per-part tint in vertex colours. A
 //! [`SurfaceRecipe`] pairs standard Bevy PBR parameters with a [`SurfaceKind`]
 //! and micro-detail settings so [`ModelExtension`] can synthesize seamless
-//! object/world-space normal, roughness, and rim detail in `model.wgsl`.
+//! rest-space normal, roughness, and rim detail in `model.wgsl`.
 use bevy::{
     asset::{load_internal_asset, weak_handle},
-    pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin},
+    pbr::{
+        ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+        MaterialPlugin,
+    },
     prelude::*,
     render::{
+        mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
         render_asset::RenderAssetUsages,
         render_resource::{
-            AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat,
-            TextureViewDescriptor, TextureViewDimension,
+            AsBindGroup, Extent3d, FragmentState, RenderPipelineDescriptor, ShaderRef,
+            SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
+            TextureViewDimension, VertexFormat, VertexState,
         },
     },
 };
 use std::collections::HashMap;
 
+pub(crate) mod brocade;
 mod uniform;
 pub use uniform::SurfaceParams;
 
 pub const SHADER: Handle<Shader> = weak_handle!("9f4c2e1b-7a3d-4e8c-b51a-6d2f8c4e9a12");
+const MODEL_VERTEX: Handle<Shader> = weak_handle!("46c6a358-e767-4510-bd70-090f566a3049");
+
+/// CPU-deformed surfaces retain the original sample point. Rigid and GPU-skinned
+/// meshes already have it in their ordinary position attribute.
+pub(crate) const REST_POSITION: MeshVertexAttribute = MeshVertexAttribute::new(
+    "RestPosition",
+    0x640b_5908_6afa_4f8d,
+    VertexFormat::Float32x3,
+);
 
 pub type ModelMaterial = ExtendedMaterial<StandardMaterial, ModelExtension>;
 
@@ -360,6 +375,7 @@ impl SurfaceRecipe {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(ModelDetailKey)]
 pub struct ModelExtension {
     #[uniform(100)]
     pub params: SurfaceParams,
@@ -369,9 +385,56 @@ pub struct ModelExtension {
     pub noise: Option<Handle<Image>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ModelDetailKey(bool);
+
+impl From<&ModelExtension> for ModelDetailKey {
+    fn from(extension: &ModelExtension) -> Self {
+        Self(extension.params.kind_and_flags.y != 0)
+    }
+}
+
+impl ModelDetailKey {
+    fn specialize_forward(
+        self,
+        vertex: &mut VertexState,
+        fragment: Option<&mut FragmentState>,
+        layout: &MeshVertexBufferLayoutRef,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // Bevy also calls material specialization for prepasses and shadow maps.
+        // Only the detailed forward fragment consumes the extra varying.
+        let Some(fragment) = fragment.filter(|f| self.0 && f.shader == SHADER) else {
+            return Ok(());
+        };
+        vertex.shader = MODEL_VERTEX;
+        fragment.shader_defs.push("MODEL_REST_POSITION".into());
+        if layout.0.contains(REST_POSITION) {
+            let rest = layout
+                .0
+                .get_layout(&[REST_POSITION.at_shader_location(8)])?;
+            vertex.buffers[0].attributes.extend(rest.attributes);
+            vertex.shader_defs.push("MODEL_CPU_REST_POSITION".into());
+        }
+        Ok(())
+    }
+}
+
 impl MaterialExtension for ModelExtension {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Handle(SHADER)
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        key.bind_group_data.specialize_forward(
+            &mut descriptor.vertex,
+            descriptor.fragment.as_mut(),
+            layout,
+        )
     }
 }
 
@@ -382,6 +445,7 @@ pub struct ModelMaterialPlugin;
 impl Plugin for ModelMaterialPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SHADER, "model.wgsl", Shader::from_wgsl);
+        load_internal_asset!(app, MODEL_VERTEX, "model_vertex.wgsl", Shader::from_wgsl);
         app.add_plugins(MaterialPlugin::<ModelMaterial>::default())
             .init_resource::<ModelSurfaceTable>()
             .add_systems(
@@ -531,6 +595,7 @@ impl ModelSurfaceTable {
 #[derive(PartialEq)]
 struct ModelSurfaceInputs {
     standard: [AssetId<StandardMaterial>; 12],
+    embroidery: Option<AssetId<Image>>,
     noise: Option<AssetId<Image>>,
     detail_enabled: bool,
 }
@@ -544,6 +609,7 @@ fn sync_model_surface_table(
     mut table: ResMut<ModelSurfaceTable>,
     mut model_materials: ResMut<Assets<ModelMaterial>>,
     mut last_state: Local<Option<ModelSurfaceInputs>>,
+    standard: Res<Assets<StandardMaterial>>,
 ) {
     let Some(library) = library else {
         return;
@@ -563,17 +629,21 @@ fn sync_model_surface_table(
         None
     };
     let surfaces = library.materials.model_surfaces();
+    let embroidery = standard
+        .get(&brocade::MATERIAL)
+        .and_then(|m| m.base_color_texture.as_ref());
     let inputs = ModelSurfaceInputs {
         standard: surfaces.map(|(standard, _)| standard.id()),
+        embroidery: embroidery.map(Handle::id),
         noise: noise.as_ref().map(Handle::id),
         detail_enabled,
     };
     if last_state.as_ref() == Some(&inputs) {
         return;
     }
-    table
-        .by_standard
-        .retain(|id, _| inputs.standard.contains(id));
+    table.by_standard.retain(|id, _| {
+        inputs.standard.contains(id) || (embroidery.is_some() && *id == brocade::MATERIAL.id())
+    });
     for (handle, recipe) in surfaces {
         table.register(
             handle,
@@ -583,11 +653,25 @@ fn sync_model_surface_table(
             detail_enabled,
         );
     }
+    if let Some(texture) = embroidery {
+        let handle = table.register(
+            &brocade::MATERIAL,
+            &SurfaceRecipe::WOOL,
+            &mut model_materials,
+            noise,
+            detail_enabled,
+        );
+        model_materials
+            .get_mut(&handle)
+            .unwrap()
+            .base
+            .base_color_texture = Some(texture.clone());
+    }
     *last_state = Some(inputs);
 }
 
 #[allow(clippy::type_complexity)]
-fn upgrade_model_materials(
+pub(crate) fn upgrade_model_materials(
     mut commands: Commands,
     table: Res<ModelSurfaceTable>,
     added: Query<
@@ -623,6 +707,95 @@ fn upgrade_model_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn detail_pipeline(
+        cpu_deformed: bool,
+    ) -> (MeshVertexBufferLayoutRef, VertexState, FragmentState) {
+        use bevy::render::mesh::{MeshVertexBufferLayouts, PrimitiveTopology};
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[1.0, 2.0, 3.0]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]]);
+        if cpu_deformed {
+            mesh.insert_attribute(REST_POSITION, vec![[1.0, 0.0, 3.0]]);
+        }
+        let layout = mesh.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default());
+        let buffer = layout
+            .0
+            .get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            ])
+            .unwrap();
+        let vertex = VertexState {
+            shader: default(),
+            shader_defs: vec!["VERTEX_NORMALS".into()],
+            entry_point: "vertex".into(),
+            buffers: vec![buffer],
+        };
+        let fragment = FragmentState {
+            shader: SHADER,
+            shader_defs: vec![],
+            entry_point: "fragment".into(),
+            targets: vec![],
+        };
+        (layout, vertex, fragment)
+    }
+
+    #[test]
+    fn model_detail_keeps_low_shadow_and_prepass_stages_unchanged() {
+        let (layout, original, forward) = detail_pipeline(true);
+        let mut vertex = original.clone();
+        let mut fragment = forward.clone();
+        let low = SurfaceRecipe::WOOL.to_model_material(None, false);
+        ModelDetailKey::from(&low.extension)
+            .specialize_forward(&mut vertex, Some(&mut fragment), &layout)
+            .unwrap();
+        assert_eq!(vertex, original);
+        assert_eq!(fragment, forward);
+        let full = SurfaceRecipe::WOOL.to_model_material(None, true);
+        let key = ModelDetailKey::from(&full.extension);
+        key.specialize_forward(&mut vertex, None, &layout).unwrap();
+        assert_eq!(vertex, original);
+        fragment.shader = Handle::default();
+        let prepass = fragment.clone();
+        key.specialize_forward(&mut vertex, Some(&mut fragment), &layout)
+            .unwrap();
+        assert_eq!(vertex, original);
+        assert_eq!(fragment, prepass);
+    }
+
+    #[test]
+    fn detailed_models_only_bind_extra_positions_for_cpu_deformation() {
+        let full = SurfaceRecipe::SKIN.to_model_material(None, true);
+        for cpu_deformed in [false, true] {
+            let (layout, mut vertex, mut fragment) = detail_pipeline(cpu_deformed);
+            let original = vertex.clone();
+            ModelDetailKey::from(&full.extension)
+                .specialize_forward(&mut vertex, Some(&mut fragment), &layout)
+                .unwrap();
+            assert_eq!(vertex.shader, MODEL_VERTEX);
+            assert!(fragment.shader_defs.contains(&"MODEL_REST_POSITION".into()));
+            assert_eq!(
+                vertex
+                    .shader_defs
+                    .contains(&"MODEL_CPU_REST_POSITION".into()),
+                cpu_deformed
+            );
+            let buffer = &vertex.buffers[0];
+            assert_eq!(buffer.array_stride, original.buffers[0].array_stride);
+            assert_eq!(buffer.attributes[..2], original.buffers[0].attributes);
+            assert_eq!(buffer.attributes.len(), 2 + usize::from(cpu_deformed));
+            if cpu_deformed {
+                let rest = &buffer.attributes[2];
+                assert_eq!(rest.shader_location, 8);
+                assert_eq!(rest.offset, 24);
+                assert_eq!(rest.format, VertexFormat::Float32x3);
+            }
+        }
+    }
 
     #[test]
     fn recipes_have_unique_names_and_valid_pbr_bounds() {
@@ -706,7 +879,8 @@ mod tests {
         let palette = PropMaterials::new(&mut standard);
         let metal = palette.metal().id();
         let mut app = App::new();
-        app.insert_resource(PropLibrary::new(palette))
+        app.insert_resource(standard)
+            .insert_resource(PropLibrary::new(palette))
             .insert_resource(RenderProfile::full())
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<ModelMaterial>>()

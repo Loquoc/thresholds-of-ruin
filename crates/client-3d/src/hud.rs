@@ -89,6 +89,10 @@ pub(crate) enum Field {
 #[derive(Component)]
 pub(crate) struct ReadinessFrame;
 
+/// The dock and its contextual controls occlude world-space nameplates.
+#[derive(Component)]
+pub(crate) struct DockFootprint;
+
 #[derive(Component)]
 pub(crate) struct LogFrame;
 
@@ -494,6 +498,7 @@ pub(crate) fn setup(
             // Status & contextual 1-tap pills above the dock.
             root.spawn((
                 dock::PillsContainer,
+                DockFootprint,
                 FocusPolicy::Pass,
                 Node {
                     flex_direction: FlexDirection::Row,
@@ -507,6 +512,7 @@ pub(crate) fn setup(
             ));
             // Main Diablo II Dock Bar: [HP Orb] [Secondary Bars / 1-0 Hotbar + RMB / Icons] [Resource Orb]
             root.spawn((
+                DockFootprint,
                 chrome::BlockWorld,
                 Interaction::default(),
                 chrome::frame(),

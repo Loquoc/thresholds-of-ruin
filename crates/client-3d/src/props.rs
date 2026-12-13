@@ -7,14 +7,14 @@
 //! parts: matte, metal, and its glowing accent.
 use bevy::{
     math::Affine3A,
+    platform::collections::HashMap as MeshMap,
     prelude::*,
     render::{
         mesh::{
             skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
-            Indices, MeshAabb, PrimitiveTopology, VertexAttributeValues,
+            Indices, MeshAabb, VertexAttributeValues,
         },
         primitives::Aabb,
-        render_asset::RenderAssetUsages,
     },
 };
 use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
@@ -276,8 +276,15 @@ pub(crate) struct SoftBone {
     pub breath: f32,
     pub offset: Vec3,
     pub velocity: Vec3,
-    /// The rest point's last two world positions, for the frame's acceleration.
-    pub history: Option<(Vec3, Vec3)>,
+    pub history: Option<SoftSample>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SoftSample {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// Zero until two consecutive positions supply a velocity.
+    pub interval: f32,
 }
 
 /// A soft mass of a model: flesh attached on one side, free on the other.
@@ -559,6 +566,17 @@ impl Parts {
         ]
     }
 
+    pub(crate) fn creature(surfaces: Option<crate::sdf::SurfaceCache>) -> Self {
+        let mut parts = Self::default();
+        parts.soften();
+        if let Some(cache) = surfaces {
+            for builder in parts.all_builders_mut() {
+                builder.surfaces = Some(cache.clone());
+            }
+        }
+        parts
+    }
+
     /// Soft, finely tessellated shading for organic forms.
     pub(crate) fn soften(&mut self) {
         for b in self.all_builders_mut() {
@@ -596,6 +614,7 @@ struct CachedModel {
     model: Model,
     payload_bytes: usize,
     last_used: u64,
+    shared_source: bool,
 }
 
 impl CachedModel {
@@ -623,6 +642,8 @@ struct CacheUsage {
 #[derive(Resource)]
 pub struct PropLibrary {
     pub materials: PropMaterials,
+    worker: bool,
+    pub(crate) surfaces: Option<crate::sdf::SurfaceCache>,
     cache: HashMap<String, CachedModel>,
     ascent_heights: HashMap<crate::cave::CaveSurface, f32>,
     payload_bytes: usize,
@@ -696,6 +717,7 @@ impl PropLibrary {
                     model,
                     payload_bytes,
                     last_used: self.clock,
+                    shared_source: false,
                 },
             );
         }
@@ -721,12 +743,22 @@ impl PropLibrary {
     pub fn new(materials: PropMaterials) -> Self {
         Self {
             materials,
+            worker: false,
+            surfaces: None,
             cache: HashMap::new(),
             ascent_heights: HashMap::new(),
             payload_bytes: 0,
             clock: 0,
             evicted_models: 0,
             last_report: None,
+        }
+    }
+
+    pub(crate) fn worker(materials: PropMaterials) -> Self {
+        Self {
+            worker: true,
+            surfaces: Some(default()),
+            ..Self::new(materials)
         }
     }
 
@@ -747,6 +779,28 @@ impl PropLibrary {
         meshes: &mut Assets<Mesh>,
         build: impl FnOnce() -> Parts,
         prepare_mesh: impl Fn(&mut Mesh),
+    ) -> Model {
+        self.get_source(key, meshes, build, prepare_mesh, false)
+    }
+
+    /// A small family of reusable parts spans many distinct appearances.
+    /// Only the generator prioritizes these sources over one-off recipes.
+    pub(crate) fn get_shared(
+        &mut self,
+        key: String,
+        meshes: &mut Assets<Mesh>,
+        build: impl FnOnce() -> Parts,
+    ) -> Model {
+        self.get_source(key, meshes, build, |_| {}, self.worker)
+    }
+
+    fn get_source(
+        &mut self,
+        key: String,
+        meshes: &mut Assets<Mesh>,
+        build: impl FnOnce() -> Parts,
+        prepare_mesh: impl Fn(&mut Mesh),
+        shared_source: bool,
     ) -> Model {
         self.clock += 1;
         if let Some(entry) = self.cache.get_mut(&key) {
@@ -785,18 +839,24 @@ impl PropLibrary {
                 model: model.clone(),
                 payload_bytes,
                 last_used: self.clock,
+                shared_source,
             },
         );
         self.payload_bytes += payload_bytes;
         // Below these total bounds the idle subset cannot exceed its budget.
         // Avoid scanning the growing cache on every ordinary startup insertion.
-        if self.payload_bytes > WARM_PAYLOAD_LIMIT || self.cache.len() > WARM_MODEL_LIMIT {
+        if self.payload_bytes > self.warm_limit() || self.cache.len() > WARM_MODEL_LIMIT {
             self.trim();
         }
         model
     }
 
+    fn warm_limit(&self) -> usize {
+        WARM_PAYLOAD_LIMIT.saturating_sub(self.surfaces.as_ref().map_or(0, |cache| cache.bytes()))
+    }
+
     fn trim(&mut self) -> CacheUsage {
+        let limit = self.warm_limit();
         self.clock += 1;
         let mut usage = CacheUsage {
             evicted_models: self.evicted_models,
@@ -814,26 +874,46 @@ impl PropLibrary {
                 usage.warm_payload_bytes += entry.payload_bytes;
             }
         }
-        if usage.warm_payload_bytes > WARM_PAYLOAD_LIMIT || usage.warm_models > WARM_MODEL_LIMIT {
+        if usage.warm_payload_bytes > limit || usage.warm_models > WARM_MODEL_LIMIT {
             let mut idle: Vec<_> = self
                 .cache
                 .iter()
                 .filter(|(_, entry)| entry.last_used != self.clock)
-                .map(|(key, entry)| (entry.last_used, key.clone()))
+                .map(|(key, entry)| (key, entry, false))
                 .collect();
-            idle.sort_unstable();
-            for (_, key) in idle {
-                if usage.warm_payload_bytes <= WARM_PAYLOAD_LIMIT
-                    && usage.warm_models <= WARM_MODEL_LIMIT
+            idle.sort_unstable_by_key(|&(key, entry, _)| (entry.last_used, key));
+            // Finished shared parts keep their quarter of the original budget.
+            // Charge unpainted surfaces against ordinary idle entries first.
+            if self.worker {
+                let mut remaining = WARM_PAYLOAD_LIMIT / 4;
+                for (_, entry, protected) in idle
+                    .iter_mut()
+                    .rev()
+                    .filter(|(_, e, _)| e.shared_source)
+                    .take(WARM_MODEL_LIMIT / 4)
                 {
+                    if entry.payload_bytes <= remaining {
+                        remaining -= entry.payload_bytes;
+                        *protected = true;
+                    }
+                }
+            }
+            // Clone keys only for entries we actually evict.
+            let mut victims = Vec::new();
+            for (key, entry, protected) in idle {
+                if usage.warm_payload_bytes <= limit && usage.warm_models <= WARM_MODEL_LIMIT {
                     break;
                 }
-                if let Some(entry) = self.cache.remove(&key) {
+                if !protected {
+                    victims.push(key.clone());
                     usage.warm_models -= 1;
                     usage.warm_payload_bytes -= entry.payload_bytes;
-                    self.payload_bytes -= entry.payload_bytes;
-                    self.evicted_models += 1;
                 }
+            }
+            for key in victims {
+                let entry = self.cache.remove(&key).expect("selected idle model");
+                self.payload_bytes -= entry.payload_bytes;
+                self.evicted_models += 1;
                 // Dropping handles lets Bevy release unused render assets.
                 // Never remove an asset directly while an entity may own it.
             }
@@ -2030,9 +2110,44 @@ pub fn rand(key: u64, i: u32) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 
+enum TubeStyle {
+    Closed,
+    OpenStart,
+    Thread { radius: f32 },
+}
+
+// Keep the original frame at every retained ring. Only uniform thread can
+// omit intermediate rings without losing paint or changing a tapered tip.
+fn next_thread_ring(rings: &[Vec<(Vec3, Vec3)>], first: usize, radius: f32) -> usize {
+    let limit = (radius * 0.125).min(0.00015);
+    let start = &rings[first];
+    // A small search window bounds the work even on a tightly folded seam.
+    for end in (first + 2..=(first + 4).min(rings.len() - 1)).rev() {
+        let finish = &rings[end];
+        if start[0].0.distance_squared(finish[0].0) > 0.010_f32.powi(2) {
+            continue;
+        }
+        // Check every vertex around the circumference. A nearly straight
+        // centerline can still have a sharp change of tangent at a corner.
+        if (first + 1..end).all(|i| {
+            let t = (i - first) as f32 / (end - first) as f32;
+            rings[i].iter().enumerate().all(|(k, &(point, _))| {
+                let a = start[k].0;
+                let b = finish[k].0;
+                a.distance_squared(b) <= 0.010_f32.powi(2)
+                    && point.distance_squared(a.lerp(b, t)) <= limit * limit
+            })
+        }) {
+            return end;
+        }
+    }
+    first + 1
+}
+
 /// Triangles with artist-authored sRGB per-vertex colour.
 /// Convert to Bevy's linear PBR colour space only when uploading the mesh.
 pub(crate) struct Builder {
+    pub(crate) surfaces: Option<crate::sdf::SurfaceCache>,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
@@ -2050,6 +2165,7 @@ pub(crate) struct Builder {
 impl Default for Builder {
     fn default() -> Self {
         Self {
+            surfaces: None,
             positions: Vec::new(),
             normals: Vec::new(),
             colors: Vec::new(),
@@ -2188,6 +2304,7 @@ impl Builder {
     /// frame, detail or shading settings. Its triangles can be absorbed intact.
     pub(crate) fn empty_like(&self) -> Self {
         Self {
+            surfaces: self.surfaces.clone(),
             xf: self.xf,
             res: self.res,
             sides_mul: self.sides_mul,
@@ -2224,6 +2341,7 @@ impl Builder {
             shade: f32,
         }
         let mut result = Self {
+            surfaces: self.surfaces,
             xf: self.xf,
             res: self.res,
             sides_mul: self.sides_mul,
@@ -2328,17 +2446,29 @@ impl Builder {
                 (p[2] * 2000.0).round() as i32,
             )
         };
-        let mut groups: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
-        for (i, p) in self.positions.iter().enumerate() {
-            groups.entry(key(*p)).or_default().push(i);
+        // One link per triangle corner replaces a separate allocation per
+        // position. Prepend in reverse so traversal keeps the original order.
+        let count = self.positions.len();
+        let mut heads = MeshMap::with_capacity(count / 6);
+        let mut next = vec![count; count];
+        for (i, p) in self.positions.iter().enumerate().rev() {
+            if let Some(previous) = heads.insert(key(*p), i) {
+                next[i] = previous;
+            }
         }
-        let faces: Vec<Vec3> = self.normals.iter().map(|n| Vec3::from_array(*n)).collect();
         let crease = 0.55;
+        let mut members = Vec::with_capacity(8);
         let mut softened: Vec<([u32; 3], [f32; 3])> = Vec::with_capacity(8);
-        for members in groups.values() {
+        for &head in heads.values() {
+            // Copy just this group's inputs before overwriting its normals.
+            members.clear();
+            let mut corner = head;
+            while corner != count {
+                members.push((corner, Vec3::from_array(self.normals[corner])));
+                corner = next[corner];
+            }
             softened.clear();
-            for &i in members {
-                let own = faces[i];
+            for &(i, own) in &members {
                 let bits = own.to_array().map(f32::to_bits);
                 if let Some((_, normal)) = softened.iter().find(|(input, _)| *input == bits) {
                     self.normals[i] = *normal;
@@ -2349,7 +2479,7 @@ impl Builder {
                 // weighting duplicates would change float accumulation.
                 let sum: Vec3 = members
                     .iter()
-                    .map(|&j| faces[j])
+                    .map(|&(_, face)| face)
                     .filter(|n| n.dot(own) > crease)
                     .sum();
                 let normal = sum.normalize_or(own).to_array();
@@ -2697,7 +2827,7 @@ impl Builder {
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
         across: Option<Vec3>,
     ) {
-        self.tube_ends(path, radii, sides, paint, across, true);
+        self.tube_ends(path, radii, sides, paint, across, TubeStyle::Closed);
     }
 
     /// A hollow garment crown's mouth must not be capped through its wearer.
@@ -2708,7 +2838,20 @@ impl Builder {
         sides: usize,
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
     ) {
-        self.tube_ends(path, radii, sides, paint, None, false);
+        self.tube_ends(path, radii, sides, paint, None, TubeStyle::OpenStart);
+    }
+
+    /// One uninterrupted stroke of fitted embroidery. Never cross a gap
+    /// between strokes or move a vertex away from the fitted thread.
+    pub(crate) fn thread(&mut self, path: &[Vec3], radius: f32, color: Vec3) {
+        self.tube_ends(
+            path,
+            &vec![Vec2::splat(radius); path.len()],
+            10,
+            &|_, _, _| color,
+            None,
+            TubeStyle::Thread { radius },
+        );
     }
 
     fn tube_ends(
@@ -2718,7 +2861,7 @@ impl Builder {
         sides: usize,
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
         across: Option<Vec3>,
-        close_start: bool,
+        style: TubeStyle,
     ) {
         if path.len() < 2 {
             return;
@@ -2753,9 +2896,11 @@ impl Builder {
             .collect();
         let total = length.last().copied().unwrap_or(1.0).max(1e-4);
         let along = |i: usize| if i == 0 { 0.0 } else { length[i - 1] / total };
+        // Adjacent triangles reuse each ring vertex and its pigment.
         let ring: Vec<Vec<(Vec3, Vec3)>> = (0..n)
             .map(|i| {
                 let (a, b) = frames[i];
+                let t = along(i);
                 (0..sides)
                     .map(|k| {
                         let ang = k as f32 * TAU / sides as f32;
@@ -2763,19 +2908,24 @@ impl Builder {
                         let at = sampled[i].center
                             + a * ang.cos() * sampled[i].radius.x
                             + b * ang.sin() * sampled[i].radius.y;
-                        (at, dir)
+                        (at, paint(dir, at, t))
                     })
                     .collect()
             })
             .collect();
-        for i in 0..n - 1 {
-            let inside = (sampled[i].center + sampled[i + 1].center) * 0.5;
+        let mut i = 0;
+        while i + 1 < n {
+            let next = match style {
+                TubeStyle::Thread { radius } => next_thread_ring(&ring, i, radius),
+                _ => i + 1,
+            };
+            let inside = (sampled[i].center + sampled[next].center) * 0.5;
             for k in 0..sides {
                 let m = (k + 1) % sides;
-                let quad = [(i, k), (i + 1, k), (i + 1, m), (i, m)];
+                let quad = [(i, k), (next, k), (next, m), (i, m)];
                 for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
                     let mut ps = tri.map(|(r, c)| ring[r][c].0);
-                    let mut cs = tri.map(|(r, c)| paint(ring[r][c].1, ring[r][c].0, along(r)));
+                    let mut cs = tri.map(|(r, c)| ring[r][c].1);
                     let normal = (ps[1] - ps[0]).cross(ps[2] - ps[0]);
                     if normal.dot((ps[0] + ps[1] + ps[2]) / 3.0 - inside) < 0.0 {
                         ps.swap(1, 2);
@@ -2784,10 +2934,11 @@ impl Builder {
                     self.tri_colors(ps, cs);
                 }
             }
+            i = next;
         }
         // Close the ends.
         for (i, outward) in [(0, -tangent(0)), (n - 1, tangent(n - 1))] {
-            if sampled[i].radius.x <= 0.0 || (i == 0 && !close_start) {
+            if sampled[i].radius.x <= 0.0 || (i == 0 && matches!(style, TubeStyle::OpenStart)) {
                 continue;
             }
             let center = sampled[i].center;
@@ -2873,7 +3024,7 @@ impl Builder {
         // cannot identify a vertex: creases and painted edges need distinct
         // normals or colours even when they occupy the same point.
         let count = self.positions.len();
-        let mut unique: HashMap<[u32; 10], u32> = HashMap::with_capacity(count / 3);
+        let mut unique: MeshMap<[u32; 10], u32> = MeshMap::with_capacity(count / 5);
         let mut indices = Vec::with_capacity(count);
         let mut unique_count = 0usize;
         for i in 0..count {
@@ -2911,33 +3062,100 @@ impl Builder {
         self.positions.shrink_to_fit();
         self.normals.shrink_to_fit();
         self.colors.shrink_to_fit();
+        // First occurrences are numbered densely from zero. Choose the width
+        // after sharing vertices, even when the triangle stream itself is long.
+        let indices = compact_indices(indices, unique_count);
         let reuse_ms = started
             .map(|time| time.elapsed().as_secs_f64() * 1000.0 - color_done_ms.unwrap_or(0.0));
-        let mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
-        .with_inserted_indices(Indices::U32(indices));
+        let mesh = crate::graphics::painted_triangles(self.positions, self.normals, self.colors)
+            .with_inserted_indices(indices);
         if let Some(started) = started {
             let total_ms = started.elapsed().as_secs_f64() * 1000.0;
             eprintln!(
-                "3d_mesh_finish vertices={count} unique_vertices={unique_count} smooth={} ms={total_ms:.3} soften_ms={:.3} reuse_ms={:.3} color_mesh_ms={:.3}",
+                "3d_mesh_finish vertices={count} unique_vertices={unique_count} smooth={} ms={total_ms:.3} soften_ms={:.3} reuse_ms={:.3} color_mesh_ms={:.3} index_bytes={}",
                 self.smooth,
                 soften_ms.unwrap_or(0.0),
                 reuse_ms.unwrap_or(0.0),
                 total_ms - soften_ms.unwrap_or(0.0) - reuse_ms.unwrap_or(0.0),
+                mesh.get_index_buffer_bytes().unwrap().len(),
             );
         }
         Some(mesh)
     }
 }
 
+/// Select the width from the addressable vertices, not the number of corners.
+pub(crate) fn compact_indices(indices: Vec<u32>, vertices: usize) -> Indices {
+    if vertices <= usize::from(u16::MAX) + 1 {
+        debug_assert!(indices.iter().all(|&i| (i as usize) < vertices));
+        Indices::U16(indices.into_iter().map(|index| index as u16).collect())
+    } else {
+        Indices::U32(indices)
+    }
+}
+
 #[cfg(test)]
 mod scoped_opacity_tests {
     use super::*;
+
+    #[test]
+    fn smoothing_preserves_ordered_corner_weights_and_crease_boundaries() {
+        let mut b = Builder::default();
+        // Interleave groups, straddle rounding boundaries, and include a
+        // high-valence fan with repeated normals and a hard back face.
+        for i in 0..137 {
+            let x = [-0.00026, -0.00024, 0.00024, 0.00026, 0.00051][i % 5];
+            let n = match i % 7 {
+                0 => Vec3::NEG_Y,
+                1 | 2 => Vec3::Y,
+                3 => Vec3::new(0.835_164_67, 0.55, 0.0),
+                _ => Vec3::new((i as f32).sin(), 1.0, 0.3).normalize(),
+            };
+            b.positions.push([x, 0.0, 0.0]);
+            b.normals.push(n.to_array());
+        }
+        b.positions.push([0.0, 0.0, 1.0]);
+        b.normals.push(Vec3::ZERO.to_array());
+        let original = b.normals.clone();
+        b.soften();
+        let key = |p: [f32; 3]| p.map(|v| (v * 2000.0).round() as i32);
+        for (i, &normal) in original.iter().enumerate() {
+            let own = Vec3::from_array(normal);
+            let sum: Vec3 = b
+                .positions
+                .iter()
+                .zip(&original)
+                .filter(|(p, _)| key(**p) == key(b.positions[i]))
+                .map(|(_, n)| Vec3::from_array(*n))
+                .filter(|n| n.dot(own) > 0.55)
+                .sum();
+            assert_eq!(
+                b.normals[i].map(f32::to_bits),
+                sum.normalize_or(own).to_array().map(f32::to_bits),
+                "corner {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn upload_uses_the_smallest_lossless_index_width_after_vertex_sharing() {
+        for distinct in [65_537usize, 65_536, 3] {
+            let mut b = Builder::default();
+            let count = 65_538;
+            for i in 0..count {
+                b.positions.push([(i % distinct) as f32, 0., 0.]);
+                b.normals.push(Vec3::Y.to_array());
+                b.colors.push([1.; 4]);
+                b.shades.push(1.);
+            }
+            let mesh = b.finish().unwrap();
+            let indices = mesh.indices().unwrap();
+            assert_eq!(mesh.count_vertices(), distinct);
+            assert!(indices.iter().eq((0..count).map(|i| i % distinct)));
+            let width = if distinct > 65_536 { 4 } else { 2 };
+            assert_eq!(mesh.get_index_buffer_bytes().unwrap().len(), count * width);
+        }
+    }
 
     #[test]
     fn glass_opacity_preserves_other_geometry_and_survives_mesh_upload() {
@@ -3042,6 +3260,30 @@ mod fitted_builder_contract_tests {
             assert!((target.colors[i + 3][3] - 0.35).abs() < 0.0001);
         }
         assert_eq!(&target.shades[3..], &[0.25, 0.5, 0.75]);
+    }
+
+    #[test]
+    fn tube_paints_each_ring_vertex_and_cap_once() {
+        let path = [Vec3::ZERO, Vec3::Y * 0.25, Vec3::Y];
+        let sides = 8;
+        let calls = std::cell::Cell::new(0);
+        let mut tube = Builder::default();
+        tube.tube(&path, &[Vec2::splat(0.5); 3], sides, &|dir, at, along| {
+            calls.set(calls.get() + 1);
+            Vec3::new(0.5 + 0.5 * dir.x, 0.5 + at.z, along)
+        });
+        assert_eq!(calls.get(), path.len() * sides + 2);
+        let wall = 6 * sides * (path.len() - 1);
+        assert_eq!(tube.colors.len(), wall + 6 * sides);
+        for (i, &[x, y, z]) in tube.positions.iter().enumerate() {
+            // The flat end disks use the center pigment, even at the rim.
+            let expected = if i < wall {
+                [0.5 + x, 0.5 + z, y, 1.0]
+            } else {
+                [0.5, 0.5, y, 1.0]
+            };
+            assert_eq!(tube.colors[i], expected);
+        }
     }
 
     #[test]

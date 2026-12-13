@@ -4,13 +4,15 @@ use super::outfit::outerwear::{DrapeCut, DrapeHem};
 use super::{anatomy::HumanoidBody, deformation::SurfaceBinding, *};
 use bevy::asset::RenderAssetUsages;
 use bevy::render::{
-    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    mesh::{PrimitiveTopology, VertexAttributeValues},
     primitives::Aabb,
 };
 use bevy::tasks::ParallelSliceMut;
 use std::sync::{Arc, OnceLock};
 
 mod attachment;
+mod faces;
+pub(in crate::creatures) mod high_back;
 
 #[cfg(test)]
 mod connected_yoke;
@@ -65,10 +67,19 @@ impl ContactSurface {
     fn surface(&self) -> Arc<LayerSurface> {
         self.cached
             .get_or_init(|| {
-                let mut triangles = Vec::new();
-                let mut groups = Vec::new();
+                let total = self.parts.iter().map(|p| p.triangles.len()).sum();
+                let mut triangles = Vec::with_capacity(total);
+                let mut groups = Vec::with_capacity(total);
+                let mut ids = Vec::with_capacity(total);
+                let mut ranges = Vec::with_capacity(self.parts.len());
                 let mut offset = 0;
                 for part in &self.parts {
+                    if part.triangles.is_empty() {
+                        continue;
+                    }
+                    let start = triangles.len();
+                    ids.extend(part.spatial_order().iter().map(|&id| start + id));
+                    ranges.push(start..ids.len());
                     triangles.extend(
                         part.triangles
                             .iter()
@@ -81,7 +92,7 @@ impl ContactSurface {
                     );
                     offset += part.closed_component_count();
                 }
-                let surface = LayerSurface::from_triangles(triangles);
+                let surface = LayerSurface::from_ordered(triangles, ids, &ranges);
                 let _ = surface.obstacle_components.set(groups);
                 Arc::new(surface)
             })
@@ -114,12 +125,23 @@ pub(super) struct Recipe {
 
 impl Recipe {
     pub fn new(body: HumanoidBody, exterior: Vec3, lining: Vec3, ragged: bool) -> Self {
-        let shoulders = 0.205 * body.shoulders * body.build * anatomy::HIP_SCALE.x;
         // The upper back has the same supports in the existing fitted torso
         // layers. Leather's ease keeps this yoke just above the cloth beneath.
         let support = geometry::torso_shape(body, Some(geometry::TorsoMaterial::Leather), false);
-        let mut recipe = Self {
-            shoulders,
+        let mut recipe = Self::with_support(body, exterior, lining, ragged, support);
+        recipe.reserve_back_layer(0.0);
+        recipe
+    }
+
+    fn with_support(
+        body: HumanoidBody,
+        exterior: Vec3,
+        lining: Vec3,
+        ragged: bool,
+        support: crate::sdf::Sculpt,
+    ) -> Self {
+        Self {
+            shoulders: 0.205 * body.shoulders * body.build * anatomy::HIP_SCALE.x,
             yoke: Vec2::new(
                 0.25 * body.shoulders * body.build + 0.115 * body.build,
                 0.17 * body.build,
@@ -142,9 +164,7 @@ impl Recipe {
             scene: None,
             contact_surface: None,
             head_contact_surface: None,
-        };
-        recipe.reserve_back_layer(0.0);
-        recipe
+        }
     }
 
     /// Actual rendered arm, sleeve and pauldron profiles, in torso query space.
@@ -453,6 +473,25 @@ fn profile_direction(at: Vec3, coefficient: Vec2) -> Vec3 {
     at.with_y(0.0).normalize_or(Vec3::NEG_Z) * coefficient.x + Vec3::Y * coefficient.y
 }
 
+const MAX_BODY_STEP: f32 = 0.02;
+
+/// Keep the original sequence of floating-point steps. A query known to be
+/// farther than the reserve plus one maximum step always takes that step.
+fn fit_body_in_box(
+    at: Vec3,
+    axis: Vec3,
+    bounds: Option<(Vec3, Vec3)>,
+    distance: &impl Fn(Vec3) -> f32,
+) -> Vec3 {
+    fit_profile_body(at, axis, &|p| {
+        if bounds.is_some_and(|(lo, hi)| p.cmplt(lo).any() || p.cmpgt(hi).any()) {
+            f32::INFINITY
+        } else {
+            distance(p)
+        }
+    })
+}
+
 fn fit_profile_body(at: Vec3, axis: Vec3, distance: &impl Fn(Vec3) -> f32) -> Vec3 {
     // Trace inward from a known remote point along the SAME fixed axis used
     // by layer seating and certification. Keep the previous body's gap.
@@ -468,7 +507,7 @@ fn fit_profile_body(at: Vec3, axis: Vec3, distance: &impl Fn(Vec3) -> f32) -> Ve
         if gap <= 0.0002 {
             return probe;
         }
-        travel -= gap.clamp(0.002, 0.02);
+        travel -= gap.clamp(0.002, MAX_BODY_STEP);
     }
     at
 }
@@ -690,6 +729,7 @@ fn audit_context() -> serde_json::Value {
 }
 
 pub(super) struct CloakRig {
+    first_row: usize,
     #[cfg(test)]
     audit_context: serde_json::Value,
     pub entity: Entity,
@@ -723,7 +763,37 @@ pub(super) struct CloakRig {
     contact_solves: u64,
 }
 
+// Every row is bound to a single swing fraction. Its entire width shares
+// the same rotation in the drape's local frame.
+fn row_swing(binding: &SurfaceBinding<f32>, rotation: Quat) -> Quat {
+    let give = binding.evaluate_scalar(|&give| give);
+    rotation.inverse() * Quat::IDENTITY.slerp(rotation, give)
+}
+
 impl CloakRig {
+    /// The drape transform still swings every frame. Compare the correction
+    /// to the last published grid so that even slow motion accumulates.
+    /// Only a free back sheet has no further contact or layering correction.
+    pub(super) fn can_reuse_idle(&self, rotation: Quat) -> bool {
+        const MAX_SHIFT: f32 = 0.002;
+        if self.last_rotation.is_none()
+            || self.wrapped
+            || self.inner_layer.is_some()
+            || self.support.is_some()
+            || self.scene.is_some()
+            || self.arm_surface.is_some()
+        {
+            return false;
+        }
+        self.bindings.iter().enumerate().all(|(row, binding)| {
+            let swing = row_swing(binding, rotation);
+            (0..=COLUMNS).all(|column| {
+                let i = index(row, column);
+                (swing * self.rest[i]).distance_squared(self.points[i]) <= MAX_SHIFT * MAX_SHIFT
+            })
+        })
+    }
+
     pub(super) fn contact_diagnostics(&self) -> Option<serde_json::Value> {
         if !self.wrapped {
             return None;
@@ -948,21 +1018,19 @@ fn write(mesh: &mut Mesh, points: &[Vec3], normals: &[Vec3]) {
     }
 }
 
-pub(super) fn spawn(
-    commands: &mut Commands,
+fn cloth_material(
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
-    parent: Entity,
-    recipe: Recipe,
     ghost: bool,
-) -> CloakRig {
-    let material = library
+    satin: bool,
+) -> Handle<StandardMaterial> {
+    library
         .get(
-            format!("creature/cloak-material/{ghost}/{}", recipe.satin),
+            format!("creature/cloak-material/{ghost}/{}", satin),
             meshes,
             || {
                 let mut parts = Parts::default();
-                let builder = if recipe.satin {
+                let builder = if satin {
                     &mut parts.satin
                 } else {
                     &mut parts.matte
@@ -976,7 +1044,107 @@ pub(super) fn spawn(
         )
         .0[0]
         .1
-        .clone();
+        .clone()
+}
+
+fn lined_mesh(
+    first_row: usize,
+    points: &[Vec3],
+    normals: &[Vec3],
+    lining: Vec3,
+    exterior: impl Fn(usize, usize) -> Vec3,
+) -> Mesh {
+    let mut indices = Vec::new();
+    for row in first_row..ROWS {
+        for column in 0..COLUMNS {
+            let a = index(row, column) as u32;
+            let b = a + 1;
+            let c = index(row + 1, column) as u32;
+            let d = c + 1;
+            indices.extend([a, b, c, b, d, c]);
+            let g = GRID as u32;
+            indices.extend([a + g, c + g, b + g, b + g, c + g, d + g]);
+        }
+    }
+    // Follow the exterior boundary clockwise and bridge it to the lining.
+    let perimeter: Vec<_> = (0..=COLUMNS)
+        .map(|c| index(first_row, c))
+        .chain((first_row + 1..=ROWS).map(|r| index(r, COLUMNS)))
+        .chain((0..COLUMNS).rev().map(|c| index(ROWS, c)))
+        .chain((first_row + 1..ROWS).rev().map(|r| index(r, 0)))
+        .collect();
+    for i in 0..perimeter.len() {
+        let a = perimeter[i] as u32;
+        let b = perimeter[(i + 1) % perimeter.len()] as u32;
+        let g = GRID as u32;
+        indices.extend([a, a + g, b, b, a + g, b + g]);
+    }
+    let pigment = |color: Vec3| {
+        let display = color.min(Vec3::ONE);
+        let linear = Color::srgb(display.x, display.y, display.z).to_linear();
+        let excess = color - display;
+        [
+            linear.red + excess.x,
+            linear.green + excess.y,
+            linear.blue + excess.z,
+            1.0,
+        ]
+    };
+    let colors: Vec<_> = (0..GRID)
+        .map(|i| {
+            let row = i / (COLUMNS + 1);
+            let col = i % (COLUMNS + 1);
+            pigment(exterior(row, col))
+        })
+        .chain(std::iter::repeat_n(pigment(lining), GRID))
+        .collect();
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; GRID * 2])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; GRID * 2])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_indices(crate::props::compact_indices(indices, GRID * 2));
+    write(&mut mesh, points, normals);
+
+    mesh
+}
+
+fn attach_cloth(
+    commands: &mut Commands,
+    parent: Entity,
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    length: f32,
+) -> Entity {
+    let entity = commands
+        .spawn((
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_xyz(0.0, 0.53, -0.15),
+            Visibility::default(),
+            Aabb {
+                center: bevy::math::Vec3A::new(0.0, -length * 0.5, -0.12),
+                half_extents: bevy::math::Vec3A::new(1.0, 1.5, 1.0),
+            },
+            crate::picking::LooseBounds,
+        ))
+        .id();
+    commands.entity(parent).add_child(entity);
+
+    entity
+}
+
+pub(super) fn spawn(
+    commands: &mut Commands,
+    library: &mut PropLibrary,
+    meshes: &mut Assets<Mesh>,
+    parent: Entity,
+    recipe: Recipe,
+    ghost: bool,
+) -> CloakRig {
+    let material = cloth_material(library, meshes, ghost, recipe.satin);
     let support_started = std::time::Instant::now();
     let arm_surface = recipe
         .contact_surface
@@ -1060,6 +1228,14 @@ pub(super) fn spawn(
                 && recipe.fitted_outer_collar.get().is_none_or(Option::is_none),
         );
     let mut contact_radial_trace = None;
+    // A layered cape has one lined yoke, carried by the outer mantle.
+    // Start the long skirt underneath it. Keep the common control grid
+    // so the shoulder slope and the hanging pattern stay continuous.
+    let first_row = if recipe.cut.is_some_and(|cut| cut.shoulder_layer) {
+        YOKE_ROWS - 2
+    } else {
+        0
+    };
     // A dependent mantle is first fitted by place_layers against its seated
     // inner cloth, not an incomplete startup-only arm solve.
     if let (None, Some(surface)) = (recipe.inner_layer, &arm_surface) {
@@ -1068,6 +1244,7 @@ pub(super) fn spawn(
             Quat::IDENTITY,
             surface,
             &shoulder_profile,
+            first_row,
             &mut contact_radial_trace,
         ));
         contact_solves += 1;
@@ -1075,80 +1252,19 @@ pub(super) fn spawn(
     }
     let mut normals = vec![Vec3::ZERO; GRID];
     surface_normals(&points, &mut normals);
-    let mut indices = Vec::new();
-    for row in 0..ROWS {
-        for column in 0..COLUMNS {
-            let a = index(row, column) as u32;
-            let b = a + 1;
-            let c = index(row + 1, column) as u32;
-            let d = c + 1;
-            indices.extend([a, b, c, b, d, c]);
-            let g = GRID as u32;
-            indices.extend([a + g, c + g, b + g, b + g, c + g, d + g]);
-        }
-    }
-    // Follow the exterior boundary clockwise and bridge it to the lining.
-    let perimeter: Vec<_> = (0..=COLUMNS)
-        .map(|c| index(0, c))
-        .chain((1..=ROWS).map(|r| index(r, COLUMNS)))
-        .chain((0..COLUMNS).rev().map(|c| index(ROWS, c)))
-        .chain((1..ROWS).rev().map(|r| index(r, 0)))
-        .collect();
-    for i in 0..perimeter.len() {
-        let a = perimeter[i] as u32;
-        let b = perimeter[(i + 1) % perimeter.len()] as u32;
-        let g = GRID as u32;
-        indices.extend([a, a + g, b, b, a + g, b + g]);
-    }
-    let pigment = |color: Vec3| {
-        let display = color.min(Vec3::ONE);
-        let linear = Color::srgb(display.x, display.y, display.z).to_linear();
-        let excess = color - display;
-        [
-            linear.red + excess.x,
-            linear.green + excess.y,
-            linear.blue + excess.z,
-            1.0,
-        ]
-    };
-    let colors: Vec<_> = (0..GRID)
-        .map(|i| {
-            let row = i / (COLUMNS + 1);
-            let col = i % (COLUMNS + 1);
-            pigment(study_pigment(&recipe, row, col))
-        })
-        .chain(std::iter::repeat_n(pigment(recipe.lining), GRID))
-        .collect();
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; GRID * 2])
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; GRID * 2])
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices));
-    write(&mut mesh, &points, &normals);
+    let mut mesh = lined_mesh(first_row, &points, &normals, recipe.lining, |r, c| {
+        study_pigment(&recipe, r, c)
+    });
+    super::geometry::capture_rest_positions(&mut mesh);
     let mesh = meshes.add(mesh);
-    let entity = commands
-        .spawn((
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material),
-            Transform::from_xyz(0.0, 0.53, -0.15),
-            Visibility::default(),
-            Aabb {
-                center: bevy::math::Vec3A::new(0.0, -recipe.length * 0.5, -0.12),
-                half_extents: bevy::math::Vec3A::new(1.0, 1.5, 1.0),
-            },
-            crate::picking::LooseBounds,
-        ))
-        .id();
-    commands.entity(parent).add_child(entity);
+    let entity = attach_cloth(commands, parent, mesh.clone(), material, recipe.length);
     CloakRig {
         #[cfg(test)]
         audit_context: audit_context(),
         entity,
         mesh,
         points,
+        first_row,
         bindings: (0..=ROWS)
             .map(|row| {
                 let t = if recipe.cut.is_some() {
@@ -1230,14 +1346,19 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
         shoulder_profile,
         ..
     } = cloak;
-    // Each point traces the back on its own, and tracing dominates a worn
-    // cloak's motion, so rows are placed side by side on the compute threads.
-    let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-    points.par_chunk_map_mut(pool, COLUMNS + 1, |row, points| {
+    // Only the mesh-contact path queries the torso alone. The cylinder
+    // path must still test limbs even where the torso cannot contribute.
+    let bounds = mesh_contact.as_ref().and_then(|_| {
+        scene
+            .as_ref()?
+            .body
+            .sublevel_bounds((LAYER_GAP + 0.010).max(0.025) + MAX_BODY_STEP)
+    });
+    let place_row = |row: usize, points: &mut [Vec3]| {
+        let swing = row_swing(&bindings[row], rotation);
         for (column, point) in points.iter_mut().enumerate() {
             let i = index(row, column);
-            *point = bindings[row]
-                .evaluate(|&give| inverse * Quat::IDENTITY.slerp(rotation, give) * rest[i]);
+            *point = swing * rest[i];
             if let Some(scene) = scene.as_ref() {
                 let at = rotation * *point + Vec3::new(0.0, 0.53, -0.15);
                 let at = opening.map_or(at, |opening| {
@@ -1274,7 +1395,7 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
                         || contact_axis(i, at.with_y(0.0).normalize_or(Vec3::NEG_Z)),
                         |&coefficient| profile_direction(at, coefficient),
                     );
-                    let body_fit = fit_profile_body(at, axis, &|p| scene.body.distance(p));
+                    let body_fit = fit_body_in_box(at, axis, bounds, &|p| scene.body.distance(p));
                     surface.outside_point(body_fit, axis).unwrap_or(body_fit)
                 } else {
                     let axis = shoulder_profile.get(i).map_or_else(
@@ -1315,7 +1436,22 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
                 }
             }
         }
-    });
+    };
+    // Back tracing benefits from parallel rows. A free sheet only needs
+    // one rotation per row and is cheaper to place without dispatching tasks.
+    if support.is_some() || scene.is_some() {
+        let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        points.par_chunk_map_mut(pool, COLUMNS + 1, place_row);
+    } else {
+        for (row, chunk) in points
+            .as_chunks_mut::<{ COLUMNS + 1 }>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            place_row(row, chunk);
+        }
+    }
     cloak.contact_cpu_ms[2] += point_started.elapsed().as_secs_f64() * 1000.0;
     if cloak.wrapped {
         cloak.contact_reference.clone_from(&cloak.points);
@@ -1334,6 +1470,7 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
                 rotation,
                 surface,
                 &cloak.shoulder_profile,
+                cloak.first_row,
                 &mut cloak.contact_radial_trace,
             ));
             cloak.contact_cpu_ms[3] += started.elapsed().as_secs_f64() * 1000.0;
@@ -1356,55 +1493,75 @@ struct ContactNode {
     children: Option<[usize; 2]>,
 }
 
+/// Join a balanced tree of parts above each part's balanced tree of leaves.
+/// Posed bounds come directly from the transformed triangles, so arbitrary
+/// rotations and nonuniform scale cannot leave a stale or rounded box.
 fn contact_tree(
     triangles: &[[Vec3; 3]],
-    ids: &mut [usize],
-    start: usize,
+    ids: &[usize],
+    parts: &[std::ops::Range<usize>],
     nodes: &mut Vec<ContactNode>,
+    part_roots: &mut [usize],
 ) -> usize {
-    let low = ids
-        .iter()
-        .flat_map(|&i| triangles[i])
-        .fold(Vec3::splat(f32::INFINITY), Vec3::min);
-    let high = ids
-        .iter()
-        .flat_map(|&i| triangles[i])
-        .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+    let start = parts[0].start;
+    let end = parts.last().unwrap().end;
     let node = nodes.len();
+    if let [root] = part_roots {
+        *root = node;
+    }
     nodes.push(ContactNode {
-        low,
-        high,
+        low: Vec3::splat(f32::INFINITY),
+        high: Vec3::splat(f32::NEG_INFINITY),
         start,
-        count: ids.len(),
+        count: end - start,
         children: None,
     });
-    if ids.len() > 8 {
-        let span = high - low;
-        let axis = if span.x >= span.y && span.x >= span.z {
-            0
-        } else if span.y >= span.z {
-            1
-        } else {
-            2
-        };
-        let middle = ids.len() / 2;
-        ids.select_nth_unstable_by(middle, |&a, &b| {
-            let center = |i: usize| triangles[i].iter().map(|p| p[axis]).sum::<f32>();
-            center(a).total_cmp(&center(b))
-        });
-        let (left, right) = ids.split_at_mut(middle);
-        let a = contact_tree(triangles, left, start, nodes);
-        let b = contact_tree(triangles, right, start + middle, nodes);
-        nodes[node].children = Some([a, b]);
-    }
+    let (a, b) = if parts.len() > 1 {
+        let (left, right) = parts.split_at(parts.len() / 2);
+        let (left_roots, right_roots) = part_roots.split_at_mut(left.len());
+        (
+            contact_tree(triangles, ids, left, nodes, left_roots),
+            contact_tree(triangles, ids, right, nodes, right_roots),
+        )
+    } else if end - start > super::visual_contact::LEAF_SIZE {
+        let mid = start + (end - start) / 2;
+        (
+            contact_tree(
+                triangles,
+                ids,
+                std::slice::from_ref(&(start..mid)),
+                nodes,
+                &mut [],
+            ),
+            contact_tree(
+                triangles,
+                ids,
+                std::slice::from_ref(&(mid..end)),
+                nodes,
+                &mut [],
+            ),
+        )
+    } else {
+        let leaf = &mut nodes[node];
+        for &id in &ids[start..end] {
+            for p in triangles[id] {
+                leaf.low = leaf.low.min(p);
+                leaf.high = leaf.high.max(p);
+            }
+        }
+        return node;
+    };
+    nodes[node].low = nodes[a].low.min(nodes[b].low);
+    nodes[node].high = nodes[a].high.max(nodes[b].high);
+    nodes[node].children = Some([a, b]);
     node
 }
 
 struct ContactCandidates<'a> {
     surface: &'a LayerSurface,
     planes: &'a [(Vec3, f32)],
-    // Median splitting bounds stack depth by usize::BITS for any Vec length.
-    stack: [usize; usize::BITS as usize],
+    // Two balanced levels, one over parts and one over local triangles.
+    stack: [usize; 2 * usize::BITS as usize],
     count: usize,
     leaf: std::ops::Range<usize>,
     support_floor: Option<(Vec3, f32)>,
@@ -1468,6 +1625,7 @@ struct LayerSurface {
     bottom: f32,
     height: f32,
     tree: Vec<ContactNode>,
+    part_roots: Vec<usize>,
     tree_ids: Vec<usize>,
     obstacle_components: OnceLock<Vec<Option<usize>>>,
     #[cfg(test)]
@@ -1525,8 +1683,23 @@ impl LayerSurface {
         hits
     }
 
+    fn within_part_bounds(&self, p: Vec3) -> bool {
+        // Closed components are identified within a single posed part.
+        // Keep the seam margin and never descend into a part's leaves,
+        // which may bound only a fraction of a solid.
+        let pad = Vec3::splat(1e-5);
+        self.part_roots.iter().any(|&id| {
+            let root = &self.tree[id];
+            !p.cmplt(root.low - pad).any() && !p.cmpgt(root.high + pad).any()
+        })
+    }
+
     fn containing_components(&self, p: Vec3) -> Vec<usize> {
-        let mut answers: Vec<Vec<usize>> = Vec::new();
+        if !self.within_part_bounds(p) {
+            return Vec::new();
+        }
+        let mut answers: [Vec<usize>; 4] = Default::default();
+        let mut valid = 0;
         for ray in [
             Vec3::new(1.0, 0.371, 0.173),
             Vec3::new(-0.217, 1.0, 0.433),
@@ -1556,10 +1729,11 @@ impl LayerSurface {
             // A ray through an emitted seam is not a reliable inside oracle.
             // Retry a deterministic independent direction, not a looser gap.
             if !ambiguous {
-                if answers.contains(&groups) {
+                if answers[..valid].contains(&groups) {
                     return groups;
                 }
-                answers.push(groups);
+                answers[valid] = groups;
+                valid += 1;
             }
         }
         // Require agreement of two non-seam directions. No real component
@@ -1656,30 +1830,35 @@ impl LayerSurface {
     }
 
     fn from_triangles(triangles: Vec<[Vec3; 3]>) -> Self {
-        let bottom = triangles
-            .iter()
-            .flatten()
-            .map(|p| p.y)
-            .fold(f32::INFINITY, f32::min);
-        let top = triangles
-            .iter()
-            .flatten()
-            .map(|p| p.y)
-            .fold(f32::NEG_INFINITY, f32::max);
-        let mut tree_ids: Vec<_> = (0..triangles.len()).collect();
-        let mut tree = Vec::new();
-        if !triangles.is_empty() {
-            contact_tree(&triangles, &mut tree_ids, 0, &mut tree);
-        }
+        let ids = super::visual_contact::spatial_order(&triangles);
+        let range = 0..ids.len();
+        Self::from_ordered(triangles, ids, std::slice::from_ref(&range))
+    }
+
+    fn from_ordered(
+        triangles: Vec<[Vec3; 3]>,
+        tree_ids: Vec<usize>,
+        parts: &[std::ops::Range<usize>],
+    ) -> Self {
+        let mut tree = Vec::with_capacity(triangles.len() / 2);
+        let mut part_roots = Vec::new();
+        let (bottom, top) = if triangles.is_empty() {
+            (f32::INFINITY, f32::NEG_INFINITY)
+        } else {
+            part_roots.resize(parts.len(), 0);
+            let root = contact_tree(&triangles, &tree_ids, parts, &mut tree, &mut part_roots);
+            (tree[root].low.y, tree[root].high.y)
+        };
         let mut surface = Self {
             obstacle_components: OnceLock::new(),
             #[cfg(test)]
             closed_faces: OnceLock::new(),
             tree,
+            part_roots,
             tree_ids,
             bins: vec![Vec::new(); 64],
+            first_bin: Vec::with_capacity(triangles.len()),
             triangles,
-            first_bin: Vec::new(),
             bottom,
             height: (top - bottom).max(0.001),
         };
@@ -1702,7 +1881,7 @@ impl LayerSurface {
         ContactCandidates {
             surface: self,
             planes,
-            stack: [0; usize::BITS as usize],
+            stack: [0; 2 * usize::BITS as usize],
             count: usize::from(!self.tree.is_empty()),
             leaf: 0..0,
             support_floor: None,
@@ -1944,11 +2123,11 @@ impl LayerSurface {
 }
 
 // Six endpoints have at most twenty supporting triples, tested in both
-// orientations. Degenerate branches emit at most32 planes instead. Intersect
-// with five unit prism planes plus an inward radial bevel. A convex polygon gains at most one vertex per
-// clip; strict crossings avoid duplicates.
+// orientations. Degenerate branches emit at most 32 planes instead. Add five
+// unit prism planes and two bevels. Each clip can add at most one vertex
+// to a convex polygon because strictly crossing edges exclude duplicates.
 const MAX_HULL_PLANES: usize = 40;
-const MAX_CONTACT_PLANES: usize = MAX_HULL_PLANES + 6;
+const MAX_CONTACT_PLANES: usize = MAX_HULL_PLANES + 7;
 const MAX_CLIPPED_VERTICES: usize = 3 + MAX_CONTACT_PLANES;
 
 /// Fixed scratch buffers keep leaf clipping bounded without heap allocation.
@@ -1966,43 +2145,69 @@ fn clipped_polygon(
     triangle: [Vec3; 3],
     planes: &[(Vec3, f32)],
 ) -> Option<([Vec3; MAX_CLIPPED_VERTICES], usize)> {
+    let mut polygon = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
+    let count = clip_into(triangle, planes, &mut polygon)?;
+    Some((polygon, count))
+}
+
+fn clip_into(
+    triangle: [Vec3; 3],
+    planes: &[(Vec3, f32)],
+    polygon: &mut [Vec3; MAX_CLIPPED_VERTICES],
+) -> Option<usize> {
     assert!(
         planes.len() <= MAX_CONTACT_PLANES,
         "fixed clipping buffers exceed bounded contact planes"
     );
-    if planes
+    // Until the first cut the polygon is exactly the input triangle.
+    // After that, recheck every plane against the interpolated points.
+    let first = planes
+        .iter()
+        .position(|&(plane, offset)| triangle.iter().any(|p| plane.dot(*p) < offset))
+        .unwrap_or(planes.len());
+    let cuts = &planes[first..];
+    if cuts
         .iter()
         .any(|&(plane, offset)| triangle.iter().all(|p| plane.dot(*p) < offset))
     {
         return None;
     }
-    let mut polygon = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
     polygon[..3].copy_from_slice(&triangle);
+    if cuts.is_empty() {
+        return Some(3);
+    }
+    let mut scratch = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
     let mut count = 3;
-    for &(plane, offset) in planes {
-        let mut next = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
+    for &(plane, offset) in cuts {
+        let points = &polygon[..count];
+        // Most planes contain the current polygon. Do not rebuild it, or
+        // skip a cut based on the original triangle after interpolation.
+        if points.iter().all(|p| plane.dot(*p) >= offset) {
+            continue;
+        }
         let mut length = 0;
-        for i in 0..count {
-            let a = polygon[i];
-            let b = polygon[(i + 1) % count];
-            let da = plane.dot(a) - offset;
+        let mut a = points[0];
+        let mut da = plane.dot(a) - offset;
+        for &b in points[1..].iter().chain(&points[..1]) {
             let db = plane.dot(b) - offset;
             if da >= 0.0 {
-                next[length] = a;
+                scratch[length] = a;
                 length += 1;
             }
             if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
-                next[length] = a.lerp(b, da / (da - db));
+                scratch[length] = a.lerp(b, da / (da - db));
                 length += 1;
             }
+            a = b;
+            da = db;
         }
         if length == 0 {
             return None;
         }
-        polygon = next;
+        polygon[..length].copy_from_slice(&scratch[..length]);
         count = length;
     }
-    Some((polygon, count))
+    Some(count)
 }
 
 /// Clip against a closed half-space; extrema of a linear support function
@@ -2039,11 +2244,15 @@ struct FreeEdges {
 /// front-only threshold. Neck attachment, radius and cloth topology survive.
 fn release_front(at: Vec3, row: usize, column: usize, opening: f32, release: FreeEdges) -> Vec3 {
     let strength = release.strength[0].max(release.strength[1]);
-    if strength == 0.0 || row == 0 {
+    // The first band seats the neck opening against the posed head. Pulling
+    // its outer row around with the hand twists that band across the inner
+    // shoulder. Start the release below it and still reach the full sweep
+    // at the turnover, where the edge needs to clear the fist.
+    if strength == 0.0 || row <= 1 {
         return at;
     }
     let u = column as f32 / COLUMNS as f32;
-    let weight = (row as f32 / YOKE_ROWS as f32).min(1.0);
+    let weight = ((row - 1) as f32 / (YOKE_ROWS - 1) as f32).min(1.0);
     let left = (release.angles[0] - opening * 0.5).max(0.0) * release.strength[0];
     let right = (release.angles[1] - opening * 0.5).max(0.0) * release.strength[1];
     let base = -opening * 0.5 - (TAU - opening) * u;
@@ -2069,13 +2278,23 @@ fn fit_arm_cells(
     rotation: Quat,
     support: &LayerSurface,
     profile: &[Vec2],
+    first_row: usize,
     trace: &mut Option<serde_json::Value>,
 ) -> bool {
-    if let Err(failure) = fit_radial_supports_traced(
+    // All other fields are test-only probes.
+    #[cfg_attr(not(test), allow(clippy::needless_update))]
+    let mut work = FaceFitWork {
+        first_row,
+        ..default()
+    };
+    if let Err(failure) = fit_radial_faces_impl(
         points,
         rotation,
         FaceSupport::arms(support).with_profile(profile),
         trace,
+        true,
+        true,
+        &mut work,
     ) {
         fallback_radial_fit(points, rotation, support, failure);
         true
@@ -2234,6 +2453,9 @@ struct OwnedBandProbe {
 // the same arithmetic and face order without consulting the memoized results.
 #[derive(Default, Debug)]
 struct FaceFitWork {
+    // Only emitted bands need contact constraints. Earlier control rows
+    // are retained for interpolation and normals at the lined edge.
+    first_row: usize,
     #[cfg(test)]
     owned_band_probe: Option<OwnedBandProbe>,
     #[cfg(test)]
@@ -2250,6 +2472,8 @@ struct FaceFitWork {
     projections: usize,
     #[cfg(test)]
     hits: usize,
+    #[cfg(test)]
+    roof_hits: usize,
     #[cfg(test)]
     empty_hits: usize,
     #[cfg(test)]
@@ -2333,9 +2557,9 @@ fn outside_obstacles(
         (None, None) => Some(p),
         (Some(a), Some(h)) => {
             for _ in 0..12 {
-                p = a.outside_point(p, axis)?;
-                p = h.outside_point(p, axis)?;
-                if a.containing_components(p).is_empty() {
+                let clear_of_arms = a.outside_point(p, axis)?;
+                p = h.outside_point(clear_of_arms, axis)?;
+                if p == clear_of_arms || a.containing_components(p).is_empty() {
                     return Some(p);
                 }
             }
@@ -2420,6 +2644,46 @@ fn fit_radial_supports_traced(
     )
 }
 
+const ARM_COLLAR_CONFLICT: &str = "arm conflicts with bounded collar attachment";
+const INNER_COLLAR_CONFLICT: &str = "inner cloth conflicts with bounded collar attachment";
+
+/// Try the radial neck opening first. When a shoulder or its armor rises under
+/// the collar during a strike, let the affected edge lift instead. A failed
+/// solve is transactional, so both incident faces and all other layers are
+/// certified again with a fresh cache and a single frozen axis per vertex.
+fn fit_mantle_layers(
+    points: &mut [Vec3],
+    rotation: Quat,
+    support: FaceSupport,
+    profile: &mut [Vec2],
+    trace: &mut Option<serde_json::Value>,
+) -> Result<(), RadialFitFailure> {
+    let mut fit = |axes: &[Vec2]| {
+        fit_radial_supports_traced(
+            points,
+            rotation,
+            FaceSupport {
+                profile: Some(axes),
+                ..support
+            },
+            trace,
+        )
+    };
+    let Err(failure) = fit(profile) else {
+        return Ok(());
+    };
+    if failure.row != 0
+        || !matches!(failure.reason, INNER_COLLAR_CONFLICT | ARM_COLLAR_CONFLICT)
+        || profile.len() < GRID
+    {
+        return Err(failure);
+    }
+    // Re-seat the entire collar vertically, preserving its absolute
+    // radii and the same ceiling. The shoulder profile is unchanged.
+    profile[..=COLUMNS].fill(Vec2::Y);
+    fit(profile)
+}
+
 fn contact_axis(vertex: usize, radial: Vec3) -> Vec3 {
     if vertex < ROOF_VERTICES {
         Vec3::Y
@@ -2450,15 +2714,37 @@ fn face_domain_key(high: f32, radial: f32, arms: bool) -> [u32; 2] {
     [high.to_bits(), if arms { radial.to_bits() } else { 0 }]
 }
 
-const FACE_NORMALS: usize = 45;
+/// Tilt a separator along either side of the pinned neck opening. A small
+/// outward component keeps the almost-tangent plane responsive to the
+/// radial collar axis. The solver checks all three axes before using it.
+fn collar_planes(radial: Vec3) -> impl Iterator<Item = Vec3> {
+    let tangent = Vec3::new(radial.z, 0.0, -radial.x);
+    [-1.0, 1.0].into_iter().flat_map(move |side| {
+        [0.01, 0.25, 0.5, 1.0].into_iter().flat_map(move |outward| {
+            [0.5, 1.0, 2.0, 4.0]
+                .into_iter()
+                .map(move |rise| (tangent * side + radial * outward + Vec3::Y * rise).normalize())
+        })
+    })
+}
 
-fn face_normals(horizontal: Vec3, authored: f32) -> [Vec3; FACE_NORMALS] {
+const FACE_NORMALS: usize = 47;
+
+fn face_normals(horizontal: Vec3, authored: f32, face: Vec3) -> [Vec3; FACE_NORMALS] {
     let slopes = [
         authored, 0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, -0.25, -0.5, -1.0,
         -2.0, -4.0, -8.0, -16.0, -32.0, -64.0, -128.0,
     ];
     std::array::from_fn(|i| {
-        if i < slopes.len() {
+        // The radial family omits the tangential component. On a twisted
+        // collar it can push both corners outward to clear just one side.
+        // Append the actual face in both orientations, subject to the same
+        // axis, support projection and travel limits as every other plane.
+        if i == FACE_NORMALS - 2 {
+            face
+        } else if i == FACE_NORMALS - 1 {
+            -face
+        } else if i < slopes.len() {
             (horizontal + Vec3::Y * slopes[i]).normalize()
         } else if i == slopes.len() {
             Vec3::Y
@@ -2484,7 +2770,7 @@ fn swept_arm_planes(vertices: [Vec3; 3], endpoints: [Vec3; 3]) -> Vec<(Vec3, f32
         endpoints[1],
         endpoints[2],
     ];
-    let mut planes: Vec<(Vec3, f32)> = Vec::with_capacity(MAX_HULL_PLANES);
+    let mut planes: Vec<(Vec3, f32)> = Vec::with_capacity(MAX_CONTACT_PLANES);
     let mut add = |normal: Vec3| {
         let Some(normal) = normal.try_normalize() else {
             return;
@@ -2601,12 +2887,18 @@ fn arm_contact_planes(
         .map(|p| p.with_y(0.0).normalize_or(Vec3::NEG_Z))
         .sum::<Vec3>()
         .normalize_or(Vec3::NEG_Z);
-    let minimum = vertices
-        .iter()
-        .chain(&endpoints)
-        .map(|p| inward.dot(*p))
-        .fold(f32::INFINITY, f32::min);
-    planes.push((inward, minimum - LAYER_GAP - THICKNESS));
+    // A head can lie above and inside the collar while missing every
+    // reachable position. Cut that corner using a second unit bevel.
+    // The minimum over all six endpoints preserves their entire swept
+    // convex hull, including the clearance ball at every point.
+    for normal in [inward, (inward - Vec3::Y).normalize()] {
+        let minimum = vertices
+            .iter()
+            .chain(&endpoints)
+            .map(|p| normal.dot(*p))
+            .fold(f32::INFINITY, f32::min);
+        planes.push((normal, minimum - LAYER_GAP - THICKNESS));
+    }
     assert!(planes.len() <= MAX_CONTACT_PLANES);
     planes
 }
@@ -2998,7 +3290,11 @@ fn fit_radial_faces_impl(
     let offset = Vec3::new(0.0, 0.53, -0.15);
     let reference: Vec<_> = points.iter().map(|p| rotation * *p + offset).collect();
     for arms in [support.arms, support.head].into_iter().flatten() {
-        for (i, &point) in reference.iter().enumerate() {
+        for (i, &point) in reference
+            .iter()
+            .enumerate()
+            .skip(work.first_row * (COLUMNS + 1))
+        {
             if !arms.containing_components(point).is_empty() {
                 return Err(RadialFitFailure {
                     row: i / (COLUMNS + 1),
@@ -3052,8 +3348,13 @@ fn fit_radial_faces_impl(
 
     // Pure-radial inner hanging domains are invariant. The mixed last shoulder
     // band can change height, and arm domains can change radius: key BOTH
-    // extents. Roof faces always requery. Cache lasts one pose/support solve.
-    let mut face_cache = vec![None; ROWS * COLUMNS * 2];
+    // extents. When arms or a head are present, all six sweep points are
+    // fixed by the reference and keyed endpoints, even on the roof.
+    // Inner-only roofs lack that key and always requery.
+    let first_face = work.first_row * COLUMNS * 2;
+    let count = ROWS * COLUMNS * 2 - first_face;
+    let mut slots = Vec::with_capacity(count);
+    slots.resize_with(count, faces::FaceSlot::default);
     let mut membership_cache = vec![
         None;
         if support.arms.is_some() || support.head.is_some() {
@@ -3078,629 +3379,150 @@ fn fit_radial_faces_impl(
         travels.fill(0.0);
         radial_trace = None;
         volume_trace = None;
-        for row in 0..ROWS {
+        faces::Round {
+            reference: &reference,
+            directions: &directions,
+            axes: &axes,
+            budgets: &budgets,
+            support,
+            collar_ceiling,
+            cache_enabled,
             #[cfg(test)]
-            if work
-                .owned_band_probe
-                .is_some_and(|probe| row < probe.first_band || row >= probe.end_band)
-            {
-                continue;
+            iteration,
+            #[cfg(test)]
+            rotation,
+            #[cfg(test)]
+            audit: audit_context(),
+        }
+        .run(&mut slots, work);
+        for (offset_in_band, slot) in slots.iter_mut().enumerate() {
+            let id = first_face + offset_in_band;
+            let row = id / (2 * COLUMNS);
+            let column = (id / 2) % COLUMNS;
+            let face = faces::vertices(id);
+            #[cfg(test)]
+            if let Some(probe) = work.owned_band_probe {
+                if row < probe.first_band || row >= probe.end_band {
+                    continue;
+                }
+                work.owned_face_visits.push(id);
             }
-            for column in 0..COLUMNS {
-                let [a, b, c, d] = [
-                    index(row, column),
-                    index(row, column + 1),
-                    index(row + 1, column),
-                    index(row + 1, column + 1),
-                ];
-                for (face_number, face) in [[a, b, c], [b, d, c]].into_iter().enumerate() {
-                    #[cfg(test)]
-                    if work.owned_band_probe.is_some() {
-                        work.owned_face_visits
-                            .push((row * COLUMNS + column) * 2 + face_number);
-                    }
-                    let vertices = face.map(|i| reference[i]);
-                    let rays = face.map(|i| directions[i]);
-                    let horizontal = rays.iter().copied().sum::<Vec3>().normalize_or(Vec3::NEG_Z);
-                    if rays.iter().any(|ray| horizontal.dot(*ray) <= 0.05) {
-                        return Err(RadialFitFailure {
-                            row,
-                            column,
-                            reason: "nonconvex angular footprint",
-                            detail: [
-                                rays.iter()
-                                    .map(|r| horizontal.dot(*r))
-                                    .fold(f32::INFINITY, f32::min),
-                                0.0,
-                                0.0,
-                            ],
-                        });
-                    }
-                    let tangent = Vec3::new(horizontal.z, 0.0, -horizontal.x);
-                    let (lo, hi) =
-                        rays.iter()
-                            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), ray| {
-                                let angle = ray.dot(tangent).atan2(ray.dot(horizontal));
-                                (lo.min(angle), hi.max(angle))
-                            });
-                    let left = horizontal * lo.cos() + tangent * lo.sin();
-                    let right = horizontal * hi.cos() + tangent * hi.sin();
-                    let endpoints = face.map(|i| reference[i] + axes[i] * budgets[i]);
-                    let (low, high, radial_limit) =
-                        swept_face_bounds(vertices, endpoints, horizontal);
-                    let planes = [
-                        (Vec3::Y, low - THICKNESS),
-                        (Vec3::NEG_Y, -high - THICKNESS),
-                        (Vec3::new(left.z, 0.0, -left.x), -THICKNESS),
-                        (Vec3::new(-right.z, 0.0, right.x), -THICKNESS),
-                        (-horizontal, -radial_limit - THICKNESS),
-                    ];
-                    // Hanging cloth must stay outside the outermost retained
-                    // surface, including peaks beyond every vertex ray. Only
-                    // the roof uses a finite swept radial footprint.
-                    let inner_planes = &planes[..if row < ROOF_ROWS { 5 } else { 4 }];
-
-                    let cache_index = (row * COLUMNS + column) * 2 + face_number;
-                    let cacheable = cache_enabled && row >= ROOF_ROWS;
-                    let domain_key = swept_domain_key(
-                        high,
-                        radial_limit,
-                        (support.arms.is_some() || support.head.is_some()).then_some(endpoints),
-                    );
-                    let cached = face_cache[cache_index].filter(|(key, _)| *key == domain_key);
-                    #[cfg(test)]
-                    if face_cache[cache_index].is_some() && cached.is_none() {
-                        work.invalidations += 1;
-                    }
-                    let outcome = if let Some((_, outcome)) = cached {
-                        #[cfg(test)]
-                        {
-                            work.hits += 1;
-                            work.empty_hits += usize::from(matches!(outcome, FaceOutcome::Empty));
-                        }
-                        outcome
-                    } else {
-                        #[cfg(test)]
-                        {
-                            work.queries += 1;
-                        }
-                        // One immutable hull per face/cache miss, shared by every
-                        // source evaluation. Inner containment keeps its own prism.
-                        let arm_planes = (support.arms.is_some() || support.head.is_some())
-                            .then(|| arm_contact_planes(vertices, endpoints, &planes));
-                        let evaluate =
-                            |work: &mut FaceFitWork,
-                             source_filter: Option<SupportSource>|
-                             -> Result<FaceOutcome, RadialFitFailure> {
-                                #[cfg(not(test))]
-                                let _ = work;
-                                let cross =
-                                    (vertices[1] - vertices[0]).cross(vertices[2] - vertices[0]);
-                                let authored = if cross.dot(horizontal).abs() > 1e-6 {
-                                    (cross.y / cross.dot(horizontal)).clamp(-128.0, 128.0)
-                                } else {
-                                    0.0
-                                };
-                                let normals = face_normals(horizontal, authored);
-                                let admissible =
-                                    normals.map(|n| face.iter().all(|&i| n.dot(axes[i]) > 1e-6));
-                                let mut supports = [f32::NEG_INFINITY; FACE_NORMALS];
-                                let mut support_points = [Vec3::ZERO; FACE_NORMALS];
-                                let mut support_is_arm = [SupportSource::Inner; FACE_NORMALS];
-                                #[cfg(test)]
-                                let authored_normal =
-                                    cross
-                                        .try_normalize()
-                                        .map(|n| if n.y < 0.0 { -n } else { n });
-                                #[cfg(test)]
-                                let mut authored_support =
-                                    (f32::NEG_INFINITY, Vec3::ZERO, SupportSource::Inner);
-                                let mut found = false;
-                                for (surface, domain, is_arm) in [
-                                    (support.inner, inner_planes, SupportSource::Inner),
-                                    (
-                                        support.arms,
-                                        arm_planes.as_deref().unwrap_or(&[]),
-                                        SupportSource::Arms,
-                                    ),
-                                    (
-                                        support.head,
-                                        arm_planes.as_deref().unwrap_or(&[]),
-                                        SupportSource::Head,
-                                    ),
-                                ]
-                                .into_iter()
-                                .filter_map(|(surface, domain, is_arm)| {
-                                    surface
-                                        .filter(|_| {
-                                            source_filter.is_none_or(|wanted| wanted == is_arm)
-                                        })
-                                        .map(|s| (s, domain, is_arm))
-                                }) {
-                                    for &triangle in surface.clipped_candidates(domain) {
-                                        #[cfg(test)]
-                                        {
-                                            work.clips += 1;
-                                        }
-                                        if let Some((polygon, count)) =
-                                            clipped_polygon(triangle, domain)
-                                        {
-                                            found = true;
-                                            #[cfg(test)]
-                                            if let Some(n) = authored_normal {
-                                                for &p in &polygon[..count] {
-                                                    let value = n.dot(p);
-                                                    if value > authored_support.0 {
-                                                        authored_support = (value, p, is_arm);
-                                                    }
-                                                }
-                                            }
-                                            for ((((normal, value), witness), source), allowed) in
-                                                normals
-                                                    .iter()
-                                                    .zip(&mut supports)
-                                                    .zip(&mut support_points)
-                                                    .zip(&mut support_is_arm)
-                                                    .zip(admissible)
-                                            {
-                                                if !allowed {
-                                                    continue;
-                                                }
-                                                for p in &polygon[..count] {
-                                                    #[cfg(test)]
-                                                    {
-                                                        work.projections += 1;
-                                                    }
-                                                    let projection = normal.dot(*p);
-                                                    if projection > *value {
-                                                        *value = projection;
-                                                        *witness = *p;
-                                                        *source = is_arm;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                if !found {
-                                    return Ok(FaceOutcome::Empty);
-                                }
-                                let mut best: Option<([f32; 3], f32)> = None;
-                                let mut winning_plane =
-                                    (Vec3::ZERO, 0.0, Vec3::ZERO, SupportSource::Inner);
-                                let mut best_anchor_deficit = f32::INFINITY;
-                                #[cfg(test)]
-                                let mut rejected_plane = None;
-                                // Preserve the original family and tie order. Only a failed
-                                // bounded face pays for at most one actual-feature proposal
-                                // per source, each certified again against ALL sources.
-                                let mut candidates: [(Vec3, f32, Vec3, SupportSource, bool);
-                                    FACE_NORMALS + 3] = std::array::from_fn(|i| {
-                                    if i < FACE_NORMALS {
-                                        (
-                                            normals[i],
-                                            supports[i],
-                                            support_points[i],
-                                            support_is_arm[i],
-                                            admissible[i],
-                                        )
-                                    } else {
-                                        (
-                                            Vec3::ZERO,
-                                            f32::NEG_INFINITY,
-                                            Vec3::ZERO,
-                                            SupportSource::Inner,
-                                            false,
-                                        )
-                                    }
-                                });
-                                let mut candidate_count = FACE_NORMALS;
-                                let mut candidate_index = 0;
-                                loop {
-                                    if candidate_index == FACE_NORMALS && best.is_none() {
-                                        let caps: Option<Vec<Vec3>> = face
-                                            .iter()
-                                            .map(|&i| {
-                                                let mut available =
-                                                    if i <= COLUMNS && axes[i].y > 0.0 {
-                                                        (collar_ceiling - reference[i].y).max(0.0)
-                                                            / axes[i].y
-                                                    } else {
-                                                        f32::INFINITY
-                                                    };
-                                                if let Some(&limit) =
-                                                    support.radial_limits.and_then(|v| v.get(i))
-                                                {
-                                                    let radial = axes[i].with_y(0.0).length();
-                                                    if radial > 0.0 {
-                                                        available = available.min(
-                                                            (limit
-                                                                - reference[i]
-                                                                    .with_y(0.0)
-                                                                    .length())
-                                                            .max(0.0)
-                                                                / radial,
-                                                        );
-                                                    }
-                                                }
-                                                available
-                                                    .is_finite()
-                                                    .then(|| reference[i] + axes[i] * available)
-                                            })
-                                            .collect();
-                                        if let Some(caps) = caps {
-                                            let caps = [caps[0], caps[1], caps[2]];
-                                            let sources = [
-                                                (support.inner, inner_planes, SupportSource::Inner),
-                                                (
-                                                    support.arms,
-                                                    arm_planes.as_deref().unwrap_or(&[]),
-                                                    SupportSource::Arms,
-                                                ),
-                                                (
-                                                    support.head,
-                                                    arm_planes.as_deref().unwrap_or(&[]),
-                                                    SupportSource::Head,
-                                                ),
-                                            ]
-                                            .map(|(surface, domain, kind)| {
-                                                (
-                                                    surface.filter(|_| {
-                                                        source_filter
-                                                            .is_none_or(|wanted| wanted == kind)
-                                                    }),
-                                                    domain,
-                                                    kind,
-                                                )
-                                            });
-                                            for (surface, domain, _) in sources {
-                                                let Some(surface) = surface else {
-                                                    continue;
-                                                };
-                                                let Some(normal) = attachment::cap_surface_normal(
-                                                    surface, domain, caps,
-                                                ) else {
-                                                    continue;
-                                                };
-                                                if face.iter().any(|&i| normal.dot(axes[i]) <= 1e-6)
-                                                {
-                                                    continue;
-                                                }
-                                                let (height, witness, source) =
-                                                    project_feature_support(normal, &sources, work);
-                                                candidates[candidate_count] =
-                                                    (normal, height, witness, source, true);
-                                                candidate_count += 1;
-                                            }
-                                        }
-                                    }
-                                    if candidate_index == candidate_count {
-                                        break;
-                                    }
-                                    let (normal, height, witness, is_arm, allowed) =
-                                        candidates[candidate_index];
-                                    candidate_index += 1;
-                                    // Every later shared-vertex correction must preserve
-                                    // this plane. Test each frozen profile axis, including
-                                    // both components of the shoulder transition.
-                                    if !allowed {
-                                        continue;
-                                    }
-                                    let plane = height + LAYER_GAP + THICKNESS;
-                                    let anchor_deficit = face
-                                        .iter()
-                                        .filter(|&&i| i <= COLUMNS)
-                                        .map(|&i| {
-                                            let mut available = if axes[i].y > 0.0 {
-                                                (collar_ceiling - reference[i].y).max(0.0)
-                                                    / axes[i].y
-                                            } else {
-                                                f32::INFINITY
-                                            };
-                                            if let Some(limit) = support
-                                                .radial_limits
-                                                .and_then(|limits| limits.get(i))
-                                            {
-                                                let radial = axes[i].with_y(0.0).length();
-                                                if radial > 0.0 {
-                                                    available = available.min(
-                                                        (limit - reference[i].with_y(0.0).length())
-                                                            .max(0.0)
-                                                            / radial,
-                                                    );
-                                                }
-                                            }
-                                            (plane
-                                                - normal.dot(reference[i])
-                                                - normal.dot(axes[i]) * available)
-                                                .max(0.0)
-                                        })
-                                        .fold(0.0, f32::max);
-                                    #[cfg(test)]
-                                    if anchor_deficit < best_anchor_deficit {
-                                        rejected_plane = Some((normal, plane, witness, is_arm));
-                                    }
-                                    best_anchor_deficit = best_anchor_deficit.min(anchor_deficit);
-                                    let mut shifts = [0.0; 3];
-                                    let mut feasible = true;
-                                    for (j, &i) in face.iter().enumerate() {
-                                        let deficit = (plane - normal.dot(reference[i])).max(0.0);
-                                        shifts[j] = deficit / normal.dot(axes[i]);
-                                        if i <= COLUMNS
-                                            && reference[i].y + shifts[j] * axes[i].y
-                                                > collar_ceiling
-                                        {
-                                            feasible = false;
-                                            break;
-                                        }
-                                        if support
-                                            .radial_limits
-                                            .and_then(|limits| limits.get(i))
-                                            .is_some_and(|&limit| {
-                                                !limit.is_finite()
-                                                    || (reference[i] + axes[i] * shifts[j])
-                                                        .with_y(0.0)
-                                                        .length()
-                                                        > limit
-                                            })
-                                        {
-                                            feasible = false;
-                                            break;
-                                        }
-                                    }
-                                    if !feasible {
-                                        continue;
-                                    }
-                                    let cost = shifts.iter().map(|s| s * s).sum::<f32>();
-                                    if best.is_none_or(|(_, old)| cost < old) {
-                                        best = Some((shifts, cost));
-                                        winning_plane = (normal, plane, witness, is_arm);
-                                    }
-                                }
-                                let Some((shifts, _)) = best else {
-                                    #[cfg(test)]
-                                    if std::env::var_os("TOR_CLOAK_SUPPORT_AUDIT").is_some() {
-                                        let mut count = 0usize;
-                                        for (surface, domain, source) in [
-                                            (support.inner, inner_planes, "inner"),
-                                            (
-                                                support.arms,
-                                                arm_planes.as_deref().unwrap_or(&[]),
-                                                "arms",
-                                            ),
-                                            (
-                                                support.head,
-                                                arm_planes.as_deref().unwrap_or(&[]),
-                                                "head",
-                                            ),
-                                        ]
-                                        .into_iter()
-                                        .filter_map(|(s, d, k)| {
-                                            s.filter(|_| {
-                                                source_filter
-                                                    .is_none_or(|wanted| wanted.name() == k)
-                                            })
-                                            .map(|s| (s, d, k))
-                                        }) {
-                                            for &triangle in surface.clipped_candidates(domain) {
-                                                if let Some((polygon, size)) =
-                                                    clipped_polygon(triangle, domain)
-                                                {
-                                                    eprintln!(
-                                                        "support audit polygon: {}",
-                                                        serde_json::json!({
-                                                            "context":audit_context(),"layer":if support.inner.is_some(){"mantle"}else{"main"},"rotation":rotation.to_array(),
-                                                        "face":face,"iteration":iteration,"source":source,
-                                                            "points":polygon[..size].iter().map(|p|p.to_array()).collect::<Vec<_>>()
-                                                        })
-                                                    );
-                                                    count += 1;
-                                                }
-                                            }
-                                        }
-                                        eprintln!(
-                                            "support audit complete: {}",
-                                            serde_json::json!({"context":audit_context(),"layer":if support.inner.is_some(){"mantle"}else{"main"},"rotation":rotation.to_array(),"face":face,"iteration":iteration,"polygons":count})
-                                        );
-                                    }
-                                    #[cfg(test)]
-                                    if let Some((normal, plane, witness, is_arm)) = rejected_plane {
-                                        eprintln!(
-                                            "infeasible face diagnostics: {}",
-                                            serde_json::json!({
-                                                "context":audit_context(),"layer":if support.inner.is_some(){"mantle"}else{"main"},"rotation":rotation.to_array(),
-                                                "face":face,"row":row,"column":column,"iteration":iteration,
-                                                "source_mode":if source_filter.is_some(){"separate_source_planes"}else{"merged_plane"},"evaluated_source":source_filter.map(|s|s.name()),
-                                                "normal":normal.to_array(),"plane":plane,"support_point":witness.to_array(),
-                                                "source":is_arm.name(),"collar_deficit":best_anchor_deficit,
-                                                "face_reference":vertices.map(|p|p.to_array()),
-                                                "face_budget_endpoints":endpoints.map(|p|p.to_array()),
-                                                "face_axes":face.map(|i|axes[i].to_array()),"face_budgets":face.map(|i|budgets[i]),
-                                                "face_radial_limits":face.map(|i|support.radial_limits.and_then(|limits|limits.get(i)).copied()),
-                                                "collar_ceiling":collar_ceiling,"required_clearance":LAYER_GAP+THICKNESS,
-                                                "authored_plane_probe": authored_normal.map(|n| serde_json::json!({
-                                                    "normal": n.to_array(), "plane": authored_support.0 + LAYER_GAP + THICKNESS,
-                                                    "support_point": authored_support.1.to_array(), "source":authored_support.2.name(),
-                                                    "axis_admissible":face.iter().all(|&i|n.dot(axes[i])>1e-6),
-                                                    "predicted_heights":face.map(|i| if n.dot(axes[i])>1e-6 {
-                                                        Some(reference[i].y + axes[i].y * (authored_support.0 + LAYER_GAP + THICKNESS - n.dot(reference[i])).max(0.0)/n.dot(axes[i]))
-                                                    } else {None})
-                                                }))
-                                            })
-                                        );
-                                    }
-                                    return Err(RadialFitFailure {
-                                        row,
-                                        column,
-                                        reason: "no separating plane preserves bounded collar attachment",
-                                        detail: [best_anchor_deficit, low, high],
-                                    });
-                                };
-                                Ok(FaceOutcome::Fit {
-                                    shifts,
-                                    planes: [winning_plane; 3],
-                                    plane_count: 1,
-                                })
-                            };
-                        let outcome = if support.inner.is_some() && support.head.is_some() {
-                            // A mantle may pass between the head and inner cloth.
-                            // Each source needs a separate separating plane, but all
-                            // planes use the SAME frozen vertex axes and swept domains.
-                            // Nonnegative shared maxima therefore preserve every plane.
-                            let mut combined = [0.0f32; 3];
-                            let mut planes = [None; 3];
-                            let mut plane_count = 0;
-                            for source in [
-                                SupportSource::Inner,
-                                SupportSource::Arms,
-                                SupportSource::Head,
-                            ] {
-                                if let FaceOutcome::Fit {
-                                    shifts,
-                                    planes: selected,
-                                    plane_count: count,
-                                } = evaluate(work, Some(source))?
-                                {
-                                    plane_count += count;
-                                    for j in 0..3 {
-                                        if planes[j].is_none() || shifts[j] > combined[j] {
-                                            planes[j] = Some(selected[j]);
-                                        }
-                                        combined[j] = combined[j].max(shifts[j]);
-                                    }
-                                }
-                            }
-                            if plane_count == 0 {
-                                FaceOutcome::Empty
-                            } else {
-                                FaceOutcome::Fit {
-                                    shifts: combined,
-                                    planes: planes.map(Option::unwrap),
-                                    plane_count,
-                                }
-                            }
-                        } else {
-                            evaluate(work, None)?
-                        };
-                        if cacheable {
-                            face_cache[cache_index] = Some((domain_key, outcome));
-                        }
-                        outcome
-                    };
-                    let FaceOutcome::Fit {
-                        shifts,
-                        planes: winning_planes,
-                        plane_count,
-                    } = outcome
-                    else {
-                        continue;
-                    };
-                    #[cfg(test)]
-                    if row == 0 {
-                        let (j, &vertex) = face
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, i)| **i <= COLUMNS)
-                            .max_by(|(a, &ia), (b, &ib)| {
-                                (reference[ia].y + shifts[*a] * axes[ia].y)
-                                    .total_cmp(&(reference[ib].y + shifts[*b] * axes[ib].y))
-                            })
-                            .unwrap();
-                        let winning_plane = winning_planes[j];
-                        let peak = reference[vertex].y + shifts[j] * axes[vertex].y;
-                        if peak > collar_ceiling - 0.01
-                            && collar_trace.as_ref().is_none_or(|(old, _)| peak > *old)
-                        {
-                            let collar_cost = face
-                                .iter()
-                                .zip(shifts)
-                                .filter(|(i, _)| **i <= COLUMNS)
-                                .map(|(_, s)| s * s)
-                                .sum::<f32>();
-                            let radial_cost = face
-                                .iter()
-                                .zip(shifts)
-                                .filter(|(i, _)| **i > COLUMNS)
-                                .map(|(_, s)| s * s)
-                                .sum::<f32>();
-                            collar_trace = Some((
+            let [low, high, radial_limit] = slot.bounds;
+            let outcome = slot.take(work)?;
+            #[cfg(test)]
+            let vertices = face.map(|i| reference[i]);
+            #[cfg(test)]
+            let endpoints = face.map(|i| reference[i] + axes[i] * budgets[i]);
+            let FaceOutcome::Fit {
+                shifts,
+                planes: winning_planes,
+                plane_count,
+            } = outcome
+            else {
+                continue;
+            };
+            #[cfg(test)]
+            if row == 0 {
+                let (j, &vertex) = face
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| **i <= COLUMNS)
+                    .max_by(|(a, &ia), (b, &ib)| {
+                        (reference[ia].y + shifts[*a] * axes[ia].y)
+                            .total_cmp(&(reference[ib].y + shifts[*b] * axes[ib].y))
+                    })
+                    .unwrap();
+                let winning_plane = winning_planes[j];
+                let peak = reference[vertex].y + shifts[j] * axes[vertex].y;
+                if peak > collar_ceiling - 0.01
+                    && collar_trace.as_ref().is_none_or(|(old, _)| peak > *old)
+                {
+                    let collar_cost = face
+                        .iter()
+                        .zip(shifts)
+                        .filter(|(i, _)| **i <= COLUMNS)
+                        .map(|(_, s)| s * s)
+                        .sum::<f32>();
+                    let radial_cost = face
+                        .iter()
+                        .zip(shifts)
+                        .filter(|(i, _)| **i > COLUMNS)
+                        .map(|(_, s)| s * s)
+                        .sum::<f32>();
+                    collar_trace = Some((
                                 peak,
                                 format!(
                                     "collar solve vertex={vertex} row={row} column={column} iteration={iteration} reference_y={} final_y={peak} normal={:?} plane={} collar_cost={collar_cost} radial_cost={radial_cost}",
                                     reference[vertex].y, winning_plane.0, winning_plane.1
                                 ),
                             ));
-                        }
-                    }
-                    for ((i, shift), winning_plane) in
-                        face.into_iter().zip(shifts).zip(winning_planes)
-                    {
-                        #[cfg(test)]
-                        if work.owned_band_probe.is_some_and(|probe| {
-                            i / (COLUMNS + 1) == probe.pinned_row && shift > 0.0
-                        }) {
-                            work.rejected_boundary_travel = Some(serde_json::json!({
-                                "vertex":i, "face":face, "iteration":iteration,
-                                "requested_travel":shift, "source":winning_plane.3.name(),
-                                "normal":winning_plane.0.to_array(), "plane":winning_plane.1,
-                                "support_point":winning_plane.2.to_array(),
-                                "reference":reference[i].to_array(), "axis":axes[i].to_array(),
-                                "proposed":(reference[i] + axes[i] * shift).to_array(),
-                                "face_reference":vertices.map(|p|p.to_array()),
-                                "face_budget_endpoints":endpoints.map(|p|p.to_array()),
-                                "certified_plane_count":plane_count,
-                            }));
-                            return Err(RadialFitFailure {
-                                row,
-                                column,
-                                reason:
-                                    "diagnostic owned-band solve requires pinned boundary travel",
-                                detail: [i as f32, shift, axes[i].length()],
-                            });
-                        }
-                        #[cfg(test)]
-                        if shift > travels[i]
-                            && std::env::var("TOR_CLOAK_VERTEX_AUDIT")
-                                .ok()
-                                .and_then(|v| v.parse::<usize>().ok())
-                                == Some(i)
-                        {
-                            eprintln!(
-                                "attachment shared vertex constraint: {}",
-                                serde_json::json!({
-                                    "context": audit_context(), "vertex": i, "face": face,
-                                    "iteration": iteration, "shift": shift,
-                                    "previous_shift": travels[i], "source": winning_plane.3.name(),
-                                    "normal": winning_plane.0.to_array(), "plane": winning_plane.1,
-                                    "witness": winning_plane.2.to_array(),
-                                    "face_reference": vertices.map(|p| p.to_array()),
-                                    "face_budget_endpoints": endpoints.map(|p| p.to_array()),
-                                    "face_axes": face.map(|v| axes[v].to_array()),
-                                })
-                            );
-                        }
-                        travels[i] = travels[i].max(shift);
-                        if axes[i].with_y(0.0).length_squared() > 0.0
-                            && shift > 0.0
-                            && radial_trace.as_ref().is_none_or(|(old, _)| shift > *old)
-                        {
-                            radial_trace = Some((
-                                shift,
-                                (
-                                    i,
-                                    row,
-                                    column,
-                                    face,
-                                    winning_plane,
-                                    plane_count,
-                                    low,
-                                    high,
-                                    radial_limit,
-                                    iteration,
-                                ),
-                            ));
-                        }
-                    }
+                }
+            }
+            for ((i, shift), winning_plane) in face.into_iter().zip(shifts).zip(winning_planes) {
+                #[cfg(test)]
+                if work
+                    .owned_band_probe
+                    .is_some_and(|probe| i / (COLUMNS + 1) == probe.pinned_row && shift > 0.0)
+                {
+                    work.rejected_boundary_travel = Some(serde_json::json!({
+                        "vertex":i, "face":face, "iteration":iteration,
+                        "requested_travel":shift, "source":winning_plane.3.name(),
+                        "normal":winning_plane.0.to_array(), "plane":winning_plane.1,
+                        "support_point":winning_plane.2.to_array(),
+                        "reference":reference[i].to_array(), "axis":axes[i].to_array(),
+                        "proposed":(reference[i] + axes[i] * shift).to_array(),
+                        "face_reference":vertices.map(|p|p.to_array()),
+                        "face_budget_endpoints":endpoints.map(|p|p.to_array()),
+                        "certified_plane_count":plane_count,
+                    }));
+                    return Err(RadialFitFailure {
+                        row,
+                        column,
+                        reason: "diagnostic owned-band solve requires pinned boundary travel",
+                        detail: [i as f32, shift, axes[i].length()],
+                    });
+                }
+                #[cfg(test)]
+                if shift > travels[i]
+                    && std::env::var("TOR_CLOAK_VERTEX_AUDIT")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        == Some(i)
+                {
+                    eprintln!(
+                        "attachment shared vertex constraint: {}",
+                        serde_json::json!({
+                            "context": audit_context(), "vertex": i, "face": face,
+                            "iteration": iteration, "shift": shift,
+                            "previous_shift": travels[i], "source": winning_plane.3.name(),
+                            "normal": winning_plane.0.to_array(), "plane": winning_plane.1,
+                            "witness": winning_plane.2.to_array(),
+                            "face_reference": vertices.map(|p| p.to_array()),
+                            "face_budget_endpoints": endpoints.map(|p| p.to_array()),
+                            "face_axes": face.map(|v| axes[v].to_array()),
+                        })
+                    );
+                }
+                travels[i] = travels[i].max(shift);
+                if axes[i].with_y(0.0).length_squared() > 0.0
+                    && shift > 0.0
+                    && radial_trace.as_ref().is_none_or(|(old, _)| shift > *old)
+                {
+                    radial_trace = Some((
+                        shift,
+                        (
+                            i,
+                            row,
+                            column,
+                            face,
+                            winning_plane,
+                            plane_count,
+                            low,
+                            high,
+                            radial_limit,
+                            iteration,
+                        ),
+                    ));
                 }
             }
         }
@@ -3782,7 +3604,12 @@ fn fit_radial_faces_impl(
         }
         for (i, (budget, &travel)) in budgets.iter_mut().zip(&travels).enumerate() {
             if travel > *budget {
-                *budget = if i <= COLUMNS && axes[i].y > 0.0 {
+                *budget = if support.head.is_some() && i < 2 * (COLUMNS + 1) {
+                    // The cloth sits between the inner layer and the jaw.
+                    // A speculative extra thickness can reach into the head
+                    // even when the certified movement itself stays clear.
+                    travel
+                } else if i <= COLUMNS && axes[i].y > 0.0 {
                     (travel + THICKNESS)
                         .min((collar_ceiling - reference[i].y).max(0.0) / axes[i].y)
                         .max(travel)
@@ -4848,16 +4675,17 @@ pub(super) fn place_layers(
                 }
                 freeze_mantle_attachment_profile(&mut contact_profile);
             }
-            fit_radial_supports_traced(
+            fit_mantle_layers(
                 &mut candidate,
                 rot,
                 FaceSupport {
                     inner: Some(&support),
                     arms: cloak.arm_surface.as_deref(),
                     head: cloak.head_surface.as_deref(),
-                    profile: Some(&contact_profile),
+                    profile: None,
                     radial_limits: limits.as_ref().map(|v| v.as_slice()),
                 },
+                &mut contact_profile,
                 &mut cloak.contact_radial_trace,
             )?;
             if let Some(widths) = &cloak.attachment_limits {
@@ -5024,39 +4852,146 @@ mod tests {
         points.iter().map(|p| Vec3::from_array(*p)).collect()
     }
 
-    fn rendered_head_surface(world: &World, rig: &Rig, meshes: &Assets<Mesh>) -> LayerSurface {
+    /// Walk the emitted meshes independently of contact extraction. The
+    /// swinging locks follow their own rig. Keep the fitted scalp, ears,
+    /// accessories and every other rigid descendant in the head check.
+    fn rendered_head_parts(
+        world: &World,
+        rig: &Rig,
+        meshes: &Assets<Mesh>,
+    ) -> (LayerSurface, Vec<[Vec3; 3]>) {
         let head = rig.joint(J::Head).expect("head joint");
         let frame = world.get::<Transform>(head).unwrap().compute_affine();
-        let mut stack = vec![(head, frame)];
-        let mut triangles = Vec::new();
-        while let Some((entity, to_torso)) = stack.pop() {
+        let mut stack = vec![(head, frame, false)];
+        let mut rigid = Vec::new();
+        let mut loose = Vec::new();
+        while let Some((entity, to_torso, hanging)) = stack.pop() {
             if let Some(mesh) = world.get::<Mesh3d>(entity).and_then(|m| meshes.get(&m.0)) {
                 let vertices = positions(mesh);
-                if let Some(indices) = mesh.indices() {
-                    let indices: Vec<_> = indices.iter().collect();
-                    triangles.extend(
-                        indices
-                            .as_chunks::<3>()
-                            .0
-                            .iter()
-                            .map(|face| face.map(|i| to_torso.transform_point3(vertices[i]))),
-                    );
-                }
+                let indices: Vec<_> = mesh
+                    .indices()
+                    .map(|i| i.iter().collect())
+                    .unwrap_or_else(|| (0..vertices.len()).collect());
+                let triangles = if hanging { &mut loose } else { &mut rigid };
+                triangles.extend(
+                    indices
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|face| face.map(|i| to_torso.transform_point3(vertices[i]))),
+                );
             }
             if let Some(children) = world.get::<Children>(entity) {
                 for child in children.iter() {
                     let local = world
                         .get::<Transform>(child)
                         .map_or(Affine3A::IDENTITY, |t| t.compute_affine());
-                    stack.push((child, to_torso * local));
+                    let hair = rig.hair.as_ref().is_some_and(|h| h.entity == child);
+                    stack.push((child, to_torso * local, hanging || hair));
                 }
             }
         }
-        assert!(
-            !triangles.is_empty(),
-            "actual head/neck meshes must be present"
-        );
-        LayerSurface::from_triangles(triangles)
+        assert!(!rigid.is_empty(), "actual head/neck meshes must be present");
+        if !rig.cloth_head_contacts.is_empty() {
+            assert_eq!(
+                rigid.len(),
+                rig.cloth_head_contacts
+                    .iter()
+                    .map(|p| p.retained_triangle_count())
+                    .sum::<usize>()
+            );
+        }
+        (LayerSurface::from_triangles(rigid), loose)
+    }
+
+    #[test]
+    fn layered_cape_has_one_yoke_and_a_closed_lining_on_both_panels() {
+        let mut equipment = Equipment::default();
+        equipment.select("plate-mail").unwrap();
+        equipment.select("ornamental-cope").unwrap();
+        let look = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()))
+            .equipped(equipment);
+        let (_, rig, _, meshes) = super::super::rogue_tests::spawn_wrapped(&look);
+        assert_eq!(rig.cloaks.len(), 2);
+        for cloak in &rig.cloaks {
+            let indices: Vec<_> = meshes
+                .get(&cloak.mesh)
+                .unwrap()
+                .indices()
+                .unwrap()
+                .iter()
+                .collect();
+            let first = if cloak.inner_layer.is_some() {
+                0
+            } else {
+                YOKE_ROWS - 2
+            };
+            assert_eq!(
+                indices.iter().map(|i| i % GRID).min(),
+                Some(index(first, 0))
+            );
+            let mut edges = std::collections::HashMap::new();
+            for &[a, b, c] in indices.as_chunks::<3>().0 {
+                for (u, v) in [(a, b), (b, c), (c, a)] {
+                    *edges.entry((u.min(v), u.max(v))).or_insert(0) += 1;
+                }
+            }
+            assert!(edges.values().all(|&uses| uses == 2));
+        }
+    }
+
+    #[test]
+    fn tied_tail_is_a_separate_hair_mesh_without_removing_the_rigid_head() {
+        let mut equipment = Equipment::default();
+        equipment.select("leather-cloak").unwrap();
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            17,
+            Some(Variant {
+                woman: false,
+                hair: 4,
+                ..default()
+            }),
+        )
+        .equipped(equipment);
+        let (world, rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (head, tail) = rendered_head_parts(&world, &rig, &meshes);
+        assert!(!tail.is_empty() && tail.len() < head.triangles.len());
+        assert!(tail.iter().flatten().any(|v| v.y < anatomy::NECK_SEAT));
+        assert!(tail
+            .iter()
+            .flatten()
+            .any(|v| v.y > anatomy::NECK_SEAT + 0.15));
+    }
+
+    #[test]
+    fn independent_head_clearance_keeps_the_scalp_and_separates_swinging_locks() {
+        let mut equipment = Equipment::default();
+        equipment.select("plate-mail").unwrap();
+        equipment.select("ornamental-cope").unwrap();
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            17,
+            Some(Variant {
+                woman: true,
+                build: 2,
+                ..default()
+            }),
+        )
+        .equipped(equipment);
+        let (world, rig, _, meshes) = super::super::rogue_tests::spawn_wrapped(&look);
+        let hair = rig.hair.as_ref().expect("loose hair fixture");
+        assert!(rig
+            .drapes
+            .iter()
+            .any(|(e, d)| *e == hair.entity && matches!(d, Drape::Hair)));
+        let (head, locks) = rendered_head_parts(&world, &rig, &meshes);
+        assert!(!locks.is_empty() && !rig.cloth_head_contacts.is_empty());
+        let p = Vec3::new(-0.103242785, 0.6033572, 0.1313267);
+        let rigid = rendered_clearance_checked(&head, p, true);
+        let loose = rendered_clearance_checked(&LayerSurface::from_triangles(locks), p, true);
+        eprintln!("cope clearance at previous failure: rigid={rigid} hair={loose}");
+        assert!(rigid > 0.001);
     }
 
     fn assert_supported_attachment_clear(
@@ -6348,6 +6283,7 @@ mod tests {
             true,
         );
         assert!(success && cached.rounds >= 2);
+        assert!(cached.roof_hits > 0);
         assert!(cached.membership_hits > 0);
         assert!(
             cached.membership_calls < uncached.membership_calls,
@@ -6733,7 +6669,7 @@ mod tests {
         equipment.select("hooded-cloak").unwrap();
         let look = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()))
             .equipped(equipment);
-        let (mut world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (mut world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_wrapped(&look);
         place_layers(&mut rig.cloaks, |_| Some(Quat::IDENTITY), &mut meshes);
         for cloak in &rig.cloaks {
             let (cached, uncached, success) = assert_face_cache_equivalent(
@@ -6743,6 +6679,10 @@ mod tests {
                     .with_profile(&cloak.shoulder_profile),
             );
             assert!(success);
+            assert!(
+                cached.projections * 2 < uncached.projections,
+                "shared support vertices should avoid most projections"
+            );
             // An already clear pose may finish in one round; the synthetic
             // growth fixture independently requires strict clip/work savings.
             if cached.rounds > 1 {
@@ -6770,6 +6710,10 @@ mod tests {
                     .with_profile(&cloak.shoulder_profile),
             );
             assert!(success);
+            assert!(
+                cached.projections * 2 < uncached.projections,
+                "shared support vertices should avoid most projections"
+            );
             // An already clear pose may finish in one round; the synthetic
             // growth fixture independently requires strict clip/work savings.
             if cached.rounds > 1 {
@@ -6837,6 +6781,42 @@ mod tests {
         ];
         assert!(clipped_support(obstacle, Vec3::Y, &[(Vec3::NEG_Y, -initial.1)]).is_none());
         assert!(clipped_support(obstacle, Vec3::Y, &[(Vec3::NEG_Y, -grown.1)]).is_some());
+    }
+
+    #[test]
+    fn bounded_body_march_matches_every_step_at_the_contact_and_skips_remote_queries() {
+        use std::cell::Cell;
+        let mut body = crate::sdf::Sculpt::default();
+        body.add(
+            crate::sdf::Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.22, 0.45, 0.16)),
+            0.0,
+        );
+        let bounds = body.sublevel_bounds(LAYER_GAP + 0.010 + MAX_BODY_STEP);
+        let old = Cell::new(0);
+        let new = Cell::new(0);
+        for axis in [
+            Vec3::X,
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::new(-0.2, 0.7, 0.5).normalize(),
+        ] {
+            for i in 0..30 {
+                let at = Vec3::new(0.005, 0.02, -0.01) * i as f32;
+                let expected = fit_profile_body(at, axis, &|p| {
+                    old.set(old.get() + 1);
+                    body.distance(p)
+                });
+                let fitted = fit_body_in_box(at, axis, bounds, &|p| {
+                    new.set(new.get() + 1);
+                    body.distance(p)
+                });
+                assert_eq!(
+                    expected.to_array().map(f32::to_bits),
+                    fitted.to_array().map(f32::to_bits)
+                );
+            }
+        }
+        assert!(new.get() * 3 < old.get());
     }
 
     #[test]
@@ -7170,7 +7150,7 @@ mod tests {
             Vec3::new(0.05, 0.565, 0.10),
             Vec3::new(0.0, 0.60, 0.20),
         ];
-        let normals = face_normals(Vec3::Z, 1.0);
+        let normals = face_normals(Vec3::Z, 1.0, Vec3::ZERO);
         let candidate = normals
             .into_iter()
             .filter(|n| n.y > 1e-6)
@@ -7565,7 +7545,7 @@ mod tests {
     fn main_and_mantle_share_real_geometry_and_unchanged_pose_cache() {
         let mut equipment = Equipment::default();
         equipment.select("leather-cloak").unwrap();
-        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_one(
+        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_wrapped(
             &Look::of(CreatureModel::Human, 18).equipped(equipment),
         );
         assert_eq!(rig.cloaks.len(), 2);
@@ -7793,8 +7773,53 @@ mod tests {
                 }
             }
         }
-        assert_eq!(MAX_CONTACT_PLANES, 46);
-        assert_eq!(MAX_CLIPPED_VERTICES, 49);
+        assert_eq!(MAX_CONTACT_PLANES, 47);
+        assert_eq!(MAX_CLIPPED_VERTICES, 50);
+    }
+
+    #[test]
+    fn side_support_can_clear_a_fixed_neck_during_a_strike() {
+        let collar = Vec3::new(-0.112427615, 0.597, 0.081101924);
+        let shoulder = Vec3::new(-0.15217629, 0.61033744, 0.03932798);
+        let edge = Vec3::new(-0.16626589, 0.585, 0.03695377);
+        let radial = collar.with_y(0.0).normalize();
+        assert!(collar_planes(radial).any(|n| {
+            let plane = n.dot(edge) + LAYER_GAP + THICKNESS;
+            n.dot(radial) > 1e-6
+                && n.dot(collar) >= plane
+                && n.dot(shoulder + Vec3::Y * 0.006) >= plane
+        }));
+    }
+
+    #[test]
+    fn twisted_collar_keeps_the_authored_tangential_support_direction() {
+        let n = Vec3::new(-0.38, 0.71, 0.59).normalize();
+        let horizontal = Vec3::new(-0.92, 0.0, 0.4).normalize();
+        for winding in [n, -n] {
+            let normals = face_normals(horizontal, n.y / horizontal.dot(n), winding);
+            assert!(normals.contains(&n));
+            assert!(normals.iter().all(|v| (v.length() - 1.0).abs() < 1e-6));
+        }
+    }
+
+    #[test]
+    fn elevated_head_corner_stays_outside_the_collar_until_the_sweep_reaches_it() {
+        // Leather mantle on a shirt, face [4, 53, 52]. The head point was
+        // previously included even though it is outside the rounded sweep.
+        let vertices = [
+            Vec3::new(-0.11990552, 0.597, 0.05461809),
+            Vec3::new(-0.15003216, 0.6055989, 0.05523804),
+            Vec3::new(-0.1429183, 0.60868466, 0.067808),
+        ];
+        let head = Vec3::new(-0.09510033, 0.6317731, 0.06961313);
+        let prism = [(Vec3::X, -1.0); 5];
+        let initial = arm_contact_planes(vertices, vertices, &prism);
+        assert!(initial.iter().any(|(n, h)| n.dot(head) < *h - 0.001));
+        let mut raised = vertices;
+        raised[0].y = head.y;
+        let expanded = arm_contact_planes(vertices, raised, &prism);
+        assert!(head.distance(raised[0]) < LAYER_GAP + THICKNESS);
+        assert!(expanded.iter().all(|(n, h)| n.dot(head) >= *h));
     }
 
     #[test]
@@ -7911,6 +7936,27 @@ mod tests {
     }
 
     #[test]
+    fn reused_clip_buffer_handles_inside_crossing_and_rejected_triangles() {
+        let mut buffer = [Vec3::NAN; MAX_CLIPPED_VERTICES];
+        let triangle = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let planes = [(Vec3::Z, 0.0), (Vec3::NEG_X, -0.5), (Vec3::NEG_Y, -0.75)];
+        assert_eq!(clip_into(triangle, &planes, &mut buffer), Some(5));
+        assert_eq!(
+            &buffer[..5],
+            &[
+                Vec3::ZERO,
+                Vec3::X * 0.5,
+                Vec3::new(0.5, 0.5, 0.0),
+                Vec3::new(0.25, 0.75, 0.0),
+                Vec3::Y * 0.75
+            ]
+        );
+        assert_eq!(clip_into(triangle, &[(Vec3::X, 2.0)], &mut buffer), None);
+        assert_eq!(clip_into(triangle, &planes[..1], &mut buffer), Some(3));
+        assert_eq!(&buffer[..3], &triangle);
+    }
+
+    #[test]
     fn fixed_clipper_accepts_three_four_and_five_plane_footprints() {
         let triangle = [
             Vec3::new(-1.0, 0.2, -1.0),
@@ -7966,6 +8012,12 @@ mod tests {
         let (actual, count) = clipped_polygon(triangle, &planes).unwrap();
         assert_eq!(count, MAX_CONTACT_PLANES);
         assert_eq!(count, expected.len());
+        for (point, expected) in actual[..count].iter().zip(&expected) {
+            assert_eq!(
+                point.to_array().map(f32::to_bits),
+                expected.to_array().map(f32::to_bits)
+            );
+        }
         let expected_height = expected
             .iter()
             .map(|p| p.y)
@@ -8283,7 +8335,7 @@ mod tests {
             equipment.select(armor).unwrap();
             equipment.select(name).unwrap();
             let (_, mut rig, _, mut meshes) =
-                super::super::rogue_tests::spawn_one(&look.equipped(equipment));
+                super::super::rogue_tests::spawn_wrapped(&look.equipped(equipment));
             let spawned_peaks: Vec<_> = rig
                 .cloaks
                 .iter()
@@ -8328,7 +8380,7 @@ mod tests {
                         cloak.points[index(0, column)] + Vec3::new(0.0, 0.53, -0.15);
                     assert!(
                         (final_attachment.with_y(0.0) - attachment.with_y(0.0)).length() < 1e-6,
-                        "{name}: neck attachment must retain its body-fitted opening"
+                        "{name}: neck attachment must retain its body-fitted opening at {column}: {attachment:?} -> {final_attachment:?}"
                     );
                     let collar_limit = 0.565 + 2.0 * (LAYER_GAP + THICKNESS + ROOF_SLOPE_SLACK);
                     assert!(
@@ -8501,6 +8553,14 @@ mod tests {
             release_front(left, 7, 0, opening, FreeEdges::default()),
             left
         );
+        let raised = FreeEdges {
+            strength: [1.0, 0.0],
+            angles: [PI * 0.68; 2],
+        };
+        assert_eq!(release_front(left, 1, 0, opening, raised), left);
+        let partial = release_front(left, 2, 0, opening, raised);
+        let full = release_front(left, YOKE_ROWS, 0, opening, raised);
+        assert!(left.z > partial.z && partial.z > full.z);
         let released = release_front(
             left,
             7,
@@ -8519,6 +8579,90 @@ mod tests {
         // Quat-vector multiplication reconstructs all components; even a
         // pure Y rotation may round the unchanged Y coordinate by one ULP.
         assert!((released.y - left.y).abs() <= 4.0 * f32::EPSILON * left.y.abs().max(1.0));
+    }
+
+    #[test]
+    fn containment_skips_the_gap_between_posed_solids_but_keeps_seams() {
+        use super::super::visual_contact::PosedTriangles;
+        let shape = Arc::new(rounded_cap());
+        let part = |x| {
+            PosedTriangles::new(
+                shape.clone(),
+                Affine3A::from_scale_rotation_translation(
+                    Vec3::new(1.4, 0.7, 0.9),
+                    Quat::from_rotation_y(x),
+                    Vec3::X * x,
+                ),
+            )
+        };
+        let surface = ContactSurface::new(vec![part(-0.5), part(0.5)]).surface();
+        let combined = LayerSurface::from_triangles(surface.triangles.clone());
+        assert!(combined.within_part_bounds(Vec3::ZERO));
+        assert!(!surface.within_part_bounds(Vec3::ZERO));
+        for &root in &surface.part_roots {
+            let edge = surface.tree[root].high;
+            assert!(surface.within_part_bounds(edge + Vec3::splat(0.000005)));
+        }
+        for x in [-0.5, -0.45, 0.0, 0.45, 0.5] {
+            let p = Vec3::X * x;
+            assert_eq!(surface.containing_components(p).is_empty(), x == 0.0);
+            assert_eq!(
+                surface.outside_point(p, Vec3::Z),
+                combined.outside_point(p, Vec3::Z)
+            );
+        }
+    }
+
+    #[test]
+    fn reused_partition_tracks_each_scaled_joint_against_exhaustive_triangles() {
+        use super::super::visual_contact::PosedTriangles;
+        let mut part = PosedTriangles::new(Arc::new(rounded_cap()), Affine3A::IDENTITY);
+        let empty = PosedTriangles::new(Arc::new(Vec::new()), Affine3A::IDENTITY);
+        let fixed = part.clone();
+        let mut expected_order = None;
+        for x in [-0.5, 0.45, 0.0] {
+            part.transform = Affine3A::from_scale_rotation_translation(
+                Vec3::new(1.4, 0.7, 0.9),
+                Quat::from_rotation_y(3.2 * x),
+                Vec3::new(x, 0.02, 0.0),
+            );
+            let contact = ContactSurface::new(vec![fixed.clone(), empty.clone(), part.clone()]);
+            let surface = contact.surface();
+            assert_eq!(surface.triangles.len(), 2 * fixed.triangles.len());
+            assert_eq!(
+                surface.clipped_candidates(&[]).count(),
+                surface.triangles.len()
+            );
+            assert_eq!(
+                &surface.tree_ids,
+                expected_order.get_or_insert_with(|| surface.tree_ids.clone())
+            );
+            for n in [Vec3::X, Vec3::NEG_X, Vec3::new(0.4, 0.6, -0.8).normalize()] {
+                for d in [-0.2, 0.0, 0.35] {
+                    let planes = [(n, d), (Vec3::Y, -0.03)];
+                    let mut expected: Vec<_> = surface
+                        .triangles
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(id, &t)| clipped_polygon(t, &planes).map(|_| id))
+                        .collect();
+                    let mut actual: Vec<_> = surface
+                        .clipped_candidates(&planes)
+                        .filter_map(|t| {
+                            clipped_polygon(*t, &planes)?;
+                            Some(
+                                (std::ptr::from_ref(t) as usize
+                                    - surface.triangles.as_ptr() as usize)
+                                    / std::mem::size_of::<[Vec3; 3]>(),
+                            )
+                        })
+                        .collect();
+                    expected.sort_unstable();
+                    actual.sort_unstable();
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
     }
 
     #[test]
@@ -8639,7 +8783,7 @@ mod tests {
             Mesh::ATTRIBUTE_POSITION,
             triangle.map(|p| (p - offset).to_array()).to_vec(),
         )
-        .with_inserted_indices(Indices::U32(vec![0, 1, 2]));
+        .with_inserted_indices(bevy::render::mesh::Indices::U32(vec![0, 1, 2]));
         let support = LayerSurface::new(&mesh, Quat::IDENTITY);
         let origin = Vec3::Y * 0.35;
         for x in [0.0, 0.0125] {
@@ -8693,7 +8837,7 @@ mod tests {
     #[test]
     fn study_capes_add_complete_hand_contact_chains_without_changing_legacy_profiles() {
         let base = Look::of(CreatureModel::Human, 17);
-        let (_, native, _, _) = super::super::rogue_tests::spawn_one(&base);
+        let (_, native, _, _) = super::super::rogue_tests::spawn_wrapped(&base);
         assert!(
             native
                 .visual_contacts
@@ -8705,7 +8849,7 @@ mod tests {
             let mut equipment = Equipment::default();
             equipment.select(name).unwrap();
             let (_, mut rig, _, _) =
-                super::super::rogue_tests::spawn_one(&base.clone().equipped(equipment));
+                super::super::rogue_tests::spawn_wrapped(&base.clone().equipped(equipment));
             assert_eq!(
                 rig.visual_contacts.len(),
                 native.visual_contacts.len() + added
@@ -8758,7 +8902,7 @@ mod tests {
             let _stage = AuditContextGuard::enter(
                 serde_json::json!({"actor":name,"fixture":"captured_tick_93","stage":"spawn"}),
             );
-            let (mut world, mut rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+            let (mut world, mut rig, _, meshes) = super::super::rogue_tests::spawn_wrapped(&look);
             for cloak in &mut rig.cloaks {
                 cloak.audit_context = serde_json::json!({"actor":name,"fixture":"captured_tick_93","stage":"pose","tick":93});
             }
@@ -8790,7 +8934,7 @@ mod tests {
                 "must reproduce the captured rearward wind-up, not a forward strike: {hand:?}"
             );
             let meshes = world.resource::<Assets<Mesh>>();
-            let head_surface = rendered_head_surface(&world, rig, meshes);
+            let (head_surface, _) = rendered_head_parts(&world, rig, meshes);
             for cloak in &rig.cloaks {
                 eprintln!(
                     "tick93 cloth diagnostics: {}",
@@ -8854,7 +8998,7 @@ mod tests {
         equipment.select("leather-cloak").unwrap();
         let look = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()))
             .equipped(equipment);
-        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_one(&look);
+        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_wrapped(&look);
         let posed = Arc::new(ContactSurface::new(
             super::super::visual_contact::posed_triangles(&rig.cloth_head_contacts, |joint| {
                 Some(Affine3A::from_rotation_translation(
@@ -8896,8 +9040,8 @@ mod tests {
         let _stage = AuditContextGuard::enter(
             serde_json::json!({"actor":"ornamental-cope+plate-mail","fixture":"posed_cope","stage":"spawn"}),
         );
-        let (world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
-        let head_surface = rendered_head_surface(&world, &rig, &meshes);
+        let (world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_wrapped(&look);
+        let (head_surface, _) = rendered_head_parts(&world, &rig, &meshes);
         assert_eq!(
             rig.visual_contacts.len(),
             6,
@@ -9101,7 +9245,7 @@ mod tests {
             let mut equipment = Equipment::default();
             equipment.select(name).unwrap();
             let (_, mut rig, _, mut meshes) =
-                super::super::rogue_tests::spawn_one(&look.equipped(equipment));
+                super::super::rogue_tests::spawn_wrapped(&look.equipped(equipment));
             assert_eq!(rig.cloaks.len(), 2);
             let inner = rig.cloaks[0].entity;
             assert_eq!(rig.cloaks[1].inner_layer, Some(inner));
@@ -9343,6 +9487,39 @@ mod tests {
     }
 
     #[test]
+    fn idle_cape_checks_accumulated_displacement_and_preserves_row_motion() {
+        let look = Look::of(CreatureModel::Vampire, 9);
+        let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+        let cape = &mut rig.cloaks[0];
+        cape.invalidate();
+        assert!(!cape.can_reuse_idle(Quat::IDENTITY));
+        place(cape, Quat::IDENTITY, &mut meshes);
+        let published = positions(meshes.get(&cape.mesh).unwrap());
+        let step = |n: usize| Quat::from_rotation_x(n as f32 * 0.001);
+        assert!(cape.can_reuse_idle(step(1)));
+        let due = (2..=24)
+            .find(|&n| !cape.can_reuse_idle(step(n)))
+            .expect("slow motion accumulated");
+        assert_eq!(published, positions(meshes.get(&cape.mesh).unwrap()));
+        assert_eq!(cape.last_rotation, Some(Quat::IDENTITY));
+        let rotation = step(due);
+        place(cape, rotation, &mut meshes);
+        assert_ne!(published, positions(meshes.get(&cape.mesh).unwrap()));
+        assert!(cape.can_reuse_idle(rotation));
+        for (i, &point) in cape.points.iter().enumerate() {
+            let bound = cape.bindings[i / (COLUMNS + 1)].evaluate(|&give| {
+                rotation.inverse() * Quat::IDENTITY.slerp(rotation, give) * cape.rest[i]
+            });
+            assert_eq!(point, bound);
+        }
+        cape.inner_layer = Some(cape.entity);
+        assert!(!cape.can_reuse_idle(rotation));
+        cape.inner_layer = None;
+        cape.support = Some(crate::sdf::Sculpt::default());
+        assert!(!cape.can_reuse_idle(rotation));
+    }
+
+    #[test]
     fn shoulder_rows_stay_attached_and_motion_changes_only_the_wearers_mesh() {
         for (ragged, armored) in [(false, false), (true, false), (false, true)] {
             for woman in [false, true] {
@@ -9429,6 +9606,12 @@ mod tests {
                         place(&mut first, rotation, &mut meshes);
                         let mesh = meshes.get(&first.mesh).unwrap();
                         let points = positions(mesh);
+                        let rest = mesh
+                            .attribute(crate::surface::REST_POSITION)
+                            .and_then(VertexAttributeValues::as_float3)
+                            .expect("the cloth pattern follows the neutral cloak");
+                        assert_eq!(rest.len(), untouched.len());
+                        assert!(rest.iter().zip(&untouched).all(|(p, q)| *p == q.to_array()));
                         for i in 0..(COLUMNS + 1) * 2 {
                             let middle = rotation * (points[i] + points[GRID + i]) * 0.5;
                             assert!(
@@ -9509,6 +9692,10 @@ mod tests {
         );
         let mesh = meshes.get(&rig.mesh).unwrap();
         let points = positions(mesh);
+        assert_eq!(
+            mesh.get_index_buffer_bytes().unwrap().len(),
+            (ROWS * COLUMNS * 12 + (ROWS + COLUMNS) * 12) * std::mem::size_of::<u16>()
+        );
         let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
         else {
             panic!("cloth pigments")

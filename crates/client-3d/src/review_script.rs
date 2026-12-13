@@ -609,7 +609,7 @@ pub(crate) fn animation_schedule() -> Schedule {
             bevy::transform::systems::mark_dirty_trees,
             bevy::transform::systems::sync_simple_transforms,
             bevy::transform::systems::propagate_parent_transforms,
-            creatures::soften,
+            creatures::soften::<true>,
         )
             .chain(),
     );
@@ -820,6 +820,8 @@ fn capture(
     mut camera: Query<(&mut Transform, &mut Projection), With<ReviewCamera>>,
     actors: Query<(&ActorState, &Anim, &Transform, &Rig, &Children), Without<ReviewCamera>>,
     joints: Query<&GlobalTransform>,
+    skins: Query<(&Mesh3d, &bevy::render::mesh::skinning::SkinnedMesh)>,
+    meshes: Res<Assets<Mesh>>,
     mut exit: EventWriter<AppExit>,
 ) {
     if run.phase == Phase::Finished {
@@ -898,7 +900,7 @@ fn capture(
     let mut states:Vec<Value>=actors.iter().map(|(actor,anim,transform,rig,children)|json!({
         "id":actor.spec.id,"composition":actor.spec,"resolved_key":actor.spec.look().unwrap().key,
         "position":transform.translation.to_array(),"yaw":anim.yaw,"root_children":children.len(),
-        "cloth_contact":cloth_contact_report(rig.cloth_contact_workloads(), rig.cloth_contact_fallbacks(),rig.cloth_contact_diagnostics()),
+        "cloth_contact":cloth_contact_report(rig.cloth_contact_workloads(), rig.cloth_contact_fallbacks(),rig.cloth_contact_diagnostics(&meshes,&skins,&joints)),
         "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR].into_iter().filter_map(|joint| {
             let entity=rig.joint(joint)?;
             let matrix=joints.get(entity).ok()?.compute_matrix().to_cols_array();

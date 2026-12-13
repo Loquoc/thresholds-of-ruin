@@ -67,6 +67,10 @@ outside the checkout. Its progress bar counts completed startup milestones:
 connection setup, graphics initialization, the first dungeon view, and entry
 into play. Status text and a camera-control tip accompany the bar; it does not
 invent an estimated time or count unfinished creature models as a startup block.
+The live client leaves the first dungeon view queued for one render frame.
+This lets the renderer upload the cavern light maps before it selects terrain
+shaders. With `TOR_3D_PROFILE_BUILD=1`, the `3d_first_render` marker precedes
+the first `3d_scene_build` timing.
 The game window opens after its first scene frames are prepared. You can then
 move while remaining creatures use their egg stand-ins. Escape or closing the
 splash cancels startup and cleans up its owned processes. Small and high-DPI
@@ -169,9 +173,19 @@ and stops it on exit. Other options:
   for side and rear views, and `--jump --capture-every 0.5` for motion.
   These are initial study interpretations: accessory completeness and visual
   fidelity still require review against the supplied studies.
-  Lineup capture deadlines use real time and wait for each GPU readback.
-  Slow frames stop at each camera and family boundary so no view is skipped;
-  creature animation retains its capped timestep.
+  Ordinary lineups use real-time deadlines. Hardware jump previews keep the
+  takeoff pose during initial uploads. The clock starts after at least six
+  renderer completions and three consecutive updates within 1/30 second,
+  or after twelve completions on a slow device. The pose and lineup then
+  advance together by at most 1/30 second per update. A stall
+  stretches the preview so a character cannot miss a jump cue. Explicit
+  review steps and software rendering keep their existing clocks.
+  Each capture holds its pose during GPU readback. A bounded background
+  worker writes lineup PNGs and finishes before the process exits.
+  Set TOR_LINEUP_TIMING=1 to log one 3d_lineup_frame JSON record per render
+  with the renderer completion gap in ms (null on the first frame), animation
+  step, pause flag and each actor's jump phase (null outside a jump). This
+  measures the renderer schedule, not the operating system's display queue.
   Automatic wardrobe cycling follows that same presented lineup clock, so slow
   model rebuilds and readbacks do not skip through outfits between captures.
 - Independent equipment preview: repeat `--wear helm`, `--wear boots`, and
@@ -244,11 +258,39 @@ and stops it on exit. Other options:
   waits until five seconds pass without a frame over 250 ms, noting the longest
   frame meanwhile (`worst_settling_ms`, where creature construction stalls show),
   then times every frame for SECS with presentation unsynchronized, prints one
-  `3d_frame_stats` JSON line and exits. The report gives the mean, nearest-rank
+  `3d_frame_stats` JSON line and exits. Use `--frame-stats-vsync SECS` instead
+  to keep the normal game window's synchronized presentation setting.
+  `present_mode` records the requested Bevy window mode. `over_60hz` and
+  `over_30hz` count timed frame intervals longer than 1/60 and 1/30 second.
+  Each interval counts once per exceeded budget regardless of its length.
+  These counts cannot identify frames discarded by the compositor.
+  The report gives the mean, nearest-rank
   p50/p95/p99 and maximum frame times; instantiated creatures, mesh entities,
   skinned meshes, point and shadowed lights, posed rigs; per-frame animation work
   on the main thread (pose, robes, drapes, hair) and hair's own stages; and each
   render pass's recent GPU and CPU time where the device can time passes.
+  `pipeline_ms` reports wall-clock samples per stage (frames, mean, p50, p95
+  and max in milliseconds). Main runs from First to Last. Handoff spans the
+  end marker in Last to entry into render extraction, including any wait for
+  the render world. Extract wraps the existing extraction callback. The prior
+  render schedule is split into extracted commands, assets, meshes, views
+  (including acquiring the window surface), queue and sort, preparation,
+  and rendering (including submission and presentation). Rendering can overlap
+  main work. These durations include waits and must not be summed as CPU time.
+  `window_prepare` is part of `views`. It brackets Bevy's window preparation,
+  including swapchain acquisition, any reconfiguration on retry and scheduling
+  delays. The probes run only for frame statistics and TOR_LINEUP_TIMING=1.
+  `hip_fit_frames` counts scheduled fits across `hip_wearer_frames` actor
+  samples. The drapes timer includes the hip panel deformation work.
+  Both profiles stagger distant resting NPCs across three frames with a
+  100 ms refresh deadline. Joints still move every frame. The player, nearby
+  figures, portraits, moving actors and dependent robe or apron layers keep
+  full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
+  `asset_work` totals extracted mesh and image counts and raw vertex, index
+  and image bytes over its reported frames. Divide by those frames for means.
+  The data excludes padding and does not measure actual bus traffic.
+  `allocator_ms` brackets Bevy's mesh allocation and upload system within
+  `assets`. It includes scheduling gaps and can overlap other asset work.
   `frustum_creatures` reports the minimum/maximum distinct actors with generated
   body geometry in the sole active 3D camera over all timed frames. It excludes
   held props, decorations and deliberately oversized hair/cloth culling bounds.
@@ -261,12 +303,26 @@ and stops it on exit. Other options:
 - In live play, fitting loose hair against the body runs on background threads:
   each wearer's hair keeps its last fitted shape between solves, and free workers
   go to the wearers that have waited longest, sooner the nearer they are to the
-  camera. Offline reviews, tests and benchmarks fit hair inline every frame, so
-  their results stay exact and deterministic.
+  camera. Beyond six body heights (minimum six world units), other characters
+  keep scalp pins and body-aware lock motion but skip per-face correction.
+  Beyond ten body heights (minimum ten units), motion keeps swept contact
+  and up to four relaxation passes per lock instead of 48.
+  At most one distant fit starts per frame, chosen by wait and proximity.
+  Minor clipping is possible. The player, close views and initial fits keep
+  full contact. Frame stats count completed simplified fits in
+  `hair_chain_solves`, including the subset with a four-pass limit in
+  `hair_distant_solves`. Offline reviews and model benchmarks keep full contact
+  inline. In the stage timings, constraint setup counts toward contact time.
 - `TOR_3D_CURSORS=DIR` saves the cursor icons, enlarged, for inspection
 - `TOR_3D_PROFILE_BUILD=1` enables local startup timings for model cache misses
-  and scene construction phases, plus live/idle model-cache payload and evictions;
-  ordinary runs keep this profiling disabled
+  and scene construction phases, plus live/idle model-cache payload and evictions.
+  The background character generator shares unpainted surfaces across matching
+  ordered sculpts, grids and vertex placement modes. It applies each wearer's
+  pigment, coverage cuts and transforms on emission. The 128 MiB idle worker
+  budget includes up to 128 surfaces using at most 32 MiB on desktop or 8 MiB
+  on Android. `3d_sdf_reuse` reports each hit and retained surface bytes.
+  `3d_sdf_mesh` times sampling on misses and `3d_sdf_emit` separates lookup
+  or sampling from painting and triangle emission. Profiling is off by default.
 - CPU construction comparisons use `python scripts/perf_compare.py BASE --case models`
   from the repository root. Both revisions must contain the versioned `model_bench`
   example and its validator. Three fixed compositions each produce three cold/warm
@@ -309,7 +365,7 @@ machinery for one.
 
 | Profile | Used by | What it does |
 | --- | --- | --- |
-| `full` | Desktop, by default | Every effect, drawn exactly as before profiles existed |
+| `full` | Desktop, by default | Every effect, with staggered cloak fitting on distant idle NPCs in play |
 | `low` | The [experimental Android client](android/README.md) | Half-size picture that shrinks further under load, baked rock noise, matte rock lighting, no ambient occlusion, bloom or shadows, serial scheduling, paced cloak fitting |
 
 Developers can pick a profile and override single settings with
@@ -320,12 +376,70 @@ An unknown name, setting or value stops the client with an error.
 | --- | --- | --- |
 | `scale` | 0.25 to 1 | Fraction of the screen's width and height that is drawn. Applied on Android only so far |
 | `adaptive` | `on`, `off` | Lower the scale by up to a fifth while frames miss thirty a second, and restore it afterwards |
-| `noise` | `hashed`, `baked` | Compute the rock's surface noise for every pixel, or read it from two textures baked at start-up |
-| `lighting` | `full`, `diffuse` | Light the rock with the engine's full model, or as a matte surface without highlights |
+| `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
+| `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and base model materials |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
+| `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
-| `cloaks` | 0 or more | 0 fits every cloak every frame; otherwise one wearer is fitted every that many frames, wearers taking turns |
+| `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
+
+Live play and the bestiary use three cascades by default. To isolate the
+shadow change compare `full,cascades=2` with `full` at the same camera distance.
+Desktop bestiary and lineup runs honor `TOR_RENDER_PROFILE` for lighting,
+shadows, material detail and scheduling. The desktop window stays at native
+resolution even under `low`. Use the same profile when comparing captures.
+
+The startup bake reuses adjacent planes of the four-octave noise field.
+An independent reference checks every quantized value and slope byte.
+The terrain shader compiles only the chosen noise and lighting paths. All
+biomes share those settings, including mixed surfaces. Sewer deposits use
+the visible brick courses and paving joints to determine where soil collects.
+`directional_casters` in the frame report counts body mesh candidates per
+cascade at the last visibility update. A mesh may occur in multiple maps.
+The field is null without a unique active view and shadow-casting key.
+
+Detailed models sample grain and weave at each vertex's original position,
+interpolated across the visible surface. The pattern follows moving parts,
+including skinned meshes. CPU-deformed hair and garments retain a three-float
+position per vertex (12 bytes on either profile). Rigid and skinned parts reuse
+their existing positions. Detail fades between 0.4 and 1 noise cell per pixel
+to reduce shimmer. The diffuse profile skips this shader work.
+
+Live rigs use `lod=on` by default. The generation worker clusters vertices of
+large, opaque rigid body meshes on a 0.026-unit grid. Each part keeps its
+original bounds and material. A reduced mesh must remove at least two thirds
+of the vertices and triangles. The live rigs share at most 32 MiB of additional
+raw vertex and index data. Parts without budget stay at full resolution.
+This limit excludes the worker's temporary buffers and renderer overhead.
+The switch uses the projected size of one grid cell at the body center.
+Below 1.25 physical pixels it selects reduced detail. At 1.6 pixels it restores
+the original. The player and open portrait owner retain full resolution.
+Skinned and deforming surfaces, stand-ins and offline studies are unchanged.
+Use `full,lod=off` or `low,lod=off` for the respective reference.
+
+The last sampled exploration view reports `mesh_detail` in frame stats.
+`full_triangles` and `selected_triangles` count the original and active meshes
+for eligible visible parts, once per instance. `reduced_parts` counts active
+replacements. `resident_bytes` counts each live reduced asset once across rigs,
+including offscreen rigs. These are mesh counts before clipping and exclude
+additional depth and shadow submissions.
+
+In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
+than ten body heights from the camera (at least ten world units). It skips
+at most two consecutive frames and fits again once 100 ms has elapsed.
+The player's cloak, nearby actors, movement, actions and reactions keep
+full-rate fitting. All poses and drape joints still advance every frame.
+
+`cloaks=priority` schedules the player's cloak every frame and at most
+two NPC wearers. One slot favors nearby actors, movement and reactions,
+weighted by frames since the last scheduled fit. The other goes to the
+remaining wearer who waited longest. Hidden rigs consume no slots.
+Use `low,cloaks=priority` to compare smoother motion against the low default.
+
+The frame report totals wearer-frames in `cloak_wearer_frames` and those
+scheduled for fitting in `cloak_fit_frames`. A scheduled fit may reuse a
+cached result. Use `full,cloaks=0` as the full-rate reference.
 
 `TOR_RENDER_REPORT=5` logs a `render-report` line every five seconds with the
 frame rate, mean and slowest frame, time spent in the game's own update, the
@@ -449,13 +563,18 @@ These focused commands are not substitutes for the independent maintenance gate 
 
 ## Controls
 
-WASD, arrows or numpad move relative to the camera (two keys make a diagonal;
-holding repeats). Q/E turn the camera in 45-degree steps, the mouse wheel zooms.
-Space waits, R/F (or `<`/`>`, PageUp/PageDown) climb and descend, P requests a
-return to your home plane when available, M opens
-the map and journal, Tab takes control, Esc closes
-the pack or quits. Stepping into
-a hostile creature attacks it, as in the ASCII client.
+Arrows, numpad or vi keys (`hjklyubn`) move relative to the camera. Combine
+two arrows for a diagonal or hold to repeat. F2/F3 turn the camera in
+45-degree steps. The mouse wheel zooms. Space waits, and PageUp/PageDown
+or `<`/`>` climb and descend. F7 requests a return to your home plane when
+available. M opens the map and journal, I opens the pack, and A opens the
+usable items filter. F6 or Ctrl+Tab takes control. Esc closes the pack or
+quits. Stepping into a hostile creature attacks it, as in the ASCII client.
+
+Creature names share screen space. If names overlap, the hovered cell takes
+priority, followed by hostile creatures and then nearer ones. At long range
+the layout leaves extra space between names to keep silhouettes visible.
+The Loot switch applies to ground items independently of creature names.
 
 What already happened plays out before the next action. An action counts as
 done only once the server has run everything due before your next turn, not
@@ -524,9 +643,10 @@ Objects:
   All, Gear and Usable filter carried items; Usable follows disclosed use
   capabilities. Arrows select items locally. Ctrl+F or the search field captures
   typing for a name search of at most 64 Unicode characters. Enter or the first
-  Esc leaves search; another Esc closes inventory. WASD still moves while browsing
-  outside search. The wheel scrolls inventory under the pointer without zooming the
-  world. Number-key item actions retain their original plan order through filters.
+  Esc leaves search and another Esc closes inventory. D opens the all-items filter.
+  The wheel scrolls inventory under the pointer without zooming the world.
+  While the pack is open, number keys follow its action order through filters.
+  Closing it returns the number keys to the world hotbar.
 - F6 opens Equipment. Its slots come from the server's disclosed anatomy, with
   repeated slot kinds kept separate. Select carried gear to compare remembered
   properties with an equipped item; click a matching slot to choose the comparison.
@@ -827,7 +947,10 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   results are discarded after disappearance or appearance replacement. Each
   ready figure replaces its egg on the next update, without waiting for the
   remaining queue. One job runs at a time; the worker and render caches each
-  retain the existing idle bounds and collect dropped assets. A failed job
+  retain the existing idle bounds and collect dropped assets. Within those
+  bounds the worker favors recently used shared equine parts up to a quarter
+  of the idle byte and key budgets. Unique deformation meshes move directly
+  to the prepared rig, while cached sources remain available for reuse. A failed job
   retains its egg and reports an error. Offline art reviews and the model
   workload retain synchronous construction for deterministic evidence. Frame
   timing waits for all live models to finish and settle; eggs and failed jobs
@@ -898,6 +1021,8 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   leaf rosette. Rosette and stalk growths share a closed leaf blade whose
   breadth, arch, droop and rim color belong to the recipe. The rattlesnake rests in an extended S with its head and rattle raised,
   its rattle buzzing. A disguised xeroc remains the item the server discloses.
+- Smooth equine bodies project a coarser grid onto the same sculpt and refine
+  curves locally. Quagga retains dense sampling to resolve the coat stripes.
 - Quagga, Unicorn and Centaur share compact equine support dimensions: shorter
   cannons, distinct fore-knee and hind-hock landmarks, and a standing height
   derived from their broad planar hoof soles. Ribcage and haunch masses balance

@@ -204,7 +204,11 @@ impl BrowAttachmentProfile {
         // All fitting rays are horizontal. Retain every triangle which can
         // cross the recipe's complete query-height range, including its leaves.
         let reach = self.front_drop.abs() + height_variation.abs();
-        radial_parts::band_support_window(&[&p.matte], self.center.y - reach, self.center.y + reach)
+        radial_parts::band_support_window(
+            &[&p.skin, &p.matte],
+            self.center.y - reach,
+            self.center.y + reach,
+        )
     }
 
     fn point(self, support: &Builder, angle: f32) -> Vec3 {
@@ -627,7 +631,15 @@ mod brow_window_tests {
                 if shows_hair(&look) {
                     hair(&mut parts, &look, true);
                 }
-                let full_count = parts.matte.surface_triangles().count();
+                let mut full = Builder::default();
+                for triangle in parts
+                    .skin
+                    .surface_triangles()
+                    .chain(parts.matte.surface_triangles())
+                {
+                    full.tri(triangle, Vec3::ONE);
+                }
+                let full_count = full.surface_triangles().count();
                 for (profile, variation) in [
                     (BrowAttachmentProfile::default(), 0.0),
                     (
@@ -647,7 +659,7 @@ mod brow_window_tests {
                             at.center.y += offset;
                             assert_eq!(
                                 at.point(&support, a),
-                                at.point(&parts.matte, a),
+                                at.point(&full, a),
                                 "filtered hits must match actual full hair/face support"
                             );
                         }

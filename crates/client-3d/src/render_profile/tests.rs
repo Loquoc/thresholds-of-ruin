@@ -6,6 +6,8 @@ fn full_keeps_every_effect_and_the_original_rock() {
     assert_eq!(
         RenderProfile::full(),
         RenderProfile {
+            lod: true,
+            pace_hips: true,
             scale: 1.0,
             adaptive_scale: false,
             rock_noise: RockNoise::Hashed,
@@ -14,8 +16,9 @@ fn full_keeps_every_effect_and_the_original_rock() {
             bloom: true,
             antialiasing: true,
             shadows: true,
+            cascades: 3,
             scheduling: Scheduling::Parallel,
-            cloak_interval: 0,
+            cloaks: CloakPolicy::Auto,
             pin_threads: false,
         }
     );
@@ -23,16 +26,37 @@ fn full_keeps_every_effect_and_the_original_rock() {
 }
 
 #[test]
-fn the_desktop_default_draws_as_it_did_before_profiles() {
+fn the_desktop_default_keeps_full_effects_and_automatic_cloak_fitting() {
     assert_eq!(RenderProfile::for_platform(false), RenderProfile::full());
 }
 
 #[test]
 fn android_defaults_to_the_low_profile() {
     let low = RenderProfile::for_platform(true);
+    assert!(low.pace_hips);
+    assert_eq!(low.cloaks, CloakPolicy::Interval(2));
+    assert_eq!(
+        RenderProfile::parse(true, "low,cloaks=priority")
+            .unwrap()
+            .cloaks,
+        CloakPolicy::Priority
+    );
+    assert_eq!(
+        RenderProfile::parse(true, "cloaks=2").unwrap().cloaks,
+        CloakPolicy::Interval(2)
+    );
+    assert_eq!(
+        RenderProfile::parse(true, "cloaks=auto").unwrap().cloaks,
+        CloakPolicy::Auto
+    );
+    assert_eq!(
+        RenderProfile::parse(false, "cloaks=0").unwrap().cloaks,
+        CloakPolicy::Interval(0)
+    );
     assert_eq!(low, RenderProfile::low());
     assert!(low.scale < 1.0 && low.adaptive_scale);
     assert!(!low.ambient_occlusion && !low.bloom && !low.shadows);
+    assert_eq!(low.cascades, 3);
     assert_eq!(low.rock_switches(), Vec2::ONE);
 }
 
@@ -53,9 +77,12 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
         RenderProfile::parse(
             false,
             "low, scale=0.67, adaptive=off, noise=hashed, lighting=full, occlusion=on, \
-             bloom=1, antialiasing=false, shadows=true, scheduling=parallel, cloaks=3, pin=0"
+             bloom=1, antialiasing=false, shadows=true, cascades=2, \
+             scheduling=parallel, cloaks=3, pin=0, lod=off, pace_hips=off"
         ),
         Ok(RenderProfile {
+            lod: false,
+            pace_hips: false,
             scale: 0.67,
             adaptive_scale: false,
             rock_noise: RockNoise::Hashed,
@@ -64,14 +91,15 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             bloom: true,
             antialiasing: false,
             shadows: true,
+            cascades: 2,
             scheduling: Scheduling::Parallel,
-            cloak_interval: 3,
+            cloaks: CloakPolicy::Interval(3),
             pin_threads: false,
         })
     );
     // A later name discards earlier settings.
     assert_eq!(
-        RenderProfile::parse(false, "bloom=off,full"),
+        RenderProfile::parse(false, "bloom=off,cascades=2,full"),
         Ok(RenderProfile::full())
     );
 }
@@ -88,8 +116,12 @@ fn unknown_or_malformed_choices_are_rejected() {
         "bloom=maybe",
         "noise=fractal",
         "lighting=flat",
+        "cascades=1",
+        "cascades=4",
+        "cascades=two",
         "scheduling=fast",
         "cloaks=-1",
+        "lod=small",
     ] {
         assert!(RenderProfile::parse(false, text).is_err(), "{text}");
     }
@@ -157,6 +189,33 @@ fn a_camera_is_adjusted_once_so_later_choices_by_the_scene_stand() {
     world.entity_mut(camera).insert(Bloom::NATURAL);
     world.run_system_once(cameras).unwrap();
     assert!(world.get::<Bloom>(camera).is_some());
+}
+
+#[test]
+fn live_key_cascades_preserve_shadow_reach_and_torch_policy() {
+    use bevy::pbr::CascadeShadowConfig;
+
+    for (choice, bounds) in [
+        ("full", vec![12., 24., 48.]),
+        ("full,cascades=2", vec![12., 48.]),
+        ("full,cascades=2,cascades=3", vec![12., 24., 48.]),
+    ] {
+        let mut world = World::new();
+        world.insert_resource(RenderProfile::parse(false, choice).unwrap());
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<CaveMaterial>>();
+        world.run_system_once(crate::setup).unwrap();
+        let mut suns = world.query::<(&DirectionalLight, &CascadeShadowConfig)>();
+        let mut keys = suns.iter(&world).filter(|(sun, _)| sun.shadows_enabled);
+        assert_eq!(keys.next().unwrap().1.bounds, bounds, "{choice}");
+        assert!(keys.next().is_none());
+        let mut torch = world.query_filtered::<&PointLight, With<crate::Torch>>();
+        assert!(torch.single(&world).unwrap().shadows_enabled);
+    }
+    let low = RenderProfile::parse(false, "low,cascades=2").unwrap();
+    assert!(!low.shadows);
+    assert_eq!(low.cascades, 2);
 }
 
 #[test]
@@ -270,6 +329,81 @@ fn the_lattice_holds_the_shader_hash_at_each_cell() {
     ];
     let by_hand = (q[0] * q[1] * q[2] * (q[0] + q[1] + q[2])).fract();
     assert!((baked::hash(Vec3::new(3.0, 4.0, 5.0)) - by_hand).abs() < 1e-5);
+}
+
+// Independent scalar reference. Sample all eight corners of every octave
+// at every texel, with no plane caching or special case for the final octave.
+fn direct_sums() -> Vec<u8> {
+    const N: usize = baked::SUMS;
+    let at = |x: usize, y: usize, z: usize| (z * N + y) * N + x;
+    let mut field = vec![0.0_f32; N.pow(3)];
+    for (octave, amplitude) in [0.5, 0.25, 0.125, 0.0625].into_iter().enumerate() {
+        let cells: usize = 16 << octave;
+        let step = cells as f32 / N as f32;
+        for z in 0..N {
+            for y in 0..N {
+                for x in 0..N {
+                    let p = Vec3::new(x as f32, y as f32, z as f32) * step;
+                    let f = p - p.floor();
+                    let t = f * f * (Vec3::splat(3.0) - 2.0 * f);
+                    let sample = |dx: usize, dy: usize, dz: usize| {
+                        baked::hash(Vec3::new(
+                            ((p.x as usize + dx) % cells) as f32 + 37.0 * octave as f32,
+                            ((p.y as usize + dy) % cells) as f32 + 11.0 * octave as f32,
+                            ((p.z as usize + dz) % cells) as f32 + 5.0 * octave as f32,
+                        ))
+                    };
+                    let near = (sample(0, 0, 0) * (1.0 - t.x) + sample(1, 0, 0) * t.x)
+                        * (1.0 - t.y)
+                        + (sample(0, 1, 0) * (1.0 - t.x) + sample(1, 1, 0) * t.x) * t.y;
+                    let far = (sample(0, 0, 1) * (1.0 - t.x) + sample(1, 0, 1) * t.x) * (1.0 - t.y)
+                        + (sample(0, 1, 1) * (1.0 - t.x) + sample(1, 1, 1) * t.x) * t.y;
+                    field[at(x, y, z)] += amplitude * (near * (1.0 - t.z) + far * t.z);
+                }
+            }
+        }
+    }
+    let mut bytes = Vec::with_capacity(field.len() * 4);
+    let slope = |ahead: usize, behind: usize| {
+        let normalized = (field[ahead] - field[behind]) * 4.0 / baked::SLOPE_RANGE;
+        ((normalized.clamp(-1.0, 1.0) * 0.5 + 0.5) * 255.0).round() as u8
+    };
+    let next = |i: usize| (i + 1) % N;
+    let prev = |i: usize| (i + N - 1) % N;
+    for z in 0..N {
+        for y in 0..N {
+            for x in 0..N {
+                bytes.extend([
+                    (field[at(x, y, z)] * 255.0).round() as u8,
+                    slope(at(next(x), y, z), at(prev(x), y, z)),
+                    slope(at(x, next(y), z), at(x, prev(y), z)),
+                    slope(at(x, y, next(z)), at(x, y, prev(z))),
+                ]);
+            }
+        }
+    }
+    bytes
+}
+
+#[test]
+fn baked_sums_exactly_match_the_direct_four_octave_reference() {
+    use std::time::Instant;
+    let start = Instant::now();
+    let expected = direct_sums();
+    let direct = start.elapsed();
+    let start = Instant::now();
+    let bytes = baked::sums();
+    let cached = start.elapsed();
+    eprintln!(
+        "3d_noise_bake direct_ms={:.3} cached_ms={:.3} bytes={}",
+        direct.as_secs_f64() * 1000.0,
+        cached.as_secs_f64() * 1000.0,
+        bytes.len()
+    );
+    assert_eq!(bytes.len(), expected.len());
+    if let Some(i) = bytes.iter().zip(&expected).position(|(a, b)| a != b) {
+        panic!("byte {i}: expected {}, got {}", expected[i], bytes[i]);
+    }
 }
 
 #[test]

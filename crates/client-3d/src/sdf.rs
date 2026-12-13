@@ -6,11 +6,15 @@
 
 mod contact_field;
 mod differential;
+mod packet;
 mod partition;
 mod refinement;
+mod surface;
 use crate::props::Builder;
 use bevy::prelude::*;
 pub(crate) use contact_field::ContactField;
+pub(crate) use surface::SurfaceCache;
+use surface::{Surface, SurfaceVertex};
 
 // Reject uniform cells before materializing their eight corner distances.
 // NaN must remain non-uniform, exactly as all(> 0) || all(<= 0).
@@ -31,7 +35,7 @@ fn uniform_cell(mut value: impl FnMut(usize) -> f32) -> bool {
 pub enum Shape {
     /// An ellipsoid: centre and radii.
     Ellipsoid(Vec3, Vec3),
-    /// A capsule from a to b with radii at each end.
+    /// A capsule from a to b. Coincident ends form the larger sphere.
     Capsule(Vec3, Vec3, f32, f32),
     /// A horizontal rounded ring: center, major/minor radii and Z stretch.
     Torus(Vec3, Vec2, f32),
@@ -45,16 +49,61 @@ impl Shape {
         self.evaluate::<false>(p).distance
     }
 
-    /// The range this shape's distance can take anywhere within `radius` of
-    /// `center`, when it can be bounded. A capsule's distance changes no
-    /// faster than one plus its taper; a plane's exactly as fast as the
-    /// point moves; the ellipsoid's approximation no faster than its
-    /// longest radius over its shortest.
+    /// Bound the ellipsoid approximation over a ball without assuming a
+    /// continuous slope at the center. For T = |p/r| and S = |p/r²| the
+    /// distance is (T-1) * T/S. The ratio is between the shortest and
+    /// longest radii, even when the ball includes several principal axes.
+    fn ellipsoid_bounds(offset: Vec3, radii: Vec3, radius: f32) -> Option<(f32, f32)> {
+        let short = radii.min_element();
+        let long = radii.max_element();
+        if short <= 0.0 || !radii.is_finite() {
+            return None;
+        }
+        let t = (offset / radii).length();
+        let s = (offset / (radii * radii)).length();
+        // Triangle inequality for the two scaled balls. Pad the intervals
+        // before checking the center branch and after the final product.
+        const PAD: f32 = 16.0 * f32::EPSILON;
+        let dt = radius / short;
+        let ds = dt / short;
+        let t_pad = dt + PAD * (t + dt);
+        let s_pad = ds + PAD * (s + ds);
+        let (t_lo, t_hi) = ((t - t_pad).max(0.0), t + t_pad);
+        let (s_lo, s_hi) = (s - s_pad, s + s_pad);
+        if !t_hi.is_finite() || !s_hi.is_finite() {
+            return None;
+        }
+        if s_hi < 1e-6 {
+            return Some((-short, -short));
+        }
+        let q_lo = short.max(t_lo / s_hi);
+        let q_hi = long.min(t_hi / s_lo.max(1e-6));
+        let mut lo = (t_lo - 1.0) * if t_lo < 1.0 { q_hi } else { q_lo };
+        let mut hi = (t_hi - 1.0) * if t_hi < 1.0 { q_lo } else { q_hi };
+        if s_lo < 1e-6 {
+            lo = lo.min(-short);
+            hi = hi.max(-short);
+        }
+        let margin = PAD * (lo.abs().max(hi.abs()) + long);
+        Some((lo - margin, hi + margin))
+    }
+
+    /// The range of distances inside a ball. Capsules add their taper
+    /// to the slope bound and a stretched torus scales its depth axis.
     fn bounds(self, center: Vec3, radius: f32) -> Option<(f32, f32)> {
         let slope = match self {
-            Shape::Capsule(a, b, ra, rb) => 1.0 + (rb - ra).abs() / a.distance(b).max(1e-6),
+            Shape::Capsule(a, b, ra, rb) => {
+                let length = a.distance(b);
+                if length == 0.0 {
+                    1.0
+                } else {
+                    1.0 + (rb - ra).abs() / length
+                }
+            }
             Shape::Beyond(..) => 1.0,
-            Shape::Ellipsoid(_, r) => r.max_element() / r.min_element().max(1e-6),
+            Shape::Ellipsoid(origin, r) => {
+                return Self::ellipsoid_bounds(center - origin, r, radius)
+            }
             Shape::Torus(_, _, depth) => 1.0f32.max(1.0 / depth),
         };
         let d = self.distance(center);
@@ -239,24 +288,21 @@ impl Sculpt {
 
     /// How open the surface is at `p`: 1 in the open, lower in creases.
     fn occlusion(&self, p: Vec3, n: Vec3, near: &[usize]) -> f32 {
-        let distance = |q: Vec3| self.distance_among(q, near.iter().map(|&i| &self.steps[i]));
+        let samples = [(0.008f32, 1.0f32), (0.018, 0.6), (0.035, 0.35)];
+        let [a, b, c] = samples.map(|(h, _)| p + n * h);
         let mut occ = 0.0;
-        for (h, w) in [(0.008f32, 1.0f32), (0.018, 0.6), (0.035, 0.35)] {
-            occ += (h - distance(p + n * h)).max(0.0) / h * w;
+        for ((h, w), d) in samples.into_iter().zip(self.distances([a, b, c, c], near)) {
+            occ += (h - d).max(0.0) / h * w;
         }
         // Runtime lighting supplies directional shade; bake only local creases.
         (1.0 - occ * 0.32).clamp(0.55, 1.0)
     }
 
     fn normal(&self, p: Vec3, near: &[usize]) -> Vec3 {
-        let distance = |q: Vec3| self.distance_among(q, near.iter().map(|&i| &self.steps[i]));
-        let e = 0.0015;
-        Vec3::new(
-            distance(p + Vec3::X * e) - distance(p - Vec3::X * e),
-            distance(p + Vec3::Y * e) - distance(p - Vec3::Y * e),
-            distance(p + Vec3::Z * e) - distance(p - Vec3::Z * e),
-        )
-        .normalize_or(Vec3::Y)
+        let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| axis * 0.0015);
+        let [xp, yp, zp, _] = self.distances([p + x, p + y, p + z, p + z], near);
+        let [xm, ym, zm, _] = self.distances([p - x, p - y, p - z, p - z], near);
+        Vec3::new(xp - xm, yp - ym, zp - zm).normalize_or(Vec3::Y)
     }
 
     /// Mesh the surface inside `min`..`max` at `step` spacing with surface
@@ -284,15 +330,24 @@ impl Sculpt {
         // within reach of it; any other block evaluates exactly, from only
         // the steps that can shape the field within it.
         const BLOCK: usize = 4;
-        let blocks = (nx.div_ceil(BLOCK), ny.div_ceil(BLOCK), nz.div_ceil(BLOCK));
-        let half = step * BLOCK as f32 * 0.5;
         let clear = 2.0 * step;
         let mut steps = Vec::new();
-        for bk in 0..blocks.2 {
-            for bj in 0..blocks.1 {
-                for bi in 0..blocks.0 {
-                    let center = at(bi * BLOCK, bj * BLOCK, bk * BLOCK) + Vec3::splat(half);
-                    let (lo, hi) = self.steps_near(center, half * 3f32.sqrt(), &mut steps);
+        for z in (0..nz).step_by(BLOCK) {
+            let end_z = (z + BLOCK).min(nz);
+            for y in (0..ny).step_by(BLOCK) {
+                let end_y = (y + BLOCK).min(ny);
+                for x in (0..nx).step_by(BLOCK) {
+                    let end_x = (x + BLOCK).min(nx);
+                    // A block of four samples spans three intervals. Bound the
+                    // actual endpoints, including shorter blocks at grid edges.
+                    let first = at(x, y, z);
+                    let last = at(end_x - 1, end_y - 1, end_z - 1);
+                    let center = (first + last) * 0.5;
+                    // The rounded midpoint may be closer to either endpoint on
+                    // each axis. Include the farthest corner and roundoff.
+                    let reach = (center - first).max(last - center);
+                    let radius = reach.length() * (1.0 + 4.0 * f32::EPSILON);
+                    let (lo, hi) = self.steps_near(center, radius, &mut steps);
                     let settled = if lo > clear {
                         Some(lo)
                     } else if hi < -clear {
@@ -300,15 +355,21 @@ impl Sculpt {
                     } else {
                         None
                     };
-                    for k in bk * BLOCK..((bk + 1) * BLOCK).min(nz) {
-                        for j in bj * BLOCK..((bj + 1) * BLOCK).min(ny) {
-                            for i in bi * BLOCK..((bi + 1) * BLOCK).min(nx) {
-                                field[index(i, j, k)] = settled.unwrap_or_else(|| {
-                                    self.distance_among(
-                                        at(i, j, k),
+                    for k in z..end_z {
+                        for j in y..end_y {
+                            let row = &mut field[index(x, j, k)..index(end_x, j, k)];
+                            if let Some(bound) = settled {
+                                row.fill(bound);
+                            } else if row.len() == 4 {
+                                let points = std::array::from_fn(|i| at(x + i, j, k));
+                                row.copy_from_slice(&self.distances(points, &steps));
+                            } else {
+                                for (i, sample) in row.iter_mut().enumerate() {
+                                    *sample = self.distance_among(
+                                        at(x + i, j, k),
                                         steps.iter().map(|&s| &self.steps[s]),
-                                    )
-                                });
+                                    );
+                                }
                             }
                         }
                     }
@@ -521,6 +582,67 @@ impl Sculpt {
         coverage: Option<&dyn Fn(Vec3) -> bool>,
         keep_region: Option<bool>,
     ) {
+        let started = crate::props::profile_builds().then(std::time::Instant::now);
+        let surface = match &b.surfaces {
+            Some(cache) => cache.sample(self, min, max, sampling),
+            None => std::sync::Arc::new(self.sample_surface(min, max, sampling)),
+        };
+        let sampled = started.map(|time| time.elapsed());
+        // Pigment and cut boundaries belong to this particular wearer. Paint
+        // each final vertex once, plus fresh samples on split edges below.
+        let pigments: Vec<_> = surface
+            .vertices
+            .iter()
+            .map(|v| paint(v.position, v.normal))
+            .collect();
+        for indices in surface.triangles() {
+            let tri = indices.map(|index| surface.vertices[index]);
+            if let Some(region) = coverage {
+                let input = tri.map(|v| partition::Vertex {
+                    position: v.position,
+                    sample: v.position,
+                    normal: v.normal,
+                    shade: v.shade,
+                });
+                if let Some(pieces) = partition::split(input, region) {
+                    for face in pieces {
+                        if keep_region.is_some_and(|keep| region(face[0].sample) != keep) {
+                            continue;
+                        }
+                        b.tri_smooth_shaded(
+                            face.map(|v| v.position),
+                            face.map(|v| v.normal),
+                            face.map(|v| paint(v.sample, v.normal)),
+                            face.map(|v| v.shade),
+                        );
+                    }
+                    continue;
+                }
+            }
+            if let (Some(region), Some(keep)) = (coverage, keep_region) {
+                if region(tri[0].position) != keep {
+                    continue;
+                }
+            }
+            // Preserve the existing triangle order and winding. Pigment
+            // remains sRGB and occlusion remains linear until upload.
+            b.tri_smooth_shaded(
+                tri.map(|v| v.position),
+                tri.map(|v| v.normal),
+                indices.map(|index| pigments[index]),
+                tri.map(|v| v.shade),
+            );
+        }
+        if let (Some(start), Some(sample)) = (started, sampled) {
+            eprintln!(
+                "3d_sdf_emit sample_ms={:.3} emission_ms={:.3}",
+                sample.as_secs_f64() * 1000.0,
+                (start.elapsed() - sample).as_secs_f64() * 1000.0
+            );
+        }
+    }
+
+    fn sample_surface(&self, min: Vec3, max: Vec3, sampling: Sampling) -> Surface {
         // Align once. A symmetric retry reuses the exact same grid rather than
         // rounding its already aligned bounds a second time.
         let (min, step) = if sampling.placement == VertexPlacement::Analytic {
@@ -554,23 +676,16 @@ impl Sculpt {
         // edge crossings.
         let cells = (nx - 1, ny - 1, nz - 1);
         let cell = |i: usize, j: usize, k: usize| (k * cells.1 + j) * cells.0 + i;
-        // Empty cells carry only an index. Positions and their exact painted
+        // Empty cells carry only an index. Positions and their geometric
         // attributes live once in a dense surface list, shared by every face.
         // A surface-net vertex normally belongs to several triangles; repeating
         // six normal samples and three occlusion samples for each corner
         // repeats identical distance work during first-use construction.
-        #[derive(Clone, Copy)]
-        struct SurfaceVertex {
-            position: Vec3,
-            normal: Vec3,
-            pigment: Vec3,
-            shade: f32,
-        }
         let mut grid_vertex = vec![usize::MAX; cells.0 * cells.1 * cells.2];
         let mut vertex: Vec<SurfaceVertex> = Vec::new();
         // Profiling-only substage clocks. They do not alter sampling, painting
         // order or geometry, and their overhead belongs to instrumented runs.
-        let mut surface_cost = [std::time::Duration::ZERO; 7];
+        let mut surface_cost = [std::time::Duration::ZERO; 6];
         let checkpoint = |clock: &mut Option<std::time::Instant>,
                           cost: &mut std::time::Duration| {
             if let Some(previous) = clock {
@@ -617,7 +732,7 @@ impl Sculpt {
                         continue;
                     }
                     let d = CORNERS.map(|(a, b2, c)| field[index(i + a, j + b2, k + c)]);
-                    checkpoint(&mut surface_clock, &mut surface_cost[5]);
+                    checkpoint(&mut surface_clock, &mut surface_cost[4]);
                     let mut sum = Vec3::ZERO;
                     let mut n = 0.0;
                     for (a, c) in EDGES {
@@ -659,27 +774,24 @@ impl Sculpt {
                     checkpoint(&mut surface_clock, &mut surface_cost[1]);
                     let normal = self.normal(position, &steps.0);
                     checkpoint(&mut surface_clock, &mut surface_cost[2]);
-                    let pigment = paint(position, normal);
-                    checkpoint(&mut surface_clock, &mut surface_cost[3]);
                     let shade = self.occlusion(position, normal, &steps.1);
-                    checkpoint(&mut surface_clock, &mut surface_cost[4]);
+                    checkpoint(&mut surface_clock, &mut surface_cost[3]);
                     grid_vertex[cell(i, j, k)] = vertex.len();
                     vertex.push(SurfaceVertex {
                         position,
                         normal,
-                        pigment,
                         shade,
                     });
-                    checkpoint(&mut surface_clock, &mut surface_cost[6]);
+                    checkpoint(&mut surface_clock, &mut surface_cost[5]);
                 }
             }
         }
-        checkpoint(&mut surface_clock, &mut surface_cost[5]);
-        // Includes crossing extraction, normals, pigment and sculpt occlusion.
+        checkpoint(&mut surface_clock, &mut surface_cost[4]);
+        // Includes crossing extraction, normals and sculpt occlusion.
         let surface_done = profile_started.map(|time| time.elapsed());
         if profile_started.is_some() {
             let ms = surface_cost.map(|time| time.as_secs_f64() * 1000.0);
-            eprintln!("3d_sdf_surface vertices={} crossing_ms={:.3} nearby_projection_ms={:.3} normal_ms={:.3} paint_ms={:.3} occlusion_ms={:.3} scan_ms={:.3} append_ms={:.3} cells={}", vertex.len(), ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], cells.0 * cells.1 * cells.2);
+            eprintln!("3d_sdf_surface vertices={} crossing_ms={:.3} nearby_projection_ms={:.3} normal_ms={:.3} occlusion_ms={:.3} scan_ms={:.3} append_ms={:.3} cells={}", vertex.len(), ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], cells.0 * cells.1 * cells.2);
         }
         // A quad across every grid edge that crosses the surface, joining the
         // four cells around it.
@@ -780,9 +892,12 @@ impl Sculpt {
                     }
                 }
             }
-            refinement::repair_quad_diagonals(&points, &mut faces, |p| self.normal(p, &all));
-            let mut converged =
-                refinement::refine(&mut points, &mut faces, PROJECTED_ERROR, error, |p| {
+            let converged = refinement::refine_projected(
+                &mut points,
+                &mut faces,
+                PROJECTED_ERROR,
+                error,
+                |p| {
                     self.project_in_cell(
                         p,
                         p - Vec3::splat(step),
@@ -790,16 +905,9 @@ impl Sculpt {
                         &all,
                         sampling.placement,
                     )
-                });
-            let outward = faces.iter().all(|face| {
-                let [a, b, c] = face.map(|index| points[index]);
-                let outward = (b - a).cross(c - a);
-                outward.is_finite() && outward.dot(self.normal((a + b + c) / 3.0, &all)) > 0.0
-            });
-            if !outward && crate::props::profile_builds() {
-                eprintln!("3d_sdf_refinement_failed reason=face_orientation");
-            }
-            converged &= outward;
+                },
+                |p| self.normal(p, &all),
+            );
             if !converged {
                 if sampling.placement == VertexPlacement::Analytic {
                     if crate::props::profile_builds() {
@@ -807,17 +915,13 @@ impl Sculpt {
                     }
                     // A numerical slope can resolve a hard seam that makes
                     // analytic placement fold a face. Try the same grid once.
-                    self.mesh_sampled(
-                        b,
+                    return self.sample_surface(
                         min,
                         max,
                         Sampling {
                             step,
                             placement: VertexPlacement::Symmetric,
                         },
-                        paint,
-                        coverage,
-                        keep_region,
                     );
                 } else {
                     if crate::props::profile_builds() {
@@ -827,20 +931,15 @@ impl Sculpt {
                     }
                     // Two projected attempts at most, then a nonprojected fine
                     // mesh. Failed attempts never emit partial geometry.
-                    self.mesh_sampled(
-                        b,
+                    return self.sample_surface(
                         min,
                         max,
                         Sampling {
                             step: step * 0.25,
                             placement: VertexPlacement::Average,
                         },
-                        paint,
-                        coverage,
-                        keep_region,
                     );
                 }
-                return;
             }
             for (index, &position) in points.iter().enumerate() {
                 if index < vertex.len() && position == vertex[index].position {
@@ -850,7 +949,6 @@ impl Sculpt {
                 let sampled = SurfaceVertex {
                     position,
                     normal,
-                    pigment: paint(position, normal),
                     shade: self.occlusion(position, normal, &all),
                 };
                 if index < vertex.len() {
@@ -860,50 +958,12 @@ impl Sculpt {
                 }
             }
         }
-        for indices in faces {
-            let tri = indices.map(|index| vertex[index]);
-            if let Some(region) = coverage {
-                let input = tri.map(|v| partition::Vertex {
-                    position: v.position,
-                    sample: v.position,
-                    normal: v.normal,
-                    shade: v.shade,
-                });
-                if let Some(pieces) = partition::split(input, region) {
-                    for face in pieces {
-                        if keep_region.is_some_and(|keep| region(face[0].sample) != keep) {
-                            continue;
-                        }
-                        b.tri_smooth_shaded(
-                            face.map(|v| v.position),
-                            face.map(|v| v.normal),
-                            face.map(|v| paint(v.sample, v.normal)),
-                            face.map(|v| v.shade),
-                        );
-                    }
-                    continue;
-                }
-            }
-            if let (Some(region), Some(keep)) = (coverage, keep_region) {
-                if region(tri[0].position) != keep {
-                    continue;
-                }
-            }
-            // Preserve the existing triangle order and winding. Pigment
-            // remains sRGB and occlusion remains linear until upload.
-            b.tri_smooth_shaded(
-                tri.map(|v| v.position),
-                tri.map(|v| v.normal),
-                tri.map(|v| v.pigment),
-                tri.map(|v| v.shade),
-            );
-        }
         if let (Some(started), Some(field_done), Some(surface_done)) =
             (profile_started, field_done, surface_done)
         {
             let elapsed = started.elapsed();
             eprintln!(
-                "3d_sdf_mesh grid={nx}x{ny}x{nz} samples={} steps={} surface_vertices={} step={step:.5} field_ms={:.3} surface_ms={:.3} emission_ms={:.3} total_ms={:.3}",
+                "3d_sdf_mesh grid={nx}x{ny}x{nz} samples={} steps={} surface_vertices={} step={step:.5} field_ms={:.3} surface_ms={:.3} topology_ms={:.3} total_ms={:.3}",
                 field.len(),
                 self.steps.len(),
                 vertex.len(),
@@ -913,6 +973,7 @@ impl Sculpt {
                 elapsed.as_secs_f64() * 1000.0,
             );
         }
+        Surface::new(vertex, faces)
     }
 }
 
@@ -1048,6 +1109,41 @@ mod tests {
     }
 
     #[test]
+    fn field_culls_only_distant_samples_in_full_and_partial_blocks() {
+        // Four samples span three intervals. A plane 6.5 steps away lets the
+        // first block use a single bound, but a four-interval box misses it.
+        // The final two columns of the shorter grid also fit a tighter box.
+        let step = 0.0075;
+        let min = Vec3::new(-0.17, 0.023, -0.06);
+        for (nx, plane, culled) in [(11, 6.5, 0..4), (6, 9.0, 4..6)] {
+            for side in [-1.0, 1.0] {
+                let mut form = Sculpt::default();
+                form.add(
+                    Shape::Beyond(Vec3::X * side, (min.x + plane * step) * side),
+                    0.0,
+                );
+                let field = form.field(min, step, (nx, 6, 5));
+                for (k, layer) in field.chunks_exact(nx * 6).enumerate() {
+                    for (j, row) in layer.chunks_exact(nx).enumerate() {
+                        for (i, &sample) in row.iter().enumerate() {
+                            let p = min + Vec3::new(i as f32, j as f32, k as f32) * step;
+                            let exact = form.distance(p);
+                            assert_eq!(sample > 0.0, exact > 0.0);
+                            if exact.abs() <= 2.0 * step {
+                                assert_eq!(sample, exact, "near the plane at {p}");
+                            }
+                        }
+                        // The exact distances vary along X. Identical values
+                        // here demonstrate that the block skipped point sampling.
+                        let block = &row[culled.clone()];
+                        assert!(block.iter().all(|&v| v == block[0]), "{block:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn culled_fields_match_full_evaluation_near_the_surface() {
         // A sculpt with every kind of step: a crowd of overlapping tapered
         // capsules (as in hair), ellipsoids, carvings by plane and capsule,
@@ -1115,10 +1211,30 @@ mod tests {
     }
 
     #[test]
-    fn shape_distances_change_no_faster_than_their_bounds_allow() {
-        // The slopes `bounds` relies on, over anisotropic ellipsoids and
-        // tapered capsules, between nearby points inside, outside and across
-        // their surfaces.
+    fn ellipsoid_bounds_cover_the_center_and_all_principal_directions() {
+        let radii = Vec3::new(0.2, 0.02, 0.05);
+        let shape = Shape::Ellipsoid(Vec3::ZERO, radii);
+        for h in [0.001, 0.00001, 1e-9, 0.04, 0.4] {
+            for at in [Vec3::ZERO, Vec3::Y * h * 0.1, Vec3::X * h, Vec3::Z * 0.05] {
+                let (lo, hi) = shape.bounds(at, h).unwrap();
+                for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                    for delta in [-h, 0.0, h] {
+                        let p = at + axis * delta;
+                        let distance = shape.distance(p);
+                        assert!(
+                            (lo..=hi).contains(&distance),
+                            "{distance} outside [{lo},{hi}] at {p}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shape_bounds_contain_nearby_samples_inside_outside_and_across_surfaces() {
+        // Check each local interval directly. The ellipsoid approximation
+        // has no global slope bound at its center.
         let shapes = [
             Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.1, 0.09, 0.11)),
             Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.2, 0.02, 0.05)),
@@ -1135,16 +1251,14 @@ mod tests {
             seed as f32 / u32::MAX as f32 * 2.0 - 1.0
         };
         for shape in shapes {
-            let (_, slope_bound) = shape.bounds(Vec3::ZERO, 1.0).unwrap();
-            let slope = slope_bound - shape.distance(Vec3::ZERO);
             for _ in 0..20_000 {
                 let p = Vec3::new(next(), next(), next()) * 0.4;
                 let q = p + Vec3::new(next(), next(), next()) * 0.03;
-                let change = (shape.distance(p) - shape.distance(q)).abs();
+                let distance = shape.distance(q);
+                let (lo, hi) = shape.bounds(p, p.distance(q)).unwrap();
                 assert!(
-                    change <= slope * p.distance(q) * 1.0001 + 1e-6,
-                    "{change} over {} at {p}",
-                    p.distance(q)
+                    distance >= lo - 1e-6 && distance <= hi + 1e-6,
+                    "{distance} outside [{lo},{hi}] at {q}"
                 );
             }
         }

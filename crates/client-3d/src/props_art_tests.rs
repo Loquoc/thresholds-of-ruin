@@ -15,6 +15,78 @@ fn triangle() -> Parts {
 }
 
 #[test]
+fn worker_sculpts_share_the_idle_budget_and_stay_out_of_the_main_library() {
+    let (library, mut meshes) = fixture();
+    assert!(library.surfaces.is_none());
+    let mut worker = PropLibrary::worker(library.materials.clone());
+    assert_eq!(worker.warm_limit(), WARM_PAYLOAD_LIMIT);
+    let mut form = crate::sdf::Sculpt::default();
+    form.add(
+        crate::sdf::Shape::Ellipsoid(Vec3::ZERO, Vec3::splat(0.10)),
+        0.0,
+    );
+    let mut parts = Parts::creature(worker.surfaces.clone());
+    for builder in [&mut parts.skin, &mut parts.matte] {
+        let mut isolated = builder.empty_like();
+        form.mesh(
+            &mut isolated,
+            Vec3::splat(-0.15),
+            Vec3::splat(0.15),
+            0.025,
+            &|_, _| Vec3::ONE,
+        );
+        builder.absorb(isolated);
+    }
+    parts.skin.assert_same_recipe(&parts.matte);
+    let retained = worker.surfaces.as_ref().unwrap().bytes();
+    assert!(retained > 0);
+    assert_eq!(worker.warm_limit(), WARM_PAYLOAD_LIMIT - retained);
+    assert_eq!(
+        PropLibrary::worker(library.materials).warm_limit(),
+        WARM_PAYLOAD_LIMIT
+    );
+    // Full shared parts retain their existing quarter of the original budget.
+    drop(worker.get_shared("trousers".into(), &mut meshes, triangle));
+    drop(worker.get("unused".into(), &mut meshes, triangle));
+    worker.cache.get_mut("trousers").unwrap().payload_bytes = WARM_PAYLOAD_LIMIT / 4;
+    worker.cache.get_mut("unused").unwrap().payload_bytes = 3 * WARM_PAYLOAD_LIMIT / 4;
+    worker.payload_bytes = WARM_PAYLOAD_LIMIT;
+    assert_eq!(worker.trim().warm_models, 1);
+    assert!(worker.cache.contains_key("trousers"));
+    assert!(worker.payload_bytes + retained <= WARM_PAYLOAD_LIMIT);
+}
+
+#[test]
+fn only_workers_prefer_shared_sources_within_the_existing_idle_limits() {
+    for worker in [false, true] {
+        let (mut library, mut meshes) = fixture();
+        if worker {
+            library = PropLibrary::worker(library.materials);
+        }
+        drop(library.get_shared("shared".into(), &mut meshes, triangle));
+        drop(library.get("newer".into(), &mut meshes, triangle));
+        library.cache.get_mut("newer").unwrap().payload_bytes = WARM_PAYLOAD_LIMIT;
+        library.payload_bytes = WARM_PAYLOAD_LIMIT + library.cache["shared"].payload_bytes;
+        let usage = library.trim();
+        assert_eq!(library.cache.contains_key("shared"), worker);
+        assert_eq!(usage.warm_models, 1);
+        assert_eq!(library.payload_bytes, usage.warm_payload_bytes);
+        assert!(usage.warm_payload_bytes <= WARM_PAYLOAD_LIMIT);
+    }
+    let (library, mut meshes) = fixture();
+    let mut worker = PropLibrary::worker(library.materials);
+    for i in 0..=WARM_MODEL_LIMIT {
+        drop(worker.get_shared(format!("shared-{i}"), &mut meshes, triangle));
+    }
+    assert_eq!(worker.trim().warm_models, WARM_MODEL_LIMIT);
+    assert!(!worker.cache.contains_key("shared-0"));
+    worker.cache.get_mut("shared-1").unwrap().payload_bytes += WARM_PAYLOAD_LIMIT;
+    worker.payload_bytes += WARM_PAYLOAD_LIMIT;
+    assert!(worker.trim().warm_payload_bytes <= WARM_PAYLOAD_LIMIT);
+    assert!(!worker.cache.contains_key("shared-1"));
+}
+
+#[test]
 fn art_contract_idle_cache_is_bounded_without_evicting_visible_geometry() {
     let (mut library, mut meshes) = fixture();
     let visible = library.get("visible".into(), &mut meshes, triangle);
@@ -257,7 +329,7 @@ fn ground_loot_silhouettes_are_bounded_static_and_do_not_change_held_recipes() {
         let held = library.item(kind, &mut meshes);
         let ground = library.ground_item(kind, &mut meshes);
         assert_eq!(held.0[0].0.id(), ground.0[0].0.id());
-        assert_eq!(crate::scene::ground_item_scale(kind), 0.72);
+        assert_eq!(crate::scene::ground_item_scale(kind), 1.12, "{kind:?}");
     }
 }
 

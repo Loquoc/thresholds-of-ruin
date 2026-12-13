@@ -59,8 +59,22 @@ pub(crate) enum Scheduling {
     Serial,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CloakPolicy {
+    /// Stagger distant, idle NPCs only.
+    Auto,
+    /// Always fit the player and share two NPC slots per frame.
+    Priority,
+    /// One wearer every N frames, or every wearer when N is zero.
+    Interval(u32),
+}
+
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RenderProfile {
+    /// Allow reduced rigid creature meshes at small projected sizes.
+    pub lod: bool,
+    /// Stagger the hip panels of distant resting NPCs.
+    pub pace_hips: bool,
     /// The fraction of the screen's width and height that is drawn; the rest
     /// is made up by stretching. Applied on Android only so far.
     pub scale: f32,
@@ -73,10 +87,10 @@ pub(crate) struct RenderProfile {
     pub bloom: bool,
     pub antialiasing: bool,
     pub shadows: bool,
+    /// Live key light cascades. Both counts cover the same near and far limits.
+    pub cascades: usize,
     pub scheduling: Scheduling,
-    /// Zero fits every cloak every frame; otherwise see
-    /// [`CloakPacing`](crate::creatures::CloakPacing).
-    pub cloak_interval: u32,
+    pub cloaks: CloakPolicy,
     /// Keep the game and render threads on the fastest cores, where the host
     /// can and the cores differ.
     pub pin_threads: bool,
@@ -86,6 +100,8 @@ impl RenderProfile {
     /// Every effect, and the rock as it was first written.
     pub(crate) const fn full() -> Self {
         Self {
+            lod: true,
+            pace_hips: true,
             scale: 1.0,
             adaptive_scale: false,
             rock_noise: RockNoise::Hashed,
@@ -94,8 +110,9 @@ impl RenderProfile {
             bloom: true,
             antialiasing: true,
             shadows: true,
+            cascades: 3,
             scheduling: Scheduling::Parallel,
-            cloak_interval: 0,
+            cloaks: CloakPolicy::Auto,
             pin_threads: false,
         }
     }
@@ -103,6 +120,8 @@ impl RenderProfile {
     /// For hardware far below a desktop GPU.
     pub(crate) const fn low() -> Self {
         Self {
+            lod: true,
+            pace_hips: true,
             scale: 0.5,
             adaptive_scale: true,
             rock_noise: RockNoise::Baked,
@@ -111,8 +130,9 @@ impl RenderProfile {
             bloom: false,
             antialiasing: true,
             shadows: false,
+            cascades: 3,
             scheduling: Scheduling::Serial,
-            cloak_interval: 2,
+            cloaks: CloakPolicy::Interval(2),
             pin_threads: true,
         }
     }
@@ -154,6 +174,8 @@ impl RenderProfile {
                         .ok_or_else(invalid)?;
                 }
                 "adaptive" => profile.adaptive_scale = switch()?,
+                "lod" => profile.lod = switch()?,
+                "pace_hips" => profile.pace_hips = switch()?,
                 "noise" => {
                     profile.rock_noise = match value {
                         "hashed" => RockNoise::Hashed,
@@ -172,6 +194,13 @@ impl RenderProfile {
                 "bloom" => profile.bloom = switch()?,
                 "antialiasing" => profile.antialiasing = switch()?,
                 "shadows" => profile.shadows = switch()?,
+                "cascades" => {
+                    profile.cascades = match value {
+                        "2" => 2,
+                        "3" => 3,
+                        _ => return Err(invalid()),
+                    };
+                }
                 "scheduling" => {
                     profile.scheduling = match value {
                         "parallel" => Scheduling::Parallel,
@@ -179,7 +208,13 @@ impl RenderProfile {
                         _ => return Err(invalid()),
                     };
                 }
-                "cloaks" => profile.cloak_interval = value.parse().map_err(|_| invalid())?,
+                "cloaks" => {
+                    profile.cloaks = match value {
+                        "auto" => CloakPolicy::Auto,
+                        "priority" => CloakPolicy::Priority,
+                        _ => CloakPolicy::Interval(value.parse().map_err(|_| invalid())?),
+                    };
+                }
                 "pin" => profile.pin_threads = switch()?,
                 _ => return Err(format!("Unknown render setting `{key}`")),
             }
@@ -348,8 +383,8 @@ impl Plugin for ProfilePlugin {
                 });
             }
         }
-        if profile.cloak_interval > 0 {
-            app.insert_resource(crate::creatures::CloakPacing::every(profile.cloak_interval));
+        if let CloakPolicy::Interval(interval @ 1..) = profile.cloaks {
+            app.insert_resource(crate::creatures::CloakPacing::every(interval));
         }
         if !(profile.ambient_occlusion && profile.bloom && profile.antialiasing) {
             app.add_systems(Last, cameras);

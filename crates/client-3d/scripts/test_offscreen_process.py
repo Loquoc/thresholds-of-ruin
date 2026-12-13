@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 CLIENT = Path(__file__).resolve().parents[1]
 ROOT = CLIENT.parents[1]
@@ -79,6 +80,34 @@ class Offscreen3DProcesses(ProcessTestCase):
                 receipt.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         return result.returncode, log_path.read_text(encoding="utf-8", errors="replace")
 
+    def test_quaggas_share_meshes_but_keep_independent_motion_and_coats(self):
+        value = scene()
+        value["actors"] = [
+            {"id": name, "model": "Quagga", "seed": 14,
+             "body": {"build": i, "pattern": i, "shade": 2},
+             "outfit": "native", "equipment": [],
+             "position": [i * 1.4 - 0.7, -0.5, 0], "yaw": 0}
+            for i, name in enumerate(("walker", "idle"))
+        ]
+        value["events"] = [{"tick": 1, "actor": "walker",
+                            "operation": {"type": "velocity", "value": [0, 0, 1]}}]
+        value["captures"] = [{"tick": 6, "name": "herd", "camera": "front"}]
+        output = self.directory / "herd"
+        with patch.dict(os.environ, TOR_3D_PROFILE_BUILD="1"):
+            code, log = self.invoke("herd", ["--scene-script", self.source(value),
+                                              "--offscreen", "--capture", output], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        actors = {a["id"]: a for a in manifest["captures"][0]["actors"]}
+        self.assertGreater(actors["walker"]["position"][2], 0.1)
+        self.assertAlmostEqual(actors["idle"]["position"][2], 0)
+        self.assertNotEqual(actors["walker"]["resolved_key"], actors["idle"]["resolved_key"])
+        parts = [line.rsplit("/", 1)[-1].rstrip('"') for line in log.splitlines()
+                 if line.startswith('3d_model_build_begin key="creature/')]
+        self.assertEqual(parts.count("body"), 2, parts)
+        for part in ("neck", "head", "tail", "hoof"):
+            self.assertEqual(parts.count(part), 1, parts)
+
     def test_odd_sized_image_and_repeated_capture_without_display(self):
         source = self.source()
         output = self.directory / "rendered"
@@ -123,6 +152,38 @@ class Offscreen3DProcesses(ProcessTestCase):
         self.assertEqual(sorted(path.name for path in output.glob("*.png")), ["first.png", "repeat.png"])
         # Exact pixels are intentionally not compared across frames/adapters;
         # deterministic state and decoded nonblank images are separate contracts.
+
+    def test_surface_detail_follows_translated_actor(self):
+        spec = scene()
+        spec["viewport"] = [640, 640]
+        model = dict(spec["actors"][0], model="Human", outfit="native")
+        spec["actors"], spec["cameras"] = [], []
+        # Translate perpendicular to the key light to avoid mutual shadows.
+        for name, x, z in (("front", 0, 0), ("moved", 3.4375, -2.578125)):
+            spec["actors"].append(dict(model, id=name, position=[x, -0.5, z]))
+            spec["cameras"].append(dict(id=name, position=[x, 0.3, z + 1.4],
+                                        target=[x, 0.3, z], fov_degrees=30))
+        spec["captures"].append(dict(name="moved", tick=0, camera="moved"))
+        output = self.directory / "translated"
+        code, log = self.invoke("translate", ["--scene-script", self.source(spec),
+                                             "--offscreen", "--capture", output], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        shots = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual([s["clock_ns"] for s in shots], ["0"] * 3)
+
+        def pixels(name):
+            _, _, stride, rows = decode_png((output / f"{name}.png").read_bytes())
+            return [tuple(row[x * stride:x * stride + 3])
+                    for row in rows[160:480] for x in range(230, 410)]
+
+        first, repeat, moved = map(pixels, ("first", "repeat", "moved"))
+        self.assertGreater(len(set(first)), 256)
+
+        def drift(frame):
+            return sum(any(abs(a - b) >= 3 for a, b in zip(p, q))
+                       for p, q in zip(first, frame)) / len(first)
+
+        self.assertLess(drift(moved), drift(repeat) + 0.05)
 
     def test_forge_deck_tread_survives_basalt_encroachment(self):
         spec = json.loads((CLIENT / "review-scripts" / "mine-geode.json").read_text(encoding="utf-8"))
@@ -461,6 +522,35 @@ class Offscreen3DProcesses(ProcessTestCase):
         continuous = sum(all(any((x + dx, y + dy) in ridges for dx in range(-2, 3))
                              for dy in (-3, 3)) for x, y in ridges)
         self.assertGreater(continuous, 25, "no elongated raised fibres on the clay cutbank")
+
+    def test_soil_follows_visible_sewer_joints(self):
+        spec = json.loads((CLIENT / "review-scripts" / "mine-geode.json").read_text(encoding="utf-8"))
+        spec.update(viewport=[960, 720], biome_mix_study="sewer_earth_gradient")
+        spec["actors"][0]["position"] = [-4.1, -0.5, 0.0]
+        spec["cameras"] = [dict(id="floor", position=[-0.55, 4.5, 0.02],
+                                target=[-0.55, -0.5, 0.0], fov_degrees=50)]
+        spec["captures"] = [dict(tick=0, name="floor", camera="floor")]
+        out = self.directory / "sewer-soil"
+        code, log = self.invoke("sewer-soil", ["--scene-script", self.source(spec, "sewer-soil"),
+                                "--offscreen", "--capture", out], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        _, _, channels, rows = decode_png((out / "floor.png").read_bytes())
+        # Near-vertical camera, 5 units above the floor. The two staggered
+        # courses put joints at multiples of half a 0.52-unit slab. Allow
+        # six pixels for relief, perspective and the width of the mortar.
+        pixels = 360 / (5 * math.tan(math.radians(25)))
+        aligned = strips = 0
+        for y in (*range(55, 271), *range(449, 665)):
+            row = rows[y]
+            warmth = [r - g for r, g in zip(row[::channels], row[1::channels])]
+            for x in range(200, 515):
+                # Thin brown deposits with green paving visible on both sides.
+                if warmth[x] > 8 and warmth[x-7] < 0 and warmth[x+7] < 0:
+                    strips += 1
+                    phase = ((x + 0.5 - 480) / pixels - 0.55) / 0.26
+                    aligned += abs(phase - round(phase)) * 0.26 * pixels < 6
+        self.assertGreater(strips, 500, "expected visible deposits in the paving")
+        self.assertGreater(aligned / strips, 0.80, "soil cuts across intact sewer slabs")
 
     def test_broken_boards_show_recessed_edges_over_sewer_paving(self):
         spec = json.loads((CLIENT / "review-scripts" / "mine-geode.json").read_text(encoding="utf-8"))
@@ -915,6 +1005,54 @@ class Offscreen3DProcesses(ProcessTestCase):
                 samples += 1
         self.assertGreater(crowns, samples // 100, "raised tread crowns must catch light")
         self.assertGreater(plate, samples // 20, "bare plate must separate neighboring treads")
+
+    def test_idle_hand_rests_outside_studded_leather(self):
+        value = json.loads((CLIENT / "review-scripts" / "rogue-armor-closeup.json").read_text(encoding="utf-8"))
+        value.update(viewport=[640, 640], events=value["events"][:2],
+                     captures=[dict(tick=5, name="hip", camera="three-quarter")])
+        output = self.directory / "hip"
+        code, log = self.invoke("render", ["--scene-script", self.source(value), "--offscreen",
+                                           "--capture", output], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        shot, = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        actor, = shot["actors"]
+        joints = actor["joints"]
+        torso, hand = joints["Torso"], joints["HandL"]
+        # Project the grip and a point down the fingers into the torso frame.
+        # This camera catches the idle pose with the left arm fully bent.
+        def local(distance):
+            delta = [hand[12+i] - distance * hand[4+i] - torso[12+i] for i in range(3)]
+            return [sum(a*b for a, b in zip(axis, delta)) / sum(a*a for a in axis)
+                    for axis in (torso[0:3], torso[4:7], torso[8:11])]
+
+        x, y, z = local(0)
+        self.assertTrue(0.14 < x < 0.21 and 0.05 < y < 0.15 and z > 0.065, (x, y, z))
+        self.assertGreater(local(0.09)[2], 0.12, "fingers should wrap around the front of the waist")
+
+    def test_slow_walk_turns_the_rendered_torso_at_high_frame_rates(self):
+        value = scene()
+        value["hz"] = 100
+        value["actors"] = [
+            dict(id="vest", model="Hobgoblin", body={"build": 2}, seed=22,
+                 outfit="native", equipment=[], position=[-0.55, -0.5, 0], yaw=0),
+            dict(id="armor", model="Human", body={"woman": True}, seed=7,
+                 outfit="adventurer", equipment=["studded-leather"], position=[0.55, -0.5, 0], yaw=0),
+        ]
+        value["events"] = [dict(tick=1, actor=a["id"], operation=dict(type="velocity", value=[0.1, 0, 0]))
+                           for a in value["actors"]]
+        value["captures"][1].update(tick=51, name="turned")
+        output = self.directory / "slow-walk"
+        code, log = self.invoke("render", ["--scene-script", self.source(value), "--offscreen",
+                                           "--capture", output], timeout=240)
+        self.assertEqual(code, 0, log[-4000:])
+        start, end = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual(len(end["actors"]), 2)
+        for before, after in zip(start["actors"], end["actors"], strict=True):
+            self.assertEqual(before["id"], after["id"])
+            self.assertAlmostEqual(after["position"][0] - before["position"][0], 0.05, delta=0.002)
+            # The forward column of each posed torso should point along travel.
+            x, _, z = after["joints"]["Torso"][8:11]
+            self.assertGreater(x, 0.9 * math.hypot(x, z), after["id"])
 
     def test_tick_zero_rig_honors_authored_yaw(self):
         value = scene()

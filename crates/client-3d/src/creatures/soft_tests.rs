@@ -10,13 +10,63 @@ fn bone(app: &mut App, bone: Entity) -> (Vec3, Vec3) {
 }
 
 #[test]
+fn uniform_motion_at_uneven_frame_intervals_does_not_drive_a_spring() {
+    let (mut app, _, frame, soft) = owned_soft_region(Anim::new(5, Vec3::ZERO), 0.0);
+    app.update();
+    for ms in [16, 33, 22].into_iter().cycle().take(90) {
+        let delta = std::time::Duration::from_millis(ms);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(delta));
+        app.world_mut()
+            .get_mut::<Transform>(frame)
+            .unwrap()
+            .translation
+            .x += delta.as_secs_f32();
+        app.update();
+        let (at, rest) = bone(&mut app, soft);
+        assert!(
+            at.distance(rest) < 2e-4,
+            "false spring displacement {at:?} vs {rest:?}"
+        );
+    }
+}
+
+#[test]
+fn parked_soft_regions_drop_history_and_ignore_hidden_motion() {
+    let (mut app, root, frame, soft) = owned_soft_region(Anim::new(5, Vec3::ZERO), 0.0);
+    for _ in 0..4 {
+        app.update();
+    }
+    assert!(app.world().get::<SoftBone>(soft).unwrap().history.is_some());
+    app.world_mut().entity_mut(root).insert(Parked);
+    app.world_mut()
+        .get_mut::<Transform>(frame)
+        .unwrap()
+        .translation
+        .x = 10.0;
+    app.update();
+    app.update();
+    assert!(app.world().get::<SoftBone>(soft).unwrap().history.is_none());
+    app.world_mut().entity_mut(root).remove::<Parked>();
+    app.world_mut()
+        .get_mut::<Transform>(frame)
+        .unwrap()
+        .translation
+        .x = 20.0;
+    for _ in 0..5 {
+        app.update();
+        let (at, rest) = bone(&mut app, soft);
+        assert!(at.distance(rest) < 2e-4, "wake must not kick the spring");
+    }
+}
+
+#[test]
 fn soft_regions_bounce_with_the_stride_and_settle_at_rest() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, TransformPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_millis(16),
         ))
-        .add_systems(Update, soften);
+        .add_systems(Update, soften::<false>);
     let rest = Vec3::new(0.08, 0.34, 0.1);
     let frame = app.world_mut().spawn(Transform::default()).id();
     let soft = app
@@ -88,7 +138,7 @@ fn a_jumping_woman_moves_her_bust_and_plate_holds_it() {
                 std::time::Duration::from_millis(16),
             ))
             .init_resource::<Assets<Mesh>>()
-            .add_systems(Update, (animate, soften).chain());
+            .add_systems(Update, (animate, soften::<false>).chain());
         let mut materials = Assets::<StandardMaterial>::default();
         let mut library =
             crate::props::PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
@@ -148,7 +198,7 @@ fn a_still_bust_rises_and_falls_gently_with_her_breath() {
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_millis(16),
         ))
-        .add_systems(Update, soften);
+        .add_systems(Update, soften::<false>);
     let rest = Vec3::new(0.08, 0.34, 0.1);
     let frame = app.world_mut().spawn(Transform::default()).id();
     let soft = app
@@ -185,7 +235,7 @@ fn owned_soft_region(anim: Anim, breath: f32) -> (App, Entity, Entity, Entity) {
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_millis(16),
         ))
-        .add_systems(Update, soften);
+        .add_systems(Update, soften::<false>);
     let (root, frame, soft) = add_owned_soft_region(&mut app, anim, breath);
     (app, root, frame, soft)
 }
@@ -315,7 +365,7 @@ fn composed_leotard_corpse_soft_regions_remain_at_rest_after_settling() {
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_millis(16),
         ))
-        .add_systems(Update, (animate, soften).chain());
+        .add_systems(Update, (animate, soften::<false>).chain());
     let mut materials = Assets::<StandardMaterial>::default();
     let mut library =
         crate::props::PropLibrary::new(crate::props::PropMaterials::new(&mut materials));

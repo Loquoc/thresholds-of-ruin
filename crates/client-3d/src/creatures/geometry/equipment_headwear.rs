@@ -1565,12 +1565,11 @@ mod tests {
                             ..default()
                         }),
                     );
-                    let mut skin = Parts::default();
-                    human_face(&mut skin, &look, true);
+                    let skin = face_support(&look);
                     for angle in [1.2_f32, PI * 0.5, 2.0, 2.7, PI] {
                         let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
                         let origin = Vec3::new(0.0, 0.216, -0.012);
-                        let head = skin.matte.outer_surface(origin, direction).unwrap();
+                        let head = skin.outer_surface(origin, direction).unwrap();
                         let shell = [&hat.matte, &hat.metal, &hat.satin, &hat.ghost]
                             .into_iter()
                             .filter_map(|b| b.inner_surface(origin, direction))
@@ -1627,8 +1626,7 @@ mod tests {
     #[test]
     fn fitted_crown_roofs_clear_the_real_scalp_not_just_the_rim() {
         let look = Look::with_choice(CreatureModel::Human, 22, None);
-        let mut skin = Parts::default();
-        human_face(&mut skin, &look, true);
+        let skin = face_support(&look);
         let mut failures = Vec::new();
         for kind in HeadwearKind::ALL {
             let mut hat = Parts::default();
@@ -1636,7 +1634,7 @@ mod tests {
             for x in [-0.04, 0.0, 0.04] {
                 for z in [-0.05, -0.012, 0.025] {
                     let origin = Vec3::new(x, 0.235, z);
-                    let head = skin.matte.outer_surface(origin, Vec3::Y).unwrap();
+                    let head = skin.outer_surface(origin, Vec3::Y).unwrap();
                     let roof = [&hat.matte, &hat.metal, &hat.satin, &hat.ghost]
                         .into_iter()
                         .filter_map(|b| b.inner_surface(origin, Vec3::Y))
@@ -1676,8 +1674,7 @@ mod tests {
                         ..default()
                     }),
                 );
-                let mut face = Parts::default();
-                human_face(&mut face, &look, true);
+                let face = face_support(&look);
                 for kind in [
                     HeadwearKind::CrystalHelmet,
                     HeadwearKind::Plumed,
@@ -1705,7 +1702,7 @@ mod tests {
                                 for angle in [1.25_f32, 1.6] {
                                     let ray = Vec3::new(side * angle.sin(), 0.0, angle.cos());
                                     let origin = Vec3::new(0.0, y, -0.012);
-                                    let skin = face.matte.outer_surface(origin, ray).unwrap();
+                                    let skin = face.outer_surface(origin, ray).unwrap();
                                     let shell = [&hat.metal, &hat.satin, &hat.ghost]
                                         .into_iter()
                                         .filter_map(|b| b.inner_surface(origin, ray))
@@ -1885,15 +1882,13 @@ mod tests {
                             ..default()
                         }),
                     );
-                    let mut face = Parts::default();
-                    human_face(&mut face, &look, true);
+                    let face = face_support(&look);
                     for side in [-1.0, 1.0] {
                         for y in [0.10, 0.13, 0.17, 0.21] {
                             for angle in [0.95f32, 1.25, 1.6] {
                                 let ray = Vec3::new(side * angle.sin(), 0.0, angle.cos());
                                 let origin = Vec3::new(0.0, y, -0.012);
                                 let skin = face
-                                    .matte
                                     .outer_surface(origin, ray)
                                     .expect("actual cheek/temple support");
                                 let outer = plates
@@ -1942,8 +1937,7 @@ mod tests {
                             ..default()
                         }),
                     );
-                    let mut face = Parts::default();
-                    human_face(&mut face, &look, true);
+                    let face = face_support(&look);
                     let mut helmet = Parts::default();
                     emit(&mut helmet, HeadwearKind::Visored);
                     // Independent fixtures from human_face/soft_eyes, shared by
@@ -1954,7 +1948,6 @@ mod tests {
                             for dy in [-0.006, 0.0, 0.006] {
                                 let origin = Vec3::new(side * 0.038 + dx, 0.16 + dy, 0.0);
                                 let eye = face
-                                    .matte
                                     .outer_surface(origin, Vec3::Z)
                                     .expect("actual emitted eye-region fixture");
                                 assert!(eye.z > 0.05, "fixture must reach the front of the face");
@@ -1971,7 +1964,6 @@ mod tests {
                         for x in [-0.038, 0.0, 0.038] {
                             let origin = Vec3::new(x, y, 0.0);
                             let skin = face
-                                .matte
                                 .outer_surface(origin, Vec3::Z)
                                 .expect("actual face fixture under plate");
                             let plate = helmet
@@ -2023,8 +2015,7 @@ mod tests {
                             ..default()
                         }),
                     );
-                    let mut face = Parts::default();
-                    human_face(&mut face, &look, true);
+                    let face = face_support(&look);
                     let mut hat = Parts::default();
                     fedora(&mut hat);
                     // Face and hat share the same head-local transform in both
@@ -2032,7 +2023,7 @@ mod tests {
                     for x in [-0.06, 0.0, 0.06] {
                         for z in [-0.06, -0.012, 0.04] {
                             let origin = Vec3::new(x, 0.08, z);
-                            let scalp = face.matte.outer_surface(origin, Vec3::Y).unwrap();
+                            let scalp = face.outer_surface(origin, Vec3::Y).unwrap();
                             let crown = hat.matte.outer_surface(origin, Vec3::Y).unwrap();
                             assert!(crown.y - scalp.y > 0.015, "{kind:?}, woman={woman}, build={build}: crown meets scalp at {x}, {z}");
                         }
@@ -2042,7 +2033,7 @@ mod tests {
                             let a = column as f32 * TAU / 12.0;
                             let out = Vec3::new(a.sin(), 0.0, a.cos());
                             let origin = Vec3::new(0.0, y, -0.012);
-                            let scalp = face.matte.outer_surface(origin, out).unwrap();
+                            let scalp = face.outer_surface(origin, out).unwrap();
                             let wall = hat.matte.outer_surface(origin, out).unwrap();
                             assert!(
                                 (wall - scalp).dot(out) > 0.012,

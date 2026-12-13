@@ -42,16 +42,23 @@ pub struct CaveParams {
 
 impl Default for CaveParams {
     fn default() -> Self {
+        Self::for_surface(super::CaveSurface::Sculpted)
+    }
+}
+
+impl CaveParams {
+    pub(super) fn for_surface(surface: super::CaveSurface) -> Self {
+        let def = surface.visual_def();
         Self {
             player: Vec4::new(0.0, 1.0, 0.0, -0.5),
             camera: Vec4::new(0.0, 10.0, 8.0, 1.5),
-            wall_a: Vec4::new(0.20, 0.19, 0.26, 1.0),
-            wall_b: Vec4::new(0.34, 0.30, 0.36, 1.0),
-            floor_a: Vec4::new(0.30, 0.23, 0.17, 1.0),
-            floor_b: Vec4::new(0.42, 0.34, 0.25, 1.0),
-            moss: Vec4::new(0.16, 0.34, 0.27, 0.22),
-            accent: Vec4::new(0.45, 0.95, 0.9, 1.0),
-            light: Vec4::new(0.42, 0.0, 0.0, 0.0),
+            wall_a: def.wall_a,
+            wall_b: def.wall_b,
+            floor_a: def.floor_a,
+            floor_b: def.floor_b,
+            moss: def.moss,
+            accent: def.accent,
+            light: Vec4::new(0.42, 0.0, 0.0, def.shader_mode),
             cut_origin: IVec4::new(0, 0, 0, -1),
             cut_columns: [UVec4::ZERO; 32],
             wall_a2: Vec4::ZERO,

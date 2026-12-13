@@ -86,18 +86,30 @@ fn every_rogue_monster_is_drawn_with_its_own_recipe() {
 
 /// Spawn one creature into a fresh world, returning the world and its rig.
 pub(super) fn spawn_one(look: &Look) -> (World, Rig, PropLibrary, Assets<Mesh>) {
+    spawn_mounted(look, geometry::CloakMount::HighBack)
+}
+
+pub(super) fn spawn_wrapped(look: &Look) -> (World, Rig, PropLibrary, Assets<Mesh>) {
+    spawn_mounted(look, geometry::CloakMount::Wrapped)
+}
+
+fn spawn_mounted(
+    look: &Look,
+    mount: geometry::CloakMount,
+) -> (World, Rig, PropLibrary, Assets<Mesh>) {
     let mut materials = Assets::<StandardMaterial>::default();
     let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
     let mut meshes = Assets::<Mesh>::default();
     let mut world = World::new();
     let parent = world.spawn(Transform::default()).id();
     let mut queue = bevy::ecs::world::CommandQueue::default();
-    let rig = spawn(
+    let rig = geometry::spawn_with_mount(
         &mut Commands::new(&mut queue, &world),
         &mut library,
         &mut meshes,
         parent,
         look,
+        mount,
     );
     queue.apply(&mut world);
     (world, rig, library, meshes)
@@ -825,6 +837,96 @@ fn flying_bodies_carry_the_last_wing_stroke_into_the_fall() {
             }
         }
     }
+}
+
+#[test]
+fn slow_walk_turns_the_wearer_and_swings_the_cloak_at_each_frame_rate() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    for hz in [30, 60, 120] {
+        let (mut app, root) = animate_along(CreatureModel::Human, 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / hz as f64,
+        )));
+        let cloak = app
+            .world()
+            .get::<Rig>(root)
+            .unwrap()
+            .drapes
+            .iter()
+            .find(|(_, kind)| *kind == Drape::Cloak)
+            .unwrap()
+            .0;
+        let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+        anim.yaw = 0.0;
+        anim.target_yaw = None;
+        let mut swing = 0.0_f32;
+        for frame in 1..=hz / 2 {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation = Vec3::X * (0.1 * frame as f32 / hz as f32);
+            app.update();
+            let down = app.world().get::<Transform>(cloak).unwrap().rotation * Vec3::NEG_Y;
+            swing = swing.max(down.x);
+        }
+        let yaw = app.world().get::<Anim>(root).unwrap().yaw;
+        assert!(
+            (yaw - std::f32::consts::FRAC_PI_2).abs() < 0.01,
+            "{hz} Hz: yaw {yaw}"
+        );
+        assert!(swing > 0.05, "{hz} Hz: cloak swing {swing}");
+    }
+}
+
+#[test]
+fn jitter_and_travel_during_an_action_preserve_aim() {
+    let (mut app, root) = animate_along(CreatureModel::Human, 2, |_| Vec3::ZERO);
+    app.world_mut().get_mut::<Anim>(root).unwrap().target_yaw = Some(-0.8);
+    for (distance, action) in [(0.00016, None), (0.03, Some(Move::Strike))] {
+        if let Some(action) = action {
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+        }
+        app.world_mut()
+            .get_mut::<Transform>(root)
+            .unwrap()
+            .translation
+            .x += distance;
+        app.update();
+        assert_eq!(
+            app.world().get::<Anim>(root).unwrap().target_yaw,
+            Some(-0.8)
+        );
+    }
+}
+
+#[test]
+fn long_frames_do_not_accelerate_a_steady_walk() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let speed = |ms: u64| {
+        let (mut app, root) = animate_along(CreatureModel::Human, 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            ms,
+        )));
+        for frame in 1..=500 / ms {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z = 0.5 * (ms * frame) as f32 / 1000.0;
+            app.update();
+        }
+        app.world().get::<Anim>(root).unwrap().speed
+    };
+    let steady = speed(20);
+    let slow = speed(100);
+    assert!(
+        steady > 0.0 && (steady - slow).abs() < 1e-5,
+        "{steady} vs {slow}"
+    );
 }
 
 #[test]
@@ -4269,6 +4371,108 @@ fn equipment_composes_visible_parts_without_replacing_the_gown_or_native_robe() 
             rig.robe.is_some(),
             "equipping accessories retains native robe deformation"
         );
+    }
+}
+
+#[test]
+fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
+    let base = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()));
+    let dressed = |items: &[&str]| {
+        let mut gear = Equipment::default();
+        for item in items {
+            gear.select(item).unwrap();
+        }
+        base.clone().equipped(gear)
+    };
+    let plain = dressed(&["hawaiian-shirt"]);
+    let geared = dressed(&["hawaiian-shirt", "boots", "riding-gloves"]);
+    for (first, second) in [(&plain, &geared), (&geared, &plain)] {
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        let mut meshes = Assets::<Mesh>::default();
+        let mut world = World::new();
+        let mut draw = |look: &Look| {
+            let parent = world.spawn(Transform::default()).id();
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let rig = spawn(
+                &mut Commands::new(&mut queue, &world),
+                &mut library,
+                &mut meshes,
+                parent,
+                look,
+            );
+            queue.apply(&mut world);
+            let cloak = rig
+                .cloaks
+                .first()
+                .map(|c| world.get::<Mesh3d>(c.entity).unwrap().0.id());
+            let handles = [
+                J::Torso,
+                J::FootL,
+                J::HandL,
+                J::ArmL,
+                J::ArmR,
+                J::ForeL,
+                J::ShinL,
+            ]
+            .map(|joint| {
+                // Hands are mounted under a separate grip transform.
+                // Stop at the next animated joint or private drape.
+                let mut ids = Vec::new();
+                let mut pending = vec![rig.joint(joint).unwrap()];
+                while let Some(parent) = pending.pop() {
+                    if let Some(children) = world.get::<Children>(parent) {
+                        for child in children.iter() {
+                            if rig.joints.contains(&Some(child))
+                                || rig.drapes.iter().any(|(root, _)| *root == child)
+                            {
+                                continue;
+                            }
+                            if let Some(mesh) = world.get::<Mesh3d>(child) {
+                                ids.push(mesh.0.id());
+                            }
+                            pending.push(child);
+                        }
+                    }
+                }
+                assert!(!ids.is_empty(), "{joint:?} must have rendered mesh handles");
+                ids
+            });
+            (handles, cloak)
+        };
+        let (a, first_cloak) = draw(first);
+        let (b, second_cloak) = draw(second);
+        assert!(first_cloak.is_some() && second_cloak.is_some());
+        assert_ne!(
+            first_cloak, second_cloak,
+            "animated cloth must stay private to each wearer"
+        );
+        let [torso, foot, hand, left, right, forearm, shin] = &a;
+        assert_eq!(torso, &b[0]);
+        assert_ne!(foot, &b[1]);
+        assert_ne!(hand, &b[2]);
+        assert_eq!(left, &b[3]);
+        assert_eq!(right, &b[4]);
+        assert_ne!(forearm, &b[5]);
+        assert_ne!(shin, &b[6]);
+        let (native, _) = draw(&plain);
+        let (tee, _) = draw(&dressed(&["t-shirt"]));
+        assert_ne!(native[3], tee[3]);
+        assert_ne!(native[4], tee[4]);
+        for i in [1, 2, 6] {
+            assert_eq!(native[i], tee[i]);
+        }
+        let (plate, _) = draw(&dressed(&["hawaiian-shirt", "plate-mail"]));
+        assert_eq!(native[1], plate[1]);
+        assert_eq!(native[2], plate[2]);
+        assert_ne!(native[6], plate[6]);
+        for replacement in [
+            dressed(&["t-shirt"]),
+            dressed(&["hawaiian-shirt", "plate-mail"]),
+            dressed(&["hawaiian-shirt", "coarse-mantelet"]),
+        ] {
+            assert_ne!(draw(&replacement).0[0], a[0]);
+        }
     }
 }
 

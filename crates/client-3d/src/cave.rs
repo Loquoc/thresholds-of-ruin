@@ -15,8 +15,7 @@ use bevy::{
     },
     prelude::*,
     render::{
-        mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
-        render_asset::RenderAssetUsages,
+        mesh::MeshVertexBufferLayoutRef,
         render_resource::{
             AsBindGroup, FragmentState, RenderPipelineDescriptor, ShaderDefVal, ShaderRef,
             SpecializedMeshPipelineError,
@@ -34,6 +33,7 @@ type FaceGrid = [[Vec3; (N + 1) as usize]; (N + 1) as usize];
 pub type CaveMaterial = ExtendedMaterial<StandardMaterial, CaveExtension>;
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(CaveShaderKey)]
 pub struct CaveExtension {
     #[uniform(100)]
     pub params: CaveParams,
@@ -47,11 +47,47 @@ pub struct CaveExtension {
     pub sums: Option<Handle<Image>>,
 }
 
+/// Ordinary sculpted rock can omit the other 23 surface recipes and their
+/// transitions. Keep every styled or blended surface on one general pipeline
+/// per profile, regardless of palette, light level or cutaway state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CaveShaderKey {
+    sculpted_only: bool,
+    baked: bool,
+    diffuse: bool,
+}
+
+impl From<&CaveExtension> for CaveShaderKey {
+    fn from(extension: &CaveExtension) -> Self {
+        let light = extension.params.light;
+        Self {
+            sculpted_only: light.w == 0.0 && extension.params.mix_meta.x < 0.0,
+            baked: light.y > 0.5,
+            diffuse: light.z > 0.5,
+        }
+    }
+}
+
+impl CaveShaderKey {
+    fn specialize_forward(self, defs: &mut Vec<ShaderDefVal>) {
+        if self.sculpted_only {
+            defs.push("CAVE_SCULPTED_ONLY".into());
+        }
+        if self.baked {
+            defs.push("CAVE_BAKED_NOISE".into());
+        }
+        if self.diffuse {
+            defs.push("CAVE_DIFFUSE".into());
+        }
+    }
+}
+
 mod cutaway;
 mod ground_relief;
 mod landmarks;
 mod megalith;
 pub mod mix;
+mod neighborhood;
 mod relief;
 #[cfg(test)]
 mod tests;
@@ -99,6 +135,17 @@ impl MaterialExtension for CaveExtension {
                 entry_point: "fragment".into(),
                 targets: Vec::new(),
             });
+        } else if !prepass {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                key.bind_group_data
+                    .specialize_forward(&mut fragment.shader_defs);
+                if crate::props::profile_builds() {
+                    eprintln!(
+                        "3d_cave_pipeline sculpted_only={}",
+                        key.bind_group_data.sculpted_only
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -764,16 +811,7 @@ impl CaveSurface {
     /// Shader uniform `CaveParams` for this surface material.
     /// `light.w` encodes the procedural shader mode.
     pub fn cave_params(self) -> CaveParams {
-        let def = self.visual_def();
-        let mut params = CaveParams::default();
-        params.wall_a = def.wall_a;
-        params.wall_b = def.wall_b;
-        params.floor_a = def.floor_a;
-        params.floor_b = def.floor_b;
-        params.moss = def.moss;
-        params.accent = def.accent;
-        params.light.w = def.shader_mode;
-        params
+        CaveParams::for_surface(self)
     }
 }
 
@@ -1228,6 +1266,7 @@ pub struct CaveWorld {
     /// Solids grouped by chunk coordinate so `build(chunk)` is O(chunk_solids).
     chunk_solids: HashMap<IVec3, Vec<(IVec3, Solid)>>,
     displacement: HashMap<IVec3, Vec3>,
+    floor_pins: neighborhood::FloorPins,
 }
 
 const DIRS: [IVec3; 6] = [
@@ -1249,40 +1288,17 @@ impl CaveWorld {
         blocked: HashSet<IVec3>,
     ) -> HashSet<IVec3> {
         let mut dirty = HashSet::new();
-        let mut touch = |cell: IVec3| {
-            // Faces, occlusion and decoration all look one cell around.
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    for dz in -1..=1 {
-                        dirty.insert(chunk_of(cell + IVec3::new(dx, dy, dz)));
-                    }
-                }
-            }
-        };
-        for (cell, solid) in &solids {
-            if self.solids.get(cell) != Some(solid) {
-                touch(*cell);
-            }
-        }
-        for cell in self.solids.keys() {
-            if !solids.contains_key(cell) {
-                touch(*cell);
-            }
-        }
-        for (cell, appearance) in &open {
-            if self.open.get(cell) != Some(appearance) {
-                touch(*cell);
-            }
-        }
-        for cell in self.open.keys() {
-            if !open.contains_key(cell) {
-                touch(*cell);
-            }
-        }
-        for cell in blocked.symmetric_difference(&self.blocked) {
-            touch(*cell);
-        }
-        let solids_changed = solids.len() != self.solids.len() || !dirty.is_empty();
+        // A changed clearance cell can affect formations two cells away.
+        neighborhood::changed_cells(
+            &mut dirty,
+            &self.solids,
+            &solids,
+            IVec3::splat(2),
+            IVec3::ONE,
+        );
+        let solids_changed = !dirty.is_empty();
+        neighborhood::changed_cells(&mut dirty, &self.open, &open, IVec3::splat(2), IVec3::ONE);
+        self.floor_pins.update(&mut dirty, &self.blocked, &blocked);
         self.solids = solids;
         self.open = open;
         self.blocked = blocked;
@@ -1311,26 +1327,8 @@ impl CaveWorld {
         face_styles: HashMap<IVec3, FaceStyle>,
     ) -> HashSet<IVec3> {
         let mut dirty = HashSet::new();
-        for (cell, st) in &cell_styles {
-            if self.cell_styles.get(cell) != Some(st) {
-                Self::dirty_shared_edges(&mut dirty, *cell);
-            }
-        }
-        for cell in self.cell_styles.keys() {
-            if !cell_styles.contains_key(cell) {
-                Self::dirty_shared_edges(&mut dirty, *cell);
-            }
-        }
-        for (cell, fs) in &face_styles {
-            if self.face_styles.get(cell) != Some(fs) {
-                Self::dirty_shared_edges(&mut dirty, *cell);
-            }
-        }
-        for cell in self.face_styles.keys() {
-            if !face_styles.contains_key(cell) {
-                Self::dirty_shared_edges(&mut dirty, *cell);
-            }
-        }
+        neighborhood::changed_styles(&mut dirty, &self.cell_styles, &cell_styles);
+        neighborhood::changed_styles(&mut dirty, &self.face_styles, &face_styles);
         self.cell_styles = cell_styles;
         self.face_styles = face_styles;
         dirty
@@ -1338,18 +1336,6 @@ impl CaveWorld {
 
     fn solid(&self, cell: IVec3) -> bool {
         self.solids.contains_key(&cell)
-    }
-
-    fn dirty_shared_edges(dirty: &mut HashSet<IVec3>, cell: IVec3) {
-        let lo = chunk_of(cell - IVec3::ONE);
-        let hi = chunk_of(cell + IVec3::ONE);
-        for x in lo.x..=hi.x {
-            for y in lo.y..=hi.y {
-                for z in lo.z..=hi.z {
-                    dirty.insert(IVec3::new(x, y, z));
-                }
-            }
-        }
     }
 
     /// All solids meeting at this edge/corner use the least displaced form.
@@ -1383,6 +1369,25 @@ impl CaveWorld {
                         amount = amount.min(limit(style));
                     }
                     if let Some(fs) = self.face_styles.get(&at) {
+                        // A worked floor's deposits add height separately. Keep
+                        // its shared joints on the support grid even when the
+                        // secondary material is sculpted. Inspect every incident
+                        // cell so the adjoining wall and cutaway agree too.
+                        if lattice.y == at.y * (2 * N) + N
+                            && (fs.cut_faces & (1 << 5) != 0 || fs.marks[5].has_surface_marks())
+                            && self.open.contains_key(&(at + IVec3::Y))
+                        {
+                            if let Some(floor) = fs.face_styles[5]
+                                .as_ref()
+                                .or_else(|| self.cell_styles.get(&at))
+                                .filter(|floor| floor.support_dir == IVec3::Y)
+                            {
+                                amount = amount.min(floor.form.displacement());
+                                if amount == 0.0 {
+                                    return 0.0;
+                                }
+                            }
+                        }
                         for face_style in fs.face_styles.iter().flatten() {
                             amount = amount.min(limit(face_style));
                         }
@@ -1611,37 +1616,6 @@ impl CaveWorld {
         offset
     }
 
-    /// Smooth lattice-only floor undulation scale in `0.0..=1.0`, pinning
-    /// vertical floor displacement to `0.0` at any lattice vertex within 1 cell
-    /// of a blocked cell (doors/stairs). Depending solely on `lattice` guarantees
-    /// adjacent floor cells share identical heights with zero hairline seams.
-    fn floor_undulation_scale(&self, lattice: IVec3) -> f32 {
-        if self.blocked.is_empty() {
-            return 1.0;
-        }
-        let p = lattice.as_vec3() / (2.0 * N as f32);
-        let cx = p.x.round() as i32;
-        let cy = (p.y + 0.5).floor() as i32;
-        let cz = p.z.round() as i32;
-        let mut min_dist_sq = f32::INFINITY;
-        for dx in -2..=2 {
-            for dz in -2..=2 {
-                let c = IVec3::new(cx + dx, cy, cz + dz);
-                if self.blocked.contains(&c) {
-                    let d = Vec2::new(p.x - c.x as f32, p.z - c.z as f32).length_squared();
-                    min_dist_sq = min_dist_sq.min(d);
-                }
-            }
-        }
-        if !min_dist_sq.is_finite() {
-            return 1.0;
-        }
-        // Flat across the blocked cell and its immediate rim (r <= 0.85),
-        // smoothly blending to full undulation by r = 1.65.
-        let dist = min_dist_sq.sqrt();
-        ((dist - 0.85) / 0.80).clamp(0.0, 1.0)
-    }
-
     /// Lattice-only lateral wobble applied to open floor vertices sitting on a
     /// seam between two different floor biomes (away from walls, doors, and
     /// stairs). Depending solely on `lattice` guarantees both adjoining biomes
@@ -1738,54 +1712,6 @@ impl CaveWorld {
         self.effective_face_style(cell, d).map(|st| st.surface)
     }
 
-    /// Soft per-vertex RGB color feathering toward an adjacent biome's mid-tone
-    /// albedo across shared floor and wall seams, reducing harsh value/hue jumps.
-    #[allow(clippy::too_many_arguments)]
-    fn boundary_vertex_tint(
-        &self,
-        cell: IVec3,
-        d: IVec3,
-        u: IVec3,
-        v: IVec3,
-        lu: f32,
-        lv: f32,
-        own_surface: CaveSurface,
-    ) -> Vec3 {
-        let own = own_surface.boundary_albedo().max(Vec3::splat(0.08));
-        let mut accum = Vec3::ZERO;
-        let mut weight_sum = 0.0f32;
-        for (coord, axis) in [(lu, u), (lv, v)] {
-            if coord.abs() < 0.05 {
-                continue;
-            }
-            let dir = if coord > 0.0 { axis } else { -axis };
-            let nb = cell + dir;
-            if self.solid(nb + d) {
-                continue;
-            }
-            let Some(nb_surface) = self.effective_face_surface(nb, d) else {
-                continue;
-            };
-            if nb_surface == own_surface {
-                continue;
-            }
-            // Smooth ramp over the outer half of the cell toward the shared seam.
-            let t = ((coord.abs() - 0.20) / 0.80).clamp(0.0, 1.0);
-            let w = t * t * (3.0 - 2.0 * t);
-            if w > 0.0 {
-                let ratio = (nb_surface.boundary_albedo() / own)
-                    .clamp(Vec3::splat(0.68), Vec3::splat(1.38));
-                accum += Vec3::ONE.lerp(ratio, 0.46 * w) * w;
-                weight_sum += w;
-            }
-        }
-        if weight_sum > 0.0 {
-            accum / weight_sum
-        } else {
-            Vec3::ONE
-        }
-    }
-
     /// Cosmetic floor height offset at world `(x, z)` above solid cell `floor_cell`,
     /// shared by terrain meshing, actors, and ground items.
     pub fn floor_y_offset(&self, world_x: f32, world_z: f32, floor_cell: IVec3) -> f32 {
@@ -1799,7 +1725,7 @@ impl CaveWorld {
             floor_cell.y * s + N,
             (world_z * s as f32).round() as i32,
         );
-        let pin = self.floor_undulation_scale(lattice);
+        let pin = self.floor_pins.scale(lattice);
         if pin <= 0.0 {
             return 0.0;
         }
@@ -1820,7 +1746,7 @@ impl CaveWorld {
             ground_relief::flag_height(style, floor_cell, p)
         };
         let flag_pin = if flag > 0.0 {
-            self.floor_undulation_scale(floor_cell * (2 * N) + IVec3::Y * N)
+            self.floor_pins.scale(floor_cell * (2 * N) + IVec3::Y * N)
         } else {
             0.0
         };
@@ -1996,19 +1922,7 @@ impl CaveWorld {
 
     pub fn build(&mut self, chunk: IVec3) -> ChunkMeshes {
         let cells: Vec<(IVec3, Solid)> = self.chunk_solids.get(&chunk).cloned().unwrap_or_default();
-        // Fast-path check: if no blocked cell lies within 2 cells of this chunk,
-        // `floor_undulation_scale` is guaranteed to be 1.0 everywhere in the chunk.
-        let chunk_min = chunk * CHUNK - IVec3::splat(2);
-        let chunk_max = (chunk + IVec3::ONE) * CHUNK + IVec3::splat(2);
-        let chunk_has_nearby_blocked = !self.blocked.is_empty()
-            && self.blocked.iter().any(|b| {
-                b.x >= chunk_min.x
-                    && b.x <= chunk_max.x
-                    && b.y >= chunk_min.y
-                    && b.y <= chunk_max.y
-                    && b.z >= chunk_min.z
-                    && b.z <= chunk_max.z
-            });
+        let chunk_has_nearby_blocked = self.floor_pins.near(chunk);
         let mut builders =
             std::array::from_fn::<Builder, { CaveSurface::COUNT }, _>(|_| Builder::default());
         let mut mixed_builders: HashMap<MixKey, Builder> = HashMap::new();
@@ -2230,7 +2144,7 @@ impl CaveWorld {
             rock,
             styled_rock,
             mixed_rock,
-            crystals: crystals.map(Builder::finish),
+            crystals: crystals.map(Builder::finish_crystals),
             lights,
         }
     }
@@ -2385,6 +2299,7 @@ impl CaveWorld {
                 }
                 (fd, fd)
             };
+        let lighting = neighborhood::FaceLighting::new(self, cell, d, u, v, style.surface, buried);
         for i in 0..=N {
             for j in 0..=N {
                 let lattice = center + u * (2 * i - N) + v * (2 * j - N);
@@ -2415,7 +2330,7 @@ impl CaveWorld {
                 };
                 let on_floor_plane = (lattice.y + N).rem_euclid(2 * N) == 0;
                 let pin = if on_floor_plane && chunk_has_nearby_blocked {
-                    self.floor_undulation_scale(lattice)
+                    self.floor_pins.scale(lattice)
                 } else {
                     1.0
                 };
@@ -2520,17 +2435,10 @@ impl CaveWorld {
                 // Corner occlusion from the cells beside the one in front.
                 let lu = (2 * i - N) as f32 / N as f32;
                 let lv = (2 * j - N) as f32 / N as f32;
-                let su = if lu > 0.0 { u } else { -u };
-                let sv = if lv > 0.0 { v } else { -v };
-                let (wu, wv) = (lu.abs().powi(2), lv.abs().powi(2));
-                let occ = f32::from(u8::from(self.solid(front + su))) * wu
-                    + f32::from(u8::from(self.solid(front + sv))) * wv
-                    + f32::from(u8::from(self.solid(front + su + sv))) * wu * wv * 0.6;
-                shade[i as usize][j as usize] = (1.0 - 0.42 * occ).max(0.35);
-                if !buried {
-                    edge_tint[i as usize][j as usize] =
-                        self.boundary_vertex_tint(cell, d, u, v, lu, lv, style.surface);
-                }
+                (
+                    shade[i as usize][j as usize],
+                    edge_tint[i as usize][j as usize],
+                ) = lighting.sample(lu, lv);
             }
         }
         if let Some(bed) = save_grid {
@@ -2655,7 +2563,7 @@ impl CaveWorld {
             && self.open.contains_key(&front)
         {
             let pin = if chunk_has_nearby_blocked {
-                self.floor_undulation_scale(center)
+                self.floor_pins.scale(center)
             } else {
                 1.0
             };
@@ -4849,6 +4757,12 @@ impl Builder {
         self.tri_shaded(p, [1.0; 3], dim);
     }
 
+    // Emissive StandardMaterial uses neither rock cutaway owners nor biome weights.
+    fn finish_crystals(self) -> Option<Mesh> {
+        (!self.positions.is_empty())
+            .then(|| crate::graphics::painted_triangles(self.positions, self.normals, self.colors))
+    }
+
     fn finish(self) -> Option<Mesh> {
         self.finish_smoothed(0.0)
     }
@@ -4896,22 +4810,18 @@ impl Builder {
                 }
             }
         }
-        let count = self.positions.len() as u32;
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners)
-        .with_inserted_indices(Indices::U32((0..count).collect()));
+        // Every triangle already owns three consecutive corners. Drawing them
+        // directly avoids allocating and uploading an identity index buffer.
+        let count = self.positions.len();
+        let mut mesh =
+            crate::graphics::painted_triangles(self.positions, self.normals, self.colors)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners);
         // Always emit ATTRIBUTE_UV_1 so unmixed and mixed cave meshes share one
         // GPU pipeline layout (avoiding a duplicate full cave.wgsl compile).
         let mix_uvs = if self.track_mix_uv && !self.mix_uvs.is_empty() {
             self.mix_uvs
         } else {
-            vec![[0.0f32, 0.5]; count as usize]
+            vec![[0.0f32, 0.5]; count]
         };
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, mix_uvs);
         Some(mesh)

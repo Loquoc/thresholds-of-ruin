@@ -1,6 +1,27 @@
 //! Publish evaluated poses without changing their values, clocks or ownership.
 //! Keep the whole Transform: composition owns scale, not the animation pose.
 use bevy::prelude::*;
+use bevy::render::mesh::VertexAttributeValues;
+
+pub(in crate::creatures) const DISTANT_TOLERANCE: f32 = 0.003;
+
+// Compare against the last published vertices so small changes accumulate.
+// At ten body heights this is a small fraction of a pixel at normal zoom.
+pub(in crate::creatures) fn within_tolerance(
+    mesh: &Mesh,
+    scale: Vec3,
+    points: &[[f32; 3]],
+) -> bool {
+    let Some(VertexAttributeValues::Float32x3(current)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return false;
+    };
+    current.len() == points.len()
+        && current.iter().zip(points).all(|(a, b)| {
+            ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length_squared()
+                <= DISTANT_TOLERANCE.powi(2)
+        })
+}
 
 pub(super) fn joint(transform: &mut Mut<Transform>, translation: Vec3, rotation: Quat) {
     let next = Transform {
