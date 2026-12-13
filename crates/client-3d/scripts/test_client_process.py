@@ -1851,6 +1851,9 @@ class Native3DProcesses(ProcessTestCase):
         if check_shared:
             lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
             keys = [line for line in lines if line.startswith('3d_model_build_begin key="creature/equine/')]
+            zombie = [line for line in lines if line.startswith('3d_model_build_begin key="creature/Zombie:Zombie:')]
+            self.assertTrue(any(key.endswith('/leg"') for key in zombie))
+            self.assertFalse(any(key.endswith(('/legr"', '/legl"')) for key in zombie))
             self.assertTrue(any(key.endswith('/head"') for key in keys))
             self.assertEqual(len(keys), len(set(keys)), "shared equine parts rebuilt in this crowd")
             self.assertGreater(report["hair_distant_solves"], 0)

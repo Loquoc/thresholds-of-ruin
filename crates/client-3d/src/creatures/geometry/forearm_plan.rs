@@ -142,6 +142,11 @@ impl Plan {
         }
     }
 
+    /// Elbow wings and seeded fur give each forearm a different surface.
+    pub(super) fn is_sided(self) -> bool {
+        matches!(self.surface, Surface::Metal(_)) || self.fur.is_some()
+    }
+
     fn glove_under_cloth_bell(self) -> bool {
         self.glove.is_some()
             && matches!(self.surface, Surface::Bare(_) | Surface::Sleeve(_))

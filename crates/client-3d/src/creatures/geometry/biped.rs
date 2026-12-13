@@ -1838,6 +1838,19 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     detail_support
 }
 
+/// Share local geometry within one appearance when a recipe has no handed
+/// features. Each joint still owns its transform, bones and contact path.
+fn limb_key(part: &str, side: f32, sided: bool) -> String {
+    let suffix = if !sided {
+        ""
+    } else if side > 0.0 {
+        "l"
+    } else {
+        "r"
+    };
+    format!("{part}{suffix}")
+}
+
 /// Both arms, from the shoulder to the hand, with their sleeves and armour.
 fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
     let &Figure {
@@ -1944,7 +1957,12 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 equipment_outerwear::emit_robe_sleeve(p, outerwear, 0.31 * arm_len, b, true);
             }
         });
-        let lower = kit.joint(fore, upper, body.elbow(), &format!("fore{tag}"), |p| {
+        let fore_key = limb_key(
+            "fore",
+            side,
+            forearm.is_sided() || styled.is_some_and(|s| s.cut == SleeveCut::Bishop),
+        );
+        let lower = kit.joint(fore, upper, body.elbow(), &fore_key, |p| {
             forearm.emit(p, body, side);
             if let Some(sleeve) = styled.filter(|s| s.cut == SleeveCut::Bishop) {
                 bishop_sleeve::lower(
@@ -2046,8 +2064,8 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
         (1.0f32, J::LegL, J::ShinL, J::FootL),
         (-1.0, J::LegR, J::ShinR, J::FootR),
     ] {
-        let tag = if side > 0.0 { "l" } else { "r" };
-        let thigh = kit.joint(leg, hips, body.leg_root(side), &format!("leg{tag}"), |p| {
+        let thigh_key = limb_key("leg", side, furry || outfit.trimmings.garter.is_some());
+        let thigh = kit.joint(leg, hips, body.leg_root(side), &thigh_key, |p| {
             if blocky {
                 stone(
                     &mut p.matte,
@@ -2082,7 +2100,15 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 accessory_parts::garter(p, garter, b);
             }
         });
-        let lower_leg = kit.joint(shin, thigh, body.knee(), &format!("shin{tag}"), |p| {
+        let shin_key = limb_key(
+            "shin",
+            side,
+            furry
+                || outfit.legs == Legs::Plate
+                || l.equipment.footwear().is_some()
+                || boots.is_some_and(|boot| boot.buckles),
+        );
+        let lower_leg = kit.joint(shin, thigh, body.knee(), &shin_key, |p| {
             if blocky {
                 stone(
                     &mut p.matte,
@@ -2259,7 +2285,7 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 }
             }
         });
-        kit.joint(foot, lower_leg, body.ankle(), &format!("foot{tag}"), |p| {
+        kit.joint(foot, lower_leg, body.ankle(), "foot", |p| {
             p.set_transform(Affine3A::from_translation(Vec3::Y * 0.4));
             if blocky {
                 // The same stone foot, now articulated at the ankle
@@ -2565,6 +2591,10 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bilateral_tests.rs"]
+mod bilateral_tests;
 
 #[cfg(test)]
 mod retained_layer_tests {
