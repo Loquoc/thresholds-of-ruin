@@ -165,12 +165,13 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 diagnostics.review_step_hz = Some(hz);
             }
             "--capture-every" => diagnostics.capture_every = Some(value()?.parse()?),
-            "--frame-stats" => {
+            "--frame-stats" | "--frame-stats-vsync" => {
                 let seconds: f32 = value()?.parse()?;
                 if !seconds.is_finite() || !(1.0..=600.0).contains(&seconds) {
                     return Err("--frame-stats must be between 1 and 600 seconds".into());
                 }
                 diagnostics.frame_stats = Some(seconds);
+                diagnostics.frame_stats_vsync = arg == "--frame-stats-vsync";
             }
             "--distance" => diagnostics.distance = Some(value()?.parse()?),
             "--azimuth" => {
@@ -413,7 +414,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             visible: shown_at_once,
             focused: shown_at_once,
             // Timing frames measures headroom, so it lifts the display cap.
-            present_mode: if diagnostics.frame_stats.is_some() {
+            present_mode: if diagnostics.frame_stats.is_some() && !diagnostics.frame_stats_vsync {
                 bevy::window::PresentMode::AutoNoVsync
             } else {
                 bevy::window::PresentMode::default()
@@ -673,8 +674,9 @@ pub(crate) struct Diagnostics {
     turn: f32,
     /// Seconds between screenshots with --capture.
     capture_every: Option<f32>,
-    /// Live play: time this many seconds of frames, uncapped, then report and exit.
+    /// Live play: time this many seconds of frames, then report and exit.
     frame_stats: Option<f32>,
+    frame_stats_vsync: bool,
     review_step_hz: Option<u32>,
     /// In the bestiary, go straight to the close-ups.
     portraits: bool,

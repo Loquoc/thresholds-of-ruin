@@ -4,6 +4,7 @@ use bevy::render::{
     mesh::{allocator::allocate_and_free_meshes, RenderMesh},
     render_asset::{prepare_assets, ExtractedAssets},
     texture::GpuImage,
+    view::prepare_windows,
 };
 use bevy::{
     prelude::*,
@@ -11,7 +12,7 @@ use bevy::{
 };
 use std::time::Instant;
 
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 11] = [
     "main",
     "handoff",
     "extract",
@@ -22,6 +23,7 @@ const NAMES: [&str; 10] = [
     "queue_sort",
     "prepare",
     "render",
+    "window_prepare",
 ];
 
 #[derive(Resource, Default)]
@@ -36,7 +38,7 @@ pub(crate) struct MainClock {
 pub(crate) struct RenderClock {
     // Main-world intervals that produced the pose in this render world.
     submission: Option<[f32; 3]>,
-    marks: [Option<Instant>; 8],
+    marks: [Option<Instant>; 10],
     payload: Payload,
     allocator_start: Option<Instant>,
     allocator_end: Option<Instant>,
@@ -93,7 +95,8 @@ fn ms(start: Instant, end: Instant) -> f32 {
 
 impl RenderClock {
     fn stages(&self, [main, handoff, extract]: [f32; 3]) -> Option<[f32; NAMES.len()]> {
-        let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), Some(h)] = self.marks
+        let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), Some(h), Some(window_start), Some(window_end)] =
+            self.marks
         else {
             return None;
         };
@@ -108,6 +111,9 @@ impl RenderClock {
             ms(e, f),
             ms(f, g),
             ms(g, h),
+            // This interval is nested within views, including scheduler
+            // overhead around acquisition of the next swapchain texture.
+            ms(window_start, window_end),
         ])
     }
 
@@ -194,6 +200,12 @@ pub(crate) fn install(app: &mut App) {
             mark::<3>
                 .after_ignore_deferred(S::PrepareMeshes)
                 .before_ignore_deferred(S::ManageViews),
+            mark::<8>
+                .in_set(S::ManageViews)
+                .before_ignore_deferred(prepare_windows),
+            mark::<9>
+                .in_set(S::ManageViews)
+                .after_ignore_deferred(prepare_windows),
             mark::<4>
                 .after_ignore_deferred(S::ManageViews)
                 .before_ignore_deferred(S::Queue),
@@ -278,7 +290,7 @@ mod tests {
         let mut render = RenderClock {
             allocator_start: Some(at(5)),
             allocator_end: Some(at(8)),
-            marks: [0, 4, 9, 15, 22, 30, 39, 49].map(|n| Some(at(n))),
+            marks: [0, 4, 9, 15, 22, 30, 39, 49, 16, 19].map(|n| Some(at(n))),
             ..default()
         };
         use bevy::render::mesh::{Indices, PrimitiveTopology};
@@ -318,7 +330,12 @@ mod tests {
         let result = window.report();
         for (i, name) in NAMES.into_iter().enumerate() {
             assert_eq!(result[name]["frames"], 1);
-            assert_eq!(result[name]["p95_ms"], (i + 1) as f32);
+            let expected = if name == "window_prepare" {
+                3.0
+            } else {
+                (i + 1) as f32
+            };
+            assert_eq!(result[name]["p95_ms"], expected);
         }
         assert_eq!(Window::default().report(), serde_json::json!({}));
     }

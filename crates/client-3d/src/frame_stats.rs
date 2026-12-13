@@ -112,6 +112,7 @@ type UnfinishedModel = Or<(
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Drawn<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     unfinished: Query<'w, 's, (), UnfinishedModel>,
     bodies: Query<'w, 's, &'static ActorBody>,
     meshes: Query<'w, 's, &'static Mesh3d>,
@@ -241,6 +242,10 @@ pub(crate) struct Timings<'w> {
     pipeline: Option<ResMut<'w, pipeline::MainClock>>,
 }
 
+fn over_budget(frames_ms: &[f32], hz: f32) -> usize {
+    frames_ms.iter().filter(|&&ms| ms > 1000.0 / hz).count()
+}
+
 pub(crate) fn frame_stats(
     time: Res<Time<Real>>,
     game: Res<Game>,
@@ -311,6 +316,9 @@ pub(crate) fn frame_stats(
         serde_json::json!({
             "type": "3d_frame_stats",
             "frames": summary.frames,
+            "present_mode": drawn.windows.single().ok().map(|w| format!("{:?}", w.present_mode)),
+            "over_60hz": over_budget(&stats.frames_ms, 60.0),
+            "over_30hz": over_budget(&stats.frames_ms, 30.0),
             "mean_ms": summary.mean_ms,
             "fps": 1000.0 / summary.mean_ms,
             "p50_ms": summary.p50_ms,
@@ -607,6 +615,13 @@ mod tests {
         let mut empty = FrustumWindow::default();
         empty.record(Some(0));
         assert_eq!(empty.complete_range(), Some([0, 0]));
+    }
+
+    #[test]
+    fn frame_budgets_count_long_intervals_once_and_exclude_exact_deadlines() {
+        let samples = [10.0, 1000.0 / 60.0, 20.0, 1000.0 / 30.0, 99.0];
+        assert_eq!(over_budget(&samples, 60.0), 3);
+        assert_eq!(over_budget(&samples, 30.0), 1);
     }
 
     #[test]

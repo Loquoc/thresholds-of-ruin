@@ -255,7 +255,13 @@ and stops it on exit. Other options:
   waits until five seconds pass without a frame over 250 ms, noting the longest
   frame meanwhile (`worst_settling_ms`, where creature construction stalls show),
   then times every frame for SECS with presentation unsynchronized, prints one
-  `3d_frame_stats` JSON line and exits. The report gives the mean, nearest-rank
+  `3d_frame_stats` JSON line and exits. Use `--frame-stats-vsync SECS` instead
+  to keep the normal game window's synchronized presentation setting.
+  `present_mode` records the requested Bevy window mode. `over_60hz` and
+  `over_30hz` count timed frame intervals longer than 1/60 and 1/30 second.
+  Each interval counts once per exceeded budget regardless of its length.
+  These counts cannot identify frames discarded by the compositor.
+  The report gives the mean, nearest-rank
   p50/p95/p99 and maximum frame times; instantiated creatures, mesh entities,
   skinned meshes, point and shadowed lights, posed rigs; per-frame animation work
   on the main thread (pose, robes, drapes, hair) and hair's own stages; and each
@@ -268,7 +274,9 @@ and stops it on exit. Other options:
   (including acquiring the window surface), queue and sort, preparation,
   and rendering (including submission and presentation). Rendering can overlap
   main work. These durations include waits and must not be summed as CPU time.
-  The probes are only installed with frame statistics enabled.
+  `window_prepare` is part of `views`. It brackets Bevy's window preparation,
+  including swapchain acquisition, any reconfiguration on retry and scheduling
+  delays. The probes run only for frame statistics and TOR_LINEUP_TIMING=1.
   `hip_fit_frames` counts scheduled fits across `hip_wearer_frames` actor
   samples. The drapes timer includes the hip panel deformation work.
   Both profiles stagger distant resting NPCs across three frames with a

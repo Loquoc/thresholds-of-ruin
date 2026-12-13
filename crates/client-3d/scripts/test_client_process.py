@@ -1782,10 +1782,17 @@ class Native3DProcesses(ProcessTestCase):
 
     @model_generation.local
     def test_frame_stats_report_the_crowd_benchmark_and_exit(self):
+        self._crowd_stats("--frame-stats", "AutoNoVsync")
+
+    @model_generation.local
+    def test_frame_stats_can_keep_normal_presentation(self):
+        self._crowd_stats("--frame-stats-vsync", "Fifo")
+
+    def _crowd_stats(self, flag, present_mode):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
             "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",
-            "--save-root", self.directory / "crowd-saves", "--seed", "7", "--distance", "16", "--frame-stats", "2",
+            "--save-root", self.directory / "crowd-saves", "--seed", "7", "--distance", "16", flag, "2",
         ], executable=executable, extra_env={"TOR_3D_PROFILE_BUILD": "1"})
         report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=240)
         self.assertEqual(window.child.wait(timeout=40), 0)
@@ -1806,10 +1813,15 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(report["p99_ms"], report["max_ms"])
         self.assertAlmostEqual(report["fps"], 1000.0 / report["mean_ms"], places=3)
         self.assertEqual(set(report["motion_ms_per_frame"]), {"pose", "robes", "drapes", "hair"})
+        self.assertEqual(report["present_mode"], present_mode)
+        self.assertLessEqual(report["over_30hz"], report["over_60hz"])
+        self.assertLessEqual(report["over_60hz"], report["frames"])
+        self.assertEqual(report["over_30hz"] > 0, report["max_ms"] > 1000 / 30)
         stages = report["pipeline_ms"]
+        self.assertLessEqual(stages["window_prepare"]["max_ms"], stages["views"]["max_ms"])
         self.assertEqual(set(stages), {
             "main", "handoff", "extract", "commands", "assets", "meshes", "views",
-            "queue_sort", "prepare", "render",
+            "queue_sort", "prepare", "render", "window_prepare",
         })
         for name, stage in stages.items():
             self.assertEqual(stage["frames"], report["frames"], name)
