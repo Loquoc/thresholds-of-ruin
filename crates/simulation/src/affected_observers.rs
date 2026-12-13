@@ -150,6 +150,8 @@ struct Generation {
 #[derive(Debug)]
 struct Footprint {
     stamp: MutationStamp,
+    /// See [`crate::actor_store::ActorStore::substance_stamp`].
+    substance: MutationStamp,
     selected: bool,
     regions: Arc<BTreeSet<RegionId>>,
 }
@@ -175,6 +177,13 @@ pub(crate) struct ChangeScope {
     pub(crate) observers: BTreeSet<ActorId>,
     /// Regions where something an observer can perceive changed.
     pub(crate) regions: BTreeSet<RegionId>,
+}
+
+/// Whether a change scope's reader reads actors' awareness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AwarenessReads {
+    Read,
+    Ignored,
 }
 
 /// An earlier publication that later changes are measured from. It holds
@@ -210,6 +219,19 @@ impl FootprintView<'_> {
         candidates: impl IntoIterator<Item = ActorId>,
         regions: &BTreeSet<RegionId>,
     ) -> Excluded {
+        self.excluded_reading(candidates, regions, AwarenessReads::Read)
+    }
+
+    /// [`FootprintView::excluded`] for a reader that never reads awareness:
+    /// an observer whose only edits since its footprint were awareness-only
+    /// still matches it. Such an edit changes neither its footprint nor its
+    /// hallucination.
+    pub(crate) fn excluded_reading(
+        &self,
+        candidates: impl IntoIterator<Item = ActorId>,
+        regions: &BTreeSet<RegionId>,
+        awareness: AwarenessReads,
+    ) -> Excluded {
         let mut candidates: Vec<ActorId> = candidates.into_iter().collect();
         if !candidates.is_sorted() {
             candidates.sort_unstable();
@@ -230,9 +252,13 @@ impl FootprintView<'_> {
                 let Some(entry) = entries.get(observer) else {
                     continue;
                 };
-                if stamps.get(observer) == Some(&entry.stamp)
-                    && entry.selected == (selected == Some(observer))
-                {
+                let same = match awareness {
+                    AwarenessReads::Read => stamps.get(observer) == Some(&entry.stamp),
+                    AwarenessReads::Ignored => {
+                        self.game.actors.substance_stamp(&observer) == Some(entry.substance)
+                    }
+                };
+                if same && entry.selected == (selected == Some(observer)) {
                     excluded.push(observer);
                 }
             }
@@ -242,7 +268,7 @@ impl FootprintView<'_> {
             let expected: Vec<ActorId> = candidates
                 .iter()
                 .copied()
-                .filter(|observer| self.excludes(*observer, regions))
+                .filter(|observer| self.excludes_reading(*observer, regions, awareness))
                 .collect();
             assert_eq!(
                 excluded, expected,
@@ -258,12 +284,30 @@ impl FootprintView<'_> {
     /// projection follows its clock, and across planes, whose perception
     /// reaches actors outside footprints.
     /// The canonical per-observer check behind [`FootprintView::excluded`].
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(test)]
     pub(crate) fn excludes(&self, observer: ActorId, regions: &BTreeSet<RegionId>) -> bool {
+        self.excludes_reading(observer, regions, AwarenessReads::Read)
+    }
+
+    /// [`FootprintView::excludes`] for a reader of the given kind.
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn excludes_reading(
+        &self,
+        observer: ActorId,
+        regions: &BTreeSet<RegionId>,
+        awareness: AwarenessReads,
+    ) -> bool {
         self.current
             && self.index.entries.get(&observer).is_some_and(|entry| {
-                Some(entry.stamp) == self.game.actors.mutation_stamp(&observer)
-                    && entry.selected == (self.game.combat.selected == Some(observer))
+                let same = match awareness {
+                    AwarenessReads::Read => {
+                        Some(entry.stamp) == self.game.actors.mutation_stamp(&observer)
+                    }
+                    AwarenessReads::Ignored => {
+                        Some(entry.substance) == self.game.actors.substance_stamp(&observer)
+                    }
+                };
+                same && entry.selected == (self.game.combat.selected == Some(observer))
                     && entry.regions.is_disjoint(regions)
             })
             && self.game.actors.get(&observer).is_some_and(|actor| {
@@ -301,9 +345,13 @@ impl Game {
         let generation = self.footprint_generation();
         let mut noted = Vec::new();
         for observer in observers {
-            let Some(stamp) = self.actors.mutation_stamp(&observer) else {
+            let (Some(stamp), Some(substance)) = (
+                self.actors.mutation_stamp(&observer),
+                self.actors.substance_stamp(&observer),
+            ) else {
                 continue;
             };
+            let stamp = (stamp, substance);
             // A hallucinating observer's projection follows its clock, so it
             // keeps no footprint.
             if self.actors.get(&observer).is_some_and(|actor| {
@@ -322,7 +370,7 @@ impl Game {
             index.clear();
             index.generation = Some(generation);
         }
-        for (observer, stamp, regions) in noted {
+        for (observer, (stamp, substance), regions) in noted {
             let Some(regions) = regions else {
                 index.remove(observer);
                 continue;
@@ -331,6 +379,7 @@ impl Game {
                 observer,
                 Footprint {
                     stamp,
+                    substance,
                     selected: self.combat.selected == Some(observer),
                     regions,
                 },
@@ -400,6 +449,25 @@ impl Game {
         base: &ChangeBase,
         extra: impl IntoIterator<Item = ActorId>,
     ) -> Option<ChangeScope> {
+        self.changes_since_base_reading(base, extra, AwarenessReads::Read)
+    }
+
+    /// [`Game::changes_since_base`] for a reader that never reads awareness:
+    /// an actor whose every publication since `base` was an awareness-only
+    /// edit is unchanged for it, and such an edit moves no body.
+    pub(crate) fn changes_since_base_ignoring_awareness(
+        &self,
+        base: &ChangeBase,
+    ) -> Option<ChangeScope> {
+        self.changes_since_base_reading(base, [], AwarenessReads::Ignored)
+    }
+
+    fn changes_since_base_reading(
+        &self,
+        base: &ChangeBase,
+        extra: impl IntoIterator<Item = ActorId>,
+        awareness: AwarenessReads,
+    ) -> Option<ChangeScope> {
         if self.footprint_generation() != base.generation
             || self.combat.hostility != base.hostility
             || !Arc::ptr_eq(&self.content, &base.content)
@@ -413,7 +481,11 @@ impl Game {
             scope.observers.extend(base.selected);
         }
         let actor_changes = self.actors.changes_since(&base.actors)?;
-        let mut subjects: BTreeSet<ActorId> = actor_changes.keys().copied().collect();
+        let mut subjects: BTreeSet<ActorId> = actor_changes
+            .iter()
+            .filter(|(_, change)| awareness == AwarenessReads::Read || !change.awareness_only)
+            .map(|(&id, _)| id)
+            .collect();
         subjects.extend(extra);
         for change in self.items.changes_since(&base.items)?.into_values() {
             for location in [change.before, change.after].into_iter().flatten() {
