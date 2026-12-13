@@ -1569,7 +1569,17 @@ impl LayerSurface {
     }
 
     fn containing_components(&self, p: Vec3) -> Vec<usize> {
-        let mut answers: Vec<Vec<usize>> = Vec::new();
+        // No closed component contains a point outside the whole surface.
+        // Keep near-boundary points on the ray path for seam classification.
+        let Some(root) = self.tree.first() else {
+            return Vec::new();
+        };
+        let pad = Vec3::splat(1e-5);
+        if p.cmplt(root.low - pad).any() || p.cmpgt(root.high + pad).any() {
+            return Vec::new();
+        }
+        let mut answers: [Vec<usize>; 4] = Default::default();
+        let mut valid = 0;
         for ray in [
             Vec3::new(1.0, 0.371, 0.173),
             Vec3::new(-0.217, 1.0, 0.433),
@@ -1599,10 +1609,11 @@ impl LayerSurface {
             // A ray through an emitted seam is not a reliable inside oracle.
             // Retry a deterministic independent direction, not a looser gap.
             if !ambiguous {
-                if answers.contains(&groups) {
+                if answers[..valid].contains(&groups) {
                     return groups;
                 }
-                answers.push(groups);
+                answers[valid] = groups;
+                valid += 1;
             }
         }
         // Require agreement of two non-seam directions. No real component
@@ -2020,29 +2031,36 @@ fn clipped_polygon(
         return None;
     }
     let mut polygon = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
+    let mut scratch = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
     polygon[..3].copy_from_slice(&triangle);
     let mut count = 3;
     for &(plane, offset) in planes {
-        let mut next = [Vec3::ZERO; MAX_CLIPPED_VERTICES];
+        let points = &polygon[..count];
+        // Most planes contain the current polygon. Do not rebuild it, or
+        // skip a cut based on the original triangle after interpolation.
+        if points.iter().all(|p| plane.dot(*p) >= offset) {
+            continue;
+        }
         let mut length = 0;
-        for i in 0..count {
-            let a = polygon[i];
-            let b = polygon[(i + 1) % count];
-            let da = plane.dot(a) - offset;
+        let mut a = points[0];
+        let mut da = plane.dot(a) - offset;
+        for &b in points[1..].iter().chain(&points[..1]) {
             let db = plane.dot(b) - offset;
             if da >= 0.0 {
-                next[length] = a;
+                scratch[length] = a;
                 length += 1;
             }
             if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
-                next[length] = a.lerp(b, da / (da - db));
+                scratch[length] = a.lerp(b, da / (da - db));
                 length += 1;
             }
+            a = b;
+            da = db;
         }
         if length == 0 {
             return None;
         }
-        polygon = next;
+        polygon[..length].copy_from_slice(&scratch[..length]);
         count = length;
     }
     Some((polygon, count))
@@ -2527,7 +2545,7 @@ fn swept_arm_planes(vertices: [Vec3; 3], endpoints: [Vec3; 3]) -> Vec<(Vec3, f32
         endpoints[1],
         endpoints[2],
     ];
-    let mut planes: Vec<(Vec3, f32)> = Vec::with_capacity(MAX_HULL_PLANES);
+    let mut planes: Vec<(Vec3, f32)> = Vec::with_capacity(MAX_CONTACT_PLANES);
     let mut add = |normal: Vec3| {
         let Some(normal) = normal.try_normalize() else {
             return;
@@ -8009,6 +8027,12 @@ mod tests {
         let (actual, count) = clipped_polygon(triangle, &planes).unwrap();
         assert_eq!(count, MAX_CONTACT_PLANES);
         assert_eq!(count, expected.len());
+        for (point, expected) in actual[..count].iter().zip(&expected) {
+            assert_eq!(
+                point.to_array().map(f32::to_bits),
+                expected.to_array().map(f32::to_bits)
+            );
+        }
         let expected_height = expected
             .iter()
             .map(|p| p.y)
