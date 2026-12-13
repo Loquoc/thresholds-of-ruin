@@ -10,7 +10,9 @@ The separate tuned-Xeroc autonomous witness below keeps its real starter kit and
 checks touch-owned continuation through pending source-free restart. Separate
 autonomous Medusa cases exercise ranged gaze and cooldowns in both packages, including opaque separation and source-free reopen.
 
-All five original fresh encounters use seed 42, without retries or seed search. Assertions
+The original fresh encounters use one fixed seed each, without retries or seed
+search: seed 42, except seed 3 for the Xeroc, whose guise the player must not
+recognize at birth under owner-keyed rules draws. Assertions
 use client-visible state and ordinary commands, never wizard edits or checkpoint
 target lookup. The three X encounters separately exercise Take, Search and the
 first outgoing attack; a revealed incarnation cannot legitimately rearm itself.
@@ -400,7 +402,8 @@ class RoguePerceptionProcesses(ProcessTestCase):
         package = perception_package(self, species, arm, turn_ticks=turn_ticks, cancellation=cancellation)
         self.save = self.directory / (arm + ".db")
         extra = ("--checkpoint-interval", 1) if cancellation else ()
-        server = self.server(*extra, scenario=package, character=1, seed=42)
+        seed = 3 if species == "xeroc" else 42
+        server = self.server(*extra, scenario=package, character=1, seed=seed)
         player, initial = self.client(actor=1)
         foe, foe_initial = self.client(actor=3)
         self.assertFalse(initial["state"]["wizard_game"])
