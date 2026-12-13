@@ -1875,6 +1875,9 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(report["cloak_wearer_frames"], 0)
         self.assertGreater(report["cloak_fit_frames"], 0)
         self.assertLessEqual(report["cloak_fit_frames"], report["cloak_wearer_frames"])
+        self.assertLessEqual(report["cloak_reuse_frames"], report["cloak_fit_frames"])
+        if check_shared and not os.environ.get("TOR_RENDER_PROFILE"):
+            self.assertGreater(report["cloak_reuse_frames"], 0)
         self.assertGreater(report["frames"], 0)
         self.assertEqual(report["frustum_creatures"], {
             "min": 101, "max": 101, "sampled_frames": report["frames"], "unavailable_frames": 0,

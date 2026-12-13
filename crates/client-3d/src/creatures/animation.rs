@@ -104,6 +104,7 @@ pub(crate) struct MotionProfile {
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
     pub cloak_fits: usize,
+    pub cloak_reuses: usize,
     pub phases: [std::time::Duration; 4],
     pub hair_phases: [std::time::Duration; 4],
 }
@@ -424,6 +425,12 @@ pub fn animate(
             hip_ordinal += 1;
             fit_idle_layer(&mut anim.idle_hip_wait, can_wait, due, elapsed)
         };
+        // Re-enter the automatic budget with a full fit, including after
+        // switching from an explicit cloak policy.
+        if scheduling.cloaks.is_some() || policy != Some(CloakPolicy::Auto) {
+            anim.idle_cloak_wait = None;
+        }
+        let reuse_cloak = eligible && anim.idle_cloak_wait.is_some();
         let fit_cloaks = if rig.cloaks.is_empty() {
             true
         } else {
@@ -465,6 +472,7 @@ pub fn animate(
                 hips: fit_hips,
                 reuse_hips,
                 cloaks: fit_cloaks,
+                reuse_cloak,
             },
             if background {
                 HairWork::Defer
@@ -586,6 +594,7 @@ pub(crate) fn refresh_pose(
                 hips: true,
                 reuse_hips: false,
                 cloaks: true,
+                reuse_cloak: false,
             },
             HairWork::Now,
         );
@@ -597,6 +606,7 @@ struct ClothFits {
     hips: bool,
     reuse_hips: bool,
     cloaks: bool,
+    reuse_cloak: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -817,11 +827,17 @@ fn present_pose(
         }
     }
     if fit_cloaks {
-        super::cloak::place_layers(
-            &mut rig.cloaks,
-            |entity| joints.get(entity).ok().map(|transform| transform.rotation),
-            meshes,
-        );
+        let rotation = |entity| joints.get(entity).ok().map(|transform| transform.rotation);
+        let reuse = fits.reuse_cloak
+            && matches!(rig.cloaks.as_slice(),
+            [cloak] if rotation(cloak.entity).is_some_and(|rot| cloak.can_reuse_idle(rot)));
+        if reuse {
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.cloak_reuses += 1;
+            }
+        } else {
+            super::cloak::place_layers(&mut rig.cloaks, rotation, meshes);
+        }
     }
     record_phase(&mut profile, 2, started);
     let started = (profile.is_some() && rig.hair.is_some()).then(std::time::Instant::now);
@@ -5728,7 +5744,18 @@ mod profile_tests {
             p.cloak_fits
         };
         assert_eq!(fits(&mut app), 1, "fit on entering distant idle");
-        let history: Vec<_> = (0..12).map(|_| fits(&mut app)).collect();
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
+        let mut reuses = 0;
+        let history: Vec<_> = (0..12)
+            .map(|_| {
+                let scheduled = fits(&mut app);
+                let reused = app.world().resource::<MotionProfile>().cloak_reuses;
+                assert!(reused <= scheduled);
+                reuses += reused;
+                scheduled
+            })
+            .collect();
+        assert!(reuses > 0, "distant idle cape must retain small movements");
         assert!(
             history.windows(3).all(|w| w.contains(&1)),
             "bounded wait: {history:?}"
@@ -5744,6 +5771,7 @@ mod profile_tests {
             (0..4).all(|_| fits(&mut app) == 1),
             "explicit full-rate reference"
         );
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
         app.insert_resource(crate::render_profile::RenderProfile::full());
         app.world_mut()
             .get_mut::<Anim>(root)
@@ -5761,6 +5789,7 @@ mod profile_tests {
             .own = false;
         *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() = GlobalTransform::IDENTITY;
         assert!((0..4).all(|_| fits(&mut app) == 1), "close-up");
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
         *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
             GlobalTransform::from_xyz(0., 0., 34.);
         app.world_mut().get_mut::<Anim>(root).unwrap().hit(0.0);
@@ -5826,6 +5855,7 @@ mod profile_tests {
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,
                 cloak_fits: 1,
+                cloak_reuses: 1,
                 phases: [std::time::Duration::from_secs(1); 4],
                 hair_phases: [std::time::Duration::from_secs(1); 4],
             })

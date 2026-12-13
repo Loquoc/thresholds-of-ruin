@@ -723,7 +723,37 @@ pub(super) struct CloakRig {
     contact_solves: u64,
 }
 
+// Every row is bound to a single swing fraction. Its entire width shares
+// the same rotation in the drape's local frame.
+fn row_swing(binding: &SurfaceBinding<f32>, rotation: Quat) -> Quat {
+    let give = binding.evaluate_scalar(|&give| give);
+    rotation.inverse() * Quat::IDENTITY.slerp(rotation, give)
+}
+
 impl CloakRig {
+    /// The drape transform still swings every frame. Compare the correction
+    /// to the last published grid so that even slow motion accumulates.
+    /// Only a free back sheet has no further contact or layering correction.
+    pub(super) fn can_reuse_idle(&self, rotation: Quat) -> bool {
+        const MAX_SHIFT: f32 = 0.002;
+        if self.last_rotation.is_none()
+            || self.wrapped
+            || self.inner_layer.is_some()
+            || self.support.is_some()
+            || self.scene.is_some()
+            || self.arm_surface.is_some()
+        {
+            return false;
+        }
+        self.bindings.iter().enumerate().all(|(row, binding)| {
+            let swing = row_swing(binding, rotation);
+            (0..=COLUMNS).all(|column| {
+                let i = index(row, column);
+                (swing * self.rest[i]).distance_squared(self.points[i]) <= MAX_SHIFT * MAX_SHIFT
+            })
+        })
+    }
+
     pub(super) fn contact_diagnostics(&self) -> Option<serde_json::Value> {
         if !self.wrapped {
             return None;
@@ -1231,14 +1261,11 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
         shoulder_profile,
         ..
     } = cloak;
-    // Each point traces the back on its own, and tracing dominates a worn
-    // cloak's motion, so rows are placed side by side on the compute threads.
-    let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-    points.par_chunk_map_mut(pool, COLUMNS + 1, |row, points| {
+    let place_row = |row: usize, points: &mut [Vec3]| {
+        let swing = row_swing(&bindings[row], rotation);
         for (column, point) in points.iter_mut().enumerate() {
             let i = index(row, column);
-            *point = bindings[row]
-                .evaluate(|&give| inverse * Quat::IDENTITY.slerp(rotation, give) * rest[i]);
+            *point = swing * rest[i];
             if let Some(scene) = scene.as_ref() {
                 let at = rotation * *point + Vec3::new(0.0, 0.53, -0.15);
                 let at = opening.map_or(at, |opening| {
@@ -1316,7 +1343,22 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
                 }
             }
         }
-    });
+    };
+    // Back tracing benefits from parallel rows. A free sheet only needs
+    // one rotation per row and is cheaper to place without dispatching tasks.
+    if support.is_some() || scene.is_some() {
+        let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        points.par_chunk_map_mut(pool, COLUMNS + 1, place_row);
+    } else {
+        for (row, chunk) in points
+            .as_chunks_mut::<{ COLUMNS + 1 }>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            place_row(row, chunk);
+        }
+    }
     cloak.contact_cpu_ms[2] += point_started.elapsed().as_secs_f64() * 1000.0;
     if cloak.wrapped {
         cloak.contact_reference.clone_from(&cloak.points);
@@ -9341,6 +9383,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn idle_cape_checks_accumulated_displacement_and_preserves_row_motion() {
+        let look = Look::of(CreatureModel::Vampire, 9);
+        let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+        let cape = &mut rig.cloaks[0];
+        cape.invalidate();
+        assert!(!cape.can_reuse_idle(Quat::IDENTITY));
+        place(cape, Quat::IDENTITY, &mut meshes);
+        let published = positions(meshes.get(&cape.mesh).unwrap());
+        let step = |n: usize| Quat::from_rotation_x(n as f32 * 0.001);
+        assert!(cape.can_reuse_idle(step(1)));
+        let due = (2..=24)
+            .find(|&n| !cape.can_reuse_idle(step(n)))
+            .expect("slow motion accumulated");
+        assert_eq!(published, positions(meshes.get(&cape.mesh).unwrap()));
+        assert_eq!(cape.last_rotation, Some(Quat::IDENTITY));
+        let rotation = step(due);
+        place(cape, rotation, &mut meshes);
+        assert_ne!(published, positions(meshes.get(&cape.mesh).unwrap()));
+        assert!(cape.can_reuse_idle(rotation));
+        for (i, &point) in cape.points.iter().enumerate() {
+            let bound = cape.bindings[i / (COLUMNS + 1)].evaluate(|&give| {
+                rotation.inverse() * Quat::IDENTITY.slerp(rotation, give) * cape.rest[i]
+            });
+            assert_eq!(point, bound);
+        }
+        cape.inner_layer = Some(cape.entity);
+        assert!(!cape.can_reuse_idle(rotation));
+        cape.inner_layer = None;
+        cape.support = Some(crate::sdf::Sculpt::default());
+        assert!(!cape.can_reuse_idle(rotation));
     }
 
     #[test]
