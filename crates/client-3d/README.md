@@ -173,8 +173,11 @@ and stops it on exit. Other options:
   for side and rear views, and `--jump --capture-every 0.5` for motion.
   These are initial study interpretations: accessory completeness and visual
   fidelity still require review against the supplied studies.
-  Ordinary lineups use real-time deadlines. Hardware jump previews advance
-  the pose and lineup together by at most 1/30 second per update. A stall
+  Ordinary lineups use real-time deadlines. Hardware jump previews keep the
+  takeoff pose during initial uploads. The clock starts after at least six
+  renderer completions and three consecutive updates within 1/30 second,
+  or after twelve completions on a slow device. The pose and lineup then
+  advance together by at most 1/30 second per update. A stall
   stretches the preview so a character cannot miss a jump cue. Explicit
   review steps and software rendering keep their existing clocks.
   Each capture holds its pose during GPU readback. A bounded background

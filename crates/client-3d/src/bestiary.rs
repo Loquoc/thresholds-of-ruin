@@ -992,6 +992,7 @@ fn perform(
 #[derive(Resource, Default)]
 struct Lineup {
     bounded_jump: bool,
+    jump_start: JumpStart,
     elapsed: f32,
     shown: Option<usize>,
     group: Vec<Entity>,
@@ -1002,26 +1003,66 @@ struct Lineup {
     next_motion: f32,
 }
 
+/// Keep the initial takeoff pose while the first submissions drain. A pipelined
+/// renderer can still have one lighting-only frame in flight at activation.
+#[derive(Default)]
+struct JumpStart {
+    activated: Option<u64>,
+    steady: u8,
+}
+
+impl JumpStart {
+    fn warming(&mut self, completed: u64, real_delta: f32) -> bool {
+        let Some(start) = self.activated else {
+            return false;
+        };
+        let frames = completed.saturating_sub(start);
+        if real_delta > 0.0 && real_delta <= 1.0 / 30.0 {
+            self.steady = self.steady.saturating_add(1);
+        } else {
+            self.steady = 0;
+        }
+        // Require three short intervals after the initial burst. Always
+        // release on a slow adapter, and never rearm during a later stall.
+        if frames >= 12 || (frames >= 6 && self.steady >= 3) {
+            self.activated = None;
+            return false;
+        }
+        true
+    }
+}
+
 /// Render once with the camera off so the cavern maps are resident before
 /// Bevy specializes the stage and character shaders for the first view.
 fn prepare_lineup_view(
     diagnostics: Res<Diagnostics>,
     frames: Res<crate::startup::Presented>,
+    mut state: ResMut<Lineup>,
+    real: Res<Time<Real>>,
     mut camera: Single<&mut Camera, With<Camera3d>>,
     mut clock: ResMut<Time<Virtual>>,
     mut time: ResMut<Time>,
 ) {
-    if !diagnostics.lineups || camera.is_active {
+    if !diagnostics.lineups {
         return;
     }
-    let ready = crate::startup::ready_for_scene(frames);
-    // Keep the first explicit review tick. Real-time previews start at zero
-    // regardless of how long the renderer took to prepare the maps.
-    if !ready || diagnostics.review_step_hz.is_none() {
-        *clock = Time::<Virtual>::from_max_delta(clock.max_delta());
-        *time = clock.as_generic();
+    let completed = frames.count();
+    if camera.is_active {
+        if !state.jump_start.warming(completed, real.delta_secs()) {
+            return;
+        }
+    } else if crate::startup::ready_for_scene(frames) {
+        camera.is_active = true;
+        if diagnostics.review_step_hz.is_some() {
+            return; // Keep the first explicit review tick.
+        }
+        if state.bounded_jump {
+            state.jump_start.activated = Some(completed);
+        }
     }
-    camera.is_active = ready;
+    // Keep pose and cue time together without pausing the capture clock.
+    *clock = Time::<Virtual>::from_max_delta(clock.max_delta());
+    *time = clock.as_generic();
 }
 
 fn stage_ready(camera: Single<&Camera, With<Camera3d>>) -> bool {

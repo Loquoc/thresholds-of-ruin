@@ -2266,6 +2266,14 @@ class Native3DProcesses(ProcessTestCase):
         self.assertFalse(any(s["held"] for s in samples))
         self.assertTrue(any(s["gap_ms"] for s in samples))
         if "device_type: Cpu" not in log:
+            actors = [s for s in samples if s["family"] == 0]
+            moving = next(i for i, s in enumerate(actors) if s["step_ms"] > 0)
+            self.assertGreaterEqual(moving, 5, "let the first model uploads and render queue settle")
+            self.assertLessEqual(moving, 14, "a slow renderer must still begin the jump")
+            self.assertTrue(all(s["phases"][0] == 0 for s in actors[:moving]))
+            for row in actors:
+                stages = row["pipeline_ms"]
+                self.assertLessEqual(stages["window_prepare"], stages["views"])
             self.assert_jump_progress(samples)
         return samples
 
