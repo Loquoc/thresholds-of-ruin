@@ -180,7 +180,7 @@ class RogueStavesProcesses(ProcessTestCase):
         for field in ("plan", "hold", "origin", "intention", "progress", "item_payment", "remaining"):
             self.assertEqual(frozen["actors"]["1"]["pending"][field], pending[field], field)
         self.assertEqual(frozen["items"], saved["items"])
-        self.assertEqual(frozen["rules_rng"], saved["rules_rng"])
+        self.assertEqual(frozen["draws"], saved["draws"])
         self.probe.stop(save=False); self.peer.stop(save=False); server.stop(save=False)
         remove_sources(self, package)
         self.server("--checkpoint-interval", 1, seed=None)
@@ -219,7 +219,7 @@ class RogueStavesProcesses(ProcessTestCase):
             after_zap = checkpoint(self, self.probe)
             self.assertEqual(interaction(exhausted, selected)["charges"], remaining)
             self.assertEqual(after_zap["items"][source]["charges"], remaining)
-            self.assertEqual(after_zap["rules_rng"], before_zap["rules_rng"], "Nothing must draw no effect RNG")
+            self.assertEqual(after_zap["draws"], before_zap["draws"], "Nothing must draw no effect RNG")
             for other in counts:
                 if other != source:
                     self.assertEqual(after_zap["items"][other]["charges"], counts[other])
@@ -228,7 +228,7 @@ class RogueStavesProcesses(ProcessTestCase):
         self.completed(text, "zap #" + selected)
         empty_zap = checkpoint(self, self.probe)
         self.assertGreater(empty_zap["tick"], zero["tick"], "empty devices retain ordinary paid Zap")
-        self.assertEqual(empty_zap["rules_rng"], zero["rules_rng"])
+        self.assertEqual(empty_zap["draws"], zero["draws"])
         self.assertEqual(empty_zap["items"], zero["items"])
         target_health = int(observation(self.snapshot(self.peer))["combat"]["hp"])
         empty_hit = self.completed(text, "attack practice target")

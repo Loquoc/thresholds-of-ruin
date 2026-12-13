@@ -125,20 +125,19 @@ impl Game {
             self.settle_periodic_relocations_for(id)?;
             return self.settle_aggravation_for(id);
         }
-        let mut rng = self.rules_rng;
-        let effect = trigger.sample(&mut rng);
+        let owner = crate::DrawOwner::Actor(id);
+        let effect = self.draws.with(owner, |rng| trigger.sample(rng));
         // The time settlement, random stream, ordinary condition resolution,
         // paid-work pause and events share one candidate publication boundary.
         let mut candidate = self.clone();
         candidate.apply_outcome(outcome)?;
         // A scan earned under the preceding active policy belongs before a
-        // condition introduced at this same deadline. Publish the sampled RNG
-        // first, then carry the scan's draws into ordinary effect resolution.
-        candidate.rules_rng = rng;
+        // condition introduced at this same deadline. The sample is already
+        // stored, so the scan's draws follow it in the same owner's stream.
         candidate.settle_periodic_search_for(id)?;
         candidate.settle_periodic_relocations_for(id)?;
         candidate.settle_aggravation_for(id)?;
-        let mut rng = candidate.rules_rng;
+        let mut rng = candidate.draws.stream(owner);
         if let Some(effect) = effect {
             let crate::abilities::PlannedEffect::ApplyCondition {
                 id: ref condition, ..
@@ -171,9 +170,9 @@ impl Game {
                 &mut (),
             )
             .map_err(GameError::from)?;
+            candidate.draws.store(owner, rng);
             candidate.apply_outcome(resolved)?;
         }
-        candidate.rules_rng = rng;
         *self = candidate;
         Ok(())
     }

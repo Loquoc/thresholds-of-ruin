@@ -991,7 +991,7 @@ fn failed_second_supply_cost_preserves_first_stack_tokens_resources_rng_and_cool
     let before_tick = game.tick();
     let mut shared = tor_simulation::checkpoint::SharedState::default();
     let before_rng =
-        serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["rules_rng"].clone();
+        serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["draws"].clone();
     let failed = game.execute_next_intention().unwrap();
     assert_eq!(failed.intention.actor, actor);
     assert_eq!(
@@ -1001,7 +1001,7 @@ fn failed_second_supply_cost_preserves_first_stack_tokens_resources_rng_and_cool
     assert_eq!(game.creature(actor).unwrap().as_ref(), &before_creature);
     assert_eq!(game.tick(), before_tick);
     assert_eq!(
-        serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["rules_rng"],
+        serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["draws"],
         before_rng
     );
     assert!(game.preparation(actor).is_none());

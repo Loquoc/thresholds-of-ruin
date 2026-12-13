@@ -354,8 +354,8 @@ fn encoded_selected_weapon_mixed_cost_pending_completed_reopen_and_receipts_are_
         let service = Service::new(engine);
         let paused_state = saved(&service);
         assert_eq!(
-            paused_state["game"]["rules_rng"],
-            pending["game"]["rules_rng"]
+            paused_state["game"]["draws"],
+            pending["game"]["draws"]
         );
         assert_eq!(paused_state["game"]["tick"], pending["game"]["tick"]);
         let previous = live_actor(&pending, SOURCE);
@@ -992,7 +992,7 @@ fn encoded_frozen_equip_allocation_pending_completed_source_free_reopen_is_exact
                 "startup preserves {field}"
             );
         }
-        for field in ["rules_rng", "tick"] {
+        for field in ["draws", "tick"] {
             assert_eq!(
                 paused_state["game"][field], pending["game"][field],
                 "startup preserves {field}"

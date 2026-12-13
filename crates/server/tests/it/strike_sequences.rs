@@ -638,9 +638,9 @@ fn failed_sequence_rider_journal_admission_preserves_prefix_and_replays_the_same
         reference.flush().unwrap();
         let actual = saved_checkpoint(&path);
         let expected = saved_checkpoint(&reference_path);
-        assert_eq!(actual["game"]["rules_rng"], expected["game"]["rules_rng"]);
+        assert_eq!(actual["game"]["draws"], expected["game"]["draws"]);
         assert_ne!(
-            actual["game"]["rules_rng"], saved["game"]["rules_rng"],
+            actual["game"]["draws"], saved["game"]["draws"],
             "the successful continuation consumed combat dice"
         );
         for field in ["game", "shared", "revisions"] {

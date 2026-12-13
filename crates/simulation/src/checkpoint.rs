@@ -103,6 +103,8 @@ pub enum PersistError {
         item: ItemId,
     },
     Intentions,
+    /// A stored draw stream at its start, or an owner stored twice.
+    Draws,
     Lifecycle,
     Population,
     Retrieval,
@@ -120,11 +122,19 @@ impl std::fmt::Display for PersistError {
 }
 impl std::error::Error for PersistError {}
 
+/// Saved rules randomness: the root and every advanced owner stream.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedDraws {
+    root: u64,
+    streams: Vec<(crate::DrawOwner, u64)>,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
     combat: crate::combat::CombatWorld<usize>,
-    rules_rng: u64,
+    draws: SavedDraws,
     #[serde(deserialize_with = "read_events")]
     events: Vec<crate::combat::CombatEvent>,
     event_receipts: crate::event_history::EventReceipts,
@@ -1264,7 +1274,10 @@ impl Game {
                     .map(|(&id, ai)| (id, shared.capture_ai(id, ai)))
                     .collect(),
             ),
-            rules_rng: self.rules_rng,
+            draws: SavedDraws {
+                root: self.draws.root(),
+                streams: self.draws.advanced().collect(),
+            },
             events: self.event_log.clone(),
             event_receipts: self.event_receipts.clone(),
             physics: self.physics.clone(),
@@ -1419,7 +1432,8 @@ impl Game {
                     })
                     .collect::<Result<_, _>>()?,
             ),
-            rules_rng: snapshot.rules_rng,
+            draws: crate::draws::Draws::from_parts(snapshot.draws.root, snapshot.draws.streams)
+                .ok_or(PersistError::Draws)?,
             event_log: snapshot.events,
             event_receipts: snapshot.event_receipts,
             event_origins: Default::default(),

@@ -1,8 +1,8 @@
 # Parallel regions
 
-**Status:** proposed. The investigation in this document is complete, and
-nothing has been implemented. Starting implementation needs the maintainer's
-explicit milestone authorization.
+**Status:** in progress. The maintainer authorized phases 1 to 5 on December
+13, 2026, for a target host with 4 cores. Keyed rules draws (phase 1) are
+implemented as save format 100.
 
 ## Goal
 
@@ -32,6 +32,12 @@ The maintainer made these decisions on December 13, 2026:
 - **Nothing in the simulation core is off-limits.** The refactor may remove,
   merge or replace any subsystem when the result is simpler, faster or easier
   to maintain.
+- **Four cores.** Plan and measure for a 4-core host. The model's gain at 4
+  workers is the target; more workers matter only after the serial commit
+  shrinks.
+- **One meaning for "nothing changed".** Phase 3's read and write sets replace
+  the separate proofs that an action left something unchanged, rather than
+  adding another one.
 
 ## Design
 
@@ -73,15 +79,22 @@ construction.
 
 Today these serialize every action against every other:
 
-- `rules_rng`, one `u64` stream drawn from about 125 sites. About 40 of them
-  are in awareness, where perception contests roll dice.
+- `rules_rng`, one `u64` stream drawn from about 50 production sites in about
+  25 functions. Awareness contests are the most frequent of them.
 - The script runtime's own `rng`.
 - The `next_actor_id`, `next_item_id`, `next_door_id` and `next_hold_id`
   counters, and the script's binding and timer counters.
 
-Draws become pure functions of a stable key, such as the seed, actor, tick,
-action ordinal and draw purpose. Identities are assigned at commit, or derived
-from keys where an action needs them before commit. Mutation stamps are
+Draws are keyed by owner: each actor, region and the world has its own stream,
+started from the seed and the owner (see
+[keyed rules draws](../architecture/simulation.md#keyed-rules-draws)). This is
+implemented. A per-draw key of tick, action ordinal and purpose was considered
+and rejected: it needs a purpose name at each site and adds nothing, because one
+owner's draws already commit in order. A region's stream is a region write, so
+two actions that place loose items in one region conflict as they should.
+Identity counters are unchanged for now. They are rare enough to treat as one
+conflict key in phase 3; assigning them at commit is left until a measurement
+shows they matter. Mutation stamps are
 process-local and never saved. They only need to stay distinct across threads.
 
 ## Evidence, December 13, 2026
@@ -178,8 +191,8 @@ below:
 
 | State | Today | Proposed |
 | --- | --- | --- |
-| `rules_rng`, the script runtime's `rng` | One stream | Keyed draws |
-| ID counters | World-wide | Assigned at commit, or keyed |
+| `rules_rng` (now keyed per owner), the script runtime's `rng` | One stream | Keyed draws (rules done; script runtime later) |
+| ID counters | World-wide | One conflict key; assigned at commit only if measured to matter |
 | `tick` and the scheduler | World-wide | Commit thread (unchanged order) |
 | `ActorStore` entries and indexes (timer deadlines, suspended timers, falls, hunger, searches, relocations, aggravation, guises) | One `Shared` map or set each, copied whole on write | Region-partitioned |
 | `ItemStore`, `spatial_registry` | World-wide | Region-partitioned |
@@ -253,8 +266,6 @@ before the next starts.
 
 ## Open questions
 
-- How many cores will the target server host have? The model gains little
-  past 4 workers until the serial commit shrinks.
 - Which script hooks can declare their regions, and which must stay world-wide
   barriers?
 - Should spectators, which don't keep regions alive today, be able to request

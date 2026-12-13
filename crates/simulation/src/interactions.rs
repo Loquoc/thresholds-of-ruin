@@ -1656,9 +1656,9 @@ impl Game {
         };
         let snapshot = crate::abilities::Snapshot::capture(&creature)
             .with_context(self.resolution_context(resolution, actor, actor)?);
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::Actor(actor));
         let outcome = crate::abilities::resolve(resolution, &snapshot, &mut rng, &mut ())?;
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::Actor(actor), rng);
         let receipt = self.apply_resolved_outcome(
             outcome,
             crate::lifecycle::ResolutionPublication::Standalone,

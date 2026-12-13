@@ -4967,7 +4967,7 @@ mod finite_supply_publication_tests {
         );
         assert_eq!(item(&held)["holds"][0]["quantity"], json!(1));
         assert_eq!(
-            held[0]["rules_rng"], exact[0]["rules_rng"],
+            held[0]["draws"], exact[0]["draws"],
             "preparation does not resolve the rolled heal"
         );
         let creature = healthy.game.creature(sim_actor).unwrap();
@@ -5091,7 +5091,7 @@ mod finite_supply_publication_tests {
             "last physical unit was spent once"
         );
         assert_ne!(
-            completed[0]["rules_rng"], exact[0]["rules_rng"],
+            completed[0]["draws"], exact[0]["draws"],
             "one ordinary resolution rolls once"
         );
         assert!(recovered
@@ -5535,7 +5535,7 @@ mod finite_supply_publication_tests {
             .unwrap();
         let spent = authority(&healthy.game);
         assert!(item(&spent).is_null());
-        assert_ne!(spent[0]["rules_rng"], exact[0]["rules_rng"]);
+        assert_ne!(spent[0]["draws"], exact[0]["draws"]);
         assert!(healthy.game.preparation(sim_actor).is_none());
         let healed = healthy.game.health(sim_actor).unwrap();
         assert_eq!(healed.0, healed.1);

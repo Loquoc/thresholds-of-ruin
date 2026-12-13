@@ -18,6 +18,7 @@ from arena_matrix import toml_source
 from checkpoint_payload import read_journal_entries, uncompact_history
 from headless_frames import transcript_frames
 from process_harness import ProcessTestCase, ROOT
+from rules_draws import actor_stream
 from status_condition_package import actor_creature, checkpoint
 from utility_potions_package import (
     assert_extra_healing, assert_poison, assert_sight, condition, deadline, fixture, initial_items, inventory_item, observation, extra_healing_roll, fixture_roll,
@@ -98,7 +99,7 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
         deficit = assert_poison(self, poisoned, ids["poison"])
         blind = self.drink(player, phantom, ids["blind"])
         before_healing = checkpoint(self, player)
-        _, rolled_amount = extra_healing_roll(before_healing["rules_rng"])
+        _, rolled_amount = extra_healing_roll(actor_stream(before_healing, 1))
         original_rows = actor_creature(before_healing)["build"]["hd"]
         self.assertEqual([row["owner"] for row in original_rows], [
             {"kind": "body", "form": "rogue.body.human", "ordinal": 0},

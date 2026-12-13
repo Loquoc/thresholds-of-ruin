@@ -407,7 +407,7 @@ fn sequence_rider_nonqualifying_primary_does_not_advance_the_hit_prefix() {
         exclude(&mut strikes[1], kind);
         let mut game = natural_game(strikes, vec![rider(Some(2), 7)], fire_immunity);
         resolve(&mut game, 0);
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         resolve(&mut game, 1);
         assert_eq!(riders(&game).len(), 0, "{kind:?}");
         assert_progress(&game, 2, 1, [0, 0]);
@@ -415,7 +415,7 @@ fn sequence_rider_nonqualifying_primary_does_not_advance_the_hit_prefix() {
             Nonqualifying::WholeImmunity => {
                 assert!(primary(&game, 1).check.is_none());
                 assert_eq!(
-                    game.rules_rng, rng,
+                    game.draws.clone(), rng,
                     "whole immunity skips the primary check"
                 );
             }
@@ -482,11 +482,11 @@ fn sequence_rider_unreachable_primary_never_counts_and_returned_target_can_quali
     let mut far = near;
     far.position.x = 4;
     game.teleport(ActorId(2), far).unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     resolve(&mut game, 1);
     assert_eq!(primary(&game, 1).result, super::OutcomeStatus::Miss);
     assert!(primary(&game, 1).check.is_none());
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_progress(&game, 2, 1, [0, 0]);
     assert!(riders(&game).is_empty());
     game.teleport(ActorId(2), near).unwrap();
@@ -672,10 +672,10 @@ fn sequence_rider_lethal_primary_or_earlier_rider_skips_without_consuming_the_at
         assert!(primary(&game, 1).check.unwrap().success);
         assert_eq!(riders(&game).len(), usize::from(earlier_rider));
         assert_progress(&game, 2, 3, [0, 0]);
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         resolve(&mut game, 2);
         assert_eq!(
-            game.rules_rng, rng,
+            game.draws.clone(), rng,
             "dead target tail cannot check or attempt a rider"
         );
         assert!(primary(&game, 2).check.is_none());
@@ -741,10 +741,10 @@ fn sequence_rider_source_death_does_not_reinsert_the_preinstalled_tail() {
     assert_eq!(game.health(ActorId(2)).unwrap().0, 100);
     assert!(riders(&game).is_empty());
     assert!(game.preparation(ActorId(1)).is_none());
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let events = game.combat_events().to_vec();
     resolve(&mut game, 2);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.combat_events(), events);
     assert!(game.preparation(ActorId(1)).is_none());
     assert_eq!(game.combat_events().iter().filter(|event| matches!(event,

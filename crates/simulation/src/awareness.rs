@@ -496,7 +496,7 @@ impl Game {
             "an observer skipped by awareness reconciliation would change its contacts"
         );
         assert_eq!(
-            shadow.rules_rng, self.rules_rng,
+            shadow.draws, self.draws,
             "an observer skipped by awareness reconciliation would roll a contest"
         );
         assert_eq!(
@@ -687,7 +687,8 @@ impl Game {
             .bonus(actor.derived().attributes, actor.derived().skills);
             operands.push((bonus, edge));
         }
-        let mut rng = self.rules_rng;
+        let owner = crate::DrawOwner::Actor(observer);
+        let mut rng = self.draws.stream(owner);
         let totals: Vec<_> = operands
             .into_iter()
             .map(|(bonus, edge)| {
@@ -699,7 +700,7 @@ impl Game {
                 bonus + i64::from(crate::dice::roll_check(&mut rng, edge).kept)
             })
             .collect();
-        self.rules_rng = rng;
+        self.draws.store(owner, rng);
         // Automatic awareness is not a paid check. It neither borrows nor
         // consumes next-check tokens, matching passive discovery ownership.
         Ok(totals[1] >= totals[0])
@@ -770,7 +771,8 @@ impl Game {
         id: ActorId,
         denominator: u32,
     ) -> Result<(), GameError> {
-        if crate::dice::random_word(&mut self.rules_rng).is_multiple_of(u64::from(denominator)) {
+        let word = self.draws.with(crate::DrawOwner::Actor(id), crate::dice::random_word);
+        if word.is_multiple_of(u64::from(denominator)) {
             self.alert_location_pulse(id)?;
         }
         Ok(())
@@ -1034,7 +1036,8 @@ impl Game {
                         &creature,
                         cue.listener,
                     )?;
-                    if check.roll(&mut self.rules_rng, false) >= 10
+                    let owner = crate::DrawOwner::Actor(cue.listener);
+                    if self.draws.with(owner, |rng| check.roll(rng, false)) >= 10
                         && self.wake_from_natural_rest(cue.listener)?
                     {
                         self.install_location_alert(cue.listener, location)?;
@@ -1135,7 +1138,7 @@ mod event_tests {
         let mut outcomes = std::collections::BTreeSet::new();
         for seed in 0..64 {
             let mut game = base.clone();
-            game.rules_rng = seed;
+            game.draws = crate::draws::Draws::new(seed);
             game.actors
                 .get_mut(&OWNER)
                 .unwrap()
@@ -1145,11 +1148,11 @@ mod event_tests {
             game.lifecycle.awareness_contexts = Default::default();
             game.reconcile_awareness().unwrap();
             outcomes.insert(game.actors[&OWNER].awareness.detected(SUBJECT));
-            let rng = game.rules_rng;
+            let rng = game.draws.clone();
             game.lifecycle.awareness_contexts = Default::default();
             game.reconcile_awareness().unwrap();
             assert_eq!(
-                game.rules_rng, rng,
+                game.draws.clone(), rng,
                 "cache eviction must not reroll persisted event"
             );
         }
@@ -1166,11 +1169,11 @@ mod event_tests {
         let (seed, after_first, after_adjacent) = (0..256)
             .find_map(|seed| {
                 let mut expected = game.clone();
-                expected.rules_rng = seed;
+                expected.draws = crate::draws::Draws::new(seed);
                 if expected.resolve_awareness_contest(OWNER, SUBJECT).unwrap() {
                     return None;
                 }
-                let after_first = expected.rules_rng;
+                let after_first = expected.draws.clone();
                 let mut without_advantage = expected.clone();
                 if without_advantage
                     .resolve_awareness_contest(OWNER, SUBJECT)
@@ -1181,29 +1184,29 @@ mod event_tests {
                 expected
                     .resolve_awareness_contest_with_edge(OWNER, SUBJECT, 1)
                     .unwrap()
-                    .then_some((seed, after_first, expected.rules_rng))
+                    .then_some((seed, after_first, expected.draws.clone()))
             })
             .expect("one seed fails the first contest and succeeds at adjacency");
-        game.rules_rng = seed;
+        game.draws = crate::draws::Draws::new(seed);
         game.teleport(SUBJECT, at(1, 4, 2)).unwrap();
         assert!(game.naturally_asleep(OWNER));
         assert!(!game.actors[&OWNER].awareness.detected(SUBJECT));
-        assert_eq!(game.rules_rng, after_first);
+        assert_eq!(game.draws.clone(), after_first);
         game.lifecycle.awareness_contexts = Default::default();
         game.reconcile_awareness().unwrap();
         assert_eq!(
-            game.rules_rng, after_first,
+            game.draws.clone(), after_first,
             "no duplicate first-contact trial"
         );
         game.teleport(SUBJECT, at(1, 5, 2)).unwrap();
         assert_eq!(
-            game.rules_rng, after_first,
+            game.draws.clone(), after_first,
             "more movement at range is not entry"
         );
         game.teleport(SUBJECT, at(1, 3, 2)).unwrap();
         assert!(!game.naturally_asleep(OWNER));
         assert!(game.actors[&OWNER].awareness.detected(SUBJECT));
-        assert_eq!(game.rules_rng, after_adjacent);
+        assert_eq!(game.draws.clone(), after_adjacent);
     }
 
     #[test]
@@ -1221,16 +1224,16 @@ mod event_tests {
         let (seed, rolled_rng) = (0..256)
             .find_map(|seed| {
                 let mut expected = game.clone();
-                expected.rules_rng = seed;
+                expected.draws = crate::draws::Draws::new(seed);
                 (!expected
                     .resolve_awareness_contest_with_edge(OWNER, SUBJECT, 1)
                     .unwrap())
-                .then_some((seed, expected.rules_rng))
+                .then_some((seed, expected.draws.clone()))
             })
             .expect("one seed fails the first advantaged contest");
-        game.rules_rng = seed;
+        game.draws = crate::draws::Draws::new(seed);
         game.teleport(SUBJECT, diagonal).unwrap();
-        assert_eq!(game.rules_rng, rolled_rng);
+        assert_eq!(game.draws.clone(), rolled_rng);
         assert!(game.naturally_asleep(OWNER));
         assert_eq!(
             game.actors[&OWNER].awareness.contacts[0].source_at,
@@ -1256,7 +1259,7 @@ mod event_tests {
                 cardinal
             );
             assert_eq!(
-                game.rules_rng, rolled_rng,
+                game.draws.clone(), rolled_rng,
                 "continuous adjacency must not get an extra trial"
             );
             assert!(game.naturally_asleep(OWNER), "{mode}");
@@ -1296,12 +1299,12 @@ mod cadence_tests {
         });
         game.configure_ai(SUBJECT, crate::ai::AiProfile::default())
             .unwrap();
-        let before = game.rules_rng;
+        let before = game.draw_stream(OWNER);
         let mut expected_rng = before;
         crate::dice::random_word(&mut expected_rng);
         assert_eq!(game.advance_physics(2000).unwrap(), 500);
         assert_eq!(
-            game.rules_rng, expected_rng,
+            game.draw_stream(OWNER), expected_rng,
             "one wearer stream, not one trial per source"
         );
         let source_at = game.actors[&OWNER].location;
@@ -1385,9 +1388,9 @@ mod operand_tests {
             let mut plain = base.clone();
             let mut exact = scoped.clone();
             let mut other = unrelated.clone();
-            plain.rules_rng = seed;
-            exact.rules_rng = seed;
-            other.rules_rng = seed;
+            plain.draws = crate::draws::Draws::new(seed);
+            exact.draws = crate::draws::Draws::new(seed);
+            other.draws = crate::draws::Draws::new(seed);
             let baseline = plain.resolve_awareness_contest(OWNER, SUBJECT).unwrap();
             assert_eq!(
                 other.resolve_awareness_contest(OWNER, SUBJECT).unwrap(),
@@ -1426,13 +1429,13 @@ mod operand_tests {
         for seed in 0..32 {
             let mut baseline = plain.clone();
             let mut prepared = game.clone();
-            baseline.rules_rng = seed;
-            prepared.rules_rng = seed;
+            baseline.draws = crate::draws::Draws::new(seed);
+            prepared.draws = crate::draws::Draws::new(seed);
             assert_eq!(
                 prepared.resolve_awareness_contest(OWNER, SUBJECT).unwrap(),
                 baseline.resolve_awareness_contest(OWNER, SUBJECT).unwrap()
             );
-            assert_eq!(prepared.rules_rng, baseline.rules_rng);
+            assert_eq!(prepared.draws.clone(), baseline.draws.clone());
         }
         game.resolve_awareness_contest(OWNER, SUBJECT).unwrap();
         for actor in [OWNER, SUBJECT] {
@@ -1486,7 +1489,7 @@ mod attack_witness_tests {
                 check.roll(&mut rng, false) < 10 && check.roll(&mut rng, false) >= 10
             })
             .expect("fixture needs one failure then one success");
-        game.rules_rng = seed;
+        game.pin_draws(OWNER, seed);
         let mut oracle_rng = seed;
         for expect_awake in [false, true] {
             let witness = game.capture_attack_awareness(SUBJECT, target).unwrap();
@@ -1501,7 +1504,7 @@ mod attack_witness_tests {
             assert_eq!(check.roll(&mut oracle_rng, false) >= 10, expect_awake);
             game.apply_attack_awareness(witness).unwrap();
             assert_eq!(
-                game.rules_rng, oracle_rng,
+                game.draw_stream(OWNER), oracle_rng,
                 "one fresh hearing roll per attack"
             );
             assert_eq!(
@@ -1533,9 +1536,9 @@ mod attack_witness_tests {
                 .any(|cue| cue.listener == OWNER && cue.alert.is_none() && cue.reference.is_some()),
             "must be observable but inaudible"
         );
-        let before = game.rules_rng;
+        let before = game.draws.clone();
         game.apply_attack_awareness(witness).unwrap();
-        assert_eq!(game.rules_rng, before);
+        assert_eq!(game.draws.clone(), before);
         assert!(game.actors[&OWNER].natural_rest.unwrap().phase.sleeping());
         assert!(game.actors[&OWNER].awareness.alert.is_none());
     }
@@ -1672,7 +1675,7 @@ mod attack_witness_tests {
                 .find(|contact| contact.subject == SUBJECT)
                 .expect("visible hostile has an encounter receipt")
                 .detected = false;
-            game.rules_rng = seed;
+            game.draws = crate::draws::Draws::new(seed);
             let witness = game.capture_attack_awareness(source, OWNER).unwrap();
             let contacts = &witness
                 .cues
@@ -1690,16 +1693,16 @@ mod attack_witness_tests {
             let mut expected = game.clone();
             expected.resolve_awareness_contest(OWNER, SUBJECT).unwrap();
             game.apply_attack_awareness(witness).unwrap();
-            assert_eq!(game.rules_rng, expected.rules_rng);
+            assert_eq!(game.draws.clone(), expected.draws.clone());
             assert_ne!(
-                game.rules_rng, seed,
+                game.draws.clone(), crate::draws::Draws::new(seed),
                 "the battle must actually contest the failed contact"
             );
             successes.insert(game.actors[&OWNER].awareness.detected(SUBJECT));
-            let before = game.rules_rng;
+            let before = game.draws.clone();
             game.reconcile_awareness().unwrap();
             assert_eq!(
-                game.rules_rng, before,
+                game.draws.clone(), before,
                 "query/reconciliation must not repeat battle contest"
             );
         }

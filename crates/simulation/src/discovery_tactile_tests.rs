@@ -34,7 +34,7 @@ fn adjacent_tactile_uses_middle_total_once_for_darkness_blindness_or_both() {
         if dark {
             darken_local_features(&mut game);
         }
-        let before_rng = game.rules_rng;
+        let before_rng = game.draws.clone();
         game.apply_discovery_roll(
             OWNER,
             DiscoveryRoll {
@@ -47,7 +47,7 @@ fn adjacent_tactile_uses_middle_total_once_for_darkness_blindness_or_both() {
         assert!(game.feature_known(OWNER, low), "dark={dark}, blind={blind}");
         assert_eq!(game.feature_known(OWNER, high), !dark && !blind);
         assert_eq!(
-            game.rules_rng, before_rng,
+            game.draws.clone(), before_rng,
             "applying a sample never rerolls"
         );
         assert!(!game.feature_known(SUBJECT, low));
@@ -68,10 +68,10 @@ fn real_paid_search_feels_adjacent_trap_and_secret_without_sight() {
         let remote = trap(&mut game, 12, at(1, 4, 2), 0);
         let door = conceal_adjacent_door(&mut game, 0);
         darken_local_features(&mut game);
-        let before_rng = game.rules_rng;
+        let before_rng = game.draws.clone();
         game.reconcile_passive_discovery_for(OWNER).unwrap();
         assert_eq!(attempts(&game, OWNER), 0);
-        assert_eq!(game.rules_rng, before_rng);
+        assert_eq!(game.draws.clone(), before_rng);
         assert!(!game.feature_known(OWNER, nearby));
         let before_tick = game.tick;
         paid(&mut game);
@@ -83,7 +83,7 @@ fn real_paid_search_feels_adjacent_trap_and_secret_without_sight() {
             game.actors[&OWNER].ready_at > game.tick,
             "normal recovery remains"
         );
-        assert_ne!(game.rules_rng, before_rng, "paid Search samples its check");
+        assert_ne!(game.draws.clone(), before_rng, "paid Search samples its check");
         assert!(game.feature_known(OWNER, nearby));
         assert!(game.feature_known(OWNER, door));
         assert!(
@@ -110,7 +110,7 @@ fn passive_dark_or_blind_adjacency_never_spends_a_discovery_attempt() {
         darken_local_features(&mut game);
         let before = game.clone();
         game.reconcile_passive_discovery_for(OWNER).unwrap();
-        assert_eq!(game.rules_rng, before.rules_rng);
+        assert_eq!(game.draws.clone(), before.draws.clone());
         assert_eq!(
             game.actors[&OWNER].discovery,
             before.actors[&OWNER].discovery
@@ -162,11 +162,11 @@ fn periodic_active_algorithm_shares_tactile_candidates_and_one_sample() {
     darken_local_features(&mut game);
     game.world.set_cell_light(at(1, 3, 2), false).unwrap();
     let captured = check(&game);
-    let mut expected_rng = game.rules_rng;
+    let mut expected_rng = game.draw_stream(OWNER);
     captured.sample(&mut expected_rng);
     let tick = game.tick;
     game.run_active_discovery(OWNER, &captured).unwrap();
-    assert_eq!(game.rules_rng, expected_rng);
+    assert_eq!(game.draw_stream(OWNER), expected_rng);
     assert_eq!(
         game.tick, tick,
         "automatic Search does not create a paid action"
@@ -184,7 +184,7 @@ fn automatic_search_retains_blindness_eligibility_gate() {
     let nearby = trap(&mut game, 11, at(1, 2, 3), 0);
     let before = game.clone();
     game.run_active_discovery(OWNER, &check(&before)).unwrap();
-    assert_eq!(game.rules_rng, before.rules_rng);
+    assert_eq!(game.draws.clone(), before.draws.clone());
     assert!(!game.feature_known(OWNER, nearby));
 }
 
@@ -349,7 +349,7 @@ fn tactile_rotated_physical_join_reaches_the_closed_surface_at_both_body_heights
             origin.position.z = z;
             game.world.set_cell_light(origin, false).unwrap();
         }
-        let before_rng = game.rules_rng;
+        let before_rng = game.draws.clone();
         game.apply_discovery_roll(
             OWNER,
             DiscoveryRoll {
@@ -359,7 +359,7 @@ fn tactile_rotated_physical_join_reaches_the_closed_surface_at_both_body_heights
             },
         )
         .unwrap();
-        assert_eq!(game.rules_rng, before_rng);
+        assert_eq!(game.draws.clone(), before_rng);
         assert!(game.feature_known(OWNER, ConcealedFeatureId::Door(door)));
         assert_eq!(
             game.actors[&OWNER].discovery.0.len(),
@@ -402,13 +402,13 @@ fn mixed_visual_and_tactile_features_share_one_correlated_sample_and_penalty() {
         let tactile = trap(&mut game, 11, at(1, 2, 3), 12);
         game.world.set_cell_light(at(1, 2, 3), false).unwrap();
         let visual = conceal_adjacent_door(&mut game, 12);
-        game.rules_rng = seed;
+        game.pin_draws(OWNER, seed);
         let captured = FrozenDiscoveryCheck { bonus: 0, edge: 0 };
         let mut expected_rng = seed;
         let sample = captured.sample(&mut expected_rng);
         game.run_active_discovery(OWNER, &captured).unwrap();
         assert_eq!(
-            game.rules_rng, expected_rng,
+            game.draw_stream(OWNER), expected_rng,
             "one sample for both modalities"
         );
         assert_eq!(game.feature_known(OWNER, visual), sample.near >= 12);

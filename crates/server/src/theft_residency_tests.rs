@@ -224,7 +224,7 @@ fn entry_receipts(engine: &Engine) -> Value {
 fn start_theft(engine: &mut Engine) -> Value {
     let tick = engine.game.tick();
     let receipts = entry_receipts(engine);
-    let rng = authority(engine)["game"]["rules_rng"].clone();
+    let rng = authority(engine)["game"]["draws"].clone();
     act(
         engine,
         THIEF,
@@ -251,7 +251,7 @@ fn start_theft(engine: &mut Engine) -> Value {
         "residency is not a floor entry"
     );
     assert_eq!(
-        authority(engine)["game"]["rules_rng"],
+        authority(engine)["game"]["draws"],
         rng,
         "admission does not resolve checks"
     );
@@ -296,7 +296,7 @@ fn finish_theft(engine: &mut Engine) -> Value {
     let item = &saved["shared"]["items"][pool][source.inventory[0].id.0.to_string()];
     assert!(item.is_object());
     json!({"landing":source.location, "loot":item, "item_id":source.inventory[0].id.0,
-        "rules_rng":saved["game"]["rules_rng"], "tick":engine.game.tick()})
+        "draws":saved["game"]["draws"], "tick":engine.game.tick()})
 }
 
 #[test]

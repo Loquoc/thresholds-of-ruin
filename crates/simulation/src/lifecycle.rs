@@ -1596,7 +1596,9 @@ impl Game {
                 source.skill,
                 source.edge,
             )?;
-            let total = check.roll(&mut self.rules_rng, false);
+            let total = self
+                .draws
+                .with(crate::DrawOwner::Actor(id), |rng| check.roll(rng, false));
             outcome.state.guise.capture_concealment(total);
         }
         outcome

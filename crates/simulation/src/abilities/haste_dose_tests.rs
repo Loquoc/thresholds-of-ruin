@@ -146,7 +146,7 @@ fn published(game: &Game) -> HasteDoseOutcome {
 fn paid_haste_dose_uses_one_base_turn_draw_and_finite_actor_clock() {
     for (seed, turns) in [(6, 4), (0, 7)] {
         let (mut game, item) = fixture(vec![dose()]);
-        game.rules_rng = seed;
+        game.pin_draws(OWNER, seed);
         let (_, due) = start(&mut game, item);
         assert_eq!(due, 100);
         let mut expected_rng = seed;
@@ -157,7 +157,7 @@ fn paid_haste_dose_uses_one_base_turn_draw_and_finite_actor_clock() {
                 .total,
             turns
         );
-        assert_eq!(game.rules_rng, seed);
+        assert_eq!(game.draw_stream(OWNER), seed);
         finish(&mut game, due);
         assert_eq!(game.items[&item].quantity, 2);
         assert!(game.actors[&OWNER].knowledge.contains(
@@ -165,7 +165,7 @@ fn paid_haste_dose_uses_one_base_turn_draw_and_finite_actor_clock() {
                 .parse::<crate::ItemIdentity>()
                 .unwrap()
         ));
-        assert_eq!(game.rules_rng, expected_rng);
+        assert_eq!(game.draw_stream(OWNER), expected_rng);
         assert_eq!(
             published(&game),
             HasteDoseOutcome::Hasted {
@@ -223,7 +223,7 @@ fn paid_haste_overdose_clears_all_named_sources_even_slow_masked_and_omits_zero_
             game.creature(OWNER).unwrap().derived().action_duration,
             crate::action_duration::ActionDuration::Normal
         );
-        game.rules_rng = seed;
+        game.pin_draws(OWNER, seed);
         let (_, due) = start(&mut game, item);
         let mut expected_rng = seed;
         assert_eq!(
@@ -235,7 +235,7 @@ fn paid_haste_overdose_clears_all_named_sources_even_slow_masked_and_omits_zero_
         );
         finish(&mut game, due);
         assert_eq!(game.items[&item].quantity, 2);
-        assert_eq!(game.rules_rng, expected_rng);
+        assert_eq!(game.draw_stream(OWNER), expected_rng);
         assert_eq!(
             published(&game),
             HasteDoseOutcome::Overdose {
@@ -283,7 +283,7 @@ fn paid_haste_overdose_clears_all_named_sources_even_slow_masked_and_omits_zero_
 fn haste_dose_branch_uses_completion_state_and_ordered_self_effects() {
     let (mut game, item) = fixture(vec![dose()]);
     game.apply_condition(OWNER, &haste(), OWNER, 1).unwrap();
-    game.rules_rng = 6;
+    game.pin_draws(OWNER, 6);
     let (_, due) = start(&mut game, item);
     assert_eq!(due, 50);
     finish(&mut game, due);
@@ -312,7 +312,7 @@ fn haste_dose_branch_uses_completion_state_and_ordered_self_effects() {
             )
             .unwrap();
         }
-        game.rules_rng = 6;
+        game.pin_draws(OWNER, 6);
         let (_, due) = start(&mut game, item);
         finish(&mut game, due);
         assert_eq!(published(&game), expected);
@@ -483,7 +483,7 @@ fn haste_explicit_mixed_timing_preserves_strict_old_lifetimes_and_current_record
 #[test]
 fn haste_paid_pending_checkpoint_replays_one_branch_and_exact_rng() {
     let (mut game, item) = fixture(vec![dose()]);
-    game.rules_rng = 0;
+    game.pin_draws(OWNER, 0);
     let (_, due) = start(&mut game, item);
     let mut shared = crate::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
@@ -513,7 +513,7 @@ fn haste_late_rest_allocation_failure_rolls_back_paid_completion_rng_and_all_sou
         }],
     )
     .unwrap();
-    game.rules_rng = 0;
+    game.pin_draws(OWNER, 0);
     let (_, due) = start(&mut game, item);
     // Valid exhaustion is an existing recorded condition-allocator boundary;
     // inject it after genuine admission, not as an invalid action prerequisite.

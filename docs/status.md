@@ -22,9 +22,15 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **94**, save format **99**, scenario format **38**,
+**Current formats:** protocol **94**, save format **100**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 99 retains
+Unsupported identities are rejected rather than migrated. Save format 100 keys
+rules randomness by owner: each actor, region and the world draws from its own
+stream derived from the game seed, so one actor's rolls no longer depend on
+how many other actors rolled first. The same seed therefore produces different
+rolls than in format 99. Finish existing format-99 games with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/dfe2eaf1a3191e8297f72c4a3bca74154b3dd97d/README.md#play-from-source).
+Save format 99 retains
 unattempted follow-up strikes, perceptible resistance, and the item label known
 by the character when use began. Protocol 94 carries the resulting action facts;
 update clients with the server. Finish existing format-98 games with the

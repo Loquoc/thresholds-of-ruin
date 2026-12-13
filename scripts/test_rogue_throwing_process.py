@@ -374,7 +374,7 @@ class RogueThrowingProcesses(ProcessTestCase):
         for field in ("plan", "hold", "origin", "intention", "progress", "item_payment", "remaining"):
             self.assertEqual(retained[field], pending[field], field)
         self.assertEqual(paused_saved["items"], saved["items"])
-        self.assertEqual(paused_saved["rules_rng"], saved["rules_rng"])
+        self.assertEqual(paused_saved["draws"], saved["draws"])
         saved = paused_saved
         self.probe.stop(); self.peer.stop(); self.game.stop(save=False)
         remove_sources(self, self.package)

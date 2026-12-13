@@ -65,7 +65,7 @@ fn environmental_checks_spend_only_available_incoming_tokens_after_an_actual_che
                         .qualifying_tokens(game.content.rules(), ActorId(1), true)
                         .is_empty());
                 }
-                let mut expected_rng = game.rules_rng;
+                let mut expected_rng = game.draw_stream(ActorId(1));
                 if !immune {
                     crate::dice::roll_check(
                         &mut expected_rng,
@@ -86,7 +86,7 @@ fn environmental_checks_spend_only_available_incoming_tokens_after_an_actual_che
                     .unwrap();
                 assert_eq!(applied, hit && !immune);
                 assert_eq!(
-                    game.rules_rng, expected_rng,
+                    game.draw_stream(ActorId(1)), expected_rng,
                     "Only the selected incoming token contributes to an actual check"
                 );
                 assert_eq!(
@@ -518,9 +518,9 @@ fn compilation_freezes_source_turn_ticks_and_compiled_hit_dice_without_rng() {
             },
         },
     ];
-    let rng_before = game.rules_rng;
+    let rng_before = game.draws.clone();
     let planned = game.effect_plan(actor, &effects).unwrap();
-    assert_eq!(game.rules_rng, rng_before);
+    assert_eq!(game.draws.clone(), rng_before);
     let PlannedEffect::HealPerHitDie { dice, bonus, .. } = &planned[0] else {
         panic!("scaled healing")
     };
@@ -550,7 +550,7 @@ fn compilation_freezes_source_turn_ticks_and_compiled_hit_dice_without_rng() {
         duration: AmountExpr::Fixed { amount: 1_000_000 },
     }];
     assert!(game.effect_plan(actor, &invalid).is_err());
-    assert_eq!(game.rules_rng, rng_before);
+    assert_eq!(game.draws.clone(), rng_before);
 }
 
 #[test]

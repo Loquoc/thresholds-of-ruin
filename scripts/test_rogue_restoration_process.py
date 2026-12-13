@@ -725,7 +725,7 @@ class RogueRestorationProcesses(ProcessTestCase):
         self.assertEqual(actor_creature(saved_after)["earned_progress"],
                          actor_creature(saved_before)["earned_progress"], "Keep legitimate pre-dose XP/growth")
         self.assertEqual(actor_creature(saved_after)["injury"], actor_creature(saved_before)["injury"])
-        self.assertEqual(saved_after["rules_rng"], saved_before["rules_rng"], "Fixed restoration draws no dice")
+        self.assertEqual(saved_after["draws"], saved_before["draws"], "Fixed restoration draws no dice")
         self.assertIn(POTION_IDENTITY, saved_after["actors"]["1"]["knowledge"],
                       "Observable positive restoration identifies even the consumed final unit")
         self.assertNotIn(POTION_IDENTITY, saved_after["actors"]["3"]["knowledge"],

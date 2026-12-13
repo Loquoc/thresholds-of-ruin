@@ -174,7 +174,7 @@ class RouteReplayTests(unittest.TestCase):
             right = execution(RIGHT_IDS)
             right['flows'][field] = OTHER_ID
             self.assertFalse(compare_execution(execution(), right)['equal'])
-        for field in ('rules_rng', 'earned_xp', 'hp_roll', 'cost'):
+        for field in ('draws', 'earned_xp', 'hp_roll', 'cost'):
             left, right = execution(), execution(RIGHT_IDS)
             left['controller'][field], right['controller'][field] = 1, 2
             self.assertFalse(compare_execution(left, right)['equal'])

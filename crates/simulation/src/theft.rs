@@ -1124,10 +1124,10 @@ impl Game {
         // discarding the already-paid sequence or its recovery cursor.
         // Destination contacts can draw from the same stream. Publish the
         // completed selection before contact, then return its evolved suffix.
-        self.rules_rng = *rng;
+        self.draws.store(crate::DrawOwner::Actor(actor), *rng);
         self.apply_outcome(outcome)?;
         self.sync_actor_lifecycle(actor)?;
-        *rng = self.rules_rng;
+        *rng = self.draws.stream(crate::DrawOwner::Actor(actor));
         Ok(Some(placement))
     }
 }

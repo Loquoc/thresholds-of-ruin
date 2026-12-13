@@ -114,14 +114,14 @@ fn admit(game: &mut Game, item: ItemId) -> crate::IntentionId {
 }
 fn complete(game: &mut Game, item: ItemId) {
     let tick = game.tick;
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let id = admit(game, item);
     let done = game.execute_next_intention().unwrap();
     assert_eq!(done.intention.id, id);
     done.outcome.unwrap();
     assert_eq!(game.tick, tick + 100);
     assert_eq!(game.items[&item].charges, Some(1));
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.actors[&ActorId(1)].knowledge.contains(
         &"item.test.fixture-light"
             .parse::<crate::ItemIdentity>()
@@ -275,7 +275,7 @@ fn room_light_empty_device_needs_no_spatial_payload_or_loaded_room() {
         .edit(item, |item| item.charges = Some(0))
         .unwrap();
     game.spatial_registry = tor_world::Shared::new(Default::default());
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let tick = game.tick;
     let world = game.world.clone();
     let id = admit(&mut game, item);
@@ -284,7 +284,7 @@ fn room_light_empty_device_needs_no_spatial_payload_or_loaded_room() {
     done.outcome.unwrap();
     assert_eq!(game.tick, tick + 100);
     assert_eq!(game.items[&item].charges, Some(0));
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.world, world);
     assert!(!game.actors[&ActorId(1)].knowledge.contains(
         &"item.test.fixture-light"
@@ -337,7 +337,7 @@ fn room_light_direct_and_exposure_returns_use_actual_publication_not_pure_marker
         let (mut game, item) = fixture(false, false);
         assert_eq!(game.world.is_lit(at(4)), Some(false));
         let tick = game.tick;
-        let rng = game.rules_rng;
+        let rng = game.draw_stream(ActorId(1));
         let effects = game
             .effect_plan(ActorId(1), &[crate::rules::Effect::RoomLight])
             .unwrap();
@@ -391,7 +391,7 @@ fn room_light_direct_and_exposure_returns_use_actual_publication_not_pure_marker
         assert_eq!(game.world.is_lit(at(5)), Some(false));
         assert!(!apply(&mut game).unwrap());
         assert_eq!(game.tick, tick);
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draw_stream(ActorId(1)), rng);
         assert_eq!(game.items[&item].charges, Some(2));
         assert!(!game.actors[&ActorId(1)].knowledge.contains(
             &"item.test.fixture-light"

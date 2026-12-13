@@ -502,9 +502,9 @@ impl Game {
                 value: i64::from(recipient.derived().defenses.spiritual),
             },
         };
-        let mut rng = self.rules_rng;
-        let success = crate::abilities::resolve_escape_check(&check, &mut rng);
-        self.rules_rng = rng;
+        let success = self.draws.with(crate::DrawOwner::Actor(source), |rng| {
+            crate::abilities::resolve_escape_check(&check, rng)
+        });
         for holder in [source, target] {
             let selected: Vec<_> = tokens
                 .iter()

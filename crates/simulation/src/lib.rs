@@ -56,6 +56,8 @@
 #[cfg(test)]
 #[path = "../test_support/checkpoint_json.rs"]
 mod checkpoint_fixture;
+mod draws;
+pub use draws::DrawOwner;
 
 mod item_identity;
 pub use item_identity::{InvalidItemIdentity, ItemIdentity};
@@ -763,7 +765,8 @@ impl<'de> serde::Deserialize<'de> for Item {
 pub struct Game {
     content: std::sync::Arc<creatures::Content>,
     combat: combat::CombatWorld,
-    rules_rng: u64,
+    /// Rules randomness, one stream per owner. See [`draws`].
+    draws: draws::Draws,
     event_log: Vec<combat::CombatEvent>,
     event_receipts: event_history::EventReceipts,
     event_origins: event_history::EventOrigins,
@@ -830,7 +833,7 @@ impl Clone for Game {
         Self {
             content: self.content.clone(),
             combat: self.combat.clone(),
-            rules_rng: self.rules_rng,
+            draws: self.draws.clone(),
             event_log: self.event_log.clone(),
             event_receipts: self.event_receipts.clone(),
             event_origins: self.event_origins.clone(),
@@ -1018,7 +1021,7 @@ impl Game {
         Self {
             content,
             combat: combat::CombatWorld::new(),
-            rules_rng: seed,
+            draws: draws::Draws::new(seed),
             event_log: Vec::new(),
             event_receipts: Default::default(),
             event_origins: Default::default(),

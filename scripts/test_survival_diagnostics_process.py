@@ -6,9 +6,10 @@ import time
 import unittest
 
 from checkpoint_payload import decode_checkpoint_payload
-from nutrition_package import ROLLED_MEAL, ZERO_WORD_SEED, prepare, prepare_regeneration
+from nutrition_package import ROLLED_MEAL, ZERO_ROLL_SEED, prepare, prepare_regeneration
 from survival_diagnostics import read_log
 from process_harness import ProcessTestCase, inspect_save
+from rules_draws import actor_stream, advanced
 
 
 class SurvivalDiagnosticsProcesses(ProcessTestCase):
@@ -66,7 +67,7 @@ class SurvivalDiagnosticsProcesses(ProcessTestCase):
                 env = {} if mode == "disabled" else {"TOR_SURVIVAL_DIAGNOSTICS_LOG":
                     str(log if mode == "enabled" else self.directory)}
                 server = self.server("--checkpoint-interval", 1, scenario=package,
-                                     seed=ZERO_WORD_SEED, extra_env=env,
+                                     seed=ZERO_ROLL_SEED, extra_env=env,
                                      separate_stderr=mode == "unwritable")
                 player, initial = self.client()
                 meal = next(item for item in initial["state"]["observation"]["inventory"]
@@ -76,7 +77,7 @@ class SurvivalDiagnosticsProcesses(ProcessTestCase):
                 nutrition = result["state"]["observation"]["combat"]["own_stats"]["nutrition"]
                 self.assertEqual(nutrition["reserve"], 12)
                 checkpoint = self.saved_checkpoint(player)
-                self.assertEqual(checkpoint["game"]["rules_rng"], 0,
+                self.assertEqual(actor_stream(checkpoint["game"], 1), advanced(ZERO_ROLL_SEED, "actor", 1, 1),
                                  "the known first food operand is rolled exactly once")
                 outcomes.append((checkpoint["game"], checkpoint["shared"]))
                 if mode == "enabled":
@@ -102,7 +103,7 @@ class SurvivalDiagnosticsProcesses(ProcessTestCase):
         package = prepare(self, initial=0, maximum=12, unit_ticks=100,
                           meal_amount=ROLLED_MEAL)
         log = self.directory / "debt.jsonl"
-        self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_WORD_SEED,
+        self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_ROLL_SEED,
                     extra_env={"TOR_SURVIVAL_DIAGNOSTICS_LOG": str(log)})
         player, initial = self.client()
         self.assertIsNone(self.act(player, {"type": "wait"})["error"])

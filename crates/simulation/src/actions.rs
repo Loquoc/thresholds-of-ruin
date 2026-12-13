@@ -442,7 +442,9 @@ impl Game {
             let index = if choices.len() == 1 {
                 0
             } else {
-                crate::dice::uniform_below(&mut self.rules_rng, choices.len() as u64) as usize
+                self.draws.with(crate::DrawOwner::Actor(prepared.actor), |rng| {
+                    crate::dice::uniform_below(rng, choices.len() as u64) as usize
+                })
             };
             let (to, orientation) = choices[index];
             let from = self.actors[&prepared.actor].location;
@@ -525,7 +527,8 @@ impl Game {
         else {
             return;
         };
-        if crate::dice::die(&mut self.rules_rng, chance.denominator) > chance.numerator {
+        let owner = crate::DrawOwner::Actor(prepared.actor);
+        if self.draws.with(owner, |rng| crate::dice::die(rng, chance.denominator)) > chance.numerator {
             return;
         }
         // Fixed row-major actor-local 3x3, including stay. Geometry never changes
@@ -541,7 +544,7 @@ impl Game {
             Some(Direction::South),
             Some(Direction::SouthEast),
         ];
-        let selected = SAMPLES[usize::from(crate::dice::die(&mut self.rules_rng, 9) - 1)];
+        let selected = SAMPLES[usize::from(self.draws.with(owner, |rng| crate::dice::die(rng, 9)) - 1)];
         prepared.touches.clear();
         let actor = &self.actors[&prepared.actor];
         let from = actor.location;

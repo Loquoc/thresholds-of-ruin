@@ -239,9 +239,9 @@ fn blocked_creation_allocates_nothing_and_winning_trial_rearms_without_debt() {
     assert_eq!(game.next_actor_id, next);
     let remaining = game.next_wandering_event_tick().unwrap() - game.tick;
     assert!((6700..=7300).contains(&remaining));
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.settle_wandering_population().unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.activation_state_valid());
 }
 #[test]
@@ -303,13 +303,13 @@ fn eight_live_wanderers_exclude_initial_and_created_and_death_releases_a_slot() 
         assert!(!sight.contains(&game.actors[&id].location));
         wanderers.push(id);
     }
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     assert_eq!(
         game.spawn_living_population("floor/1", BirthOrigin::Wandering, None)
             .unwrap(),
         None
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let created = game.create_population_monster(ActorId(1)).unwrap().unwrap();
     assert!(game.alive(created));
     assert_eq!(
@@ -728,15 +728,23 @@ fn detached_live_wanderers_keep_capacity_and_a_dead_detached_body_does_not() {
                 .unwrap(),
         );
     }
-    for (offset, id) in ids.iter().enumerate() {
-        game.teleport(
-            *id,
-            Location {
-                region: RegionId(2),
-                ..at(20 + offset as i32, 1)
-            },
-        )
-        .unwrap();
+    // Move every wanderer into region 2, on whichever free cells remain:
+    // the births themselves may already stand there.
+    let mut x = 20;
+    for id in &ids {
+        while game
+            .teleport(
+                *id,
+                Location {
+                    region: RegionId(2),
+                    ..at(x, 1)
+                },
+            )
+            .is_err()
+        {
+            x += 1;
+        }
+        x += 1;
     }
     let mut records = crate::MemoryRecords::default();
     partial_transition(&mut game, &[1], &[1, 3], &mut records);
@@ -813,14 +821,14 @@ fn full_game_floor_clock_freezes_through_checkpoint_and_resumes_same_fraction() 
         game.act(ActorId(1), crate::Action::Wait).unwrap();
     }
     assert!(game.tick > frozen_at);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let mut shared = crate::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
     let mut context = crate::checkpoint::RestoreContext::new(&shared, game.content.clone());
     context.bind_spatial_roots(&[&snapshot]).unwrap();
     let mut resumed = context.restore(snapshot).unwrap();
     assert_eq!(resumed, game);
-    assert_eq!(resumed.rules_rng, rng);
+    assert_eq!(resumed.draws.clone(), rng);
     assert_eq!(resumed.next_wandering_event_tick(), None);
     partial_transition(&mut resumed, &[1, 3], &[1, 3], &mut records);
     assert_eq!(

@@ -982,7 +982,8 @@ impl Game {
         }
         spec.validate_rules(self.content.rules())
             .map_err(|_| GameError::Rule(crate::abilities::RuleError::InvalidDefinition))?;
-        let mut rng = self.rules_rng;
+        let draw_owner = owner.map_or(crate::DrawOwner::Region(at.region), crate::DrawOwner::Actor);
+        let mut rng = self.draws.stream(draw_owner);
         let condition = spec
             .equipment_generation
             .map(|policy| {
@@ -1016,7 +1017,7 @@ impl Game {
                 entry.condition = condition;
             })
             .expect("placed item");
-        self.rules_rng = rng;
+        self.draws.store(draw_owner, rng);
         Ok(item)
     }
 
@@ -1541,7 +1542,7 @@ mod tests {
         assert_eq!(game.next_item_id, allocator);
         assert_eq!(game.actors[&actor], before.actors[&actor]);
         assert_eq!(game.tick(), before.tick());
-        assert_eq!(game.rules_rng, before.rules_rng);
+        assert_eq!(game.draws.clone(), before.draws.clone());
     }
 
     #[test]

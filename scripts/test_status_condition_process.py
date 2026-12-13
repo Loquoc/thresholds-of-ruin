@@ -157,7 +157,7 @@ class StatusConditionHelpers:
     def assert_no_private_operands(self, value):
         if isinstance(value, dict):
             for key, child in value.items():
-                self.assertNotIn(key, ("rules_rng", "holds", "item_payment", "reserved_by",
+                self.assertNotIn(key, ("draws", "holds", "item_payment", "reserved_by",
                                        "on_success", "on_failure", "qualification", "raw_sample"))
                 self.assert_no_private_operands(child)
         elif isinstance(value, list):
@@ -546,7 +546,7 @@ class StatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
         self.assertEqual(expired["items"]["12"], thawed["items"]["12"], "Resume cannot spend or re-hold a bandage")
         self.assertEqual(resource(continued, "stamina"), resource(restored, "stamina"))
         self.assertEqual(actor_creature(expired, 2)["holds"], actor_creature(thawed, 2)["holds"])
-        self.assertEqual(expired["rules_rng"], thawed["rules_rng"])
+        self.assertEqual(expired["draws"], thawed["draws"])
         elapsed = deadline - thawed["tick"]
         self.assertEqual(cooldown(restored) - cooldown(continued), elapsed, "Resume does not restart cooldown")
         self.assertEqual(combat(restored)["own_stats"]["nutrition"]["reserve"]

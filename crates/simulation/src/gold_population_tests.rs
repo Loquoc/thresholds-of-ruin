@@ -61,7 +61,7 @@ fn room_gold_has_distinct_once_only_chance_placement_and_absent_outcomes() {
                 .protected
                 .insert(at(1, 2, 1));
         }
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         game.activate_initial_floor().unwrap();
         let record = game.activations_since(0).unwrap().remove(0);
         let StageResult::RoomsEvaluated { rooms: outcomes } = &record.decisions[0].result else {
@@ -97,7 +97,7 @@ fn room_gold_has_distinct_once_only_chance_placement_and_absent_outcomes() {
             }
         }
         assert_eq!(record.decisions[0].decision_count(), expected_decisions);
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert!(game.activation_state_valid());
         let before = game.clone();
         game.activate_initial_floor().unwrap();
@@ -272,7 +272,7 @@ fn appended_gold_stage_preserves_historical_population_and_birth_stock_streams()
         let facts = (
             game.activations_since(0).unwrap()[0].decisions[0].clone(),
             game.actors.clone(),
-            game.rules_rng,
+            game.draws.clone(),
         );
         if let Some(reference) = &reference {
             assert_eq!(&facts, reference);

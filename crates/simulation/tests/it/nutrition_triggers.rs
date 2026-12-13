@@ -112,7 +112,8 @@ fn game_with_memory(
         .unwrap();
     game.refresh_navigation();
     edit(&game, |snapshot, pool| {
-        snapshot["rules_rng"] = json!(seed);
+        // Actor 2's own stream starts at `seed`; nothing else draws here.
+        snapshot["draws"]["streams"] = json!([[{"kind": "actor", "id": 2}, seed]]);
         let table = snapshot["actors"].as_u64().unwrap() as usize;
         crate::checkpoint_fixture::actor_mut(pool, table, "2")["combat"]["creature"]["nutrition"] = json!({"kind":"required","reserve":reserve,"elapsed":elapsed,"digestion_remainder":0,"regeneration_remainder":0});
     })
@@ -130,9 +131,7 @@ fn edit(game: &Game, change: impl FnOnce(&mut Value, &mut Value)) -> Game {
     .unwrap()
 }
 fn rng(game: &Game) -> u64 {
-    serde_json::to_value(game.checkpoint(&mut SharedState::default())).unwrap()["rules_rng"]
-        .as_u64()
-        .unwrap()
+    game.draw_state(tor_simulation::DrawOwner::Actor(ActorId(2)))
 }
 fn record(game: &Game, actor: u64) -> Value {
     serde_json::to_value(CreatureRecord::capture(

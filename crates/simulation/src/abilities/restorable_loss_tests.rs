@@ -372,12 +372,12 @@ fn checked_loss_immunity_skips_its_draw_without_suppressing_the_primary() {
             });
         },
     );
-    let before_rng = game.rules_rng;
+    let before_rng = game.draws.clone();
     game.tick = 10;
     game.resolve_preparations().unwrap();
     assert_eq!(game.health(ActorId(2)), Some((97, 100)));
     assert_eq!(
-        game.rules_rng, before_rng,
+        game.draws.clone(), before_rng,
         "fixed bite and immune rider consume no RNG"
     );
 }
@@ -565,7 +565,7 @@ fn source_loss_and_save_resume_preserve_captured_checks_amounts_holds_and_cooldo
     restored
         .start_work(original.plan.clone(), Some(intention))
         .unwrap();
-    let mut expected_rng = restored.rules_rng;
+    let mut expected_rng = restored.draw_stream(ActorId(1));
     let expected = resolve(
         original.plan.resolution().unwrap(),
         &Snapshot::capture(&restored.creature(ActorId(2)).unwrap()),
@@ -575,7 +575,7 @@ fn source_loss_and_save_resume_preserve_captured_checks_amounts_holds_and_cooldo
     .unwrap();
     restored.tick = 10;
     restored.resolve_preparations().unwrap();
-    assert_eq!(restored.rules_rng, expected_rng);
+    assert_eq!(restored.draw_stream(ActorId(1)), expected_rng);
     let actual = restored
         .combat_events()
         .iter()

@@ -66,7 +66,7 @@ fn finish(game: &mut Game, due: u64) {
 }
 fn drink(game: &mut Game, item: ItemId) -> ResolvedEffect {
     let quantity = game.items[&item].quantity;
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let due = start(game, item);
     assert_eq!(game.items[&item].quantity, quantity);
     finish(game, due);
@@ -76,7 +76,7 @@ fn drink(game: &mut Game, item: ItemId) -> ResolvedEffect {
             .parse::<crate::ItemIdentity>()
             .unwrap()
     ));
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.combat_events()
         .iter()
         .find_map(|event| match event {

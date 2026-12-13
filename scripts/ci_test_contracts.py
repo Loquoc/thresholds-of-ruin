@@ -263,7 +263,7 @@ REVIEWED_OWNERS = {
     'test_supply_selection_process': ('SupplySelectionNativeProcesses', 'SupplySelectionProcesses'),
     'test_survival_diagnostics': ('SurvivalDiagnosticReports',),
     'test_survival_diagnostics_process': ('SurvivalDiagnosticsProcesses',),
-    'test_survival_process_helpers': ('ObservedMealCompletion', 'SavedCheckpointHandles', 'SavedConditionClocks', 'StreamingSubjectContent', 'SupplySelectionIsolation'),
+    'test_survival_process_helpers': ('ObservedMealCompletion', 'RulesDrawOracle', 'SavedCheckpointHandles', 'SavedConditionClocks', 'StreamingSubjectContent', 'SupplySelectionIsolation'),
     'test_targets_process': ('TargetProcesses',),
     'test_test_runner': ('CiShardRunnerContract', 'ImmediateFailureDiagnostics', 'TimedRunnerContract'),
     'test_text_combat_boundaries_process': ('AttackBoundaryTests', 'TextCombatBoundaryProcesses'),

@@ -96,7 +96,7 @@ fn private_recognition_and_failed_peer_receipt_survive_detach_source_free_reopen
         attach_distant(engine, false);
         assert_eq!(guise(engine, SUBJECT), original_guise);
         attach_distant(engine, true);
-        let rng = authority(engine)["game"]["rules_rng"].clone();
+        let rng = authority(engine)["game"]["draws"].clone();
         teleport(engine, OWNER, DISTANT, 3, 3);
         teleport(engine, DETECTOR, DISTANT, 4, 4);
         assert_eq!(
@@ -109,7 +109,7 @@ fn private_recognition_and_failed_peer_receipt_survive_detach_source_free_reopen
         );
         assert_eq!(guise(engine, SUBJECT), original_guise);
         assert_eq!(
-            authority(engine)["game"]["rules_rng"],
+            authority(engine)["game"]["draws"],
             rng,
             "no first-sight/adjacency reroll on reentry"
         );

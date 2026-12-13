@@ -578,7 +578,7 @@ fn observer_domains_and_owned_ambush_survive_eviction_source_free_reopen_and_tha
     assert_exact(&warm, &reopened);
     assert_eq!(history(&reopened), events);
     let tick = reopened.game.tick();
-    let rng = saved["game"]["rules_rng"].clone();
+    let rng = saved["game"]["draws"].clone();
     for engine in [&mut warm, &mut reopened] {
         attach_distant(engine, false);
         assert_eq!(
@@ -592,7 +592,7 @@ fn observer_domains_and_owned_ambush_survive_eviction_source_free_reopen_and_tha
             "detached history never uses a new scene"
         );
         assert_eq!(engine.game.tick(), tick);
-        assert_eq!(authority(engine)["game"]["rules_rng"], rng);
+        assert_eq!(authority(engine)["game"]["draws"], rng);
     }
     assert_exact(&warm, &reopened);
     for engine in [&mut warm, &mut reopened] {
@@ -604,7 +604,7 @@ fn observer_domains_and_owned_ambush_survive_eviction_source_free_reopen_and_tha
         );
         assert_eq!(history(engine), events);
         assert_eq!(engine.game.tick(), tick);
-        assert_eq!(authority(engine)["game"]["rules_rng"], rng);
+        assert_eq!(authority(engine)["game"]["draws"], rng);
     }
     assert_exact(&warm, &reopened);
 }

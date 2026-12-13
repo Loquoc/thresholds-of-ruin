@@ -632,7 +632,7 @@ fn checkpoint_owns_rule_random_stream_and_event_log_outside_run_policy() {
     let mut shared = tor_simulation::checkpoint::SharedState::default();
     let snapshot = original.checkpoint(&mut shared);
     let value = serde_json::to_value((snapshot, shared)).unwrap();
-    assert!(value[0]["rules_rng"].is_u64());
+    assert!(value[0]["draws"]["root"].is_u64());
     assert!(value[0]["events"].is_array());
     assert!(value[0]["combat"].get("rng").is_none());
     assert!(value[0]["combat"].get("events").is_none());

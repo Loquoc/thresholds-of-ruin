@@ -219,7 +219,7 @@ fn paid_nothing_direction_and_known_self_spend_once_without_rng_or_identificatio
         assert_eq!(admitted.entry_id(), completed.entry_id());
         let after = wire.checkpoint();
         assert_eq!(nothing_items(&after)[&physical]["charges"], 2);
-        assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+        assert_eq!(after["game"]["draws"], before["game"]["draws"]);
         // Existing source has speed0, turn100, consume_turns1; only one owner.
         assert_eq!(
             after["game"]["tick"].as_u64().unwrap(),
@@ -370,7 +370,7 @@ fn paused_nothing_preserves_direction_and_payload_across_identification_and_dele
             previous["pending"]["remaining"]
         );
         assert_eq!(learned["game"]["tick"], pending["game"]["tick"]);
-        assert_eq!(learned["game"]["rules_rng"], pending["game"]["rules_rng"]);
+        assert_eq!(learned["game"]["draws"], pending["game"]["draws"]);
         assert_eq!(
             nothing_affordance(&wire.snapshot(OWNER), wand).device_activation,
             Some(DeviceActivation::SelfTarget)
@@ -409,7 +409,7 @@ fn paused_nothing_preserves_direction_and_payload_across_identification_and_dele
         assert_eq!(completed.entry_id(), admitted.entry_id());
         let after = wire.checkpoint();
         assert_eq!(nothing_items(&after)[&physical]["charges"], 2);
-        assert_eq!(after["game"]["rules_rng"], pending["game"]["rules_rng"]);
+        assert_eq!(after["game"]["draws"], pending["game"]["draws"]);
         assert_eq!(
             nothing_affordance(&wire.snapshot(OWNER), wand).charges,
             Some(2)
@@ -555,7 +555,7 @@ fn paid_self_device_applies_nonempty_captured_condition_to_user_not_direction_re
         .any(|row| row.condition.id == "fixture.self_device"));
     let after = wire.checkpoint();
     assert_eq!(nothing_items(&after)[&physical]["charges"], 2);
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     assert!(
         !nothing_identified(&owner, wand),
         "Never discovery remains independent of an observable condition"
@@ -747,7 +747,7 @@ fn on_use_self_condition_identifies_only_on_completion_and_other_owner_remains_u
     assert_eq!(completed.entry_id(), admitted.entry_id());
     let after = wire.checkpoint();
     assert_eq!(nothing_items(&after)[&physical]["charges"], 2);
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     assert_eq!(
         after["game"]["tick"].as_u64().unwrap(),
         before["game"]["tick"].as_u64().unwrap() + 100
@@ -924,7 +924,7 @@ fn late_store_rejection_rolls_back_self_effect_charge_and_on_use_identity() {
     engine.execute_next_intention().unwrap().unwrap();
     let after = checkpoint(&engine);
     assert_eq!(nothing_items(&after)[&physical]["charges"], 2);
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     assert_eq!(
         after["game"]["tick"].as_u64().unwrap(),
         before["game"]["tick"].as_u64().unwrap() + 100
@@ -1100,7 +1100,7 @@ fn imported_nothing_paid_unknown_then_identified_self_survives_source_deleted_re
         after["game"]["tick"].as_u64().unwrap() - before["game"]["tick"].as_u64().unwrap();
     assert!(zap_ticks > 0);
     assert_eq!(nothing_items(&after)[&physical]["charges"], initial - 1);
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     assert!(!nothing_identified(&wire.snapshot(OWNER), wand));
     assert_eq!(
         ack(wire.send(OWNER, "catalog-nothing-unknown", request)),
@@ -1148,7 +1148,7 @@ fn imported_nothing_paid_unknown_then_identified_self_survives_source_deleted_re
     let self_receipt = wire.finish(OWNER, "catalog-nothing-self", &self_request);
     let saved = wire.checkpoint();
     assert_eq!(nothing_items(&saved)[&physical]["charges"], initial - 2);
-    assert_eq!(saved["game"]["rules_rng"], before_self["game"]["rules_rng"]);
+    assert_eq!(saved["game"]["draws"], before_self["game"]["draws"]);
     assert_eq!(
         saved["game"]["tick"].as_u64().unwrap() - before_self["game"]["tick"].as_u64().unwrap(),
         read_ticks
@@ -1290,7 +1290,7 @@ fn paid_authored_room_light(passage: bool, stored_checkpoint: bool) {
         after["game"]["tick"].as_u64().unwrap(),
         before["game"]["tick"].as_u64().unwrap() + 100
     );
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     let known = wire.snapshot(OWNER);
     assert!(nothing_identified(&known, wand));
     assert_eq!(
@@ -1314,7 +1314,7 @@ fn paid_authored_room_light(passage: bool, stored_checkpoint: bool) {
     );
     let repeated = wire.checkpoint();
     assert_eq!(nothing_items(&repeated)[&physical]["charges"], 1);
-    assert_eq!(repeated["game"]["rules_rng"], after["game"]["rules_rng"]);
+    assert_eq!(repeated["game"]["draws"], after["game"]["draws"]);
     assert_eq!(room_light_world(&repeated).is_lit(at), Some(!passage));
     wire.service.engine.flush().unwrap();
     if stored_checkpoint {
@@ -1698,7 +1698,7 @@ fn managed_remote_room_light(foreign_face: bool, connected: bool) {
     let after = wire.checkpoint();
     assert_eq!(nothing_items(&after)[&physical]["charges"], 2);
     assert_eq!(after["game"]["tick"].as_u64().unwrap(), 100);
-    assert_eq!(after["game"]["rules_rng"], paused["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], paused["game"]["draws"]);
     let mut world = room_light_world(&after);
     if foreign_face {
         assert!(
@@ -1851,7 +1851,7 @@ fn paid_generated_room_light(maze: bool) {
         after["game"]["tick"].as_u64().unwrap(),
         before["game"]["tick"].as_u64().unwrap() + 100
     );
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     assert_eq!(room_light_world(&after).is_lit(at), Some(!maze));
     assert!(nothing_identified(&wire.snapshot(OWNER), wand));
     wire.service.engine.flush().unwrap();
@@ -2032,7 +2032,7 @@ fn paid_drain_life(health: u64, caster: [i32; 3], targets: bool, selected: &[u64
         after["game"]["tick"].as_u64().unwrap(),
         before["game"]["tick"].as_u64().unwrap() + 100
     );
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     assert_eq!(
         nothing_items(&after)[&physical]["charges"],
         if health < 2 { 3 } else { 2 }
@@ -2245,7 +2245,7 @@ fn managed_drain_life_zero_share_alerts_remote_frozen_actor_without_waking_or_di
     let receipt = wire.finish(OWNER, "remote-drain", &request);
     let after = wire.checkpoint();
     assert_eq!(after["game"]["tick"], 100);
-    assert_eq!(after["game"]["rules_rng"], paused["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], paused["game"]["draws"]);
     assert_eq!(nothing_items(&after)[&physical]["charges"], 2);
     assert_eq!(drain_health(&mut wire, OWNER), (1, 3));
     let actual = if nothing_actor(&after, ActorId(3)).is_null() {
@@ -2677,7 +2677,7 @@ fn hidden_drain_observations(count: u64) -> (Value, Value, Value, Value) {
     let follower_updates = drain_normalized_updates(follower_updates);
     let after = wire.checkpoint();
     assert_eq!(after["game"]["tick"], 100);
-    assert_eq!(after["game"]["rules_rng"], initial["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], initial["game"]["draws"]);
     assert_eq!(nothing_items(&after)[&physical]["charges"], 2);
     assert_eq!(drain_health(&mut wire, OWNER), (10, 21));
     for id in 2..=count + 1 {
@@ -3079,7 +3079,7 @@ fn paid_first_contact_chain(noncombat: bool, ordinary: bool) {
     assert_eq!(held_stamina.balance, before_stamina.balance);
     assert_eq!(held_stamina.reserved, u32::from(ordinary));
     assert_eq!(paused["game"]["tick"], initial["game"]["tick"]);
-    assert_eq!(paused["game"]["rules_rng"], initial["game"]["rules_rng"]);
+    assert_eq!(paused["game"]["draws"], initial["game"]["draws"]);
     assert_eq!(nothing_items(&paused)[&physical]["charges"], 3);
     if !noncombat {
         let world = room_light_world(&paused);
@@ -3197,7 +3197,7 @@ fn paid_first_contact_chain(noncombat: bool, ordinary: bool) {
     assert_eq!(after_stamina.reserved, 0);
     wire.service.engine.flush().unwrap();
     assert_eq!(
-        after["game"]["rules_rng"], paused["game"]["rules_rng"],
+        after["game"]["draws"], paused["game"]["draws"],
         "cancellation has no opposed check or RNG claim"
     );
     assert!(after["game"]["tick"].as_u64().unwrap() > paused["game"]["tick"].as_u64().unwrap());
@@ -3244,7 +3244,7 @@ fn paid_first_contact_chain(noncombat: bool, ordinary: bool) {
     for private in [
         "cancel_specials",
         "cancelled",
-        "rules_rng",
+        "draws",
         "first_body",
         "checkless",
     ] {
@@ -3302,8 +3302,8 @@ fn paid_first_contact_chain(noncombat: bool, ordinary: bool) {
         let repeated = wire.checkpoint();
         assert_eq!(nothing_items(&repeated)[&physical]["charges"], 1);
         assert_eq!(
-            repeated["game"]["rules_rng"],
-            before_repeat["game"]["rules_rng"]
+            repeated["game"]["draws"],
+            before_repeat["game"]["draws"]
         );
     }
 }

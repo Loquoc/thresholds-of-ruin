@@ -348,7 +348,7 @@ fn drink_brakes_only_at_completion_and_repeat_dose_still_arrests_imposed_descent
         else {
             panic!("captured rolled source-turn duration")
         };
-        let mut expected_rng = game.rules_rng;
+        let mut expected_rng = game.draw_stream(ActorId(1));
         let duration = u64::from(
             dice.roll(&mut expected_rng, crate::dice::Edge::default())
                 .total,
@@ -407,7 +407,7 @@ fn drink_brakes_only_at_completion_and_repeat_dose_still_arrests_imposed_descent
                     .parse::<crate::ItemIdentity>()
                     .unwrap()
             ));
-            assert_eq!(current.rules_rng, expected_rng);
+            assert_eq!(current.draw_stream(ActorId(1)), expected_rng);
         }
         assert_eq!(game, restored);
     }
@@ -885,7 +885,7 @@ fn random_teleport_callers_preserve_rng_consumed_by_ordinary_destination_contact
             .unwrap();
         let candidates = game.random_relocation_candidates(ActorId(1)).unwrap();
         assert!(candidates.len() > 1);
-        let setup_rng = game.rules_rng;
+        let setup_rng = game.draw_stream(ActorId(1));
         let mut expected_rng = setup_rng;
         let index = crate::quantity::QuantityRange::new(1, candidates.len() as u64)
             .unwrap()
@@ -925,7 +925,7 @@ fn random_teleport_callers_preserve_rng_consumed_by_ordinary_destination_contact
             start_owned_item_work(&mut game, plan);
         }
         assert_eq!(
-            game.rules_rng, setup_rng,
+            game.draw_stream(ActorId(1)), setup_rng,
             "setup must not draw before relocation"
         );
         assert_eq!(
@@ -960,7 +960,7 @@ fn random_teleport_callers_preserve_rng_consumed_by_ordinary_destination_contact
             assert_eq!(current.items.contains_key(&scroll), !paid);
             assert_ne!(expected_rng, selection_rng);
             assert_eq!(
-                current.rules_rng, expected_rng,
+                current.draw_stream(ActorId(1)), expected_rng,
                 "Publishing the parent teleport must not overwrite the nested contact's draws"
             );
         }
@@ -1573,7 +1573,7 @@ fn unknown_empty_device_keeps_same_affordance_and_pays_time_without_rng_or_learn
         .clone();
     assert!(before.zappable);
     assert_eq!(before.charges, None);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let tick = game.tick;
     execute(
         &mut game,
@@ -1585,7 +1585,7 @@ fn unknown_empty_device_keeps_same_affordance_and_pays_time_without_rng_or_learn
         },
     );
     assert!(game.tick > tick);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.items[&item].charges, Some(0));
     assert_eq!(game.items[&item].quantity, 1);
     assert!(!game.actors[&ActorId(1)].knowledge.contains(
@@ -1817,7 +1817,7 @@ fn magic_capabilities_charge_state_and_choice_have_strict_named_current_shapes()
             minimum: 3,
             maximum: 7,
         }
-        .sample(&mut game.rules_rng)
+        .sample(&mut game.draw_stream(ActorId(1)))
         .unwrap();
         assert!((3..=7).contains(&sampled));
     }
@@ -2455,7 +2455,7 @@ fn device_creation_samples_owned_rng_once_and_failed_placement_never_spends_it()
     };
     spec.device.as_mut().unwrap().initial_charges = range;
     let mut twin = game.clone();
-    let mut expected_rng = game.rules_rng;
+    let mut expected_rng = game.draw_stream(ActorId(1));
     let expected = range.sample(&mut expected_rng).unwrap();
     for current in [&mut game, &mut twin] {
         let item = current
@@ -2463,7 +2463,7 @@ fn device_creation_samples_owned_rng_once_and_failed_placement_never_spends_it()
             .unwrap();
         assert_eq!(current.items[&item].charges, Some(expected));
         assert_eq!(current.items[&item].quantity, 1);
-        assert_eq!(current.rules_rng, expected_rng);
+        assert_eq!(current.draw_stream(ActorId(1)), expected_rng);
     }
     assert_eq!(game, twin);
     assert_eq!(
@@ -2498,7 +2498,7 @@ fn device_creation_samples_owned_rng_once_and_failed_placement_never_spends_it()
         .unwrap();
     assert_eq!(game.items[&item].charges, Some(0));
     assert_eq!(
-        game.rules_rng, before.rules_rng,
+        game.draws.clone(), before.draws.clone(),
         "explicit fixed zero is not rerolled"
     );
     assert_eq!(game, roundtrip(&game));
@@ -3168,7 +3168,7 @@ fn admitted_nothing_device_completes_paid_without_rng_or_learning() {
     let mut game = self_device_fixture();
     let item = device_with_discovery(&mut game, 10, 3, ItemDiscovery::Never);
     let before_tick = game.tick;
-    let before_rng = game.rules_rng;
+    let before_rng = game.draws.clone();
     let issued = game
         .admit_intention(
             ActorId(1),
@@ -3187,7 +3187,7 @@ fn admitted_nothing_device_completes_paid_without_rng_or_learning() {
         .expect("legal admitted self device must execute its captured item payload");
     assert_eq!(game.tick, before_tick + 100);
     assert_eq!(game.items[&item].charges, Some(2));
-    assert_eq!(game.rules_rng, before_rng);
+    assert_eq!(game.draws.clone(), before_rng);
     assert!(!game.actors[&ActorId(1)].knowledge.contains(
         &"item.test.fixture-elemental-device"
             .parse::<crate::ItemIdentity>()
@@ -3200,7 +3200,7 @@ fn admitted_nothing_device_completes_paid_without_rng_or_learning() {
 fn admitted_empty_self_device_has_no_payload_and_does_not_underflow_charge() {
     let mut game = self_device_fixture();
     let item = device_with_discovery(&mut game, 10, 0, ItemDiscovery::Never);
-    let before_rng = game.rules_rng;
+    let before_rng = game.draws.clone();
     let before_tick = game.tick;
     execute(
         &mut game,
@@ -3213,7 +3213,7 @@ fn admitted_empty_self_device_has_no_payload_and_does_not_underflow_charge() {
     );
     assert_eq!(game.items[&item].charges, Some(0));
     assert_eq!(game.tick, before_tick + 100);
-    assert_eq!(game.rules_rng, before_rng);
+    assert_eq!(game.draws.clone(), before_rng);
     assert!(!game.actors[&ActorId(1)].knowledge.contains(
         &"item.test.fixture-elemental-device"
             .parse::<crate::ItemIdentity>()

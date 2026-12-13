@@ -529,7 +529,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
                 self.assertTrue(actor_creature(after, 3)["cancelled"])
                 self.assertEqual(after["items"][physical]["charges"], charge - 1)
                 self.assertGreater(tick(completed[0]), tick(initial[0]))
-                self.assertEqual(after["rules_rng"], before["rules_rng"])
+                self.assertEqual(after["draws"], before["draws"])
                 self.assertEqual(combat(completed[1])["hp"], combat(initial[1])["hp"])
                 foe_after = combat(completed[1])["own_stats"]
                 after_ids = {row["id"] for row in foe_after["abilities"]}

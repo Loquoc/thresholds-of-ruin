@@ -11,7 +11,7 @@ fn confused(seed: u64) -> (crate::Game, crate::ActorId) {
             denominator: 5,
         }),
     }]);
-    game.rules_rng = seed;
+    game.pin_draws(actor, seed);
     (game, actor)
 }
 
@@ -38,7 +38,7 @@ fn confused_draws_once_from_fixed_actor_local_nine_cells() {
                 ..original
             }
         );
-        assert_eq!(game.rules_rng, after);
+        assert_eq!(game.draw_stream(actor), after);
         assert_eq!(game.actors[&actor].ready_at, 125);
         assert_eq!(
             matches!(outcome.kind, OutcomeKind::Waited),
@@ -60,7 +60,7 @@ fn confused_paid_stay_and_obstruction_keep_requested_diagonal_cost() {
         assert_eq!(game.actors[&actor].location, from);
         assert_eq!(game.actors[&actor].ready_at, 178);
         assert_eq!(
-            game.rules_rng,
+            game.draw_stream(actor),
             if blocked {
                 0x3c6ef372fe94f82d
             } else {
@@ -73,11 +73,11 @@ fn confused_paid_stay_and_obstruction_keep_requested_diagonal_cost() {
 #[test]
 fn confused_admission_and_stale_context_do_not_draw() {
     let (mut game, actor) = confused(3);
-    let original_rng = game.rules_rng;
+    let original_rng = game.draws.clone();
     let id = game
         .admit_intention(actor, Action::Move(Direction::East), IntentionOrigin::Human)
         .unwrap();
-    assert_eq!(game.rules_rng, original_rng);
+    assert_eq!(game.draws.clone(), original_rng);
     game.teleport(actor, at(4, 1)).unwrap();
     let mut expected = game.clone();
     expected.cancel_intention(actor, id).unwrap();
@@ -86,7 +86,7 @@ fn confused_admission_and_stale_context_do_not_draw() {
         Err(GameError::InvalidLocation)
     );
     assert_eq!(game, expected);
-    assert_eq!(game.rules_rng, original_rng);
+    assert_eq!(game.draws.clone(), original_rng);
 }
 
 #[test]
@@ -172,13 +172,13 @@ fn confused_does_not_randomize_wait_or_explicit_vertical_movement() {
             }),
         },
     ]);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.act(actor, Action::Wait).unwrap();
     game.act(actor, Action::Move(Direction::Up)).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.actors[&actor].location, at(2, 2));
     game.act(actor, Action::Move(Direction::EastUp)).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.actors[&actor].location, at(3, 3));
 }
 
@@ -205,7 +205,7 @@ fn confused_failed_post_sample_commit_rolls_back_rng_and_retries_the_same_sample
     game.combat.run.arena_mut().unwrap().actions = 0;
     game.act(actor, Action::Move(Direction::East)).unwrap();
     assert_eq!(game.actors[&actor].location, at(1, 1));
-    assert_eq!(game.rules_rng, 0x3c6ef372fe94f82d);
+    assert_eq!(game.draw_stream(actor), 0x3c6ef372fe94f82d);
 }
 
 #[test]
@@ -371,8 +371,8 @@ fn assert_confused_partition_equivalence(flying: bool) {
         let joined = make(world);
         for seed in 1..=64 {
             let (mut a, mut b) = (flat.clone(), joined.clone());
-            a.rules_rng = seed;
-            b.rules_rng = seed;
+            a.pin_draws(actor, seed);
+            b.pin_draws(actor, seed);
             for _ in 0..2 {
                 a.act(actor, Action::Move(Direction::East)).unwrap();
                 b.act(actor, Action::Move(Direction::East)).unwrap();
@@ -405,7 +405,7 @@ fn assert_confused_partition_equivalence(flying: bool) {
                     b.actors[&actor].orientation,
                     if actual.position.x >= 3 { rotation } else { 0 }
                 );
-                assert_eq!(a.rules_rng, b.rules_rng);
+                assert_eq!(a.draws.clone(), b.draws.clone());
                 assert_eq!(a.tick, b.tick);
                 assert_eq!(a.actors[&actor].ready_at, b.actors[&actor].ready_at);
             }
@@ -418,16 +418,16 @@ fn confused_unchanged_fifth_uses_one_gate_draw_and_zero_chance_uses_none() {
     let (mut game, actor) = confused(17);
     game.act(actor, Action::Move(Direction::East)).unwrap();
     assert_eq!(game.actors[&actor].location, at(3, 1));
-    assert_eq!(game.rules_rng, 0x9e3779b97f4a7c26);
+    assert_eq!(game.draw_stream(actor), 0x9e3779b97f4a7c26);
     let (mut zero, actor) = fixture(&[LocomotionValue::Confused {
         chance: Some(MovementChance {
             numerator: 0,
             denominator: 5,
         }),
     }]);
-    let before = zero.rules_rng;
+    let before = zero.draws.clone();
     zero.act(actor, Action::Move(Direction::East)).unwrap();
-    assert_eq!(zero.rules_rng, before);
+    assert_eq!(zero.draws.clone(), before);
 }
 
 #[test]
@@ -458,10 +458,10 @@ fn confused_rotated_sample_cannot_choose_abstract_stairs_but_explicit_stairs_are
     let result = game.act(actor, Action::Move(Direction::North)).unwrap();
     assert_eq!(result.kind, OutcomeKind::Waited);
     assert_eq!(game.actors[&actor].location, from);
-    assert_eq!(game.rules_rng, 0x3c6ef372fe94f82d);
+    assert_eq!(game.draw_stream(actor), 0x3c6ef372fe94f82d);
     explicit.act(actor, Action::Move(Direction::West)).unwrap();
     assert_eq!(explicit.actors[&actor].location, to);
-    assert_eq!(explicit.rules_rng, 3);
+    assert_eq!(explicit.draw_stream(actor), 3);
 }
 
 #[test]
@@ -550,7 +550,7 @@ fn confused_rotated_samples_pay_without_widening_vertical_capability() {
                 assert_eq!(game.actors[&actor].ready_at, 125);
                 assert_eq!((outcome.at_tick, outcome.next_tick), (0, 125));
                 assert_eq!(
-                    game.rules_rng, after,
+                    game.draw_stream(actor), after,
                     "no replacement draw for a denied sample"
                 );
             }
@@ -634,7 +634,7 @@ fn confused_vertical_guise_samples_cannot_bypass_cardinal_or_diagonal_flight_gat
                 game = (1..10_000)
                     .find_map(|perception_seed| {
                         let mut candidate = baseline.clone();
-                        candidate.rules_rng = perception_seed;
+                        candidate.pin_draws(actor, perception_seed);
                         candidate.initialize_discovery().unwrap();
                         (!candidate.guise_known(actor, subject)
                             && candidate.actors[&actor]
@@ -644,13 +644,13 @@ fn confused_vertical_guise_samples_cannot_bypass_cardinal_or_diagonal_flight_gat
                         .then_some(candidate)
                     })
                     .expect("fixture permits failed first-adjacent perception");
-                let settled_rng = game.rules_rng;
+                let settled_rng = game.draws.clone();
                 game.reconcile_passive_discovery_for(actor).unwrap();
                 assert_eq!(
-                    game.rules_rng, settled_rng,
+                    game.draws.clone(), settled_rng,
                     "failed opportunity is persisted"
                 );
-                game.rules_rng = seed;
+                game.pin_draws(actor, seed);
                 let health = game.health(subject);
                 assert_eq!(
                     game.movement_guise_contacts(actor, selected).is_some(),
@@ -675,7 +675,7 @@ fn confused_vertical_guise_samples_cannot_bypass_cardinal_or_diagonal_flight_gat
                 assert_eq!(game.actors[&actor].location, from);
                 assert_eq!(game.actors[&actor].orientation, frame);
                 assert_eq!(game.actors[&actor].ready_at, 125);
-                assert_eq!(game.rules_rng, after);
+                assert_eq!(game.draw_stream(actor), after);
                 assert_eq!(game.health(subject), health);
                 assert!(
                     game.actors[&subject].guise.appearance().is_some(),
@@ -847,7 +847,7 @@ fn confused_held_simulation_move_rejects_before_rng_and_explicit_escape_stays_us
         .unwrap()
         .unwrap();
     let before = game.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     assert_eq!(
         game.act(actors[0], Action::Move(Direction::North)),
         Err(GameError::ActorBusy)
@@ -859,7 +859,7 @@ fn confused_held_simulation_move_rejects_before_rng_and_explicit_escape_stays_us
     let outcome = game.act(actors[0], Action::Escape { hold }).unwrap();
     assert_eq!(outcome.kind, OutcomeKind::EscapeStarted { hold });
     assert_eq!(
-        game.rules_rng, rng,
+        game.draws.clone(), rng,
         "preparing Escape does not sample confusion"
     );
     assert!(matches!(

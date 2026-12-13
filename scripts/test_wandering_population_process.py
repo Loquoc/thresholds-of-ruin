@@ -89,7 +89,7 @@ class WanderingPopulationProcesses(ProcessTestCase):
         value = json.loads(decode_checkpoint_payload(payload))
         game, shared = value["game"], value["shared"]
         activation = authoritative_floor_activation(game["floor_activation"], shared)
-        return {"tick": game["tick"], "rules_rng": game["rules_rng"],
+        return {"tick": game["tick"], "draws": game["draws"],
                 "population": activation["wandering"],
                 "actors": {actor: shared["actor_records"][index] for actor, index in shared["actors"][game["actors"]].items()},
                 "items": shared["items"][game["items"]]}

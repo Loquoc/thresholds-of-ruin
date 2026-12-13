@@ -118,20 +118,20 @@ fn equip_armor(game: &mut Game, actor: ActorId, rustproof: bool) -> ItemId {
 }
 #[test]
 fn searching_cadence_is_one_scan_per_hundred_active_ticks_with_duplicate_sources() {
-    let (mut one, _) = fixture(vec![periodic()]);
+    let (mut one, actor) = fixture(vec![periodic()]);
     let (mut two, _) = fixture(vec![periodic(), periodic()]);
-    let initial = one.rules_rng;
+    let initial = one.draw_stream(actor);
     assert_eq!(one.advance_physics(99).unwrap(), 99);
     assert_eq!(two.advance_physics(99).unwrap(), 99);
-    assert_eq!(one.rules_rng, initial);
-    assert_eq!(two.rules_rng, initial);
+    assert_eq!(one.draw_stream(actor), initial);
+    assert_eq!(two.draw_stream(actor), initial);
     one.advance_physics(100).unwrap();
     two.advance_physics(100).unwrap();
     let mut expected = initial;
     // One active scan owns the shared six-die distance-band sample.
     crate::dice::roll_check(&mut expected, crate::dice::Edge::from_counts(3, 0));
-    assert_eq!(one.rules_rng, expected);
-    assert_eq!(two.rules_rng, expected);
+    assert_eq!(one.draw_stream(actor), expected);
+    assert_eq!(two.draw_stream(actor), expected);
     for _ in 0..3 {
         let before = one.clone();
         one.observe(ActorId(1)).unwrap();
@@ -190,7 +190,7 @@ fn periodic_settlement_visits_only_pending_owners_not_unrelated_loaded_actors() 
 #[test]
 fn sleeping_suppresses_ring_accrual_without_waking_catchup() {
     let (mut game, actor) = fixture(vec![periodic()]);
-    let initial = game.rules_rng;
+    let initial = game.draws.clone();
     game.advance_physics(50).unwrap();
     game.apply_effects(
         actor,
@@ -201,12 +201,12 @@ fn sleeping_suppresses_ring_accrual_without_waking_catchup() {
     )
     .unwrap();
     game.advance_physics(200).unwrap();
-    assert_eq!(game.rules_rng, initial);
+    assert_eq!(game.draws.clone(), initial);
     assert!(game.condition_allows_voluntary_input(actor));
     game.advance_physics(249).unwrap();
-    assert_eq!(game.rules_rng, initial);
+    assert_eq!(game.draws.clone(), initial);
     game.advance_physics(250).unwrap();
-    assert_ne!(game.rules_rng, initial);
+    assert_ne!(game.draws.clone(), initial);
 }
 #[test]
 fn rust_contact_triggers_once_then_retriggers_only_after_leaving_and_returning() {
@@ -227,11 +227,11 @@ fn rust_contact_triggers_once_then_retriggers_only_after_leaving_and_returning()
     .unwrap();
     game.teleport(actor, at(2)).unwrap();
     assert_eq!(game.items[&armor].condition.corrosion, 1);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.observe(actor).unwrap();
     game.reconcile_trap_contacts(actor, None).unwrap();
     assert_eq!(game.items[&armor].condition.corrosion, 1);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.feature_family_known(actor, tor_world::ConcealedFeatureId::Trap(11)));
     game.teleport(actor, at(1)).unwrap();
     game.teleport(actor, at(2)).unwrap();
@@ -303,7 +303,7 @@ fn sleep_trap_uses_ordinary_timed_condition_and_no_query_retrigger() {
 #[test]
 fn earned_periodic_scan_settles_before_sleep_source_change_at_its_deadline() {
     let (mut game, actor) = fixture(vec![periodic()]);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     // One active scan owns the shared six-die distance-band sample.
     crate::dice::roll_check(&mut expected, crate::dice::Edge::from_counts(3, 0));
     // Deliberately exercise an unswept trusted API boundary, not ordinary time travel.
@@ -316,7 +316,7 @@ fn earned_periodic_scan_settles_before_sleep_source_change_at_its_deadline() {
         }],
     )
     .unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert!(!game.condition_allows_voluntary_input(actor));
     assert!(!game.actors[&actor].search_clock.pending());
 }
@@ -340,7 +340,7 @@ fn earned_periodic_scan_precedes_nutrition_sleep_at_the_same_deadline() {
     });
     game.configure_nutrition(actor, crate::nutrition::NutritionRequirement::Required)
         .unwrap();
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     game.content
         .rules()
         .document()
@@ -349,7 +349,7 @@ fn earned_periodic_scan_precedes_nutrition_sleep_at_the_same_deadline() {
     // One active scan owns the shared six-die distance-band sample.
     crate::dice::roll_check(&mut expected, crate::dice::Edge::from_counts(3, 0));
     game.advance_physics(100).unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert!(!game.condition_allows_voluntary_input(actor));
     assert!(!game.actors[&actor].search_clock.pending());
 }
@@ -430,15 +430,15 @@ fn active_contact_and_ring_fraction_survive_checkpoint_without_an_extra_pulse() 
     let mut shared = crate::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
     let mut restored = Game::restore_checkpoint(snapshot, &shared, game.content().clone()).unwrap();
-    let rng = restored.rules_rng;
+    let rng = restored.draws.clone();
     restored.observe(actor).unwrap();
     restored.reconcile_trap_contacts(actor, None).unwrap();
-    assert_eq!(restored.rules_rng, rng);
+    assert_eq!(restored.draws.clone(), rng);
     assert_eq!(restored.items[&armor].condition.corrosion, 1);
     restored.act(actor, crate::Action::Wait).unwrap();
     game.act(actor, crate::Action::Wait).unwrap();
     assert_eq!(restored, game);
-    assert_ne!(restored.rules_rng, rng);
+    assert_ne!(restored.draws.clone(), rng);
 }
 
 #[test]
@@ -471,7 +471,7 @@ fn frozen_ring_preserves_fraction_without_remote_time_catchup() {
     game.actors.get_mut(&actor).unwrap().turn_ticks = NonZeroU64::new(50).unwrap();
     game.act(actor, crate::Action::Wait).unwrap();
     assert_eq!(game.tick(), 50);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let mut records = crate::streaming::MemoryRecords::default();
     game.apply_region_transition(
         &crate::streaming::RegionTransition {
@@ -482,7 +482,7 @@ fn frozen_ring_preserves_fraction_without_remote_time_catchup() {
     )
     .unwrap();
     game.advance_physics(500).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.apply_region_transition(
         &crate::streaming::RegionTransition {
             active: [RegionId(1)].into(),
@@ -491,11 +491,11 @@ fn frozen_ring_preserves_fraction_without_remote_time_catchup() {
         &mut records,
     )
     .unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.advance_physics(549).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.advance_physics(550).unwrap();
-    assert_ne!(game.rules_rng, rng);
+    assert_ne!(game.draws.clone(), rng);
 }
 
 #[test]
@@ -571,7 +571,7 @@ fn standalone_resolved_sleep_settles_earned_search_before_publication() {
         id: crate::content_ids::ConditionId::new("fixture_sleep").unwrap(),
         duration: 150,
     }];
-    let mut rng = game.rules_rng;
+    let mut rng = game.draw_stream(actor);
     let outcome = crate::abilities::resolve_checked(
         crate::abilities::ResolutionPlan::Effects {
             actor,
@@ -584,11 +584,11 @@ fn standalone_resolved_sleep_settles_earned_search_before_publication() {
     )
     .unwrap();
     game.tick = 100;
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     // One active scan owns the shared six-die distance-band sample.
     crate::dice::roll_check(&mut expected, crate::dice::Edge::from_counts(3, 0));
     game.apply(outcome).unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert!(!game.condition_allows_voluntary_input(actor));
 }
 
@@ -663,9 +663,9 @@ fn real_worn_ring_preserves_fraction_across_unequip_and_re_equip() {
             .position(|slot| slot.as_str() == "ring")
             .unwrap() as u16,
     );
-    let original = game.rules_rng;
+    let original = game.draws.clone();
     game.equip_authored(actor, ring, slot).unwrap();
-    assert_eq!(game.rules_rng, original, "equipping cannot pulse");
+    assert_eq!(game.draws.clone(), original, "equipping cannot pulse");
     game.actors.get_mut(&actor).unwrap().turn_ticks = NonZeroU64::new(25).unwrap();
     game.act(actor, crate::Action::Wait).unwrap();
     assert_eq!(game.tick(), 25);
@@ -680,21 +680,21 @@ fn real_worn_ring_preserves_fraction_across_unequip_and_re_equip() {
         .as_u64()
         .unwrap();
     assert!(fraction > 0 && fraction < 100);
-    let rng = game.rules_rng;
+    let rng = game.draw_stream(actor);
     for _ in 0..12 {
         game.act(actor, crate::Action::Wait).unwrap();
     }
-    assert_eq!(game.rules_rng, rng, "unworn time cannot accrue scans");
+    assert_eq!(game.draw_stream(actor), rng, "unworn time cannot accrue scans");
     let worn_at = game.tick();
     game.equip_authored(actor, ring, slot).unwrap();
-    assert_eq!(game.rules_rng, rng, "re-equipping cannot pulse");
+    assert_eq!(game.draw_stream(actor), rng, "re-equipping cannot pulse");
     game.advance_physics(worn_at + 100 - fraction - 1).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draw_stream(actor), rng);
     game.advance_physics(worn_at + 100 - fraction).unwrap();
     let mut expected = rng;
     // One active scan owns the shared six-die distance-band sample.
     crate::dice::roll_check(&mut expected, crate::dice::Edge::from_counts(3, 0));
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
 }
 
 #[test]
@@ -709,7 +709,7 @@ fn blindness_suppresses_ring_time_without_a_cure_pulse() {
         })).unwrap());
     });
     game.advance_physics(50).unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.apply_effects(
         actor,
         &[crate::rules::Effect::ApplyCondition {
@@ -720,11 +720,11 @@ fn blindness_suppresses_ring_time_without_a_cure_pulse() {
     .unwrap();
     game.advance_physics(200).unwrap();
     assert!(game.actors[&actor].perception().sight);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.advance_physics(249).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.advance_physics(250).unwrap();
-    assert_ne!(game.rules_rng, rng);
+    assert_ne!(game.draws.clone(), rng);
 }
 
 #[test]
@@ -734,7 +734,7 @@ fn detached_ring_retains_fraction_through_saved_game_restore() {
     game.actors.get_mut(&actor).unwrap().turn_ticks = NonZeroU64::new(50).unwrap();
     game.act(actor, crate::Action::Wait).unwrap();
     assert_eq!(game.tick(), 50);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let mut records = crate::streaming::MemoryRecords::default();
     game.apply_region_transition(&crate::streaming::RegionTransition::default(), &mut records)
         .unwrap();
@@ -764,9 +764,9 @@ fn detached_ring_retains_fraction_through_saved_game_restore() {
             &mut records,
         )
         .unwrap();
-    assert_eq!(restored.rules_rng, rng);
+    assert_eq!(restored.draws.clone(), rng);
     restored.advance_physics(549).unwrap();
-    assert_eq!(restored.rules_rng, rng);
+    assert_eq!(restored.draws.clone(), rng);
     restored.advance_physics(550).unwrap();
-    assert_ne!(restored.rules_rng, rng);
+    assert_ne!(restored.draws.clone(), rng);
 }

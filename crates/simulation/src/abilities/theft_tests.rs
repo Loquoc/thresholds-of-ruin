@@ -261,7 +261,7 @@ fn paid_theft_relocation_preserves_destination_trap_rng_after_selection() {
         clear.actors.get(&ActorId(1)).map(|actor| actor.location),
         trapped.actors.get(&ActorId(1)).map(|actor| actor.location)
     );
-    let mut expected_rng = clear.rules_rng;
+    let mut expected_rng = clear.draw_stream(ActorId(1));
     crate::dice::roll_check(&mut expected_rng, crate::dice::Edge::default());
     let damage = crate::dice::DicePool::new(1, 4, 0)
         .unwrap()
@@ -272,9 +272,9 @@ fn paid_theft_relocation_preserves_destination_trap_rng_after_selection() {
         trapped.health(ActorId(1)).unwrap().0,
         clear.health(ActorId(1)).unwrap().0 - u64::from(damage)
     );
-    assert_ne!(clear.rules_rng, expected_rng);
+    assert_ne!(clear.draw_stream(ActorId(1)), expected_rng);
     assert_eq!(
-        trapped.rules_rng, expected_rng,
+        trapped.draw_stream(ActorId(1)), expected_rng,
         "The theft caller must keep the destination damage and poison check draws"
     );
 }
@@ -316,7 +316,7 @@ fn late_fragment_overflow_rolls_back_the_public_paid_action_and_rng() {
     game.actors.get_mut(&ActorId(2)).unwrap().ready_at = game.tick;
     assert_eq!(game.next_actor(), Some(ActorId(2)));
     let before = game.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
 
     // The due rider transfers the first fragment before the second merge fails.
     // Only the production outer action candidate may roll both fragments back.
@@ -324,7 +324,7 @@ fn late_fragment_overflow_rolls_back_the_public_paid_action_and_rng() {
         game.act(ActorId(2), Action::Wait),
         Err(GameError::InvalidQuantity)
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game, before);
 
     // A legal second destination reaches the same guaranteed check and proves
@@ -335,7 +335,7 @@ fn late_fragment_overflow_rolls_back_the_public_paid_action_and_rng() {
         .edit(ItemId(12), |item| item.quantity = 1)
         .unwrap();
     legal.act(ActorId(2), Action::Wait).unwrap();
-    assert_ne!(legal.rules_rng, rng);
+    assert_ne!(legal.draws.clone(), rng);
     assert_eq!(
         legal.items[&ItemId(10)].location,
         ItemLocation::Carried(ActorId(1))
@@ -397,12 +397,12 @@ fn equal_offset_theft_freezes_the_paid_tail_until_destination_thaws() {
         .costs()
         .resources()
         .clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
 
     game.tick = 1010;
     game.resolve_preparations().unwrap();
     assert_eq!(game.preparation(ActorId(1)).unwrap().next_strike(), Some(1));
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(
         *game.creature(ActorId(1)).unwrap().costs().resources(),
         resources
@@ -428,7 +428,7 @@ fn equal_offset_theft_freezes_the_paid_tail_until_destination_thaws() {
     );
     assert_eq!(game.items[&ItemId(10)].quantity, 1);
     assert_eq!(
-        game.rules_rng, rng,
+        game.draws.clone(), rng,
         "out-of-reach tail does not reroll theft"
     );
     assert_eq!(

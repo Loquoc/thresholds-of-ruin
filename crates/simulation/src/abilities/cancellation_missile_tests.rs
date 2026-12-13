@@ -186,9 +186,9 @@ fn paid_cancellation_is_checkless_and_preserves_owned_progression() {
     assert_eq!(plan.as_ray().unwrap().traversal, RayTraversal::FirstBody);
     assert_eq!(plan.as_ray().unwrap().resolution, RayResolution::Checkless);
     assert_eq!(plan.tokens().len(), 0);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     complete(&mut game, item);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let after = game.creature(ActorId(2)).unwrap();
     assert!(after.cancelled());
     assert!(!after.derived().abilities.contains(&special));
@@ -229,11 +229,11 @@ fn repeated_cancellation_clears_fresh_independent_invisibility_without_global_ve
             .perception
             .invisible
     );
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     assert!(game
         .apply_effects(ActorId(2), &[Effect::CancelSpecials])
         .unwrap());
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(
         !game
             .creature(ActorId(2))
@@ -348,11 +348,11 @@ fn paid_contact_empty_wall_and_noncombat_interception_do_not_roll_or_reach_behin
                 assert!(game.actors[&body].alive() && game.creature(body).is_none());
             }
             let before = game.creature(ActorId(2)).unwrap().into_owned();
-            let rng = game.rules_rng;
+            let rng = game.draws.clone();
             let events = game.combat_events().len();
             complete(&mut game, item);
             assert_eq!(
-                game.rules_rng, rng,
+                game.draws.clone(), rng,
                 "mode {cancellation}, obstruction {obstruction}"
             );
             let after = game.creature(ActorId(2)).unwrap();
@@ -552,7 +552,7 @@ fn paid_missile_uses_shared_bonus_and_energy_reduction_once() {
         });
         let before = game.health(ActorId(2)).unwrap().0;
         complete(&mut game, item);
-        results.push((before - game.health(ActorId(2)).unwrap().0, game.rules_rng));
+        results.push((before - game.health(ActorId(2)).unwrap().0, game.draws.clone()));
     }
     assert!((5..=8).contains(&results[0].0));
     assert_eq!(results[0].0 - results[1].0, 3, "one universal bonus");

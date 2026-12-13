@@ -59,6 +59,25 @@ elapsed interval without accelerating those clocks. Until-removed conditions
 have no timer to advance and create no expiry deadline; they use the ordinary
 condition book and removal/reconciliation boundary.
 
+### Keyed rules draws
+
+Rules randomness is keyed by owner, not drawn from one game-wide sequence. Each
+actor, each region and the world has its own SplitMix64 stream whose first state
+derives from the game seed and the owner alone. A draw belongs to the actor whose
+check, roll or clock it is. An item placed without a carrier draws from the
+region it lands in, and wandering population draws from the world. One actor's
+rolls therefore do not depend on how many other actors rolled earlier, which is
+what lets regions be simulated speculatively in parallel and still commit
+identical results (see the [parallel-regions plan](../plans/parallel-regions.md)).
+
+Saves record the seed and only the streams that have advanced; a stream back at
+its first state is omitted, so equal games have equal saves. A save that lists an
+owner twice or stores an unadvanced stream is rejected. Each owner's state is
+stored as soon as it is drawn, so two draws for one owner in the same action
+continue one stream rather than repeating a roll. `scripts/rules_draws.py` is an
+independent oracle for process tests. Script runtime randomness is separate and
+not yet keyed.
+
 ## Actions and atomicity
 
 Human, autonomous and travel requests admit bounded intentions to a simulation-owned

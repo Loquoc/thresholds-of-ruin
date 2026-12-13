@@ -2407,7 +2407,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         after = checkpoint(self, probe)
         self.assertEqual(int(observation(spent)["tick"]), int(observation(carried)["tick"]) + 100)
         self.assertEqual(sorted(after["items"][str(i)]["charges"] for i in (30, 31)), [2, 3])
-        self.assertEqual(after["rules_rng"], before["rules_rng"])
+        self.assertEqual(after["draws"], before["draws"])
         self.assertEqual(observation(spent)["combat"]["own_stats"]["conditions"],
                          observation(carried)["combat"]["own_stats"]["conditions"])
         self.assertTrue(all(not row["identified"] for row in items(spent, "wand")))
@@ -2462,7 +2462,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             after_saved = checkpoint(self, probe)
             self.assertEqual(int(observation(after)["tick"]), int(observation(before)["tick"]) + 100 * (attempt + 1))
             self.assertEqual(int(observation(after)["combat"]["hp"]), 1)
-            self.assertEqual(after_saved["rules_rng"], saved["rules_rng"])
+            self.assertEqual(after_saved["draws"], saved["draws"])
             for key in ("30", "31"):
                 self.assertEqual(after_saved["items"][key]["charges"], saved["items"][key]["charges"])
             self.assertTrue(all(not item["identified"] for item in items(after, "wand")))
@@ -2507,7 +2507,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual({row["id"] for row in observation(first)["visible_actors"]
                           if row["id"] != observation(first)["self_target"]}, {initial_actor})
         saved_first = checkpoint(self, probe)
-        self.assertNotEqual(saved_first["rules_rng"], before["rules_rng"])
+        self.assertNotEqual(saved_first["draws"], before["draws"])
         clock = saved_first["actors"]["1"]["hallucination"]
         self.assertEqual((clock["phase"], clock["period"], clock["remaining_to_shift"]), (0, 100, 100))
         for _ in range(3):
@@ -2525,14 +2525,14 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         next_clock = saved["actors"]["1"]["hallucination"]
         self.assertEqual(next_clock["generation"], clock["generation"])
         self.assertEqual((next_clock["phase"], next_clock["period"], next_clock["remaining_to_shift"]), (1, 100, 100))
-        self.assertNotEqual(saved["rules_rng"], saved_first["rules_rng"])
+        self.assertNotEqual(saved["draws"], saved_first["draws"])
         before_redraw = int(observation(first)["tick"]) + FIRST_DISGUISE_TICKS - 100
         unchanged = self.hallucination_wait_until(probe, peer, before_redraw)
         assert_hallucination_sample(self, observation(unchanged), 0)
         shifted = self.hallucination_wait_until(probe, peer, before_redraw + 100)
         assert_hallucination_sample(self, observation(shifted), 1)
         shifted_saved = checkpoint(self, probe)
-        self.assertEqual(shifted_saved["rules_rng"], saved["rules_rng"])
+        self.assertEqual(shifted_saved["draws"], saved["draws"])
         self.assertEqual(shifted_saved["actors"]["1"]["hallucination"]["generation"], clock["generation"])
         saved = shifted_saved
         shifted = self.snapshot(probe)
@@ -2664,7 +2664,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         after = checkpoint(self, probe)
         self.assertEqual(int(observation(spent)["tick"]), int(observation(carried)["tick"]) + 100)
         self.assertEqual(sorted(after["items"][str(i)]["charges"] for i in (30, 31)), [2, 3])
-        self.assertEqual(after["rules_rng"], before["rules_rng"])
+        self.assertEqual(after["draws"], before["draws"])
         self.assertEqual(observation(spent)["combat"]["own_stats"]["conditions"],
                          observation(carried)["combat"]["own_stats"]["conditions"])
         self.assertTrue(all(not row["identified"] for row in items(spent, "wand")))
@@ -2716,7 +2716,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(selected(self.snapshot(peer)), [], "supplied direction is not self-effect target authority")
         after = checkpoint(self, subject)
         self.assertEqual(sorted(after["items"][str(i)]["charges"] for i in (30, 31)), [2, 3])
-        self.assertEqual(after["rules_rng"], before["rules_rng"])
+        self.assertEqual(after["draws"], before["draws"])
         self.assertTrue(all(not row["identified"] for row in items(completed, "wand")))
         self.assertFalse(completed["state"]["wizard_game"])
 
@@ -2754,7 +2754,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         for key in initial_counts:
             self.assertEqual(after["items"][key]["charges"], initial_counts[key] - (key == selected_physical))
         remaining = initial_counts[selected_physical] - 1
-        self.assertEqual(after["rules_rng"], before["rules_rng"])
+        self.assertEqual(after["draws"], before["draws"])
         self.assertEqual(observation(spent)["combat"]["own_stats"]["conditions"],
                          observation(carried)["combat"]["own_stats"]["conditions"])
         self.assertTrue(all(not row["identified"] for row in items(spent, "wand")))
@@ -2818,7 +2818,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         first = self.snapshot(probe)
         saved = checkpoint(self, probe)
         self.assertEqual(saved["items"]["30"]["charges"], count - 1)
-        self.assertEqual(saved["rules_rng"], before["rules_rng"])
+        self.assertEqual(saved["draws"], before["draws"])
         self.assertEqual(int(observation(first)["tick"]), int(observation(carried)["tick"]) + 100)
         self.assertTrue(items(first, "wand")[0]["identified"], "OnUse identifies even when no room changes")
         offer = next(row for row in interactions(first)["inventory"] if row["item"] == wand)
@@ -2839,7 +2839,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         second_saved = checkpoint(self, probe)
         self.assertEqual(second_saved["items"]["30"]["charges"], count - 2)
         self.assertEqual(int(observation(second)["tick"]), int(observation(first)["tick"]) + 100)
-        self.assertEqual(second_saved["rules_rng"], saved["rules_rng"])
+        self.assertEqual(second_saved["draws"], saved["draws"])
         self.assertEqual(observation(second)["visible_cells"], observation(first)["visible_cells"],
                          "already-lit room and passage are paid illumination no-ops")
         self.assertIsNone(charges(second, wand))
@@ -3023,7 +3023,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.assertEqual(after["items"][key]["charges"], initial_counts[key] - (key == selected_physical))
         self.assertEqual(int(observation(spent)["combat"]["hp"]), 21, "empty scope charges without caster loss")
         remaining = initial_counts[selected_physical] - 1
-        self.assertEqual(after["rules_rng"], before["rules_rng"])
+        self.assertEqual(after["draws"], before["draws"])
         self.assertEqual(observation(spent)["combat"]["own_stats"]["conditions"],
                          observation(carried)["combat"]["own_stats"]["conditions"])
         self.assertTrue(all(not row["identified"] for row in items(spent, "wand")))
@@ -3051,7 +3051,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertFalse(final["state"]["wizard_game"])
         self.assertEqual(int(observation(final)["combat"]["hp"]), 21)
         final_saved = checkpoint(self, probe)
-        self.assertEqual(final_saved["rules_rng"], known_before["rules_rng"])
+        self.assertEqual(final_saved["draws"], known_before["draws"])
         text.stop(save=False)
         probe.stop(save=False)
         spectator.stop(save=False)
@@ -3091,7 +3091,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             after_saved = checkpoint(self, probe)
             self.assertEqual(int(observation(after)["tick"]), int(observation(before)["tick"]) + 100 * (attempt + 1))
             self.assertEqual(int(observation(after)["combat"]["hp"]), 1)
-            self.assertEqual(after_saved["rules_rng"], saved["rules_rng"])
+            self.assertEqual(after_saved["draws"], saved["draws"])
             for key in ("30", "31"):
                 self.assertEqual(after_saved["items"][key]["charges"], saved["items"][key]["charges"])
             self.assertTrue(all(not item["identified"] for item in items(after, "wand")))
@@ -3140,7 +3140,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         changed = [key for key in counts if after["items"][key]["charges"] != counts[key]]
         self.assertEqual(len(changed), 1)
         self.assertEqual(after["items"][changed[0]]["charges"], counts[changed[0]] - 1)
-        self.assertEqual(after["rules_rng"], before["rules_rng"])
+        self.assertEqual(after["draws"], before["draws"])
         self.assertTrue(all(not item["identified"] for item in items(completed, "wand")))
         self.assertIsNone(charges(completed, wand["id"]))
         self.assertFalse(completed["state"]["wizard_game"])
@@ -3222,7 +3222,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.assertIn("contact recipient", [row["name"] for row in observation(completed)["visible_actors"]],
                           "cancellation removes the same body's authored invisibility")
             self.assertEqual(actor_creature(after, 2)["injury"], 0)
-            self.assertEqual(after["rules_rng"], before["rules_rng"])
+            self.assertEqual(after["draws"], before["draws"])
         # Paid Identify, unlike OnUse, discloses exact remaining instance charges.
         text.command("read #" + scroll["id"])
         self.advance(probe, [peer])
@@ -3315,7 +3315,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         after = checkpoint(self, owner)
         self.assertEqual(after["items"]["30"]["charges"], before["items"]["30"]["charges"] - 1)
         self.assertTrue(actor_creature(after, 2)["cancelled"])
-        self.assertEqual(after["rules_rng"], before["rules_rng"])
+        self.assertEqual(after["draws"], before["draws"])
         self.assertFalse(items(completed, "wand")[0]["identified"])
         # A new inspection requests a current picture; continuation pages stay frozen.
         self.snapshot(wizard)
@@ -3369,7 +3369,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                 self.assertEqual(remaining[0]["name"], "potion of " + kind.replace("_", " "))
             saved = checkpoint(self, probe)
             creature = actor_creature(saved)
-            self.assertEqual(saved["rules_rng"], initial["rules_rng"])
+            self.assertEqual(saved["draws"], initial["draws"])
             self.assertEqual(creature["build"]["initial_attributes"], original["build"]["initial_attributes"])
             self.assertEqual(creature["build"]["hd"], original["build"]["hd"])
             self.assertEqual(creature["build"]["choices"], original["build"]["choices"])
@@ -3447,7 +3447,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.assertGreater(int(observation(after)["tick"]), int(observation(before)["tick"]))
             self.assertEqual(items(after, "potion"), items(carried, "potion"), "ability capture is not a Drink receipt")
             saved = checkpoint(self, owner)
-            self.assertEqual(saved["rules_rng"], baseline["rules_rng"])
+            self.assertEqual(saved["draws"], baseline["draws"])
             self.assertEqual(actor_creature(saved)["build"]["hd"], actor_creature(baseline)["build"]["hd"])
             # A new inspection requests a current picture; continuation pages stay frozen.
             self.snapshot(wizard)
@@ -3598,7 +3598,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(hallucination_item(first, ids["monsters"])["name"], "potion of monster detection")
         self.assertTrue(hallucination_item(first, ids["monsters"])["identified"])
         first_saved = detection.raw_checkpoint(self, owner)
-        self.assertEqual(first_saved["game"]["rules_rng"], before["game"]["rules_rng"])
+        self.assertEqual(first_saved["game"]["draws"], before["game"]["draws"])
         _, _, factual = self.detection_pages(owner, "monsters")
         self.assertEqual(detection.rows(factual)[0]["mark"],
                          {"kind": "monster", "name": "human", "asset": "creature.humanoid.human"})
@@ -3642,10 +3642,10 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         # A subsequent ordinary paid no-draw Wait materializes a fresh writer
         # checkpoint, catching illicit chart-read RNG consumption as well.
         shifted_saved = detection.raw_checkpoint(self, owner)
-        self.assertEqual(shifted_saved["game"]["rules_rng"], saved["game"]["rules_rng"])
+        self.assertEqual(shifted_saved["game"]["draws"], saved["game"]["draws"])
         refreshed = self.detection_use(owner, peer, ids["monsters"])
         self.assertEqual(hallucination_condition(refreshed, "rogue.detecting_monsters")["remaining_ticks"], "2000")
-        self.assertEqual(detection.raw_checkpoint(self, owner)["game"]["rules_rng"], saved["game"]["rules_rng"])
+        self.assertEqual(detection.raw_checkpoint(self, owner)["game"]["draws"], saved["game"]["draws"])
         self.assertFalse(refreshed["state"]["wizard_game"])
         cured = self.detection_use(owner, peer, ids["extra"])
         self.assertIsNone(hallucination_condition(cured, "rogue.hallucinating"))
@@ -3802,7 +3802,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                              for status in after["intentions"]), "unsupported read cannot remain paid pending work")
         rejected_save = detection.raw_checkpoint(self, owner)
         self.assertEqual(rejected_save["game"]["tick"], saved["game"]["tick"])
-        self.assertEqual(rejected_save["game"]["rules_rng"], saved["game"]["rules_rng"])
+        self.assertEqual(rejected_save["game"]["draws"], saved["game"]["draws"])
         # Ordinary refusal may journal its failed admission/receipt; that is not
         # payment, item loss, learning, or a chart acquisition attempt.
 
@@ -3837,7 +3837,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(detection.raw_checkpoint(self, owner), saved)
         self.assertIsNone(self.act(owner, {"type": "wait"})["error"])
         self.advance(owner, [peer])
-        self.assertEqual(detection.raw_checkpoint(self, owner)["game"]["rules_rng"], saved["game"]["rules_rng"])
+        self.assertEqual(detection.raw_checkpoint(self, owner)["game"]["draws"], saved["game"]["draws"])
         _, _, again = self.detection_pages(owner, "food")
         self.assertEqual(detection.historical_payload(again), detection.historical_payload(pages))
 
@@ -3939,7 +3939,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual({row["id"] for row in observation(first)["visible_actors"]
                           if row["id"] != observation(first)["self_target"]}, {initial_actor})
         saved_first = checkpoint(self, probe)
-        self.assertNotEqual(saved_first["rules_rng"], before["rules_rng"])
+        self.assertNotEqual(saved_first["draws"], before["draws"])
         clock = saved_first["actors"]["1"]["hallucination"]
         self.assertEqual((clock["phase"], clock["period"], clock["remaining_to_shift"]), (0, 100, 100))
         seen = self.say(text, "look")
@@ -3962,14 +3962,14 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         next_clock = saved["actors"]["1"]["hallucination"]
         self.assertEqual(next_clock["generation"], clock["generation"])
         self.assertEqual((next_clock["phase"], next_clock["period"], next_clock["remaining_to_shift"]), (1, 100, 100))
-        self.assertNotEqual(saved["rules_rng"], saved_first["rules_rng"])
+        self.assertNotEqual(saved["draws"], saved_first["draws"])
         before_redraw = int(observation(first)["tick"]) + FIRST_DISGUISE_TICKS - 100
         unchanged = self.hallucination_wait_until(probe, peer, before_redraw, text=text)
         assert_hallucination_sample(self, observation(unchanged), 0)
         shifted = self.hallucination_wait_until(probe, peer, before_redraw + 100, text=text)
         assert_hallucination_sample(self, observation(shifted), 1)
         shifted_saved = checkpoint(self, probe)
-        self.assertEqual(shifted_saved["rules_rng"], saved["rules_rng"])
+        self.assertEqual(shifted_saved["draws"], saved["draws"])
         self.assertEqual(shifted_saved["actors"]["1"]["hallucination"]["generation"], clock["generation"])
         saved = shifted_saved
         shifted = self.snapshot(probe)
@@ -4117,7 +4117,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(observation(hasted)["combat"]["own_stats"]["attributes"]["speed"], 0)
         self.assertEqual(condition(hasted, "rogue.haste_exhaustion"), [])
         saved = checkpoint(self, probe)
-        self.assertNotEqual(saved["rules_rng"], before["rules_rng"], "the real duration draw must be recorded")
+        self.assertNotEqual(saved["draws"], before["draws"], "the real duration draw must be recorded")
         text.stop(save=False)
         probe.stop(save=False)
         server.stop(save=False)
@@ -4136,7 +4136,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(condition(overdosed, "rogue.hasted"), [])
         self.assertGreater(int(observation(overdosed)["tick"]), int(observation(restored)["tick"]))
         self.assertEqual(observation(overdosed)["combat"]["own_stats"]["attributes"]["speed"], 0)
-        self.assertNotEqual(checkpoint(self, probe)["rules_rng"], saved["rules_rng"])
+        self.assertNotEqual(checkpoint(self, probe)["draws"], saved["draws"])
         self.assertFalse(overdosed["state"]["wizard_game"])
         self.assertNotIn('"type":"combat_diagnostics"', "".join(probe.transcript).replace(" ", ""))
 

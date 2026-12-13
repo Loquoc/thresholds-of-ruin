@@ -74,7 +74,7 @@ pub(super) fn retrieval_game() -> Game {
 #[test]
 fn actual_deep_entries_create_then_relocate_one_ordinary_identity() {
     let mut game = retrieval_game();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.activate_initial_floor().unwrap();
     assert_eq!(game.unique_retrieval_state().unwrap().item, None);
     game.begin_retrieval_transaction();
@@ -109,7 +109,7 @@ fn actual_deep_entries_create_then_relocate_one_ordinary_identity() {
     );
     assert_eq!(game.items.len(), 1);
     assert_eq!(game.next_item_id, item.0 + 1);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
 }
 #[test]
 fn carried_deep_entry_preserves_item_and_placement_stream() {

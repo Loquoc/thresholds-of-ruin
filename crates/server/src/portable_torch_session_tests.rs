@@ -116,7 +116,7 @@ fn portable_torch_paid_equipment_ignition_fuel_and_dropped_source_free_recovery(
         after["game"]["tick"].as_u64().unwrap(),
         before["game"]["tick"].as_u64().unwrap() + 100
     );
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     let illuminated = wire.snapshot(OWNER);
     assert!(illuminated
         .state
@@ -361,7 +361,7 @@ fn portable_torch_pending_ignition_survives_interval_one_deleted_source_and_exac
     assert_eq!(completed.entry_id(), admitted.entry_id());
     assert!(torch_view(&wire.snapshot(OWNER), torch).lit);
     let after = wire.checkpoint();
-    assert_eq!(after["game"]["rules_rng"], pending["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], pending["game"]["draws"]);
     assert_eq!(ack(wire.send(OWNER, "pending-ignite", request)), completed);
     assert_eq!(wire.checkpoint(), after);
 }
@@ -784,7 +784,7 @@ fn portable_torch_missing_optical_frontier_is_prepared_load_only_before_receipt(
         after["game"]["tick"].as_u64().unwrap(),
         before["game"]["tick"].as_u64().unwrap() + 100
     );
-    assert_eq!(after["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(after["game"]["draws"], before["game"]["draws"]);
     assert_eq!(wire.service.engine.region_counts().unwrap().unbuilt, 0);
     assert_eq!(wire.service.engine.region_counts().unwrap().active, 1);
     let world = room_light_world(&after);

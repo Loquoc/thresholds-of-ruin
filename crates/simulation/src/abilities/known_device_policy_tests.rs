@@ -515,7 +515,7 @@ fn ordinary_checkless_device_admission_and_known_zero_survive_roundtrip() {
         .unwrap();
     assert_eq!(plan.as_ray().unwrap().traversal, RayTraversal::FirstBody);
     assert_eq!(plan.as_ray().unwrap().resolution, RayResolution::Checkless);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let hp = game.health(ActorId(2)).unwrap().0;
     // Repeated cancellation is intentional payment/knowledge boundary coverage,
     // not a claim that cancelling an unchanged target is tactically useful.
@@ -538,7 +538,7 @@ fn ordinary_checkless_device_admission_and_known_zero_survive_roundtrip() {
         assert!(game.preparation(ActorId(1)).is_none());
         assert_eq!(game.items[&item].charges, Some(remaining));
         assert!(game.items[&item].holds.is_empty());
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         let view = game.observe(ActorId(1)).unwrap();
         assert_eq!(
             view.interactions

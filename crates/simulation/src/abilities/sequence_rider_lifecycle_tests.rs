@@ -217,12 +217,12 @@ fn sequence_rider_pause_resume_preserves_prefix_and_once_receipt() {
         let pending = game.preparation(ActorId(1)).unwrap().clone();
         game.tick += 5;
         game.pause_preparation(ActorId(1)).unwrap();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         let hp = game.health(ActorId(2));
         game.tick += 1000;
         game.resolve_preparations().unwrap();
         assert_eq!(
-            game.rules_rng, rng,
+            game.draws.clone(), rng,
             "suspension cannot catch up checks or damage rolls"
         );
         assert_eq!(game.health(ActorId(2)), hp);
@@ -231,7 +231,7 @@ fn sequence_rider_pause_resume_preserves_prefix_and_once_receipt() {
             .unwrap();
         assert_eq!(game.preparation(ActorId(1)).unwrap().plan, pending.plan);
         assert_eq!(game.preparation(ActorId(1)).unwrap().progress, expected);
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         let next = game.tick + 5;
         for index in completed..4 {
             resolve_at(&mut game, next + u64::from(index - completed) * 10);
@@ -275,10 +275,10 @@ fn sequence_rider_freeze_and_detach_preserve_history_without_rng_catchup() {
                 &mut records,
             )
             .unwrap();
-            let rng = game.rules_rng;
+            let rng = game.draws.clone();
             game.tick += 1000;
             game.resolve_preparations().unwrap();
-            assert_eq!(game.rules_rng, rng);
+            assert_eq!(game.draws.clone(), rng);
             let restored = roundtrip(&game);
             assert_eq!(
                 restored, game,
@@ -290,7 +290,7 @@ fn sequence_rider_freeze_and_detach_preserve_history_without_rng_catchup() {
             assert_eq!(game.preparation(ActorId(1)).unwrap().progress, expected);
             assert_eq!(game.preparation(ActorId(1)).unwrap().plan, pending.plan);
             assert_eq!(game.health(ActorId(2)), hp);
-            assert_eq!(game.rules_rng, rng);
+            assert_eq!(game.draws.clone(), rng);
             let next = game.tick + 5;
             assert_eq!(game.actors[&ActorId(1)].ready_at, next);
             for index in completed..4 {
@@ -552,7 +552,7 @@ fn sequence_rider_lethal_eligible_primary_preserves_valid_unattempted_paid_tail(
             game.preparation(ActorId(1)).unwrap().progress,
             progress(2, 0b11, 0)
         );
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         resolve_at(&mut game, 30);
         assert_eq!(
             game.preparation(ActorId(1)).unwrap().progress,
@@ -560,7 +560,7 @@ fn sequence_rider_lethal_eligible_primary_preserves_valid_unattempted_paid_tail(
         );
         resolve_at(&mut game, 40);
         assert_eq!(
-            game.rules_rng, rng,
+            game.draws.clone(), rng,
             "dead-target tails do not create checks or rider attempts"
         );
         assert_eq!(rider_count(&game), 0);
@@ -640,7 +640,7 @@ fn sequence_rider_failed_cancel_step_rolls_back_paid_hit_history_and_once_receip
     assert_eq!(pending.progress, progress(2, 0b11, 1));
     let before = game.clone();
     let hp = game.health(ActorId(2));
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     assert!(
         game.cancel_intention_with_step(
             ActorId(1),
@@ -656,7 +656,7 @@ fn sequence_rider_failed_cancel_step_rolls_back_paid_hit_history_and_once_receip
     );
     assert_eq!(game.preparation(ActorId(1)).unwrap(), &pending);
     assert_eq!(game.health(ActorId(2)), hp);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     for tick in [30, 40] {
         resolve_at(&mut game, tick);
     }

@@ -39,7 +39,7 @@ fn cluster_game() -> Game {
 #[test]
 fn room_cluster_shares_one_stable_room_and_keeps_real_floor_depth() {
     let mut game = cluster_game();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.activate_initial_floor().unwrap();
     let record = game.activations_since(0).unwrap().remove(0);
     let value = serde_json::to_value(&record).unwrap();
@@ -55,7 +55,7 @@ fn room_cluster_shares_one_stable_room_and_keeps_real_floor_depth() {
     assert_eq!(game.activation_scope("dungeon/1").unwrap().depth, 1);
     assert_eq!(record.decisions[0].result.attempts().count(), 5);
     assert_eq!(record.decisions[0].decision_count(), 10);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.validate_activation_record(&record).unwrap();
     assert!(game.activation_state_valid());
     let before = game.clone();

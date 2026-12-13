@@ -78,7 +78,7 @@ def checkpoint(test, client):
     game, shared = value["game"], value["shared"]
     lifecycle = (shared["lifecycles"][game["lifecycle"]]
                  if game.get("lifecycle") is not None else None)
-    return {"tick": game["tick"], "rules_rng": game["rules_rng"],
+    return {"tick": game["tick"], "draws": game["draws"],
             "actors": copy.deepcopy({actor: shared["actor_records"][index] for actor, index in shared["actors"][game["actors"]].items()}),
             "items": copy.deepcopy(shared["items"][game["items"]]),
             "frozen_at": copy.deepcopy(lifecycle["stamps"] if lifecycle else {})}

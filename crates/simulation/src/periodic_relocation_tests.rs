@@ -117,19 +117,19 @@ fn two_exact_worn_sources_can_both_proc_in_source_order_at_one_deadline() {
             }
         })
         .expect("bounded deterministic two-hit seed");
-    game.rules_rng = seed;
+    game.pin_draws(actor, seed);
     game.advance_physics(99).unwrap();
-    assert_eq!(game.rules_rng, seed, "neither source may fire early");
+    assert_eq!(game.draw_stream(actor), seed, "neither source may fire early");
     let mut expected = game.clone();
     let mut rng = seed;
     assert_eq!(trial.sample(&mut rng).unwrap(), 1);
-    expected.rules_rng = rng;
+    expected.pin_draws(actor, rng);
     let first = expected
         .relocate_random_in_transaction(actor, &mut rng, false)
         .unwrap()
         .unwrap();
     assert_eq!(trial.sample(&mut rng).unwrap(), 1);
-    expected.rules_rng = rng;
+    expected.pin_draws(actor, rng);
     let second = expected
         .relocate_random_in_transaction(actor, &mut rng, false)
         .unwrap()
@@ -141,7 +141,7 @@ fn two_exact_worn_sources_can_both_proc_in_source_order_at_one_deadline() {
     game.advance_physics(100).unwrap();
     assert_eq!(game.actors[&actor].location, second.location);
     assert_eq!(
-        game.rules_rng, rng,
+        game.draw_stream(actor), rng,
         "both independent trials and both placements are committed"
     );
     assert!(!game.actors[&actor].periodic_relocations.pending());
@@ -161,9 +161,9 @@ fn sleeping_counts_active_ticks_but_queries_and_source_free_restore_never_pulse(
     )
     .unwrap();
     assert!(!game.condition_allows_voluntary_input(actor));
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.advance_physics(99).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let before = game.clone();
     game.observe(actor).unwrap();
     assert_eq!(game, before);
@@ -174,7 +174,7 @@ fn sleeping_counts_active_ticks_but_queries_and_source_free_restore_never_pulse(
     game.advance_physics(100).unwrap();
     restored.advance_physics(100).unwrap();
     assert_ne!(
-        game.rules_rng, rng,
+        game.draws.clone(), rng,
         "sleep does not suppress the independent trial"
     );
     assert_eq!(game, restored);
@@ -200,9 +200,9 @@ fn frozen_partial_interval_is_retained_without_ambient_catchup() {
         &mut records,
     )
     .unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.advance_physics(1000).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.apply_region_transition(
         &crate::streaming::RegionTransition {
             active: [RegionId(1)].into(),
@@ -211,11 +211,11 @@ fn frozen_partial_interval_is_retained_without_ambient_catchup() {
         &mut records,
     )
     .unwrap();
-    assert_eq!(game.rules_rng, rng, "thaw is not a proc");
+    assert_eq!(game.draws.clone(), rng, "thaw is not a proc");
     game.advance_physics(1069).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.advance_physics(1070).unwrap();
-    assert_ne!(game.rules_rng, rng);
+    assert_ne!(game.draws.clone(), rng);
 }
 
 #[test]
@@ -230,11 +230,11 @@ fn unequipped_fraction_changes_owner_once_and_survives_restore_then_reequip() {
         .expect("unequipped item owns its fraction");
     assert!(fraction > 0 && fraction < 100);
     assert!(game.actors[&actor].periodic_relocations.sources.is_empty());
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     for _ in 0..12 {
         game.act(actor, crate::Action::Wait).unwrap();
     }
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let mut shared = crate::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
     game = Game::restore_checkpoint(snapshot, &shared, game.content().clone()).unwrap();
@@ -249,12 +249,12 @@ fn unequipped_fraction_changes_owner_once_and_survives_restore_then_reequip() {
     game.equip_authored(actor, item, EquipmentSlotId(slot as u16))
         .unwrap();
     assert_eq!(game.items[&item].relocation_elapsed, None);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let next = game.tick() + 100 - fraction;
     game.advance_physics(next - 1).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     game.advance_physics(next).unwrap();
-    assert_ne!(game.rules_rng, rng);
+    assert_ne!(game.draws.clone(), rng);
 }
 
 #[test]
@@ -325,7 +325,7 @@ fn earned_trial_survives_source_removal_at_its_publication_boundary() {
             trial.sample(&mut rng).unwrap() != 1
         })
         .unwrap();
-    game.rules_rng = seed;
+    game.pin_draws(actor, seed);
     // Exercise lifecycle's exact-boundary candidate, not a timer shortcut:
     // the old source earns its trial before equipment removal is published.
     game.tick = 100;
@@ -336,19 +336,19 @@ fn earned_trial_survives_source_removal_at_its_publication_boundary() {
     assert!(game.actors[&actor].periodic_relocations.pending());
     assert_eq!(game.items[&item].relocation_elapsed, Some(0));
     assert_eq!(
-        game.rules_rng, seed,
+        game.draw_stream(actor), seed,
         "projection/publication do not draw early"
     );
     let mut expected = seed;
     assert_ne!(trial.sample(&mut expected).unwrap(), 1);
     game.settle_periodic_relocations().unwrap();
     assert_eq!(
-        game.rules_rng, expected,
+        game.draw_stream(actor), expected,
         "removing a source cannot erase its earned draw"
     );
     game.settle_periodic_relocations().unwrap();
     assert_eq!(
-        game.rules_rng, expected,
+        game.draw_stream(actor), expected,
         "earned trial retires exactly once"
     );
 }
@@ -412,7 +412,7 @@ fn detached_exact_sources_restore_strictly_without_time_or_query_catchup() {
     game.actors.get_mut(&actor).unwrap().turn_ticks = NonZeroU64::new(50).unwrap();
     game.act(actor, crate::Action::Wait).unwrap();
     assert_eq!(game.tick(), 50);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let mut records = crate::streaming::MemoryRecords::default();
     game.apply_region_transition(&crate::streaming::RegionTransition::default(), &mut records)
         .unwrap();
@@ -459,7 +459,7 @@ fn detached_exact_sources_restore_strictly_without_time_or_query_catchup() {
         )
         .unwrap();
     assert_eq!(
-        restored.rules_rng, rng,
+        restored.draws.clone(), rng,
         "source-free reattach cannot pulse or accrue remote time"
     );
     assert_eq!(restored.items[&ItemId(72)].relocation_elapsed, Some(0));
@@ -467,7 +467,7 @@ fn detached_exact_sources_restore_strictly_without_time_or_query_catchup() {
     restored.observe(actor).unwrap();
     assert_eq!(restored, before);
     restored.advance_physics(549).unwrap();
-    assert_eq!(restored.rules_rng, rng);
+    assert_eq!(restored.draws.clone(), rng);
     restored.advance_physics(550).unwrap();
-    assert_ne!(restored.rules_rng, rng);
+    assert_ne!(restored.draws.clone(), rng);
 }

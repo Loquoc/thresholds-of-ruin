@@ -954,15 +954,16 @@ impl Game {
             target: actor,
             effects: &effects,
         };
-        let mut rng = self.rules_rng;
+        let owner = crate::DrawOwner::Actor(actor);
+        let mut rng = self.draws.stream(owner);
         let outcome = crate::abilities::resolve(plan, &snapshot, &mut rng, &mut ())?;
+        self.draws.store(owner, rng);
         self.apply_resolved_outcome_with_origin(
             outcome,
             crate::lifecycle::ResolutionPublication::Standalone,
             &mut crate::lifecycle::DamageActivityGuard::default(),
             cause.map(|cause| cause.origin.clone()),
         )?;
-        self.rules_rng = rng;
         u32::try_from(
             before.saturating_sub(
                 self.creature(actor)

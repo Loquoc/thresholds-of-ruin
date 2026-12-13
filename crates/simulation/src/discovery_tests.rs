@@ -76,11 +76,11 @@ fn passive_success_and_failure_are_exact_observer_owned_persistent_receipts() {
     let mut game = fixture(&[], &[]);
     let found = trap(&mut game, 11, at(1, 4, 2), 0);
     let missed = trap(&mut game, 12, at(1, 5, 2), 100);
-    let mut expected_rng = game.rules_rng;
+    let mut expected_rng = game.draw_stream(OWNER);
     check(&game).roll(&mut expected_rng, true);
     check(&game).roll(&mut expected_rng, true);
     game.reconcile_passive_discovery_for(OWNER).unwrap();
-    assert_eq!(game.rules_rng, expected_rng);
+    assert_eq!(game.draw_stream(OWNER), expected_rng);
     assert_eq!(attempts(&game, OWNER), 2);
     assert!(game.feature_known(OWNER, found));
     assert!(!game.feature_family_known(OWNER, found));
@@ -91,7 +91,7 @@ fn passive_success_and_failure_are_exact_observer_owned_persistent_receipts() {
     for _ in 0..3 {
         restored.reconcile_passive_discovery_for(OWNER).unwrap();
     }
-    assert_eq!(restored.rules_rng, expected_rng);
+    assert_eq!(restored.draw_stream(OWNER), expected_rng);
     assert_eq!(
         restored.actors[&OWNER].discovery,
         game.actors[&OWNER].discovery
@@ -122,13 +122,13 @@ fn failed_passive_does_not_prevent_repeatable_paid_discovery() {
     let feature = trap(&mut game, 11, at(1, 4, 2), 100);
     game.reconcile_passive_discovery_for(OWNER).unwrap();
     assert!(!game.feature_known(OWNER, feature));
-    let before = game.rules_rng;
+    let before = game.draws.clone();
     let generous = FrozenDiscoveryCheck {
         bonus: 100,
         edge: 0,
     };
     game.run_active_discovery(OWNER, &generous).unwrap();
-    assert_ne!(game.rules_rng, before);
+    assert_ne!(game.draws.clone(), before);
     assert!(game.feature_known(OWNER, feature));
     assert_eq!(attempts(&game, OWNER), 1);
     assert!(!game.feature_family_known(OWNER, feature));
@@ -163,9 +163,9 @@ fn darkness_blindness_and_occlusion_do_not_burn_first_observation() {
     let mut dark = fixture(&[], &[]);
     let feature = trap(&mut dark, 11, at(1, 4, 2), 0);
     dark.world.set_cell_light(at(1, 4, 2), false).unwrap();
-    let rng = dark.rules_rng;
+    let rng = dark.draws.clone();
     dark.reconcile_passive_discovery_for(OWNER).unwrap();
-    assert_eq!(dark.rules_rng, rng);
+    assert_eq!(dark.draws.clone(), rng);
     assert_eq!(attempts(&dark, OWNER), 0);
     dark.world.set_cell_light(at(1, 4, 2), true).unwrap();
     dark.reconcile_passive_discovery_for(OWNER).unwrap();
@@ -196,9 +196,9 @@ fn sleep_and_waking_defer_the_first_genuine_observation() {
     });
     apply(&mut game, OWNER, "fixture_sleep", 10);
     let feature = trap(&mut game, 11, at(1, 4, 2), 0);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.reconcile_passive_discovery_for(OWNER).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(attempts(&game, OWNER), 0);
     game.tick = 10;
     game.settle_actor_time(OWNER).unwrap();
@@ -286,10 +286,10 @@ fn paid_search_always_rolls_once_and_uses_only_outgoing_reserved_tokens() {
         panic!("search")
     };
     assert_eq!(captured.edge, automatic.edge + 1);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(OWNER);
     captured.sample(&mut expected);
     paid(&mut game);
-    assert_eq!(game.rules_rng, expected, "empty Search still rolls once");
+    assert_eq!(game.draw_stream(OWNER), expected, "empty Search still rolls once");
     assert!(!game.combat_events().iter().any(|event| matches!(
         event,
         crate::combat::CombatEvent::Effect { effect } if effect.source == crate::combat::SpatialEffectSource::Ability(id("fixture_search"))
@@ -310,10 +310,10 @@ fn one_active_roll_is_shared_by_all_candidates_and_ignores_token_inventory() {
     let first = trap(&mut game, 11, at(1, 4, 2), 0);
     let second = trap(&mut game, 12, at(1, 5, 2), 0);
     let captured = check(&game);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(OWNER);
     captured.sample(&mut expected);
     game.run_active_discovery(OWNER, &captured).unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(OWNER), expected);
     assert!(game.feature_known(OWNER, first) && game.feature_known(OWNER, second));
     assert!(game
         .creature(OWNER)
@@ -352,18 +352,18 @@ fn discovery_records_and_operands_reject_aliases_duplicates_and_impossible_flags
 fn completed_construction_not_partial_source_setup_owns_first_observation() {
     let mut game = fixture(&[], &[]);
     let feature = trap(&mut game, 11, at(1, 4, 2), 0);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     apply(&mut game, OWNER, "readied", 1000);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(!game.feature_known(OWNER, feature));
     assert!(!game.lifecycle.discovery_started);
     game.initialize_discovery().unwrap();
     assert!(game.lifecycle.discovery_started);
     assert!(game.feature_known(OWNER, feature));
     let mut restored = checkpoint(&game);
-    let before = restored.rules_rng;
+    let before = restored.draws.clone();
     restored.initialize_discovery().unwrap();
-    assert_eq!(restored.rules_rng, before);
+    assert_eq!(restored.draws.clone(), before);
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn unchanged_boundaries_skip_sight_and_reentry_never_retries_failure() {
     let mut game = fixture(&[], &[]);
     let feature = trap(&mut game, 11, at(1, 4, 2), 100);
     game.initialize_discovery().unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let scenes = crate::diagnostics::work_counts().scenes;
     for _ in 0..4 {
         game.reconcile_passive_discovery().unwrap();
@@ -379,7 +379,7 @@ fn unchanged_boundaries_skip_sight_and_reentry_never_retries_failure() {
     assert_eq!(crate::diagnostics::work_counts().scenes, scenes);
     game.teleport(OWNER, at(2, 2, 2)).unwrap();
     game.teleport(OWNER, at(1, 2, 2)).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(!game.feature_known(OWNER, feature));
     assert_eq!(attempts(&game, OWNER), 1);
     assert_eq!(attempts(&checkpoint(&game), OWNER), 1);
@@ -397,19 +397,19 @@ fn seeing_an_open_secret_entrance_is_retained_after_another_actor_closes_it() {
     let feature = ConcealedFeatureId::Door(door);
     assert!(!game.feature_known(OWNER, feature));
     assert!(!game.feature_known(SUBJECT, feature));
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.world.set_door(location, true);
     game.reconcile_passive_discovery().unwrap();
     assert!(game.feature_known(OWNER, feature) && game.feature_known(SUBJECT, feature));
     assert_eq!(
-        game.rules_rng, rng,
+        game.draws.clone(), rng,
         "an exposed opening needs no hidden-feature roll"
     );
     game.world.set_door(location, false);
     game.reconcile_passive_discovery().unwrap();
     assert!(game.feature_known(OWNER, feature) && game.feature_known(SUBJECT, feature));
     assert!(game.world.opaque(location));
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
 }
 
 #[test]
@@ -468,9 +468,9 @@ fn physical_rotated_join_keeps_the_same_exact_feature_identity() {
     game.reconcile_passive_discovery_for(OWNER).unwrap();
     assert!(game.feature_known(OWNER, feature));
     assert_eq!(attempts(&game, OWNER), 1);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.reconcile_passive_discovery_for(OWNER).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
 }
 
 #[test]
@@ -512,7 +512,7 @@ fn paid_search_freezes_operands_across_pause_checkpoint_and_resume() {
     game.actors.get_mut(&SUBJECT).unwrap().ready_at = game.tick;
     let mut game = checkpoint(&game);
     assert_eq!(game.preparation(OWNER).unwrap().plan, plan);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(OWNER);
     frozen.sample(&mut expected);
     game.resume_intention(OWNER, intent).unwrap();
     game.execute_next_intention().unwrap().outcome.unwrap();
@@ -520,7 +520,7 @@ fn paid_search_freezes_operands_across_pause_checkpoint_and_resume() {
         game.tick = pending.started + pending.remaining;
         game.resolve_preparations().unwrap();
     }
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(OWNER), expected);
     assert!(game.preparation(OWNER).is_none());
 }
 
@@ -546,11 +546,11 @@ fn trap_examination_requires_known_physical_adjacency_and_costs_no_time() {
     assert_eq!(game, before);
     let tick = game.tick;
     let ready = game.actors[&OWNER].ready_at;
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.act(OWNER, crate::Action::ExamineTrap { trap: 11 })
         .unwrap();
     assert_eq!(
-        (game.tick, game.actors[&OWNER].ready_at, game.rules_rng),
+        (game.tick, game.actors[&OWNER].ready_at, game.draws.clone()),
         (tick, ready, rng)
     );
     assert!(game.feature_family_known(OWNER, adjacent));
@@ -758,14 +758,14 @@ fn imposed_floor_contact_sleep_pauses_paid_search_and_preserves_its_reservation(
     else {
         panic!("search")
     };
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(OWNER);
     check.sample(&mut expected);
     game.resume_intention(OWNER, intent).unwrap();
     game.execute_next_intention().unwrap().outcome.unwrap();
     let pending = game.preparation(OWNER).unwrap();
     game.tick = pending.started + pending.remaining;
     game.resolve_preparations().unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(OWNER), expected);
     assert!(game.preparation(OWNER).is_none());
     assert!(!game
         .creature(OWNER)
@@ -850,11 +850,11 @@ fn periodic_search_during_paid_preparation_never_borrows_or_spends_its_token() {
     };
     let automatic = check(&game);
     assert_eq!(paid.edge, automatic.edge + 1);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(OWNER);
     automatic.sample(&mut expected);
     assert_eq!(game.advance_physics(100).unwrap(), 100);
     assert_eq!(
-        game.rules_rng, expected,
+        game.draw_stream(OWNER), expected,
         "periodic scan used no reserved edge"
     );
     let pending = game.preparation(OWNER).unwrap();
@@ -876,7 +876,7 @@ fn periodic_search_during_paid_preparation_never_borrows_or_spends_its_token() {
     assert_eq!(game.advance_physics(150).unwrap(), 150);
     game.resolve_preparations().unwrap();
     assert_eq!(
-        game.rules_rng, expected,
+        game.draw_stream(OWNER), expected,
         "only the paid Search consumes the captured token"
     );
     assert!(game.preparation(OWNER).is_none());
@@ -920,7 +920,7 @@ fn one_moving_observer_does_not_rescan_unchanged_observers_cached_sight() {
     game.reconcile_passive_discovery().unwrap();
     assert_eq!(DISCOVERY_WORK.with(|count| count.get()).0 - before.0, 1);
     let mut restored = checkpoint(&game);
-    let rng = restored.rules_rng;
+    let rng = restored.draws.clone();
     let before = DISCOVERY_WORK.with(|count| count.get());
     restored.reconcile_passive_discovery().unwrap();
     assert_eq!(
@@ -929,7 +929,7 @@ fn one_moving_observer_does_not_rescan_unchanged_observers_cached_sight() {
         "source-free restore rebuilds only derived witnesses"
     );
     assert_eq!(
-        restored.rules_rng, rng,
+        restored.draws.clone(), rng,
         "rebuilt caches cannot erase first-observation receipts"
     );
 }

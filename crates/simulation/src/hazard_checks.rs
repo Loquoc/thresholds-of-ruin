@@ -104,9 +104,9 @@ impl Game {
             }
         }
         let captured = capture_hazard_skill_check(&creature, actor, skill, dc, &[])?;
-        let mut rng = self.rules_rng;
-        let success = crate::abilities::resolve_escape_check(&captured.check, &mut rng);
-        self.rules_rng = rng;
+        let success = self.draws.with(crate::DrawOwner::Actor(actor), |rng| {
+            crate::abilities::resolve_escape_check(&captured.check, rng)
+        });
         if !captured.tokens.is_empty() {
             let mut holder = self.actor_outcome(actor)?;
             let combat = holder
@@ -340,7 +340,7 @@ mod tests {
                 &[],
             )
             .unwrap();
-            let mut rng = game.rules_rng;
+            let mut rng = game.draw_stream(actor);
             let expected = crate::abilities::resolve_escape_check(&captured.check, &mut rng);
             let at = game.actors[&actor].location;
             assert_eq!(
@@ -349,7 +349,7 @@ mod tests {
                 expected
             );
             assert_eq!(expected, dc == 0);
-            assert_eq!(game.rules_rng, rng);
+            assert_eq!(game.draw_stream(actor), rng);
             let creature = game.creature(actor).unwrap();
             assert!(creature
                 .conditions()
@@ -396,14 +396,14 @@ mod tests {
         let ordinary =
             capture_hazard_skill_check(&baseline, actor, Skill::Agility, 12, &[]).unwrap();
         game.tick = 1; // The owning scheduler has reached, but not materialized, this boundary.
-        let mut expected_rng = game.rules_rng;
+        let mut expected_rng = game.draw_stream(actor);
         let expected = crate::abilities::resolve_escape_check(&ordinary.check, &mut expected_rng);
         assert_eq!(
             game.resolve_hazard_skill_check_in_transaction(actor, Skill::Agility, 12)
                 .unwrap(),
             expected
         );
-        assert_eq!(game.rules_rng, expected_rng);
+        assert_eq!(game.draw_stream(actor), expected_rng);
         assert_eq!(game.actors[&actor].active_since, 1);
         assert!(game
             .creature(actor)

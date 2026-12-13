@@ -557,7 +557,7 @@ fn paid_read_acquires_private_historical_chart_without_exploration_discovery_or_
     let item = scroll(&mut game);
     let map = game.explored_maps.clone();
     let discovery = game.actors[&OWNER].discovery.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let plan = game.plan_work(OWNER, crate::Work::Read { item }).unwrap();
     assert!(matches!(
         plan.on_success(),
@@ -587,7 +587,7 @@ fn paid_read_acquires_private_historical_chart_without_exploration_discovery_or_
     assert!(view.supported && view.historical);
     assert_eq!(view.acquired_at, Some(due));
     assert_eq!(view.candidate.unwrap().chart().unwrap().rows().len(), 3);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.actors[&OWNER].discovery, discovery);
     assert_eq!(game.explored_maps, map);
     assert_eq!(

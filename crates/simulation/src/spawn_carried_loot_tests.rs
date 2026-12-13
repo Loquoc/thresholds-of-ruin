@@ -49,7 +49,7 @@ fn carrier_game(chance: [u32; 2]) -> Game {
 #[test]
 fn guaranteed_birth_stock_is_an_ordinary_owned_stack_before_publication() {
     let mut game = carrier_game([1, 1]);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.activate_initial_floor().unwrap();
     assert_eq!(
         game.items[&ItemId(1)].location,
@@ -64,7 +64,7 @@ fn guaranteed_birth_stock_is_an_ordinary_owned_stack_before_publication() {
             "kind": "carried", "content": "marker", "quantity": 3, "item": 1
         }})
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.activation_state_valid());
     let before = game.clone();
     game.activate_initial_floor().unwrap();
@@ -440,16 +440,16 @@ fn carried_stock_changes_cannot_perturb_actor_selection_placement_or_rules_rng()
         game.configure_population(plan).unwrap();
         game.register_activation_scope(scope(1, vec![at(1, 2, 1), at(1, 3, 1), at(1, 4, 1)]))
             .unwrap();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         game.activate_initial_floor().unwrap();
         let facts = (
             game.world.clone(),
             game.actors.clone(),
-            game.rules_rng,
+            game.draws.clone(),
             game.tick,
             game.next_actor_id,
         );
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         if let Some(reference) = &reference {
             assert_eq!(&facts, reference);
         } else {
@@ -617,7 +617,7 @@ fn birth_stock_policy_cannot_change_actual_owned_health_records_or_build_seed() 
     let carried = living_carrier_game([1, 1], false);
     let empty = living_carrier_game([0, 1], false);
     assert_eq!(carried.actors, empty.actors);
-    assert_eq!(carried.rules_rng, empty.rules_rng);
+    assert_eq!(carried.draws.clone(), empty.draws.clone());
     let carrier = carried.creature(ActorId(2)).unwrap();
     let no_stock = empty.creature(ActorId(2)).unwrap();
     assert_eq!(carrier.health(), no_stock.health());

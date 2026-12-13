@@ -102,7 +102,7 @@ impl Game {
             projectile.actor,
             target,
         )?);
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::Actor(projectile.actor));
         let mut budget = resolve::StrikeBudget::projectile(effect_edge);
         let mut result = if let Some(observer) = self
             .combat_diagnostics
@@ -114,7 +114,7 @@ impl Game {
             resolve::resolve_batch(plan, &snapshot, &mut rng, &mut (), &mut budget)
         }?;
         result.outcome.intention = intention;
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::Actor(projectile.actor), rng);
         if result.outcome.check.is_some() {
             let mut holders: BTreeMap<ActorId, Vec<TokenReservation>> = BTreeMap::new();
             for token in conditional.into_iter().chain(incoming) {

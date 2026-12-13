@@ -3109,7 +3109,7 @@ mod tests {
         let before = (
             game.next_actor_id,
             game.next_item_id,
-            game.rules_rng,
+            game.draws.clone(),
             game.tick,
         );
         let prepared = scope(1, vec![at(1, 2, 1)]);
@@ -3119,7 +3119,7 @@ mod tests {
             (
                 game.next_actor_id,
                 game.next_item_id,
-                game.rules_rng,
+                game.draws.clone(),
                 game.tick
             ),
             before
@@ -3141,7 +3141,7 @@ mod tests {
         let after = game.clone();
         game.activate_initial_floor().unwrap();
         assert_eq!(game, after);
-        assert_eq!(game.rules_rng, before.2);
+        assert_eq!(game.draws.clone(), before.2);
     }
 
     #[test]

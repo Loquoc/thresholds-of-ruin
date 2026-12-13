@@ -188,7 +188,7 @@ fn whole_primary_immunity_skips_push_but_zero_actual_damage_still_pushes() {
             1000,
         )
         .unwrap();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         start_push(&mut game);
         finish_push(&mut game);
         assert_eq!(game.health(target), Some((30, 30)));
@@ -196,7 +196,7 @@ fn whole_primary_immunity_skips_push_but_zero_actual_damage_still_pushes() {
             game.actors[&target].location,
             if whole { cell(4, 3, 3) } else { cell(5, 3, 3) }
         );
-        assert_eq!(game.rules_rng == rng, whole);
+        assert_eq!(game.draws.clone() == rng, whole);
         assert_eq!(game.actors[&source].ready_at, 150);
         assert_eq!(
             game.creature(source)

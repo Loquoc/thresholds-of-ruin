@@ -2644,11 +2644,11 @@ fn projectile_no_legal_miss_landing_records_one_discard_without_random_draw() {
             Default::default(),
         )
         .unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.begin_survival_diagnostics(true);
     start_plan(&mut game, &plan);
     finish_fixture_preparation(&mut game);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.items[&ammo].quantity, 1);
     let flows = game.take_survival_diagnostics().unwrap();
     assert_eq!(flows.actors[&ActorId(1)].items_consumed, 1);
@@ -2973,7 +2973,7 @@ fn projectile_ai_numeric_refusal_pays_wait_without_failed_capture_side_effects()
         .unwrap();
     let resources = game.creature(ActorId(1)).unwrap().costs().clone();
     let items = game.items.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let next_item = game.next_item_id;
     let health = game.health(ActorId(2));
     let ready = game.actors[&ActorId(1)].ready_at;
@@ -2989,7 +2989,7 @@ fn projectile_ai_numeric_refusal_pays_wait_without_failed_capture_side_effects()
     assert!(game.actors[&ActorId(1)].ready_at > ready);
     assert_eq!(game.creature(ActorId(1)).unwrap().costs(), &resources);
     assert_eq!(game.items, items);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.next_item_id, next_item);
     assert_eq!(game.health(ActorId(2)), health);
     assert_eq!(
@@ -4881,11 +4881,11 @@ fn standalone_no_legal_landing_discards_only_reserved_unit_without_random_draw()
         }
     }
     let plan = standalone_carried_plan(&game, &ability, item, StepDirection::West);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.begin_survival_diagnostics(true);
     start_plan(&mut game, &plan);
     finish_fixture_preparation(&mut game);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.items[&item].quantity, 2);
     assert_eq!(
         game.items
@@ -6079,7 +6079,7 @@ fn visible_projectile_near_miss_investigates_without_revealing_the_shooter() {
                 "no impact or sound wakes this creature"
             );
             assert_eq!(rest.rng, lair.rng);
-            sleeping_rules_rngs.push(candidate.rules_rng);
+            sleeping_rules_rngs.push(candidate.draws.clone());
             assert!(candidate.wake_from_natural_rest(watcher).unwrap());
             assert!(candidate.actors[&watcher]
                 .awareness

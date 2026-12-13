@@ -5,7 +5,7 @@ import unittest
 
 from process_harness import ProcessTestCase
 from restorable_hit_die_package import DRAIN, prepare
-from restorable_loss_package import WOUND, ZERO_WORD_SEED
+from restorable_loss_package import WOUND, ZERO_ROLL_SEED
 from status_condition_package import actor_creature, checkpoint, combat, observation
 from restorable_loss_harness import LossHelpers, self_ability
 
@@ -22,7 +22,7 @@ class HitDieHelpers(LossHelpers):
 class RestorableHitDieProcesses(HitDieHelpers, ProcessTestCase):
     def test_ordinary_hd_restore_recovers_exact_ordinal_after_source_deleted_restart(self):
         package = prepare(self)
-        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_WORD_SEED)
+        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_ROLL_SEED)
         player, initial = self.client()
         # A save flushes history; the first ordinary action creates a checkpoint.
         self.assertIsNone(self.act(player, {"type": "wait"})["error"])
@@ -47,12 +47,12 @@ class RestorableHitDieProcesses(HitDieHelpers, ProcessTestCase):
         completed = checkpoint(self, player)
         self.assertEqual(actor_creature(completed)["build"], original)
         self.assertEqual(actor_creature(completed)["injury"], 2)
-        self.assertEqual(completed["rules_rng"], saved["rules_rng"])
+        self.assertEqual(completed["draws"], saved["draws"])
         self.assertEqual(u64(combat(final)["max_hp"]), u64(combat(initial)["max_hp"]))
         self.assertEqual(u64(combat(final)["own_stats"]["restorable_losses"]["hit_dice"]), 0)
 
     def test_text_discloses_applied_hd_and_missing_source_without_consuming_restoration(self):
-        self.server(scenario=prepare(self, choose_again=True), seed=ZERO_WORD_SEED)
+        self.server(scenario=prepare(self, choose_again=True), seed=ZERO_ROLL_SEED)
         player, _ = self.client()
         changed = self.drain(player)
         item = self.restoration_item(changed)
@@ -78,7 +78,7 @@ class RestorableHitDieNativeProcesses(HitDieHelpers, ProcessTestCase):
     graphical = True
 
     def test_native_stats_and_restoration_preserve_latest_hd_ownership(self):
-        self.server(scenario=prepare(self), seed=ZERO_WORD_SEED)
+        self.server(scenario=prepare(self), seed=ZERO_ROLL_SEED)
         player, _ = self.client()
         self.drain(player)
         player.stop()

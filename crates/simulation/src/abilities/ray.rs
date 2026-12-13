@@ -875,7 +875,7 @@ impl Game {
         let effect_origin = self.capture_spatial_effect_origin(ray.actor)?;
         let mut segments = vec![vec![ray.origin.location]];
         let mut contact = None;
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::Actor(ray.actor));
         // A launch has no actor recipient. Keep its optional receipt locally and
         // attach it only to diagnostics for real, live encounters.
         let mut launch_trace = self
@@ -887,7 +887,7 @@ impl Game {
         } else {
             super::resolve::resolve_ray_launch(ray, &mut rng, &mut ())
         };
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::Actor(ray.actor), rng);
         let mut at = ray.origin.location;
         let mut trajectory = ray.aim.trajectory(ray.origin.orientation)?;
         let mut visits = 0;

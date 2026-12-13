@@ -402,7 +402,7 @@ fn speculative_preparation_and_published_visibility_do_not_activate_floor_two() 
     assert_eq!(decisions(&engine), first);
     let after_walk = authority(&engine);
     for field in [
-        "rules_rng",
+        "draws",
         "next_actor_id",
         "next_item_id",
         "next_door_id",

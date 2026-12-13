@@ -73,7 +73,7 @@ class RogueFruitProcesses(ProcessTestCase):
         self.assertEqual(observation(eaten)["combat"]["own_stats"]["conditions"],
                          observation(carried)["combat"]["own_stats"]["conditions"])
         saved = checkpoint(self, probe)
-        self.assertNotEqual(saved["rules_rng"], before["rules_rng"])
+        self.assertNotEqual(saved["draws"], before["draws"])
         self.assertEqual(saved["items"]["30"]["quantity"], 1)
         self.assertEqual(saved["items"]["30"]["holds"], [])
         self.assertFalse(eaten["state"]["wizard_game"])

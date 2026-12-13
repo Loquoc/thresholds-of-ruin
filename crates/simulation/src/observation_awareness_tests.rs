@@ -501,7 +501,7 @@ fn nonvisual_projection_preserves_guise_invisibility_and_secret_authority() {
         );
         assert_eq!(restore(&game), game, "valid concealed-door baseline");
         let before = game.actors[&fixtures::OWNER].discovery.clone();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         let view = game.observe(fixtures::OWNER).unwrap();
         assert_eq!(
             game.classified_actors(fixtures::OWNER)
@@ -534,7 +534,7 @@ fn nonvisual_projection_preserves_guise_invisibility_and_secret_authority() {
         game.reconcile_passive_discovery_for(fixtures::OWNER)
             .unwrap();
         assert_eq!(game.actors[&fixtures::OWNER].discovery, before);
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         let restored = restore(&game);
         assert_eq!(restored.observe(fixtures::OWNER).unwrap(), view);
     }
@@ -663,7 +663,7 @@ fn awareness_scene_cache_is_branch_safe_and_queries_neither_roll_nor_teach() {
         original, before,
         "derived cache queries do not mutate authoritative state"
     );
-    assert_eq!(candidate.rules_rng, original.rules_rng);
+    assert_eq!(candidate.draws.clone(), original.draws.clone());
 }
 
 #[test]

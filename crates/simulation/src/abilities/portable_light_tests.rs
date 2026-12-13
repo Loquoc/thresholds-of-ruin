@@ -51,7 +51,7 @@ fn fixture(fuel: u64, radius: u8) -> (Game, ItemId, EquipmentSlotId) {
 }
 fn paid(game: &mut Game, action: Action, elapsed: u64) {
     let tick = game.tick();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let id = game
         .admit_intention(OWNER, action, IntentionOrigin::Human)
         .unwrap();
@@ -59,7 +59,7 @@ fn paid(game: &mut Game, action: Action, elapsed: u64) {
     assert_eq!(done.intention.id, id);
     done.outcome.unwrap();
     assert_eq!(game.tick(), tick + elapsed);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
 }
 fn equipped(fuel: u64, radius: u8) -> (Game, ItemId, EquipmentSlotId) {
     let (mut game, item, slot) = fixture(fuel, radius);

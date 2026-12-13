@@ -27,7 +27,7 @@ fn initialize_unrecognized(game: &mut Game, pairs: &[(ActorId, ActorId)]) {
     let baseline = game.clone();
     for seed in 1..10_000 {
         let mut candidate = baseline.clone();
-        candidate.rules_rng = seed;
+        candidate.draws = crate::draws::Draws::new(seed);
         candidate.initialize_discovery().unwrap();
         if pairs.iter().all(|(observer, subject)| {
             !candidate.guise_known(*observer, *subject)
@@ -42,14 +42,14 @@ fn initialize_unrecognized(game: &mut Game, pairs: &[(ActorId, ActorId)]) {
                     ActorDisclosure::ApparentObject
                 );
             }
-            let rng = candidate.rules_rng;
+            let rng = candidate.draws.clone();
             for (observer, _) in pairs {
                 candidate
                     .reconcile_passive_discovery_for(*observer)
                     .unwrap();
             }
             assert_eq!(
-                candidate.rules_rng, rng,
+                candidate.draws.clone(), rng,
                 "failed passive receipts must suppress retries"
             );
             *game = candidate;
@@ -137,7 +137,7 @@ fn observing_invisibility_and_guises_is_rng_clock_and_lifecycle_pure() {
             .capture_public_plan_observation(OWNER, SUBJECT)
             .is_none());
     }
-    assert_eq!(game.rules_rng, before.rules_rng);
+    assert_eq!(game.draws.clone(), before.draws.clone());
     assert_eq!(game.tick(), before.tick());
     assert_eq!(game, before);
     assert!(game.actors[&SUBJECT].guise.ambush_available());
@@ -374,7 +374,7 @@ fn a_paid_touch_without_readied_policy_keeps_guise_and_grants_no_loot() {
             disclosure(&game, witness, SUBJECT),
             ActorDisclosure::ApparentObject
         );
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         let items = game.items.clone();
         game.act(
             OWNER,
@@ -385,7 +385,7 @@ fn a_paid_touch_without_readied_policy_keeps_guise_and_grants_no_loot() {
         )
         .unwrap();
         assert_eq!(game.actors[&OWNER].ready_at, 50);
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert_eq!(
             game.items, items,
             "fake object cannot create or transfer loot"
@@ -430,13 +430,13 @@ fn ordinary_movement_into_a_guise_pays_for_contact_without_entering_or_attacking
     let mut game = fixture(&[], &[guise(), ambush()]);
     initialize_unrecognized(&mut game, &[(OWNER, SUBJECT)]);
     let health = game.health(SUBJECT);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let outcome = game.act(OWNER, Action::Move(Direction::East)).unwrap();
     assert_eq!(outcome.kind, crate::OutcomeKind::Waited);
     assert_eq!(game.actors[&OWNER].location, at(1, 2, 2));
     assert_eq!(game.actors[&OWNER].ready_at, 125);
     assert_eq!(game.health(SUBJECT), health);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.actors[&SUBJECT].guise.appearance().is_some());
     assert_eq!(game.actors[&SUBJECT].guise.ambush, AmbushState::Available);
     assert!(game.preparation(OWNER).is_none());
@@ -446,7 +446,7 @@ fn ordinary_movement_into_a_guise_pays_for_contact_without_entering_or_attacking
 fn queued_movement_contact_retains_its_destination_and_executes_after_restore() {
     let mut game = fixture(&[], &[guise(), ambush()]);
     initialize_unrecognized(&mut game, &[(OWNER, SUBJECT)]);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let intention = game
         .admit_intention(OWNER, Action::Move(Direction::East), IntentionOrigin::Human)
         .unwrap();
@@ -466,7 +466,7 @@ fn queued_movement_contact_retains_its_destination_and_executes_after_restore() 
     assert_eq!(execution.outcome.unwrap().kind, crate::OutcomeKind::Waited);
     assert_eq!(restored.actors[&OWNER].location, at(1, 2, 2));
     assert_eq!(restored.actors[&OWNER].ready_at, 125);
-    assert_eq!(restored.rules_rng, rng);
+    assert_eq!(restored.draws.clone(), rng);
     assert!(restored.actors[&SUBJECT].guise.appearance().is_some());
 }
 
@@ -585,7 +585,7 @@ fn search_pays_one_hundred_ticks_and_privately_checks_only_physical_guises() {
         .unwrap();
     assert_eq!((plan.preparation(), plan.recovery()), (50, 50));
     assert!(plan.as_ability().unwrap().strikes[0].check.is_none());
-    let mut rng = game.rules_rng;
+    let mut rng = game.draw_stream(ActorId(1));
     let crate::abilities::PlannedEffect::SearchAdjacentGuises { check } =
         plan.as_ability().unwrap().strikes[0].on_success[0]
     else {
@@ -602,7 +602,7 @@ fn search_pays_one_hundred_ticks_and_privately_checks_only_physical_guises() {
     game.resolve_preparations().unwrap();
     assert_eq!(game.actors[&OWNER].ready_at, 100);
     assert_eq!(
-        game.rules_rng, rng,
+        game.draw_stream(ActorId(1)), rng,
         "one paid discovery sample covers every candidate distance"
     );
     for (actor, distance) in [(SUBJECT, 1), (diagonal, 1), (distant, 4)] {
@@ -805,7 +805,7 @@ fn ambush_respects_the_three_die_check_cap_without_spilling_into_damage() {
         game.tick = pending.started + pending.remaining;
         game.resolve_preparations().unwrap();
     }
-    assert_eq!(ambushed.rules_rng, ordinary.rules_rng);
+    assert_eq!(ambushed.draws.clone(), ordinary.draws.clone());
     assert_eq!(ambushed.health(SUBJECT), ordinary.health(SUBJECT));
     assert!(ambushed.health(SUBJECT).unwrap().0 < health_before);
     assert_eq!(ambushed.combat_events(), ordinary.combat_events());

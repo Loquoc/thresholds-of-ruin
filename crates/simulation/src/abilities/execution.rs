@@ -578,7 +578,7 @@ impl Game {
                 Some(self.recovery_context_at_placement(target, placement)?);
         }
         let snapshot = Snapshot::capture(&creature).with_context(context);
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::Actor(actor));
         let mut result = if let Some(observer) = self
             .combat_diagnostics
             .as_mut()
@@ -589,7 +589,7 @@ impl Game {
             resolve::resolve_batch(plan, &snapshot, &mut rng, &mut (), budget)
         }?;
         result.outcome.intention = intention;
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::Actor(actor), rng);
         self.consume_resistance_tokens(&result.resistance_tokens)?;
         let receipt = if let Some(theft) = result.deferred_theft.take() {
             let transfer = self.transfer_theft(actor, target, &theft.selection, &mut rng)?;
@@ -607,7 +607,7 @@ impl Game {
                     relocation,
                 });
                 result.outcome.result = result.outcome.canonical_result();
-                self.rules_rng = rng;
+                self.draws.store(crate::DrawOwner::Actor(actor), rng);
                 let receipt = self.apply_resolved_theft(
                     result.outcome.clone(),
                     site,
@@ -618,7 +618,7 @@ impl Game {
                 self.append_event_suffix(consequences.0, consequences.1)?;
                 receipt
             } else {
-                self.rules_rng = rng;
+                self.draws.store(crate::DrawOwner::Actor(actor), rng);
                 self.apply_resolved_with_disclosure(
                     result.outcome.clone(),
                     site,
@@ -711,7 +711,7 @@ impl Game {
         let snapshot = Snapshot::capture(&creature)
             .with_claimed_check_tokens(&selected)
             .with_context(self.resolution_context(plan, ray.actor, target)?);
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::Actor(ray.actor));
         let mut result = if let Some(observer) = self
             .combat_diagnostics
             .as_mut()
@@ -723,7 +723,7 @@ impl Game {
         }?;
         result.outcome.intention = intention;
         // Publish resolution draws before ordinary contacts can consume more.
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::Actor(ray.actor), rng);
         // Whole-payload immunity does not perform a check and cannot spend a
         // recipient's next-check token or increase this ray's repeat count.
         if result.outcome.check.is_some() && !selected.is_empty() {
@@ -933,11 +933,11 @@ impl Game {
         };
         let snapshot = Snapshot::capture(&creature)
             .with_context(self.resolution_context(plan, target, target)?);
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::Actor(target));
         let resolved = resolve::resolve_receipt(plan, &snapshot, &mut rng, &mut (), true)?;
         let outcome = resolved.outcome;
         let hit = outcome.check.is_some_and(|check| check.success);
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::Actor(target), rng);
         if outcome.check.is_some() {
             // Actual environmental attack participation breaks a disguise on
             // hit or miss, without inventing a caster or an ability identity.
@@ -1001,9 +1001,9 @@ impl Game {
         };
         let snapshot =
             Snapshot::capture(&creature).with_context(self.resolution_context(plan, actor, actor)?);
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::Actor(actor));
         let resolved = resolve::resolve_receipt(plan, &snapshot, &mut rng, &mut (), true)?;
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::Actor(actor), rng);
         self.consume_resistance_tokens(&resolved.resistance_tokens)?;
         let receipt = self.apply_resolved_outcome(
             resolved.outcome,
@@ -1072,7 +1072,7 @@ impl Game {
         } else {
             None
         };
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::Actor(plan.actor()));
         let mut ignored = ();
         let next: &mut dyn crate::resolution_diagnostics::ResolutionObserver = self
             .combat_diagnostics
@@ -1106,7 +1106,7 @@ impl Game {
             ..Default::default()
         };
         outcome.intention = intention;
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::Actor(plan.actor()), rng);
         self.consume_resistance_tokens(&resolved.resistance_tokens)?;
         let receipt = self.apply_resolved_outcome(
             outcome,

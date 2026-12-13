@@ -28,7 +28,7 @@ from projectile_package import projectile_package
 from strike_sequence_package import sequence_package
 from supply_package import prepare as supply_package
 from public_plan_package import paid_preparation, public_plan_package
-from nutrition_package import ZERO_WORD_SEED, prepare as nutrition_package, prepare_trigger
+from nutrition_package import ZERO_ROLL_SEED, prepare as nutrition_package, prepare_trigger
 from status_condition_package import combat, observation
 from test_intention_process import IntentionProcesses
 
@@ -1019,7 +1019,7 @@ class Recorder(ProcessTestCase):
 
     def record_personal_conditions(self, server_samples):
         self.save = self.save.parent / "condition-samples.db"
-        server = self.server(scenario=prepare_trigger(self, protection_ticks=400), seed=ZERO_WORD_SEED)
+        server = self.server(scenario=prepare_trigger(self, protection_ticks=400), seed=ZERO_ROLL_SEED)
         player, _ = self.client()
         peer, _ = self.client(actor=2)
         # Real Wait inputs reach the first empty-reserve deadline. The exempt

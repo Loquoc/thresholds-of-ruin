@@ -225,7 +225,7 @@ class AiInteractionProcesses(ProcessTestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM journal WHERE sequence>?", (sequence,)).fetchone()[0], 0)
             value = json.loads(decode_checkpoint_payload(payload))
             game, shared = value["game"], value["shared"]
-            return {"tick": game["tick"], "rules_rng": game["rules_rng"],
+            return {"tick": game["tick"], "draws": game["draws"],
                     "actors": {actor: shared["actor_records"][index]
                                for actor, index in shared["actors"][game["actors"]].items()},
                     "ai": {actor: shared["ai_records"][index]
@@ -305,7 +305,7 @@ class AiInteractionProcesses(ProcessTestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM journal WHERE sequence>?", (sequence,)).fetchone()[0], 0)
             value = json.loads(decode_checkpoint_payload(payload))
             game, shared = value["game"], value["shared"]
-            return {"tick": game["tick"], "rules_rng": game["rules_rng"],
+            return {"tick": game["tick"], "draws": game["draws"],
                     "actors": {actor: shared["actor_records"][index]
                                for actor, index in shared["actors"][game["actors"]].items()},
                     "ai": {actor: shared["ai_records"][index]

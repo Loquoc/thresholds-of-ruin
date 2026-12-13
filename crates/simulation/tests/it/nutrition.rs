@@ -1245,10 +1245,9 @@ fn rolled(count: u16, sides: u16, bonus: i32) -> Value {
     json!({"kind":"rolled", "dice":{"count":count,"sides":sides,"bonus":bonus}})
 }
 
-fn rules_rng(game: &Game) -> u64 {
-    serde_json::to_value(game.checkpoint(&mut SharedState::default())).unwrap()["rules_rng"]
-        .as_u64()
-        .unwrap()
+/// Every owner's saved draw state; equal values mean nothing drew.
+fn rules_rng(game: &Game) -> Value {
+    serde_json::to_value(game.checkpoint(&mut SharedState::default())).unwrap()["draws"].clone()
 }
 
 fn finish_eating(game: &mut Game, actor: ActorId) {
@@ -1383,14 +1382,15 @@ fn edible_and_frozen_amounts_reject_scalar_positional_duplicate_and_inexact_reco
 fn rolled_meal_freezes_its_declaration_and_draws_only_at_successful_completion() {
     use tor_simulation::dice::{DicePool, Edge};
     let actor = ActorId(1);
+    let stream = |game: &Game| game.draw_state(tor_simulation::DrawOwner::Actor(actor));
     let mut policy = policy();
     policy["maximum"] = json!(4000);
     let mut game = game_with_build(actor, -1, 27, build_with_policy(policy), 10);
     food_amount(&mut game, actor, 10, 1, rolled(1, 400, 1099));
-    let before_rng = rules_rng(&game);
+    let before_rng = stream(&game);
     game.admit_intention(actor, eat(10), IntentionOrigin::Human)
         .unwrap();
-    assert_eq!(rules_rng(&game), before_rng, "admission does not sample");
+    assert_eq!(stream(&game), before_rng, "admission does not sample");
     game.execute_next_intention().unwrap().outcome.unwrap();
     let plan = serde_json::to_value(game.preparation(actor).unwrap()).unwrap();
     assert_eq!(
@@ -1398,7 +1398,7 @@ fn rolled_meal_freezes_its_declaration_and_draws_only_at_successful_completion()
         json!([{"kind":"nourish","amount":rolled(1,400,1099)}])
     );
     assert_eq!(
-        rules_rng(&game),
+        stream(&game),
         before_rng,
         "preparation only freezes the operand"
     );
@@ -1407,7 +1407,7 @@ fn rolled_meal_freezes_its_declaration_and_draws_only_at_successful_completion()
     }
     let mut restored = edit_checkpoint(&game, |_, _| {});
     assert_eq!(
-        rules_rng(&restored),
+        stream(&restored),
         before_rng,
         "capture/restore/queries do not sample"
     );
@@ -1431,7 +1431,7 @@ fn rolled_meal_freezes_its_declaration_and_draws_only_at_successful_completion()
             required(sample as i32, 37)
         );
         assert_eq!(
-            rules_rng(state),
+            stream(state),
             expected_rng,
             "one neutral pool resolution"
         );
@@ -1870,7 +1870,8 @@ fn eating_at_full_reserve_or_while_exempt_still_consumes_one_unit_and_one_roll()
             });
         }
         food_amount(&mut game, actor, 10, 1, rolled(1, 400, 1099));
-        let mut expected_rng = rules_rng(&game);
+        let owner = tor_simulation::DrawOwner::Actor(actor);
+        let mut expected_rng = game.draw_state(owner);
         DicePool::new(1, 400, 1099)
             .unwrap()
             .roll(&mut expected_rng, Edge::default());
@@ -1879,7 +1880,7 @@ fn eating_at_full_reserve_or_while_exempt_still_consumes_one_unit_and_one_roll()
         game.execute_next_intention().unwrap().outcome.unwrap();
         finish_eating(&mut game, actor);
         assert_eq!(quantity(&game, actor, 10), None);
-        assert_eq!(rules_rng(&game), expected_rng);
+        assert_eq!(game.draw_state(owner), expected_rng);
         assert_eq!(
             nutrition(&game.creature(actor).unwrap()),
             if exempt {
