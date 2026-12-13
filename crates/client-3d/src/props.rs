@@ -2829,9 +2829,11 @@ impl Builder {
             .collect();
         let total = length.last().copied().unwrap_or(1.0).max(1e-4);
         let along = |i: usize| if i == 0 { 0.0 } else { length[i - 1] / total };
+        // Adjacent triangles reuse each ring vertex and its pigment.
         let ring: Vec<Vec<(Vec3, Vec3)>> = (0..n)
             .map(|i| {
                 let (a, b) = frames[i];
+                let t = along(i);
                 (0..sides)
                     .map(|k| {
                         let ang = k as f32 * TAU / sides as f32;
@@ -2839,7 +2841,7 @@ impl Builder {
                         let at = sampled[i].center
                             + a * ang.cos() * sampled[i].radius.x
                             + b * ang.sin() * sampled[i].radius.y;
-                        (at, dir)
+                        (at, paint(dir, at, t))
                     })
                     .collect()
             })
@@ -2851,7 +2853,7 @@ impl Builder {
                 let quad = [(i, k), (i + 1, k), (i + 1, m), (i, m)];
                 for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
                     let mut ps = tri.map(|(r, c)| ring[r][c].0);
-                    let mut cs = tri.map(|(r, c)| paint(ring[r][c].1, ring[r][c].0, along(r)));
+                    let mut cs = tri.map(|(r, c)| ring[r][c].1);
                     let normal = (ps[1] - ps[0]).cross(ps[2] - ps[0]);
                     if normal.dot((ps[0] + ps[1] + ps[2]) / 3.0 - inside) < 0.0 {
                         ps.swap(1, 2);
@@ -3191,6 +3193,30 @@ mod fitted_builder_contract_tests {
             assert!((target.colors[i + 3][3] - 0.35).abs() < 0.0001);
         }
         assert_eq!(&target.shades[3..], &[0.25, 0.5, 0.75]);
+    }
+
+    #[test]
+    fn tube_paints_each_ring_vertex_and_cap_once() {
+        let path = [Vec3::ZERO, Vec3::Y * 0.25, Vec3::Y];
+        let sides = 8;
+        let calls = std::cell::Cell::new(0);
+        let mut tube = Builder::default();
+        tube.tube(&path, &[Vec2::splat(0.5); 3], sides, &|dir, at, along| {
+            calls.set(calls.get() + 1);
+            Vec3::new(0.5 + 0.5 * dir.x, 0.5 + at.z, along)
+        });
+        assert_eq!(calls.get(), path.len() * sides + 2);
+        let wall = 6 * sides * (path.len() - 1);
+        assert_eq!(tube.colors.len(), wall + 6 * sides);
+        for (i, &[x, y, z]) in tube.positions.iter().enumerate() {
+            // The flat end disks use the center pigment, even at the rim.
+            let expected = if i < wall {
+                [0.5 + x, 0.5 + z, y, 1.0]
+            } else {
+                [0.5, 0.5, y, 1.0]
+            };
+            assert_eq!(tube.colors[i], expected);
+        }
     }
 
     #[test]
