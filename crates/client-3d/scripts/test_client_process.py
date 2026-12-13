@@ -1640,6 +1640,16 @@ class Native3DProcesses(ProcessTestCase):
             self.assertEqual(len(contact["cloaks"]), 2)
             self.assertTrue(all(layer["triangles"] > 0 for layer in contact["cloaks"]))
             self.assertEqual(contact["solver_fallbacks"], 0, shot["name"])
+            mantle = next(layer for layer in contact["layers"] if layer["layer"] == "mantle")
+            if shot["name"] == "strike":
+                # Original strike fold was 64 mm. An unbounded shoulder
+                # preference produced a visible 240 mm spike.
+                self.assertLess(mantle["max_radial_order_drop"], 0.1)
+            if shot["name"] == "rest":
+                # This wearer has a 333.35 mm upper arm cap. Allow the same
+                # two layer gaps and lining thickness as the geometry test.
+                turnover = next(row for row in mantle["rows"] if row["row"] == 6)
+                self.assertLessEqual(turnover["final"][1], 0.33335 + 2 * 0.032 + 0.012)
 
     @model_generation.local
     def test_scripted_redress_releasing_a_cloak_still_captures(self):

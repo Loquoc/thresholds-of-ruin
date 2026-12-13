@@ -207,12 +207,33 @@ impl Round<'_> {
             } else {
                 0.0
             };
-            let normals = face_normals(horizontal, authored, cross.normalize_or_zero());
+            let mut normals = face_normals(horizontal, authored, cross.normalize_or_zero());
+            // Both bands at the shoulder turnover have at least one radial
+            // vertex. Inward normals cannot advance it. Use those candidate
+            // slots for tangents around the curved deltoid instead.
+            if (ROOF_ROWS..=YOKE_ROWS).contains(&row) && face.iter().any(|&i| axes[i].y == 0.0) {
+                let tilted = [-0.5, -0.25, 0.25, 0.5].into_iter().flat_map(|side| {
+                    [-0.5, -0.25, 0.0, 0.25, 0.5].into_iter().map(move |slope| {
+                        (horizontal + tangent * side + Vec3::Y * slope).normalize()
+                    })
+                });
+                let inward = normals[..FACE_NORMALS - 2]
+                    .iter_mut()
+                    .filter(|n| n.dot(horizontal) < 0.0);
+                for (slot, normal) in inward.zip(tilted) {
+                    *slot = normal;
+                }
+            }
             let admissible = normals.map(|n| face.iter().all(|&i| n.dot(axes[i]) > 1e-6));
             // One immutable hull per face/cache miss, shared by every
             // source evaluation. Inner containment keeps its own prism.
             let arm_planes =
                 finite_obstacles.then(|| arm_contact_planes(vertices, endpoints, &planes));
+            // The turnover sets the width of every layer above it. A
+            // millimeter here displaces the entire outer silhouette. Prefer
+            // to distribute the correction onto adjoining shoulder faces.
+            // Weight only the choice among fully certified planes.
+            let turnover = face.map(|i| i / (COLUMNS + 1) == YOKE_ROWS);
             let evaluate = |work: &mut FaceFitWork,
                             source_filter: Option<SupportSource>|
              -> Result<FaceOutcome, RadialFitFailure> {
@@ -458,7 +479,7 @@ impl Round<'_> {
                     if !feasible {
                         continue;
                     }
-                    let cost = shifts.iter().map(|s| s * s).sum::<f32>();
+                    let cost = travel_cost(shifts, turnover);
                     if best.is_none_or(|(_, old)| cost < old) {
                         best = Some((shifts, cost));
                         winning_plane = (normal, plane, witness, is_arm);
@@ -595,9 +616,38 @@ impl Round<'_> {
     }
 }
 
+/// Prefer eight times less movement at the turnover, but only over the
+/// first cloth thickness. An unlimited preference can turn a large arm
+/// displacement into a spike in the neighboring row during a strike.
+fn travel_cost(shifts: [f32; 3], turnover: [bool; 3]) -> f32 {
+    const EDGE_WEIGHT: f32 = 8.0 * 8.0;
+    shifts
+        .into_iter()
+        .zip(turnover)
+        .map(|(shift, edge)| {
+            let squared = shift * shift;
+            if !edge {
+                squared
+            } else if shift <= THICKNESS {
+                squared * EDGE_WEIGHT
+            } else {
+                squared + (EDGE_WEIGHT - 1.0) * THICKNESS * THICKNESS
+            }
+        })
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turnover_preference_seats_the_edge_without_trading_for_a_strike_spike() {
+        let cost = |edge, shoulder| travel_cost([edge, shoulder, 0.0], [true, false, false]);
+        assert!(cost(0.002, 0.01) < cost(0.005, 0.0));
+        assert!(cost(0.04, 0.05) < cost(0.0, 0.24));
+        assert!(cost(THICKNESS, 0.0) < cost(THICKNESS + 0.001, 0.0));
+    }
 
     #[test]
     fn shared_points_keep_first_order_and_preserve_one_ulp_differences() {
