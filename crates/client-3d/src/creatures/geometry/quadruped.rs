@@ -389,7 +389,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 skin: l.cloth,
                 ..l.clone()
             };
-            biped_neck(&mut p.matte, 1.0, neck_slim(rider.v.woman), l.cloth);
+            biped_neck(&mut p.skin, 1.0, neck_slim(rider.v.woman), l.cloth);
             p.set_transform(
                 Affine3A::from_translation(Vec3::Y * 0.08)
                     * Affine3A::from_scale(Vec3::splat(1.1))

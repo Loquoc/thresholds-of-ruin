@@ -369,8 +369,10 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
     } else {
         face.lerp(Vec3::new(0.88, 0.45, 0.44), if fem { 0.2 } else { 0.05 })
     };
+    // Keep the sculpt and lids on the same skin finish. The eye pigments
+    // and hair stay in their own mesh, including during distance reduction.
     head.mesh(
-        &mut p.matte,
+        &mut p.skin,
         Vec3::new(-0.125, 0.0, -0.13)
             .min(EarAnatomy::default().center(-1.0) - EarAnatomy::default().radii),
         Vec3::new(0.125, 0.3, 0.14)
@@ -416,7 +418,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
                 Vec2::new(side * 0.079, 0.170),
             ];
             surface_stroke(
-                &mut p.matte,
+                &mut p.skin,
                 &under_eye,
                 0.0015,
                 &|at| torso_surface_frame(&head, at, true),
@@ -435,7 +437,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         }
     });
     surface_stroke(
-        &mut p.matte,
+        &mut p.skin,
         &mouth_path,
         if slack {
             0.009
@@ -901,12 +903,12 @@ fn fitted_eye(
         DARK,
     );
     eye_lid(
-        &mut p.matte,
+        &mut p.skin,
         eye,
         true,
         face.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12),
     );
-    eye_lid(&mut p.matte, eye, false, face * 0.98);
+    eye_lid(&mut p.skin, eye, false, face * 0.98);
     let mut line = Vec::new();
     let mut radii = Vec::new();
     for k in 0..=EyeSurface::COLUMNS {
@@ -1018,7 +1020,7 @@ pub(super) fn soft_eyes(
             0.0,
             Vec3::splat(1.6),
         );
-        p.matte.blob(
+        p.skin.blob(
             at + Vec3::new(0.0, size * 0.7, size * 0.1),
             Vec3::new(size * 1.45, size * 0.36, size * 0.7),
             1,
@@ -1036,6 +1038,15 @@ pub(super) fn soft_eyes(
             DARK * 2.0,
         );
     }
+}
+
+/// A headwear clearance ray can hit the skin, eye pigment or brow.
+#[cfg(test)]
+pub(super) fn face_support(look: &Look) -> Builder {
+    let mut parts = Parts::default();
+    human_face(&mut parts, look, true);
+    parts.skin.absorb(parts.matte);
+    parts.skin
 }
 
 #[cfg(test)]

@@ -60,8 +60,13 @@ impl Recipe {
         } = self.finish;
         let neck = if furry { l.cloth } else { l.skin };
         let slim = neck_slim(fem);
+        let neck_surface = if blocky || furry {
+            &mut p.matte
+        } else {
+            &mut p.skin
+        };
         if blocky || furry || cuirass {
-            p.matte.prism(
+            neck_surface.prism(
                 Vec3::Y * -0.03,
                 Vec3::Y * 0.08,
                 0.06 * b * slim,
@@ -71,7 +76,7 @@ impl Recipe {
                 0.0,
             );
         } else {
-            biped_neck_on_body(&mut p.matte, body, neck);
+            biped_neck_on_body(neck_surface, body, neck);
             if let Some(worn) = neck_band {
                 accessory_parts::neck_band_on_support(
                     p,
@@ -1068,9 +1073,10 @@ mod study_hood_tests {
         // on the stock model. Preserve the side lock, not its visible cut end.
         let origin = Vec3::new(0.067, 0.197, 0.4);
         let ray = Vec3::NEG_Z;
-        let foremost = head
-            .matte
-            .inner_surface(origin, ray)
+        let foremost = [&head.skin, &head.matte]
+            .into_iter()
+            .filter_map(|surface| surface.inner_surface(origin, ray))
+            .max_by(|a, b| a.z.total_cmp(&b.z))
             .expect("head under brow");
         let mut meshes = Assets::<Mesh>::default();
         let mut materials = Assets::<StandardMaterial>::default();
