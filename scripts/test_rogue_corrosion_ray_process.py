@@ -167,7 +167,8 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         path.write_text(toml_source(region), encoding="utf-8", newline="\n")
         validated = subprocess.run([self.bin / ("tor-scenario"+self.suffix), "validate", package], capture_output=True, text=True, timeout=30)
         self.assertEqual(validated.returncode,0,validated.stdout+validated.stderr)
-        server = self.server("--checkpoint-interval",4096,scenario=package,wizard=True,seed=42)
+        # Seed 20: under owner-keyed rules draws (scripts/rules_draws.py) this sample reaches the ray.
+        server = self.server("--checkpoint-interval",4096,scenario=package,wizard=True,seed=20)
         observer, initial_dragon = self.client(WIZARD_TOKEN,observe=True,actor=3)
         rows = observation(initial_dragon)["visible_actors"]
         target_rows = [row for row in rows if row["name"]=="Warrior"]
@@ -230,7 +231,8 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         validated = subprocess.run([self.bin / ("tor-scenario"+self.suffix), "validate", package],
                                    capture_output=True, text=True, timeout=30)
         self.assertEqual(validated.returncode, 0, validated.stdout+validated.stderr)
-        server = self.server("--checkpoint-interval",1,scenario=package,wizard=True,seed=42)
+        # Seed 20: under owner-keyed rules draws (scripts/rules_draws.py) this sample reaches the ray.
+        server = self.server("--checkpoint-interval",1,scenario=package,wizard=True,seed=20)
         observer, initial = self.client(WIZARD_TOKEN,observe=True,actor=3)
         view = observation(initial)
         self.assertEqual([r["position"] for r in view["visible_actors"] if r["name"] == "Warrior"],

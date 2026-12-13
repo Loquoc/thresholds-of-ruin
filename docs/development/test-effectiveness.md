@@ -2997,6 +2997,29 @@ Process tests that predicted exact rolls from a seed whose first SplitMix word
 was zero now find their anchor seed with an independent Python oracle
 (`scripts/rules_draws.py`). Rust and Python check the same known stream starts.
 
+More than twenty process tests were stale in the same way. Each one asserts a
+fixed sample that only its old seed produced: a strike that lands, a scout that
+lives long enough to interrupt, or a search that reveals a door in time. Each
+was re-anchored without weakening the contract it checks:
+
+- Most samples moved to a new fixed seed found by running the unchanged test
+  over a range of seeds. This covers the bot policy, ASCII message, playable,
+  corrosion, wraith, technique, chill, vampire, utility-potion and creature
+  inspection tests. Shared helpers gained a seed argument, so sibling tests
+  keep their existing seeds.
+- A flytrap escalation test assumed the hold began on the first sample. It now
+  measures escalation from the first sample that shows a hold.
+- The restoration test required exactly two retained Strength losses from one
+  rattlesnake fight. No seed from 1 to 300 also gave one resisted bite and one
+  absorbed blow that still delivered venom. The test now uses seed 17, which
+  retains one loss and meets every other witness, and still requires that the
+  retained loss equal the unresisted payloads. Unit tests in
+  `crates/simulation/src/creatures/derive.rs` witness that repeated losses
+  accumulate.
+
+None of these failures exposed a production defect. Count them as stale tests,
+one root cause.
+
 The conversion moved each draw site to store its owner's state immediately
 after drawing. No test showed that the old code repeated a roll, so this is
 recorded as a hardening, not a defect. Tests that compare draw state before and

@@ -53,6 +53,11 @@ def headless_combat_boundary(test, intention=None):
     return stopped
 
 
+# Seed 16: under owner-keyed rules draws (scripts/rules_draws.py) the ruin scout
+# survives long enough to interrupt the player's suspended attack.
+SCOUT_SEED = 16
+
+
 class AsciiMessageProcesses(ProcessTestCase):
     graphical = True
 
@@ -201,7 +206,7 @@ class AsciiMessageProcesses(ProcessTestCase):
     def test_headless_drink_replacement_records_authoritative_work_facts(self):
         # Wire ownership only. The unchanged native test below owns menu input
         # and the single combined message; this is not its headless substitute.
-        self.server(scenario=self.combat_package(healing_potion=True))
+        self.server(scenario=self.combat_package(healing_potion=True), seed=SCOUT_SEED)
         wire = []
         relay = StreamRelay(self.address, on_server_message=wire.append)
         self.addCleanup(relay.close)
@@ -281,7 +286,7 @@ class AsciiMessageProcesses(ProcessTestCase):
         self.assertNotIn(label, finished["action_hint"] or "")
 
     def test_paused_action_hud_and_help_agree_and_resume_same_attack(self):
-        self.server(scenario=self.combat_package())
+        self.server(scenario=self.combat_package(), seed=SCOUT_SEED)
         wire = []
         relay = StreamRelay(self.address, on_server_message=wire.append)
         self.addCleanup(relay.close)
@@ -332,7 +337,7 @@ class AsciiMessageProcesses(ProcessTestCase):
         self.assertTrue({"resolved", "paused"}.intersection(phases), phases)
 
     def test_drinking_replaces_a_suspended_attack_in_one_message(self):
-        self.server(scenario=self.combat_package(healing_potion=True))
+        self.server(scenario=self.combat_package(healing_potion=True), seed=SCOUT_SEED)
         wire = []
         relay = StreamRelay(self.address, on_server_message=wire.append)
         self.addCleanup(relay.close)

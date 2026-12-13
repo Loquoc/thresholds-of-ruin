@@ -168,8 +168,8 @@ class RogueTechniquesProcesses(ProcessTestCase):
         self.assertNotEqual(underfoot(current["state"])["key"], before)
         return current, target
 
-    def apply_first_technique(self, character, selection, identity):
-        self.server(scenario=fixed_walkthrough_package(self), seed=42, character=character)
+    def apply_first_technique(self, character, selection, identity, *, seed=42):
+        self.server(scenario=fixed_walkthrough_package(self), seed=seed, character=character)
         # Current observations and transient events are asserted, not map memory.
         player, _ = self.client(actor=character, omit_memory=True, compact_background=True)
         foe_names = self.assert_first_floor_population(character)
@@ -217,8 +217,10 @@ class RogueTechniquesProcesses(ProcessTestCase):
         self.apply_first_technique(1, "talent rattling_blow", "rattling_blow")
 
     def test_mage_first_cold_lance_applies_to_an_ordinary_visible_foe(self):
+        # Seed 1: the Mage's owner-keyed draws (scripts/rules_draws.py) leave
+        # solid ground under the first lance; seed 42 does not.
         current = self.apply_first_technique(2,
-            "talent evocation_initiate form spark_lance_cold", "spark_lance_cold")
+            "talent evocation_initiate form spark_lance_cold", "spark_lance_cold", seed=1)
         self.assertNotIn("spark_lance_fire", content_ids(combat(current)["own_stats"]["abilities"]))
 
     def test_bind_wounds_heals_combat_injury_spends_one_bandage_and_obeys_cooldown(self):
