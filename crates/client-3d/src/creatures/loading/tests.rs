@@ -500,13 +500,21 @@ fn repeated_preparation_reuses_sources_but_keeps_deforming_meshes_private() {
         let root = world.spawn_empty().id();
         let rig = prepared.install(&mut world, root);
         let head = rig.joint(J::Head).unwrap();
-        let mesh = world
+        // Installation walks a hash map. Skin and eye meshes can arrive in
+        // either order, so compare every material and source as a pair.
+        let mut surfaces: Vec<_> = world
             .get::<Children>(head)
             .unwrap()
             .iter()
-            .find_map(|e| world.get::<Mesh3d>(e))
-            .unwrap();
-        source_meshes.push(mesh.0.id());
+            .filter_map(|e| {
+                let mesh = world.get::<Mesh3d>(e)?;
+                let material = world.get::<MeshMaterial3d<StandardMaterial>>(e).unwrap();
+                Some((material.0.id(), mesh.0.id()))
+            })
+            .collect();
+        assert!(surfaces.len() >= 2, "expected multiple head surfaces");
+        surfaces.sort_unstable();
+        source_meshes.push(surfaces);
         // The robe helper exposes its handle through the same remapper used by
         // transfer; the last mesh here is not assumed to be the robe.
         let mut robe_ids = Vec::new();
