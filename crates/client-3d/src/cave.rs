@@ -4851,6 +4851,8 @@ impl Builder {
             vec![[0.0f32, 0.5]; count]
         };
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, mix_uvs);
+        // Keep full precision through smoothing and preserve both UV channels for cutaways and blends.
+        mesh.compress_normals().expect("rock normals are float3");
         Some(mesh)
     }
 }

@@ -124,6 +124,70 @@ fn only_noise_and_lighting_specialize_the_general_cave_shader() {
     }
 }
 
+fn decode_terrain_normal([x, y]: [i16; 2]) -> Vec3 {
+    bevy::mesh::octahedral_decode_signed(
+        Vec2::new(f32::from(x), f32::from(y)) / f32::from(i16::MAX),
+    )
+}
+
+fn terrain_normals(mesh: &Mesh) -> impl Iterator<Item = Vec3> + '_ {
+    let Some(VertexAttributeValues::Snorm16x2(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+    else {
+        panic!("expected packed terrain normals");
+    };
+    normals.iter().copied().map(decode_terrain_normal)
+}
+
+#[test]
+fn packed_terrain_normals_preserve_smoothed_slants_and_upload_stride() {
+    use bevy::mesh::{MeshAttributeCompressionFlags, MeshVertexBufferLayouts};
+
+    for mixed in [false, true] {
+        let mut rock = if mixed {
+            Builder::mixed()
+        } else {
+            Builder::default()
+        };
+        // Only the origin is shared. The slope crosses into the negative-Z hemisphere.
+        let a = Vec3::new(1.0, 1.0, 0.0);
+        let b = Vec3::new(1.2, -0.3, 2.0);
+        rock.tri_colored([Vec3::ZERO, Vec3::X, Vec3::Y], [Vec3::ONE; 3]);
+        rock.tri_colored_mixed([Vec3::ZERO, a, b], [Vec3::ONE; 3], [[0.2, 0.4]; 3]);
+        let slope = a.cross(b).normalize();
+        let blend = (Vec3::Z + slope).normalize();
+        let weight = 0.62;
+        let expected = [
+            Vec3::Z.lerp(blend, weight).normalize(),
+            Vec3::Z,
+            Vec3::Z,
+            slope.lerp(blend, weight).normalize(),
+            slope,
+            slope,
+        ];
+        let mesh = rock.finish_smoothed(weight).unwrap();
+        let layout = mesh.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default());
+        assert!(layout
+            .0
+            .get_attribute_compression()
+            .contains(MeshAttributeCompressionFlags::COMPRESS_NORMAL));
+
+        // Read Bevy's actual interleaved upload. The normal follows the 12-byte position.
+        let bytes = mesh.create_packed_vertex_buffer_data();
+        assert_eq!(bytes.len(), expected.len() * 48);
+        for (vertex, normal) in bytes.as_chunks::<48>().0.iter().zip(expected) {
+            let packed = [
+                i16::from_ne_bytes([vertex[12], vertex[13]]),
+                i16::from_ne_bytes([vertex[14], vertex[15]]),
+            ];
+            let decoded = decode_terrain_normal(packed);
+            assert!(
+                decoded.distance(normal) < 1e-4,
+                "mixed={mixed} {decoded:?} vs {normal:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
     for mixed in [false, true] {
@@ -145,14 +209,11 @@ fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
             [Vec3::X, Vec3::ZERO, Vec3::Z],
             [Vec3::ONE, Vec3::Z, Vec3::Y],
         );
+        let expected_normals = rock.normals.clone();
         let corners = [
             (
                 Mesh::ATTRIBUTE_POSITION,
                 VertexAttributeValues::Float32x3(rock.positions.clone()),
-            ),
-            (
-                Mesh::ATTRIBUTE_NORMAL,
-                VertexAttributeValues::Float32x3(rock.normals.clone()),
             ),
             (
                 Mesh::ATTRIBUTE_COLOR,
@@ -172,6 +233,7 @@ fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
             ),
         ];
         let mesh = rock.finish().unwrap();
+        assert!(terrain_normals(&mesh).eq(expected_normals.into_iter().map(Vec3::from_array)));
         assert_eq!(
             mesh.primitive_topology(),
             bevy::mesh::PrimitiveTopology::TriangleList
@@ -692,13 +754,9 @@ fn losing_sight_of_an_unlit_open_cell_rebuilds_adjacent_support_at_chunk_edge() 
     else {
         panic!("expected a coverage attribute");
     };
-    let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
-    else {
-        panic!("expected geometric normals");
-    };
     let top = colors
         .iter()
-        .zip(normals)
+        .zip(terrain_normals(&mesh))
         .filter(|(_, n)| n[1] > 0.9)
         .collect::<Vec<_>>();
     assert!(!top.is_empty());
@@ -2130,13 +2188,9 @@ fn unobserved_inferred_faces_tag_neutrally_and_suppress_reliefs() {
     let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
         panic!("expected UV_0 owner attribute");
     };
-    let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
-    else {
-        panic!("expected normals");
-    };
     let mut observed_top = 0usize;
     let mut inferred_sides = 0usize;
-    for (uv, n) in uvs.iter().zip(normals.iter()) {
+    for (uv, n) in uvs.iter().zip(terrain_normals(mesh)) {
         let tag_y = uv[1] - (uv[1] + 0.015625).floor();
         if n[1] > 0.9 {
             observed_top += 1;
