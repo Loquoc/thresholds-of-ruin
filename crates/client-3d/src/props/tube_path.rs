@@ -35,10 +35,35 @@ impl Cubic {
         (Self([a, ab, abc, middle]), Self([middle, bcd, cd, d]))
     }
     fn at(self, t: f32) -> Vec3 {
+        #[cfg(test)]
+        tests::EVALUATIONS.with(|n| n.set(n.get() + 1));
         let [a, b, c, d] = self.0;
         let u = 1.0 - t;
         a * u * u * u + b * 3.0 * u * u * t + c * 3.0 * u * t * t + d * t * t * t
     }
+    fn paint_span(self) -> f32 {
+        // A cubic's derivative blends three times its control edges. If
+        // each edge is at most 2.5 spans long, each eighth of the curve
+        // covers at most 7.5/8 of a span. Restrict the shortcut to local
+        // model coordinates so rounding stays well inside that margin.
+        let [a, b, c, d] = self.0;
+        if a.abs().max_element() <= 64.0
+            && [b - a, c - b, d - c]
+                .into_iter()
+                .all(|edge| edge.length_squared() <= (2.5 * PAINT_SPAN).powi(2))
+        {
+            return PAINT_SPAN;
+        }
+        let mut previous = self.at(0.0);
+        let mut span = PAINT_SPAN;
+        for k in 1..=8 {
+            let point = self.at(k as f32 / 8.0);
+            span = span.max(previous.distance(point));
+            previous = point;
+        }
+        span
+    }
+
     fn flat(self, radius: f32, paint_span: f32) -> bool {
         let [a, b, c, d] = self.0;
         let chord = d - a;
@@ -100,17 +125,10 @@ pub(super) fn sample(path: &[Vec3], radii: &[Vec2], curved: bool) -> Vec<Sample>
     for i in 0..path.len() - 1 {
         if curved {
             let curve = Cubic::span(path, i);
-            let legacy_span = (0..8)
-                .map(|k| {
-                    curve
-                        .at(k as f32 / 8.0)
-                        .distance(curve.at((k + 1) as f32 / 8.0))
-                })
-                .fold(0.0_f32, f32::max);
             subdivide(
                 curve,
                 [radii[i], radii[i + 1]],
-                PAINT_SPAN.max(legacy_span),
+                curve.paint_span(),
                 0,
                 &mut out,
             );
@@ -148,6 +166,46 @@ pub(super) fn sides(authored: usize, multiplier: usize, radius: f32, curved: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paint_spacing_matches_eight_chords_without_repeating_evaluations() {
+        for (origin, span, limit) in [
+            (Vec3::ZERO, 0.0025, 0),
+            (Vec3::Y, 0.03, 0),
+            (Vec3::ZERO, 0.12, 9),
+            (Vec3::ZERO, 0.6, 9),
+            // At large coordinates rounding can dominate short chords.
+            (Vec3::splat(131072.0), 0.03, 9),
+        ] {
+            let path = [origin, origin + Vec3::X * span];
+            let radii = [Vec2::splat(0.0012), Vec2::splat(0.003)];
+            let curve = Cubic::span(&path, 0);
+            let spacing = (0..8)
+                .map(|i| {
+                    curve
+                        .at(i as f32 / 8.0)
+                        .distance(curve.at((i + 1) as f32 / 8.0))
+                })
+                .fold(PAINT_SPAN, f32::max);
+            let mut reference = Vec::new();
+            subdivide(curve, radii, spacing, 0, &mut reference);
+
+            EVALUATIONS.with(|n| n.set(0));
+            let actual = sample(&path, &radii, true);
+            assert_eq!(actual.len(), reference.len() + 1);
+            for (got, expected) in actual.iter().zip(&reference) {
+                assert_eq!(got.center, expected.center);
+                assert_eq!(got.radius, expected.radius);
+                assert_eq!(got.tangent, expected.tangent);
+            }
+            let count = EVALUATIONS.with(|n| n.get());
+            assert!(count <= limit, "{count} evaluations for span {span}");
+        }
+    }
+
+    std::thread_local! {
+        pub(super) static EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     #[test]
     fn curved_samples_preserve_knots_radii_and_both_s_bend_lobes() {
