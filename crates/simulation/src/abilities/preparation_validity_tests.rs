@@ -232,6 +232,143 @@ fn a_later_clock_reuses_only_before_the_next_creature_change() {
     );
 }
 
+/// An awareness record for `observer` with a detected contact on `subject`,
+/// an alert at the subject and pending aggravation: everything awareness can
+/// hold, unlike the default.
+fn rich_awareness(game: &Game, observer: ActorId, subject: ActorId) -> crate::awareness::Awareness {
+    let at = |id: ActorId| serde_json::to_value(game.actors[&id].location).unwrap();
+    serde_json::from_value(serde_json::json!({
+        "contacts": [{
+            "subject": subject,
+            "observer_at": at(observer),
+            "source_at": at(subject),
+            "detected": true,
+            "lair_adjacent": true,
+        }],
+        "alert": {"location": at(subject), "expires": game.tick + 1_000},
+        "period": 7,
+        "elapsed": 3,
+        "pending": 2,
+    }))
+    .unwrap()
+}
+
+/// Reuse across awareness-only publications is sound only while the
+/// eligible check never reads awareness. Empty or rich awareness on either
+/// party must leave every canonical answer unchanged.
+#[test]
+fn the_eligible_check_never_reads_awareness() {
+    let available = game();
+    let mut out_of_reach = available.clone();
+    let far = walkable_away_from(&out_of_reach, out_of_reach.actors[&OWNER].location);
+    out_of_reach.actors.get_mut(&TARGET).unwrap().location = far;
+    let mut projected = available.clone();
+    injure(&mut projected, OWNER);
+    injure(&mut projected, TARGET);
+    projected.tick += 1;
+    let mut unfunded = available.clone();
+    unfunded.actors.get_mut(&OWNER).unwrap().combat = None;
+    let states = [
+        ("available", available),
+        ("out of reach", out_of_reach),
+        ("projected creatures", projected),
+        ("owner without a creature", unfunded),
+    ];
+    let mut answers = std::collections::BTreeSet::new();
+    for (name, state) in states {
+        let canonical = |game: &Game| {
+            let preparation = game.preparation(OWNER).expect("pending work");
+            game.preparation_availability(preparation, None)
+        };
+        let expected = canonical(&state);
+        answers.insert(format!("{expected:?}"));
+        for party in [OWNER, TARGET] {
+            let other = if party == OWNER { TARGET } else { OWNER };
+            for rich in [false, true] {
+                let mut game = state.clone();
+                let awareness = if rich {
+                    rich_awareness(&game, party, other)
+                } else {
+                    Default::default()
+                };
+                *game.actors.awareness_mut(&party).unwrap() = awareness;
+                assert_eq!(canonical(&game), expected, "{name}: {party:?} rich {rich}");
+            }
+        }
+    }
+    assert_eq!(
+        answers.len(),
+        3,
+        "available, out of reach and unavailable: {answers:?}"
+    );
+}
+
+/// The span is taken beside the projection it describes.
+#[test]
+fn the_projection_span_follows_the_creature_and_its_engagement() {
+    let mut game = game();
+    // Late enough that an engagement deadline can fall before the change.
+    game.tick += game
+        .creature(OWNER)
+        .unwrap()
+        .derived()
+        .behavior
+        .memory_ticks;
+    for id in [OWNER, TARGET] {
+        game.settle_actor_time(id).unwrap();
+    }
+    assert_eq!(
+        game.creature_projection_span(TARGET),
+        crate::actor_creatures::ProjectionSpan::Always,
+        "an uninjured creature needs no active time"
+    );
+    injure(&mut game, OWNER);
+    let owner = &game.actors[&OWNER];
+    let since = owner.active_since;
+    let change = since
+        + owner
+            .combat
+            .as_ref()
+            .unwrap()
+            .creature()
+            .next_change_in()
+            .unwrap();
+    assert_eq!(
+        game.creature_projection_span(OWNER),
+        crate::actor_creatures::ProjectionSpan::Within { since, end: change }
+    );
+    let deadline = change - 1;
+    let memory = owner
+        .combat
+        .as_ref()
+        .unwrap()
+        .creature()
+        .derived()
+        .behavior
+        .memory_ticks;
+    let location = owner.location;
+    game.actors.get_mut(&OWNER).unwrap().behavior.engagement = Some(crate::behavior::Engagement {
+        reference: crate::perception::ActorReferenceKind::Creature,
+        target: TARGET,
+        location,
+        last_seen: deadline - memory,
+    });
+    assert_eq!(game.actors[&OWNER].engagement_deadline(), Some(deadline));
+    assert_eq!(
+        game.creature_projection_span(OWNER),
+        crate::actor_creatures::ProjectionSpan::Within {
+            since,
+            end: deadline
+        }
+    );
+    game.tick = deadline;
+    assert_eq!(
+        game.creature_projection_span(OWNER),
+        crate::actor_creatures::ProjectionSpan::AtClock,
+        "a clock past the span proves only itself"
+    );
+}
+
 /// An entry checked after an unsettled change point proves only that clock:
 /// the same record at an earlier clock still projects the old creature.
 #[test]

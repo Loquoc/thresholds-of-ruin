@@ -671,7 +671,12 @@ inside: a change can pass unsettled. A clock inside the span matches; a
 creature that needs no active time matches at any clock, and one that does but
 schedules no change only at the recorded clock. Contextual recovery reads sensed hostility at the
 projection's endpoint, so it matches only exact stamps and clocks. A relaxed
-match renews its entry with the current stamps and the stored intervals.
+match renews its entry with the current stamps and the stored spans.
+`Game::creature_projection_span` takes the span beside `Game::creature`, the
+projection it describes, and settlement splits time at the same engagement
+deadline, so a new time input meets both. A test replaces either party's
+awareness, empty or populated, and requires every canonical answer to stay the
+same; it fails if the check starts reading awareness.
 
 A tick can run several preparation passes, and most owners are waiting on work
 that nothing has touched since the previous pass. At the end of a pass the game

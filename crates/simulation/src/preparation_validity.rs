@@ -36,7 +36,8 @@
 //! - **Awareness-only republication.** A party whose stamp changed still
 //!   matches when its substance stamp did not: only awareness edits, which
 //!   the check never reads, followed. Listeners republish awareness on most
-//!   commands.
+//!   commands. A test replaces either party's awareness, empty or populated,
+//!   and requires every canonical answer to stay the same.
 //! - **Other clocks.** The check reads clocks only through the time
 //!   projection of each party's creature: liveness, build epoch, derived
 //!   abilities and a held cost's funding. These change only at the
@@ -45,7 +46,9 @@
 //!   of the two projects the same facts. A change can pass unsettled, so an
 //!   entry keeps that span only when its own clock lies inside it. A
 //!   creature that needs no active time is never projected; one that does
-//!   but schedules no change proves only its recorded clock.
+//!   but schedules no change proves only its recorded clock. The span is
+//!   [`Game::creature_projection_span`], kept beside the projection it
+//!   describes, and settlement splits at the same engagement deadline.
 //!
 //! Contextual recovery reads sensed hostility at the projection's endpoint,
 //! so that work matches only exact stamps and clocks. A relaxed match
@@ -80,11 +83,12 @@
 //! publication, and it is dropped when the next pass begins. It never shares
 //! the actor table across the writes of a pass.
 use crate::abilities::Plan;
+use crate::actor_creatures::ProjectionSpan;
 use crate::affected_observers::ChangeBase;
 use crate::combat::Preparation;
 use crate::mutation::MutationStamp;
 use crate::observation::{ActorSceneWitness, SceneWitness};
-use crate::{Actor, ActorId, Game, ItemId};
+use crate::{ActorId, Game, ItemId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 use tor_world::{CacheCell, Shared, SharedIdentity, World};
@@ -102,25 +106,10 @@ struct Party {
     substance: MutationStamp,
     clock: u64,
     /// Clocks at which this record projects the same creature facts. Only
-    /// a stored entry's interval is consulted; a fresh witness leaves it
+    /// a stored entry's span is consulted; a fresh witness leaves it
     /// unproven until it is stored.
-    stable: Stability,
+    stable: ProjectionSpan,
     frozen: bool,
-}
-
-/// How far a record's time projection keeps every creature fact the
-/// eligible check reads: liveness, build epoch, derived abilities and the
-/// funding of a held cost.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stability {
-    /// The projection is the stored creature at every clock.
-    Always,
-    /// From the record's settlement until, not including, its next
-    /// creature change or engagement expiry. Only stored when the recorded
-    /// clock lies inside it.
-    Within { since: u64, end: u64 },
-    /// Only the recorded clock is proven.
-    AtClock,
 }
 
 impl Party {
@@ -133,14 +122,7 @@ impl Party {
         }
         let same_record =
             self.stamp == later.stamp || (relaxed && self.substance == later.substance);
-        same_record
-            && (self.clock == later.clock
-                || (relaxed
-                    && match self.stable {
-                        Stability::Always => true,
-                        Stability::Within { since, end } => (since..end).contains(&later.clock),
-                        Stability::AtClock => false,
-                    }))
+        same_record && (self.clock == later.clock || (relaxed && self.stable.proves(later.clock)))
     }
 }
 
@@ -193,41 +175,6 @@ impl Entry {
         self.witness.matches(witness)
             && self.world.matches(&game.world)
             && std::ptr::eq(self.content.as_ptr(), std::sync::Arc::as_ptr(&game.content))
-    }
-}
-
-impl Actor {
-    /// See [`Stability`]. A creature that needs no active time is borrowed
-    /// unprojected; otherwise its next change bounds the interval, and so
-    /// does a personal engagement whose expiry splits the projection. A
-    /// `clock` outside the interval, past an unsettled change, proves only
-    /// itself.
-    fn projection_stability(&self, clock: u64) -> Stability {
-        let Some(combat) = self.combat.as_ref() else {
-            return Stability::Always;
-        };
-        let creature = combat.creature();
-        if !creature.needs_active_time() {
-            return Stability::Always;
-        }
-        let Some(change) = creature
-            .next_change_in()
-            .and_then(|ticks| self.active_since.checked_add(ticks))
-        else {
-            return Stability::AtClock;
-        };
-        let expiry = self.behavior.engagement.map(|entry| {
-            entry
-                .last_seen
-                .saturating_add(creature.derived().behavior.memory_ticks)
-        });
-        let since = self.active_since;
-        let end = expiry.map_or(change, |expiry| change.min(expiry));
-        if (since..end).contains(&clock) {
-            Stability::Within { since, end }
-        } else {
-            Stability::AtClock
-        }
     }
 }
 
@@ -339,9 +286,7 @@ impl Game {
         }
         let mut witness = witness;
         for party in [&mut witness.owner, &mut witness.target.1] {
-            if let Some(actor) = self.actors.get(&party.id) {
-                party.stable = actor.projection_stability(party.clock);
-            }
+            party.stable = self.creature_projection_span(party.id);
         }
         self.store_preparation_validity(
             owner,
@@ -419,7 +364,7 @@ impl Game {
                 id,
                 stamp: self.actors.mutation_stamp(&id)?,
                 substance: self.actors.substance_stamp(&id)?,
-                stable: Stability::AtClock,
+                stable: ProjectionSpan::AtClock,
                 clock: self.actor_clock(id),
                 frozen: self.actor_frozen(id),
             })
@@ -546,11 +491,12 @@ fn actor_contextual_health_recovery(actor: &crate::Actor) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Party, Stability};
+    use super::Party;
+    use crate::actor_creatures::ProjectionSpan;
     use crate::mutation::fresh_stamp;
     use crate::ActorId;
 
-    fn party(stable: Stability) -> Party {
+    fn party(stable: ProjectionSpan) -> Party {
         let stamp = fresh_stamp();
         Party {
             id: ActorId(1),
@@ -571,14 +517,14 @@ mod tests {
 
     #[test]
     fn each_stability_proves_its_own_clocks() {
-        let within = party(Stability::Within { since: 5, end: 20 });
+        let within = party(ProjectionSpan::Within { since: 5, end: 20 });
         let cases = [
             (
-                party(Stability::AtClock),
+                party(ProjectionSpan::AtClock),
                 vec![(10, true), (11, false), (9, false)],
             ),
             (
-                party(Stability::Always),
+                party(ProjectionSpan::Always),
                 vec![(0, true), (10, true), (1_000, true)],
             ),
             (
@@ -606,7 +552,7 @@ mod tests {
 
     #[test]
     fn only_a_relaxed_match_accepts_the_same_substance() {
-        let stored = party(Stability::Always);
+        let stored = party(ProjectionSpan::Always);
         let aware = Party {
             stamp: fresh_stamp(),
             ..stored.clone()
