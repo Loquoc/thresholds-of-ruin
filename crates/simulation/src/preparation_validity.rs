@@ -63,10 +63,7 @@
 //! has changed since that pass ended:
 //!
 //! - owner and target records, and the carried weapon: neither actor is
-//!   published by the actor ledger other than by awareness-only edits, nor
-//!   carries a changed item. The check never reads awareness, and such an
-//!   edit moves no body, so other actors' awareness-only edits change no
-//!   region either;
+//!   published by the actor ledger, nor carries a changed item;
 //! - clocks and frozen bits: the tick is unchanged and the target not frozen
 //!   (a frozen target is never available, so it was not frozen then either);
 //! - the owner's eye scene, contact endpoints and diagonal occupancy: no
@@ -446,9 +443,7 @@ impl Game {
     }
 
     fn preparation_owners_unaffected(&self, previous: &PreparationPass) -> BTreeSet<ActorId> {
-        // The eligible check never reads awareness, so awareness-only
-        // publications change nothing the skip depends on.
-        let Some(changes) = self.changes_since_base_ignoring_awareness(&previous.base) else {
+        let Some(changes) = self.changes_since_base(&previous.base, []) else {
             return BTreeSet::new();
         };
         let waiting = previous.unchanged.iter().copied().filter(|&owner| {
@@ -458,11 +453,7 @@ impl Game {
         // A changed owner, carrier or selection fails the footprint's own
         // stamp, body region or selection check.
         self.footprint_view()
-            .excluded_reading(
-                waiting,
-                &changes.regions,
-                crate::affected_observers::AwarenessReads::Ignored,
-            )
+            .excluded(waiting, &changes.regions)
             .iter()
             .collect()
     }

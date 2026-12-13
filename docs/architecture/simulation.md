@@ -685,12 +685,8 @@ owners whose visits changed nothing after the pass's last change. The next pass
 at the same tick and World skips such an owner when its target and both
 footprints are outside everything changed since that base, neither party has
 contextual health recovery, the owner is not displaced and the target is not
-frozen. Awareness-only publications count as no change there: the check never
-reads awareness, such an edit moves no body, and the owner's footprint matches
-by substance stamp. Each actor change in the mutation ledger records whether
-every edit it composes was awareness-only. The record holds cursors only,
-never the actor table, and is dropped at the next pass start, so it never
-makes a later write copy actors. Debug builds
+frozen. The record holds cursors only, never the actor table, and is dropped at
+the next pass start, so it never makes a later write copy actors. Debug builds
 replay every skipped visit on a copy and assert that it changes nothing. In the
 `active-mobs` benchmark this skips 69% of owner visits and cuts the preparation
 pass's instructions by 16%.

@@ -287,7 +287,6 @@ fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
     let stamp = game.actors.mutation_stamp(&a).unwrap();
     let footprint = |ids: &[u64]| Footprint {
         stamp,
-        substance: stamp,
         selected: false,
         regions: Arc::new(regions(ids)),
     };
@@ -306,7 +305,6 @@ fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
         a,
         Footprint {
             stamp: renewed,
-            substance: renewed,
             selected: true,
             regions: Arc::new(regions(&[1, 2])),
         },

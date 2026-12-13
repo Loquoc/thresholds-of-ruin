@@ -21,16 +21,10 @@ type PerceivedBodies = Vec<(ActorId, BodyCells)>;
 pub(crate) struct ActorMutation {
     /// `None` when the actor did not exist before.
     pub(crate) before: Option<BodyPlacement>,
-    /// Whether every publication in the interval was an awareness-only edit
-    /// (see [`ActorStore::awareness_mut`]): the record changed nothing else.
-    pub(crate) awareness_only: bool,
 }
 impl MutationChange for ActorMutation {
-    /// The earliest placement is the interval's start; the interval is
-    /// awareness-only when each of its publications is.
-    fn append(&mut self, later: &Self) {
-        self.awareness_only &= later.awareness_only;
-    }
+    /// The earliest placement is the interval's start.
+    fn append(&mut self, _later: &Self) {}
 }
 
 /// Where an actor's body stands.
@@ -407,14 +401,7 @@ impl ActorStore {
         let mut guised_owners = BTreeSet::new();
         let mut hallucination_clocks = BTreeSet::new();
         for (&id, actor) in &entries {
-            mutations.publish(
-                id,
-                ActorMutation {
-                    before: None,
-                    awareness_only: false,
-                },
-                true,
-            );
+            mutations.publish(id, ActorMutation { before: None }, true);
             add_member(&mut regions, actor.location.region, id);
             if actor.guise.appearance().is_some() {
                 guised_owners.insert(id);
@@ -756,14 +743,7 @@ impl ActorStore {
         }
         self.bodies.get_mut().dirty.insert(id);
         let before = old.as_ref().map(BodyPlacement::of);
-        self.mutations.publish(
-            id,
-            ActorMutation {
-                before,
-                awareness_only: false,
-            },
-            true,
-        );
+        self.mutations.publish(id, ActorMutation { before }, true);
         old
     }
 
@@ -793,14 +773,7 @@ impl ActorStore {
         }
         self.bodies.get_mut().dirty.insert(*id);
         let before = Some(BodyPlacement::of(&old));
-        self.mutations.publish(
-            *id,
-            ActorMutation {
-                before,
-                awareness_only: false,
-            },
-            false,
-        );
+        self.mutations.publish(*id, ActorMutation { before }, false);
         Some(old)
     }
 
@@ -952,14 +925,8 @@ impl Drop for ActorEdit<'_> {
             body: self.before_visibility.body.clone(),
         });
         let previous = self.mutations.stamp(&self.id);
-        self.mutations.publish(
-            self.id,
-            ActorMutation {
-                before,
-                awareness_only: self.awareness_only,
-            },
-            true,
-        );
+        self.mutations
+            .publish(self.id, ActorMutation { before }, true);
         if !self.awareness_only {
             *self.actor.substance = None;
         } else if self.actor.substance.is_none() {

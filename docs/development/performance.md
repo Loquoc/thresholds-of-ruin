@@ -2878,6 +2878,18 @@ across ticks would cover little: 119 passes and 9,700 owner visits followed a
 pass at an earlier tick, against 3,158 passes and 62,145 visits at the same
 tick.
 
+Letting awareness-only publications keep the same-tick owner skip was tried and
+not adopted. Each actor change in the mutation ledger recorded whether all its
+edits were awareness-only. The skip then ignored those actors and matched the
+owner's footprint by substance stamp. It was correct: every debug test replays
+each skipped visit, and six mutants of it were caught. But it skipped only 106
+more of 301,509 owner visits. Body-cell resolutions fell from 525,787 to
+509,787 and timings were within noise (workload p50 +0.8%). Awareness edits
+mostly land at command commits, where the tick changes, so the same-tick skip
+rarely meets them. A ledger flag, a second footprint stamp and parallel
+awareness-ignoring APIs were not worth that. The attempt is commit `88c725e`,
+reverted.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a
