@@ -1954,6 +1954,11 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(report["over_30hz"], report["over_60hz"])
         self.assertLessEqual(report["over_60hz"], report["frames"])
         self.assertEqual(report["over_30hz"] > 0, report["max_ms"] > 1000 / 30)
+        uploads = report["asset_work"]
+        self.assertGreater(uploads["in_place_meshes"], 0, "the live crowd must reuse animated buffers")
+        self.assertLessEqual(uploads["in_place_meshes"], uploads["mesh_count"])
+        self.assertGreater(uploads["reused_index_bytes"], 0)
+        self.assertLessEqual(uploads["reused_index_bytes"], uploads["index_bytes"])
         stages = report["pipeline_ms"]
         self.assertLessEqual(stages["window_prepare"]["max_ms"], stages["views"]["max_ms"])
         self.assertEqual(set(stages), {

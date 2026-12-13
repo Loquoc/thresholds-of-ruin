@@ -4913,6 +4913,7 @@ name = "tor-client-3d"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bytemuck",
  "fontdue",
  "image",
  "serde",

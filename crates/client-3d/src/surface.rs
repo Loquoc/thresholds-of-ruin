@@ -23,6 +23,7 @@ use bevy::{
 use std::collections::HashMap;
 
 pub(crate) mod brocade;
+pub(crate) mod stream;
 mod uniform;
 pub use uniform::SurfaceParams;
 
@@ -468,6 +469,7 @@ fn embedded_material_shaders_resolve_engine_imports() {
 impl Plugin for ProceduralMaterialPlugin {
     fn build(&self, app: &mut App) {
         register_shaders(app);
+        stream::install(app);
         app.add_plugins((
             MaterialPlugin::<crate::cave::CaveMaterial>::default(),
             MaterialPlugin::<ModelMaterial>::default(),

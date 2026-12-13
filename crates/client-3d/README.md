@@ -289,8 +289,12 @@ and stops it on exit. Other options:
   `asset_work` totals extracted mesh and image counts and raw vertex, index
   and image bytes over its reported frames. Divide by those frames for means.
   The data excludes padding and does not measure actual bus traffic.
-  `allocator_ms` brackets Bevy's mesh allocation and upload system within
-  `assets`. It includes scheduling gaps and can overlap other asset work.
+  `in_place_meshes` counts the subset of extracted meshes that rewrote
+  their resident vertices. `reused_index_bytes` counts the corresponding
+  index bytes already on the GPU, included in the raw `index_bytes` total.
+  `allocator_ms` brackets both in-place updates and Bevy's mesh allocation
+  and upload system within `assets`. It includes scheduling gaps and can
+  overlap other asset work.
   `frustum_creatures` reports the minimum/maximum distinct actors with generated
   body geometry in the sole active 3D camera over all timed frames. It excludes
   held props, decorations and deliberately oversized hair/cloth culling bounds.
@@ -410,7 +414,11 @@ Detailed models sample grain and weave at each vertex's original position,
 interpolated across the visible surface. The pattern follows moving parts,
 including skinned meshes. CPU-deformed hair and garments retain a three-float
 position per vertex (12 bytes on either profile). Rigid and skinned parts reuse
-their existing positions. Detail fades between 0.4 and 1 noise cell per pixel
+their existing positions. Deformed surfaces with unchanged indices, layout
+and vertex count can update their resident GPU vertex range directly.
+The renderer checks the current allocation on every update. New geometry,
+changes in topology and frames with an upload limit use Bevy's allocator.
+Detail fades between 0.4 and 1 noise cell per pixel
 to reduce shimmer. The diffuse profile skips this shader work.
 
 Live rigs use `lod=on` by default. The generation worker clusters vertices of

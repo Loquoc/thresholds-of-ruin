@@ -50,6 +50,8 @@ struct Payload {
     mesh_count: u64,
     vertex_bytes: u64,
     index_bytes: u64,
+    in_place_meshes: u64,
+    reused_index_bytes: u64,
     image_count: u64,
     image_bytes: u64,
 }
@@ -130,6 +132,11 @@ impl RenderClock {
         )
     }
 
+    pub(crate) fn record_in_place(&mut self, bytes: usize) {
+        self.payload.in_place_meshes += 1;
+        self.payload.reused_index_bytes += bytes as u64;
+    }
+
     pub(crate) fn mesh_count(&self) -> u64 {
         self.payload.mesh_count
     }
@@ -186,6 +193,7 @@ pub(crate) fn install(app: &mut App) {
             mark::<0>.before_ignore_deferred(S::ExtractCommands),
             allocator_start
                 .in_set(S::PrepareAssets)
+                .before_ignore_deferred(crate::surface::stream::UpdateVertices)
                 .before_ignore_deferred(allocate_and_free_meshes),
             allocator_end
                 .in_set(S::PrepareAssets)
@@ -240,6 +248,8 @@ impl Window {
                 self.totals.mesh_count += payload.mesh_count;
                 self.totals.vertex_bytes += payload.vertex_bytes;
                 self.totals.index_bytes += payload.index_bytes;
+                self.totals.in_place_meshes += payload.in_place_meshes;
+                self.totals.reused_index_bytes += payload.reused_index_bytes;
                 self.totals.image_count += payload.image_count;
                 self.totals.image_bytes += payload.image_bytes;
             }
@@ -254,6 +264,8 @@ impl Window {
         });
         serde_json::json!({
             "frames": self.allocator.len(), "allocator_ms": allocator,
+            "in_place_meshes": self.totals.in_place_meshes,
+            "reused_index_bytes": self.totals.reused_index_bytes,
             "mesh_count": self.totals.mesh_count, "vertex_bytes": self.totals.vertex_bytes,
             "index_bytes": self.totals.index_bytes, "image_count": self.totals.image_count,
             "image_bytes": self.totals.image_bytes,
@@ -301,6 +313,7 @@ mod tests {
         render.payload.add_mesh(&mesh);
         mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
         render.payload.add_mesh(&mesh);
+        render.record_in_place(6);
         clock.start = Some(at(48));
         clock.end = Some(at(49));
         assert!(render.frame_ms().is_none());
@@ -325,6 +338,8 @@ mod tests {
         assert_eq!(work["mesh_count"], 3);
         assert_eq!(work["vertex_bytes"], 108);
         assert_eq!(work["index_bytes"], 18);
+        assert_eq!(work["in_place_meshes"], 1);
+        assert_eq!(work["reused_index_bytes"], 6);
         assert_eq!(work["allocator_ms"]["mean_ms"], 3.0);
         assert!(Window::default().asset_work()["allocator_ms"].is_null());
         let result = window.report();
