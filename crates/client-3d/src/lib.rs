@@ -66,13 +66,12 @@ use camera::{follow_actors, input, rig_camera, torch_flicker, update_cave_params
 use scene::{animate_props, react, receive, stand, studio_lights, tend_the_dead};
 
 use bevy::{
-    asset::load_internal_asset,
-    core_pipeline::tonemapping::Tonemapping,
     input::mouse::{MouseMotion, MouseWheel},
-    pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    pbr::{DistanceFog, FogFalloff},
     post_process::bloom::Bloom,
     prelude::*,
     render::view::screenshot::{save_to_disk, Screenshot},
+    render::view::Tonemapping,
     window::WindowResolution,
 };
 use cave::{CaveExtension, CaveMaterial, CaveWorld, Solid};
@@ -425,8 +424,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         ..default()
     }))
     .add_plugins(startup::PresentationPlugin)
-    .add_plugins(MaterialPlugin::<CaveMaterial>::default())
-    .add_plugins(surface::ModelMaterialPlugin)
+    .add_plugins(surface::ProceduralMaterialPlugin)
     .add_systems(Update, camera::update_mist_sky)
     .insert_resource(ClearColor(FOG))
     .insert_resource(GlobalAmbientLight {
@@ -485,6 +483,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_systems(
         PreUpdate,
         (
+            chrome::controls::update.after(bevy::ui::UiSystems::Focus),
             playtest_capture::keyboard.after(bevy::input::InputSystems),
             hud::touch_keys
                 .after(bevy::input::InputSystems)
@@ -622,7 +621,6 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         frame_stats::pipeline::install(&mut app);
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
-    load_internal_asset!(app, cave::SHADER, "cave.wgsl", Shader::from_wgsl);
     app.add_plugins(render_profile::plugin(render_profile));
     // Both decide which HUD buttons exist, so they precede its setup.
     if touch_controls {

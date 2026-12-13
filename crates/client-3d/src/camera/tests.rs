@@ -70,7 +70,7 @@ fn inventory_framing_centers_the_actor_in_the_uncovered_region_without_turning_t
         aspect_ratio: 1.6,
         ..default()
     };
-    let matrix = Mat4::perspective_rh(
+    let matrix = bevy::math::proj::perspective(
         perspective.fov,
         perspective.aspect_ratio,
         perspective.near,

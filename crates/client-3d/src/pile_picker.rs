@@ -1,4 +1,5 @@
 //! A cell-scoped chooser for disclosed large piles; the server still owns Take.
+use crate::chrome::ControlState;
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 use tor_client_3d_model::{GroundItem, ItemModel, View};
 use tor_protocol::{ItemTarget, Position, ReplyContext};
@@ -109,7 +110,7 @@ pub(crate) fn update(
     panel: Res<crate::interact::Panel>,
     mut picker: ResMut<PilePicker>,
     mut pursuit: ResMut<crate::interact::Pursuit>,
-    mut buttons: Query<(&Interaction, &Choice, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Choice, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     picker.reconcile(
         game.view.as_ref(),
@@ -121,12 +122,12 @@ pub(crate) fn update(
         return;
     }
     for (interaction, choice, mut background) in &mut buttons {
-        background.0 = if *interaction == Interaction::Hovered {
+        background.0 = if *interaction == ControlState::Hovered {
             crate::chrome::HOT
         } else {
             crate::chrome::BUTTON
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match choice {
@@ -267,7 +268,7 @@ pub(crate) fn spawn(commands: &mut Commands, drawing: &Drawing) {
                                 BackgroundColor(crate::chrome::BUTTON),
                             ));
                             if drawing.enabled {
-                                row.insert((Button, Choice::Item(*id)));
+                                row.insert((ControlState::default(), Choice::Item(*id)));
                             }
                             row.with_child((
                                 Node {
@@ -287,7 +288,7 @@ pub(crate) fn spawn(commands: &mut Commands, drawing: &Drawing) {
                         }
                     });
                     root.spawn((
-                        Button,
+                        ControlState::default(),
                         Choice::Close,
                         BackgroundColor(crate::chrome::BUTTON),
                         Node {
@@ -476,7 +477,7 @@ mod tests {
             .unwrap();
         app.world_mut()
             .entity_mut(button)
-            .insert(Interaction::Pressed);
+            .insert(ControlState::Pressed);
         app.update();
         assert!(app.world().resource::<crate::interact::Pursuit>().active());
         assert!(!app.world().resource::<PilePicker>().open());

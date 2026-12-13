@@ -2,6 +2,29 @@ use super::*;
 use bevy::mesh::VertexAttributeValues;
 
 #[test]
+fn cave_wesl_resolves_forward_prepass_and_tablet_modules() {
+    use bevy::shader::{Shader, ShaderImport};
+
+    // The WESL loader discovers these dependencies only if the entire source parses.
+    let shader = Shader::from_wesl(include_str!("../cave.wesl"), "cave.wesl");
+    for dependency in [
+        "bevy_pbr::prepass::io",
+        "bevy_pbr::render::pbr_prepass_functions",
+        "bevy_pbr::render::forward_io",
+        "bevy_pbr::render::pbr_functions",
+        "bevy_pbr::render::clustered_forward",
+        "bevy_pbr::render::shadows",
+    ] {
+        assert!(
+            shader
+                .imports
+                .contains(&ShaderImport::Custom(dependency.into())),
+            "{dependency}"
+        );
+    }
+}
+
+#[test]
 fn cave_shadow_preserves_prepass_bindings_and_depth_emulation() {
     let defs = [
         "PREPASS_PIPELINE".into(),
@@ -2364,7 +2387,7 @@ fn biome_mix_emits_mixed_bucket_with_interpolated_uv1_and_leaves_unmixed_untouch
         .find(|(s, _)| *s == CaveSurface::Stone)
         .expect("pure stone mesh");
     // Unmixed meshes share the ATTRIBUTE_UV_1 layout with weight 0.0 so Bevy
-    // does not compile a second copy of cave.wgsl.
+    // does not compile a second copy of cave.wesl.
     let Some(VertexAttributeValues::Float32x2(stone_uv1)) =
         stone_mesh.attribute(Mesh::ATTRIBUTE_UV_1)
     else {

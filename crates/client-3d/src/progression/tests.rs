@@ -247,7 +247,7 @@ fn stale_unowned_not_ready_closed_and_old_button_generations_cannot_confirm() {
         if rejected == 5 {
             let generation = app.world().resource::<State>().generation;
             app.world_mut().spawn((
-                Interaction::Pressed,
+                ControlState::Pressed,
                 Control {
                     generation: generation - 1,
                     action: super::Action::Confirm,
@@ -269,7 +269,7 @@ fn hover_exit_restores_the_card_color_without_erasing_keyboard_selection() {
     let card = app
         .world_mut()
         .spawn((
-            Interaction::Hovered,
+            ControlState::Hovered,
             Control {
                 generation,
                 action: super::Action::Details("balances"),
@@ -282,7 +282,7 @@ fn hover_exit_restores_the_card_color_without_erasing_keyboard_selection() {
         app.world().get::<BackgroundColor>(card).unwrap().0,
         chrome::HOT
     );
-    app.world_mut().entity_mut(card).insert(Interaction::None);
+    app.world_mut().entity_mut(card).insert(ControlState::Idle);
     app.update();
     assert_eq!(
         app.world().get::<BackgroundColor>(card).unwrap().0,
@@ -291,9 +291,9 @@ fn hover_exit_restores_the_card_color_without_erasing_keyboard_selection() {
     app.world_mut().entity_mut(card).insert(Row(0, generation));
     app.world_mut()
         .entity_mut(card)
-        .insert(Interaction::Hovered);
+        .insert(ControlState::Hovered);
     app.update();
-    app.world_mut().entity_mut(card).insert(Interaction::None);
+    app.world_mut().entity_mut(card).insert(ControlState::Idle);
     app.update();
     assert_eq!(
         app.world().get::<BackgroundColor>(card).unwrap().0,
@@ -442,7 +442,7 @@ fn pressed_cards_and_footer_dispatch_their_exact_disclosed_choices_once() {
             .iter(world)
             .find_map(|(entity, control)| predicate(control).then_some(entity))
             .unwrap();
-        world.entity_mut(entity).insert(Interaction::Pressed);
+        world.entity_mut(entity).insert(ControlState::Pressed);
         app.update();
     }
     let (mut app, mut receiver) = app();

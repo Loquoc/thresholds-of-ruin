@@ -3,7 +3,7 @@ use super::*;
 
 // All vertices of each triangle carry the same x/z source column. Quarter
 // units tag caps. Half units tag the newly exposed side of an uncut neighbour;
-// its direction is packed in the z fraction. See discard_cutaway in cave.wgsl.
+// its direction is packed in the z fraction. See discard_cutaway in cave.wesl.
 pub(super) fn owner(cell: IVec3, neighbour: Option<IVec3>) -> [f32; 2] {
     let [x, z] = [cell.x as f32, cell.z as f32];
     match neighbour {
@@ -21,7 +21,7 @@ pub(super) fn owner(cell: IVec3, neighbour: Option<IVec3>) -> [f32; 2] {
 /// Tag an exposed exterior face whose adjacent cell has never been observed
 /// (`!open.contains_key(&(cell + d))`), such as the outer vertical skirt below
 /// a floor slab. Keeps `tag.x == 0.0` for cutaway clipping while `tag.y == 0.5`
-/// tells `cave.wgsl` to shade it as neutral cross-section rock.
+/// tells `cave.wesl` to shade it as neutral cross-section rock.
 pub(super) fn inferred_owner(cell: IVec3) -> [f32; 2] {
     [cell.x as f32, cell.z as f32 + 0.5]
 }

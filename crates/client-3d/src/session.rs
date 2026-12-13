@@ -4,6 +4,7 @@
 //!
 //! The order is title → menu → loading → playing → saving → menu. Leaving a
 //! game returns the window to the state it had before the first game started.
+use crate::chrome::ControlState;
 use crate::{
     chrome,
     local_host::{self, SavedGame, ScenarioChoice},
@@ -373,7 +374,7 @@ fn setup(mut commands: Commands) {
         .spawn((
             Overlay,
             chrome::BlockWorld,
-            Interaction::default(),
+            ControlState::default(),
             GlobalZIndex(50),
             BackgroundColor(BACKDROP),
             Node {
@@ -432,15 +433,15 @@ enum Control {
 fn controls(
     mut session: ResMut<Session>,
     net: Res<Net>,
-    mut pressed: Query<(&Interaction, &Control, &mut BackgroundColor), Changed<Interaction>>,
+    mut pressed: Query<(&ControlState, &Control, &mut BackgroundColor), Changed<ControlState>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     for (interaction, control, mut color) in &mut pressed {
         color.0 = match interaction {
-            Interaction::None => chrome::BUTTON,
+            ControlState::Idle => chrome::BUTTON,
             _ => chrome::HOT,
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         act(&mut session, &net, control.clone(), &mut exit);
@@ -856,7 +857,7 @@ fn button(
 ) {
     parent
         .spawn((
-            Button,
+            ControlState::default(),
             control,
             BackgroundColor(chrome::BUTTON),
             BorderColor::all(if selected { chrome::INK } else { chrome::GOLD }),

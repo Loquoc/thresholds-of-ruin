@@ -1,4 +1,5 @@
 //! A live equipment portrait reuses the displayed actor's existing rig and meshes.
+use crate::chrome::ControlState;
 use crate::{chrome, interact::Panel, ActorBody, Game, HostileRing};
 use bevy::{
     asset::RenderAssetUsages,
@@ -122,7 +123,7 @@ pub(crate) fn setup(
             aspect_ratio: 2. / 3.,
             ..default()
         }),
-        bevy::core_pipeline::tonemapping::Tonemapping::TonyMcMapface,
+        bevy::render::view::Tonemapping::TonyMcMapface,
         RenderLayers::layer(LAYER),
         Transform::default(),
     ));
@@ -130,7 +131,7 @@ pub(crate) fn setup(
         .spawn((
             Root,
             chrome::BlockWorld,
-            Interaction::default(),
+            ControlState::default(),
             GlobalZIndex(4),
             Visibility::Hidden,
             chrome::frame(Node {
@@ -203,7 +204,7 @@ pub(crate) fn setup(
                 ] {
                     buttons
                         .spawn((
-                            Button,
+                            ControlState::default(),
                             control,
                             BackgroundColor(chrome::BUTTON),
                             BorderColor::all(chrome::GOLD),
@@ -234,7 +235,7 @@ pub(crate) fn controls(
     mut panel: ResMut<Panel>,
     keys: Res<ButtonInput<KeyCode>>,
     mut portrait: ResMut<Portrait>,
-    mut buttons: Query<(&Interaction, &Control, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Control, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     if !wanted(&game, &panel) {
         return;
@@ -258,12 +259,12 @@ pub(crate) fn controls(
         }
     }
     for (interaction, control, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
-        if *interaction == Interaction::Pressed {
+        if *interaction == ControlState::Pressed {
             action = Some(*control);
             if !character {
                 panel.search_focused = false;
@@ -329,7 +330,7 @@ mod tests {
         app.world_mut().resource_mut::<Panel>().search_focused = true;
         app.world_mut().spawn((
             Control::Front,
-            Interaction::Pressed,
+            ControlState::Pressed,
             BackgroundColor(chrome::BUTTON),
         ));
         app.update();
@@ -368,8 +369,8 @@ mod tests {
             let high = low + size;
             for yaw in [0.35, 3.] {
                 let camera = pose(base, size.y, yaw, 0.6, Some((low, high)));
-                let matrix =
-                    Mat4::perspective_rh(FOV, 0.6, 0.1, 1000.) * camera.to_matrix().inverse();
+                let matrix = bevy::math::proj::perspective(FOV, 0.6, 0.1, 1000.)
+                    * camera.to_matrix().inverse();
                 for x in [low.x, high.x] {
                     for y in [low.y, high.y] {
                         for z in [low.z, high.z] {
@@ -563,7 +564,7 @@ mod tests {
         assert_eq!(app.world().resource::<Portrait>().turn, turn);
         app.world_mut().spawn((
             Control::Front,
-            Interaction::Pressed,
+            ControlState::Pressed,
             BackgroundColor(chrome::BUTTON),
         ));
         app.update();

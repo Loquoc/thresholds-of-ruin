@@ -1,5 +1,6 @@
 //! Character sheet and free navigation of the shared owner's advancement pages.
 //! Display prose comes from the common reducer; it is never parsed into rules.
+use crate::chrome::ControlState;
 use crate::{chrome, net::Cmd, screen::Screen, Game, Net};
 use bevy::prelude::*;
 
@@ -41,7 +42,7 @@ pub(crate) fn setup(mut commands: Commands) {
         .spawn((
             Root,
             chrome::BlockWorld,
-            Interaction::default(),
+            ControlState::default(),
             GlobalZIndex(5),
             Visibility::Hidden,
             chrome::frame(Node {
@@ -142,7 +143,7 @@ pub(crate) fn setup(mut commands: Commands) {
                     button(row, "Page Up / Previous", "previous");
                     button(row, "Page Down / Next", "next");
                     row.spawn((
-                        Button,
+                        ControlState::default(),
                         Action::ToggleCommand,
                         BackgroundColor(chrome::BUTTON),
                         BorderColor::all(chrome::GOLD),
@@ -186,7 +187,7 @@ pub(crate) fn setup(mut commands: Commands) {
 
 fn button(row: &mut ChildSpawnerCommands, label: &str, command: &'static str) {
     row.spawn((
-        Button,
+        ControlState::default(),
         Action::Browse(command),
         BackgroundColor(chrome::BUTTON),
         BorderColor::all(chrome::GOLD),
@@ -207,15 +208,15 @@ pub(crate) fn buttons(
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut drawer: Option<ResMut<CommandDrawer>>,
-    mut buttons: Query<(&Interaction, &Action, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Action, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     for (interaction, action, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match *action {
@@ -398,7 +399,7 @@ mod tests {
         let button = app
             .world_mut()
             .spawn((
-                Interaction::Pressed,
+                ControlState::Pressed,
                 Action::ToggleCommand,
                 BackgroundColor::default(),
             ))
@@ -406,11 +407,13 @@ mod tests {
         app.update();
         app.update();
         assert!(app.world().resource::<CommandDrawer>().open);
-        app.world_mut().entity_mut(button).insert(Interaction::None);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(ControlState::Idle);
         app.update();
         app.world_mut()
             .entity_mut(button)
-            .insert(Interaction::Pressed);
+            .insert(ControlState::Pressed);
         app.update();
         assert!(!app.world().resource::<CommandDrawer>().open);
         assert!(receiver.try_recv().is_err());
@@ -431,20 +434,22 @@ mod tests {
         let button = app
             .world_mut()
             .spawn((
-                Interaction::Pressed,
+                ControlState::Pressed,
                 Action::Browse("talents"),
                 BackgroundColor::default(),
             ))
             .id();
         app.update();
         assert!(receiver.try_recv().is_err());
-        app.world_mut().entity_mut(button).insert(Interaction::None);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(ControlState::Idle);
         app.update();
         app.world_mut().resource_mut::<Game>().screen = Some(Screen::Advancement);
         app.world_mut().resource_mut::<Game>().typed = "purchase 1 pool talent example".into();
         app.world_mut()
             .entity_mut(button)
-            .insert(Interaction::Pressed);
+            .insert(ControlState::Pressed);
         app.update();
         assert!(receiver.try_recv().is_err());
         assert_eq!(
@@ -459,11 +464,13 @@ mod tests {
             app.insert_resource(net);
             app.world_mut().resource_mut::<Game>().typed.clear();
             app.world_mut().resource_mut::<Game>().busy = false;
-            app.world_mut().entity_mut(button).insert(Interaction::None);
+            app.world_mut()
+                .entity_mut(button)
+                .insert(ControlState::Idle);
             app.update();
             app.world_mut()
                 .entity_mut(button)
-                .insert((Interaction::Pressed, Action::Browse(command)));
+                .insert((ControlState::Pressed, Action::Browse(command)));
             app.update();
             assert!(
                 matches!(receiver.try_recv().unwrap().command, Cmd::Advancement(text) if text == command)

@@ -3,6 +3,7 @@
 //!
 //! Every action is decided from the view the server sent, as the ASCII
 //! client decides it; the server stays the authority and explains refusals.
+use crate::chrome::ControlState;
 use crate::{
     net::{Cmd, View},
     props::{Accent, Model, PropLibrary},
@@ -247,7 +248,7 @@ pub fn setup(
         crate::chrome::BlockWorld,
         crate::chrome::FrameSkin,
         GlobalZIndex(5),
-        Interaction::default(),
+        ControlState::default(),
         Node {
             border_radius: BorderRadius::all(Val::Px(6.0)),
             position_type: PositionType::Absolute,
@@ -1371,7 +1372,7 @@ pub(crate) fn row(
             for (text, action) in actions {
                 buttons
                     .spawn((
-                        Button,
+                        ControlState::default(),
                         *action,
                         Node {
                             border_radius: BorderRadius::all(Val::Px(3.0)),
@@ -1392,16 +1393,16 @@ pub fn panel_buttons(
     net: Res<Net>,
     mut panel: ResMut<Panel>,
     mut game: ResMut<Game>,
-    mut buttons: Query<(&Interaction, &PanelButton, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &PanelButton, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     if !panel.open {
         return;
     }
     for (interaction, action, mut background) in &mut buttons {
         match interaction {
-            Interaction::Pressed => activate(*action, &net, &mut panel, &mut game),
-            Interaction::Hovered => background.0 = HOT,
-            Interaction::None => background.0 = BUTTON,
+            ControlState::Pressed => activate(*action, &net, &mut panel, &mut game),
+            ControlState::Hovered => background.0 = HOT,
+            ControlState::Idle => background.0 = BUTTON,
         }
     }
 }

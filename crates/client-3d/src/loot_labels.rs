@@ -1,5 +1,6 @@
 //! Optional, non-interactive labels for currently disclosed ground loot.
 //! Names and exact quantities come only from the observation, never the model.
+use crate::chrome::ControlState;
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 use std::collections::BTreeMap;
 use tor_client_3d_model::View;
@@ -248,7 +249,11 @@ pub(crate) fn spawn(commands: &mut Commands, labels: &[PlacedLabel]) {
             BorderColor::all(crate::chrome::GOLD),
         ));
         if let Some(pos) = label.position {
-            entity.insert((Button, GroundLootPill(pos), crate::chrome::BlockWorld));
+            entity.insert((
+                ControlState::default(),
+                GroundLootPill(pos),
+                crate::chrome::BlockWorld,
+            ));
         } else {
             entity.insert(FocusPolicy::Pass);
         }
@@ -268,14 +273,14 @@ pub(crate) fn clicks(
     mut game: ResMut<crate::Game>,
     mut pursuit: ResMut<crate::interact::Pursuit>,
     mut picker: Option<ResMut<crate::pile_picker::PilePicker>>,
-    mut pills: Query<(&Interaction, &GroundLootPill, &mut BackgroundColor), Changed<Interaction>>,
+    mut pills: Query<(&ControlState, &GroundLootPill, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     for (interaction, pill, mut bg) in &mut pills {
         bg.0 = match interaction {
-            Interaction::Hovered => crate::chrome::HOT,
+            ControlState::Hovered => crate::chrome::HOT,
             _ => Color::srgba(0.055, 0.045, 0.035, 0.94),
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         let Some(view) = game.view.clone() else {
@@ -879,7 +884,7 @@ mod tests {
         let world = app.world_mut();
         let mut labels = world.query_filtered::<(
             &FocusPolicy,
-            Option<&Interaction>,
+            Option<&ControlState>,
             Option<&crate::chrome::BlockWorld>,
         ), With<GroundLabel>>();
         let (policy, interaction, block) = labels.single(world).unwrap();

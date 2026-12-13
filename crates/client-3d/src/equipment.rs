@@ -1,4 +1,5 @@
 //! Equipment presentation shares the inventory's selection and item action path.
+use crate::chrome::ControlState;
 use crate::{
     chrome,
     interact::{self, Panel},
@@ -139,7 +140,7 @@ pub(crate) fn draw_paperdoll(
                     .occupant(index)
                     .and_then(|id| view.inventory.iter().find(|item| item.id == id));
                 let mut cell = grid.spawn((
-                    Button,
+                    ControlState::default(),
                     Control::Socket(index),
                     crate::drag::DropZone::PaperdollSlot(index),
                     BackgroundColor(if comparison == Some(index) {
@@ -389,7 +390,7 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
                     .and_then(|id| view.inventory.iter().find(|item| item.id == id));
                 slots
                     .spawn((
-                        Button,
+                        ControlState::default(),
                         Control::Socket(index),
                         BackgroundColor(if comparison == Some(index) {
                             chrome::HOT
@@ -686,7 +687,7 @@ mod tests {
             .add_systems(Update, inventory::controls);
         app.world_mut().spawn((
             Control::Socket(1),
-            Interaction::Pressed,
+            ControlState::Pressed,
             BackgroundColor(chrome::BUTTON),
         ));
         app.update();

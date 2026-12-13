@@ -1,4 +1,5 @@
 //! Combined map, known places and retained journal; backend facts stay authoritative.
+use crate::chrome::ControlState;
 use crate::{
     chrome,
     screen::{self, Screen},
@@ -71,7 +72,7 @@ fn text(parent: &mut ChildSpawnerCommands, value: impl Into<String>, size: f32) 
 fn button(parent: &mut ChildSpawnerCommands, label: impl Into<String>, action: Action) {
     parent
         .spawn((
-            Button,
+            ControlState::default(),
             action,
             BackgroundColor(chrome::BUTTON),
             BorderColor::all(chrome::GOLD),
@@ -106,7 +107,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         fit: None,
         route_generation: 0,
     });
-    commands.spawn((Root,chrome::BlockWorld,Interaction::default(),GlobalZIndex(6),Visibility::Hidden,chrome::frame(Node {position_type:PositionType::Absolute,left:Val::Px(16.),right:Val::Px(16.),top:Val::Px(16.),bottom:Val::Px(184.),padding:UiRect::all(Val::Px(16.)),border:UiRect::all(Val::Px(1.)),column_gap:Val::Px(18.),row_gap:Val::Px(12.),overflow:Overflow::clip(),..default()}))).with_children(|root|{
+    commands.spawn((Root,chrome::BlockWorld,ControlState::default(),GlobalZIndex(6),Visibility::Hidden,chrome::frame(Node {position_type:PositionType::Absolute,left:Val::Px(16.),right:Val::Px(16.),top:Val::Px(16.),bottom:Val::Px(184.),padding:UiRect::all(Val::Px(16.)),border:UiRect::all(Val::Px(1.)),column_gap:Val::Px(18.),row_gap:Val::Px(12.),overflow:Overflow::clip(),..default()}))).with_children(|root|{
   root.spawn((MapPane,Node {width:Val::Percent(60.),height:Val::Percent(100.),min_width:Val::Px(0.),flex_direction:FlexDirection::Column,row_gap:Val::Px(8.),..default()})).with_children(|map|{
    text(map,"MAP · NORTH UP",25.);
    map.spawn(Node {flex_grow:1.,min_height:Val::Px(0.),width:Val::Percent(100.),align_items:AlignItems::Center,justify_content:JustifyContent::Center,overflow:Overflow::clip(),..default()}).with_child((Picture,ImageNode::new(image),Node {height:Val::Percent(100.),max_width:Val::Percent(100.),aspect_ratio:Some(1.),..default()}));
@@ -124,15 +125,15 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 pub(crate) fn buttons(
     net: Res<Net>,
     mut game: ResMut<Game>,
-    mut buttons: Query<(&Interaction, &Action, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Action, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     for (interaction, action, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
-        if *interaction != Interaction::Pressed || !active(game.screen.as_ref()) {
+        if *interaction != ControlState::Pressed || !active(game.screen.as_ref()) {
             continue;
         }
         match action {
@@ -352,7 +353,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Action::Rename("missing".into()),
-                Interaction::Pressed,
+                ControlState::Pressed,
                 BackgroundColor(chrome::BUTTON),
             ))
             .id();
@@ -360,7 +361,7 @@ mod tests {
         assert_eq!(app.world().resource::<Game>().screen, Some(Screen::History));
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::Rename("opaque:1".into()), Interaction::Pressed));
+            .insert((Action::Rename("opaque:1".into()), ControlState::Pressed));
         app.update();
         assert_eq!(
             app.world().resource::<Game>().screen,
@@ -368,7 +369,7 @@ mod tests {
         );
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::Note, Interaction::Pressed));
+            .insert((Action::Note, ControlState::Pressed));
         app.update();
         assert_eq!(
             app.world().resource::<Game>().screen,
@@ -380,7 +381,7 @@ mod tests {
         );
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::Report, Interaction::Pressed));
+            .insert((Action::Report, ControlState::Pressed));
         app.update();
         assert_eq!(
             app.world().resource::<Game>().screen,
@@ -393,12 +394,12 @@ mod tests {
         app.world_mut().resource_mut::<Game>().typed = "keep my draft".into();
         app.world_mut()
             .entity_mut(button)
-            .insert(Interaction::Pressed);
+            .insert(ControlState::Pressed);
         app.update();
         assert_eq!(app.world().resource::<Game>().typed, "keep my draft");
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::Close, Interaction::Pressed));
+            .insert((Action::Close, ControlState::Pressed));
         app.update();
         assert!(app.world().resource::<Game>().screen.is_none());
         assert!(app.world().resource::<Game>().typed.is_empty());
@@ -406,7 +407,7 @@ mod tests {
         app.world_mut().resource_mut::<Game>().screen = None;
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::History, Interaction::Pressed));
+            .insert((Action::History, ControlState::Pressed));
         app.update();
         assert_eq!(app.world().resource::<Game>().screen, None);
     }

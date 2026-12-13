@@ -262,7 +262,7 @@ pub enum CaveSurface {
 }
 
 /// Single data-driven visual definition for a [`CaveSurface`], shared by
-/// terrain shading (`cave.wgsl`), inter-biome seam feathering, architectural
+/// terrain shading (`cave.wesl`), inter-biome seam feathering, architectural
 /// props (`props_architecture.rs`), biome-aware fog, and the minimap.
 #[derive(Clone, Copy, Debug)]
 pub struct SurfaceVisualDef {
@@ -4844,7 +4844,7 @@ impl Builder {
             crate::graphics::painted_triangles(self.positions, self.normals, self.colors)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.owners);
         // Always emit ATTRIBUTE_UV_1 so unmixed and mixed cave meshes share one
-        // GPU pipeline layout (avoiding a duplicate full cave.wgsl compile).
+        // GPU pipeline layout (avoiding a duplicate full cave.wesl compile).
         let mix_uvs = if self.track_mix_uv && !self.mix_uvs.is_empty() {
             self.mix_uvs
         } else {

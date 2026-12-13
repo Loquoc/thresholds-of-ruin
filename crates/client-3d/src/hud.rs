@@ -3,6 +3,7 @@
 //! (1-0 MMO hotbar, RMB active slot, slim secondary bars, contextual 1-tap pills,
 //! and compact screen icons), top-right location/goal, and a top-left fading
 //! event feed that expands into a mini scrollable log on click.
+use crate::chrome::ControlState;
 use crate::{chrome, dock, interact, net::Cmd, screen, Game, Net};
 use bevy::{
     asset::RenderAssetUsages,
@@ -225,7 +226,7 @@ fn resource_orb_pixels(pool: Option<&tor_client_3d_model::ResourcePool>) -> Vec<
 
 fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl Bundle {
     (
-        Button,
+        ControlState::default(),
         action,
         chrome::BlockWorld,
         BackgroundColor(chrome::BUTTON),
@@ -313,7 +314,7 @@ pub(crate) fn setup(
             root.spawn((
                 StatusFrame::Readiness,
                 chrome::BlockWorld,
-                Interaction::default(),
+                ControlState::default(),
                 chrome::frame(Node {
                     padding: UiRect::axes(Val::Px(18.0), Val::Px(5.0)),
                     border: UiRect::all(Val::Px(1.0)),
@@ -348,7 +349,7 @@ pub(crate) fn setup(
     commands
         .spawn((
             LogFrame,
-            Button,
+            ControlState::default(),
             dock::DockButton::ToggleLog,
             Visibility::Hidden,
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, LOG_BACKDROP)),
@@ -402,7 +403,7 @@ pub(crate) fn setup(
                 ));
             corner
                 .spawn((
-                    Button,
+                    ControlState::default(),
                     dock::DockButton::ToggleGoal,
                     chrome::BlockWorld,
                     BackgroundColor(Color::srgba(0.03, 0.025, 0.02, 0.72)),
@@ -454,7 +455,7 @@ pub(crate) fn setup(
                 MenuList,
                 Visibility::Hidden,
                 chrome::BlockWorld,
-                Interaction::default(),
+                ControlState::default(),
                 chrome::frame(Node {
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
@@ -508,7 +509,7 @@ pub(crate) fn setup(
             root.spawn((
                 DockFootprint,
                 chrome::BlockWorld,
-                Interaction::default(),
+                ControlState::default(),
                 chrome::frame(Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
@@ -799,19 +800,19 @@ pub(crate) fn buttons(
     mut game: ResMut<Game>,
     mut panel: ResMut<interact::Panel>,
     mut menu: ResMut<Menu>,
-    mut buttons: Query<(&Interaction, &Action, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Action, &mut BackgroundColor), Changed<ControlState>>,
     mut lists: Query<&mut Visibility, With<MenuList>>,
     mut touch: Option<ResMut<TouchControls>>,
     mut rig: Option<ResMut<crate::CameraRig>>,
     mut session: Option<ResMut<crate::session::Session>>,
 ) {
     for (interaction, action, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match action {

@@ -6,6 +6,7 @@
 //! settings change only the client's own decisions. The server still ends a
 //! journey when anything new appears; the client then reissues it when every
 //! newcomer is excused.
+use crate::chrome::ControlState;
 use crate::{Game, Net};
 use bevy::prelude::*;
 use std::collections::HashSet;
@@ -212,7 +213,7 @@ impl Setting {
 /// A menu button for one setting; it is not a HUD action.
 pub(crate) fn toggle_button(setting: Setting, settings: &Settings) -> impl Bundle {
     (
-        Button,
+        ControlState::default(),
         setting,
         crate::chrome::BlockWorld,
         BackgroundColor(crate::chrome::BUTTON),
@@ -236,16 +237,16 @@ pub(crate) fn toggle_button(setting: Setting, settings: &Settings) -> impl Bundl
 pub(crate) fn toggles(
     mut settings: ResMut<Settings>,
     mut game: ResMut<Game>,
-    mut buttons: Query<(&Interaction, &Setting, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Setting, &mut BackgroundColor), Changed<ControlState>>,
     mut texts: Query<(&SettingText, &mut Text)>,
 ) {
     for (interaction, setting, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             crate::chrome::BUTTON
         } else {
             crate::chrome::HOT
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match setting {

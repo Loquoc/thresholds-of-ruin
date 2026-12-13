@@ -10,13 +10,12 @@ use crate::{
     Diagnostics, FOG,
 };
 use bevy::{
-    asset::load_internal_asset,
     camera::primitives::Aabb,
-    core_pipeline::tonemapping::Tonemapping,
-    pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    pbr::{DistanceFog, FogFalloff},
     post_process::bloom::Bloom,
     prelude::*,
     render::view::screenshot::{save_to_disk, Screenshot},
+    render::view::Tonemapping,
     window::WindowResolution,
 };
 use std::collections::{HashMap, HashSet};
@@ -329,8 +328,7 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     }))
     .add_plugins(crate::review_clock::ReviewClockPlugin)
     .add_plugins(crate::startup::PresentationPlugin)
-    .add_plugins(MaterialPlugin::<CaveMaterial>::default())
-    .add_plugins(crate::surface::ModelMaterialPlugin)
+    .add_plugins(crate::surface::ProceduralMaterialPlugin)
     .insert_resource(ClearColor(FOG))
     .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.5, 0.6, 0.85),
@@ -378,7 +376,6 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
             .before(crate::surface::upgrade_model_materials),
     )
     .add_systems(Last, crate::props::maintain_cache);
-    load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
     app.add_plugins(crate::render_profile::plugin(profile));
     if app.world().resource::<Diagnostics>().lineups
         && std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1")

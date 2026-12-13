@@ -485,7 +485,7 @@ impl Parts {
                     skin(&mut mesh, &soft);
                 }
                 prepare_mesh(&mut mesh);
-                model.2.push(mesh.compute_aabb());
+                model.2.push(mesh.get_aabb());
                 model.0.push((meshes.add(mesh), material));
             }
         };

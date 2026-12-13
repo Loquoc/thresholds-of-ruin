@@ -2,6 +2,7 @@
 //! active skill slot, slim secondary resource bars, active status & contextual
 //! 1-tap pills, inline projectile disambiguation popover, and client-sequenced
 //! swap / auto-ranged fire state.
+use crate::chrome::ControlState;
 use crate::{chrome, interact, net::Cmd, screen, Game, Net};
 use bevy::prelude::*;
 use tor_client_3d_model::{
@@ -627,7 +628,7 @@ pub(crate) fn draw(
             commands.entity(container).with_children(|pop| {
                 pop.spawn((
                     chrome::BlockWorld,
-                    Interaction::default(),
+                    ControlState::default(),
                     chrome::frame(Node {
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(10.0)),
@@ -669,7 +670,7 @@ pub(crate) fn draw(
                 commands.entity(container).with_children(|pop| {
                     pop.spawn((
                         chrome::BlockWorld,
-                        Interaction::default(),
+                        ControlState::default(),
                         chrome::frame(Node {
                             flex_direction: FlexDirection::Column,
                             padding: UiRect::all(Val::Px(10.0)),
@@ -723,10 +724,10 @@ pub(crate) fn buttons(
     mut dock: ResMut<DockState>,
     mut minimap: ResMut<crate::minimap::MiniMap>,
     mut loot_labels: ResMut<crate::loot_labels::LootLabels>,
-    mut query: Query<(&Interaction, &DockButton, &mut BackgroundColor), Changed<Interaction>>,
+    mut query: Query<(&ControlState, &DockButton, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     for (interaction, action, mut color) in &mut query {
-        if *interaction == Interaction::Hovered {
+        if *interaction == ControlState::Hovered {
             color.0 = chrome::HOT;
             // Right-clicking a hotbar slot binds it directly to RMB!
             if mouse.just_pressed(MouseButton::Right) {
@@ -738,7 +739,7 @@ pub(crate) fn buttons(
             }
             continue;
         }
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match action.clone() {
@@ -878,7 +879,7 @@ fn spawn_hotbar_tile(
 ) {
     parent
         .spawn((
-            Button,
+            ControlState::default(),
             action,
             chrome::BlockWorld,
             BackgroundColor(if dimmed {
@@ -948,7 +949,7 @@ fn spawn_hotbar_tile(
 fn spawn_pill(parent: &mut ChildSpawnerCommands, action: DockButton, label: &str, bg: Color) {
     parent
         .spawn((
-            Button,
+            ControlState::default(),
             action,
             chrome::BlockWorld,
             BackgroundColor(bg),

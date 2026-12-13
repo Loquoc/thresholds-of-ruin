@@ -2,6 +2,7 @@
 //! shared command language; the remembered places, which can be renamed; and
 //! the read-only detection charts; the retained history; and a note to
 //! annotate the current state.
+use crate::chrome::ControlState;
 use crate::{net::Cmd, Game, Net};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
@@ -44,7 +45,7 @@ pub(crate) fn setup(mut commands: Commands) {
         .spawn((
             ScreenRoot,
             crate::chrome::BlockWorld,
-            Interaction::default(),
+            ControlState::default(),
             crate::chrome::frame(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(12.0),

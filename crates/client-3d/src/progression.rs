@@ -1,4 +1,5 @@
 //! Graphical owner choices request previews; only a separate control commits.
+use crate::chrome::ControlState;
 use crate::{chrome, net::Cmd, screen::Screen, Game, Net};
 use bevy::{
     input::keyboard::{Key, KeyboardInput},
@@ -126,8 +127,8 @@ pub(crate) fn controls(
     mut state: ResMut<State>,
     mut keys: MessageReader<KeyboardInput>,
     mut buttons: Query<
-        (&Interaction, &Control, &mut BackgroundColor, Option<&Row>),
-        Changed<Interaction>,
+        (&ControlState, &Control, &mut BackgroundColor, Option<&Row>),
+        Changed<ControlState>,
     >,
 ) {
     for event in keys.read() {
@@ -160,14 +161,14 @@ pub(crate) fn controls(
         }
     }
     for (interaction, control, mut color, row) in &mut buttons {
-        color.0 = if *interaction != Interaction::None
+        color.0 = if *interaction != ControlState::Idle
             || row.is_some_and(|row| Some(row.0) == state.selected && row.1 == state.generation)
         {
             chrome::HOT
         } else {
             chrome::BUTTON
         };
-        if *interaction == Interaction::Pressed && control.generation == state.generation {
+        if *interaction == ControlState::Pressed && control.generation == state.generation {
             execute(control.action.clone(), &mut game, &net, &mut state);
         }
     }
@@ -197,7 +198,7 @@ fn button(
     index: Option<usize>,
 ) {
     let mut entity = parent.spawn((
-        Button,
+        ControlState::default(),
         Control {
             generation: state.generation,
             action,

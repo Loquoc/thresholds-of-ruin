@@ -10,6 +10,8 @@ use bevy::{
 };
 
 mod art;
+pub(crate) mod controls;
+pub(crate) use controls::ControlState;
 pub(crate) const FONT: Handle<Font> = uuid_handle!("83c6b8d9-c118-4ea0-ab4f-d2b52d09aa71");
 const PANEL: Handle<Image> = uuid_handle!("83c6b8d9-c118-4ea0-ab4f-d2b52d09aa72");
 const ICONS: Handle<Image> = uuid_handle!("83c6b8d9-c118-4ea0-ab4f-d2b52d09aa73");

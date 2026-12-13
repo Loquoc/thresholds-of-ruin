@@ -1,4 +1,5 @@
 //! Interactive inventory presentation. Browsing stays local; item actions reuse the pack plan.
+use crate::chrome::ControlState;
 use crate::{
     chrome,
     interact::{self, Panel, PanelButton},
@@ -135,7 +136,7 @@ pub(crate) fn controls(
     mut dock: Option<ResMut<crate::dock::DockState>>,
     touch: Option<Res<crate::hud::TouchControls>>,
     mut tap: Local<DoubleTap>,
-    mut buttons: Query<(&Interaction, &Control, &mut BackgroundColor)>,
+    mut buttons: Query<(&ControlState, &Control, &mut BackgroundColor)>,
 ) {
     if !panel.open || game.screen.is_some() {
         return;
@@ -157,14 +158,14 @@ pub(crate) fn controls(
             Control::Search => panel.search_focused,
             _ => false,
         };
-        color.0 = if *interaction == Interaction::None && !active {
+        color.0 = if *interaction == ControlState::Idle && !active {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
 
         // Desktop instant hover inspection + Right-Click quick equip/use!
-        if *interaction == Interaction::Hovered {
+        if *interaction == ControlState::Hovered {
             if let Control::Select(target) = control {
                 if touch.is_none() && panel.browser.selected() != Some(*target) {
                     if let Some(view) = &game.view {
@@ -199,7 +200,7 @@ pub(crate) fn controls(
             }
             continue;
         }
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match control {
@@ -440,7 +441,7 @@ pub(crate) fn typing(
 
 pub(crate) fn control(ui: &mut ChildSpawnerCommands, label: &str, action: Control, active: bool) {
     ui.spawn((
-        Button,
+        ControlState::default(),
         action,
         Node {
             padding: UiRect::axes(Val::Px(12.), Val::Px(6.)),
@@ -476,7 +477,7 @@ pub(crate) fn tile(
     selected: bool,
 ) {
     ui.spawn((
-        Button,
+        ControlState::default(),
         Control::Select(id),
         crate::drag::Draggable {
             source: crate::drag::DragSource::PackItem(id),
@@ -1037,7 +1038,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Control::Filter(InventoryFilter::All),
-                Interaction::None,
+                ControlState::Idle,
                 BackgroundColor(chrome::BUTTON),
             ))
             .id();
@@ -1045,7 +1046,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Control::Search,
-                Interaction::None,
+                ControlState::Idle,
                 BackgroundColor(chrome::BUTTON),
             ))
             .id();
@@ -1053,7 +1054,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Control::Close,
-                Interaction::None,
+                ControlState::Idle,
                 BackgroundColor(chrome::BUTTON),
             ))
             .id();

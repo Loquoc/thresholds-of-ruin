@@ -8,11 +8,10 @@ use crate::{
     Diagnostics, FOG,
 };
 use bevy::{
-    asset::load_internal_asset,
-    core_pipeline::tonemapping::Tonemapping,
-    pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    pbr::{DistanceFog, FogFalloff},
     post_process::bloom::Bloom,
     prelude::*,
+    render::view::Tonemapping,
     window::WindowResolution,
 };
 use std::collections::{HashMap, HashSet};
@@ -77,8 +76,7 @@ pub fn run(diagnostics: Diagnostics) {
         }),
         ..default()
     }))
-    .add_plugins(MaterialPlugin::<CaveMaterial>::default())
-    .add_plugins(crate::surface::ModelMaterialPlugin)
+    .add_plugins(crate::surface::ProceduralMaterialPlugin)
     .insert_resource(ClearColor(FOG))
     .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.5, 0.6, 0.85),
@@ -100,7 +98,6 @@ pub fn run(diagnostics: Diagnostics) {
             .chain(),
     )
     .add_systems(Last, crate::props::maintain_cache);
-    load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
     app.run();
 }
 

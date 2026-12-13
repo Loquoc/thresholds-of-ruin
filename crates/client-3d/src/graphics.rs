@@ -181,6 +181,7 @@ pub(super) fn camera_antialiasing() -> impl Bundle {
             // Match the small gaps in our roughly human-scale procedural cast
             // rather than treating narrow garment layers as thick solids.
             constant_object_thickness: 0.12,
+            ..default()
         },
     )
 }

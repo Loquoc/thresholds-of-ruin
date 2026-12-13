@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 tor-client-3d = { path = ".." }
-bevy = { version = "0.19.1", default-features = false }
+bevy = { version = "0.20.1", default-features = false }
 libc = "0.2"
 
 # cargo-apk signs only debug builds automatically, so optimize the dev profile.

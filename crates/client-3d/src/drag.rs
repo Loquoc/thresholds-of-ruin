@@ -4,6 +4,7 @@
 //! Uses a 10px drag threshold so normal clicks/taps still select or inspect.
 //! On `--touch-controls`, the floating drag ghost is offset 48px upward above
 //! the fingertip so the item icon and target drop slot stay visible.
+use crate::chrome::ControlState;
 use crate::{chrome, dock, interact, net::Cmd, Game, Net};
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 use tor_client_3d_model::{HotbarEntry, ItemModel};
@@ -87,7 +88,7 @@ pub(crate) fn update(
     mut drag: ResMut<DragState>,
     touch: Option<Res<crate::hud::TouchControls>>,
     ui_pointer: chrome::UiPointer,
-    draggables: Query<(&Interaction, &Draggable)>,
+    draggables: Query<(&ControlState, &Draggable)>,
     drop_zones: Query<(
         &ComputedNode,
         &UiGlobalTransform,
@@ -112,7 +113,7 @@ pub(crate) fn update(
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(pos) = cursor {
             for (interaction, draggable) in &draggables {
-                if *interaction == Interaction::Pressed {
+                if *interaction == ControlState::Pressed {
                     drag.pending = Some((draggable.source, draggable.class, draggable.model, pos));
                     break;
                 }
