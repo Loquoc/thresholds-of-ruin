@@ -253,7 +253,10 @@ pub(crate) fn show(
                     (data, Some(fit))
                 },
             );
-            image.data = Some(data);
+            // A translated map can have the same pixels but different pick coordinates.
+            if image.data.as_ref() != Some(&data) {
+                image.data = Some(data);
+            }
             map.fit = fit;
         }
         map.serial = serial;
@@ -407,6 +410,41 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Game>().screen, None);
     }
+    #[test]
+    fn map_uploads_skip_identical_pixels_but_refresh_picking_and_clear_lost_views() {
+        use crate::test_support::image_modifications;
+        use bevy::asset::AssetPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(Game {
+                screen: Some(Screen::History),
+                view: Some(crate::test_support::view(1)),
+                ..default()
+            })
+            .add_systems(Startup, setup)
+            .add_systems(Update, show);
+        app.update();
+        let image = app.world().resource::<Map>().image.clone();
+        image_modifications(&mut app, &image);
+        // With no terrain the observer stays centred, but its world position changes.
+        {
+            let mut game = app.world_mut().resource_mut::<Game>();
+            game.view.as_mut().unwrap().feet.x = 42;
+            game.view_serial += 1;
+        }
+        app.update();
+        let fit = app.world().resource::<Map>().fit.unwrap();
+        assert_eq!(fit.pick([0.5, 0.5]), Some((42, 0)));
+        assert_eq!(image_modifications(&mut app, &image), 0);
+        app.world_mut().resource_mut::<Game>().view = None;
+        app.update();
+        assert!(app.world().resource::<Map>().fit.is_none());
+        assert_eq!(image_modifications(&mut app, &image), 1);
+        app.update();
+        assert_eq!(image_modifications(&mut app, &image), 0);
+    }
+
     #[test]
     fn map_is_allocated_once_and_redrawn_only_for_a_new_view() {
         let mut app = App::new();
