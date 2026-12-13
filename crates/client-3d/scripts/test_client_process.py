@@ -1674,7 +1674,11 @@ class Native3DProcesses(ProcessTestCase):
             self.assertTrue((output / (shot["name"] + ".png")).is_file())
             contact = shot["actors"][0]["cloth_contact"]
             self.assertEqual(len(contact["cloaks"]), 2)
-            self.assertTrue(all(layer["triangles"] > 0 for layer in contact["cloaks"]))
+            # The two layers share both animated arms. Guard against a
+            # fine-grid sleeve fallback inflating every pose's contact work.
+            for layer in contact["cloaks"]:
+                self.assertGreater(layer["triangles"], 0)
+                self.assertLess(layer["triangles"], 68000, shot["name"])
             self.assertEqual(contact["solver_fallbacks"], 0, shot["name"])
             mantle = next(layer for layer in contact["layers"] if layer["layer"] == "mantle")
             if shot["name"] == "strike":
