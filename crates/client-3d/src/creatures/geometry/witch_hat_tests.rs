@@ -154,7 +154,7 @@ fn witch_hat_hair_clears_actual_lining_and_preserves_uncovered_surface() {
                 );
                 for (handle, _) in model.0 {
                     let mesh = meshes.get(&handle).unwrap();
-                    use bevy::render::mesh::VertexAttributeValues;
+                    use bevy::mesh::VertexAttributeValues;
                     let Some(VertexAttributeValues::Float32x3(normals)) =
                         mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
                     else {
@@ -503,7 +503,7 @@ fn witch_hat_ribbon_and_cone_keep_the_enclosing_attachment_frame() {
 
 #[test]
 fn witch_hat_finished_softened_mesh_keeps_the_ribbon_exposed() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     for smooth in [false, true] {
         let mut p = Parts::default();
         if smooth {

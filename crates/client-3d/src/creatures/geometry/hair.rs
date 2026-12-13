@@ -1063,7 +1063,7 @@ pub(super) fn equipment_hair(p: &mut Parts, l: &Look, kind: equipment_headwear::
 #[cfg(test)]
 mod scalp_root_tests {
     use super::*;
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     #[test]
     fn crown_and_temple_locks_carry_soft_highlights_within_each_lock() {

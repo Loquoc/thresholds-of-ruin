@@ -5,7 +5,7 @@ mod chain;
 use super::deformation::{ControlCurve, SupportSide, SurfaceBinding};
 #[cfg(test)]
 use bevy::asset::RenderAssetUsages;
-use bevy::render::{mesh::VertexAttributeValues, primitives::Aabb};
+use bevy::{camera::primitives::Aabb, mesh::VertexAttributeValues};
 
 /// Distant locks still follow the same contact-aware control chains.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

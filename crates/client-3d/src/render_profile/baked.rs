@@ -1,12 +1,10 @@
 //! The rock's surface noise, baked into two small repeating textures so the
 //! shader reads it instead of hashing it for every pixel.
 use bevy::{
+    asset::RenderAssetUsages,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
-    render::{
-        render_asset::RenderAssetUsages,
-        render_resource::{Extent3d, TextureDimension, TextureFormat},
-    },
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
 /// Lattice cells along each edge of the lattice texture, one texel each.

@@ -80,7 +80,7 @@ fn inventory_framing_centers_the_actor_in_the_uncovered_region_without_turning_t
     let closed = framed_camera(Vec3::ZERO, Vec3::NEG_Z, 14., &projection, 0.);
     let open = framed_camera(Vec3::ZERO, Vec3::NEG_Z, 14., &projection, 0.54);
     let screen_x = |camera: &Transform| {
-        let clip = matrix * camera.compute_matrix().inverse() * Vec3::ZERO.extend(1.);
+        let clip = matrix * camera.to_matrix().inverse() * Vec3::ZERO.extend(1.);
         clip.x / clip.w * 0.5 + 0.5
     };
     assert!((screen_x(&closed) - 0.5).abs() < 1e-5);
@@ -189,7 +189,7 @@ fn newly_disclosed_surfaces_share_handles_and_receive_the_current_camera() {
 
 fn modifications(app: &mut App, material: &Handle<CaveMaterial>) -> usize {
     app.world_mut()
-        .resource_mut::<Events<AssetEvent<CaveMaterial>>>()
+        .resource_mut::<Messages<AssetEvent<CaveMaterial>>>()
         .drain()
         .filter(|event| matches!(event, AssetEvent::Modified { id } if *id == material.id()))
         .count()

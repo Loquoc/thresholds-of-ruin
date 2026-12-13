@@ -782,7 +782,7 @@ mod authoritative_tests {
 
     #[test]
     fn cached_projectile_meshes_keep_bounds_after_cpu_extraction() {
-        use bevy::render::primitives::Aabb;
+        use bevy::camera::primitives::Aabb;
         let mut materials = Assets::<StandardMaterial>::default();
         let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
         let mut meshes = Assets::<Mesh>::default();

@@ -1,7 +1,7 @@
 //! Readable skulls and actual hinged bites on both independently placed snakes.
 use super::*;
 use crate::creatures::rogue_tests::{animate_look, spawn_one};
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn direct_vertices(world: &World, meshes: &Assets<Mesh>, part: Entity) -> Vec<Vec3> {
     let mut out = Vec::new();

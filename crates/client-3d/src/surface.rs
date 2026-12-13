@@ -6,21 +6,19 @@
 //! and micro-detail settings so [`ModelExtension`] can synthesize seamless
 //! rest-space normal, roughness, and rim detail in `model.wgsl`.
 use bevy::{
-    asset::{load_internal_asset, weak_handle},
+    asset::{load_internal_asset, uuid_handle, RenderAssetUsages},
+    mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
         MaterialPlugin,
     },
     prelude::*,
-    render::{
-        mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
-        render_asset::RenderAssetUsages,
-        render_resource::{
-            AsBindGroup, Extent3d, FragmentState, RenderPipelineDescriptor, ShaderRef,
-            SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
-            TextureViewDimension, VertexFormat, VertexState,
-        },
+    render::render_resource::{
+        AsBindGroup, Extent3d, FragmentState, RenderPipelineDescriptor,
+        SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
+        TextureViewDimension, VertexFormat, VertexState,
     },
+    shader::ShaderRef,
 };
 use std::collections::HashMap;
 
@@ -28,8 +26,8 @@ pub(crate) mod brocade;
 mod uniform;
 pub use uniform::SurfaceParams;
 
-pub const SHADER: Handle<Shader> = weak_handle!("9f4c2e1b-7a3d-4e8c-b51a-6d2f8c4e9a12");
-const MODEL_VERTEX: Handle<Shader> = weak_handle!("46c6a358-e767-4510-bd70-090f566a3049");
+pub const SHADER: Handle<Shader> = uuid_handle!("9f4c2e1b-7a3d-4e8c-b51a-6d2f8c4e9a12");
+const MODEL_VERTEX: Handle<Shader> = uuid_handle!("46c6a358-e767-4510-bd70-090f566a3049");
 
 /// CPU-deformed surfaces retain the original sample point. Rigid and GPU-skinned
 /// meshes already have it in their ordinary position attribute.
@@ -579,7 +577,9 @@ impl ModelSurfaceTable {
     ) -> Handle<ModelMaterial> {
         let material = recipe.to_model_material(noise, detail_enabled);
         if let Some(handle) = self.by_standard.get(&standard.id()) {
-            model_materials.insert(handle.id(), material);
+            model_materials
+                .insert(handle.id(), material)
+                .expect("cached strong handle keeps the material slot live");
             return handle.clone();
         }
         let handle = model_materials.add(material);
@@ -711,7 +711,7 @@ mod tests {
     fn detail_pipeline(
         cpu_deformed: bool,
     ) -> (MeshVertexBufferLayoutRef, VertexState, FragmentState) {
-        use bevy::render::mesh::{MeshVertexBufferLayouts, PrimitiveTopology};
+        use bevy::mesh::{MeshVertexBufferLayouts, PrimitiveTopology};
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::default(),
@@ -732,13 +732,13 @@ mod tests {
         let vertex = VertexState {
             shader: default(),
             shader_defs: vec!["VERTEX_NORMALS".into()],
-            entry_point: "vertex".into(),
+            entry_point: Some("vertex".into()),
             buffers: vec![buffer],
         };
         let fragment = FragmentState {
             shader: SHADER,
             shader_defs: vec![],
-            entry_point: "fragment".into(),
+            entry_point: Some("fragment".into()),
             targets: vec![],
         };
         (layout, vertex, fragment)

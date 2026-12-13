@@ -1,6 +1,6 @@
 //! Visual contact profiles derived from composed geometry, in joint-local space.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::sync::{Arc, OnceLock};
 
 mod topology;
@@ -548,7 +548,7 @@ mod tests {
     fn retaining_rendered_triangles_does_not_change_legacy_cylinder_profiles() {
         let mut meshes = Assets::<Mesh>::default();
         let mesh = Mesh::new(
-            bevy::render::mesh::PrimitiveTopology::TriangleList,
+            bevy::mesh::PrimitiveTopology::TriangleList,
             bevy::asset::RenderAssetUsages::MAIN_WORLD,
         )
         .with_inserted_attribute(

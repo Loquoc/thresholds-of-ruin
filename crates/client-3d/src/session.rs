@@ -392,7 +392,7 @@ fn setup(mut commands: Commands) {
 
 /// Everything that exists before the first game is kept when one is left.
 fn mark_persistent(world: &mut World) {
-    let entities: Vec<Entity> = world.iter_entities().map(|entity| entity.id()).collect();
+    let entities: Vec<Entity> = world.query::<Entity>().iter(world).collect();
     for entity in entities {
         world.entity_mut(entity).insert(Persistent);
     }
@@ -421,7 +421,7 @@ fn controls(
     mut session: ResMut<Session>,
     net: Res<Net>,
     mut pressed: Query<(&Interaction, &Control, &mut BackgroundColor), Changed<Interaction>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     for (interaction, control, mut color) in &mut pressed {
         color.0 = match interaction {
@@ -435,7 +435,7 @@ fn controls(
     }
 }
 
-fn act(session: &mut Session, net: &Net, control: Control, exit: &mut EventWriter<AppExit>) {
+fn act(session: &mut Session, net: &Net, control: Control, exit: &mut MessageWriter<AppExit>) {
     session.dirty = true;
     match control {
         Control::Tab(tab) => session.menu.tab = tab,
@@ -464,10 +464,10 @@ fn act(session: &mut Session, net: &Net, control: Control, exit: &mut EventWrite
 /// key ask before leaving a game, and leave the menu.
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    mut typed: EventReader<KeyboardInput>,
+    mut typed: MessageReader<KeyboardInput>,
     mut session: ResMut<Session>,
     net: Res<Net>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     // Android's back key has no physical key code, only its logical meaning.
     // Counting reads every event, so none is left over for the next frame.
@@ -548,7 +548,7 @@ fn drive(
     palette: Option<Res<crate::Palette>>,
     mut meshes: ResMut<Assets<Mesh>>,
     warm: Query<Entity, With<WarmUp>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let frame = frames.count();
     let session = &mut *session;
@@ -813,7 +813,7 @@ fn line(parent: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32, c
     parent.spawn((
         Text::new(text),
         chrome::text(size, color),
-        TextLayout::new_with_justify(JustifyText::Center),
+        TextLayout::new_with_justify(Justify::Center),
     ));
 }
 
@@ -840,7 +840,7 @@ fn button(
             Button,
             control,
             BackgroundColor(chrome::BUTTON),
-            BorderColor(if selected { chrome::INK } else { chrome::GOLD }),
+            BorderColor::all(if selected { chrome::INK } else { chrome::GOLD }),
             Node {
                 min_width: Val::Px(width),
                 min_height: Val::Px(52.0),
@@ -854,7 +854,7 @@ fn button(
         .with_child((
             Text::new(label),
             chrome::text(19.0, if selected { Color::WHITE } else { chrome::INK }),
-            TextLayout::new_with_justify(JustifyText::Center),
+            TextLayout::new_with_justify(Justify::Center),
         ));
 }
 

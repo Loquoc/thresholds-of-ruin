@@ -1,6 +1,6 @@
 //! Neck/torso visibility at the real joint boundary, after child transforms.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn frame(world: &World, entity: Entity) -> Affine3A {
     let local = world

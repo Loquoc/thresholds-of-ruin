@@ -6,7 +6,7 @@
 //! the cut and attachment without lifting the hem.
 use super::animation::publication::{within_tolerance, DISTANT_TOLERANCE};
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 pub(super) struct Panel {
     entity: Entity,

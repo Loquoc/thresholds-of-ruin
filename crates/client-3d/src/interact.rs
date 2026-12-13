@@ -220,7 +220,7 @@ pub fn setup(
                 ..default()
             },
             BackgroundColor(STONE),
-            BorderColor(GOLD),
+            BorderColor::all(GOLD),
             BorderRadius::all(Val::Px(4.0)),
             Visibility::Hidden,
             GlobalZIndex(10),
@@ -278,7 +278,7 @@ pub fn setup(
             ..default()
         },
         BackgroundColor(STONE),
-        BorderColor(GOLD),
+        BorderColor::all(GOLD),
         BorderRadius::all(Val::Px(6.0)),
         Visibility::Hidden,
     ));
@@ -790,7 +790,7 @@ pub fn keys(
     mut game: ResMut<Game>,
     mut panel: ResMut<Panel>,
     mut dock: Option<ResMut<crate::dock::DockState>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     picker: Option<Res<crate::pile_picker::PilePicker>>,
     session: Option<ResMut<crate::session::Session>>,
 ) {
@@ -1274,7 +1274,7 @@ pub fn panel(
     if panel.reset_scroll || panel.shown_projectile != game.projectile {
         panel.scroll = 0.0;
     } else if let Ok(scroll) = scroll.single() {
-        panel.scroll = scroll.offset_y;
+        panel.scroll = scroll.y;
     }
     panel.dirty = false;
     panel.reset_scroll = false;
@@ -1297,10 +1297,7 @@ pub fn panel(
             ui.spawn((
                 crate::chrome::ScrollArea,
                 crate::inventory::Scroll,
-                ScrollPosition {
-                    offset_y: panel.scroll,
-                    ..default()
-                },
+                ScrollPosition(Vec2::new(0., panel.scroll)),
                 Node {
                     flex_direction: FlexDirection::Column,
                     overflow: Overflow::scroll_y(),
@@ -1429,7 +1426,7 @@ pub(crate) fn row(
                             ..default()
                         },
                         BackgroundColor(BUTTON),
-                        BorderColor(GOLD),
+                        BorderColor::all(GOLD),
                         BorderRadius::all(Val::Px(3.0)),
                     ))
                     .with_child((
@@ -1665,7 +1662,7 @@ mod pile_tests {
             .init_resource::<Panel>()
             .init_resource::<crate::dock::DockState>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .add_event::<AppExit>()
+            .add_message::<AppExit>()
             .add_systems(Update, keys);
         app.world_mut().resource_mut::<Game>().view = Some(view);
         app.world_mut()
@@ -1717,8 +1714,8 @@ mod pile_tests {
             .init_resource::<crate::CameraRig>()
             .init_resource::<crate::pile_picker::PilePicker>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .add_event::<bevy::input::mouse::MouseWheel>()
-            .add_event::<AppExit>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .add_message::<AppExit>()
             .add_systems(Update, (keys, crate::camera::input).chain());
         assert!(app
             .world_mut()

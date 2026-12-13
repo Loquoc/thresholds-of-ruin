@@ -2,7 +2,7 @@
 //! the dressed spine. The sides stay behind the arms throughout the swing.
 use super::*;
 use crate::creatures::outfit::outerwear::{OuterwearAppearance as Style, OuterwearRecipe};
-use bevy::render::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
+use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 
 const PIVOT: Vec3 = Vec3::new(0., 0.53, -0.15);
 

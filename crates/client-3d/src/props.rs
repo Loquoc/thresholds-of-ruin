@@ -6,16 +6,14 @@
 //! Models are built from code at first use and cached. Each has up to three
 //! parts: matte, metal, and its glowing accent.
 use bevy::{
+    camera::primitives::{Aabb, MeshAabb},
     math::Affine3A,
+    mesh::{
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+        Indices, VertexAttributeValues,
+    },
     platform::collections::HashMap as MeshMap,
     prelude::*,
-    render::{
-        mesh::{
-            skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
-            Indices, MeshAabb, VertexAttributeValues,
-        },
-        primitives::Aabb,
-    },
 };
 use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
 
@@ -624,7 +622,7 @@ impl CachedModel {
         // Render extraction retains mesh IDs/data, not another handle clone.
         self.model.0.iter().any(|(mesh, _)| match mesh {
             Handle::Strong(owner) => Arc::strong_count(owner) > 1,
-            Handle::Weak(_) => false,
+            Handle::Uuid(..) => false,
         })
     }
 }
@@ -3165,7 +3163,7 @@ mod scoped_opacity_tests {
         b.with_opacity(0.25, |b| b.tri(triangle.map(|v| v + Vec3::Z), Vec3::ONE));
         b.tri(triangle.map(|v| v + Vec3::Z * 2.0), Vec3::ONE);
         let mesh = b.finish().unwrap();
-        let Some(bevy::render::mesh::VertexAttributeValues::Float32x4(colors)) =
+        let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
             mesh.attribute(Mesh::ATTRIBUTE_COLOR)
         else {
             panic!("vertex colors missing")

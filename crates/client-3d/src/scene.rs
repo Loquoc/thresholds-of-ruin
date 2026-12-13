@@ -2122,7 +2122,7 @@ pub(super) fn studio_lights_with_cascades(commands: &mut Commands, num_cascades:
             // Spend shadow resolution on the playable room and cast, rather
             // than the engine's 150-unit outdoor default range.
             light.insert(
-                bevy::pbr::CascadeShadowConfigBuilder {
+                bevy::light::CascadeShadowConfigBuilder {
                     num_cascades,
                     first_cascade_far_bound: 12.0,
                     maximum_distance: 48.0,

@@ -492,7 +492,7 @@ fn art_contract_heads_sit_close_on_the_shoulders() {
 
 #[test]
 fn art_contract_spawned_fitted_legs_are_lean_tapered_and_keep_build_identity() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     // A unique fitted-leg pigment isolates actual anatomy triangles from
     // boots, wrappings and costume pieces. Preserve the emitted mesh scale;

@@ -1,6 +1,6 @@
 //! Shape-error and topology witnesses for shared closed limb surfaces.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::BTreeMap;
 
 fn mesh(emit: impl FnOnce(&mut Builder)) -> Mesh {

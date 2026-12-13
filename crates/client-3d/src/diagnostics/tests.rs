@@ -1,9 +1,7 @@
 use super::*;
 use bevy::{
-    render::{
-        render_asset::RenderAssetUsages,
-        render_resource::{Extent3d, TextureDimension, TextureFormat},
-    },
+    asset::RenderAssetUsages,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     time::TimeUpdateStrategy,
 };
 use std::time::Duration;
@@ -18,7 +16,7 @@ impl Fixture {
         let directory = std::env::temp_dir().join(format!("tor-capture-{}", uuid::Uuid::new_v4()));
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_event::<AppExit>()
+            .add_message::<AppExit>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)))
@@ -91,10 +89,10 @@ fn completed_readback_saves_the_image_and_allows_the_next_capture() {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::MAIN_WORLD,
     );
-    fixture
-        .app
-        .world_mut()
-        .trigger_targets(ScreenshotCaptured(image), first);
+    fixture.app.world_mut().trigger(ScreenshotCaptured {
+        entity: first,
+        image,
+    });
     fixture.app.world_mut().entity_mut(first).despawn();
     assert_eq!(
         fixture.app.world().resource::<Diagnostics>().pending_shots,
@@ -128,7 +126,7 @@ fn stalled_readback_still_reaches_the_existing_failure_deadline() {
     assert!(fixture
         .app
         .world_mut()
-        .resource_mut::<Events<AppExit>>()
+        .resource_mut::<Messages<AppExit>>()
         .drain()
         .any(|event| event.is_error()));
     assert_eq!(fixture.screenshots().len(), 1);
@@ -180,7 +178,7 @@ fn wall_clock_quit_deadline_is_independent_of_animation_clamping() {
     assert!(fixture
         .app
         .world_mut()
-        .resource_mut::<Events<AppExit>>()
+        .resource_mut::<Messages<AppExit>>()
         .drain()
         .any(|event| event.is_success()));
     assert!(fixture.screenshots().is_empty());

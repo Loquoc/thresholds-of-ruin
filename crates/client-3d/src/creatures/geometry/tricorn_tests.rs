@@ -150,7 +150,7 @@ fn tricorn_hair_clears_actual_lining_and_preserves_uncovered_surface() {
                 );
                 for (handle, _) in model.0 {
                     let mesh = meshes.get(&handle).unwrap();
-                    use bevy::render::mesh::VertexAttributeValues;
+                    use bevy::mesh::VertexAttributeValues;
                     let Some(VertexAttributeValues::Float32x3(normals)) =
                         mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
                     else {

@@ -16,12 +16,16 @@ use tor_protocol::{ActorId, BranchId, ItemClass, ItemTarget, StreamContext};
 pub(crate) struct Framing<'w, 's> {
     panel: Res<'w, Panel>,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
-    root:
-        Query<'w, 's, (&'static ComputedNode, &'static GlobalTransform), With<interact::PanelRoot>>,
+    root: Query<
+        'w,
+        's,
+        (&'static ComputedNode, &'static UiGlobalTransform),
+        With<interact::PanelRoot>,
+    >,
     character: Query<
         'w,
         's,
-        (&'static ComputedNode, &'static GlobalTransform),
+        (&'static ComputedNode, &'static UiGlobalTransform),
         With<crate::character::Root>,
     >,
 }
@@ -48,7 +52,7 @@ impl Framing<'_, '_> {
         if node.size().x == 0. {
             return 0.54;
         }
-        let left = transform.translation().x - node.size().x * 0.5;
+        let left = transform.translation.x - node.size().x * 0.5;
         (1. - left / window.physical_width() as f32).clamp(0., 0.95)
     }
 }
@@ -363,7 +367,7 @@ fn quick_use_item(
 }
 
 pub(crate) fn typing(
-    mut events: EventReader<KeyboardInput>,
+    mut events: MessageReader<KeyboardInput>,
     keys: Res<ButtonInput<KeyCode>>,
     game: Res<Game>,
     mut panel: ResMut<Panel>,
@@ -445,7 +449,7 @@ pub(crate) fn control(ui: &mut ChildSpawnerCommands, label: &str, action: Contro
             ..default()
         },
         BackgroundColor(if active { chrome::HOT } else { chrome::BUTTON }),
-        BorderColor(chrome::GOLD),
+        BorderColor::all(chrome::GOLD),
     ))
     .with_child((Text::new(label), chrome::text(18., chrome::INK)));
 }
@@ -494,7 +498,7 @@ pub(crate) fn tile(
         } else {
             chrome::BUTTON
         }),
-        BorderColor(if selected {
+        BorderColor::all(if selected {
             Color::srgb(0.95, 0.78, 0.35)
         } else if equipped {
             Color::srgb(0.45, 0.85, 0.74)
@@ -636,10 +640,7 @@ pub(crate) fn draw(
     ui.spawn((
         Scroll,
         chrome::ScrollArea,
-        ScrollPosition {
-            offset_y: panel.scroll,
-            ..default()
-        },
+        ScrollPosition(Vec2::new(0., panel.scroll)),
         Node {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.,
@@ -830,7 +831,7 @@ pub(crate) fn draw(
                             {
                                 inspector
                                     .spawn((
-                                        BorderColor(chrome::GOLD),
+                                        BorderColor::all(chrome::GOLD),
                                         Node {
                                             flex_direction: FlexDirection::Column,
                                             flex_grow: 1.,
@@ -923,7 +924,7 @@ mod tests {
         app.world_mut().spawn((
             bevy::window::PrimaryWindow,
             Window {
-                resolution: bevy::window::WindowResolution::new(1600., 1000.)
+                resolution: bevy::window::WindowResolution::new(1600, 1000)
                     .with_scale_factor_override(1.),
                 ..default()
             },
@@ -934,7 +935,9 @@ mod tests {
                 size: Vec2::new(880., 800.),
                 ..default()
             },
-            GlobalTransform::from_translation(Vec3::new(1160., 400., 0.)),
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(
+                1160., 400.,
+            ))),
         ));
         app.world_mut().spawn((
             interact::PanelRoot,
@@ -942,7 +945,9 @@ mod tests {
                 size: Vec2::new(700., 800.),
                 ..default()
             },
-            GlobalTransform::from_translation(Vec3::new(1250., 400., 0.)),
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(
+                1250., 400.,
+            ))),
         ));
         app.update();
         assert!((app.world().resource::<Measured>().0 - 0.55).abs() < 1e-6);
@@ -1098,9 +1103,9 @@ mod tests {
             .init_resource::<crate::CameraRig>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<interact::Hover>()
-            .add_event::<KeyboardInput>()
-            .add_event::<bevy::input::mouse::MouseWheel>()
-            .add_event::<AppExit>()
+            .add_message::<KeyboardInput>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .add_message::<AppExit>()
             .add_systems(
                 Update,
                 (interact::keys, typing, crate::camera::input).chain(),
@@ -1133,7 +1138,7 @@ mod tests {
             }
         }
         app.world_mut()
-            .send_event(event(Key::Character("wq1".into())));
+            .write_message(event(Key::Character("wq1".into())));
         app.update();
         assert_eq!(app.world().resource::<Panel>().browser.query(), "wq1");
         assert_eq!(app.world().resource::<crate::CameraRig>().facing, 0);
@@ -1155,7 +1160,7 @@ mod tests {
             }
         }
         app.world_mut()
-            .send_event(event(Key::Character("f1w".into())));
+            .write_message(event(Key::Character("f1w".into())));
         app.update();
         let panel = app.world().resource::<Panel>();
         assert!(panel.search_focused);
@@ -1169,8 +1174,8 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyW);
         app.world_mut()
-            .send_event(event(Key::Character("w".into())));
-        app.world_mut().send_event(event(Key::Enter));
+            .write_message(event(Key::Character("w".into())));
+        app.world_mut().write_message(event(Key::Enter));
         app.update();
         assert!(!app.world().resource::<Panel>().search_focused);
         assert!(receiver.try_recv().is_err());

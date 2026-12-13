@@ -1,6 +1,6 @@
 //! Exact native short-skirt/tasset pose diagnostics using emitted triangle crossings.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::time::Duration;
 fn triangles(world: &World, entity: Entity, inverse: Affine3A) -> Vec<[Vec3; 3]> {
     let meshes = world.resource::<Assets<Mesh>>();
@@ -236,7 +236,7 @@ fn native_short_skirt_and_tassets_do_not_cross_actual_thigh_faces() {
                 let matrix = world
                     .get::<GlobalTransform>(rig.joint(j).unwrap())
                     .unwrap()
-                    .compute_matrix()
+                    .to_matrix()
                     .to_cols_array();
                 assert!(
                     matrix

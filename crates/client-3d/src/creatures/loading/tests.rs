@@ -1,4 +1,5 @@
 use super::*;
+use std::any::TypeId;
 use std::time::{Duration, Instant};
 
 fn world() -> World {
@@ -53,20 +54,15 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
         world.spawn_empty();
     }
     let mut prepared = generator.prepare(&Look::of(CreatureModel::Hobgoblin, 22));
-    prepared.detail = detail::prepare(&prepared.world, &prepared.meshes, &prepared.models);
+    prepared.detail = detail::prepare(&mut prepared.world, &prepared.meshes, &prepared.models);
     assert!(!prepared.detail.is_empty());
     let root = world.spawn_empty().id();
     let mut rig = prepared.install(&mut world, root);
     assert!(!rig.detail.distant());
     let before: Vec<_> = world
-        .iter_entities()
-        .filter_map(|node| {
-            Some((
-                node.id(),
-                node.get::<Mesh3d>()?.0.id(),
-                node.get::<Aabb>().copied(),
-            ))
-        })
+        .query::<(Entity, &Mesh3d, Option<&Aabb>)>()
+        .iter(&world)
+        .map(|(entity, mesh, bounds)| (entity, mesh.0.id(), bounds.copied()))
         .collect();
     let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
     rig.detail.select(25., &mut state.get_mut(&mut world));
@@ -98,7 +94,7 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
 
 #[test]
 fn worker_moves_private_vertex_buffers_and_keeps_cached_siblings() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     fn positions(mesh: &Mesh) -> *const [f32; 3] {
         let Some(VertexAttributeValues::Float32x3(data)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -162,7 +158,7 @@ fn worker_collection_drains_asset_bookkeeping_and_preserves_cached_sources() {
     assert!(
         generator
             .maintenance
-            .resource::<Events<AssetEvent<Mesh>>>()
+            .resource::<Messages<AssetEvent<Mesh>>>()
             .is_empty(),
         "worker asset changes must already have been drained"
     );
@@ -174,7 +170,7 @@ fn worker_collection_drains_asset_bookkeeping_and_preserves_cached_sources() {
     assert!(
         !generator
             .maintenance
-            .resource::<Events<AssetEvent<Mesh>>>()
+            .resource::<Messages<AssetEvent<Mesh>>>()
             .is_empty(),
         "positive control must expose undrained asset changes"
     );
@@ -354,15 +350,21 @@ fn failed_generation_keeps_the_egg_and_does_not_poison_the_next_request() {
     assert_eq!(world.get::<Rig>(next).unwrap().plan, Plan::Bird);
 }
 
+// Component IDs are world-local and Bevy may strip diagnostic names.
 fn component_inventory(
     world: &World,
     entities: &[Entity],
-) -> std::collections::BTreeMap<String, usize> {
+) -> std::collections::BTreeMap<TypeId, usize> {
     let mut result = std::collections::BTreeMap::new();
     for &entity in entities {
-        for id in world.entity(entity).archetype().components() {
-            let name = world.components().get_info(id).unwrap().name().to_string();
-            *result.entry(name).or_default() += 1;
+        for &id in world.entity(entity).archetype().components() {
+            let ty = world
+                .components()
+                .get_info(id)
+                .unwrap()
+                .type_id()
+                .expect("rig components have static Rust types");
+            *result.entry(ty).or_default() += 1;
         }
     }
     result
@@ -404,15 +406,23 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
         Look::of(CreatureModel::Snake, 3),
         Look::of(CreatureModel::Wisp, 3),
     ] {
-        let prepared = generator.prepare(&look);
-        let source_ids: Vec<_> = prepared.world.iter_entities().map(|e| e.id()).collect();
+        let mut prepared = generator.prepare(&look);
+        let source_ids: Vec<_> = prepared
+            .world
+            .query::<Entity>()
+            .iter(&prepared.world)
+            .collect();
+        assert_eq!(
+            rig_entities(&prepared.world).collect::<HashSet<_>>(),
+            source_ids.iter().copied().collect::<HashSet<_>>(),
+        );
         let expected = component_inventory(&prepared.world, &source_ids);
         let source_rig = prepared.world.get::<Rig>(prepared.root).unwrap();
         witnessed[0] |= source_rig.hair.is_some();
         witnessed[4] |= !source_rig.aprons.is_empty();
         witnessed[1] |= source_rig.robe.is_some();
         witnessed[2] |= !source_rig.cloaks.is_empty();
-        witnessed[3] |= expected.keys().any(|name| name.ends_with("PointLight"));
+        witnessed[3] |= expected.contains_key(&TypeId::of::<PointLight>());
         let expected_meshes: Vec<_> = source_ids
             .iter()
             .filter_map(|id| prepared.world.get::<Mesh3d>(*id))
@@ -723,7 +733,7 @@ fn ghost_cloth_reuses_meshes_with_separate_loaded_animation_links() {
 #[test]
 fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
     use crate::lighting::{shade, Appearance, CorpseOpacity};
-    use bevy::pbr::NotShadowCaster;
+    use bevy::light::NotShadowCaster;
 
     let mut app = App::new();
     install_resources(app.world_mut());
@@ -743,17 +753,16 @@ fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
             }),
         );
         let spectral = model == CreatureModel::Ghost;
-        let prepared = generator.prepare(&look);
+        let mut prepared = generator.prepare(&look);
         let source_parts: Vec<_> = prepared
             .world
-            .iter_entities()
-            .filter(|part| part.contains::<Mesh3d>())
+            .query_filtered::<Has<NotShadowCaster>, With<Mesh3d>>()
+            .iter(&prepared.world)
             .collect();
         assert!(!source_parts.is_empty());
-        for part in &source_parts {
+        for excluded in source_parts {
             assert_eq!(
-                part.contains::<NotShadowCaster>(),
-                spectral,
+                excluded, spectral,
                 "{model:?}: prepared mesh must follow its own optical mode"
             );
         }

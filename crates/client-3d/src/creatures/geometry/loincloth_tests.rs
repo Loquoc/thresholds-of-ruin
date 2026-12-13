@@ -1,6 +1,6 @@
 //! Standing attachment regression against emitted meshes, not fitter samples.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::HashSet;
 
 fn mesh_triangles(mesh: &Mesh, frame: Affine3A) -> Vec<[Vec3; 3]> {

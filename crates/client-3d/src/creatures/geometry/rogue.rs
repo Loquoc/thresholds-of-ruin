@@ -39,7 +39,7 @@ mod feather_tests {
             &crate::props::PropMaterials::new(&mut materials),
         );
         let mesh = meshes.get(&model.0[0].0).unwrap();
-        let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
             panic!("feather positions")
@@ -3043,7 +3043,7 @@ mod limb_parts_tests {
         );
         let mut points = Vec::new();
         for (handle, _) in &model.0 {
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) = meshes
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = meshes
                 .get(handle)
                 .unwrap()
                 .attribute(Mesh::ATTRIBUTE_POSITION)
@@ -3234,7 +3234,7 @@ mod topknot_fit_tests {
                     assert!(!model.0.is_empty());
                     for (handle, _) in model.0 {
                         let mesh = meshes.get(&handle).unwrap();
-                        let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(normals)) =
+                        let Some(bevy::mesh::VertexAttributeValues::Float32x3(normals)) =
                             mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
                         else {
                             panic!("hair normals");

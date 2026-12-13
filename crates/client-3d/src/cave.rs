@@ -8,27 +8,31 @@
 //! carries ambient occlusion and a separate current/light/memory mask.
 use super::lighting::Appearance;
 use bevy::{
-    asset::weak_handle,
+    asset::uuid_handle,
+    mesh::MeshVertexBufferLayoutRef,
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
         MeshPipelineKey,
     },
     prelude::*,
-    render::{
-        mesh::MeshVertexBufferLayoutRef,
-        render_resource::{
-            AsBindGroup, FragmentState, RenderPipelineDescriptor, ShaderDefVal, ShaderRef,
-            SpecializedMeshPipelineError,
-        },
+    render::render_resource::{
+        AsBindGroup, FragmentState, RenderPipelineDescriptor, SpecializedMeshPipelineError,
     },
+    shader::{ShaderDefVal, ShaderRef},
 };
 use std::collections::{HashMap, HashSet};
 
-pub const SHADER: Handle<Shader> = weak_handle!("6b0f3c1e-5d7a-4c2b-9f4e-2a8d1c7e9b30");
+pub const SHADER: Handle<Shader> = uuid_handle!("6b0f3c1e-5d7a-4c2b-9f4e-2a8d1c7e9b30");
 pub const CHUNK: i32 = 8;
 /// Face subdivisions per cell edge.
 const N: i32 = 3;
 type FaceGrid = [[Vec3; (N + 1) as usize]; (N + 1) as usize];
+
+#[derive(Clone, Copy)]
+struct SurfaceFace {
+    cell: IVec3,
+    direction: IVec3,
+}
 
 pub type CaveMaterial = ExtendedMaterial<StandardMaterial, CaveExtension>;
 
@@ -97,6 +101,18 @@ pub use mix::{BiomeMix, HeroPair, MixKey, MixStyle};
 use relief::FaceMarks;
 pub use uniform::CaveParams;
 
+fn shadow_fragment(vertex_defs: &[ShaderDefVal]) -> FragmentState {
+    // Bevy includes the material bind group and depth emulation flags in the
+    // prepass vertex definitions even when the default pipeline has no fragment.
+    let mut shader_defs = vertex_defs.to_vec();
+    shader_defs.push("CAVE_SHADOW_PASS".into());
+    FragmentState {
+        shader: SHADER,
+        shader_defs,
+        ..default()
+    }
+}
+
 impl MaterialExtension for CaveExtension {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Handle(SHADER)
@@ -127,14 +143,7 @@ impl MaterialExtension for CaveExtension {
             // Opaque shadow views normally omit fragment processing altogether.
             // Run only the presentation cutaway, not the cave's material shader,
             // so the artistic key can enter the opening shown by the camera.
-            let mut shader_defs = descriptor.vertex.shader_defs.clone();
-            shader_defs.push("CAVE_SHADOW_PASS".into());
-            descriptor.fragment = Some(FragmentState {
-                shader: SHADER,
-                shader_defs,
-                entry_point: "fragment".into(),
-                targets: Vec::new(),
-            });
+            descriptor.fragment = Some(shadow_fragment(&descriptor.vertex.shader_defs));
         } else if !prepass {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 key.bind_group_data
@@ -1981,8 +1990,7 @@ impl CaveWorld {
                 let first = face_rock.positions.len();
                 self.face_with_blocked(
                     face_rock,
-                    cell,
-                    d,
+                    SurfaceFace { cell, direction: d },
                     effective_style.tint(),
                     effective_style,
                     chunk_has_nearby_blocked,
@@ -2203,19 +2211,26 @@ impl CaveWorld {
     #[cfg(test)]
     fn face(&mut self, out: &mut Builder, cell: IVec3, d: IVec3, dim: Vec3, style: CaveStyle) {
         let has_blocked = !self.blocked.is_empty();
-        self.face_with_blocked(out, cell, d, dim, style, has_blocked, None);
+        self.face_with_blocked(
+            out,
+            SurfaceFace { cell, direction: d },
+            dim,
+            style,
+            has_blocked,
+            None,
+        );
     }
 
     fn face_with_blocked(
         &mut self,
         out: &mut Builder,
-        cell: IVec3,
-        d: IVec3,
+        surface_face: SurfaceFace,
         dim: Vec3,
         style: CaveStyle,
         chunk_has_nearby_blocked: bool,
         save_grid: Option<&mut FaceGrid>,
     ) {
+        let SurfaceFace { cell, direction: d } = surface_face;
         let u = if d.y != 0 { IVec3::X } else { IVec3::Y };
         let v = d.cross(u);
         // Lattice units are 1/(2N) of a cell, so cell edges land on integers.
@@ -2513,8 +2528,10 @@ impl CaveWorld {
                         }
                     }
                     for (tri, normals) in out.positions[first_stone_vertex..]
-                        .chunks_exact(3)
-                        .zip(out.normals[first_stone_vertex..].chunks_exact_mut(3))
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .zip(out.normals[first_stone_vertex..].as_chunks_mut::<3>().0)
                     {
                         let a = Vec3::from_array(tri[0]);
                         let b = Vec3::from_array(tri[1]);
@@ -2552,7 +2569,15 @@ impl CaveWorld {
                     style.surface
                 };
                 let stones = first_stone_vertex..out.positions.len();
-                ground_relief::roots(out, &grid, stones, cell, d, share, bed, dim * shade[1][1]);
+                ground_relief::roots(
+                    out,
+                    &grid,
+                    stones,
+                    surface_face,
+                    share,
+                    bed,
+                    dim * shade[1][1],
+                );
             }
         }
         if !buried
@@ -5488,9 +5513,9 @@ fn root_tendril(
             (pts[seg + 1] - pts[seg - 1]).normalize_or_zero()
         };
         let (e1, e2) = basis(if dir == Vec3::ZERO { Vec3::Y } else { dir });
-        for k in 0..5 {
+        for (k, vertex) in rings[seg].iter_mut().enumerate() {
             let a = k as f32 * std::f32::consts::TAU / 5.0;
-            rings[seg][k] = pts[seg] + (e1 * a.cos() + e2 * a.sin()) * radii[seg];
+            *vertex = pts[seg] + (e1 * a.cos() + e2 * a.sin()) * radii[seg];
         }
     }
     for seg in 0..3 {

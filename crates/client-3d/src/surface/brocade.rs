@@ -4,7 +4,7 @@ use super::*;
 use bevy::image::ImageSampler;
 
 pub(crate) const MATERIAL: Handle<StandardMaterial> =
-    weak_handle!("0d63a51e-a89c-488d-bfec-a48bf60d30a2");
+    uuid_handle!("0d63a51e-a89c-488d-bfec-a48bf60d30a2");
 const SIZE: usize = 512;
 const CREAM: [u8; 4] = [237, 213, 164, 255];
 const BLUE: [u8; 4] = [22, 58, 91, 255];
@@ -37,13 +37,15 @@ fn install(
     if materials.contains(&MATERIAL) || !added.iter().any(|m| m.0 == MATERIAL) {
         return;
     }
-    materials.insert(
-        MATERIAL.id(),
-        StandardMaterial {
-            base_color_texture: Some(images.add(weave())),
-            ..SurfaceRecipe::WOOL.to_standard_material()
-        },
-    );
+    materials
+        .insert(
+            MATERIAL.id(),
+            StandardMaterial {
+                base_color_texture: Some(images.add(weave())),
+                ..SurfaceRecipe::WOOL.to_standard_material()
+            },
+        )
+        .expect("brocade uses a fixed UUID");
 }
 
 struct Cloth(Vec<[u8; 4]>);

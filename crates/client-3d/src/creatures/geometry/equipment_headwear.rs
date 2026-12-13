@@ -1742,7 +1742,7 @@ mod tests {
             let mut count = 0;
             for (handle, _) in &model.0 {
                 let mesh = meshes.get(handle).unwrap();
-                let bevy::render::mesh::VertexAttributeValues::Float32x3(vertices) =
+                let bevy::mesh::VertexAttributeValues::Float32x3(vertices) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                 else {
                     panic!("rim positions");

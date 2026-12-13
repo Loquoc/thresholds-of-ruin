@@ -2,7 +2,7 @@
 //! These fixtures use spawn (including native smoothing and child transforms),
 //! then remove the accessory to measure the unchanged underlying triangles.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MARKER: Vec3 = Vec3::new(0.79, 0.07, 0.63);

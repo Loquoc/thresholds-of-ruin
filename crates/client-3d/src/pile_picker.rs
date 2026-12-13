@@ -225,7 +225,7 @@ pub(crate) fn spawn(commands: &mut Commands, drawing: &Drawing) {
                         ..default()
                     },
                     BackgroundColor(crate::chrome::STONE),
-                    BorderColor(crate::chrome::GOLD),
+                    BorderColor::all(crate::chrome::GOLD),
                 ))
                 .with_children(|root| {
                     root.spawn((

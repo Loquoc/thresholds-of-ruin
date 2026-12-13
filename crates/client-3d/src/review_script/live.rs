@@ -526,7 +526,7 @@ fn live_frame(world: &mut World) {
         }
         if live.status != "running" {
             *live.report.lock().unwrap() = report(world, &live);
-            world.send_event(if live.status == "failed" {
+            world.write_message(if live.status == "failed" {
                 AppExit::error()
             } else {
                 AppExit::Success
@@ -605,10 +605,10 @@ fn live_frame(world: &mut World) {
                 live.proof_requested = true;
                 live.proof_deadline = Some(Instant::now() + Duration::from_secs(30));
                 world.spawn(Screenshot::primary_window()).observe(
-                    move |trigger: Trigger<ScreenshotCaptured>, mut live: ResMut<Live>| {
+                    move |trigger: On<ScreenshotCaptured>, mut live: ResMut<Live>| {
                         let result = trigger
                             .event()
-                            .0
+                            .image
                             .clone()
                             .try_into_dynamic()
                             .map_err(|e| e.to_string())
@@ -646,7 +646,7 @@ fn live_frame(world: &mut World) {
     });
 }
 fn on_exit(world: &mut World) {
-    if !world.resource::<Events<AppExit>>().is_empty() {
+    if !world.resource::<Messages<AppExit>>().is_empty() {
         let live = world.resource::<Live>();
         let mut value = report(world, live);
         if value["status"] == "running" {
@@ -710,18 +710,16 @@ pub(crate) fn cli(args: &[String]) -> Result<(), crate::Error> {
     let meter = RenderMeter::default();
     let saved = Arc::new(Mutex::new(json!({"status":"starting"})));
     let mut app = App::new();
-    app.add_plugins(
-        crate::graphics::plugins().set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Live model review — preparing scenes".into(),
-                resolution: WindowResolution::new(viewport[0] as f32, viewport[1] as f32)
-                    .with_scale_factor_override(1.0),
-                present_mode: PresentMode::AutoVsync,
-                ..default()
-            }),
+    app.add_plugins(crate::graphics::plugins().set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Live model review — preparing scenes".into(),
+            resolution:
+                WindowResolution::new(viewport[0], viewport[1]).with_scale_factor_override(1.0),
+            present_mode: PresentMode::AutoVsync,
             ..default()
         }),
-    )
+        ..default()
+    }))
     .insert_resource(bevy::winit::WinitSettings {
         focused_mode: bevy::winit::UpdateMode::Continuous,
         unfocused_mode: bevy::winit::UpdateMode::Continuous,
@@ -773,7 +771,7 @@ pub(crate) fn cli(args: &[String]) -> Result<(), crate::Error> {
             Render,
             (renderer_ready, render_tick)
                 .chain()
-                .in_set(RenderSet::Cleanup),
+                .in_set(RenderSystems::Cleanup),
         );
     let exit = app.run();
     let mut report = saved.lock().unwrap().clone();

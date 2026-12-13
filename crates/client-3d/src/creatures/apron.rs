@@ -1,6 +1,6 @@
 //! Localized posed support for front-only apron panels.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::BTreeMap;
 
 const GAP: f32 = 0.004;
@@ -266,7 +266,7 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use crate::creatures::*;
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use std::time::Duration;
 
     fn triangles(world: &World, entity: Entity, inverse: Affine3A) -> Vec<[Vec3; 3]> {
@@ -396,7 +396,7 @@ mod tests {
             let actual = world
                 .get::<GlobalTransform>(rig.joint(J::LegL).unwrap())
                 .unwrap()
-                .compute_matrix()
+                .to_matrix()
                 .to_cols_array();
             assert!(
                 actual

@@ -244,7 +244,7 @@ pub(crate) fn spawn(commands: &mut Commands, labels: &[PlacedLabel]) {
                 ..default()
             },
             BackgroundColor(Color::srgba(0.055, 0.045, 0.035, 0.94)),
-            BorderColor(crate::chrome::GOLD),
+            BorderColor::all(crate::chrome::GOLD),
             BorderRadius::all(Val::Px(3.0)),
         ));
         if let Some(pos) = label.position {
@@ -402,8 +402,11 @@ mod tests {
 
     /// Real label system and camera projection, without a GPU or network.
     fn ready_scene() -> (App, Entity, Entity) {
-        use bevy::render::{camera::camera_system, camera::ManualTextureViews, primitives::Aabb};
         use bevy::window::{WindowCreated, WindowResized, WindowScaleFactorChanged};
+        use bevy::{
+            camera::primitives::Aabb,
+            render::{camera::camera_system, texture::ManualTextureViews},
+        };
         use tor_client_3d_model::{CreatureModel, GroundItem, ItemModel, ItemSurface};
         use tor_protocol::{CellView, ItemClass, ItemTarget};
         let mut app = App::new();
@@ -413,10 +416,10 @@ mod tests {
             .init_resource::<crate::interact::Panel>()
             .init_resource::<Assets<Image>>()
             .init_resource::<ManualTextureViews>()
-            .add_event::<WindowCreated>()
-            .add_event::<WindowResized>()
-            .add_event::<WindowScaleFactorChanged>()
-            .add_event::<AssetEvent<Image>>()
+            .add_message::<WindowCreated>()
+            .add_message::<WindowResized>()
+            .add_message::<WindowScaleFactorChanged>()
+            .add_message::<AssetEvent<Image>>()
             .add_systems(Update, (camera_system, show).chain());
         app.edit_schedule(Update, |schedule| {
             schedule.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
@@ -427,7 +430,7 @@ mod tests {
                 PrimaryWindow,
                 Window {
                     focused: true,
-                    resolution: (800.0_f32, 600.0_f32).into(),
+                    resolution: (800, 600).into(),
                     ..default()
                 },
             ))
@@ -556,7 +559,7 @@ mod tests {
 
     #[test]
     fn prepared_labels_follow_camera_animation_disclosure_and_modal_changes() {
-        use bevy::render::primitives::Aabb;
+        use bevy::camera::primitives::Aabb;
         use tor_client_3d_model::Focus;
         let (mut app, camera, window) = ready_scene();
         app.update();

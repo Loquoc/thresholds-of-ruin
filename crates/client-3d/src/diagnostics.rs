@@ -9,7 +9,7 @@ type ConfirmationButton = (
     Entity,
     &'static crate::progression::Control,
     &'static ComputedNode,
-    &'static GlobalTransform,
+    &'static UiGlobalTransform,
     Option<&'static bevy::ui::CalculatedClip>,
     &'static InheritedVisibility,
 );
@@ -35,7 +35,7 @@ pub(super) struct RenderEvidence<'w, 's> {
         's,
         (
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
         With<Label>,
@@ -60,7 +60,7 @@ pub(super) struct RenderEvidence<'w, 's> {
         (
             &'static crate::hud::Action,
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
     >,
@@ -71,7 +71,7 @@ pub(super) struct RenderEvidence<'w, 's> {
         (
             &'static crate::inventory::Control,
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
             &'static Interaction,
         ),
@@ -82,12 +82,12 @@ pub(super) struct RenderEvidence<'w, 's> {
         (
             &'static interact::PanelButton,
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
     >,
     panel_scroll:
-        Query<'w, 's, (&'static ComputedNode, &'static GlobalTransform), With<inventory::Scroll>>,
+        Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<inventory::Scroll>>,
     portrait: Option<Res<'w, crate::portrait::Portrait>>,
     progression: Option<Res<'w, crate::progression::State>>,
     confirmation_buttons: Query<'w, 's, ConfirmationButton>,
@@ -95,7 +95,7 @@ pub(super) struct RenderEvidence<'w, 's> {
     character_sheet: Query<
         'w,
         's,
-        (&'static ComputedNode, &'static GlobalTransform),
+        (&'static ComputedNode, &'static UiGlobalTransform),
         With<crate::character::Root>,
     >,
     map_route: Option<Res<'w, crate::map_journal::route::State>>,
@@ -105,7 +105,7 @@ pub(super) struct RenderEvidence<'w, 's> {
         's,
         (
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
         With<crate::map_journal::Picture>,
@@ -113,7 +113,7 @@ pub(super) struct RenderEvidence<'w, 's> {
     portrait_picture: Query<
         'w,
         's,
-        (&'static ComputedNode, &'static GlobalTransform),
+        (&'static ComputedNode, &'static UiGlobalTransform),
         With<crate::portrait::Picture>,
     >,
 }
@@ -122,7 +122,7 @@ pub(super) fn capture(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut diagnostics: ResMut<Diagnostics>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     keys: Res<ButtonInput<KeyCode>>,
     evidence: RenderEvidence,
 ) {
@@ -223,7 +223,7 @@ pub(super) fn capture(
                 .ok()
                 .and_then(|(node, frame, visible)| {
                     visible.get().then(|| {
-                        let center = frame.translation().truncate();
+                        let center = frame.translation;
                         let half = node.size() * 0.5;
                         [
                             center.x - half.x,
@@ -272,8 +272,8 @@ pub(super) fn capture(
             window.physical_height() as f32,
         )
     });
-    let bounds = |node: &ComputedNode, transform: &GlobalTransform| {
-        let center = transform.translation().truncate();
+    let bounds = |node: &ComputedNode, transform: &UiGlobalTransform| {
+        let center = transform.translation;
         let min = (center - node.size() * 0.5) / window_size;
         let max = (center + node.size() * 0.5) / window_size;
         [min.x, min.y, max.x, max.y]
@@ -312,7 +312,7 @@ pub(super) fn capture(
             "shown":game.view.as_ref().map(|view|panel.browser.carried(view).map(|item|item.id).collect::<Vec<_>>()),
             "controls":inventory_controls.iter().filter(|(_,_,_,visible,_)|visible.get()).map(|(control,node,transform,_,interaction)|{
                 let size=window.single().map_or(Vec2::ONE,|w|Vec2::new(w.physical_width() as f32,w.physical_height() as f32));
-                let center=transform.translation();serde_json::json!({"control":format!("{control:?}"),"target":match control{crate::inventory::Control::Select(id)=>Some(*id),_=>None},"screen":[center.x/size.x,center.y/size.y],"size":node.size().to_array(),"hovered":*interaction==Interaction::Hovered})
+                let center=transform.translation;serde_json::json!({"control":format!("{control:?}"),"target":match control{crate::inventory::Control::Select(id)=>Some(*id),_=>None},"screen":[center.x/size.x,center.y/size.y],"size":node.size().to_array(),"hovered":*interaction==Interaction::Hovered})
             }).collect::<Vec<_>>()
         }))),
         "hud": game.as_ref().map(|game| serde_json::json!({
@@ -320,7 +320,7 @@ pub(super) fn capture(
             "health": game.view.as_ref().and_then(|view| view.hp),
             "menu_open": hud_buttons.iter().any(|(action, _, _, visible)| !matches!(action, crate::hud::Action::Menu | crate::hud::Action::Press(_) | crate::hud::Action::Zoom(_)) && visible.get()),
             "buttons": hud_buttons.iter().map(|(action, node, transform, visible)| {
-                let center = transform.translation();
+                let center = transform.translation;
                 let size = window.single().map_or(Vec2::ONE, |w| Vec2::new(w.physical_width() as f32, w.physical_height() as f32));
                 serde_json::json!({ "action": format!("{action:?}"), "visible": visible.get(), "screen": [center.x / size.x, center.y / size.y], "size": node.size().to_array() })
             }).collect::<Vec<_>>()
@@ -332,13 +332,13 @@ pub(super) fn capture(
             "lines": game.advancement, "typed": game.typed,
             "pane_bounds": character_sheet.single().ok().map(|(node, transform)| {
                 let size = window.single().map_or(Vec2::ONE, |window| Vec2::new(window.physical_width() as f32, window.physical_height() as f32));
-                let rect = Rect::from_center_size(transform.translation().truncate(), node.size());
+                let rect = Rect::from_center_size(transform.translation, node.size());
                 [rect.min.x / size.x, rect.min.y / size.y, rect.max.x / size.x, rect.max.y / size.y]
             }),
             "choices": progression.as_ref().map(|state| {
                 let mut choices = crate::progression::diagnostics(game, state);
                 choices["confirm_button"] = confirmation_buttons.iter().find(|(_, control, _, _, _, visible)| control.is_confirmation() && visible.get()).map_or(serde_json::Value::Null, |(entity, _, node, transform, clip, _)| {
-                    let bounds = Rect::from_center_size(transform.translation().truncate(), node.size());
+                    let bounds = Rect::from_center_size(transform.translation, node.size());
                     let size = window.single().map_or(Vec2::ONE, |window| Vec2::new(window.physical_width() as f32, window.physical_height() as f32));
                     let clip = clip.map_or(Rect::from_corners(Vec2::ZERO, size), |clip| clip.clip);
                     let label = control_text.iter().find_map(|(text, parent)| (parent.parent() == entity).then_some(text.0.as_str()));
@@ -414,8 +414,8 @@ pub(super) fn capture(
     });
     let mut save = save_to_disk(path.clone());
     commands.spawn(Screenshot::primary_window()).observe(
-        move |trigger: Trigger<ScreenshotCaptured>, mut diagnostics: ResMut<Diagnostics>| {
-            let luminance = scene_luminance(&trigger.event().0);
+        move |trigger: On<ScreenshotCaptured>, mut diagnostics: ResMut<Diagnostics>| {
+            let luminance = scene_luminance(&trigger.event().image);
             save(trigger);
             diagnostics.pending_shots = diagnostics.pending_shots.saturating_sub(1);
             if path.is_file() {

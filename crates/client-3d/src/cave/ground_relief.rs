@@ -261,7 +261,7 @@ pub(super) fn dressed_support(vertices: &[[f32; 3]], bed: Vec3, normal: Vec3) ->
 /// Signed distance to the outermost facet under a probe; an empty joint uses its bed.
 pub(super) fn facet_offset(vertices: &[[f32; 3]], bed: Vec3, normal: Vec3) -> f32 {
     let mut height = f32::NEG_INFINITY;
-    for tri in vertices.chunks_exact(3) {
+    for tri in vertices.as_chunks::<3>().0 {
         let a = Vec3::from_array(tri[0]);
         let ab = Vec3::from_array(tri[1]) - a;
         let ac = Vec3::from_array(tri[2]) - a;
@@ -285,10 +285,9 @@ pub(super) fn facet_offset(vertices: &[[f32; 3]], bed: Vec3, normal: Vec3) -> f3
 
 pub(super) fn roots(
     out: &mut Builder,
-    grid: &[[Vec3; (N + 1) as usize]; (N + 1) as usize],
+    grid: &FaceGrid,
     stones: std::ops::Range<usize>,
-    cell: IVec3,
-    direction: IVec3,
+    SurfaceFace { cell, direction }: SurfaceFace,
     share: f32,
     bed: CaveSurface,
     dim: Vec3,

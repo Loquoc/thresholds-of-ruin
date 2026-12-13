@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn assembled_padded_back_of_hand_quilting_remains_visible_below_cuff() {
         use crate::creatures::{rogue_tests, Equipment, Look, Variant, Wardrobe, J};
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         fn surface(
             world: &World,
             meshes: &Assets<Mesh>,
@@ -592,12 +592,12 @@ mod tests {
             let mut count = 0;
             for (handle, _) in &model.0 {
                 let mesh = meshes.get(handle).unwrap();
-                let bevy::render::mesh::VertexAttributeValues::Float32x3(vertices) =
+                let bevy::mesh::VertexAttributeValues::Float32x3(vertices) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                 else {
                     panic!("trim positions")
                 };
-                let bevy::render::mesh::VertexAttributeValues::Float32x3(normals) =
+                let bevy::mesh::VertexAttributeValues::Float32x3(normals) =
                     mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap()
                 else {
                     panic!("trim normals")

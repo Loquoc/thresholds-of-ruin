@@ -11,13 +11,12 @@ use crate::{
 };
 use bevy::{
     asset::load_internal_asset,
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
+    camera::primitives::Aabb,
+    core_pipeline::tonemapping::Tonemapping,
     pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    post_process::bloom::Bloom,
     prelude::*,
-    render::{
-        primitives::Aabb,
-        view::screenshot::{save_to_disk, Screenshot},
-    },
+    render::view::screenshot::{save_to_disk, Screenshot},
     window::WindowResolution,
 };
 use std::collections::{HashMap, HashSet};
@@ -323,7 +322,7 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     app.add_plugins(crate::graphics::plugins().set(WindowPlugin {
         primary_window: Some(Window {
             title: "Thresholds of Ruin \u{2014} bestiary".into(),
-            resolution: WindowResolution::new(1600., 1000.),
+            resolution: WindowResolution::new(1600, 1000),
             ..default()
         }),
         ..default()
@@ -406,16 +405,14 @@ fn prepare_first_shadows(app: &mut App) {
         pbr::{
             check_views_lights_need_specialization, prepare_lights, specialize_shadows, ShadowView,
         },
-        render::{Render, RenderApp, RenderSet},
+        render::{Render, RenderApp, RenderSystems},
     };
     app.sub_app_mut(RenderApp).add_systems(
         Render,
         check_views_lights_need_specialization
-            .in_set(RenderSet::ManageViews)
+            .in_set(RenderSystems::ManageViews)
             .after(prepare_lights)
-            .before(specialize_shadows::<StandardMaterial>)
-            .before(specialize_shadows::<crate::surface::ModelMaterial>)
-            .before(specialize_shadows::<CaveMaterial>)
+            .before(specialize_shadows)
             .run_if(any_match_filter::<Added<ShadowView>>),
     );
 }
@@ -717,9 +714,9 @@ fn setup(
     commands.spawn((
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
+        bevy::render::view::Hdr,
         Camera {
             is_active: !diagnostics.lineups,
-            hdr: true,
             ..default()
         },
         Tonemapping::TonyMcMapface,
@@ -755,7 +752,7 @@ fn direct(
     diagnostics: Res<Diagnostics>,
     mut actors: Query<(&Pacer, &mut Anim, &mut Transform, &mut Visibility)>,
     pending: Query<(), With<Screenshot>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     if diagnostics.lineups {
         return;
@@ -1133,7 +1130,7 @@ fn lineup(
     children: Query<&Children>,
     parts: Query<(&GlobalTransform, &Aabb)>,
     pending: Query<(), With<Screenshot>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     mut cave_materials: ResMut<Assets<CaveMaterial>>,
 ) {
     if !diagnostics.lineups {

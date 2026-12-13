@@ -43,14 +43,14 @@ struct CaveParams {
     echo: vec4<f32>,
 }
 
-@group(2) @binding(100) var<uniform> cave: CaveParams;
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> cave: CaveParams;
 // CaveShaderKey selects the profile once for the entire forward pipeline.
 #ifdef CAVE_BAKED_NOISE
 // Lattice values of `hash`, one texel per cell, repeating every 32 cells.
-@group(2) @binding(101) var cave_lattice: texture_3d<f32>;
-@group(2) @binding(102) var cave_noise_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var cave_lattice: texture_3d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var cave_noise_sampler: sampler;
 // r: four octaves of noise repeating every 16 units; gba: its slope / 3.
-@group(2) @binding(103) var cave_sums: texture_3d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var cave_sums: texture_3d<f32>;
 
 #endif
 

@@ -2,11 +2,9 @@
 use super::*;
 use bevy::{
     asset::AssetId,
+    camera::primitives::Aabb,
     ecs::system::SystemState,
-    render::{
-        mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
-        primitives::Aabb,
-    },
+    mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
     tasks::{AsyncComputeTaskPool, Task},
 };
 use std::collections::{HashMap, HashSet};
@@ -40,6 +38,15 @@ struct GenericTemplate {
     last_used: u64,
 }
 
+// Include every joint, even entities without a transform or mesh. Reading the
+// archetype IDs directly also works for immutable, shared template worlds.
+fn rig_entities(world: &World) -> impl Iterator<Item = Entity> + '_ {
+    world
+        .archetypes()
+        .iter()
+        .flat_map(|archetype| archetype.entities().iter().map(|entity| entity.id()))
+}
+
 impl GenericTemplate {
     fn from_prepared(
         mut prepared: Prepared,
@@ -56,7 +63,7 @@ impl GenericTemplate {
         });
         let mut inverse_poses = HashMap::new();
         let mut distinct_meshes: HashMap<AssetId<Mesh>, Handle<Mesh>> = HashMap::new();
-        let sources: Vec<_> = prepared.world.iter_entities().map(|e| e.id()).collect();
+        let sources: Vec<_> = rig_entities(&prepared.world).collect();
         for &source in &sources {
             if source == prepared.root {
                 continue;
@@ -115,8 +122,7 @@ impl GenericTemplate {
 
     fn instantiate(&self, commands: &mut Commands, parent: Entity, target_scale: f32) -> Rig {
         let mut entities = HashMap::new();
-        for entity_ref in self.world.iter_entities() {
-            let source = entity_ref.id();
+        for source in rig_entities(&self.world) {
             let target = if source == self.root {
                 parent
             } else {
@@ -153,8 +159,8 @@ impl GenericTemplate {
             if let Some(material) = node.get::<MeshMaterial3d<StandardMaterial>>().cloned() {
                 cmd.insert(material);
             }
-            if node.contains::<bevy::pbr::NotShadowCaster>() {
-                cmd.insert(bevy::pbr::NotShadowCaster);
+            if node.contains::<bevy::light::NotShadowCaster>() {
+                cmd.insert(bevy::light::NotShadowCaster);
             }
             if let Some(soft) = node.get::<crate::props::SoftBone>().cloned() {
                 cmd.insert(soft);
@@ -410,7 +416,7 @@ impl Generator {
         self.maintenance.run_schedule(PreUpdate);
         self.maintenance.run_schedule(PostUpdate);
         self.maintenance
-            .resource_mut::<Events<bevy::asset::AssetEvent<Mesh>>>()
+            .resource_mut::<Messages<bevy::asset::AssetEvent<Mesh>>>()
             .clear();
         self.meshes = self
             .maintenance
@@ -493,13 +499,11 @@ impl Prepared {
                 self.meshes,
             )
         });
-        let entities: HashMap<_, _> = self
-            .world
-            .iter_entities()
+        let entities: HashMap<_, _> = rig_entities(&self.world)
             .map(|source| {
                 (
-                    source.id(),
-                    if source.id() == self.root {
+                    source,
+                    if source == self.root {
                         parent
                     } else {
                         world.spawn_empty().id()
@@ -529,7 +533,7 @@ impl Prepared {
             transfer!(Transform);
             transfer!(Visibility);
             transfer!(MeshMaterial3d<StandardMaterial>);
-            transfer!(bevy::pbr::NotShadowCaster);
+            transfer!(bevy::light::NotShadowCaster);
             transfer!(crate::props::SoftBone);
             transfer!(Aabb);
             transfer!(crate::picking::LooseBounds);
@@ -685,8 +689,11 @@ pub(crate) fn poll(world: &mut World) {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut prepared = generator.prepare(&look);
                     if reduce {
-                        prepared.detail =
-                            detail::prepare(&prepared.world, &prepared.meshes, &prepared.models);
+                        prepared.detail = detail::prepare(
+                            &mut prepared.world,
+                            &prepared.meshes,
+                            &prepared.models,
+                        );
                     }
                     prepared
                 }))

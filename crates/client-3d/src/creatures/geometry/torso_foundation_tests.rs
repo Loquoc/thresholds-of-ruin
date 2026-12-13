@@ -275,7 +275,7 @@ fn native_vest_rounding_reaches_the_actual_torso_without_moving_rivets() {
 
 #[test]
 fn closed_leather_vest_preserves_profile_and_seam_with_fewer_triangles() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     for woman in [false, true] {
         for build in 0..3 {

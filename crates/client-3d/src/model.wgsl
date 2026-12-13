@@ -19,9 +19,9 @@ struct SurfaceParams {
     finish: vec4<f32>,
 }
 
-@group(2) @binding(100) var<uniform> surface: SurfaceParams;
-@group(2) @binding(101) var surface_noise: texture_3d<f32>;
-@group(2) @binding(102) var surface_noise_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> surface: SurfaceParams;
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var surface_noise: texture_3d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var surface_noise_sampler: sampler;
 
 #ifdef MODEL_REST_POSITION
 fn hash3(p: vec3<f32>) -> f32 {

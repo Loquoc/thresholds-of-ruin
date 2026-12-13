@@ -1,7 +1,7 @@
 //! Compact Dragon anatomy and correlated articulated head geometry.
 use super::*;
 use crate::creatures::rogue_tests::{animate_look, spawn_one};
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn direct(world: &World, meshes: &Assets<Mesh>, joint: Entity) -> Vec<Vec3> {
     let mut out = Vec::new();

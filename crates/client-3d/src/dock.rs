@@ -123,7 +123,7 @@ pub(crate) fn resource_rgb(id: &str) -> [f64; 3] {
     }
 }
 
-/// Trigger a `HotbarEntry` (ability or carried item).
+/// On a `HotbarEntry` (ability or carried item).
 pub(crate) fn activate_entry(
     entry: &HotbarEntry,
     target_cell: Option<[i32; 3]>,
@@ -414,7 +414,7 @@ pub(crate) fn draw(
                                 ..default()
                             },
                             BackgroundColor(Color::srgba(0.05, 0.04, 0.04, 0.92)),
-                            BorderColor(chrome::GOLD),
+                            BorderColor::all(chrome::GOLD),
                         ))
                         .with_children(|bar| {
                             bar.spawn((
@@ -888,7 +888,7 @@ fn spawn_hotbar_tile(
             } else {
                 chrome::BUTTON
             }),
-            BorderColor(if highlight_border {
+            BorderColor::all(if highlight_border {
                 Color::srgb(0.95, 0.78, 0.34)
             } else {
                 chrome::GOLD
@@ -929,7 +929,7 @@ fn spawn_hotbar_tile(
                 tile.spawn((
                     Text::new(label),
                     chrome::text(12.0, if dimmed { chrome::MUTED } else { chrome::INK }),
-                    TextLayout::new_with_justify(JustifyText::Center),
+                    TextLayout::new_with_justify(Justify::Center),
                 ));
             }
             if let Some(qty) = qty {
@@ -954,7 +954,7 @@ fn spawn_pill(parent: &mut ChildSpawnerCommands, action: DockButton, label: &str
             action,
             chrome::BlockWorld,
             BackgroundColor(bg),
-            BorderColor(chrome::GOLD),
+            BorderColor::all(chrome::GOLD),
             BorderRadius::all(Val::Px(4.0)),
             Node {
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
@@ -971,7 +971,7 @@ fn spawn_static_pill(parent: &mut ChildSpawnerCommands, label: &str, bg: Color) 
     parent
         .spawn((
             BackgroundColor(bg),
-            BorderColor(chrome::GOLD),
+            BorderColor::all(chrome::GOLD),
             BorderRadius::all(Val::Px(4.0)),
             Node {
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),

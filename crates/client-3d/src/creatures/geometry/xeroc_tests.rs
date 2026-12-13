@@ -3,7 +3,7 @@
 use super::*;
 use crate::creatures::rogue_tests::{points_under, spawn_one};
 use crate::sdf::Shape::Ellipsoid;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn bounds(points: &[Vec3]) -> (Vec3, Vec3) {

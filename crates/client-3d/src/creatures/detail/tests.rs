@@ -1,6 +1,6 @@
 use super::*;
 use bevy::ecs::system::SystemState;
-use bevy::render::mesh::Indices;
+use bevy::mesh::Indices;
 
 fn sheet() -> Mesh {
     let mut positions = Vec::new();

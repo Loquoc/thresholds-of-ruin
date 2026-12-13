@@ -1,15 +1,17 @@
 //! Presentation-time capture barrier for offline reviews. Real time remains
 //! available for watchdogs; every ordinary Time consumer holds the same pose.
-use bevy::{prelude::*, render::view::screenshot::Screenshot, time::TimeSystem};
+use bevy::{prelude::*, render::view::screenshot::Screenshot, time::TimeSystems};
 
 pub(crate) struct ReviewClockPlugin;
 impl Plugin for ReviewClockPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             First,
-            (hold_for_capture, remember_step).chain().before(TimeSystem),
+            (hold_for_capture, remember_step)
+                .chain()
+                .before(TimeSystems),
         )
-        .add_systems(First, apply_step.after(TimeSystem));
+        .add_systems(First, apply_step.after(TimeSystems));
     }
 }
 

@@ -1,7 +1,7 @@
 //! Shared motion for the ghost's free linen and vapor. The fitted cloth
 //! keeps its existing attachment; two soft links carry the free end.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Flow {

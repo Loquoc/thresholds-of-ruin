@@ -1,7 +1,7 @@
 //! Broad Griffin anatomy, measured from emitted surfaces apart from its crest.
 use super::*;
 use crate::creatures::rogue_tests::spawn_one;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn direct(world: &World, meshes: &Assets<Mesh>, joint: Entity) -> Vec<Vec3> {
     let mut out = Vec::new();

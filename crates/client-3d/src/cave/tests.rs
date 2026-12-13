@@ -1,5 +1,23 @@
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
+
+#[test]
+fn cave_shadow_preserves_prepass_bindings_and_depth_emulation() {
+    let defs = [
+        "PREPASS_PIPELINE".into(),
+        ShaderDefVal::UInt(
+            "MATERIAL_BIND_GROUP".into(),
+            bevy::pbr::MATERIAL_BIND_GROUP_INDEX as u32,
+        ),
+        "UNCLIPPED_DEPTH_ORTHO_EMULATION".into(),
+    ];
+    let fragment = shadow_fragment(&defs);
+    assert_eq!(fragment.shader, SHADER);
+    assert!(fragment.targets.is_empty());
+    let mut expected = defs.to_vec();
+    expected.push("CAVE_SHADOW_PASS".into());
+    assert_eq!(fragment.shader_defs, expected);
+}
 
 #[test]
 fn preview_rock_uses_the_live_palette_without_adding_haze_or_roughness() {
@@ -133,7 +151,7 @@ fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
         let mesh = rock.finish().unwrap();
         assert_eq!(
             mesh.primitive_topology(),
-            bevy::render::mesh::PrimitiveTopology::TriangleList
+            bevy::mesh::PrimitiveTopology::TriangleList
         );
         assert_eq!(mesh.count_vertices(), 6);
         for (attribute, expected) in corners {
@@ -509,8 +527,10 @@ fn moving_a_blocker_refreshes_the_other_side_of_the_chunk_seam() {
                 let mut grid = FaceGrid::default();
                 world.face_with_blocked(
                     &mut Builder::default(),
-                    cell,
-                    IVec3::Y,
+                    SurfaceFace {
+                        cell,
+                        direction: IVec3::Y,
+                    },
                     Vec3::ONE,
                     CaveStyle::default(),
                     true,
@@ -2304,7 +2324,7 @@ fn biome_mix_three_tier_resolution_covers_heroes_hints_and_traits() {
 
 #[test]
 fn biome_mix_emits_mixed_bucket_with_interpolated_uv1_and_leaves_unmixed_untouched() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     let mut cave = CaveWorld::default();
     let solid = |key| Solid {
@@ -3022,9 +3042,11 @@ fn megalith_cutaway_caps_fill_the_stone_to_the_cell_boundary() {
         panic!("missing positions")
     };
     let caps: Vec<_> = points
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|t| t.iter().all(|p| (p[1] + 0.15).abs() < 0.00001))
-        .map(|t| [0, 1, 2].map(|i| Vec2::new(t[i][0], t[i][2])))
+        .map(|t| t.map(|p| Vec2::new(p[0], p[2])))
         .collect();
     let mut checked = 0;
     for &cell in &cells[..5] {
@@ -3171,8 +3193,10 @@ fn paving_breaks_at_the_buried_end_of_a_root() {
             &mut mesh,
             &grid,
             0..0,
-            IVec3::new(x, 0, 0),
-            IVec3::Y,
+            SurfaceFace {
+                cell: IVec3::new(x, 0, 0),
+                direction: IVec3::Y,
+            },
             0.5,
             CaveSurface::Stone,
             Vec3::ONE,
@@ -3309,8 +3333,10 @@ fn dilute_clay_roots_arch_out_of_both_surfaces() {
                 &mut mesh,
                 &grid,
                 0..0,
-                IVec3::new(x, 0, 4),
-                normal,
+                SurfaceFace {
+                    cell: IVec3::new(x, 0, 4),
+                    direction: normal,
+                },
                 share,
                 CaveSurface::Earth,
                 Vec3::ONE,
@@ -3353,8 +3379,10 @@ fn megalith_root_spines_follow_the_raised_stone_on_floors_and_walls() {
                     &mut out,
                     &grid,
                     0..6,
-                    IVec3::new(key, 0, 3),
-                    dir,
+                    SurfaceFace {
+                        cell: IVec3::new(key, 0, 3),
+                        direction: dir,
+                    },
                     0.64,
                     CaveSurface::Megalith,
                     Vec3::ONE,
@@ -3403,8 +3431,10 @@ fn stone_root_knees_have_visible_clearance_over_floor_and_wall() {
                 &mut mesh,
                 &grid,
                 0..0,
-                IVec3::new(x, 0, 4),
-                normal,
+                SurfaceFace {
+                    cell: IVec3::new(x, 0, 4),
+                    direction: normal,
+                },
                 0.64,
                 CaveSurface::Stone,
                 Vec3::ONE,
@@ -3495,8 +3525,10 @@ fn generated_calcite_footprint_intersects_its_sculpted_floor_triangles() {
     let mut floor = Builder::default();
     world.face_with_blocked(
         &mut floor,
-        cell,
-        IVec3::Y,
+        SurfaceFace {
+            cell,
+            direction: IVec3::Y,
+        },
         Vec3::ONE,
         style,
         false,
@@ -3505,9 +3537,11 @@ fn generated_calcite_footprint_intersects_its_sculpted_floor_triangles() {
     let height = |p: Vec3| {
         floor
             .positions
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .find_map(|tri| {
-                let [a, b, c] = std::array::from_fn(|i| Vec3::from_array(tri[i]));
+                let [a, b, c] = tri.map(Vec3::from_array);
                 let xz = |v: Vec3| Vec2::new(v.x, v.z);
                 let (ab, ac, ap) = (xz(b - a), xz(c - a), xz(p - a));
                 let det = ab.perp_dot(ac);

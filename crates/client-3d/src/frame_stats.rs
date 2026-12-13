@@ -4,7 +4,7 @@
 //! there), then times every frame for SECS and prints one JSON report of
 //! frame times, animation work, per-pass render times and what was drawn.
 use super::*;
-use bevy::render::{mesh::skinning::SkinnedMesh, view::VisibleEntities};
+use bevy::{camera::visibility::VisibleEntities, mesh::skinning::SkinnedMesh};
 
 pub(crate) mod pipeline;
 
@@ -124,7 +124,7 @@ pub(crate) struct Drawn<'w, 's> {
         's,
         (
             &'static DirectionalLight,
-            &'static bevy::pbr::CascadesVisibleEntities,
+            &'static bevy::camera::visibility::CascadesVisibleEntities,
         ),
     >,
     views: Query<
@@ -253,7 +253,7 @@ pub(crate) fn frame_stats(
     timings: Timings,
     drawn: Drawn,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let Some(mut stats) = stats else {
         return;
@@ -397,8 +397,8 @@ mod tests {
 
     #[test]
     fn directional_stats_exclude_loose_meshes_and_unrelated_views() {
+        use bevy::camera::visibility::{CascadesVisibleEntities, VisibleMeshEntities};
         use bevy::ecs::system::RunSystemOnce;
-        use bevy::pbr::{CascadesVisibleEntities, VisibleMeshEntities};
         let mut world = World::new();
         let view = camera(&mut world, &[], true);
         let inactive = camera(&mut world, &[], false);
@@ -630,7 +630,7 @@ mod tests {
         use std::time::Duration;
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_event::<AppExit>()
+            .add_message::<AppExit>()
             .init_resource::<Game>()
             .init_resource::<bevy::diagnostic::DiagnosticsStore>()
             .insert_resource(FrameStats::new(100.0))

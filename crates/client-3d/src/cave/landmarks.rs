@@ -1914,10 +1914,12 @@ mod contact_tests {
         let mut blue_area = 0.0;
         for (tri, colors) in mesh
             .positions
-            .chunks_exact(3)
-            .zip(mesh.colors.chunks_exact(3))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(mesh.colors.as_chunks::<3>().0.iter())
         {
-            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from_array(tri[i]));
+            let [a, b, c] = tri.map(Vec3::from_array);
             let cross = (b - a).cross(c - a);
             let normal = cross.normalize_or_zero();
             if normal.y > 0.999 {
@@ -2242,12 +2244,11 @@ mod contact_tests {
                 .iter()
                 .any(|p| p[0] * side > 0.12 && p[1] > 1.15));
         }
-        assert!(frame
-            .positions
-            .chunks_exact(3)
-            .any(|tri| tri.iter().all(|p| p[1] > 1.16)
-                && tri.iter().any(|p| p[0] < -0.11)
-                && tri.iter().any(|p| p[0] > 0.11)));
+        assert!(frame.positions.as_chunks::<3>().0.iter().any(|tri| tri
+            .iter()
+            .all(|p| p[1] > 1.16)
+            && tri.iter().any(|p| p[0] < -0.11)
+            && tri.iter().any(|p| p[0] > 0.11)));
         let end_top = |side| {
             frame
                 .positions

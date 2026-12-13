@@ -1,6 +1,6 @@
 use super::*;
 use crate::creatures::rogue_tests::spawn_one;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn vertices(world: &World, rig: &Rig, meshes: &Assets<Mesh>, joint: Entity) -> Vec<Vec3> {
     let mut points = Vec::new();

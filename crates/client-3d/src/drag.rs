@@ -53,7 +53,7 @@ pub(crate) fn setup(mut commands: Commands) {
             GlobalZIndex(25),
             Visibility::Hidden,
             BackgroundColor(Color::srgba(0.08, 0.06, 0.04, 0.90)),
-            BorderColor(Color::srgb(0.95, 0.78, 0.34)),
+            BorderColor::all(Color::srgb(0.95, 0.78, 0.34)),
             BorderRadius::all(Val::Px(4.0)),
             Node {
                 position_type: PositionType::Absolute,
@@ -90,13 +90,13 @@ pub(crate) fn update(
     draggables: Query<(&Interaction, &Draggable)>,
     drop_zones: Query<(
         &ComputedNode,
-        &GlobalTransform,
+        &UiGlobalTransform,
         &InheritedVisibility,
         &DropZone,
     )>,
     hotbar_slots: Query<(
         &ComputedNode,
-        &GlobalTransform,
+        &UiGlobalTransform,
         &InheritedVisibility,
         &dock::DockButton,
     )>,
@@ -165,7 +165,7 @@ pub(crate) fn update(
 
         // Check Hotbar 1-0 slots first.
         for (node, transform, visible, button) in &hotbar_slots {
-            if visible.get() && hit(node, transform, point) {
+            if visible.get() && chrome::hit(node, transform, point) {
                 if let dock::DockButton::HotbarSlot(slot_idx) = button {
                     let item = match source {
                         DragSource::PackItem(id) | DragSource::PaperdollItem { item: id, .. } => id,
@@ -179,7 +179,7 @@ pub(crate) fn update(
 
         // Check Paperdoll slots and Pack grid drop zones.
         for (node, transform, visible, zone) in &drop_zones {
-            if !visible.get() || !hit(node, transform, point) {
+            if !visible.get() || !chrome::hit(node, transform, point) {
                 continue;
             }
             match (source, *zone) {
@@ -244,9 +244,4 @@ pub(crate) fn equip_or_swap(
     } else {
         game.status = "No compatible equipment slot is available for that item.".into();
     }
-}
-
-fn hit(node: &ComputedNode, transform: &GlobalTransform, point: Vec2) -> bool {
-    node.size().min_element() > 0.0
-        && Rect::from_center_size(transform.translation().truncate(), node.size()).contains(point)
 }

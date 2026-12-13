@@ -124,7 +124,7 @@ pub(crate) fn controls(
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut state: ResMut<State>,
-    mut keys: EventReader<KeyboardInput>,
+    mut keys: MessageReader<KeyboardInput>,
     mut buttons: Query<
         (&Interaction, &Control, &mut BackgroundColor, Option<&Row>),
         Changed<Interaction>,
@@ -207,7 +207,7 @@ fn button(
         } else {
             chrome::BUTTON
         }),
-        BorderColor(if selected { chrome::INK } else { chrome::GOLD }),
+        BorderColor::all(if selected { chrome::INK } else { chrome::GOLD }),
         Node {
             width: Val::Percent(100.),
             padding: UiRect::all(Val::Px(10.)),
@@ -392,9 +392,9 @@ fn confirmation(root: &mut ChildSpawnerCommands, game: &Game, state: &State) {
 pub(crate) fn focus(
     game: Res<Game>,
     mut state: ResMut<State>,
-    rows: Query<(&Row, &ComputedNode, &GlobalTransform)>,
+    rows: Query<(&Row, &ComputedNode, &UiGlobalTransform)>,
     mut areas: Query<
-        (&ComputedNode, &GlobalTransform, &mut ScrollPosition),
+        (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
         With<crate::character::PageScroll>,
     >,
 ) {
@@ -414,9 +414,9 @@ pub(crate) fn focus(
         if area.size().y <= 0. {
             continue;
         }
-        let top = transform.translation().y - area.size().y * 0.5;
+        let top = transform.translation.y - area.size().y * 0.5;
         let bottom = top + area.size().y;
-        let row_top = position.translation().y - row.size().y * 0.5;
+        let row_top = position.translation.y - row.size().y * 0.5;
         let row_bottom = row_top + row.size().y;
         let delta = if row_top < top {
             row_top - top
@@ -425,8 +425,7 @@ pub(crate) fn focus(
         };
         let max = (area.content_size().y - area.size().y).max(0.) * area.inverse_scale_factor();
         if delta != 0. {
-            scroll.offset_y =
-                (scroll.offset_y + delta * area.inverse_scale_factor()).clamp(0., max);
+            scroll.y = (scroll.y + delta * area.inverse_scale_factor()).clamp(0., max);
         }
         state.focus_pending = false;
     }

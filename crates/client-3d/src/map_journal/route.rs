@@ -76,7 +76,7 @@ fn travel(net: &Net, game: &mut Game, state: &mut State, shown: &MapSelection) {
     }
 }
 pub(crate) fn keyboard(
-    mut events: EventReader<KeyboardInput>,
+    mut events: MessageReader<KeyboardInput>,
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut state: ResMut<State>,
@@ -152,7 +152,7 @@ pub(crate) fn pointer(
     pictures: Query<
         (
             &ComputedNode,
-            &GlobalTransform,
+            &UiGlobalTransform,
             &InheritedVisibility,
             Option<&CalculatedClip>,
         ),
@@ -182,7 +182,7 @@ pub(crate) fn pointer(
     }
     let Some(uv) = cursor_uv(
         node.size(),
-        transform.translation().truncate(),
+        transform.translation,
         clip.map(|clip| clip.clip),
         cursor,
     ) else {
@@ -254,7 +254,7 @@ pub(crate) fn draw(
                 Button,
                 Travel(selection.clone()),
                 BackgroundColor(if can { chrome::HOT } else { chrome::BUTTON }),
-                BorderColor(chrome::GOLD),
+                BorderColor::all(chrome::GOLD),
                 Node {
                     width: Val::Percent(100.),
                     padding: UiRect::all(Val::Px(9.)),
@@ -327,12 +327,12 @@ mod tests {
                 ..default()
             })
             .init_resource::<State>()
-            .add_event::<KeyboardInput>()
+            .add_message::<KeyboardInput>()
             .add_systems(Update, (sync, keyboard, buttons).chain());
         (app, rx)
     }
     fn press(app: &mut App, key: Key, repeat: bool) {
-        app.world_mut().send_event(KeyboardInput {
+        app.world_mut().write_message(KeyboardInput {
             key_code: KeyCode::Enter,
             logical_key: key,
             state: ButtonState::Pressed,
@@ -471,7 +471,7 @@ mod tests {
         });
         let point = Vec2::from(fit.normalized(2, 0)) * 200.;
         let mut window = Window {
-            resolution: (200_f32, 200_f32).into(),
+            resolution: (200, 200).into(),
             ..default()
         };
         window.set_cursor_position(Some(point));
@@ -482,7 +482,7 @@ mod tests {
                 size: Vec2::splat(200.),
                 ..default()
             },
-            GlobalTransform::from_translation(Vec3::new(100., 100., 0.)),
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(100., 100.))),
             InheritedVisibility::VISIBLE,
         ));
         app.world_mut()

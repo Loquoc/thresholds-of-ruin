@@ -7,8 +7,7 @@ use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    window::PrimaryWindow,
-    winit::cursor::{CursorIcon, CustomCursor, CustomCursorImage},
+    window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow},
 };
 
 const SIZE: u32 = 40;

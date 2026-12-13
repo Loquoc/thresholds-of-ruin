@@ -193,7 +193,7 @@ fn a_camera_is_adjusted_once_so_later_choices_by_the_scene_stand() {
 
 #[test]
 fn live_key_cascades_preserve_shadow_reach_and_torch_policy() {
-    use bevy::pbr::CascadeShadowConfig;
+    use bevy::light::CascadeShadowConfig;
 
     for (choice, bounds) in [
         ("full", vec![12., 24., 48.]),

@@ -245,9 +245,8 @@ mod art_contract_tests {
                         let mut minimum = f32::INFINITY;
                         for (handle, _) in &model.0 {
                             let mesh = meshes.get(handle).unwrap();
-                            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(
-                                positions,
-                            )) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+                                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                             else {
                                 panic!("plate positions")
                             };
@@ -297,7 +296,7 @@ mod art_contract_tests {
         let metal_at = |point: Vec2| {
             model.0.iter().any(|(handle, _)| {
                 let mesh = meshes.get(handle).unwrap();
-                let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+                let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                 else {
                     panic!("buckle positions")
@@ -367,7 +366,7 @@ mod art_contract_tests {
         let mut triangles = Vec::new();
         for (handle, _) in model.0 {
             let mesh = meshes.get(&handle).unwrap();
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
                 panic!("strap positions")
@@ -492,7 +491,7 @@ mod art_contract_tests {
         let mut faces = 0;
         for (handle, _) in model.0 {
             let mesh = meshes.get(&handle).unwrap();
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
                 panic!("strap positions")
@@ -608,7 +607,7 @@ mod art_contract_tests {
 
     #[test]
     fn art_contract_adult_brows_stay_seated_on_the_resolved_forehead() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         for model in [
             CreatureModel::Human,
             CreatureModel::Nymph,
@@ -673,7 +672,7 @@ mod art_contract_tests {
 
     #[test]
     fn art_contract_adult_eye_openings_are_almonds_with_contained_irises() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         let look = Look::with_choice(
             CreatureModel::Human,
             42,
@@ -1145,7 +1144,7 @@ impl Kit<'_, '_, '_> {
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
                     Transform::from_scale(proportion),
-                    bevy::render::primitives::Aabb {
+                    bevy::camera::primitives::Aabb {
                         center: bevy::math::Vec3A::new(0.0, -0.3, 0.0),
                         half_extents: bevy::math::Vec3A::splat(2.0),
                     },
@@ -1475,7 +1474,9 @@ pub(super) fn spawn_with_mount(
                     pending.extend(children.iter());
                 }
                 if world.get::<Mesh3d>(entity).is_some() {
-                    world.entity_mut(entity).insert(bevy::pbr::NotShadowCaster);
+                    world
+                        .entity_mut(entity)
+                        .insert(bevy::light::NotShadowCaster);
                 }
             }
         });
@@ -1486,7 +1487,7 @@ pub(super) fn spawn_with_mount(
 #[cfg(test)]
 mod mantle_head_contact_tests {
     use super::*;
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use std::sync::Arc;
 
     #[test]

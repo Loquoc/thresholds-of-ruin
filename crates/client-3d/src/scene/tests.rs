@@ -591,7 +591,7 @@ fn project_terrain(
 
 #[test]
 fn concept_kit_marks_are_attached_keyed_and_face_scoped() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use tor_protocol::{AtmosphereView, FaceOverrideView};
 
     let mut app = app(CreatureModel::Placeholder);
@@ -685,7 +685,7 @@ fn concept_kit_marks_are_attached_keyed_and_face_scoped() {
 
 #[test]
 fn overhead_kit_uses_only_a_disclosed_wall_edge_and_keeps_the_room_open() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use tor_protocol::{AtmosphereView, FaceOverrideView};
     let mut app = app(CreatureModel::Placeholder);
     app.add_systems(Update, project_terrain.after(project));
@@ -765,7 +765,7 @@ fn overhead_kit_uses_only_a_disclosed_wall_edge_and_keeps_the_room_open() {
 
 #[test]
 fn adjoining_cut_walls_fill_the_entire_perimeter_across_a_negative_chunk_seam() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use tor_protocol::AtmosphereView;
 
     let mut app = app(CreatureModel::Placeholder);
@@ -854,7 +854,7 @@ fn adjoining_cut_walls_fill_the_entire_perimeter_across_a_negative_chunk_seam() 
 
 #[test]
 fn cut_walls_have_a_closed_cross_section_and_stable_mask_owner() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use tor_protocol::AtmosphereView;
     let mut app = app(CreatureModel::Placeholder);
     app.add_systems(Update, project_terrain.after(project));
@@ -908,7 +908,7 @@ fn cut_walls_have_a_closed_cross_section_and_stable_mask_owner() {
 
 #[test]
 fn rotated_occurrences_of_one_rock_keep_their_own_mesh_style_and_memory() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use tor_protocol::{AtmosphereView, FaceOverrideView, RememberedMapCell};
 
     let mut app = app(CreatureModel::Placeholder);
@@ -1676,7 +1676,7 @@ fn disclosed_equipment_changes_rebuild_the_rig_and_removal_restores_the_costume(
 
 #[test]
 fn mixed_disclosed_gear_refits_the_boots_when_only_plate_is_removed() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use tor_client_3d_model::{WearableLook, Wearing};
 
     let mut app = app(CreatureModel::Human);
@@ -2470,7 +2470,7 @@ fn a_late_corpse_item_claim_stops_the_fade_and_removal_does_not_restart_it() {
 
 #[test]
 fn current_stairs_keep_their_recipe_in_darkness_then_use_only_map_memory() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use lighting::Appearance;
     use tor_protocol::RememberedMapCell;
 

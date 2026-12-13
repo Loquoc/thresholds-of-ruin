@@ -12,13 +12,11 @@
 //! five seconds.
 use crate::cave::CaveMaterial;
 use bevy::{
-    core_pipeline::{
-        bloom::Bloom,
-        fxaa::Fxaa,
-        prepass::{DepthPrepass, NormalPrepass},
-    },
+    anti_alias::fxaa::Fxaa,
+    core_pipeline::prepass::{DepthPrepass, NormalPrepass},
     ecs::schedule::{ExecutorKind, ScheduleLabel},
     pbr::ScreenSpaceAmbientOcclusion,
+    post_process::bloom::Bloom,
     prelude::*,
 };
 use std::time::Instant;

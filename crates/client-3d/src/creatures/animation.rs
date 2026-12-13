@@ -4873,7 +4873,7 @@ mod support_tests {
                 .iter()
                 .map(|(id, mesh)| {
                     let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
-                        bevy::render::mesh::VertexAttributeValues::Float32x3(p) => p.clone(),
+                        bevy::mesh::VertexAttributeValues::Float32x3(p) => p.clone(),
                         _ => panic!("expected positions"),
                     };
                     (id, positions)

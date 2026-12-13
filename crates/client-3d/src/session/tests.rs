@@ -17,8 +17,8 @@ fn shipped() -> PathBuf {
 fn app(save_root: PathBuf) -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .add_event::<AppExit>()
-        .add_event::<KeyboardInput>()
+        .add_message::<AppExit>()
+        .add_message::<KeyboardInput>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Presented>()
         .init_resource::<Assets<Mesh>>()
@@ -58,7 +58,7 @@ fn press(app: &mut App, control: Control) {
     let world = app.world_mut();
     let net = Net(world.resource::<Net>().0.clone());
     world.resource_scope(|world, mut session: Mut<Session>| {
-        let mut state = bevy::ecs::system::SystemState::<EventWriter<AppExit>>::new(world);
+        let mut state = bevy::ecs::system::SystemState::<MessageWriter<AppExit>>::new(world);
         let mut exit = state.get_mut(world);
         act(&mut session, &net, control, &mut exit);
     });
@@ -253,14 +253,14 @@ fn a_new_game_loads_in_named_steps_then_saves_and_returns_cleanly() {
     until(&mut app, "play again", |app| stage(app) == "playing");
     press(&mut app, Control::SaveAndQuit);
     until(&mut app, "the exit", |app| {
-        !app.world().resource::<Events<AppExit>>().is_empty()
+        !app.world().resource::<Messages<AppExit>>().is_empty()
     });
     assert_eq!(app.world().resource::<Session>().games, 2);
 }
 
 /// Android delivers its back key with no physical key code, only `BrowserBack`.
 fn press_back(app: &mut App) {
-    app.world_mut().send_event(KeyboardInput {
+    app.world_mut().write_message(KeyboardInput {
         key_code: KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified),
         logical_key: Key::BrowserBack,
         state: ButtonState::Pressed,
@@ -280,11 +280,11 @@ fn the_android_back_key_asks_before_leaving_and_quits_from_the_menu() {
     assert_eq!(stage(&app), "confirm", "back while playing asks first");
     press_back(&mut app);
     assert_eq!(stage(&app), "playing", "back again keeps playing");
-    assert!(app.world().resource::<Events<AppExit>>().is_empty());
+    assert!(app.world().resource::<Messages<AppExit>>().is_empty());
     app.world_mut().resource_mut::<Session>().stage = Stage::Menu;
     press_back(&mut app);
     assert!(
-        !app.world().resource::<Events<AppExit>>().is_empty(),
+        !app.world().resource::<Messages<AppExit>>().is_empty(),
         "back on the menu leaves the app"
     );
 }

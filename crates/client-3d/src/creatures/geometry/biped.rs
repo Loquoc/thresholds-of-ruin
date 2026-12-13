@@ -1624,7 +1624,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                         Mesh3d(mesh.clone()),
                         MeshMaterial3d(material.clone()),
                         Transform::IDENTITY,
-                        bevy::render::primitives::Aabb {
+                        bevy::camera::primitives::Aabb {
                             center: bevy::math::Vec3A::new(0.0, -0.4, 0.0),
                             half_extents: bevy::math::Vec3A::splat(2.0 * body.build.max(1.0)),
                         },

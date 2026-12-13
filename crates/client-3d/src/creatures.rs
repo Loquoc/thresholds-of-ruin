@@ -1214,7 +1214,7 @@ impl Rig {
     pub(crate) fn cloth_contact_diagnostics(
         &self,
         meshes: &Assets<Mesh>,
-        skins: &Query<(&Mesh3d, &bevy::render::mesh::skinning::SkinnedMesh)>,
+        skins: &Query<(&Mesh3d, &bevy::mesh::skinning::SkinnedMesh)>,
         joints: &Query<&GlobalTransform>,
     ) -> Vec<serde_json::Value> {
         let mut layers: Vec<_> = self

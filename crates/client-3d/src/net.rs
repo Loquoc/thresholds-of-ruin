@@ -1169,7 +1169,7 @@ mod tests {
             .init_resource::<crate::interact::Panel>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Time>()
-            .add_event::<bevy::input::mouse::MouseWheel>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
             .add_systems(Update, crate::camera::input);
         // A tap pressed and released within one slow frame still counts.
         {

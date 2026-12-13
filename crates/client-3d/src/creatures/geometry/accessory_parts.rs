@@ -545,7 +545,7 @@ mod ear_attachment_tests {
             .flat_map(|(handle, _)| {
                 let mesh = meshes.get(handle).unwrap();
                 match mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
-                    bevy::render::mesh::VertexAttributeValues::Float32x3(points) => {
+                    bevy::mesh::VertexAttributeValues::Float32x3(points) => {
                         points.iter().copied().map(Vec3::from).collect::<Vec<_>>()
                     }
                     _ => panic!("positions"),
@@ -639,7 +639,7 @@ mod ear_attachment_tests {
                         let mut all = Vec::new();
                         for (handle, _) in emitted.0 {
                             let mesh = meshes.get(&handle).unwrap();
-                            let bevy::render::mesh::VertexAttributeValues::Float32x3(points) =
+                            let bevy::mesh::VertexAttributeValues::Float32x3(points) =
                                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                             else {
                                 panic!("positions")

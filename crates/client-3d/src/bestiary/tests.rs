@@ -13,7 +13,7 @@ fn lineup_resources() -> App {
     let mut materials = Assets::<StandardMaterial>::default();
     let library = PropLibrary::new(PropMaterials::new(&mut materials));
     app.add_plugins((MinimalPlugins, crate::review_clock::ReviewClockPlugin))
-        .add_event::<AppExit>()
+        .add_message::<AppExit>()
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(10)))
         .insert_resource(Diagnostics {
             lineups: true,

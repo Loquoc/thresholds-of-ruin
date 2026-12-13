@@ -1,7 +1,7 @@
 //! Publish evaluated poses without changing their values, clocks or ownership.
 //! Keep the whole Transform: composition owns scale, not the animation pose.
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
-use bevy::render::mesh::VertexAttributeValues;
 
 pub(in crate::creatures) const DISTANT_TOLERANCE: f32 = 0.003;
 

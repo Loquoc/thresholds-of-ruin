@@ -87,7 +87,11 @@ pub(crate) enum Field {
 }
 
 #[derive(Component)]
-pub(crate) struct ReadinessFrame;
+pub(crate) enum StatusFrame {
+    Readiness,
+    Prompt,
+    Location,
+}
 
 /// The dock and its contextual controls occlude world-space nameplates.
 #[derive(Component)]
@@ -95,14 +99,6 @@ pub(crate) struct DockFootprint;
 
 #[derive(Component)]
 pub(crate) struct LogFrame;
-
-/// The prompt line under the readiness badge; hidden while it has nothing to say.
-#[derive(Component)]
-pub(crate) struct PromptFrame;
-
-/// Top-right location/goal container.
-#[derive(Component)]
-pub(crate) struct LocationFrame;
 
 /// The folding settings/leave menu above the Menu button.
 #[derive(Component)]
@@ -233,7 +229,7 @@ fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl 
         action,
         chrome::BlockWorld,
         BackgroundColor(chrome::BUTTON),
-        BorderColor(chrome::GOLD),
+        BorderColor::all(chrome::GOLD),
         BorderRadius::all(Val::Px(3.0)),
         Node {
             padding: UiRect::axes(
@@ -249,7 +245,7 @@ fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl 
         children![(
             Text::new(label),
             chrome::text(if touch { 14.0 } else { 13.0 }, chrome::INK),
-            TextLayout::new_with_justify(JustifyText::Center),
+            TextLayout::new_with_justify(Justify::Center),
         )],
     )
 }
@@ -315,7 +311,7 @@ pub(crate) fn setup(
         ))
         .with_children(|root| {
             root.spawn((
-                ReadinessFrame,
+                StatusFrame::Readiness,
                 chrome::BlockWorld,
                 Interaction::default(),
                 chrome::frame(),
@@ -331,7 +327,7 @@ pub(crate) fn setup(
                 chrome::text(14.0, chrome::INK),
             ));
             root.spawn((
-                PromptFrame,
+                StatusFrame::Prompt,
                 Visibility::Hidden,
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, LOG_BACKDROP)),
                 BorderRadius::all(Val::Px(3.0)),
@@ -345,7 +341,7 @@ pub(crate) fn setup(
                 Field::Message,
                 Text::new(""),
                 chrome::text(14.0, chrome::INK),
-                TextLayout::new_with_justify(JustifyText::Center),
+                TextLayout::new_with_justify(Justify::Center),
             ));
         });
 
@@ -374,7 +370,7 @@ pub(crate) fn setup(
     // Top-right area / depth header & collapsible goal badge.
     commands
         .spawn((
-            LocationFrame,
+            StatusFrame::Location,
             Visibility::Hidden,
             FocusPolicy::Pass,
             Node {
@@ -392,7 +388,7 @@ pub(crate) fn setup(
             corner
                 .spawn((
                     BackgroundColor(Color::srgba(0.02, 0.02, 0.02, 0.65)),
-                    BorderColor(chrome::GOLD),
+                    BorderColor::all(chrome::GOLD),
                     BorderRadius::all(Val::Px(3.0)),
                     Node {
                         padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
@@ -411,7 +407,7 @@ pub(crate) fn setup(
                     dock::DockButton::ToggleGoal,
                     chrome::BlockWorld,
                     BackgroundColor(Color::srgba(0.03, 0.025, 0.02, 0.72)),
-                    BorderColor(chrome::GOLD),
+                    BorderColor::all(chrome::GOLD),
                     BorderRadius::all(Val::Px(3.0)),
                     Node {
                         padding: UiRect::axes(Val::Px(9.0), Val::Px(3.0)),
@@ -423,7 +419,7 @@ pub(crate) fn setup(
                     Field::Goal,
                     Text::new(""),
                     chrome::text(12.0, chrome::MUTED),
-                    TextLayout::new_with_justify(JustifyText::Right),
+                    TextLayout::new_with_justify(Justify::Right),
                 ));
         });
 
@@ -542,7 +538,7 @@ pub(crate) fn setup(
                     Field::Health,
                     Text::new("— / —"),
                     chrome::text(14.0, Color::WHITE),
-                    TextLayout::new_with_justify(JustifyText::Center),
+                    TextLayout::new_with_justify(Justify::Center),
                 ));
 
                 // Center: Secondary resource bars + 1-0 Hotbar + RMB + Screen Icons
@@ -611,7 +607,7 @@ pub(crate) fn setup(
                     Field::Resource,
                     Text::new("—"),
                     chrome::text(13.0, Color::WHITE),
-                    TextLayout::new_with_justify(JustifyText::Center),
+                    TextLayout::new_with_justify(Justify::Center),
                 ));
             });
         });
@@ -625,30 +621,7 @@ pub(crate) fn update(
     mut hp_orb: ResMut<HealthOrb>,
     mut res_orb: ResMut<ResourceOrb>,
     mut images: ResMut<Assets<Image>>,
-    mut prompts: Query<
-        &mut Visibility,
-        (
-            With<PromptFrame>,
-            Without<ReadinessFrame>,
-            Without<LocationFrame>,
-        ),
-    >,
-    mut readiness_frames: Query<
-        &mut Visibility,
-        (
-            With<ReadinessFrame>,
-            Without<PromptFrame>,
-            Without<LocationFrame>,
-        ),
-    >,
-    mut location_frames: Query<
-        &mut Visibility,
-        (
-            With<LocationFrame>,
-            Without<PromptFrame>,
-            Without<ReadinessFrame>,
-        ),
-    >,
+    mut frames: Query<(&StatusFrame, &mut Visibility)>,
 ) {
     let dock_changed = dock.as_ref().is_some_and(|d| d.is_changed());
     if !game.is_changed() && !dock_changed {
@@ -671,17 +644,15 @@ pub(crate) fn update(
     }
 
     let readiness_text = readiness(&game);
-    for mut vis in &mut readiness_frames {
-        vis.set_if_neq(if readiness_text.is_empty() {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
-    }
-
     let loc_text = location_label(&game);
-    for mut vis in &mut location_frames {
-        vis.set_if_neq(if loc_text.is_empty() {
+    let message = prompt(&game);
+    for (frame, mut visibility) in &mut frames {
+        let empty = match frame {
+            StatusFrame::Readiness => readiness_text.is_empty(),
+            StatusFrame::Location => loc_text.is_empty(),
+            StatusFrame::Prompt => message.is_empty(),
+        };
+        visibility.set_if_neq(if empty {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -722,17 +693,7 @@ pub(crate) fn update(
                     goal.to_owned()
                 }
             }
-            Field::Message => {
-                let value = prompt(&game);
-                for mut visibility in &mut prompts {
-                    visibility.set_if_neq(if value.is_empty() {
-                        Visibility::Hidden
-                    } else {
-                        Visibility::Inherited
-                    });
-                }
-                value
-            }
+            Field::Message => message.clone(),
             Field::Log => game
                 .log
                 .iter()
@@ -1003,6 +964,29 @@ mod tests {
             *app.world().get::<Visibility>(root).unwrap(),
             Visibility::Inherited
         );
+    }
+
+    #[test]
+    fn status_frames_follow_their_own_content() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<Game>()
+            .add_systems(Startup, setup)
+            .add_systems(Update, update);
+        for status in ["", "Moving", ""] {
+            app.world_mut().resource_mut::<Game>().status = status.into();
+            app.update();
+            let mut frames = app.world_mut().query::<(&StatusFrame, &Visibility)>();
+            assert_eq!(frames.iter(app.world()).count(), 3);
+            for (frame, visibility) in frames.iter(app.world()) {
+                let visible = match frame {
+                    StatusFrame::Readiness => true,
+                    StatusFrame::Location => false,
+                    StatusFrame::Prompt => !status.is_empty(),
+                };
+                assert_eq!(*visibility != Visibility::Hidden, visible);
+            }
+        }
     }
 
     #[test]

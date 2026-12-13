@@ -102,7 +102,7 @@ pub(crate) fn toggle(net: &Net, game: &mut Game, screen: Screen) {
 /// Typed characters edit the line; Enter sends it. On the places list a
 /// number key picks the place to rename.
 pub(crate) fn typing(
-    mut input: EventReader<KeyboardInput>,
+    mut input: MessageReader<KeyboardInput>,
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut section: Local<usize>,
@@ -427,13 +427,13 @@ mod tests {
                 view: Some(view),
                 ..Default::default()
             })
-            .add_event::<KeyboardInput>()
+            .add_message::<KeyboardInput>()
             .add_systems(Update, typing);
         (app, commands)
     }
 
     fn press(app: &mut App, key: Key) {
-        app.world_mut().send_event(self::key(key));
+        app.world_mut().write_message(self::key(key));
         app.update();
     }
 
@@ -554,8 +554,8 @@ mod tests {
         assert_eq!(app.world().resource::<Game>().typed.len(), 4078);
         press(&mut app, Key::Backspace);
         // Audience changes and submit may arrive in one frame.
-        app.world_mut().send_event(key(Key::Tab));
-        app.world_mut().send_event(key(Key::Enter));
+        app.world_mut().write_message(key(Key::Tab));
+        app.world_mut().write_message(key(Key::Enter));
         app.update();
         assert!(matches!(commands.try_recv().unwrap().command,
             Cmd::Note { snapshot, text, private: false }

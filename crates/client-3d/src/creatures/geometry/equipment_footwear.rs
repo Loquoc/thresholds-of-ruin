@@ -1169,12 +1169,12 @@ mod tests {
                     let seam_color = Color::srgb(0.24, 0.24, 0.24).to_linear().red;
                     for (handle, _) in &model.0 {
                         let mesh = meshes.get(handle).unwrap();
-                        let bevy::render::mesh::VertexAttributeValues::Float32x3(vertices) =
+                        let bevy::mesh::VertexAttributeValues::Float32x3(vertices) =
                             mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                         else {
                             panic!("shaft positions")
                         };
-                        let bevy::render::mesh::VertexAttributeValues::Float32x4(colors) =
+                        let bevy::mesh::VertexAttributeValues::Float32x4(colors) =
                             mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
                         else {
                             panic!("shaft colors")
@@ -1242,7 +1242,7 @@ mod tests {
             let mut count = 0;
             for (handle, _) in &model.0 {
                 let mesh = meshes.get(handle).unwrap();
-                let bevy::render::mesh::VertexAttributeValues::Float32x3(vertices) =
+                let bevy::mesh::VertexAttributeValues::Float32x3(vertices) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                 else {
                     panic!("riding trim positions")
@@ -1378,7 +1378,7 @@ mod tests {
                 let mut count = 0;
                 for (handle, _) in &model.0 {
                     let mesh = meshes.get(handle).unwrap();
-                    let bevy::render::mesh::VertexAttributeValues::Float32x3(vertices) =
+                    let bevy::mesh::VertexAttributeValues::Float32x3(vertices) =
                         mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                     else {
                         panic!("cuff positions");
@@ -1672,7 +1672,7 @@ mod tests {
                 let mut checked = 0;
                 for (handle, _) in &model.0 {
                     let mesh = meshes.get(handle).unwrap();
-                    let bevy::render::mesh::VertexAttributeValues::Float32x3(vertices) =
+                    let bevy::mesh::VertexAttributeValues::Float32x3(vertices) =
                         mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                     else {
                         panic!("bumper positions")

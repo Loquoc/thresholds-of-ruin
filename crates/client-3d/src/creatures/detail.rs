@@ -3,12 +3,10 @@
 use super::{BodySurface, Rig};
 use bevy::{
     asset::{AssetId, RenderAssetUsages},
+    camera::primitives::Aabb,
+    mesh::{skinning::SkinnedMesh, PrimitiveTopology, VertexAttributeValues},
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::{
-        mesh::{skinning::SkinnedMesh, PrimitiveTopology, VertexAttributeValues},
-        primitives::Aabb,
-    },
 };
 use std::sync::{Arc, Weak};
 
@@ -121,7 +119,7 @@ pub(super) struct Candidate {
 
 /// Run inside the existing generation job, before renderer extraction.
 pub(super) fn prepare(
-    world: &World,
+    world: &mut World,
     payloads: &[(AssetId<Mesh>, Mesh)],
     models: &[(String, crate::props::Model)],
 ) -> Vec<Candidate> {
@@ -130,17 +128,16 @@ pub(super) fn prepare(
         .flat_map(|(_, model)| model.0.iter().map(|(h, _)| h.id()))
         .collect();
     let mut nodes = HashMap::<_, Vec<Entity>>::new();
-    for node in world.iter_entities() {
-        if !node.contains::<BodySurface>()
-            || !node.contains::<Aabb>()
-            || node.contains::<SkinnedMesh>()
-            || node.contains::<crate::picking::LooseBounds>()
-            || node.contains::<bevy::pbr::NotShadowCaster>()
-        {
-            continue;
-        }
-        if let Some(mesh) = node.get::<Mesh3d>().filter(|m| cached.contains(&m.0.id())) {
-            nodes.entry(mesh.0.id()).or_default().push(node.id());
+    let mut rigid = world.query_filtered::<(Entity, &Mesh3d), (
+        With<BodySurface>,
+        With<Aabb>,
+        Without<SkinnedMesh>,
+        Without<crate::picking::LooseBounds>,
+        Without<bevy::light::NotShadowCaster>,
+    )>();
+    for (entity, mesh) in rigid.iter(world) {
+        if cached.contains(&mesh.0.id()) {
+            nodes.entry(mesh.0.id()).or_default().push(entity);
         }
     }
     let mut candidates: Vec<_> = payloads

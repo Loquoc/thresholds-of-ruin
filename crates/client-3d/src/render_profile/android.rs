@@ -14,7 +14,7 @@ struct AfterLast;
 
 pub(super) fn build(app: &mut App, profile: &RenderProfile) {
     app.init_resource::<Native>()
-        .add_systems(PreUpdate, touch.after(bevy::input::InputSystem));
+        .add_systems(PreUpdate, touch.after(bevy::input::InputSystems));
     // Review scenes fit hair inside the frame by default; this hardware cannot.
     if !app
         .world()

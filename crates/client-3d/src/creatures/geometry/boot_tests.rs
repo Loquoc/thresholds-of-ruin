@@ -1,7 +1,7 @@
 //! Boot silhouette contracts measure the emitted triangle surface, including swaps.
 use super::*;
 use crate::creatures::rogue_tests::spawn_one;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn section_floor(world: &World, meshes: &Assets<Mesh>, joint: Entity, z: f32) -> f32 {
     let mut cuts = Vec::new();

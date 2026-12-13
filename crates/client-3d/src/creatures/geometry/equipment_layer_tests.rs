@@ -1,7 +1,7 @@
 //! Instance-owned equipment panels must survive extraction and follow drape poses.
 use super::*;
 use bevy::asset::RenderAssetUsages;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn robe_and_apron() -> Look {
     let mut equipment = Equipment::default();
@@ -64,7 +64,7 @@ fn assert_panel_bounds(world: &World, entity: Entity, meshes: &Assets<Mesh>) {
             continue;
         };
         let bounds = world
-            .get::<bevy::render::primitives::Aabb>(child)
+            .get::<bevy::camera::primitives::Aabb>(child)
             .expect("mutable overlay needs explicit conservative culling bounds");
         assert!(
             world.get::<crate::picking::LooseBounds>(child).is_some(),

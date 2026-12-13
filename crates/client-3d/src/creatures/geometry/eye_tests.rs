@@ -1,6 +1,6 @@
 //! Mesh contracts for the visible eye and its attachment to the sculpted head.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::{BTreeMap, VecDeque};
 
 const IRIS: Vec3 = Vec3::new(0.12, 0.43, 0.69);

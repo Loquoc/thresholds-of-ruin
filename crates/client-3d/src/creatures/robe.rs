@@ -5,10 +5,10 @@
 //! Local body clearance deforms connected rows, without rigid panel seams.
 use super::anatomy::{BootShape, HumanoidBody, LimbShape, FOOT_SCALE, HIP_SCALE, LIMB_SCALE};
 use super::*;
-use bevy::render::{
+use bevy::{
+    asset::RenderAssetUsages,
+    camera::primitives::Aabb,
     mesh::{PrimitiveTopology, VertexAttributeValues},
-    primitives::Aabb,
-    render_asset::RenderAssetUsages,
 };
 
 const COLUMNS: usize = 48;
@@ -48,7 +48,7 @@ const POSE_JOINTS: [J; 9] = [
 #[cfg(test)]
 mod art_contract_tests {
     use super::*;
-    use bevy::render::mesh::Indices;
+    use bevy::mesh::Indices;
 
     #[test]
     fn modular_robe_waist_closes_to_torso_and_tracks_torso_only_motion() {

@@ -216,7 +216,7 @@ pub(crate) fn toggle_button(setting: Setting, settings: &Settings) -> impl Bundl
         setting,
         crate::chrome::BlockWorld,
         BackgroundColor(crate::chrome::BUTTON),
-        BorderColor(crate::chrome::GOLD),
+        BorderColor::all(crate::chrome::GOLD),
         Node {
             padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)),
             border: UiRect::all(Val::Px(1.0)),
@@ -226,7 +226,7 @@ pub(crate) fn toggle_button(setting: Setting, settings: &Settings) -> impl Bundl
         children![(
             Text::new(setting.label(settings)),
             crate::chrome::text(16.0, crate::chrome::INK),
-            TextLayout::new_with_justify(JustifyText::Center),
+            TextLayout::new_with_justify(Justify::Center),
             SettingText(setting),
         )],
     )

@@ -74,7 +74,7 @@ fn button(parent: &mut ChildSpawnerCommands, label: impl Into<String>, action: A
             Button,
             action,
             BackgroundColor(chrome::BUTTON),
-            BorderColor(chrome::GOLD),
+            BorderColor::all(chrome::GOLD),
             Node {
                 padding: UiRect::axes(Val::Px(10.), Val::Px(7.)),
                 border: UiRect::all(Val::Px(1.)),
@@ -262,7 +262,7 @@ pub(crate) fn show(
     let now = (serial, game.screen.clone(), game.typed.clone());
     if stamp.as_ref().is_none_or(|old| old.1 != game.screen) {
         for mut scroll in &mut scrolls {
-            scroll.offset_y = 0.;
+            scroll.y = 0.;
         }
     }
     if stamp.as_ref() == Some(&now) {
@@ -304,7 +304,7 @@ pub(crate) fn show(
     }
 }
 pub(crate) fn keyboard(
-    mut events: EventReader<bevy::input::keyboard::KeyboardInput>,
+    mut events: MessageReader<bevy::input::keyboard::KeyboardInput>,
     game: Res<Game>,
     mut scrolls: Query<(&ComputedNode, &mut ScrollPosition), With<Scroll>>,
 ) {
@@ -321,7 +321,7 @@ pub(crate) fn keyboard(
         for (node, mut scroll) in &mut scrolls {
             let max = (node.content_size().y - node.size().y).max(0.) * node.inverse_scale_factor();
             let step = node.size().y * node.inverse_scale_factor() * 0.8;
-            scroll.offset_y = (scroll.offset_y + sign * step).clamp(0., max);
+            scroll.y = (scroll.y + sign * step).clamp(0., max);
         }
     }
 }
@@ -467,7 +467,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Window {
-                    resolution: (1440_f32, 900_f32).into(),
+                    resolution: (1440, 900).into(),
                     ..default()
                 },
                 PrimaryWindow,
@@ -520,7 +520,7 @@ mod tests {
             screen: Some(Screen::History),
             ..default()
         })
-        .add_event::<KeyboardInput>()
+        .add_message::<KeyboardInput>()
         .add_systems(Update, keyboard);
         let scroll = app
             .world_mut()
@@ -544,29 +544,20 @@ mod tests {
             window: Entity::PLACEHOLDER,
         };
         for _ in 0..4 {
-            app.world_mut().send_event(event.clone());
+            app.world_mut().write_message(event.clone());
             app.update();
         }
-        assert_eq!(
-            app.world().get::<ScrollPosition>(scroll).unwrap().offset_y,
-            200.
-        );
+        assert_eq!(app.world().get::<ScrollPosition>(scroll).unwrap().y, 200.);
         app.world_mut().resource_mut::<Game>().typed = "draft".into();
         let mut up = event;
         up.logical_key = Key::PageUp;
-        app.world_mut().send_event(up.clone());
+        app.world_mut().write_message(up.clone());
         app.update();
-        assert_eq!(
-            app.world().get::<ScrollPosition>(scroll).unwrap().offset_y,
-            200.
-        );
+        assert_eq!(app.world().get::<ScrollPosition>(scroll).unwrap().y, 200.);
         app.world_mut().resource_mut::<Game>().typed.clear();
-        app.world_mut().send_event(up);
+        app.world_mut().write_message(up);
         app.update();
-        assert_eq!(
-            app.world().get::<ScrollPosition>(scroll).unwrap().offset_y,
-            120.
-        );
+        assert_eq!(app.world().get::<ScrollPosition>(scroll).unwrap().y, 120.);
     }
     #[test]
     fn static_journal_labels_are_supported_by_the_bundled_font() {

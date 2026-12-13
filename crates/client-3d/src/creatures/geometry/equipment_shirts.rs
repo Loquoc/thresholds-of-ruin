@@ -498,7 +498,7 @@ mod tests {
     fn native_cowl_is_the_retained_occluder_at_upper_torso_witnesses() {
         use super::super::{biped::Figure, test_support};
         use crate::creatures::rogue_tests::spawn_one;
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         for (woman, kind, origin) in [
             (false, ShirtAppearance::TShirt, Vec3::new(0.0, 0.536, 0.0)),
             (
@@ -613,7 +613,7 @@ mod tests {
     fn actual_shirts_do_not_add_a_ring_around_the_exposed_neck() {
         use super::super::{biped::Figure, test_support};
         use crate::creatures::rogue_tests::spawn_one;
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         for woman in [false, true] {
             for kind in ShirtAppearance::ALL {
                 let mut look = Look::with_choice(
@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn emitted_neckline_and_shoulders_are_retained_without_an_inflated_opening() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         for woman in [false, true] {
             let look = Look::with_choice(
                 CreatureModel::Human,
@@ -776,7 +776,7 @@ mod tests {
     fn cropped_shirt_preserves_rendered_bare_skin_and_reserves_only_retained_cloth() {
         use super::super::{biped::Figure, test_support};
         use crate::creatures::rogue_tests::spawn_one;
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         let mut equipment = Equipment::default();
         equipment.select("hawaiian-shirt").unwrap();
         let look = Look::with_choice(
@@ -1081,7 +1081,7 @@ mod tests {
 
     #[test]
     fn tropical_sleeves_carry_petals_and_leaves_instead_of_plain_shoulder_pads() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         let body = HumanoidBody::resolve(&Look::of(CreatureModel::Human, 7));
         let mut p = Parts::default();
         emit_short_sleeve(
@@ -1122,7 +1122,7 @@ mod tests {
 
     #[test]
     fn partially_covered_tie_remains_whole() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         let body = HumanoidBody::resolve(&Look::with_choice(
             CreatureModel::Human,
             7,
@@ -1179,7 +1179,7 @@ mod tests {
 
     #[test]
     fn gathered_tie_has_volume_folded_tails_and_clearance() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         for seed in [7, 19, 41] {
             let body = HumanoidBody::resolve(&Look::with_choice(
                 CreatureModel::Human,
@@ -1382,7 +1382,7 @@ mod tests {
     #[test]
     fn replacing_inner_shirt_does_not_replace_plate_shoulder_geometry() {
         use crate::creatures::rogue_tests::spawn_one;
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         let arm_points = |shirt: ShirtAppearance| {
             let mut equipment = Equipment::default();
             equipment.select(shirt.name()).unwrap();

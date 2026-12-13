@@ -1,5 +1,5 @@
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::BTreeMap;
 
 #[test]

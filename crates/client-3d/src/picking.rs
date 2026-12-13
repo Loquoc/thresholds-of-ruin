@@ -1,9 +1,9 @@
 //! Mouse selection in the same disclosed 3D cells that the scene renders.
 use crate::{ivec, stand};
 use bevy::{
+    camera::primitives::Aabb,
     math::bounding::{Aabb3d, RayCast3d},
     prelude::*,
-    render::primitives::Aabb,
 };
 use tor_client_3d_model::{known_cells, Focus, View};
 use tor_protocol::Position;

@@ -2,12 +2,12 @@
 //! cross-wrap share one legless rig. Solidity is a material choice.
 use super::*;
 use crate::creatures::ghost_motion::{Cloth, Flow};
-use bevy::render::{
+use bevy::{
+    camera::primitives::Aabb,
     mesh::{
         skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
         VertexAttributeValues,
     },
-    primitives::Aabb,
 };
 
 const MIST: Vec3 = Vec3::new(0.51, 0.73, 0.72);
@@ -816,8 +816,8 @@ mod tests {
                 .resource::<Assets<SkinnedMeshInverseBindposes>>()
                 .get(&attached.inverse_bindposes)
                 .unwrap();
-            let mid = actual(app, links[1]).compute_matrix();
-            let tip = mid * actual(app, links[2]).compute_matrix();
+            let mid = actual(app, links[1]).to_matrix();
+            let tip = mid * actual(app, links[2]).to_matrix();
             [Mat4::IDENTITY, mid, tip]
                 .into_iter()
                 .zip(w)

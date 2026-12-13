@@ -3,11 +3,11 @@
 use super::outfit::outerwear::{DrapeCut, DrapeHem};
 use super::{anatomy::HumanoidBody, deformation::SurfaceBinding, *};
 use bevy::asset::RenderAssetUsages;
-use bevy::render::{
-    mesh::{PrimitiveTopology, VertexAttributeValues},
-    primitives::Aabb,
-};
 use bevy::tasks::ParallelSliceMut;
+use bevy::{
+    camera::primitives::Aabb,
+    mesh::{PrimitiveTopology, VertexAttributeValues},
+};
 use std::sync::{Arc, OnceLock};
 
 mod attachment;
@@ -8783,7 +8783,7 @@ mod tests {
             Mesh::ATTRIBUTE_POSITION,
             triangle.map(|p| (p - offset).to_array()).to_vec(),
         )
-        .with_inserted_indices(bevy::render::mesh::Indices::U32(vec![0, 1, 2]));
+        .with_inserted_indices(bevy::mesh::Indices::U32(vec![0, 1, 2]));
         let support = LayerSurface::new(&mesh, Quat::IDENTITY);
         let origin = Vec3::Y * 0.35;
         for x in [0.0, 0.0125] {

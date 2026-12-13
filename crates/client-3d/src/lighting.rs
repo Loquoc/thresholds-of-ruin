@@ -1,6 +1,6 @@
 //! Illumination is a disclosed server fact, separate from visual awareness.
 use super::*;
-use bevy::pbr::NotShadowCaster;
+use bevy::light::NotShadowCaster;
 #[cfg(test)]
 mod tests;
 

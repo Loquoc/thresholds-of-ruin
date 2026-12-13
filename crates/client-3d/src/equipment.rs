@@ -147,7 +147,7 @@ pub(crate) fn draw_paperdoll(
                     } else {
                         chrome::BUTTON
                     }),
-                    BorderColor(if occupant.is_some() {
+                    BorderColor::all(if occupant.is_some() {
                         Color::srgb(0.45, 0.85, 0.74)
                     } else {
                         chrome::GOLD
@@ -196,7 +196,7 @@ pub(crate) fn draw_paperdoll(
                                 flex_shrink: 0.0,
                                 ..default()
                             },
-                            BorderColor(chrome::GOLD),
+                            BorderColor::all(chrome::GOLD),
                             BorderRadius::all(Val::Px(11.0)),
                         ));
                     }
@@ -343,10 +343,7 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
     ui.spawn((
         inventory::Scroll,
         chrome::ScrollArea,
-        ScrollPosition {
-            offset_y: panel.scroll,
-            ..default()
-        },
+        ScrollPosition(Vec2::new(0., panel.scroll)),
         Node {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.,
@@ -399,7 +396,7 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
                         } else {
                             chrome::BUTTON
                         }),
-                        BorderColor(chrome::GOLD),
+                        BorderColor::all(chrome::GOLD),
                         Node {
                             flex_direction: FlexDirection::Row,
                             align_items: AlignItems::Center,
@@ -432,7 +429,7 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
                                     flex_shrink: 0.,
                                     ..default()
                                 },
-                                BorderColor(chrome::GOLD),
+                                BorderColor::all(chrome::GOLD),
                                 BorderRadius::all(Val::Px(13.)),
                             ));
                         }

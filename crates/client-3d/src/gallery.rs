@@ -1,8 +1,6 @@
 //! `--gallery`: every prop laid out on a stretch of cave floor, lit as in
 //! play, for reviewing the art without a server.
 
-/// Surfaces showcased side-by-side in the biome gallery row.
-pub const BIOME_SHOWCASE_SURFACES: &[crate::cave::CaveSurface] = &crate::cave::CaveSurface::ALL;
 use crate::{
     capture,
     cave::{CaveExtension, CaveMaterial, CaveParams, CaveWorld, Solid},
@@ -11,8 +9,9 @@ use crate::{
 };
 use bevy::{
     asset::load_internal_asset,
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
+    core_pipeline::tonemapping::Tonemapping,
     pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    post_process::bloom::Bloom,
     prelude::*,
     window::WindowResolution,
 };
@@ -73,7 +72,7 @@ pub fn run(diagnostics: Diagnostics) {
     app.add_plugins(crate::graphics::plugins().set(WindowPlugin {
         primary_window: Some(Window {
             title: "Thresholds of Ruin — prop gallery".into(),
-            resolution: WindowResolution::new(1600., 1000.),
+            resolution: WindowResolution::new(1600, 1000),
             ..default()
         }),
         ..default()
@@ -348,10 +347,7 @@ fn setup(
     commands.spawn((
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
-        Camera {
-            hdr: true,
-            ..default()
-        },
+        bevy::render::view::Hdr,
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
         DistanceFog {

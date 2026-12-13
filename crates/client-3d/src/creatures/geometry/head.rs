@@ -721,7 +721,7 @@ fn native_helm_rim(b: &mut Builder, shell: &Builder) {
 #[cfg(test)]
 mod wearer_hair_tests {
     use super::*;
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     fn hair_faces(
         model: CreatureModel,
@@ -1034,7 +1034,7 @@ mod study_hood_tests {
         let base_model = base.finish(&mut meshes, &materials);
         let bound_model = bound.finish(&mut meshes, &materials);
         fn colors(mesh: &Mesh) -> &[[f32; 4]] {
-            use bevy::render::mesh::VertexAttributeValues;
+            use bevy::mesh::VertexAttributeValues;
             let Some(VertexAttributeValues::Float32x4(paint)) =
                 mesh.attribute(Mesh::ATTRIBUTE_COLOR)
             else {
@@ -1052,7 +1052,7 @@ mod study_hood_tests {
 
     #[test]
     fn equipped_hood_locks_emerge_below_the_outer_brow() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         let mut look = Look::with_choice(
             CreatureModel::RedMage,
             22,

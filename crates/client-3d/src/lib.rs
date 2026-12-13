@@ -67,9 +67,10 @@ use scene::{animate_props, react, receive, stand, studio_lights, tend_the_dead};
 
 use bevy::{
     asset::load_internal_asset,
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
+    core_pipeline::tonemapping::Tonemapping,
     input::mouse::{MouseMotion, MouseWheel},
     pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    post_process::bloom::Bloom,
     prelude::*,
     render::view::screenshot::{save_to_disk, Screenshot},
     window::WindowResolution,
@@ -409,7 +410,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     app.add_plugins(graphics::plugins().set(WindowPlugin {
         primary_window: Some(Window {
             title: "Thresholds of Ruin — 3D prototype".into(),
-            resolution: WindowResolution::new(1440., 900.),
+            resolution: WindowResolution::new(1440, 900),
             // The standalone title is drawn in this window, so it shows at once.
             visible: shown_at_once,
             focused: shown_at_once,
@@ -484,9 +485,9 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_systems(
         PreUpdate,
         (
-            playtest_capture::keyboard.after(bevy::input::InputSystem),
+            playtest_capture::keyboard.after(bevy::input::InputSystems),
             hud::touch_keys
-                .after(bevy::input::InputSystem)
+                .after(bevy::input::InputSystems)
                 .run_if(resource_exists::<hud::TouchControls>),
         ),
     )
@@ -603,13 +604,13 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_systems(
         PostUpdate,
         frame_stats::frame_stats
-            .after(bevy::render::view::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
+            .after(bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
             .run_if(|diagnostics: Res<Diagnostics>| diagnostics.frame_stats.is_some()),
     )
     .add_systems(
         PostUpdate,
         scene::prefer_disclosed_weapon
-            .before(bevy::render::view::VisibilitySystems::VisibilityPropagate),
+            .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
     )
     // Capture the transforms and propagated UI visibility of the frame that
     // the renderer is about to extract, including a menu folded this update.
@@ -1239,10 +1240,7 @@ fn setup(
         Camera3d::default(),
         IsDefaultUiCamera,
         crate::graphics::camera_antialiasing(),
-        Camera {
-            hdr: true,
-            ..default()
-        },
+        bevy::render::view::Hdr,
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
         DistanceFog {
@@ -1303,8 +1301,8 @@ fn boredom(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    mut motion: EventReader<MouseMotion>,
-    mut wheel: EventReader<MouseWheel>,
+    mut motion: MessageReader<MouseMotion>,
+    mut wheel: MessageReader<MouseWheel>,
     mut bored: ResMut<creatures::Boredom>,
 ) {
     let moved = motion.read().any(|m| m.delta.length_squared() > 0.5);
@@ -1332,7 +1330,7 @@ const COMPASS: [Direction; 8] = [
     Direction::NorthWest,
 ];
 
-fn shutdown_on_exit(mut exits: EventReader<AppExit>, net: Res<Net>) {
+fn shutdown_on_exit(mut exits: MessageReader<AppExit>, net: Res<Net>) {
     if exits.read().next().is_none() {
         return;
     }

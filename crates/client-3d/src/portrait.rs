@@ -1,13 +1,10 @@
 //! A live equipment portrait reuses the displayed actor's existing rig and meshes.
 use crate::{chrome, interact::Panel, ActorBody, Game, HostileRing};
 use bevy::{
+    asset::RenderAssetUsages,
+    camera::{primitives::Aabb, visibility::RenderLayers},
     prelude::*,
-    render::{
-        primitives::Aabb,
-        render_asset::RenderAssetUsages,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
-        view::RenderLayers,
-    },
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -112,10 +109,10 @@ pub(crate) fn setup(
         PortraitCamera,
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
+        bevy::render::view::Hdr,
         Camera {
             order: -1,
             is_active: false,
-            hdr: true,
             target: image.clone().into(),
             clear_color: Color::srgb(0.018, 0.021, 0.025).into(),
             ..default()
@@ -210,7 +207,7 @@ pub(crate) fn setup(
                             Button,
                             control,
                             BackgroundColor(chrome::BUTTON),
-                            BorderColor(chrome::GOLD),
+                            BorderColor::all(chrome::GOLD),
                             Node {
                                 padding: UiRect::axes(Val::Px(10.), Val::Px(6.)),
                                 border: UiRect::all(Val::Px(1.)),
@@ -373,7 +370,7 @@ mod tests {
             for yaw in [0.35, 3.] {
                 let camera = pose(base, size.y, yaw, 0.6, Some((low, high)));
                 let matrix =
-                    Mat4::perspective_rh(FOV, 0.6, 0.1, 1000.) * camera.compute_matrix().inverse();
+                    Mat4::perspective_rh(FOV, 0.6, 0.1, 1000.) * camera.to_matrix().inverse();
                 for x in [low.x, high.x] {
                     for y in [low.y, high.y] {
                         for z in [low.z, high.z] {
@@ -415,7 +412,7 @@ mod tests {
         let mut app = App::new();
         let owner = app.world_mut().spawn_empty().id();
         let outside = app.world_mut().spawn_empty().id();
-        let mesh: Handle<Mesh> = bevy::asset::weak_handle!("68a6b921-7843-4b25-a0df-5beaaeb1b399");
+        let mesh: Handle<Mesh> = bevy::asset::uuid_handle!("68a6b921-7843-4b25-a0df-5beaaeb1b399");
         let first = app
             .world_mut()
             .spawn((Mesh3d(mesh.clone()), ChildOf(owner)))

@@ -48,7 +48,7 @@ fn app() -> (App, tokio::sync::mpsc::Receiver<crate::net::Input>) {
             ..default()
         })
         .init_resource::<State>()
-        .add_event::<KeyboardInput>()
+        .add_message::<KeyboardInput>()
         .add_systems(Startup, crate::character::setup)
         .add_systems(
             Update,
@@ -65,7 +65,7 @@ fn app() -> (App, tokio::sync::mpsc::Receiver<crate::net::Input>) {
     (app, receiver)
 }
 fn press(app: &mut App, key: Key) {
-    app.world_mut().send_event(KeyboardInput {
+    app.world_mut().write_message(KeyboardInput {
         logical_key: key,
         key_code: KeyCode::Enter,
         state: ButtonState::Pressed,
@@ -325,7 +325,7 @@ fn keyboard_selection_scrolls_once_and_leaves_manual_scrolling_available() {
                 inverse_scale_factor: 1.,
                 ..default()
             },
-            GlobalTransform::from_translation(Vec3::new(200., 100., 0.)),
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(200., 100.))),
             ScrollPosition::default(),
         ))
         .id();
@@ -335,20 +335,14 @@ fn keyboard_selection_scrolls_once_and_leaves_manual_scrolling_available() {
             size: Vec2::new(200., 40.),
             ..default()
         },
-        GlobalTransform::from_translation(Vec3::new(200., 190., 0.)),
+        UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(200., 190.))),
     ));
     app.update();
-    assert_eq!(
-        app.world().get::<ScrollPosition>(area).unwrap().offset_y,
-        60.
-    );
-    app.world_mut()
-        .get_mut::<ScrollPosition>(area)
-        .unwrap()
-        .offset_y = 0.;
+    assert_eq!(app.world().get::<ScrollPosition>(area).unwrap().y, 60.);
+    app.world_mut().get_mut::<ScrollPosition>(area).unwrap().y = 0.;
     app.update();
     assert_eq!(
-        app.world().get::<ScrollPosition>(area).unwrap().offset_y,
+        app.world().get::<ScrollPosition>(area).unwrap().y,
         0.,
         "unchanged selection must not fight manual scrolling"
     );

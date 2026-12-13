@@ -8,7 +8,7 @@ use bevy::render::{
 };
 use bevy::{
     prelude::*,
-    render::{Render, RenderApp, RenderSet},
+    render::{Render, RenderApp, RenderSystems},
 };
 use std::time::Instant;
 
@@ -167,7 +167,7 @@ pub(crate) fn install(app: &mut App) {
             clock.end = Some(Instant::now())
         });
     let render = app.sub_app_mut(RenderApp);
-    let extract = render
+    let mut extract = render
         .take_extract()
         .expect("Bevy render extraction installed");
     render.set_extract(move |main, render| {
@@ -179,7 +179,7 @@ pub(crate) fn install(app: &mut App) {
         clock.submission = main.resource_mut::<MainClock>().finish(prior, enter, leave);
     });
     // Follow existing set boundaries without forcing extra command flushes.
-    use RenderSet as S;
+    use RenderSystems as S;
     render.init_resource::<RenderClock>().add_systems(
         Render,
         (
@@ -293,7 +293,7 @@ mod tests {
             marks: [0, 4, 9, 15, 22, 30, 39, 49, 16, 19].map(|n| Some(at(n))),
             ..default()
         };
-        use bevy::render::mesh::{Indices, PrimitiveTopology};
+        use bevy::mesh::{Indices, PrimitiveTopology};
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; 3]);
         render.payload.add_mesh(&mesh);

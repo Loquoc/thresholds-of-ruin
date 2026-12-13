@@ -8,7 +8,7 @@ use crate::{
 };
 use bevy::{
     prelude::*,
-    render::{Extract, ExtractSchedule, Render, RenderApp, RenderSet},
+    render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems},
 };
 use std::time::Instant;
 
@@ -30,7 +30,7 @@ pub(super) fn install(app: &mut App) {
     app.sub_app_mut(RenderApp)
         .init_resource::<Sample>()
         .add_systems(ExtractSchedule, sample)
-        .add_systems(Render, report.in_set(RenderSet::Cleanup));
+        .add_systems(Render, report.in_set(RenderSystems::Cleanup));
 }
 
 fn sample(

@@ -1269,7 +1269,7 @@ mod tests {
 #[test]
 fn painted_cut_edges_do_not_interpolate_between_skin_and_cloth() {
     use crate::props::{Parts, PropMaterials};
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     let mut form = Sculpt::default();
     form.add(Shape::Ellipsoid(Vec3::ZERO, Vec3::splat(0.1)), 0.0);
     let mut parts = Parts::default();
@@ -1304,7 +1304,7 @@ fn painted_cut_edges_do_not_interpolate_between_skin_and_cloth() {
 #[test]
 fn selected_coverage_regions_recombine_to_exact_original_surface() {
     use crate::props::{Parts, PropMaterials};
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     let mut form = Sculpt::default();
     form.add(
         Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.1, 0.12, 0.09)),

@@ -28,7 +28,7 @@ pub(super) fn update_mist_sky(
                 image: image.clone(),
                 // Cubemap texels encode the intended mist at the reference
                 // camera exposure. Skybox brightness is measured in cd/m².
-                brightness: bevy::render::camera::Exposure::default().exposure().recip(),
+                brightness: bevy::camera::Exposure::default().exposure().recip(),
                 rotation: Quat::IDENTITY,
             });
         }
@@ -46,9 +46,9 @@ mod tests;
 pub(super) fn input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
-    motion_events: Option<Res<Events<MouseMotion>>>,
-    mut motion_cursor: Local<bevy::ecs::event::EventCursor<MouseMotion>>,
-    mut wheel: EventReader<MouseWheel>,
+    motion_events: Option<Res<Messages<MouseMotion>>>,
+    mut motion_cursor: Local<bevy::ecs::message::MessageCursor<MouseMotion>>,
+    mut wheel: MessageReader<MouseWheel>,
     time: Res<Time>,
     net: Res<Net>,
     mut game: ResMut<Game>,
@@ -434,7 +434,7 @@ pub(super) struct NameplateUi<'w, 's> {
         's,
         (
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
         With<crate::hud::DockFootprint>,
@@ -534,9 +534,8 @@ pub(super) fn follow_actors(
     }
     let obstacles = ui.dock.iter().filter_map(|(node, frame, visible)| {
         let scale = node.inverse_scale_factor();
-        (visible.get() && node.size().min_element() > 0.0).then(|| {
-            Rect::from_center_size(frame.translation().truncate() * scale, node.size() * scale)
-        })
+        (visible.get() && node.size().min_element() > 0.0)
+            .then(|| Rect::from_center_size(frame.translation * scale, node.size() * scale))
     });
     layout.place(obstacles, |label, position| {
         if let Ok((mut node, mut visibility, _)) = labels.get_mut(label) {
