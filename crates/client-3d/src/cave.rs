@@ -48,10 +48,12 @@ pub struct CaveExtension {
     pub sums: Option<Handle<Image>>,
 }
 
-/// Only the two startup profile choices affect shader code. All biomes,
-/// blends, light levels and cutaway states can share one forward pipeline.
+/// Ordinary sculpted rock can omit the other 23 surface recipes and their
+/// transitions. Keep every styled or blended surface on one general pipeline
+/// per profile, regardless of palette, light level or cutaway state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CaveShaderKey {
+    sculpted_only: bool,
     baked: bool,
     diffuse: bool,
 }
@@ -60,6 +62,7 @@ impl From<&CaveExtension> for CaveShaderKey {
     fn from(extension: &CaveExtension) -> Self {
         let light = extension.params.light;
         Self {
+            sculpted_only: light.w == 0.0 && extension.params.mix_meta.x < 0.0,
             baked: light.y > 0.5,
             diffuse: light.z > 0.5,
         }
@@ -68,6 +71,9 @@ impl From<&CaveExtension> for CaveShaderKey {
 
 impl CaveShaderKey {
     fn specialize_forward(self, defs: &mut Vec<ShaderDefVal>) {
+        if self.sculpted_only {
+            defs.push("CAVE_SCULPTED_ONLY".into());
+        }
         if self.baked {
             defs.push("CAVE_BAKED_NOISE".into());
         }
@@ -133,6 +139,12 @@ impl MaterialExtension for CaveExtension {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 key.bind_group_data
                     .specialize_forward(&mut fragment.shader_defs);
+                if crate::props::profile_builds() {
+                    eprintln!(
+                        "3d_cave_pipeline sculpted_only={}",
+                        key.bind_group_data.sculpted_only
+                    );
+                }
             }
         }
         Ok(())

@@ -2,7 +2,31 @@ use super::*;
 use bevy::render::mesh::VertexAttributeValues;
 
 #[test]
-fn only_noise_and_lighting_specialize_the_cave_shader() {
+fn only_unmixed_sculpted_rock_can_skip_general_biome_shading() {
+    for surface in CaveSurface::ALL {
+        for second in [None, Some(CaveSurface::Sculpted), Some(CaveSurface::Basalt)] {
+            let mut params = surface.cave_params();
+            if let Some(other) = second {
+                params.mix_meta.x = other.cave_params().light.w;
+            }
+            let key = CaveShaderKey::from(&CaveExtension {
+                params,
+                lattice: None,
+                sums: None,
+            });
+            let mut defs = Vec::new();
+            key.specialize_forward(&mut defs);
+            assert_eq!(
+                defs.contains(&ShaderDefVal::from("CAVE_SCULPTED_ONLY")),
+                surface == CaveSurface::Sculpted && second.is_none(),
+                "{surface:?} with {second:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_noise_and_lighting_specialize_the_general_cave_shader() {
     let mut extension = CaveExtension {
         params: CaveParams::default(),
         lattice: None,
@@ -14,7 +38,7 @@ fn only_noise_and_lighting_specialize_the_cave_shader() {
         (0.0, 1.0, vec!["CAVE_DIFFUSE"]),
         (1.0, 1.0, vec!["CAVE_BAKED_NOISE", "CAVE_DIFFUSE"]),
     ] {
-        extension.params.light = Vec4::new(0.2, noise, lighting, 0.0);
+        extension.params.light = Vec4::new(0.2, noise, lighting, 1.0);
         let key = CaveShaderKey::from(&extension);
         let mut defs = vec!["VERTEX_UVS_B".into()];
         key.specialize_forward(&mut defs);

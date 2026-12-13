@@ -1790,6 +1790,8 @@ class Native3DProcesses(ProcessTestCase):
         report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=240)
         self.assertEqual(window.child.wait(timeout=40), 0)
         log = window.stdout_path.read_text(encoding="utf-8")
+        self.assertIn("3d_cave_pipeline sculpted_only=true", log)
+        self.assertNotIn("3d_cave_pipeline sculpted_only=false", log)
         self.assertTrue(re.search(r"3d_model_materials count=[1-9]", log))
         self.assertEqual(re.findall(r"3d_late_materials count=(\d+)", log), [],
                          "new procedural surfaces must be upgraded before darkness is applied")

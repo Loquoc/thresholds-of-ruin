@@ -332,6 +332,7 @@ fn eval_surface(
     var root_slope = vec3(0.0);
 
     switch (mode) {
+#ifndef CAVE_SCULPTED_ONLY
     case 18: {
         // Dark flowing thread, a pale gravel bar and an undercut high-water shelf.
         let meander = sin(wp.z * 0.87 + sin(wp.z * 0.31)) * 0.82;
@@ -2172,6 +2173,7 @@ fn eval_surface(
             reflectance_override = select(floor_refl, mix(reflectance_override, floor_refl, floor_w), reflectance_override >= 0.0);
         }
     }
+#endif
     default: {
         // Short quartz seams in the sculpted bedrock are exposed along sheared
         // faces and disappear under moss and loose deposits.
@@ -2241,6 +2243,7 @@ fn eval_surface(
     );
 }
 
+#ifndef CAVE_SCULPTED_ONLY
 fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
     let face_u = select(wp.x, wp.z, abs(n.x) > 0.5);
     switch (mode) {
@@ -2369,6 +2372,7 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
     let grit = vnoise(wp * 7.5);
     return clamp(0.16 + 0.68 * strata + 0.16 * grit, 0.05, 0.98);
 }
+#endif
 
 
 // Advect a broad bank and fold a finer density field through it. Both
@@ -2412,6 +2416,10 @@ fn fragment(
     );
     var active_moss_pal = cave.moss;
     var active_accent_pal = cave.accent;
+#ifdef CAVE_SCULPTED_ONLY
+    // Mode zero uses neither a secondary palette nor macro weathering.
+    var sample = eval_surface(0, pal_a, wp, n, floor_w, 0.5);
+#else
     var pass_count = 1;
     var first_mode = mode;
     var first_pal = pal_a;
@@ -2837,6 +2845,7 @@ fn fragment(
         sample.detail_grad += slope * (1.0 / 0.14) / (1.0 + length(slope) / 0.65)
             * select(0.0, 1.0, pass_count > 1);
     }
+#endif
 #endif
     var color = sample.color;
     var fleck = sample.fleck;
