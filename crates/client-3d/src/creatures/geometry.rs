@@ -1109,15 +1109,20 @@ impl Kit<'_, '_, '_> {
         e
     }
 
-    /// Detach mutable garment geometry from the appearance cache. Materials
-    /// remain shared, and CPU positions stay available after render extraction.
-    fn make_meshes_private(&mut self, model: &mut Model) {
+    /// Only the fitted copies are drawn. Keep the shared template on the CPU
+    /// and separate from any rigid version of the same outfit part.
+    fn private_garment(&mut self, part: &str, build: impl FnOnce(&mut Parts)) -> Model {
+        use bevy::asset::RenderAssetUsages;
+        let mut model = self.part_prepared(&format!("template/{part}"), build, |mesh| {
+            mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        });
         for (handle, _) in &mut model.0 {
-            let mut private = super::retained_mesh(self.meshes, handle).clone();
-            private.asset_usage |= bevy::asset::RenderAssetUsages::MAIN_WORLD;
+            let mut private = self.meshes.get(&*handle).expect("garment template").clone();
+            private.asset_usage |= RenderAssetUsages::RENDER_WORLD;
             capture_rest_positions(&mut private);
             *handle = self.meshes.add(private);
         }
+        model
     }
 
     /// Mutable short garments own meshes, while their materials stay cached.
@@ -1132,8 +1137,7 @@ impl Kit<'_, '_, '_> {
         swing_ease: f32,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
-        let mut model = self.part(part, build);
-        self.make_meshes_private(&mut model);
+        let model = self.private_garment(part, build);
         let entity = self
             .commands
             .spawn((Transform::IDENTITY, Visibility::default()))

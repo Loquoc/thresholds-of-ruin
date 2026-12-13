@@ -720,6 +720,27 @@ mod tests {
     }
 
     #[test]
+    fn private_panel_templates_stay_off_the_gpu() {
+        use bevy::asset::RenderAssetUsages;
+        let (_, rig, _, meshes) = rogue_tests::spawn_one(&look());
+        assert!(!rig.hip_garments.is_empty());
+        for panel in &rig.hip_garments {
+            let worn = meshes.get(&panel.mesh).unwrap();
+            assert!(worn
+                .asset_usage
+                .contains(RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD));
+            let (_, template) = meshes.iter().find(|(id, mesh)| {
+                *id != panel.mesh.id()
+                    && mesh.count_vertices() == panel.rest.len()
+                    && matches!(mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+                        Some(VertexAttributeValues::Float32x3(points)) if points.iter().zip(&panel.rest)
+                            .all(|(p, rest)| Vec3::from_array(*p) == *rest))
+            }).expect("retained garment template");
+            assert_eq!(template.asset_usage, RenderAssetUsages::MAIN_WORLD);
+        }
+    }
+
+    #[test]
     fn instances_own_meshes_and_restore_immutable_rest_after_reset() {
         let look = look();
         let (mut world, mut rig, mut library, mut meshes) = rogue_tests::spawn_one(&look);

@@ -1560,7 +1560,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     if let Some(outerwear) = l.equipment.outerwear() {
         if let Some(length) = equipment_outerwear::lower_length(outerwear) {
             let belt = super::robe::belt_on(body, BELT_CENTER_Y, waist_support);
-            let mut model = kit.part("equipment-lower", |p| {
+            let build = |p: &mut Parts| {
                 equipment_outerwear::emit_lower(
                     p,
                     outerwear,
@@ -1569,15 +1569,16 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                     &lower_support,
                     &figure.outerwear_support(),
                 )
-            });
-            // Posed robe contacts mutate these vertices. Never mutate the
-            // appearance cache shared by other wearers of the same outfit.
-            if thigh_following
+            };
+            // Only a rigid lower layer can render directly from the cache.
+            let model = if thigh_following
                 || outfit.robe.is_some()
                 || outerwear == outfit::outerwear::OuterwearAppearance::Apron
             {
-                kit.make_meshes_private(&mut model);
-            }
+                kit.private_garment("equipment-lower", build)
+            } else {
+                kit.part("equipment-lower", build)
+            };
             let entity = kit
                 .commands
                 .spawn((Transform::IDENTITY, Visibility::default()))
