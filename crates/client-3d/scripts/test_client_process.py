@@ -1643,11 +1643,18 @@ class Native3DProcesses(ProcessTestCase):
 
     @model_generation.local
     def test_layered_collar_fits_through_walk_turn_and_strike(self):
+        self.check_layered_collar(["hawaiian-shirt", "leather-cloak"])
+
+    @model_generation.local
+    def test_plate_cope_keeps_attachment_through_strike(self):
+        self.check_layered_collar(["plate-mail", "ornamental-cope"])
+
+    def check_layered_collar(self, equipment):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         script = {
             "version": 1, "hz": 50, "viewport": [480, 640],
             "actors": [{"id": "wearer", "model": "Human", "seed": 18,
-                        "body": {}, "outfit": "native", "equipment": ["hawaiian-shirt", "leather-cloak"],
+                        "body": {}, "outfit": "native", "equipment": equipment,
                         "position": [0, 0, 0], "yaw": 0}],
             "cameras": [{"id": "front", "position": [0, 1, 3], "target": [0, 0.5, 0], "fov_degrees": 45}],
             "events": [{"tick": tick, "actor": "wearer", "operation": operation}
@@ -1678,9 +1685,12 @@ class Native3DProcesses(ProcessTestCase):
             # fine-grid sleeve fallback inflating every pose's contact work.
             for layer in contact["cloaks"]:
                 self.assertGreater(layer["triangles"], 0)
-                self.assertLess(layer["triangles"], 68000, shot["name"])
+                if "hawaiian-shirt" in equipment:
+                    self.assertLess(layer["triangles"], 68000, shot["name"])
             self.assertEqual(contact["solver_fallbacks"], 0, shot["name"])
             mantle = next(layer for layer in contact["layers"] if layer["layer"] == "mantle")
+            if "hawaiian-shirt" not in equipment:
+                continue
             if shot["name"] == "strike":
                 # Original strike fold was 64 mm. An unbounded shoulder
                 # preference produced a visible 240 mm spike.

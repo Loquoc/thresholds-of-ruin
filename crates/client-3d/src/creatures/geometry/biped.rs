@@ -2512,8 +2512,7 @@ fn loose_hair(kit: &mut Kit, figure: &Figure, head: Entity) {
         ref equipped_plate,
         ..
     } = figure;
-    // Long loose hair hangs from the crown on its own and swings as she
-    // moves, cut in the head's space exactly as it would sit on the head.
+    // Moving locks share the head's sculpt frame and keep pinned roots.
     if loose_fall(l) {
         let size = if fem { 1.1 } else { 1.14 };
         let face = Affine3A::from_translation(Vec3::Y * 0.08)

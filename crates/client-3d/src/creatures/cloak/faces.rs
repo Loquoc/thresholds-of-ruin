@@ -93,7 +93,7 @@ impl Round<'_> {
             // Each worker reuses its contact storage across adjacent faces.
             let mut points = Vec::new();
             for (i, slot) in slots.iter_mut().enumerate() {
-                let id = chunk * BATCH + i;
+                let id = _work.first_row * COLUMNS * 2 + chunk * BATCH + i;
                 #[cfg(test)]
                 if _work.owned_band_probe.is_some_and(|probe| {
                     let row = id / (2 * COLUMNS);
@@ -536,9 +536,7 @@ impl Round<'_> {
                             Some(SupportSource::Head) => {
                                 "head conflicts with bounded collar attachment"
                             }
-                            Some(SupportSource::Arms) => {
-                                "arm conflicts with bounded collar attachment"
-                            }
+                            Some(SupportSource::Arms) => ARM_COLLAR_CONFLICT,
                             None => "no separating plane preserves bounded collar attachment",
                         },
                         detail: [best_anchor_deficit, low, high],

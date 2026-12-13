@@ -99,7 +99,25 @@ pub(super) const HAIR_SCALP_END_Y: f32 = 0.1;
 const SCALP_CAP_CENTER: Vec3 = Vec3::new(0.0, 0.205, -0.02);
 const SCALP_CAP_RADII: Vec3 = Vec3::new(0.105, 0.094, 0.110);
 
+const NAPE_TAIL: [Vec3; 4] = [
+    Vec3::new(0.0, 0.165, -0.13),
+    Vec3::new(0.0, 0.11, -0.148),
+    Vec3::new(0.0, 0.04, -0.142),
+    Vec3::new(0.0, -0.04, -0.125),
+];
+
 pub(super) fn loose_strands(l: &Look) -> Vec<Strand> {
+    if !l.v.woman && hair_style(l) == 4 {
+        // The tie stays on the head. Only the short tail below it can
+        // swing and should never displace a rigid collar like a skull.
+        return vec![Strand {
+            attached: vec![true, true, false, false],
+            support_side: Some(super::deformation::SupportSide::Back),
+            path: NAPE_TAIL.to_vec(),
+            root: 0.030,
+            tip: 0.002,
+        }];
+    }
     // A fitted brim owns the shape of its covered roots. Seat starts only
     // on exposed scalp, before the independently moving fall is built.
     let uncovered = uses_uncovered_hair_profile(l);
@@ -496,10 +514,11 @@ pub(super) fn grows_scalp_hair(l: &Look) -> bool {
     )
 }
 
-/// Whether a person wears long loose hair, which hangs from the crown on
-/// its own and swings as she moves.
+/// A long fall or tied tail carried by the independent hair rig.
 pub(in crate::creatures) fn loose_fall(l: &Look) -> bool {
-    l.plan == Plan::Biped && l.v.woman && shows_hair(l) && hair_style(l) == 0
+    l.plan == Plan::Biped
+        && matches!((l.v.woman, hair_style(l)), (true, 0) | (false, 4))
+        && shows_hair(l)
 }
 
 /// The point on the crown long hair hangs from, in the head's space.
@@ -838,19 +857,9 @@ fn authored_hair_parts(p: &mut Parts, l: &Look, with_fall: bool, with_bun: bool)
                     4,
                     c * 0.6,
                 );
-                // A slim tail that lies along the nape instead of jutting out.
-                lock(
-                    &mut p.matte,
-                    &[
-                        Vec3::new(0.0, 0.165, -0.13),
-                        Vec3::new(0.0, 0.11, -0.148),
-                        Vec3::new(0.0, 0.04, -0.142),
-                        Vec3::new(0.0, -0.04, -0.125),
-                    ],
-                    0.034,
-                    0.026,
-                    c,
-                );
+                if with_fall {
+                    lock(&mut p.matte, &NAPE_TAIL, 0.034, 0.026, c);
+                }
             }
         }
         return;

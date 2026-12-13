@@ -719,6 +719,7 @@ fn audit_context() -> serde_json::Value {
 }
 
 pub(super) struct CloakRig {
+    first_row: usize,
     #[cfg(test)]
     audit_context: serde_json::Value,
     pub entity: Entity,
@@ -1119,6 +1120,14 @@ pub(super) fn spawn(
                 && recipe.fitted_outer_collar.get().is_none_or(Option::is_none),
         );
     let mut contact_radial_trace = None;
+    // A layered cape has one lined yoke, carried by the outer mantle.
+    // Start the long skirt underneath it. Keep the common control grid
+    // so the shoulder slope and the hanging pattern stay continuous.
+    let first_row = if recipe.cut.is_some_and(|cut| cut.shoulder_layer) {
+        YOKE_ROWS - 2
+    } else {
+        0
+    };
     // A dependent mantle is first fitted by place_layers against its seated
     // inner cloth, not an incomplete startup-only arm solve.
     if let (None, Some(surface)) = (recipe.inner_layer, &arm_surface) {
@@ -1127,6 +1136,7 @@ pub(super) fn spawn(
             Quat::IDENTITY,
             surface,
             &shoulder_profile,
+            first_row,
             &mut contact_radial_trace,
         ));
         contact_solves += 1;
@@ -1135,7 +1145,7 @@ pub(super) fn spawn(
     let mut normals = vec![Vec3::ZERO; GRID];
     surface_normals(&points, &mut normals);
     let mut indices = Vec::new();
-    for row in 0..ROWS {
+    for row in first_row..ROWS {
         for column in 0..COLUMNS {
             let a = index(row, column) as u32;
             let b = a + 1;
@@ -1148,10 +1158,10 @@ pub(super) fn spawn(
     }
     // Follow the exterior boundary clockwise and bridge it to the lining.
     let perimeter: Vec<_> = (0..=COLUMNS)
-        .map(|c| index(0, c))
-        .chain((1..=ROWS).map(|r| index(r, COLUMNS)))
+        .map(|c| index(first_row, c))
+        .chain((first_row + 1..=ROWS).map(|r| index(r, COLUMNS)))
         .chain((0..COLUMNS).rev().map(|c| index(ROWS, c)))
-        .chain((1..ROWS).rev().map(|r| index(r, 0)))
+        .chain((first_row + 1..ROWS).rev().map(|r| index(r, 0)))
         .collect();
     for i in 0..perimeter.len() {
         let a = perimeter[i] as u32;
@@ -1209,6 +1219,7 @@ pub(super) fn spawn(
         entity,
         mesh,
         points,
+        first_row,
         bindings: (0..=ROWS)
             .map(|row| {
                 let t = if recipe.cut.is_some() {
@@ -1414,6 +1425,7 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
                 rotation,
                 surface,
                 &cloak.shoulder_profile,
+                cloak.first_row,
                 &mut cloak.contact_radial_trace,
             ));
             cloak.contact_cpu_ms[3] += started.elapsed().as_secs_f64() * 1000.0;
@@ -2221,13 +2233,21 @@ fn fit_arm_cells(
     rotation: Quat,
     support: &LayerSurface,
     profile: &[Vec2],
+    first_row: usize,
     trace: &mut Option<serde_json::Value>,
 ) -> bool {
-    if let Err(failure) = fit_radial_supports_traced(
+    let mut work = FaceFitWork {
+        first_row,
+        ..default()
+    };
+    if let Err(failure) = fit_radial_faces_impl(
         points,
         rotation,
         FaceSupport::arms(support).with_profile(profile),
         trace,
+        true,
+        true,
+        &mut work,
     ) {
         fallback_radial_fit(points, rotation, support, failure);
         true
@@ -2386,6 +2406,9 @@ struct OwnedBandProbe {
 // the same arithmetic and face order without consulting the memoized results.
 #[derive(Default, Debug)]
 struct FaceFitWork {
+    // Only emitted bands need contact constraints. Earlier control rows
+    // are retained for interpolation and normals at the lined edge.
+    first_row: usize,
     #[cfg(test)]
     owned_band_probe: Option<OwnedBandProbe>,
     #[cfg(test)]
@@ -2574,9 +2597,10 @@ fn fit_radial_supports_traced(
     )
 }
 
+const ARM_COLLAR_CONFLICT: &str = "arm conflicts with bounded collar attachment";
 const INNER_COLLAR_CONFLICT: &str = "inner cloth conflicts with bounded collar attachment";
 
-/// Try the radial neck opening first. When an inner shoulder rises under
+/// Try the radial neck opening first. When a shoulder or its armor rises under
 /// the collar during a strike, let the affected edge lift instead. A failed
 /// solve is transactional, so both incident faces and all other layers are
 /// certified again with a fresh cache and a single frozen axis per vertex.
@@ -2601,7 +2625,10 @@ fn fit_mantle_layers(
     let Err(failure) = fit(profile) else {
         return Ok(());
     };
-    if failure.row != 0 || failure.reason != INNER_COLLAR_CONFLICT || profile.len() < GRID {
+    if failure.row != 0
+        || !matches!(failure.reason, INNER_COLLAR_CONFLICT | ARM_COLLAR_CONFLICT)
+        || profile.len() < GRID
+    {
         return Err(failure);
     }
     // Re-seat the entire collar vertically, preserving its absolute
@@ -3216,7 +3243,11 @@ fn fit_radial_faces_impl(
     let offset = Vec3::new(0.0, 0.53, -0.15);
     let reference: Vec<_> = points.iter().map(|p| rotation * *p + offset).collect();
     for arms in [support.arms, support.head].into_iter().flatten() {
-        for (i, &point) in reference.iter().enumerate() {
+        for (i, &point) in reference
+            .iter()
+            .enumerate()
+            .skip(work.first_row * (COLUMNS + 1))
+        {
             if !arms.containing_components(point).is_empty() {
                 return Err(RadialFitFailure {
                     row: i / (COLUMNS + 1),
@@ -3273,8 +3304,10 @@ fn fit_radial_faces_impl(
     // extents. When arms or a head are present, all six sweep points are
     // fixed by the reference and keyed endpoints, even on the roof.
     // Inner-only roofs lack that key and always requery.
-    let mut slots = Vec::with_capacity(ROWS * COLUMNS * 2);
-    slots.resize_with(ROWS * COLUMNS * 2, faces::FaceSlot::default);
+    let first_face = work.first_row * COLUMNS * 2;
+    let count = ROWS * COLUMNS * 2 - first_face;
+    let mut slots = Vec::with_capacity(count);
+    slots.resize_with(count, faces::FaceSlot::default);
     let mut membership_cache = vec![
         None;
         if support.arms.is_some() || support.head.is_some() {
@@ -3315,7 +3348,8 @@ fn fit_radial_faces_impl(
             audit: audit_context(),
         }
         .run(&mut slots, work);
-        for (id, slot) in slots.iter_mut().enumerate() {
+        for (offset_in_band, slot) in slots.iter_mut().enumerate() {
+            let id = first_face + offset_in_band;
             let row = id / (2 * COLUMNS);
             let column = (id / 2) % COLUMNS;
             let face = faces::vertices(id);
@@ -4821,6 +4855,66 @@ mod tests {
             );
         }
         (LayerSurface::from_triangles(rigid), loose)
+    }
+
+    #[test]
+    fn layered_cape_has_one_yoke_and_a_closed_lining_on_both_panels() {
+        let mut equipment = Equipment::default();
+        equipment.select("plate-mail").unwrap();
+        equipment.select("ornamental-cope").unwrap();
+        let look = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()))
+            .equipped(equipment);
+        let (_, rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+        assert_eq!(rig.cloaks.len(), 2);
+        for cloak in &rig.cloaks {
+            let indices: Vec<_> = meshes
+                .get(&cloak.mesh)
+                .unwrap()
+                .indices()
+                .unwrap()
+                .iter()
+                .collect();
+            let first = if cloak.inner_layer.is_some() {
+                0
+            } else {
+                YOKE_ROWS - 2
+            };
+            assert_eq!(
+                indices.iter().map(|i| i % GRID).min(),
+                Some(index(first, 0))
+            );
+            let mut edges = std::collections::HashMap::new();
+            for &[a, b, c] in indices.as_chunks::<3>().0 {
+                for (u, v) in [(a, b), (b, c), (c, a)] {
+                    *edges.entry((u.min(v), u.max(v))).or_insert(0) += 1;
+                }
+            }
+            assert!(edges.values().all(|&uses| uses == 2));
+        }
+    }
+
+    #[test]
+    fn tied_tail_is_a_separate_hair_mesh_without_removing_the_rigid_head() {
+        let mut equipment = Equipment::default();
+        equipment.select("leather-cloak").unwrap();
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            17,
+            Some(Variant {
+                woman: false,
+                hair: 4,
+                ..default()
+            }),
+        )
+        .equipped(equipment);
+        let (world, rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (head, tail) = rendered_head_parts(&world, &rig, &meshes);
+        assert!(!tail.is_empty() && tail.len() < head.triangles.len());
+        assert!(tail.iter().flatten().any(|v| v.y < anatomy::NECK_SEAT));
+        assert!(tail
+            .iter()
+            .flatten()
+            .any(|v| v.y > anatomy::NECK_SEAT + 0.15));
     }
 
     #[test]
