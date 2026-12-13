@@ -575,6 +575,26 @@ pub struct DispatchRecord {
 /// Keep all disclosed built-in cues representable on the recipient's history row.
 pub const MAX_GAMEPLAY_NARRATION_LINES: usize = 16;
 
+/// Character-bound feedback from an actual committed resolution. The
+/// transaction that settled it need not belong to this character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CommittedActionFeedback {
+    StrikeUnavailable {
+        actor: crate::ActorId,
+        intention: crate::IntentionId,
+        strike: u16,
+    },
+}
+
+impl CommittedActionFeedback {
+    pub fn recipient(self) -> crate::ActorId {
+        match self {
+            Self::StrikeUnavailable { actor, .. } => actor,
+        }
+    }
+}
+
 /// Everything a boundary produced for the host: delivered messages, handler
 /// calls and rejected roots. Drained by the host after each transaction.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -585,6 +605,10 @@ pub struct ScriptReport {
     /// exact emitted wording; unlike tutorials, this also belongs in history.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gameplay_narration: Vec<ScriptMessage>,
+    /// Private, typed facts retaining the original action rather than the
+    /// actor whose transaction happened to settle it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub committed_action_feedback: Vec<CommittedActionFeedback>,
     pub dispatches: Vec<DispatchRecord>,
     pub failures: Vec<ScriptFailure>,
 }
@@ -618,6 +642,7 @@ impl ScriptReport {
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty()
             && self.gameplay_narration.is_empty()
+            && self.committed_action_feedback.is_empty()
             && self.dispatches.is_empty()
             && self.failures.is_empty()
     }

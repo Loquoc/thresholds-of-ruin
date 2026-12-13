@@ -227,20 +227,15 @@ impl StateView {
                 })
                 || combat.events.iter().any(|event| {
                     !event.valid_strike_prose(o.self_target)
+                        || !event.valid_strike_ordinal()
                         || match event {
                             crate::CombatEventView::Effect { .. } => !event.valid_effect(o.tick),
-                            crate::CombatEventView::Ability {
-                                ability, strike, ..
-                            } => {
-                                !ability.valid()
-                                    || strike.is_some_and(|ordinal| {
-                                        ordinal >= crate::MAX_SEQUENCE_STRIKES
-                                    })
-                            }
+                            crate::CombatEventView::Ability { ability, .. } => !ability.valid(),
                             crate::CombatEventView::Condition { condition } => !condition.valid(),
                             crate::CombatEventView::UnseenAbility { .. }
                             | crate::CombatEventView::AnonymousAbility { .. }
                             | crate::CombatEventView::Interrupted { .. }
+                            | crate::CombatEventView::StrikeUnavailable { .. }
                             | crate::CombatEventView::EscapeResolved { .. }
                             | crate::CombatEventView::Died { .. } => false,
                         }

@@ -20,6 +20,10 @@ pub(crate) struct HistoryIndex {
     intentions: BTreeMap<tor_simulation::IntentionId, usize>,
     travel_boundaries: BTreeMap<EntryId, usize>,
     resolutions: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
+    item_starts: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
+    /// The branch and inclusive position of the restored boundary, not the
+    /// branch from which the player issued Rewind.
+    forks: BTreeMap<String, (BranchId, usize)>,
     ends: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
     branches: BTreeMap<String, BTreeMap<ActorId, Scope>>,
     resume_by_branch: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
@@ -60,7 +64,44 @@ impl HistoryIndex {
     pub fn append_record(&mut self, record: &Record, preceding: &[Record]) {
         let position = preceding.len();
         self.append(&record.entry, position);
+        if let JournalContent::Wizard {
+            operation:
+                crate::journal::WizardOperation::Rewind {
+                    target: Some(target),
+                },
+            result: crate::journal::WizardResult::Rewound { .. },
+            ..
+        } = &record.entry.content
+        {
+            if let Some(boundary) = self.find(target).filter(|&target| target < position) {
+                self.forks.insert(
+                    record.entry.branch.0.clone(),
+                    (preceding[boundary].entry.branch.clone(), boundary),
+                );
+            }
+        }
+        if let JournalContent::IntentionStarted {
+            intention,
+            event: crate::journal::Event::ItemStarted { .. },
+            ..
+        } = record.entry.content
+        {
+            if record.item_presentation.is_some() {
+                branch_mut(&mut self.item_starts, &record.entry.branch.0)
+                    .insert(intention, position);
+            }
+        }
         self.index_player_refusal(record, preceding);
+        for feedback in record.committed_action_feedback() {
+            let actor = ActorId(feedback.recipient().0);
+            let rows = &mut branch_mut(&mut self.branches, &record.entry.branch.0)
+                .entry(actor)
+                .or_default()
+                .character_private;
+            if rows.last() != Some(&position) {
+                rows.push(position);
+            }
+        }
         if record.entry.audience != Audience::Actor {
             return;
         }
@@ -231,6 +272,30 @@ impl HistoryIndex {
             .get(&branch.0)
             .and_then(|resolutions| resolutions.get(&id))
             .copied()
+    }
+
+    /// First execution on this lineage, ignoring a parent's discarded future
+    /// and a continuation that updated the latest resolution index.
+    pub fn item_start<'a>(
+        &'a self,
+        mut branch: &'a BranchId,
+        intention: tor_simulation::IntentionId,
+    ) -> Option<usize> {
+        let mut through = usize::MAX;
+        loop {
+            if let Some(&position) = self
+                .item_starts
+                .get(&branch.0)
+                .and_then(|starts| starts.get(&intention))
+            {
+                if position <= through {
+                    return Some(position);
+                }
+            }
+            let (parent, boundary) = self.forks.get(&branch.0)?;
+            branch = parent;
+            through = through.min(*boundary);
+        }
     }
 
     pub fn intention_end(

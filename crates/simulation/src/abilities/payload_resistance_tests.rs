@@ -851,3 +851,169 @@ fn frozen_primary_branches_and_riders_reject_resisted_source_independently() {
         assert!(!invalid.valid(rules), "resisted Source site {site}");
     }
 }
+
+#[test]
+fn missed_primary_keeps_its_own_result_when_failure_riders_resist_or_apply() {
+    use crate::combat::CombatEvent;
+    use crate::rules::{
+        Against, CheckActor, CheckDef, Formula, RiderDef, RiderTrigger, SkillSelector, StrikeSource,
+    };
+
+    let target = ActorId(2);
+    let decorative = DescriptorId::new("fixture_decorative").unwrap();
+    for (resistible, second_payload, reverse_tags) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let (mut game, intention) = super::strike_tests::sequence_game_custom(
+            &[0],
+            |ability| {
+                let StrikeSource::Authored { strikes } = &mut ability.strikes else {
+                    unreachable!()
+                };
+                let strike = &mut strikes[0];
+                strike.check = Some(CheckDef {
+                    actor: CheckActor::User,
+                    skill: SkillSelector::Named {
+                        skill: Skill::Athletics,
+                    },
+                    against: Against::Difficulty {
+                        formula: Formula {
+                            base: 1000,
+                            skill: None,
+                            attribute: None,
+                        },
+                    },
+                });
+                if resistible {
+                    let mut descriptors = vec![decorative.clone(), descriptor()];
+                    if reverse_tags {
+                        descriptors.reverse();
+                    }
+                    strike.riders.push(RiderDef {
+                        cancellable: false,
+                        trigger: RiderTrigger::Failure,
+                        condition: None,
+                        check: None,
+                        descriptors,
+                        effects: vec![Effect::LoseAttribute {
+                            attribute: Attribute::Strength,
+                            amount: AmountExpr::Fixed { amount: 1 },
+                        }],
+                    });
+                }
+                if second_payload {
+                    strike.riders.push(RiderDef {
+                        cancellable: false,
+                        trigger: RiderTrigger::Failure,
+                        condition: None,
+                        check: None,
+                        descriptors: vec![decorative.clone()],
+                        effects: strike.on_success.clone(),
+                    });
+                }
+            },
+            |document, species| {
+                document.descriptors.push(NamedDescriptor {
+                    id: decorative.clone(),
+                    name: "Decorative fixture tag".into(),
+                    resistance: None,
+                });
+                document.descriptors.push(NamedDescriptor {
+                    id: descriptor(),
+                    name: "Fixture exposure".into(),
+                    resistance: Some(DescriptorResistance {
+                        skill: Skill::Athletics,
+                        difficulty: 0,
+                    }),
+                });
+                species.default_attributes = Attributes::new(ByAttribute {
+                    strength: 5,
+                    ..Default::default()
+                })
+                .unwrap();
+            },
+        );
+        let health = game.health(target).unwrap().0;
+        game.with_recovery_transition(true, |candidate| {
+            candidate.tick = 10;
+            candidate.resolve_preparations()
+        })
+        .unwrap();
+        let receipts: Vec<_> = game
+            .combat_events()
+            .iter()
+            .filter_map(|event| match event {
+                CombatEvent::Resolved {
+                    outcome,
+                    strike,
+                    contact_cue,
+                    ..
+                } if outcome.target == target && outcome.intention == Some(intention) => {
+                    Some((outcome, *strike, *contact_cue))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            receipts.len(),
+            1 + usize::from(resistible) + usize::from(second_payload)
+        );
+        let (primary, strike, contact) = receipts[0];
+        assert_eq!(strike, Some(0));
+        assert!(contact.is_none(), "this is an authored non-bite");
+        assert_eq!(primary.result, OutcomeStatus::Miss);
+        assert!(primary.check.is_some_and(|check| !check.success));
+        assert!(primary.resistance.is_none() && primary.effects.is_empty());
+        if resistible {
+            let (resisted, strike, _) = receipts[1];
+            assert!(strike.is_none() && resisted.ability.is_none());
+            assert_eq!(resisted.result, OutcomeStatus::Unaffected);
+            assert_eq!(
+                resisted.resistance,
+                Some(ResolvedCheck {
+                    actor: CheckActor::Target,
+                    success: true,
+                    opposed: false
+                })
+            );
+            assert!(resisted.effects.is_empty());
+        }
+        if second_payload {
+            let (applied, strike, _) = receipts[2];
+            assert!(strike.is_none() && applied.ability.is_none());
+            assert_eq!(applied.result, OutcomeStatus::Applied);
+            assert!(applied.resistance.is_none());
+            assert_eq!(applied.effects.len(), 1);
+        }
+        assert_eq!(
+            game.health(target).unwrap().0,
+            health - if second_payload { 3 } else { 0 }
+        );
+        // The retained mechanics are not a disclosure decision. A failed
+        // primary without felt contact does not expose either hidden rider.
+        let mut feedback = super::contact_narration::ContactFeedback::default();
+        for (outcome, _, _) in receipts {
+            feedback.record(outcome);
+        }
+        assert_eq!(feedback.resisted, resistible);
+        assert!(!feedback.weakened);
+        assert!(!game
+            .take_script_report()
+            .gameplay_narration
+            .iter()
+            .any(|cue| {
+                matches!(cue.segments.as_slice(), [crate::scripting::MessageSegment::Text(line)]
+                if line == "You resist an effect of the attack.")
+            }));
+        // The sequence helper parks the peer to exercise automatic work.
+        // Settle at an ordinary input boundary before testing persistence.
+        let tick = game.tick();
+        game.actors.get_mut(&target).unwrap().ready_at = tick;
+        assert_eq!(game.next_actor(), Some(target));
+        let reopened = roundtrip(&game);
+        assert_eq!(reopened.combat_events(), game.combat_events());
+    }
+}

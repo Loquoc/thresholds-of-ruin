@@ -22,6 +22,22 @@ sees that message once; another attack in the same update still receives its
 own description. Only visible, disclosed misses name the bite attempt. Venom
 feedback still requires committed Strength loss and is independent of HP loss.
 
+### A felt bite does not say when a payload was resisted
+
+[Issue #127](https://github.com/Loquoc/thresholds-of-ruin/issues/127). In the
+ordinary seed-7 restoration encounter on `6b0eeb4c`, a visible bite at tick
+72 and a blind character's bite at tick 288 each have a successful target
+resistance check, but neither Text mode reports it. A rolled miss has no
+felt contact and must not produce this message.
+
+The felt-contact path collects feedback from the committed primary and its
+riders. A successful target resistance check yields a neutral line for the
+character who felt the bite; actual Strength loss still gets a separate
+line. The cue does not identify the effect or a hidden attacker, and another
+character does not receive it in live output or History. The cue is part of
+deterministic journal replay, so changing it requires a save-format cutover,
+not a protocol change.
+
 ### Unstyled natural attacks show a false flash
 
 [Issue #127](https://github.com/Loquoc/thresholds-of-ruin/issues/127). On
@@ -45,6 +61,22 @@ rule for the offer and selection. At capacity, a successful new observation
 reclaims records only for IDs absent from both loaded items and the detached
 region directory. Viewing the picker does not modify memory, and a full
 ledger of existing devices still permits updates to remembered counts.
+
+### Prepared item messages lose or rename the operand
+
+A paid action can spend a known charge, consume its last item, or teach an
+identity before the next picture is built. Using that picture to name the start
+can omit the item or attribute knowledge the character had not learned yet.
+The same post-action lookup left a visible witness without a name for a
+consumed scroll.
+
+The transaction now retains the character's disclosed operand at the first
+start. Continuation and completion resolve that record on the active branch,
+including a start inherited from before a rewind. Visible handling keeps the
+observer's own name from before execution and still requires a current
+sighting. The [magic-item process tests](../../scripts/test_magic_items_process.py)
+cover last-copy and surviving reads, observed charges, a separate witness's
+knowledge, and the once-paid completion after reopening a paused action.
 
 ### A queued pickup refusal does not appear in History
 
@@ -92,6 +124,22 @@ and a completed miss still resolves as a combat outcome. The actor-scoped
 reason is verified both live and after reopening a journal without scenario
 sources or checkpoints. The changed narration requires a save-format
 cutover for affected existing journals; no new wire message is needed.
+
+### An unattempted follow-up is shown as a miss
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
+`6b0eeb4c`, land the first hit of Triple Strike in the two-controller
+sequence fixture, then let the target take one step east. The two later
+strikes have no roll or damage, but are both projected as misses. The
+striker's History does not explain the interruption.
+
+Keep the distinction in live combat output and record the original character,
+intention, and ordinal on the transaction that actually settled each
+unavailable strike. The striking character's History gets both messages on
+one row, without giving spectators an extra row or revealing the other
+character's action. The defender still sees their own movement normally.
+The checks cover source-free journal replay and checkpoint recovery. Actual
+rolled misses keep their existing presentation and strike costs do not change.
 
 ### Sight can return after a potion without a message
 

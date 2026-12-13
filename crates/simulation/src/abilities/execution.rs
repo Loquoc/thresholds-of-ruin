@@ -434,8 +434,11 @@ impl Game {
         }
         let felt_bite =
             narrate_bite && primary.selected_branch == Some(crate::rules::RiderTrigger::Success);
-        let mut weakened =
-            felt_bite && super::contact_narration::committed_target_weakness(&primary.outcome);
+        let mut contact_feedback = felt_bite.then(|| {
+            let mut feedback = super::contact_narration::ContactFeedback::default();
+            feedback.record(&primary.outcome);
+            feedback
+        });
         if let Some(branch) = primary.selected_branch {
             if let Some(execution) = hold_damage {
                 self.advance_linked_hold(
@@ -493,8 +496,9 @@ impl Game {
                         disclosure_origin: &mut disclosure_origin,
                     },
                 )?;
-                weakened |= felt_bite
-                    && super::contact_narration::committed_target_weakness(&rider_result.outcome);
+                if let Some(feedback) = &mut contact_feedback {
+                    feedback.record(&rider_result.outcome);
+                }
                 progress.record_created_hold(
                     rider_receipt.created_hold(),
                     crate::sequence::HoldCreationSite {
@@ -515,8 +519,8 @@ impl Game {
             )?;
         }
         self.seal_participant_events()?;
-        if felt_bite {
-            self.narrate_felt_bite(primary_receipt, &primary.outcome, weakened)?;
+        if let Some(feedback) = contact_feedback {
+            self.narrate_felt_bite(primary_receipt, &primary.outcome, feedback)?;
         }
         self.provoke_from_strike(&primary.outcome, primary_receipt, awareness)?;
         Ok(primary.outcome)

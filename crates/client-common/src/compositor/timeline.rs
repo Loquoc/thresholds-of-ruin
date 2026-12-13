@@ -401,6 +401,35 @@ mod tests {
     };
 
     #[test]
+    fn unavailable_follow_up_adds_neither_a_strike_nor_a_target_reaction() {
+        let mut timeline = Timeline::default();
+        let caster = ActorTarget::from_digest([1; 32]);
+        let target = ActorTarget::from_digest([2; 32]);
+        timeline.open(caster, 0, SpanKind::OwnWork, 1, true);
+        timeline.combat(
+            &CombatEventView::Ability {
+                caster: Some(caster),
+                target: Some(target),
+                ability: crate::test_support::content("basic_melee"),
+                outcome: AbilityOutcome::Applied,
+                strike: Some(0),
+                prose: None,
+            },
+            10,
+            1,
+        );
+        let prefix = timeline.clone();
+        assert_eq!(prefix.spans()[0].strikes.len(), 1);
+        assert_eq!(prefix.reactions().len(), 1);
+        timeline.combat(
+            &CombatEventView::StrikeUnavailable { caster, strike: 1 },
+            20,
+            2,
+        );
+        assert_eq!(timeline, prefix);
+    }
+
+    #[test]
     fn solo_own_step_preserves_duration_when_cursor_advances_to_ready_tick() {
         let mut timeline = Timeline::default();
         let observer = ActorTarget::from_digest([7; 32]);

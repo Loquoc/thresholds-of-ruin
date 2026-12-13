@@ -85,14 +85,14 @@ impl Engine {
                     },
                 }
             }
-            Action::Equip { item, .. }
-            | Action::Unequip { item }
-            | Action::Drink { item }
-            | Action::Eat { item }
-            | Action::Read { item }
-            | Action::Ignite { item }
-            | Action::Extinguish { item }
-            | Action::Zap { item, .. } => {
+            Action::Equip { .. }
+            | Action::Unequip { .. }
+            | Action::Drink { .. }
+            | Action::Eat { .. }
+            | Action::Read { .. }
+            | Action::Ignite { .. }
+            | Action::Extinguish { .. }
+            | Action::Zap { .. } => {
                 // Item handling is a physical act: it needs a current sighting.
                 if now.is_none() {
                     return Vec::new();
@@ -107,9 +107,10 @@ impl Engine {
                     Action::Extinguish { .. } => ItemWorkKind::Extinguish,
                     _ => ItemWorkKind::Zap,
                 };
-                let name = self
-                    .game
-                    .observed_carried_item_name(SimActor(observer.0), tor_simulation::ItemId(*item))
+                let name = result
+                    .item_handling_basis
+                    .as_ref()
+                    .and_then(|basis| basis.observed_name(observer))
                     .filter(|name| {
                         !name.trim().is_empty()
                             && name.len() <= 256

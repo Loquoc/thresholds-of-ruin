@@ -200,8 +200,8 @@ pub use magic_items::{
 mod interactions;
 pub use interactions::{
     Anatomy, AnatomySpec, ConsumableSpec, EdibleSpec, EquipmentSlot, EquipmentSlotId,
-    EquipmentSlotView, EquipmentSpec, InteractionView, ItemInteractionView, ItemRefusal,
-    ItemRefusalView, PreparationView, Work,
+    EquipmentSlotView, EquipmentSpec, InteractionView, ItemCompletionView, ItemInteractionView,
+    ItemRefusal, ItemRefusalView, PreparationView, Work,
 };
 pub mod checkpoint;
 pub use checkpoint::PersistError;

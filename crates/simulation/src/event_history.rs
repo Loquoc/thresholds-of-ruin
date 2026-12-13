@@ -2007,6 +2007,23 @@ impl Game {
                     {
                         return None;
                     }
+                    if let (
+                        Some(strike),
+                        crate::abilities::PayloadParticipation::Unselected {
+                            reason: crate::abilities::UnselectedReason::UnavailableTarget,
+                        },
+                    ) = (*strike, outcome.participation.payload)
+                    {
+                        // A failed follow-up is not evidence of an attempted
+                        // attack, of a target's movement, or of a contact.
+                        return (outcome.actor == observer
+                            || (receipt.source == Some(ActorReferenceKind::Creature)
+                                && receipt.target == Some(ActorReferenceKind::Creature)))
+                        .then_some(DisclosedCombatEvent::StrikeUnavailable {
+                            caster: outcome.actor,
+                            strike,
+                        });
+                    }
                     if *source_disclosure != SourceAbilityDisclosure::Public
                         && receipt.disclosed_ability.is_none()
                     {

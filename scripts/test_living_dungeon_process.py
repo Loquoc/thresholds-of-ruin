@@ -431,7 +431,8 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
         self.assertEqual([lines for _, lines in wording(first)], [
             ["You pick up the blind draught."],
             ["You pick up the bewildering page."],
-            [cue],
+            ["You begin to drink the blind draught."],
+            ["You begin to read the bewildering page.", cue],
         ])
         checkpoint(self, owner)  # prove the paid action is durable before source-free reopen
         owner.stop()

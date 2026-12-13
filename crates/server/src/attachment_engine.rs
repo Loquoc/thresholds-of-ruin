@@ -24,6 +24,7 @@ impl Engine {
             duplicate: true,
             intention_failure: None,
             pickup_landing: None,
+            item_handling_basis: None,
         }))
     }
 
@@ -131,6 +132,7 @@ impl Engine {
             duplicate: false,
             intention_failure: None,
             pickup_landing: None,
+            item_handling_basis: None,
         })
     }
     pub(crate) fn attachment_bytes(

@@ -9,10 +9,13 @@ from process_harness import ROOT
 from ruleset_sources import load_rules
 
 
-def sequence_package(test, *, autonomous, natural_source=False, conditional_rider=False):
+def sequence_package(test, *, autonomous, natural_source=False, conditional_rider=False,
+                     autonomous_settler=False):
     """Authored fixed-time checkless strikes, compiled by the normal validator."""
     if conditional_rider and not natural_source:
         raise ValueError("The conditional recorder rider requires a natural source")
+    if autonomous and autonomous_settler:
+        raise ValueError("The third-actor settlement fixture needs a controlled sentinel")
     package = test.directory / ("sequence-ai" if autonomous else "sequence-controlled")
     shutil.copytree(ROOT / "scenarios/two-room", package)
     compiler = test.bin / ("tor-scenario" + test.suffix)
@@ -60,6 +63,12 @@ def sequence_package(test, *, autonomous, natural_source=False, conditional_ride
         for row in species["melee"]["strikes"]:
             row["riders"] = [copy.deepcopy(inherited)]
     manifest["creatures"] = {"species": {"sequence_fighter": species}}
+    if autonomous_settler:
+        patient = copy.deepcopy(species)
+        patient["behavior"]["idle"] = "wait"
+        patient["modifiers"] = [row for row in patient["modifiers"]
+                                if row["op"]["kind"] != "grant_ability"]
+        manifest["creatures"]["species"]["waiting_witness"] = patient
 
     def creature(name, faction, corpse_identity):
         return {"species": "sequence_fighter", "name": name, "corpse_identity": corpse_identity, "faction": faction, "binding": "intellect",
@@ -78,6 +87,13 @@ def sequence_package(test, *, autonomous, natural_source=False, conditional_ride
     if autonomous:
         sentinel["ai"] = "sequence"
     region["actors"] = [sentinel]
+    if autonomous_settler:
+        # Decision at tick 188 comes after the sentinel's retreat at 150
+        # but before either remaining strike can resolve.
+        witness = creature("Waiting witness", "neutral", "item.corpse.fixture.waiting-witness")
+        witness["species"] = "waiting_witness"
+        region["actors"].append({"id": 3, "at": [3, 2, 0], "turn_ticks": 188,
+                                "controller": "ai", "ai": "sequence", "creature": witness})
     path.write_text(toml_source(region), encoding="utf-8", newline="\n")
     validated = subprocess.run([compiler, "validate", package], capture_output=True,
                                text=True, encoding="utf-8", timeout=30)

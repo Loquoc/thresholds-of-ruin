@@ -164,6 +164,27 @@ impl Game {
         });
     }
 
+    pub(crate) fn record_committed_action_feedback(
+        &mut self,
+        feedback: super::CommittedActionFeedback,
+    ) {
+        let actor = feedback.recipient();
+        if !self.combat.characters.contains(&actor) {
+            return;
+        }
+        let rows = &mut self.script_report.committed_action_feedback;
+        if rows.contains(&feedback)
+            || rows
+                .iter()
+                .filter(|row| row.recipient() == actor)
+                .nth(super::MAX_GAMEPLAY_NARRATION_LINES - 1)
+                .is_some()
+        {
+            return;
+        }
+        rows.push(feedback);
+    }
+
     pub fn script_state(&self) -> Option<&ScriptState> {
         self.script.as_ref()
     }

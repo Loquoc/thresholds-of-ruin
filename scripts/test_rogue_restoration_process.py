@@ -45,6 +45,7 @@ POTION_NAME = "potion of restore strength"
 BITE_CUE = "The rattlesnake bites you."
 HIDDEN_BITE_CUE = "You feel a sharp bite."
 VENOM_CUE = "You feel weaker."
+RESIST_CUE = "You resist an effect of the attack."
 DISK_LIMIT = 64 * 1024 * 1024
 
 
@@ -315,7 +316,15 @@ class RogueRestorationProcesses(ProcessTestCase):
             effect["kind"] == "damage" and effect["amount"] for effect in primary["effects"])
             for _, primary, rider in attempts))
         weakness = sum(not rider["resistance"]["success"] for _, _, rider in attempts)
-        self.assertEqual(len(bite_cues(live_user_cues(player, start))), len(attempts) + weakness)
+        live = list(live_user_cues(player, start))
+        self.assertEqual(len(bite_cues(live)), len(attempts) + weakness)
+        resisted = [tick for tick, _, rider in attempts if rider["resistance"]["success"]]
+        self.assertEqual([tick for tick, line in live if line == RESIST_CUE], resisted)
+        history_ticks = sorted(int(row["tick"]) for row in self.history_rows(player)
+                               for line in row.get("narration", []) if line == RESIST_CUE)
+        self.assertEqual(len(history_ticks), len(resisted))
+        self.assertTrue(all(0 <= delivery - entry <= 100
+                            for entry, delivery in zip(history_ticks, sorted(resisted))))
         scripted, adventure = combat_text(observers)
         self.stop_case(server, player)
 
@@ -326,6 +335,7 @@ class RogueRestorationProcesses(ProcessTestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(rendered.count(BITE_CUE), len(attempts))
                 self.assertEqual(rendered.count(VENOM_CUE), weakness)
+                self.assertEqual(rendered.count(RESIST_CUE), len(resisted))
                 self.assertNotIn("Venomous Bite", rendered)
 
     def wait_for_visible_bite(self, player, current):
@@ -354,6 +364,7 @@ class RogueRestorationProcesses(ProcessTestCase):
                 self.assertNotIn(BITE_CUE, rendered)
                 self.assertNotIn(HIDDEN_BITE_CUE, rendered)
                 self.assertNotIn(VENOM_CUE, rendered)
+                self.assertNotIn(RESIST_CUE, rendered)
                 self.assertIn("tries to bite you, but misses.", rendered)
                 self.assertNotIn("Venomous Bite", rendered)
 
@@ -363,6 +374,8 @@ class RogueRestorationProcesses(ProcessTestCase):
         player, initial = self.client(actor=1)
         observers = text_observers_for_combat(self)
         start = len(player.transcript)
+        other, _ = self.client(observe=True, actor=3)
+        other_start = len(other.transcript)
         potion, = potions(initial)
         current = self.execute(player, {"type": "drink", "item": potion["id"]})
         self.assertIsNotNone(condition(current, "rogue.blindness"))
@@ -374,15 +387,23 @@ class RogueRestorationProcesses(ProcessTestCase):
         attempts = bite_resistance_receipts(self)
         held_back = [rider["resistance"]["success"] for _, _, rider in attempts]
         self.assertEqual(set(held_back), {False, True})
-        expected = [line for _, line in bite_cues(live_user_cues(player, start))]
+        live = list(live_user_cues(player, start))
+        resisted = [tick for tick, _, rider in attempts if rider["resistance"]["success"]]
+        self.assertEqual([tick for tick, line in live if line == RESIST_CUE], resisted)
+        expected = [line for _, line in bite_cues(live)]
         self.assertEqual(expected.count(HIDDEN_BITE_CUE), len(attempts))
         self.assertEqual(expected.count(VENOM_CUE), held_back.count(False))
         rendered_modes = combat_text(observers)
+        self.assertIsNone(self.request(other, {"type": "observe"})["error"])
+        self.assertNotIn(RESIST_CUE, [line for _, line in live_user_cues(other, other_start)])
+        self.assertFalse(any(RESIST_CUE in row.get("narration", []) for row in self.history_rows(other)))
+        other.stop(save=False)
         self.stop_case(server, player)
         for mode, rendered in zip(("script", "adventure"), rendered_modes):
             with self.subTest(mode=mode):
                 self.assertEqual(rendered.count(HIDDEN_BITE_CUE), len(attempts))
                 self.assertEqual(rendered.count(VENOM_CUE), held_back.count(False))
+                self.assertEqual(rendered.count(RESIST_CUE), len(resisted))
                 self.assertIn("Something attacks you, but misses.", rendered)
                 self.assertNotIn("rattlesnake", rendered.lower())
                 self.assertNotIn("venomous bite", rendered.lower())
@@ -712,7 +733,8 @@ class RogueRestorationProcesses(ProcessTestCase):
         cues = [f"You recognize the {POTION_NAME}.", "You feel your strength return."]
         live = [line for line in live_user_message_lines(player, start) if line in cues]
         self.assertEqual(live, cues, "The final ordinary potion announces both new facts once")
-        self.assertEqual(self.restoration_history(player), [cues])
+        expected_history = [f"You begin to drink the {item['name']}.", *cues]
+        self.assertEqual(self.restoration_history(player), [expected_history])
         self.stop_case(server, player)
 
         shutil.rmtree(package)
@@ -722,7 +744,7 @@ class RogueRestorationProcesses(ProcessTestCase):
         player, reopened = self.client(actor=1)
         self.assertDisclosedStateEqual(reopened["state"], restored["state"])
         self.assertEqual(checkpoint(self, player), saved_after)
-        self.assertEqual(self.restoration_history(player), [cues])
+        self.assertEqual(self.restoration_history(player), [expected_history])
         reopened_rows = self.history_rows(player)
         # Include a refused poison payload in the same live fight. Count the
         # primary sensations independently of the victim's actual Strength loss.

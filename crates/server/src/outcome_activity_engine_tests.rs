@@ -154,14 +154,14 @@ fn visible_item_handling_uses_the_observers_own_item_name() {
     // Independent oracle: the observer's ordinary projection of the floor token.
     let (scene, _) = engine.game.observe_scene(SimActor(OBSERVER.0)).unwrap();
     let token = scene.ground_items.first().expect("fixture token");
-    let JournalContent::Action { event, .. } = &result.entry.content else {
-        panic!("direct action entry")
-    };
+    let action = Action::Drink { item: token.id.0 };
     let mut drink = result.clone();
     drink.entry.content = JournalContent::Action {
-        action: Action::Drink { item: token.id.0 },
-        event: event.clone(),
+        action: action.clone(),
+        event: crate::journal::Event::ItemStarted { action },
     };
+    drink.item_handling_basis = engine.capture_item_handling(&drink.entry);
+    assert!(drink.item_handling_basis.is_some());
     assert_eq!(
         engine.outcome_activities(&drink, OBSERVER, &before, &after),
         [OutcomeFact::Activity {

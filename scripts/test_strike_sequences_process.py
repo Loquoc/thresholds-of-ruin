@@ -1,11 +1,15 @@
 """Ordered strike disclosure and input through real, normally validated clients."""
 from scalar_wire import u64
 import json
+import shutil
+import sqlite3
 import struct
 import threading
 import unittest
+from contextlib import closing
 from unittest.mock import Mock, patch
 
+from checkpoint_payload import read_records
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, underfoot
 from strike_sequence_package import sequence_package
 from rogue_test_support import disclosed_frames, ordered_combat_events
@@ -307,10 +311,152 @@ class StrikeSequenceProcesses(ProcessTestCase):
         self.assertGreaterEqual(int(combat(after)["recovery_remaining"]), int(debt))
 
 
+    def test_later_out_of_reach_strike_does_not_become_a_miss(self):
+        package = sequence_package(self, autonomous=False)
+        self.server(scenario=package)
+        player, initial = self.client()
+        target, target_initial = self.client(actor=2)
+        script, _ = self.text_client(SPECTATOR_TOKEN, observe=True)
+        adventure, _ = self.adventure(SPECTATOR_TOKEN)
+        self.settle_unavailable_follow_ups(player, initial, target, target_initial)
+        script.until(lambda line: "couldn't complete strike 2." in line)
+        adventure.until(lambda line: "couldn't complete strike 2." in line)
+
+    def settle_unavailable_follow_ups(self, player, initial, target, target_initial):
+        sentinel = next(actor["id"] for actor in initial["state"]["observation"]["visible_actors"]
+                        if actor["name"] == "Sequence sentinel")
+        admitted = self.act(player, {"type": "use_ability", "id": "triple_strike",
+            "invocation": {"aim": {"kind": "actor_target", "target": sentinel}, "weapon": {"kind": "default"}}})
+        self.assertIsNone(admitted["error"])
+        self.sequence_peer_wait(target)
+        first = self.frame(player, prefix)
+        self.assertEqual(combat(first)["sequence"]["completed"], 1)
+        before = self.request(target, {"type": "snapshot"})
+        self.assertEqual(u64(combat(before)["hp"]), u64(combat(target_initial)["hp"]) - 1)
+        self.assertTrue(before["state"]["observation"]["ready"])
+        retreat = self.act(target, {"type": "move", "direction": "east"})
+        self.assertIsNone(retreat["error"])
+        self.assertNotEqual(underfoot(retreat["state"])["key"], underfoot(before["state"])["key"])
+
+        def later(frame):
+            if not frame.get("state"):
+                return False
+            return event(frame, 1) is not None or any(
+                cue["type"] == "strike_unavailable" and cue["strike"] == 1
+                for cue in combat(frame)["events"]
+            )
+
+        follow_up = self.frame(player, later)
+        self.assertIsNone(event(follow_up, 1), "an unattempted follow-up is not a resolved miss")
+        self.assertEqual(u64(combat(self.request(target, {"type": "snapshot"}))["hp"]),
+                         u64(combat(before)["hp"]))
+        return follow_up
+
+    def test_unattempted_strike_in_history_after_journal_replay(self):
+        self.check_history(checkpoint_interval=0)
+
+    def test_unattempted_strike_in_history_after_checkpoint_reload(self):
+        self.check_history(checkpoint_interval=1)
+
+    def test_ai_turn_settles_unattempted_strikes_before_journal_replay(self):
+        self.check_history(checkpoint_interval=0, autonomous_settler=True)
+
+    def test_ai_turn_settles_unattempted_strikes_before_checkpoint_reload(self):
+        self.check_history(checkpoint_interval=1, autonomous_settler=True)
+
+    def one_history_row(self, client, *, before=None, branch=None):
+        request = {"type": "history", "before": before, "limit": 1}
+        if branch is not None:
+            request.update(type="history_branch", branch=branch)
+        client.write(json.dumps({"type": "request", "request": request}))
+        result = self.frame(client, lambda frame: (frame.get("message") or {}).get("type")
+                            in {"history", "error"})["message"]
+        self.frame(client, lambda frame: frame["type"] == "ready")
+        return result
+
+    def check_history(self, *, checkpoint_interval, autonomous_settler=False):
+        package = sequence_package(self, autonomous=False, autonomous_settler=autonomous_settler)
+        server = self.server("--checkpoint-interval", checkpoint_interval, scenario=package)
+        player, initial = self.client()
+        peer, opening = self.client(actor=2)
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        baseline = self.one_history_row(spectator)["page"]
+        settled = self.settle_unavailable_follow_ups(player, initial, peer, opening)
+        self.assertEqual(int(settled["message"]["update"]["cursor"]["tick"]), 338)
+        self.flush_save(actor=1)
+        with closing(sqlite3.connect(self.save.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            records = read_records(db)
+        settlement_start, settler = (188, 3) if autonomous_settler else (150, 2)
+        settlements = [row for row in records
+                       if (row["before_tick"], row["after_tick"]) == (settlement_start, 338)]
+        self.assertEqual(len(settlements), 1)
+        settling, = settlements
+        entry = settling["entry"]
+        self.assertEqual((entry["actor"], entry["content"]["type"]), (settler, "intention_started"))
+        if autonomous_settler:
+            self.assertEqual(entry["content"]["admission"], entry["id"])
+            retreats = [row for row in records
+                        if (row["before_tick"], row["after_tick"]) == (150, settlement_start)]
+            retreat, = retreats
+            self.assertEqual(retreat["entry"]["actor"], 2)
+            self.assertEqual(retreat["entry"]["content"]["action"]["type"], "move")
+            self.assertFalse(retreat.get("hooks", {}).get("committed_action_feedback"))
+            peer_row = retreat["entry"]["id"]
+        else:
+            self.assertEqual(entry["content"]["action"]["type"], "move")
+            peer_row = entry["id"]
+        detail = settling["hooks"]["committed_action_feedback"]
+        original = next(row["entry"]["content"]["intention"] for row in records
+                        if row["entry"]["actor"] == 1 and row["entry"]["content"]["type"] == "intention_started")
+        self.assertEqual(detail, [{"kind": "strike_unavailable", "actor": 1,
+                                   "intention": original, "strike": ordinal} for ordinal in (1, 2)])
+        phrases = [f"You couldn't complete strike {number}." for number in (2, 3)]
+        phrase = phrases[0]
+        page = self.one_history_row(player)["page"]
+        private, = page["entries"]
+        self.assertEqual((private["id"], int(private["tick"]), private["narration"]),
+                         (entry["id"], 338, phrases))
+        self.assertEqual(page["older_before"], entry["id"])
+        self.assertEqual(self.one_history_row(player, before=entry["id"])["type"], "history")
+        spectator_page = self.one_history_row(spectator)["page"]
+        self.assertEqual(spectator_page["older_before"], baseline["older_before"])
+        self.assertFalse(any(row["id"] == entry["id"] for row in spectator_page["entries"]))
+        self.assertEqual(self.one_history_row(spectator, before=entry["id"])["type"], "error")
+        fellow, = self.one_history_row(peer)["page"]["entries"]
+        self.assertEqual(fellow["id"], peer_row)
+        self.assertNotIn(phrase, fellow.get("narration", []))
+        player.stop(save=False)
+        text, _ = self.text_client()
+        live = text.command("history")
+        for process in (text, peer, spectator, server):
+            process.stop(save=False)
+        with closing(sqlite3.connect(self.save.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            self.assertEqual(bool(db.execute("SELECT count(*) FROM checkpoint").fetchone()[0]),
+                             bool(checkpoint_interval))
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", checkpoint_interval, scenario=ROOT / "scenarios/two-room", seed=None)
+        restored, _ = self.text_client()
+        reopened = restored.command("history")
+        restored.stop(save=False)
+        reopened_owner, _ = self.client()
+        reopened_spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertEqual(self.one_history_row(reopened_owner)["page"], page)
+        self.assertEqual(self.one_history_row(reopened_owner, before=entry["id"])["type"], "history")
+        self.assertEqual(self.one_history_row(reopened_spectator)["page"], spectator_page)
+        self.assertEqual(self.one_history_row(reopened_spectator, before=entry["id"])["type"], "error")
+        branch = initial["branch"]
+        self.assertEqual(self.one_history_row(reopened_owner, branch=branch)["page"], page)
+        self.assertEqual(self.one_history_row(reopened_spectator, branch=branch)["page"], spectator_page)
+        self.assertEqual(self.one_history_row(reopened_spectator, before=entry["id"], branch=branch)["type"],
+                         "error")
+        self.assertEqual([[history.count(line) for line in phrases] for history in (live, reopened)],
+                         [[1, 1], [1, 1]], (live, reopened))
+
+
 class NativeStrikeSequenceProcesses(ProcessTestCase):
     graphical = True
 
-    def test_native_escape_between_enemy_strikes_presents_miss_and_preserves_health(self):
+    def test_native_escape_between_enemy_strikes_presents_unavailable_and_preserves_health(self):
         package = sequence_package(self, autonomous=True)
         self.server(scenario=package)
         window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
@@ -328,16 +474,19 @@ class NativeStrikeSequenceProcesses(ProcessTestCase):
         self.assertIsNone(combat(first)["sequence"], "opponent totals must stay private")
         key("y", True)  # Genuine native northwest movement, supported on both hosts.
         try:
-            missed = self.ascii_frame(window, lambda frame: event(frame, 1, outcome="miss") is not None)
+            unavailable = self.ascii_frame(window, lambda frame: any(
+                cue["type"] == "strike_unavailable" and cue["strike"] == 1
+                for cue in combat(frame)["events"]))
         finally:
             key("y", False)
-        self.assertEqual(u64(combat(missed)["hp"]), hp)
-        self.assertNotEqual(underfoot(missed["state"])["key"], underfoot(initial["state"])["key"])
-        prose = " ".join(missed["messages"]["log"] + [missed["messages"]["turn"]])
-        self.assertIn("Triple Strike (strike 2)", prose)
-        self.assertIn("missed", prose)
-        heard = narrator.until(lambda line: "Triple Strike (strike 2)" in line)
-        self.assertIn("misses", heard)
+        self.assertEqual(u64(combat(unavailable)["hp"]), hp)
+        self.assertNotEqual(underfoot(unavailable["state"])["key"], underfoot(initial["state"])["key"])
+        self.assertIsNone(event(unavailable, 1), "an unavailable primary isn't a resolved attack")
+        prose = " ".join(unavailable["messages"]["log"] + [unavailable["messages"]["turn"]])
+        self.assertIn("couldn't complete strike 2.", prose)
+        self.assertNotIn("Triple Strike (strike 2)", prose)
+        heard = narrator.until(lambda line: "couldn't complete strike 2." in line)
+        self.assertNotIn("miss", heard)
         authoritative = self.request(observer, {"type": "snapshot"})
         self.assertEqual(u64(combat(authoritative)["hp"]), hp)
         self.assertFalse(authoritative["state"]["wizard_game"])
