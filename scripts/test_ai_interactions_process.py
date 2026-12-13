@@ -143,9 +143,12 @@ class AiInteractionProcesses(ProcessTestCase):
                                      "reopen preserves hold identity, work, actors and RNG")
                     budget.check()
             self.assertEqual([s["tick"] for s in samples], list(range(100, 1201, 100)))
-            self.assertTrue(all(not s["incoming"] for s in samples[:4]))
+            # The first landed Clutch depends on the flytrap's rolls; from then
+            # on the same hold persists and escalates once per later strike.
+            first = next(index for index, s in enumerate(samples) if s["incoming"])
+            self.assertTrue(all(not s["incoming"] for s in samples[:first]))
             links = []
-            for sample in samples[4:]:
+            for sample in samples[first:]:
                 self.assertEqual(len(sample["incoming"]), 1)
                 self.assertEqual(sample["incoming"][0]["kind"], "linked")
                 link = sample["incoming"][0]["link"]
@@ -155,10 +158,10 @@ class AiInteractionProcesses(ProcessTestCase):
                 links.append(link)
             self.assertEqual(len({link["id"] for link in links}), 1,
                              "repeat Clutch cannot replace the existing hold")
-            self.assertEqual(len({sample["public"][0]["target"] for sample in samples[4:]}), 1,
+            self.assertEqual(len({sample["public"][0]["target"] for sample in samples[first:]}), 1,
                              "the ordinary escape selector stays stable for the same hold")
             self.assertEqual([link["escalation"] for link in links],
-                             [0, 0, 1, 1, 2, 2, 3, 3],
+                             [index // 2 for index in range(len(links))],
                              "each later autonomous strike advances the retained hold once")
             from checkpoint_payload import read_records
             with closing(sqlite3.connect(self.save)) as db:

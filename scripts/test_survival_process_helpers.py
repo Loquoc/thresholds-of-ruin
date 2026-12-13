@@ -206,6 +206,7 @@ class RulesDrawOracle(unittest.TestCase):
         for sides in (3, 8, 10, 400, 1000):
             self.assertEqual(rules_draws.die(state, sides), (rules_draws.advanced(
                 rules_draws.ZERO_ROLL_SEED, "actor", 1, 1), 1))
+        self.assertEqual(rules_draws.die(rules_draws.advanced(rules_draws.ZERO_ROLL_SEED, "actor", 1, 1), 8)[1], 8)
         self.assertNotEqual(rules_draws.die(rules_draws.start(rules_draws.ZERO_ROLL_SEED, "actor", 2), 400)[1], 1)
 
     def test_saved_streams_default_to_the_owner_start(self):

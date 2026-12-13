@@ -66,7 +66,8 @@ def advanced(root, kind, owner_id, words):
 
 # Actor 1's first word under this root is a multiple of FIRST_WORD_MODULUS, so
 # actor 1's first die of any side count that divides it (1d3, 1d8, 1d400, ...)
-# rolls exactly 1. Tests use it as a source-algebra anchor: the expected result
-# follows from the authored dice, not from running the kernel.
+# rolls exactly 1, and its second word rolls 8 on 1d8. Tests use it as a
+# source-algebra anchor: the expected result follows from the authored dice,
+# not from running the kernel.
 FIRST_WORD_MODULUS = 2**5 * 3**2 * 5**3 * 7
-ZERO_ROLL_SEED = 121662
+ZERO_ROLL_SEED = 615682
