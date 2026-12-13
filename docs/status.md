@@ -214,6 +214,11 @@ The [server review](development/server-performance-review.md) preserves existing
 measurements; [documentation review findings](development/documentation-review.md#recommended-engineering-work)
 separate source-supported questions from demonstrated runtime defects.
 
+The proposed [parallel regions](plans/parallel-regions.md) plan runs regions'
+actions ahead on worker threads while keeping one commit order. It records the
+evidence, shared world-wide state and phases; implementation awaits milestone
+authorization.
+
 ### Ordered strike acceptance boundary
 
 The shared sequence kernel, adapters, ordinary controls and natural-melee riders
@@ -250,10 +255,11 @@ The accepted [action compositor plan](plans/action-compositor.md) adds a past-te
 `activity` outcome fact (the next protocol version) with category-only wind-up, follow-through
 and item-handling disclosure, a shared client beat/timeline compositor, and 3D
 playback of continuous moves, phase-mapped attacks and straight per-segment
-missiles. All three phases are implemented on the work branch: the activity
+missiles. All three phases are implemented on `main`: the activity
 fact, the shared compositor (with the text goal engine as its own beat
 policy), and 3D playback. Sequence follow-through is defined but not yet
-emitted.
+emitted, because the last strike of another actor's sequence is not disclosed
+to observers.
 
 ### Other scoped extensions
 

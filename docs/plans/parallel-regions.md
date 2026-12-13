@@ -1,0 +1,261 @@
+# Parallel regions
+
+**Status:** proposed. The investigation in this document is complete, and
+nothing has been implemented. Starting implementation needs the maintainer's
+explicit milestone authorization.
+
+## Goal
+
+Keep several parts of the world simulated at once without one part slowing
+another. Examples are a second observer elsewhere, NPC settlements or mobs
+that keep living away from the player, and large scenarios whose busy areas
+rarely meet.
+
+Reference points already keep several separate areas active (see
+[region streaming](../architecture/streaming.md#reference-points)). The cost
+is that every active area runs on one thread, so their action costs add up.
+
+## Decisions so far
+
+The maintainer made these decisions on December 13, 2026:
+
+- **One time order.** Every action still commits in today's scheduler order:
+  earliest readiness first, ties broken by actor ID. Regions don't keep
+  separate clocks, and there are no island merges or splits. Parallelism comes
+  only from running work ahead and keeping it when it proves valid.
+- **Rework on invalidation.** Work run ahead that turns out to have read
+  something an earlier action changed is redone from that point.
+- **Keyed random draws and identities.** Each draw derives from its own key
+  instead of one shared stream (see [determinism](#determinism)). This changes
+  every random outcome once, so existing saves are rejected. The maintainer
+  accepted that compatibility break for this work.
+- **Nothing in the simulation core is off-limits.** The refactor may remove,
+  merge or replace any subsystem when the result is simpler, faster or easier
+  to maintain.
+
+## Design
+
+The design follows the shape of
+[Block-STM](https://arxiv.org/abs/2203.06871): a fixed commit order,
+optimistic execution, validation of each result's reads, and re-execution on
+conflict. Results are therefore identical for any number of threads, by
+construction.
+
+- **Commit thread.** It owns the scheduler order. It alone appends journal
+  entries, publishes to clients, runs region transitions and wizard operations,
+  and saves.
+- **Region workers.** Each worker owns a set of active regions. For each region
+  it runs that region's next actions in commit order, against a private copy of
+  the state it needs, and records each action's reads and writes.
+- **Validation.** When the commit thread reaches an action that was run ahead,
+  it checks whether anything committed since that run wrote something the
+  action read.
+  - If nothing did, it applies the recorded writes.
+  - If something did, it runs the action again. It then discards the later
+    results run ahead in that region, and that region resumes from the new
+    state.
+- **Read and write sets.** These are recorded per region at first. The
+  [evidence](#evidence-december-13-2026) shows which regions they must contain:
+  the regions whose *changing* state an action perceives or changes.
+  - Static geometry, and the region set the streaming planner keeps loaded for
+    sight, must not be counted as reads. With those counted, every action
+    conflicts with the one before it.
+  - World-wide changes count as writes to every region. Door and geometry
+    changes, hostility and content changes are examples. They were 0.4% of
+    actions in the evidence run.
+- **Enforcement.** A worker sees game state only through a view limited to its
+  declared regions, and reading outside them is an error. Debug builds also run
+  every action serially and compare the results, as the
+  [preparation witnesses](../architecture/simulation.md#witnessed-preparation-availability)
+  already do.
+
+### Determinism
+
+Today these serialize every action against every other:
+
+- `rules_rng`, one `u64` stream drawn from about 125 sites. About 40 of them
+  are in awareness, where perception contests roll dice.
+- The script runtime's own `rng`.
+- The `next_actor_id`, `next_item_id`, `next_door_id` and `next_hold_id`
+  counters, and the script's binding and timer counters.
+
+Draws become pure functions of a stable key, such as the seed, actor, tick,
+action ordinal and draw purpose. Identities are assigned at commit, or derived
+from keys where an action needs them before commit. Mutation stamps are
+process-local and never saved. They only need to stay distinct across threads.
+
+## Evidence, December 13, 2026
+
+The `active_mob_bench` workload was traced: 64 steps, 100 AI in 20 active
+portal-connected regions, and 12,764 committed transitions on `main` `dfe2eaf`.
+A local-only patch recorded, for each transition:
+
+- the cost of candidate capture, AI choice and execution, which can run ahead;
+- the remaining commit cost, which today is serial;
+- the regions and cells that every changed actor could perceive or occupy
+  before the transition (its read set);
+- the regions and cells that changed actors and ground items occupied before
+  and after it (its write set).
+
+An offline model then replayed the sequence under the design above. It treats a
+transition as depending on an earlier one only when the earlier one wrote
+something the later one read.
+
+| Measure | Result |
+| --- | ---: |
+| Cost that can run ahead | 62.6% |
+| Cost of the serial commit | 37.4% |
+| Transitions with a world-wide write | 50 (0.4%) |
+| Upper bound with today's serial commit | 2.67× |
+
+How the result depends on what counts as a read:
+
+| What counts as a read | Reads more than one region | Nearest earlier conflict, p50 | 4 workers |
+| --- | ---: | ---: | ---: |
+| Regions loaded for sight (streaming pins) | 100% | 1 back (99.5% adjacent) | 1.60× |
+| Regions actually seen or occupied | 2.2% | 12 back | 2.66× |
+| Cells actually seen or occupied | — | 12 back | 2.67× |
+
+The fixture's regions are eight cells wide, and sight reaches 16 cells, so
+every actor's sight *could* load two regions on each side. Its chambers are
+walled off, though, so actors almost always see only their own region. With
+the streaming region set, the only gain is overlapping each commit with the
+next action's execution, which gives 1.60×. Region granularity is enough once
+reads mean what an action actually perceives.
+
+With one worker per group of regions, the model gives:
+
+| Workers | Speedup | Actions run again |
+| ---: | ---: | ---: |
+| 2 | 2.45× | 3.5% |
+| 4 | 2.66× | 6.9% |
+| 8 | 2.66× | 14.5% |
+
+If the serial commit were half as costly, the same model gives 3.59× with 4
+workers and 4.02× with 8.
+
+Caveats:
+
+- The model ignores the cost of thread wake-up, private copies and validation.
+  The December 12
+  [per-observer prototype](../development/performance.md#parallel-per-observer-reads-december-12-2026)
+  lost to wake-up cost with tasks of a few microseconds. Batches here are a
+  region's run of actions, at about 0.3 ms per action (p50).
+- The recorded reads are approximations: perceived cells, body cells and
+  changed actors. Route search, script hooks and the intention queue were not
+  traced.
+- This is one synthetic fixture. A Rogue floor with one player concentrates its
+  activity near that player, and gains little from parallel regions until a
+  scenario keeps distant areas active.
+
+### Where the serial commit goes
+
+Two untraced runs of the same workload gave these phase totals:
+
+| Phase | Run 1 (ms) | Run 2 (ms) | Share |
+| --- | ---: | ---: | ---: |
+| Simulation (choice and execution) | 4,331 | 4,885 | 58% |
+| Region transition (pin closure after every action) | 916 | 1,038 | 12% |
+| Journal serialization | 498 | 563 | 7% |
+| Client publication | 242 | 278 | 3% |
+| Observer perception | 236 | 276 | 3% |
+| Candidate capture | 74 | 80 | 1% |
+| Rewind snapshot | 61 | 70 | 1% |
+
+Run totals were 7,484 ms and 8,462 ms; the container was noisy. The serial
+commit can shrink independently of parallel work:
+
+- **Region transitions.** These recompute pin closure after every action.
+  Changes to it could be tracked from the write sets instead.
+- **Journal serialization** can run off the commit thread, because only the
+  order of appends must be serial.
+- **Client publication** is independent for each client.
+
+## Shared world-wide state
+
+Speculation must partition, key, or move to the commit thread every field
+below:
+
+| State | Today | Proposed |
+| --- | --- | --- |
+| `rules_rng`, the script runtime's `rng` | One stream | Keyed draws |
+| ID counters | World-wide | Assigned at commit, or keyed |
+| `tick` and the scheduler | World-wide | Commit thread (unchanged order) |
+| `ActorStore` entries and indexes (timer deadlines, suspended timers, falls, hunger, searches, relocations, aggravation, guises) | One `Shared` map or set each, copied whole on write | Region-partitioned |
+| `ItemStore`, `spatial_registry` | World-wide | Region-partitioned |
+| `intentions` queue | World-wide | Per region, merged by the commit thread |
+| `event_log`, `event_receipts`, `event_origins` | Appended in commit order | Commit thread |
+| `navigation`, `explored_maps`, `chart_history` | Per actor, in world-wide maps | Owned by the actor's region |
+| Combat `selected`, `hostility`, `characters`, `input_boundaries` | World-wide | Read-mostly; a change is world-wide |
+| Script `vars`, `goals`, `timers`, `bindings` and hooks | One script state | Hooks run on the commit thread unless they declare regions |
+| `lifecycle` (streaming), `floor_activation`, population boundaries | World-wide | Commit thread |
+| `preparation_facts`, `preparation_validity`, `map_validation`, `map_scenes` | Derived caches | Per region, or replaced (below) |
+| Actor scene cache | Behind one mutex | Per region |
+
+## Critical review, first pass
+
+This pass covered the per-action path and the machinery that proves nothing
+changed. The rest of the core gets the same question during each
+implementation phase: what is this for, does it earn its cost, and where should
+it live?
+
+- **Several separate proofs of "nothing changed".** Mutation ledgers and stamps,
+  affected-observer footprints, witnessed preparation availability, the
+  substance stamp, awareness reconciliation skips, and the owner-skip pass each
+  prove locally that some input didn't change. Each has its own invariants,
+  debug replay and TLA+ or mutation evidence. The read/write sets this design
+  needs are a general form of the same proof. Once they exist, each bespoke
+  mechanism should be removed, or rebuilt on top of them, wherever that keeps
+  the measured gain. The bespoke mechanisms total about 1,650 lines in
+  `mutation.rs`, `affected_observers.rs`, `preparation_validity.rs` and
+  `preparation_facts.rs`, plus their tests and specifications.
+- **World-wide copy-on-write collections.** `Shared<BTreeMap<…>>` and
+  `Shared<BTreeSet<…>>` indexes copy the whole collection on the first write
+  after each candidate capture. Partitioning by region fixes both a
+  speculation conflict and a copying cost.
+- **The candidate model already fits.** Every action runs on a captured copy of
+  `Game` and is committed or discarded. Speculation extends that model; it
+  doesn't replace it.
+- **Pin closure after every action.** Pin closure runs after every committed
+  action and cost 12% of the workload. Write sets could show which pins an
+  action can have changed, so only those are rechecked.
+- **Two meanings of "region an actor reads".** Streaming pins need the
+  regions to *load* for exact sight. Conflict tracking needs the regions whose
+  *changing* state was perceived. Keep them as two named concepts.
+- **The largest files mix unrelated responsibilities.** Examples are
+  `rules.rs` (about 5,000 lines), `floor_activation.rs`, `checkpoint.rs`, and
+  the server's `engine.rs` (about 8,000 lines) and `save_scenario.rs` (about
+  9,100 lines). Split them along the region/commit boundary as they are
+  touched, not in a separate pass.
+
+## Phases
+
+Each phase leaves `main` working, keeps or replaces its tests, and is measured
+before the next starts.
+
+1. **Determinism foundations.** Keyed random draws and identity assignment.
+   Region-partitioned actor and item indexes. This is the agreed save break.
+   Measured to cost nothing in serial execution.
+2. **Shrink the serial commit.** Track region-transition changes instead of
+   recomputing pins. Serialize the journal off the commit thread. Publish to
+   each client independently. These help even without parallel regions.
+3. **Read and write sets.** Region-limited state views and recorded sets
+   during ordinary serial execution, verified in debug builds and by
+   first-red mutants. Replace the bespoke change proofs with them where the
+   measured gain holds.
+4. **Speculation runtime.** Region workers, validation, rework and fallback to
+   serial execution. Results must be identical to serial execution for any
+   number of threads. Concurrency tests and a TLA+ model of commit,
+   validation and rework.
+5. **Measure real scenarios.** Several active clusters, a second observer,
+   and Rogue floors. A scenario has to show the gain before
+   speculation is enabled by default.
+
+## Open questions
+
+- How many cores will the target server host have? The model gains little
+  past 4 workers until the serial commit shrinks.
+- Which script hooks can declare their regions, and which must stay world-wide
+  barriers?
+- Should spectators, which don't keep regions alive today, be able to request
+  an active area once regions run in parallel?

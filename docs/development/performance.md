@@ -2907,8 +2907,12 @@ Parallel per-observer reads were
   state can be read safely from several threads, whether work counters and
   random draws stay identical for saves and replays, whether a kept choice
   matches the sequential one exactly, and what 4 shared cores actually gain.
-- **Parallel regions.** Unlinked regions rarely interact, but running them in
-  parallel would mean redesigning the game state's single time order.
+- **Parallel regions.** Investigated on December 13 without a prototype; see
+  the [parallel regions plan](../plans/parallel-regions.md). Keeping one commit
+  order and running regions' actions ahead, the traced `r20-ai100-s64` workload
+  models at up to 2.67×, limited by the serial commit. That holds only when
+  reads count the regions actually perceived; with the streaming pin sets,
+  every action conflicts with the one before it.
 
 The allocator change is measured and adopted above.
 
