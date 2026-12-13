@@ -566,8 +566,7 @@ fn item_work_reads_as_one_action_and_repeats_are_counted() {
         messages.text(),
         "You finish drinking the red potion.  The ruin scout missed you. (x3)"
     );
-    // Drinking can reveal what a potion was; the start of the work already
-    // used its new name.
+    // A detailed start and a bare completion are not evidence of discovery.
     messages.begin_turn();
     messages.absorb(
         &[line(
@@ -576,7 +575,7 @@ fn item_work_reads_as_one_action_and_repeats_are_counted() {
                     item: super::item_target(1),
                 },
             }),
-            "You begin to drink the potion of poison.",
+            "You begin to drink the uncursed red potion.",
         )],
         &view,
     );
@@ -584,9 +583,23 @@ fn item_work_reads_as_one_action_and_repeats_are_counted() {
         &[line(Topic::Finished, "You finish drinking the red potion.")],
         &view,
     );
+    assert_eq!(messages.text(), "You finish drinking the red potion.");
+    let recognition = vec![tor_protocol::UserMessageSegment::Text(
+        "You recognize the potion of poison.".into(),
+    )];
+    messages.absorb(
+        &[line(
+            Topic::UserMessage {
+                style: tor_protocol::UserMessageStyle::Narration,
+                segments: recognition,
+            },
+            "You recognize the potion of poison.",
+        )],
+        &view,
+    );
     assert_eq!(
         messages.text(),
-        "You finish drinking the red potion.  It was a potion of poison."
+        "You finish drinking the red potion.  You recognize the potion of poison."
     );
 }
 

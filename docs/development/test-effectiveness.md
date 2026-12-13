@@ -96,6 +96,12 @@ rename the earlier start. The wire recorder found the same stale expectation in
 the blind-scroll test. It now checks both action starts under their original
 appearances, the tactile cue exactly once live, and identical History after
 sight returns and the save reopens without its scenario source.
+The full process matrix also caught four stale Text expectations: equipment
+starts now include known qualifiers, and the last unit of a meal or fruit keeps
+its real name. The native ASCII test found a different defect: its completion
+coalescer treated a detailed start and a shorter completion as discovery even
+when the character already knew the details. Keep the exact native completion
+assertion and test that a separately reported discovery still appears.
 
 The returned-wand fixture also exposed inconsistent Script selection after
 reload: the prompt listed only the offered twin, but the same noun produced
