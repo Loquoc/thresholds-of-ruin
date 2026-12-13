@@ -811,16 +811,7 @@ impl CaveSurface {
     /// Shader uniform `CaveParams` for this surface material.
     /// `light.w` encodes the procedural shader mode.
     pub fn cave_params(self) -> CaveParams {
-        let def = self.visual_def();
-        let mut params = CaveParams::default();
-        params.wall_a = def.wall_a;
-        params.wall_b = def.wall_b;
-        params.floor_a = def.floor_a;
-        params.floor_b = def.floor_b;
-        params.moss = def.moss;
-        params.accent = def.accent;
-        params.light.w = def.shader_mode;
-        params
+        CaveParams::for_surface(self)
     }
 }
 

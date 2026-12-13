@@ -2,6 +2,37 @@ use super::*;
 use bevy::render::mesh::VertexAttributeValues;
 
 #[test]
+fn preview_rock_uses_the_live_palette_without_adding_haze_or_roughness() {
+    let palette = |p: CaveParams| [p.wall_a, p.wall_b, p.floor_a, p.floor_b, p.moss, p.accent];
+    let preview = CaveParams::default();
+    assert_eq!((preview.wall_a.w, preview.floor_a.w), (0.0, 0.0));
+    assert_eq!(
+        preview.light.w,
+        CaveSurface::Sculpted.visual_def().shader_mode
+    );
+    assert_eq!(
+        palette(preview),
+        palette(CaveSurface::Sculpted.cave_params())
+    );
+    for surface in CaveSurface::ALL {
+        let def = surface.visual_def();
+        let params = surface.cave_params();
+        assert_eq!(params.light.w, def.shader_mode);
+        assert_eq!(
+            palette(params),
+            [
+                def.wall_a,
+                def.wall_b,
+                def.floor_a,
+                def.floor_b,
+                def.moss,
+                def.accent
+            ]
+        );
+    }
+}
+
+#[test]
 fn only_unmixed_sculpted_rock_can_skip_general_biome_shading() {
     for surface in CaveSurface::ALL {
         for second in [None, Some(CaveSurface::Sculpted), Some(CaveSurface::Basalt)] {
