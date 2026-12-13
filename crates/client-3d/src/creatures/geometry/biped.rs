@@ -1396,7 +1396,16 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         p.set_transform(Affine3A::IDENTITY);
     }
     if let Some((kind, support, bib)) = outerwear {
-        equipment_outerwear::emit_torso_fitted(p, kind, body, &support, bib.as_ref());
+        if matches!(
+            kind.recipe().cut,
+            super::outfit::outerwear::OuterwearCut::Drape(_)
+        ) && (outfit.baldric.is_some()
+            || (bare_shoulders && outfit.bodice.straps == Straps::Shoulders))
+        {
+            equipment_outerwear::emit_cloak_harness(p, body, &support, true);
+        } else {
+            equipment_outerwear::emit_torso_fitted(p, kind, body, &support, bib.as_ref());
+        }
     }
 }
 
@@ -2595,6 +2604,18 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
             super::outfit::outerwear::OuterwearCut::Drape(cut) => Some(cut),
             _ => None,
         });
+        if let (Some(style), Some(pattern)) = (figure.look.equipment.outerwear(), cut) {
+            if !kit.study_hand_contacts {
+                let recipe = super::cloak::Recipe::high_back(
+                    body,
+                    style,
+                    pattern,
+                    &figure.outerwear_support(),
+                );
+                kit.cloak(torso, recipe);
+                return;
+            }
+        }
         let neutral_contacts = if cut.is_some() {
             super::visual_contact::posed(&kit.rig.visual_contacts, |joint| {
                 Some(Affine3A::from_scale_rotation_translation(

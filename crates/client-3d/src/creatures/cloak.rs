@@ -12,6 +12,8 @@ use std::sync::{Arc, OnceLock};
 
 mod attachment;
 mod faces;
+pub(in crate::creatures) mod high_back;
+use super::outfit::outerwear::OuterwearAppearance;
 
 #[cfg(test)]
 mod connected_yoke;
@@ -112,6 +114,7 @@ pub(super) struct Recipe {
     exterior: Vec3,
     lining: Vec3,
     ragged: bool,
+    panel: Option<high_back::Panel>,
     cut: Option<DrapeCut>,
     pub satin: bool,
     pub embroidery: Option<Vec3>,
@@ -144,6 +147,7 @@ impl Recipe {
             exterior,
             lining,
             ragged,
+            panel: None,
             cut: None,
             satin: false,
             embroidery: None,
@@ -229,6 +233,9 @@ impl Recipe {
     }
 
     fn point(&self, row: usize, column: usize) -> Vec3 {
+        if let Some(panel) = &self.panel {
+            return panel.point(row, column);
+        }
         if let Some(cut) = self.cut {
             return self.wrap_point(cut, row, column);
         }
@@ -667,6 +674,9 @@ fn fit_wrapped_contact(at: Vec3, shoulder: bool, distance: &impl Fn(Vec3) -> f32
 }
 
 fn study_pigment(recipe: &Recipe, row: usize, col: usize) -> Vec3 {
+    if let Some(panel) = &recipe.panel {
+        return panel.pigment(recipe, row, col);
+    }
     let Some(gold) = recipe.embroidery else {
         return recipe.exterior;
     };
@@ -733,6 +743,7 @@ pub(super) struct CloakRig {
     normals: Vec<Vec3>,
     last_rotation: Option<Quat>,
     support: Option<crate::sdf::Sculpt>,
+    panel_style: Option<OuterwearAppearance>,
     wrapped: bool,
     inner_layer: Option<Entity>,
     head_attachment: HeadAttachmentPolicy,
@@ -785,6 +796,17 @@ impl CloakRig {
     }
 
     pub(super) fn contact_diagnostics(&self) -> Option<serde_json::Value> {
+        if let Some(style) = self.panel_style {
+            let rotation = self.last_rotation.unwrap_or(Quat::IDENTITY);
+            let point = |i: usize| rotation * self.points[i] + Vec3::new(0., 0.53, -0.15);
+            let width = |r| point(index(r, 0)).distance(point(index(r, COLUMNS)));
+            return Some(serde_json::json!({
+                "layer":"high_back", "style":style.name(), "solves":self.contact_solves,
+                "anchor_width":width(0), "hem_width":width(ROWS),
+                "top_max_z":(0..=COLUMNS).map(|i|point(i).z).fold(f32::NEG_INFINITY,f32::max),
+                "hem":point(index(ROWS,COLUMNS/2)).to_array()
+            }));
+        }
         if !self.wrapped {
             return None;
         }
@@ -1252,6 +1274,7 @@ pub(super) fn spawn(
         contact_solves,
         opening: recipe.cut.map(|cut| cut.opening),
         scene: recipe.scene,
+        panel_style: recipe.panel.as_ref().map(|p| p.style),
         wrapped: recipe.cut.is_some(),
         inner_layer: recipe.inner_layer,
         head_attachment: recipe.head_attachment,
@@ -2236,6 +2259,8 @@ fn fit_arm_cells(
     first_row: usize,
     trace: &mut Option<serde_json::Value>,
 ) -> bool {
+    // All other fields are test-only probes.
+    #[cfg_attr(not(test), allow(clippy::needless_update))]
     let mut work = FaceFitWork {
         first_row,
         ..default()
@@ -4858,13 +4883,67 @@ mod tests {
     }
 
     #[test]
+    fn high_back_drapes_pin_only_the_nape_and_release_the_hem() {
+        let mut count = 0;
+        for style in OuterwearAppearance::ALL {
+            if !matches!(
+                style.recipe().cut,
+                super::super::outfit::outerwear::OuterwearCut::Drape(_)
+            ) {
+                continue;
+            }
+            let mut equipment = Equipment::default();
+            equipment
+                .select(if count % 2 == 0 {
+                    "plate-mail"
+                } else {
+                    "hawaiian-shirt"
+                })
+                .unwrap();
+            equipment.select(style.name()).unwrap();
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                18,
+                Some(Variant {
+                    woman: count % 2 != 0,
+                    ..default()
+                }),
+            )
+            .equipped(equipment);
+            let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+            assert_eq!(rig.cloaks.len(), 1);
+            let body = rig.humanoid.unwrap();
+            let cape = &mut rig.cloaks[0];
+            assert_eq!(cape.panel_style, Some(style));
+            assert!(
+                cape.arm_surface.is_none() && cape.head_surface.is_none() && cape.support.is_none()
+            );
+            let turn = Quat::from_rotation_x(0.28);
+            place(cape, turn, &mut meshes);
+            let at = |i| turn * cape.points[i] + Vec3::new(0., 0.53, -0.15);
+            for (col, side) in [(0, -1.), (COLUMNS, 1.)] {
+                assert!(at(col).distance(high_back::clasp(body, side)) < 0.012);
+            }
+            assert!((0..=COLUMNS).all(|i| at(i).z < -0.1 && at(i).x.abs() < 0.135));
+            let tip = index(ROWS, COLUMNS / 2);
+            assert!((turn * cape.points[tip]).distance(cape.rest[tip]) > 0.025);
+            assert_eq!(cape.contact_solves, 0);
+            assert!(positions(meshes.get(&cape.mesh).unwrap())
+                .iter()
+                .all(|p| p.is_finite()));
+            count += 1;
+        }
+        assert_eq!(count, 9);
+    }
+
+    #[test]
     fn layered_cape_has_one_yoke_and_a_closed_lining_on_both_panels() {
         let mut equipment = Equipment::default();
         equipment.select("plate-mail").unwrap();
         equipment.select("ornamental-cope").unwrap();
         let look = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()))
             .equipped(equipment);
-        let (_, rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (_, rig, _, meshes) = super::super::rogue_tests::spawn_wrapped(&look);
         assert_eq!(rig.cloaks.len(), 2);
         for cloak in &rig.cloaks {
             let indices: Vec<_> = meshes
@@ -4932,7 +5011,7 @@ mod tests {
             }),
         )
         .equipped(equipment);
-        let (world, rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (world, rig, _, meshes) = super::super::rogue_tests::spawn_wrapped(&look);
         let hair = rig.hair.as_ref().expect("loose hair fixture");
         assert!(rig
             .drapes
@@ -6622,7 +6701,7 @@ mod tests {
         equipment.select("hooded-cloak").unwrap();
         let look = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()))
             .equipped(equipment);
-        let (mut world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (mut world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_wrapped(&look);
         place_layers(&mut rig.cloaks, |_| Some(Quat::IDENTITY), &mut meshes);
         for cloak in &rig.cloaks {
             let (cached, uncached, success) = assert_face_cache_equivalent(
@@ -7498,7 +7577,7 @@ mod tests {
     fn main_and_mantle_share_real_geometry_and_unchanged_pose_cache() {
         let mut equipment = Equipment::default();
         equipment.select("leather-cloak").unwrap();
-        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_one(
+        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_wrapped(
             &Look::of(CreatureModel::Human, 18).equipped(equipment),
         );
         assert_eq!(rig.cloaks.len(), 2);
@@ -8288,7 +8367,7 @@ mod tests {
             equipment.select(armor).unwrap();
             equipment.select(name).unwrap();
             let (_, mut rig, _, mut meshes) =
-                super::super::rogue_tests::spawn_one(&look.equipped(equipment));
+                super::super::rogue_tests::spawn_wrapped(&look.equipped(equipment));
             let spawned_peaks: Vec<_> = rig
                 .cloaks
                 .iter()
@@ -8790,7 +8869,7 @@ mod tests {
     #[test]
     fn study_capes_add_complete_hand_contact_chains_without_changing_legacy_profiles() {
         let base = Look::of(CreatureModel::Human, 17);
-        let (_, native, _, _) = super::super::rogue_tests::spawn_one(&base);
+        let (_, native, _, _) = super::super::rogue_tests::spawn_wrapped(&base);
         assert!(
             native
                 .visual_contacts
@@ -8802,7 +8881,7 @@ mod tests {
             let mut equipment = Equipment::default();
             equipment.select(name).unwrap();
             let (_, mut rig, _, _) =
-                super::super::rogue_tests::spawn_one(&base.clone().equipped(equipment));
+                super::super::rogue_tests::spawn_wrapped(&base.clone().equipped(equipment));
             assert_eq!(
                 rig.visual_contacts.len(),
                 native.visual_contacts.len() + added
@@ -8855,7 +8934,7 @@ mod tests {
             let _stage = AuditContextGuard::enter(
                 serde_json::json!({"actor":name,"fixture":"captured_tick_93","stage":"spawn"}),
             );
-            let (mut world, mut rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+            let (mut world, mut rig, _, meshes) = super::super::rogue_tests::spawn_wrapped(&look);
             for cloak in &mut rig.cloaks {
                 cloak.audit_context = serde_json::json!({"actor":name,"fixture":"captured_tick_93","stage":"pose","tick":93});
             }
@@ -8951,7 +9030,7 @@ mod tests {
         equipment.select("leather-cloak").unwrap();
         let look = Look::with_choice(CreatureModel::Human, 18, Some(Variant::default()))
             .equipped(equipment);
-        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_one(&look);
+        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_wrapped(&look);
         let posed = Arc::new(ContactSurface::new(
             super::super::visual_contact::posed_triangles(&rig.cloth_head_contacts, |joint| {
                 Some(Affine3A::from_rotation_translation(
@@ -8993,7 +9072,7 @@ mod tests {
         let _stage = AuditContextGuard::enter(
             serde_json::json!({"actor":"ornamental-cope+plate-mail","fixture":"posed_cope","stage":"spawn"}),
         );
-        let (world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (world, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_wrapped(&look);
         let (head_surface, _) = rendered_head_parts(&world, &rig, &meshes);
         assert_eq!(
             rig.visual_contacts.len(),
@@ -9198,7 +9277,7 @@ mod tests {
             let mut equipment = Equipment::default();
             equipment.select(name).unwrap();
             let (_, mut rig, _, mut meshes) =
-                super::super::rogue_tests::spawn_one(&look.equipped(equipment));
+                super::super::rogue_tests::spawn_wrapped(&look.equipped(equipment));
             assert_eq!(rig.cloaks.len(), 2);
             let inner = rig.cloaks[0].entity;
             assert_eq!(rig.cloaks[1].inner_layer, Some(inner));

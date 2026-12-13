@@ -86,18 +86,30 @@ fn every_rogue_monster_is_drawn_with_its_own_recipe() {
 
 /// Spawn one creature into a fresh world, returning the world and its rig.
 pub(super) fn spawn_one(look: &Look) -> (World, Rig, PropLibrary, Assets<Mesh>) {
+    spawn_mounted(look, geometry::CloakMount::HighBack)
+}
+
+pub(super) fn spawn_wrapped(look: &Look) -> (World, Rig, PropLibrary, Assets<Mesh>) {
+    spawn_mounted(look, geometry::CloakMount::Wrapped)
+}
+
+fn spawn_mounted(
+    look: &Look,
+    mount: geometry::CloakMount,
+) -> (World, Rig, PropLibrary, Assets<Mesh>) {
     let mut materials = Assets::<StandardMaterial>::default();
     let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
     let mut meshes = Assets::<Mesh>::default();
     let mut world = World::new();
     let parent = world.spawn(Transform::default()).id();
     let mut queue = bevy::ecs::world::CommandQueue::default();
-    let rig = spawn(
+    let rig = geometry::spawn_with_mount(
         &mut Commands::new(&mut queue, &world),
         &mut library,
         &mut meshes,
         parent,
         look,
+        mount,
     );
     queue.apply(&mut world);
     (world, rig, library, meshes)

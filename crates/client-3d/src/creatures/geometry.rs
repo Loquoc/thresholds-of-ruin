@@ -1303,6 +1303,31 @@ pub fn spawn(
     parent: Entity,
     look: &Look,
 ) -> Rig {
+    spawn_with_mount(
+        commands,
+        library,
+        meshes,
+        parent,
+        look,
+        CloakMount::HighBack,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum CloakMount {
+    HighBack,
+    #[cfg(test)]
+    Wrapped,
+}
+
+pub(super) fn spawn_with_mount(
+    commands: &mut Commands,
+    library: &mut PropLibrary,
+    meshes: &mut Assets<Mesh>,
+    parent: Entity,
+    look: &Look,
+    mount: CloakMount,
+) -> Rig {
     let head_recipe = head::Recipe::resolve(look);
     let mut kit = Kit {
         commands,
@@ -1346,14 +1371,16 @@ pub fn spawn(
         head_recipe,
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
-        study_hand_contacts: look.plan == Plan::Biped
+        study_hand_contacts: mount != CloakMount::HighBack
+            && look.plan == Plan::Biped
             && look.equipment.outerwear().is_some_and(|kind| {
                 matches!(
                     kind.recipe().cut,
                     super::outfit::outerwear::OuterwearCut::Drape(_)
                 )
             }),
-        study_head_contacts: look.plan == Plan::Biped
+        study_head_contacts: mount != CloakMount::HighBack
+            && look.plan == Plan::Biped
             && look.equipment.outerwear().is_some_and(|kind| {
                 matches!(
                     kind.recipe().cut,
@@ -1464,7 +1491,7 @@ mod mantle_head_contact_tests {
     #[test]
     fn only_dependent_study_mantles_retain_head_geometry() {
         let base = Look::of(CreatureModel::Human, 17);
-        let (_, native, _, _) = super::super::rogue_tests::spawn_one(&base);
+        let (_, native, _, _) = super::super::rogue_tests::spawn_wrapped(&base);
         assert!(native.cloth_head_contacts.is_empty());
         for (name, study, mantle) in [
             ("cloak", false, false),
@@ -1477,7 +1504,7 @@ mod mantle_head_contact_tests {
             let mut equipment = Equipment::default();
             equipment.select(name).unwrap();
             let (_, rig, _, _) =
-                super::super::rogue_tests::spawn_one(&base.clone().equipped(equipment));
+                super::super::rogue_tests::spawn_wrapped(&base.clone().equipped(equipment));
             assert_eq!(rig.cloth_head_contacts.len(), usize::from(mantle), "{name}");
             assert!(rig
                 .cloth_head_contacts
@@ -1490,7 +1517,7 @@ mod mantle_head_contact_tests {
             );
         }
         let (_, other_plan, _, _) =
-            super::super::rogue_tests::spawn_one(&Look::of(CreatureModel::Centaur, 17));
+            super::super::rogue_tests::spawn_wrapped(&Look::of(CreatureModel::Centaur, 17));
         assert!(other_plan.cloth_head_contacts.is_empty());
     }
 
@@ -1508,7 +1535,7 @@ mod mantle_head_contact_tests {
             }),
         )
         .equipped(equipment);
-        let (mut world, mut rig, _, meshes) = super::super::rogue_tests::spawn_one(&look);
+        let (mut world, mut rig, _, meshes) = super::super::rogue_tests::spawn_wrapped(&look);
         let head = rig.joint(J::Head).unwrap();
         let neutral =
             super::super::visual_contact::posed_triangles(&rig.cloth_head_contacts, |joint| {
