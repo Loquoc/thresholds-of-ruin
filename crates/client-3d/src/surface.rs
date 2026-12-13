@@ -1,6 +1,6 @@
 //! Data-driven PBR surface recipes and procedural `ModelMaterial` extension.
 //!
-//! Models (creatures, garments, equipment, props) are built without UV maps
+//! Most models (creatures, garments, equipment, props) are built without UV maps
 //! or tangent attributes and encode per-part tint in vertex colours. A
 //! [`SurfaceRecipe`] pairs standard Bevy PBR parameters with a [`SurfaceKind`]
 //! and micro-detail settings so [`ModelExtension`] can synthesize seamless
@@ -24,6 +24,7 @@ use bevy::{
 };
 use std::collections::HashMap;
 
+pub(crate) mod brocade;
 mod uniform;
 pub use uniform::SurfaceParams;
 
@@ -594,6 +595,7 @@ impl ModelSurfaceTable {
 #[derive(PartialEq)]
 struct ModelSurfaceInputs {
     standard: [AssetId<StandardMaterial>; 12],
+    embroidery: Option<AssetId<Image>>,
     noise: Option<AssetId<Image>>,
     detail_enabled: bool,
 }
@@ -607,6 +609,7 @@ fn sync_model_surface_table(
     mut table: ResMut<ModelSurfaceTable>,
     mut model_materials: ResMut<Assets<ModelMaterial>>,
     mut last_state: Local<Option<ModelSurfaceInputs>>,
+    standard: Res<Assets<StandardMaterial>>,
 ) {
     let Some(library) = library else {
         return;
@@ -626,17 +629,21 @@ fn sync_model_surface_table(
         None
     };
     let surfaces = library.materials.model_surfaces();
+    let embroidery = standard
+        .get(&brocade::MATERIAL)
+        .and_then(|m| m.base_color_texture.as_ref());
     let inputs = ModelSurfaceInputs {
         standard: surfaces.map(|(standard, _)| standard.id()),
+        embroidery: embroidery.map(Handle::id),
         noise: noise.as_ref().map(Handle::id),
         detail_enabled,
     };
     if last_state.as_ref() == Some(&inputs) {
         return;
     }
-    table
-        .by_standard
-        .retain(|id, _| inputs.standard.contains(id));
+    table.by_standard.retain(|id, _| {
+        inputs.standard.contains(id) || (embroidery.is_some() && *id == brocade::MATERIAL.id())
+    });
     for (handle, recipe) in surfaces {
         table.register(
             handle,
@@ -645,6 +652,20 @@ fn sync_model_surface_table(
             noise.clone(),
             detail_enabled,
         );
+    }
+    if let Some(texture) = embroidery {
+        let handle = table.register(
+            &brocade::MATERIAL,
+            &SurfaceRecipe::WOOL,
+            &mut model_materials,
+            noise,
+            detail_enabled,
+        );
+        model_materials
+            .get_mut(&handle)
+            .unwrap()
+            .base
+            .base_color_texture = Some(texture.clone());
     }
     *last_state = Some(inputs);
 }
@@ -858,7 +879,8 @@ mod tests {
         let palette = PropMaterials::new(&mut standard);
         let metal = palette.metal().id();
         let mut app = App::new();
-        app.insert_resource(PropLibrary::new(palette))
+        app.insert_resource(standard)
+            .insert_resource(PropLibrary::new(palette))
             .insert_resource(RenderProfile::full())
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<ModelMaterial>>()

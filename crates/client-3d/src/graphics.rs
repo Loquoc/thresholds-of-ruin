@@ -56,6 +56,7 @@ pub(super) fn plugins() -> PluginGroupBuilder {
             synchronous_pipeline_compilation: true,
             ..default()
         })
+        .add(crate::surface::brocade::BrocadePlugin)
         .add(SoftwareFramePacingPlugin)
         .add(compiler_log)
 }

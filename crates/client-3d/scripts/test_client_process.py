@@ -1650,6 +1650,42 @@ class Native3DProcesses(ProcessTestCase):
         self.check_layered_collar(["plate-mail", "coarse-mantelet"])
 
     @model_generation.local
+    def test_cope_side_embroidery_is_visible_on_the_fitted_cloth(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [720, 900],
+            "actors": [{"id": "wearer", "model": "Human", "seed": 18,
+                        "body": {}, "outfit": "native", "equipment": ["plate-mail", "ornamental-cope"],
+                        "position": [0, 0, 0], "yaw": 180}],
+            "cameras": [{"id": "rear", "position": [0, 1.3, 2.12],
+                         "target": [0, 0.945, 0], "fov_degrees": 39}],
+            "events": [], "captures": [{"tick": 0, "name": "cope", "camera": "rear"}],
+        }
+        source = self.directory / "cope.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "cope"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0,
+                         window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        w, h, stride, rows = decode_png((output / "cope.png").read_bytes())
+        self.assertEqual((w, h), (720, 900))
+
+        def warmth(row, x):
+            return row[x * stride] - row[x * stride + 2]
+
+        # Either side of the stem, above the navy band. Compare red minus
+        # blue across two pixels to ignore slowly varying light on the folds.
+        for left in (205, 430):
+            edges = sum(abs(warmth(row, x + 2) - warmth(row, x)) > 30
+                        for row in rows[700:755] for x in range(left, left + 85))
+            self.assertGreater(edges, 50, left)
+        blue = sum(warmth(row, x) < -35 for row in rows[810:833] for x in range(210, 510))
+        self.assertGreater(blue, 800)
+
+    @model_generation.local
     def test_plate_cope_keeps_attachment_through_strike(self):
         self.check_layered_collar(["plate-mail", "ornamental-cope"])
 
@@ -1689,6 +1725,7 @@ class Native3DProcesses(ProcessTestCase):
             panel, = contact["layers"]
             self.assertEqual(panel["layer"], "high_back")
             self.assertEqual(panel.get("skin_joints"), 20)
+            self.assertEqual(panel.get("pattern_uvs"), "ornamental-cope" in equipment)
             self.assertLess(panel["pin_error"], 0.0001)
             self.assertEqual(panel["mesh"], report["captures"][0]["actors"][0]["cloth_contact"]["layers"][0]["mesh"])
             self.assertEqual(panel["style"], equipment[-1])

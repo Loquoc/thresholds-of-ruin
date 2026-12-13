@@ -115,25 +115,8 @@ impl Panel {
         let d = col.abs_diff(COLUMNS / 2);
         let cloth = recipe.cloth;
         match self.style {
-            Style::OrnamentalCope => {
-                let border = (ROWS - row).min(COLUMNS / 2 - d);
-                let leaf = match row % 5 {
-                    0 => d <= 1,
-                    1 => (2..=4).contains(&d),
-                    2 => (3..=5).contains(&d),
-                    3 => (1..=3).contains(&d),
-                    _ => false,
-                };
-                if border == 0 || border == 4 || (border == 2 && d % 4 < 2) {
-                    Vec3::new(0.96, 0.70, 0.25)
-                } else if border < 4 {
-                    recipe.lining
-                } else if d == 0 || (row >= 3 && leaf) {
-                    Vec3::new(0.76, 0.39, 0.055)
-                } else {
-                    cloth
-                }
-            }
+            // Spectral cloth retains translucent vertex pigment.
+            Style::OrnamentalCope if row >= ROWS - 3 || d >= COLUMNS / 2 - 2 => recipe.lining,
             Style::LeatherCloak if row.is_multiple_of(5) => cloth * 0.48,
             Style::LeatherCloak if d.is_multiple_of(8) => cloth * 0.66,
             Style::LeatherCloak if row % 5 == 4 => cloth * 1.3,
@@ -160,9 +143,27 @@ impl Panel {
             .collect();
         let mut normals = vec![Vec3::ZERO; GRID];
         surface_normals(&points, &mut normals);
-        let mut mesh = lined_mesh(0, &points, &normals, palette.lining, |r, c| {
-            self.pigment(&palette, r, c)
-        });
+        let (mut mesh, material) = if self.style == Style::OrnamentalCope && !ghost {
+            let mut mesh = lined_mesh(0, &points, &normals, Vec3::ONE, |_, _| Vec3::ONE);
+            // A white fabric base makes the albedo map the only colour source.
+            mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+            let uv = (0..GRID)
+                .map(|i| {
+                    [
+                        (i % (COLUMNS + 1)) as f32 / COLUMNS as f32,
+                        (i / (COLUMNS + 1)) as f32 / ROWS as f32,
+                    ]
+                })
+                .chain(std::iter::repeat_n(crate::surface::brocade::LINING, GRID))
+                .collect::<Vec<_>>();
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+            (mesh, crate::surface::brocade::MATERIAL)
+        } else {
+            let mesh = lined_mesh(0, &points, &normals, palette.lining, |r, c| {
+                self.pigment(&palette, r, c)
+            });
+            (mesh, cloth_material(library, meshes, ghost, palette.satin))
+        };
 
         // Both sides of the lining and the edge share each rigid cross-section.
         // The two pinned rows have the same rotation and share joint zero.
@@ -180,7 +181,6 @@ impl Panel {
             Mesh::ATTRIBUTE_JOINT_WEIGHT,
             vec![[1.0f32, 0., 0., 0.]; GRID * 2],
         );
-        let material = cloth_material(library, meshes, ghost, palette.satin);
         let pivot = attach_cloth(
             commands,
             parent,
@@ -278,6 +278,7 @@ impl Skin {
             .fold(0., f32::max);
         Some(serde_json::json!({
             "layer":"high_back","style":self.style.name(),"solves":0,
+            "pattern_uvs":mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0),
             "skin_joints":skin.joints.len(),"pin_error":pins,"mesh":format!("{:?}",handle.0.id()),
             "anchor_width":width(0),"hem_width":width(ROWS),
             "top_max_z":(0..=COLUMNS).map(|i|point(i).z).fold(f32::NEG_INFINITY,f32::max),
@@ -338,6 +339,25 @@ mod tests {
                 .get(&world.get::<Mesh3d>(cape.pivot).unwrap().0)
                 .unwrap();
             assert!(!mesh.contains_attribute(crate::surface::REST_POSITION));
+            if style == Style::OrnamentalCope {
+                let VertexAttributeValues::Float32x2(uv) =
+                    mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(uv[0], [0., 0.]);
+                assert_eq!(uv[GRID - 1], [1., 1.]);
+                assert_eq!(&uv[GRID..], &[crate::surface::brocade::LINING; GRID]);
+                assert_eq!(
+                    world
+                        .get::<MeshMaterial3d<StandardMaterial>>(cape.pivot)
+                        .unwrap()
+                        .0,
+                    crate::surface::brocade::MATERIAL
+                );
+            } else {
+                assert!(!mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0));
+            }
             let VertexAttributeValues::Float32x3(vertices) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {
