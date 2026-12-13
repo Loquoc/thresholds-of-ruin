@@ -1606,6 +1606,42 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(position[1:], [0.0, 0.0])
 
     @model_generation.local
+    def test_layered_collar_fits_through_walk_turn_and_strike(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [480, 640],
+            "actors": [{"id": "wearer", "model": "Human", "seed": 18,
+                        "body": {}, "outfit": "native", "equipment": ["hawaiian-shirt", "leather-cloak"],
+                        "position": [0, 0, 0], "yaw": 0}],
+            "cameras": [{"id": "front", "position": [0, 1, 3], "target": [0, 0.5, 0], "fov_degrees": 45}],
+            "events": [{"tick": tick, "actor": "wearer", "operation": operation}
+                       for tick, operation in [
+                           (1, {"type": "velocity", "value": [0.4, 0, 0]}),
+                           (40, {"type": "velocity", "value": [0, 0, -0.4]}),
+                           (80, {"type": "velocity", "value": [0, 0, 0]}),
+                           (85, {"type": "action", "name": "strike"}),
+                       ]],
+            "captures": [{"tick": tick, "name": name, "camera": "front"}
+                         for tick, name in [(0, "rest"), (28, "walk"), (65, "turn"), (93, "strike")]],
+        }
+        source = self.directory / "collar.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "collar"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0,
+                         window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "complete")
+        self.assertEqual([shot["name"] for shot in report["captures"]], ["rest", "walk", "turn", "strike"])
+        for shot in report["captures"]:
+            self.assertTrue((output / (shot["name"] + ".png")).is_file())
+            contact = shot["actors"][0]["cloth_contact"]
+            self.assertEqual(len(contact["cloaks"]), 2)
+            self.assertTrue(all(layer["triangles"] > 0 for layer in contact["cloaks"]))
+            self.assertEqual(contact["solver_fallbacks"], 0, shot["name"])
+
+    @model_generation.local
     def test_scripted_redress_releasing_a_cloak_still_captures(self):
         # Redressing frees the old outfit's wearer-owned meshes (here the
         # paladin's cloak); readiness must wait only for what is drawn now.

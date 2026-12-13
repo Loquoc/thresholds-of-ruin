@@ -1998,11 +1998,11 @@ impl LayerSurface {
 }
 
 // Six endpoints have at most twenty supporting triples, tested in both
-// orientations. Degenerate branches emit at most32 planes instead. Intersect
-// with five unit prism planes plus an inward radial bevel. A convex polygon gains at most one vertex per
-// clip; strict crossings avoid duplicates.
+// orientations. Degenerate branches emit at most 32 planes instead. Add five
+// unit prism planes and two bevels. Each clip can add at most one vertex
+// to a convex polygon because strictly crossing edges exclude duplicates.
 const MAX_HULL_PLANES: usize = 40;
-const MAX_CONTACT_PLANES: usize = MAX_HULL_PLANES + 6;
+const MAX_CONTACT_PLANES: usize = MAX_HULL_PLANES + 7;
 const MAX_CLIPPED_VERTICES: usize = 3 + MAX_CONTACT_PLANES;
 
 /// Fixed scratch buffers keep leaf clipping bounded without heap allocation.
@@ -2100,11 +2100,15 @@ struct FreeEdges {
 /// front-only threshold. Neck attachment, radius and cloth topology survive.
 fn release_front(at: Vec3, row: usize, column: usize, opening: f32, release: FreeEdges) -> Vec3 {
     let strength = release.strength[0].max(release.strength[1]);
-    if strength == 0.0 || row == 0 {
+    // The first band seats the neck opening against the posed head. Pulling
+    // its outer row around with the hand twists that band across the inner
+    // shoulder. Start the release below it and still reach the full sweep
+    // at the turnover, where the edge needs to clear the fist.
+    if strength == 0.0 || row <= 1 {
         return at;
     }
     let u = column as f32 / COLUMNS as f32;
-    let weight = (row as f32 / YOKE_ROWS as f32).min(1.0);
+    let weight = ((row - 1) as f32 / (YOKE_ROWS - 1) as f32).min(1.0);
     let left = (release.angles[0] - opening * 0.5).max(0.0) * release.strength[0];
     let right = (release.angles[1] - opening * 0.5).max(0.0) * release.strength[1];
     let base = -opening * 0.5 - (TAU - opening) * u;
@@ -2312,6 +2316,8 @@ struct FaceFitWork {
     #[cfg(test)]
     hits: usize,
     #[cfg(test)]
+    roof_hits: usize,
+    #[cfg(test)]
     empty_hits: usize,
     #[cfg(test)]
     invalidations: usize,
@@ -2481,6 +2487,42 @@ fn fit_radial_supports_traced(
     )
 }
 
+const INNER_COLLAR_CONFLICT: &str = "inner cloth conflicts with bounded collar attachment";
+
+/// Try the radial neck opening first. When an inner shoulder rises under
+/// the collar during a strike, let the affected edge lift instead. A failed
+/// solve is transactional, so both incident faces and all other layers are
+/// certified again with a fresh cache and a single frozen axis per vertex.
+fn fit_mantle_layers(
+    points: &mut [Vec3],
+    rotation: Quat,
+    support: FaceSupport,
+    profile: &mut [Vec2],
+    trace: &mut Option<serde_json::Value>,
+) -> Result<(), RadialFitFailure> {
+    let mut fit = |axes: &[Vec2]| {
+        fit_radial_supports_traced(
+            points,
+            rotation,
+            FaceSupport {
+                profile: Some(axes),
+                ..support
+            },
+            trace,
+        )
+    };
+    let Err(failure) = fit(profile) else {
+        return Ok(());
+    };
+    if failure.row != 0 || failure.reason != INNER_COLLAR_CONFLICT || profile.len() < GRID {
+        return Err(failure);
+    }
+    // Re-seat the entire collar vertically, preserving its absolute
+    // radii and the same ceiling. The shoulder profile is unchanged.
+    profile[..=COLUMNS].fill(Vec2::Y);
+    fit(profile)
+}
+
 fn contact_axis(vertex: usize, radial: Vec3) -> Vec3 {
     if vertex < ROOF_VERTICES {
         Vec3::Y
@@ -2511,15 +2553,37 @@ fn face_domain_key(high: f32, radial: f32, arms: bool) -> [u32; 2] {
     [high.to_bits(), if arms { radial.to_bits() } else { 0 }]
 }
 
-const FACE_NORMALS: usize = 45;
+/// Tilt a separator along either side of the pinned neck opening. A small
+/// outward component keeps the almost-tangent plane responsive to the
+/// radial collar axis. The solver checks all three axes before using it.
+fn collar_planes(radial: Vec3) -> impl Iterator<Item = Vec3> {
+    let tangent = Vec3::new(radial.z, 0.0, -radial.x);
+    [-1.0, 1.0].into_iter().flat_map(move |side| {
+        [0.01, 0.25, 0.5, 1.0].into_iter().flat_map(move |outward| {
+            [0.5, 1.0, 2.0, 4.0]
+                .into_iter()
+                .map(move |rise| (tangent * side + radial * outward + Vec3::Y * rise).normalize())
+        })
+    })
+}
 
-fn face_normals(horizontal: Vec3, authored: f32) -> [Vec3; FACE_NORMALS] {
+const FACE_NORMALS: usize = 47;
+
+fn face_normals(horizontal: Vec3, authored: f32, face: Vec3) -> [Vec3; FACE_NORMALS] {
     let slopes = [
         authored, 0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, -0.25, -0.5, -1.0,
         -2.0, -4.0, -8.0, -16.0, -32.0, -64.0, -128.0,
     ];
     std::array::from_fn(|i| {
-        if i < slopes.len() {
+        // The radial family omits the tangential component. On a twisted
+        // collar it can push both corners outward to clear just one side.
+        // Append the actual face in both orientations, subject to the same
+        // axis, support projection and travel limits as every other plane.
+        if i == FACE_NORMALS - 2 {
+            face
+        } else if i == FACE_NORMALS - 1 {
+            -face
+        } else if i < slopes.len() {
             (horizontal + Vec3::Y * slopes[i]).normalize()
         } else if i == slopes.len() {
             Vec3::Y
@@ -2662,12 +2726,18 @@ fn arm_contact_planes(
         .map(|p| p.with_y(0.0).normalize_or(Vec3::NEG_Z))
         .sum::<Vec3>()
         .normalize_or(Vec3::NEG_Z);
-    let minimum = vertices
-        .iter()
-        .chain(&endpoints)
-        .map(|p| inward.dot(*p))
-        .fold(f32::INFINITY, f32::min);
-    planes.push((inward, minimum - LAYER_GAP - THICKNESS));
+    // A head can lie above and inside the collar while missing every
+    // reachable position. Cut that corner using a second unit bevel.
+    // The minimum over all six endpoints preserves their entire swept
+    // convex hull, including the clearance ball at every point.
+    for normal in [inward, (inward - Vec3::Y).normalize()] {
+        let minimum = vertices
+            .iter()
+            .chain(&endpoints)
+            .map(|p| normal.dot(*p))
+            .fold(f32::INFINITY, f32::min);
+        planes.push((normal, minimum - LAYER_GAP - THICKNESS));
+    }
     assert!(planes.len() <= MAX_CONTACT_PLANES);
     planes
 }
@@ -3113,7 +3183,10 @@ fn fit_radial_faces_impl(
 
     // Pure-radial inner hanging domains are invariant. The mixed last shoulder
     // band can change height, and arm domains can change radius: key BOTH
-    // extents. Roof faces always requery. Cache lasts one pose/support solve.
+    // extents. When arms or a head are present, all six sweep points are
+    // fixed by the reference and keyed endpoints, even on the roof.
+    // Inner-only roofs lack that key and always requery.
+    let finite_obstacles = support.arms.is_some() || support.head.is_some();
     let mut face_cache = vec![None; ROWS * COLUMNS * 2];
     let mut membership_cache = vec![
         None;
@@ -3177,37 +3250,13 @@ fn fit_radial_faces_impl(
                             ],
                         });
                     }
-                    let tangent = Vec3::new(horizontal.z, 0.0, -horizontal.x);
-                    let (lo, hi) =
-                        rays.iter()
-                            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), ray| {
-                                let angle = ray.dot(tangent).atan2(ray.dot(horizontal));
-                                (lo.min(angle), hi.max(angle))
-                            });
-                    let left = horizontal * lo.cos() + tangent * lo.sin();
-                    let right = horizontal * hi.cos() + tangent * hi.sin();
                     let endpoints = face.map(|i| reference[i] + axes[i] * budgets[i]);
                     let (low, high, radial_limit) =
                         swept_face_bounds(vertices, endpoints, horizontal);
-                    let planes = [
-                        (Vec3::Y, low - THICKNESS),
-                        (Vec3::NEG_Y, -high - THICKNESS),
-                        (Vec3::new(left.z, 0.0, -left.x), -THICKNESS),
-                        (Vec3::new(-right.z, 0.0, right.x), -THICKNESS),
-                        (-horizontal, -radial_limit - THICKNESS),
-                    ];
-                    // Hanging cloth must stay outside the outermost retained
-                    // surface, including peaks beyond every vertex ray. Only
-                    // the roof uses a finite swept radial footprint.
-                    let inner_planes = &planes[..if row < ROOF_ROWS { 5 } else { 4 }];
-
                     let cache_index = (row * COLUMNS + column) * 2 + face_number;
-                    let cacheable = cache_enabled && row >= ROOF_ROWS;
-                    let domain_key = swept_domain_key(
-                        high,
-                        radial_limit,
-                        (support.arms.is_some() || support.head.is_some()).then_some(endpoints),
-                    );
+                    let cacheable = cache_enabled && (row >= ROOF_ROWS || finite_obstacles);
+                    let domain_key =
+                        swept_domain_key(high, radial_limit, finite_obstacles.then_some(endpoints));
                     let cached = face_cache[cache_index].filter(|(key, _)| *key == domain_key);
                     #[cfg(test)]
                     if face_cache[cache_index].is_some() && cached.is_none() {
@@ -3217,6 +3266,7 @@ fn fit_radial_faces_impl(
                         #[cfg(test)]
                         {
                             work.hits += 1;
+                            work.roof_hits += usize::from(row < ROOF_ROWS);
                             work.empty_hits += usize::from(matches!(outcome, FaceOutcome::Empty));
                         }
                         outcome
@@ -3225,9 +3275,40 @@ fn fit_radial_faces_impl(
                         {
                             work.queries += 1;
                         }
+                        let tangent = Vec3::new(horizontal.z, 0.0, -horizontal.x);
+                        let (lo, hi) = rays.iter().fold(
+                            (f32::INFINITY, f32::NEG_INFINITY),
+                            |(lo, hi), ray| {
+                                let angle = ray.dot(tangent).atan2(ray.dot(horizontal));
+                                (lo.min(angle), hi.max(angle))
+                            },
+                        );
+                        let left = horizontal * lo.cos() + tangent * lo.sin();
+                        let right = horizontal * hi.cos() + tangent * hi.sin();
+                        let planes = [
+                            (Vec3::Y, low - THICKNESS),
+                            (Vec3::NEG_Y, -high - THICKNESS),
+                            (Vec3::new(left.z, 0.0, -left.x), -THICKNESS),
+                            (Vec3::new(-right.z, 0.0, right.x), -THICKNESS),
+                            (-horizontal, -radial_limit - THICKNESS),
+                        ];
+                        // Hanging cloth must stay outside the outermost retained
+                        // surface, including peaks beyond every vertex ray. Only
+                        // the roof uses a finite swept radial footprint.
+                        let inner_planes = &planes[..if row < ROOF_ROWS { 5 } else { 4 }];
+
+                        let cross = (vertices[1] - vertices[0]).cross(vertices[2] - vertices[0]);
+                        let authored = if cross.dot(horizontal).abs() > 1e-6 {
+                            (cross.y / cross.dot(horizontal)).clamp(-128.0, 128.0)
+                        } else {
+                            0.0
+                        };
+                        let normals = face_normals(horizontal, authored, cross.normalize_or_zero());
+                        let admissible =
+                            normals.map(|n| face.iter().all(|&i| n.dot(axes[i]) > 1e-6));
                         // One immutable hull per face/cache miss, shared by every
                         // source evaluation. Inner containment keeps its own prism.
-                        let arm_planes = (support.arms.is_some() || support.head.is_some())
+                        let arm_planes = finite_obstacles
                             .then(|| arm_contact_planes(vertices, endpoints, &planes));
                         let evaluate =
                             |work: &mut FaceFitWork,
@@ -3235,16 +3316,6 @@ fn fit_radial_faces_impl(
                              -> Result<FaceOutcome, RadialFitFailure> {
                                 #[cfg(not(test))]
                                 let _ = work;
-                                let cross =
-                                    (vertices[1] - vertices[0]).cross(vertices[2] - vertices[0]);
-                                let authored = if cross.dot(horizontal).abs() > 1e-6 {
-                                    (cross.y / cross.dot(horizontal)).clamp(-128.0, 128.0)
-                                } else {
-                                    0.0
-                                };
-                                let normals = face_normals(horizontal, authored);
-                                let admissible =
-                                    normals.map(|n| face.iter().all(|&i| n.dot(axes[i]) > 1e-6));
                                 let mut supports = [f32::NEG_INFINITY; FACE_NORMALS];
                                 let mut support_points = [Vec3::ZERO; FACE_NORMALS];
                                 let mut support_is_arm = [SupportSource::Inner; FACE_NORMALS];
@@ -3286,6 +3357,13 @@ fn fit_radial_faces_impl(
                                         if let Some((polygon, count)) =
                                             clipped_polygon(triangle, domain)
                                         {
+                                            if matches!(is_arm, SupportSource::Head)
+                                                && attachment::clear_of_sweep(
+                                                    vertices, endpoints, triangle,
+                                                )
+                                            {
+                                                continue;
+                                            }
                                             found = true;
                                             #[cfg(test)]
                                             if let Some(n) = authored_normal {
@@ -3332,30 +3410,8 @@ fn fit_radial_faces_impl(
                                 let mut best_anchor_deficit = f32::INFINITY;
                                 #[cfg(test)]
                                 let mut rejected_plane = None;
-                                // Preserve the original family and tie order. Only a failed
-                                // bounded face pays for at most one actual-feature proposal
-                                // per source, each certified again against ALL sources.
-                                let mut candidates: [(Vec3, f32, Vec3, SupportSource, bool);
-                                    FACE_NORMALS + 3] = std::array::from_fn(|i| {
-                                    if i < FACE_NORMALS {
-                                        (
-                                            normals[i],
-                                            supports[i],
-                                            support_points[i],
-                                            support_is_arm[i],
-                                            admissible[i],
-                                        )
-                                    } else {
-                                        (
-                                            Vec3::ZERO,
-                                            f32::NEG_INFINITY,
-                                            Vec3::ZERO,
-                                            SupportSource::Inner,
-                                            false,
-                                        )
-                                    }
-                                });
-                                let mut candidate_count = FACE_NORMALS;
+                                // Only unresolved bounded faces need more proposals.
+                                let mut extra = Vec::new();
                                 let mut candidate_index = 0;
                                 loop {
                                     if candidate_index == FACE_NORMALS && best.is_none() {
@@ -3414,39 +3470,52 @@ fn fit_radial_faces_impl(
                                                     kind,
                                                 )
                                             });
-                                            for (surface, domain, _) in sources {
-                                                let Some(surface) = surface else {
-                                                    continue;
-                                                };
-                                                let Some(normal) = attachment::cap_surface_normal(
-                                                    surface, domain, caps,
-                                                ) else {
-                                                    continue;
-                                                };
-                                                if face.iter().any(|&i| normal.dot(axes[i]) <= 1e-6)
+                                            let mut propose = |normal: Vec3| {
+                                                if face.iter().all(|&i| normal.dot(axes[i]) > 1e-6)
                                                 {
-                                                    continue;
+                                                    let (height, witness, source) =
+                                                        project_feature_support(
+                                                            normal, &sources, work,
+                                                        );
+                                                    extra.push((normal, height, witness, source));
                                                 }
-                                                let (height, witness, source) =
-                                                    project_feature_support(normal, &sources, work);
-                                                candidates[candidate_count] =
-                                                    (normal, height, witness, source, true);
-                                                candidate_count += 1;
+                                            };
+                                            for (surface, domain, _) in sources {
+                                                if let Some(n) = surface.and_then(|s| {
+                                                    attachment::cap_surface_normal(s, domain, caps)
+                                                }) {
+                                                    propose(n);
+                                                }
+                                            }
+                                            // A turning shoulder can displace the support to
+                                            // one side of the neck. Search both tangents, then
+                                            // certify each direction against the entire source.
+                                            if row == 0
+                                                && source_filter == Some(SupportSource::Inner)
+                                            {
+                                                for n in collar_planes(rays[0]) {
+                                                    propose(n);
+                                                }
                                             }
                                         }
                                     }
-                                    if candidate_index == candidate_count {
-                                        break;
-                                    }
-                                    let (normal, height, witness, is_arm, allowed) =
-                                        candidates[candidate_index];
+                                    let i = candidate_index;
                                     candidate_index += 1;
-                                    // Every later shared-vertex correction must preserve
-                                    // this plane. Test each frozen profile axis, including
-                                    // both components of the shoulder transition.
-                                    if !allowed {
-                                        continue;
-                                    }
+                                    let (normal, height, witness, is_arm) = if i < FACE_NORMALS {
+                                        if !admissible[i] {
+                                            continue;
+                                        }
+                                        (
+                                            normals[i],
+                                            supports[i],
+                                            support_points[i],
+                                            support_is_arm[i],
+                                        )
+                                    } else if let Some(&candidate) = extra.get(i - FACE_NORMALS) {
+                                        candidate
+                                    } else {
+                                        break;
+                                    };
                                     let plane = height + LAYER_GAP + THICKNESS;
                                     let anchor_deficit = face
                                         .iter()
@@ -3593,7 +3662,12 @@ fn fit_radial_faces_impl(
                                     return Err(RadialFitFailure {
                                         row,
                                         column,
-                                        reason: "no separating plane preserves bounded collar attachment",
+                                        reason: match source_filter {
+                                            Some(SupportSource::Inner) => INNER_COLLAR_CONFLICT,
+                                            Some(SupportSource::Head) => "head conflicts with bounded collar attachment",
+                                            Some(SupportSource::Arms) => "arm conflicts with bounded collar attachment",
+                                            None => "no separating plane preserves bounded collar attachment",
+                                        },
                                         detail: [best_anchor_deficit, low, high],
                                     });
                                 };
@@ -3843,7 +3917,12 @@ fn fit_radial_faces_impl(
         }
         for (i, (budget, &travel)) in budgets.iter_mut().zip(&travels).enumerate() {
             if travel > *budget {
-                *budget = if i <= COLUMNS && axes[i].y > 0.0 {
+                *budget = if support.head.is_some() && i < 2 * (COLUMNS + 1) {
+                    // The cloth sits between the inner layer and the jaw.
+                    // A speculative extra thickness can reach into the head
+                    // even when the certified movement itself stays clear.
+                    travel
+                } else if i <= COLUMNS && axes[i].y > 0.0 {
                     (travel + THICKNESS)
                         .min((collar_ceiling - reference[i].y).max(0.0) / axes[i].y)
                         .max(travel)
@@ -4909,16 +4988,17 @@ pub(super) fn place_layers(
                 }
                 freeze_mantle_attachment_profile(&mut contact_profile);
             }
-            fit_radial_supports_traced(
+            fit_mantle_layers(
                 &mut candidate,
                 rot,
                 FaceSupport {
                     inner: Some(&support),
                     arms: cloak.arm_surface.as_deref(),
                     head: cloak.head_surface.as_deref(),
-                    profile: Some(&contact_profile),
+                    profile: None,
                     radial_limits: limits.as_ref().map(|v| v.as_slice()),
                 },
+                &mut contact_profile,
                 &mut cloak.contact_radial_trace,
             )?;
             if let Some(widths) = &cloak.attachment_limits {
@@ -6409,6 +6489,7 @@ mod tests {
             true,
         );
         assert!(success && cached.rounds >= 2);
+        assert!(cached.roof_hits > 0);
         assert!(cached.membership_hits > 0);
         assert!(
             cached.membership_calls < uncached.membership_calls,
@@ -7231,7 +7312,7 @@ mod tests {
             Vec3::new(0.05, 0.565, 0.10),
             Vec3::new(0.0, 0.60, 0.20),
         ];
-        let normals = face_normals(Vec3::Z, 1.0);
+        let normals = face_normals(Vec3::Z, 1.0, Vec3::ZERO);
         let candidate = normals
             .into_iter()
             .filter(|n| n.y > 1e-6)
@@ -7854,8 +7935,53 @@ mod tests {
                 }
             }
         }
-        assert_eq!(MAX_CONTACT_PLANES, 46);
-        assert_eq!(MAX_CLIPPED_VERTICES, 49);
+        assert_eq!(MAX_CONTACT_PLANES, 47);
+        assert_eq!(MAX_CLIPPED_VERTICES, 50);
+    }
+
+    #[test]
+    fn side_support_can_clear_a_fixed_neck_during_a_strike() {
+        let collar = Vec3::new(-0.112427615, 0.597, 0.081101924);
+        let shoulder = Vec3::new(-0.15217629, 0.61033744, 0.03932798);
+        let edge = Vec3::new(-0.16626589, 0.585, 0.03695377);
+        let radial = collar.with_y(0.0).normalize();
+        assert!(collar_planes(radial).any(|n| {
+            let plane = n.dot(edge) + LAYER_GAP + THICKNESS;
+            n.dot(radial) > 1e-6
+                && n.dot(collar) >= plane
+                && n.dot(shoulder + Vec3::Y * 0.006) >= plane
+        }));
+    }
+
+    #[test]
+    fn twisted_collar_keeps_the_authored_tangential_support_direction() {
+        let n = Vec3::new(-0.38, 0.71, 0.59).normalize();
+        let horizontal = Vec3::new(-0.92, 0.0, 0.4).normalize();
+        for winding in [n, -n] {
+            let normals = face_normals(horizontal, n.y / horizontal.dot(n), winding);
+            assert!(normals.contains(&n));
+            assert!(normals.iter().all(|v| (v.length() - 1.0).abs() < 1e-6));
+        }
+    }
+
+    #[test]
+    fn elevated_head_corner_stays_outside_the_collar_until_the_sweep_reaches_it() {
+        // Leather mantle on a shirt, face [4, 53, 52]. The head point was
+        // previously included even though it is outside the rounded sweep.
+        let vertices = [
+            Vec3::new(-0.11990552, 0.597, 0.05461809),
+            Vec3::new(-0.15003216, 0.6055989, 0.05523804),
+            Vec3::new(-0.1429183, 0.60868466, 0.067808),
+        ];
+        let head = Vec3::new(-0.09510033, 0.6317731, 0.06961313);
+        let prism = [(Vec3::X, -1.0); 5];
+        let initial = arm_contact_planes(vertices, vertices, &prism);
+        assert!(initial.iter().any(|(n, h)| n.dot(head) < *h - 0.001));
+        let mut raised = vertices;
+        raised[0].y = head.y;
+        let expanded = arm_contact_planes(vertices, raised, &prism);
+        assert!(head.distance(raised[0]) < LAYER_GAP + THICKNESS);
+        assert!(expanded.iter().all(|(n, h)| n.dot(head) >= *h));
     }
 
     #[test]
@@ -8395,7 +8521,7 @@ mod tests {
                         cloak.points[index(0, column)] + Vec3::new(0.0, 0.53, -0.15);
                     assert!(
                         (final_attachment.with_y(0.0) - attachment.with_y(0.0)).length() < 1e-6,
-                        "{name}: neck attachment must retain its body-fitted opening"
+                        "{name}: neck attachment must retain its body-fitted opening at {column}: {attachment:?} -> {final_attachment:?}"
                     );
                     let collar_limit = 0.565 + 2.0 * (LAYER_GAP + THICKNESS + ROOF_SLOPE_SLACK);
                     assert!(
@@ -8568,6 +8694,14 @@ mod tests {
             release_front(left, 7, 0, opening, FreeEdges::default()),
             left
         );
+        let raised = FreeEdges {
+            strength: [1.0, 0.0],
+            angles: [PI * 0.68; 2],
+        };
+        assert_eq!(release_front(left, 1, 0, opening, raised), left);
+        let partial = release_front(left, 2, 0, opening, raised);
+        let full = release_front(left, YOKE_ROWS, 0, opening, raised);
+        assert!(left.z > partial.z && partial.z > full.z);
         let released = release_front(
             left,
             7,

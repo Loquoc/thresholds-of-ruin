@@ -234,6 +234,33 @@ fn closest_triangle_pair(caps: [Vec3; 3], support: [Vec3; 3]) -> Option<(Vec3, V
     (distance.is_finite() && distance > 1e-14).then_some(closest)
 }
 
+/// The expanded hull planes enclose sharp corners beyond the true rounded
+/// sweep. A closest pair supplies a possible separating axis. Accept only
+/// after projecting the entire obstacle and every reachable endpoint.
+pub(super) fn clear_of_sweep(
+    vertices: [Vec3; 3],
+    endpoints: [Vec3; 3],
+    obstacle: [Vec3; 3],
+) -> bool {
+    let separated = |face| {
+        let Some((cloth, head)) = closest_triangle_pair(face, obstacle) else {
+            return false;
+        };
+        let Some(axis) = (cloth - head).try_normalize() else {
+            return false;
+        };
+        let support = obstacle
+            .into_iter()
+            .map(|p| axis.dot(p))
+            .fold(f32::NEG_INFINITY, f32::max);
+        vertices
+            .into_iter()
+            .chain(endpoints)
+            .all(|p| axis.dot(p) > support + LAYER_GAP + THICKNESS + 1e-6)
+    };
+    separated(vertices) || (endpoints != vertices && separated(endpoints))
+}
+
 /// Propose one support-to-cap normal from the globally nearest triangle
 /// features in this exact clipped domain. The caller must still project every
 /// support source and enforce all movement-axis and travel-limit constraints.
@@ -431,7 +458,7 @@ fn fit(
                 } else {
                     0.0
                 };
-                let normals = face_normals(horizontal, authored);
+                let normals = face_normals(horizontal, authored, Vec3::ZERO);
                 let admissible = normals.map(|normal| {
                     normal.is_finite() && rays.iter().all(|ray| normal.dot(*ray) > 1e-6)
                 });
@@ -807,16 +834,18 @@ mod tests {
             } else {
                 0.0
             };
-            let feasible = face_normals(horizontal, authored).into_iter().any(|n| {
-                let support = head
-                    .triangles
-                    .iter()
-                    .filter_map(|&triangle| clipped_support(triangle, n, &planes))
-                    .reduce(f32::max);
-                support.is_some_and(|support| {
-                    candidate(n, support, vertices, axes, [0.0; 3], [0.21; 3]).is_some()
-                })
-            });
+            let feasible = face_normals(horizontal, authored, Vec3::ZERO)
+                .into_iter()
+                .any(|n| {
+                    let support = head
+                        .triangles
+                        .iter()
+                        .filter_map(|&triangle| clipped_support(triangle, n, &planes))
+                        .reduce(f32::max);
+                    support.is_some_and(|support| {
+                        candidate(n, support, vertices, axes, [0.0; 3], [0.21; 3]).is_some()
+                    })
+                });
             old_family_failed |= !feasible;
         }
         assert!(
@@ -922,6 +951,22 @@ mod tests {
             "full projection must include the nonnearest decoy"
         );
         assert!(candidate(all_normal, all_support, vertices, axes, [0.0; 3], [0.25; 3]).is_none());
+    }
+
+    #[test]
+    fn angular_head_clearance_requires_a_plane_for_the_whole_sweep() {
+        let face = [Vec3::ZERO, Vec3::X, Vec3::Z];
+        let obstacle = face.map(|p| p + Vec3::Y * 0.04);
+        assert!(clear_of_sweep(face, face, obstacle));
+        let mut reached = face;
+        reached[2].y = 0.01;
+        assert!(!clear_of_sweep(face, reached, obstacle));
+        assert!(!clear_of_sweep(face, face.map(|p| p + Vec3::Y), obstacle));
+        assert!(!clear_of_sweep(
+            face,
+            face,
+            face.map(|p| p + Vec3::Y * (THICKNESS + LAYER_GAP))
+        ));
     }
 
     #[test]
