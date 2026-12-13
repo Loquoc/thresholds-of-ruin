@@ -698,6 +698,17 @@ fn present_pose(
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     place_segments(rig, anim, fun, joints);
     swing_drapes(rig, anim, dt, joints);
+    // The nape must counter-rotate on every pivot change, including on
+    // frames where the CPU garment scheduler skips contact fitting.
+    if let Some(skin) = &rig.high_back {
+        if let Ok(pivot) = joints.get(skin.pivot) {
+            skin.pose(pivot.rotation, |id, rot| {
+                if let Ok(mut row) = joints.get_mut(id) {
+                    publication::rotation(&mut row, rot);
+                }
+            });
+        }
+    }
     if !rig.ghost_cloth.is_empty() {
         super::ghost_motion::swing(&rig.ghost_cloth, anim, dt, joints);
     }

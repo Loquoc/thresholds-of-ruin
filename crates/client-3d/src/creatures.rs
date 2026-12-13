@@ -1165,6 +1165,7 @@ pub struct Rig {
     apron_contacts: Vec<visual_contact::Part>,
     /// Instance-owned connected shoulder sheets; materials remain shared.
     cloaks: Vec<cloak::CloakRig>,
+    high_back: Option<Box<cloak::high_back::Skin>>,
     /// Instance-owned loose hair fitted against the composed torso layers.
     hair: Option<hair_contact::HairRig>,
     veil: Option<geometry::veil::GroundDrape>,
@@ -1210,11 +1211,21 @@ pub(crate) enum Drape {
 
 impl Rig {
     /// Bounded per-layer shape and CPU evidence for review captures.
-    pub(crate) fn cloth_contact_diagnostics(&self) -> Vec<serde_json::Value> {
-        self.cloaks
+    pub(crate) fn cloth_contact_diagnostics(
+        &self,
+        meshes: &Assets<Mesh>,
+        skins: &Query<(&Mesh3d, &bevy::render::mesh::skinning::SkinnedMesh)>,
+        joints: &Query<&GlobalTransform>,
+    ) -> Vec<serde_json::Value> {
+        let mut layers: Vec<_> = self
+            .cloaks
             .iter()
             .filter_map(cloak::CloakRig::contact_diagnostics)
-            .collect()
+            .collect();
+        if let Some(skin) = &self.high_back {
+            layers.extend(skin.diagnostics(meshes, skins, joints));
+        }
+        layers
     }
 
     /// Cumulative failed solves for this rig only; cache hits are not failures.
@@ -1264,6 +1275,9 @@ impl Rig {
         }
         for apron in &mut self.aprons {
             apron.map_references(&entity, &mut mesh);
+        }
+        if let Some(skin) = &mut self.high_back {
+            skin.remap(&entity);
         }
         for cloak in &mut self.cloaks {
             cloak.map_references(&entity, &mut mesh);
@@ -1322,6 +1336,10 @@ impl Rig {
             hip_garments: Vec::new(),
             apron_contacts: Vec::new(),
             cloaks: Vec::new(),
+            high_back: self.high_back.clone().map(|mut skin| {
+                skin.remap(&entity);
+                skin
+            }),
             hair: None,
             veil: None,
             visual_contacts: Vec::new(),

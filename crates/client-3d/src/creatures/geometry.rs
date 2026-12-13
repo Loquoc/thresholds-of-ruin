@@ -1349,6 +1349,7 @@ pub(super) fn spawn_with_mount(
             hip_garments: Vec::new(),
             apron_contacts: Vec::new(),
             cloaks: Vec::new(),
+            high_back: None,
             hair: None,
             veil: None,
             visual_contacts: Vec::new(),

@@ -378,6 +378,8 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
     }
     let mut generator = generator(&world);
     let mut witnessed = [false; 5];
+    let mut cloak = Equipment::default();
+    cloak.select("leather-cloak").unwrap();
     let mut apron = Equipment::default();
     apron.select("apron").unwrap();
     for look in [
@@ -398,6 +400,7 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
         .dressed(Wardrobe::Courtier),
         Look::of(CreatureModel::Mage, 1),
         Look::of(CreatureModel::Human, 22).equipped(apron),
+        Look::of(CreatureModel::Human, 22).equipped(cloak),
         Look::of(CreatureModel::Snake, 3),
         Look::of(CreatureModel::Wisp, 3),
     ] {
@@ -486,6 +489,39 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
         witnessed, [true; 5],
         "hair, robe, cloak, light and apron positive controls must all be generated"
     );
+}
+
+#[test]
+fn high_back_skin_tracks_only_its_installed_wearer() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let mut look = Look::of(CreatureModel::Human, 18);
+    look.equipment.select("ornamental-cope").unwrap();
+    let mut actors = Vec::new();
+    for _ in 0..2 {
+        let root = world.spawn_empty().id();
+        let rig = generator.prepare(&look).install(&mut world, root);
+        let cape = rig.high_back.as_ref().unwrap();
+        let skin = world.get::<SkinnedMesh>(cape.pivot).unwrap();
+        let mut driven = Vec::new();
+        cape.pose(Quat::from_rotation_x(0.27), |entity, _| driven.push(entity));
+        assert_eq!(driven, skin.joints);
+        assert_eq!(driven.len(), 20);
+        assert!(driven
+            .iter()
+            .all(|&id| world.get::<ChildOf>(id).unwrap().parent() == cape.pivot));
+        actors.push((root, driven));
+        world.entity_mut(root).insert(rig);
+    }
+    world.despawn(actors[0].0);
+    assert!(actors[0]
+        .1
+        .iter()
+        .all(|&id| world.get::<Transform>(id).is_none()));
+    assert!(actors[1]
+        .1
+        .iter()
+        .all(|&id| world.get::<Transform>(id).is_some()));
 }
 
 #[test]

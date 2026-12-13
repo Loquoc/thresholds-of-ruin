@@ -13,7 +13,6 @@ use std::sync::{Arc, OnceLock};
 mod attachment;
 mod faces;
 pub(in crate::creatures) mod high_back;
-use super::outfit::outerwear::OuterwearAppearance;
 
 #[cfg(test)]
 mod connected_yoke;
@@ -114,7 +113,6 @@ pub(super) struct Recipe {
     exterior: Vec3,
     lining: Vec3,
     ragged: bool,
-    panel: Option<high_back::Panel>,
     cut: Option<DrapeCut>,
     pub satin: bool,
     pub embroidery: Option<Vec3>,
@@ -158,7 +156,6 @@ impl Recipe {
             exterior,
             lining,
             ragged,
-            panel: None,
             cut: None,
             satin: false,
             embroidery: None,
@@ -242,9 +239,6 @@ impl Recipe {
     }
 
     fn point(&self, row: usize, column: usize) -> Vec3 {
-        if let Some(panel) = &self.panel {
-            return panel.point(row, column);
-        }
         if let Some(cut) = self.cut {
             return self.wrap_point(cut, row, column);
         }
@@ -683,9 +677,6 @@ fn fit_wrapped_contact(at: Vec3, shoulder: bool, distance: &impl Fn(Vec3) -> f32
 }
 
 fn study_pigment(recipe: &Recipe, row: usize, col: usize) -> Vec3 {
-    if let Some(panel) = &recipe.panel {
-        return panel.pigment(recipe, row, col);
-    }
     let Some(gold) = recipe.embroidery else {
         return recipe.exterior;
     };
@@ -752,7 +743,6 @@ pub(super) struct CloakRig {
     normals: Vec<Vec3>,
     last_rotation: Option<Quat>,
     support: Option<crate::sdf::Sculpt>,
-    panel_style: Option<OuterwearAppearance>,
     wrapped: bool,
     inner_layer: Option<Entity>,
     head_attachment: HeadAttachmentPolicy,
@@ -805,17 +795,6 @@ impl CloakRig {
     }
 
     pub(super) fn contact_diagnostics(&self) -> Option<serde_json::Value> {
-        if let Some(style) = self.panel_style {
-            let rotation = self.last_rotation.unwrap_or(Quat::IDENTITY);
-            let point = |i: usize| rotation * self.points[i] + Vec3::new(0., 0.53, -0.15);
-            let width = |r| point(index(r, 0)).distance(point(index(r, COLUMNS)));
-            return Some(serde_json::json!({
-                "layer":"high_back", "style":style.name(), "solves":self.contact_solves,
-                "anchor_width":width(0), "hem_width":width(ROWS),
-                "top_max_z":(0..=COLUMNS).map(|i|point(i).z).fold(f32::NEG_INFINITY,f32::max),
-                "hem":point(index(ROWS,COLUMNS/2)).to_array()
-            }));
-        }
         if !self.wrapped {
             return None;
         }
@@ -1039,21 +1018,19 @@ fn write(mesh: &mut Mesh, points: &[Vec3], normals: &[Vec3]) {
     }
 }
 
-pub(super) fn spawn(
-    commands: &mut Commands,
+fn cloth_material(
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
-    parent: Entity,
-    recipe: Recipe,
     ghost: bool,
-) -> CloakRig {
-    let material = library
+    satin: bool,
+) -> Handle<StandardMaterial> {
+    library
         .get(
-            format!("creature/cloak-material/{ghost}/{}", recipe.satin),
+            format!("creature/cloak-material/{ghost}/{}", satin),
             meshes,
             || {
                 let mut parts = Parts::default();
-                let builder = if recipe.satin {
+                let builder = if satin {
                     &mut parts.satin
                 } else {
                     &mut parts.matte
@@ -1067,7 +1044,107 @@ pub(super) fn spawn(
         )
         .0[0]
         .1
-        .clone();
+        .clone()
+}
+
+fn lined_mesh(
+    first_row: usize,
+    points: &[Vec3],
+    normals: &[Vec3],
+    lining: Vec3,
+    exterior: impl Fn(usize, usize) -> Vec3,
+) -> Mesh {
+    let mut indices = Vec::new();
+    for row in first_row..ROWS {
+        for column in 0..COLUMNS {
+            let a = index(row, column) as u32;
+            let b = a + 1;
+            let c = index(row + 1, column) as u32;
+            let d = c + 1;
+            indices.extend([a, b, c, b, d, c]);
+            let g = GRID as u32;
+            indices.extend([a + g, c + g, b + g, b + g, c + g, d + g]);
+        }
+    }
+    // Follow the exterior boundary clockwise and bridge it to the lining.
+    let perimeter: Vec<_> = (0..=COLUMNS)
+        .map(|c| index(first_row, c))
+        .chain((first_row + 1..=ROWS).map(|r| index(r, COLUMNS)))
+        .chain((0..COLUMNS).rev().map(|c| index(ROWS, c)))
+        .chain((first_row + 1..ROWS).rev().map(|r| index(r, 0)))
+        .collect();
+    for i in 0..perimeter.len() {
+        let a = perimeter[i] as u32;
+        let b = perimeter[(i + 1) % perimeter.len()] as u32;
+        let g = GRID as u32;
+        indices.extend([a, a + g, b, b, a + g, b + g]);
+    }
+    let pigment = |color: Vec3| {
+        let display = color.min(Vec3::ONE);
+        let linear = Color::srgb(display.x, display.y, display.z).to_linear();
+        let excess = color - display;
+        [
+            linear.red + excess.x,
+            linear.green + excess.y,
+            linear.blue + excess.z,
+            1.0,
+        ]
+    };
+    let colors: Vec<_> = (0..GRID)
+        .map(|i| {
+            let row = i / (COLUMNS + 1);
+            let col = i % (COLUMNS + 1);
+            pigment(exterior(row, col))
+        })
+        .chain(std::iter::repeat_n(pigment(lining), GRID))
+        .collect();
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; GRID * 2])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; GRID * 2])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_indices(crate::props::compact_indices(indices, GRID * 2));
+    write(&mut mesh, points, normals);
+
+    mesh
+}
+
+fn attach_cloth(
+    commands: &mut Commands,
+    parent: Entity,
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    length: f32,
+) -> Entity {
+    let entity = commands
+        .spawn((
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_xyz(0.0, 0.53, -0.15),
+            Visibility::default(),
+            Aabb {
+                center: bevy::math::Vec3A::new(0.0, -length * 0.5, -0.12),
+                half_extents: bevy::math::Vec3A::new(1.0, 1.5, 1.0),
+            },
+            crate::picking::LooseBounds,
+        ))
+        .id();
+    commands.entity(parent).add_child(entity);
+
+    entity
+}
+
+pub(super) fn spawn(
+    commands: &mut Commands,
+    library: &mut PropLibrary,
+    meshes: &mut Assets<Mesh>,
+    parent: Entity,
+    recipe: Recipe,
+    ghost: bool,
+) -> CloakRig {
+    let material = cloth_material(library, meshes, ghost, recipe.satin);
     let support_started = std::time::Instant::now();
     let arm_surface = recipe
         .contact_surface
@@ -1175,75 +1252,12 @@ pub(super) fn spawn(
     }
     let mut normals = vec![Vec3::ZERO; GRID];
     surface_normals(&points, &mut normals);
-    let mut indices = Vec::new();
-    for row in first_row..ROWS {
-        for column in 0..COLUMNS {
-            let a = index(row, column) as u32;
-            let b = a + 1;
-            let c = index(row + 1, column) as u32;
-            let d = c + 1;
-            indices.extend([a, b, c, b, d, c]);
-            let g = GRID as u32;
-            indices.extend([a + g, c + g, b + g, b + g, c + g, d + g]);
-        }
-    }
-    // Follow the exterior boundary clockwise and bridge it to the lining.
-    let perimeter: Vec<_> = (0..=COLUMNS)
-        .map(|c| index(first_row, c))
-        .chain((first_row + 1..=ROWS).map(|r| index(r, COLUMNS)))
-        .chain((0..COLUMNS).rev().map(|c| index(ROWS, c)))
-        .chain((first_row + 1..ROWS).rev().map(|r| index(r, 0)))
-        .collect();
-    for i in 0..perimeter.len() {
-        let a = perimeter[i] as u32;
-        let b = perimeter[(i + 1) % perimeter.len()] as u32;
-        let g = GRID as u32;
-        indices.extend([a, a + g, b, b, a + g, b + g]);
-    }
-    let pigment = |color: Vec3| {
-        let display = color.min(Vec3::ONE);
-        let linear = Color::srgb(display.x, display.y, display.z).to_linear();
-        let excess = color - display;
-        [
-            linear.red + excess.x,
-            linear.green + excess.y,
-            linear.blue + excess.z,
-            1.0,
-        ]
-    };
-    let colors: Vec<_> = (0..GRID)
-        .map(|i| {
-            let row = i / (COLUMNS + 1);
-            let col = i % (COLUMNS + 1);
-            pigment(study_pigment(&recipe, row, col))
-        })
-        .chain(std::iter::repeat_n(pigment(recipe.lining), GRID))
-        .collect();
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; GRID * 2])
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; GRID * 2])
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(crate::props::compact_indices(indices, GRID * 2));
-    write(&mut mesh, &points, &normals);
+    let mut mesh = lined_mesh(first_row, &points, &normals, recipe.lining, |r, c| {
+        study_pigment(&recipe, r, c)
+    });
     super::geometry::capture_rest_positions(&mut mesh);
     let mesh = meshes.add(mesh);
-    let entity = commands
-        .spawn((
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material),
-            Transform::from_xyz(0.0, 0.53, -0.15),
-            Visibility::default(),
-            Aabb {
-                center: bevy::math::Vec3A::new(0.0, -recipe.length * 0.5, -0.12),
-                half_extents: bevy::math::Vec3A::new(1.0, 1.5, 1.0),
-            },
-            crate::picking::LooseBounds,
-        ))
-        .id();
-    commands.entity(parent).add_child(entity);
+    let entity = attach_cloth(commands, parent, mesh.clone(), material, recipe.length);
     CloakRig {
         #[cfg(test)]
         audit_context: audit_context(),
@@ -1283,7 +1297,6 @@ pub(super) fn spawn(
         contact_solves,
         opening: recipe.cut.map(|cut| cut.opening),
         scene: recipe.scene,
-        panel_style: recipe.panel.as_ref().map(|p| p.style),
         wrapped: recipe.cut.is_some(),
         inner_layer: recipe.inner_layer,
         head_attachment: recipe.head_attachment,
@@ -4889,60 +4902,6 @@ mod tests {
             );
         }
         (LayerSurface::from_triangles(rigid), loose)
-    }
-
-    #[test]
-    fn high_back_drapes_pin_only_the_nape_and_release_the_hem() {
-        let mut count = 0;
-        for style in OuterwearAppearance::ALL {
-            if !matches!(
-                style.recipe().cut,
-                super::super::outfit::outerwear::OuterwearCut::Drape(_)
-            ) {
-                continue;
-            }
-            let mut equipment = Equipment::default();
-            equipment
-                .select(if count % 2 == 0 {
-                    "plate-mail"
-                } else {
-                    "hawaiian-shirt"
-                })
-                .unwrap();
-            equipment.select(style.name()).unwrap();
-            let look = Look::with_choice(
-                CreatureModel::Human,
-                18,
-                Some(Variant {
-                    woman: count % 2 != 0,
-                    ..default()
-                }),
-            )
-            .equipped(equipment);
-            let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
-            assert_eq!(rig.cloaks.len(), 1);
-            let body = rig.humanoid.unwrap();
-            let cape = &mut rig.cloaks[0];
-            assert_eq!(cape.panel_style, Some(style));
-            assert!(
-                cape.arm_surface.is_none() && cape.head_surface.is_none() && cape.support.is_none()
-            );
-            let turn = Quat::from_rotation_x(0.28);
-            place(cape, turn, &mut meshes);
-            let at = |i| turn * cape.points[i] + Vec3::new(0., 0.53, -0.15);
-            for (col, side) in [(0, -1.), (COLUMNS, 1.)] {
-                assert!(at(col).distance(high_back::clasp(body, side)) < 0.012);
-            }
-            assert!((0..=COLUMNS).all(|i| at(i).z < -0.1 && at(i).x.abs() < 0.135));
-            let tip = index(ROWS, COLUMNS / 2);
-            assert!((turn * cape.points[tip]).distance(cape.rest[tip]) > 0.025);
-            assert_eq!(cape.contact_solves, 0);
-            assert!(positions(meshes.get(&cape.mesh).unwrap())
-                .iter()
-                .all(|p| p.is_finite()));
-            count += 1;
-        }
-        assert_eq!(count, 9);
     }
 
     #[test]

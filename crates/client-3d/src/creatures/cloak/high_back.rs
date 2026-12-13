@@ -1,7 +1,8 @@
 //! Gather a single lined panel between two nape studs. Fit its fall once to
 //! the dressed spine. The sides stay behind the arms throughout the swing.
 use super::*;
-use OuterwearAppearance as Style;
+use crate::creatures::outfit::outerwear::{OuterwearAppearance as Style, OuterwearRecipe};
+use bevy::render::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 
 const PIVOT: Vec3 = Vec3::new(0., 0.53, -0.15);
 
@@ -9,8 +10,8 @@ pub(in crate::creatures) fn clasp(body: HumanoidBody, side: f32) -> Vec3 {
     Vec3::new(0.092 * side * body.build, 0.513, -0.182 * body.build)
 }
 
-pub(super) struct Panel {
-    pub(super) style: Style,
+pub(in crate::creatures) struct Panel {
+    style: Style,
     cut: DrapeCut,
     lowered_hood: bool,
     anchor: Vec3,
@@ -18,16 +19,14 @@ pub(super) struct Panel {
     depth: [f32; ROWS + 1],
 }
 
-impl Recipe {
-    pub(in crate::creatures) fn high_back(
+impl Panel {
+    pub(in crate::creatures) fn new(
         body: HumanoidBody,
         style: Style,
         cut: DrapeCut,
         support: crate::sdf::Sculpt,
         raised_hood: bool,
     ) -> Self {
-        let palette = style.recipe();
-
         let anchor = clasp(body, 1.) + Vec3::Z * 0.008;
         // A hanging fabric can fall clear of the waist. Following every
         // concavity of the armour would pull it back in under the rib cage.
@@ -49,25 +48,20 @@ impl Recipe {
             }
             rear - (0.035 * cut.length * t + 0.092 * (t * cut.length).powi(2))
         });
-        let mut recipe = Self::with_support(body, palette.cloth, palette.lining, false, support);
-        recipe.satin = palette.satin;
         // Limit the flare of short cuts. A short shoulder drop cannot
         // unfurl as much fabric as an ankle-length opera cloak.
         let hem = (0.185 * cut.fullness).min(0.135 + 0.305 * cut.length);
-        recipe.panel = Some(Panel {
+        Self {
             style,
             cut,
             anchor,
             lowered_hood: style == Style::HoodedCloak && !raised_hood,
             hem: hem * body.build,
             depth,
-        });
-        recipe
+        }
     }
-}
 
-impl Panel {
-    pub(super) fn point(&self, row: usize, col: usize) -> Vec3 {
+    fn point(&self, row: usize, col: usize) -> Vec3 {
         let t = row as f32 / ROWS as f32;
         let u = 2. * col as f32 / COLUMNS as f32 - 1.;
         let edge = u.abs();
@@ -117,9 +111,9 @@ impl Panel {
         Vec3::new(x, y, z) - PIVOT
     }
 
-    pub(super) fn pigment(&self, recipe: &Recipe, row: usize, col: usize) -> Vec3 {
+    fn pigment(&self, recipe: &OuterwearRecipe, row: usize, col: usize) -> Vec3 {
         let d = col.abs_diff(COLUMNS / 2);
-        let cloth = recipe.exterior;
+        let cloth = recipe.cloth;
         match self.style {
             Style::OrnamentalCope => {
                 let border = (ROWS - row).min(COLUMNS / 2 - d);
@@ -150,5 +144,244 @@ impl Panel {
             Style::TatteredCape => Vec3::new(0.47, 0.34, 0.20),
             _ => cloth,
         }
+    }
+
+    pub(in crate::creatures) fn spawn(
+        self,
+        commands: &mut Commands,
+        library: &mut PropLibrary,
+        meshes: &mut Assets<Mesh>,
+        parent: Entity,
+        ghost: bool,
+    ) -> Skin {
+        let palette = self.style.recipe();
+        let points: Vec<_> = (0..GRID)
+            .map(|i| self.point(i / (COLUMNS + 1), i % (COLUMNS + 1)))
+            .collect();
+        let mut normals = vec![Vec3::ZERO; GRID];
+        surface_normals(&points, &mut normals);
+        let mut mesh = lined_mesh(0, &points, &normals, palette.lining, |r, c| {
+            self.pigment(&palette, r, c)
+        });
+
+        // Both sides of the lining and the edge share each rigid cross-section.
+        // The two pinned rows have the same rotation and share joint zero.
+        let indices = (0..GRID * 2)
+            .map(|i| {
+                let row = (i % GRID) / (COLUMNS + 1);
+                [row.saturating_sub(1) as u16, 0, 0, 0]
+            })
+            .collect();
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_JOINT_INDEX,
+            VertexAttributeValues::Uint16x4(indices),
+        );
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_JOINT_WEIGHT,
+            vec![[1.0f32, 0., 0., 0.]; GRID * 2],
+        );
+        let material = cloth_material(library, meshes, ghost, palette.satin);
+        let pivot = attach_cloth(
+            commands,
+            parent,
+            meshes.add(mesh),
+            material,
+            self.cut.length,
+        );
+        let rows =
+            std::array::from_fn(|_| commands.spawn((Transform::IDENTITY, ChildOf(pivot))).id());
+        commands.queue(move |world: &mut World| {
+            let inverse_bindposes = world
+                .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
+                .add(SkinnedMeshInverseBindposes::from(vec![
+                    Mat4::IDENTITY;
+                    ROWS
+                ]));
+            if let Ok(mut entity) = world.get_entity_mut(pivot) {
+                entity.insert(SkinnedMesh {
+                    inverse_bindposes,
+                    joints: rows.to_vec(),
+                });
+            }
+        });
+        Skin {
+            pivot,
+            rows,
+            style: self.style,
+            parent,
+        }
+    }
+}
+
+/// Row rotations are relative to the moving drape pivot. The mesh remains
+/// immutable even when this instance is installed from a worker world.
+#[derive(Clone)]
+pub(in crate::creatures) struct Skin {
+    pub(in crate::creatures) pivot: Entity,
+    rows: [Entity; ROWS],
+    style: Style,
+    parent: Entity,
+}
+
+impl Skin {
+    pub(in crate::creatures) fn remap(&mut self, map: &impl Fn(Entity) -> Entity) {
+        self.pivot = map(self.pivot);
+        self.parent = map(self.parent);
+        self.rows = self.rows.map(map);
+    }
+
+    pub(in crate::creatures) fn pose(&self, rotation: Quat, mut publish: impl FnMut(Entity, Quat)) {
+        let inverse = rotation.inverse();
+        for (i, &id) in self.rows.iter().enumerate() {
+            let t = i as f32 / (ROWS - 1) as f32;
+            let give = t * t * (3. - 2. * t);
+            publish(id, inverse * Quat::IDENTITY.slerp(rotation, give));
+        }
+    }
+
+    /// Read the actual installed mesh and propagated joint transforms during
+    /// capture. This also catches stale bindings after worker transfer.
+    pub(in crate::creatures) fn diagnostics(
+        &self,
+        meshes: &Assets<Mesh>,
+        skins: &Query<(&Mesh3d, &SkinnedMesh)>,
+        joints: &Query<&GlobalTransform>,
+    ) -> Option<serde_json::Value> {
+        let (handle, skin) = skins.get(self.pivot).ok()?;
+        if skin.joints != self.rows {
+            return None;
+        }
+        let mesh = meshes.get(&handle.0)?;
+        let VertexAttributeValues::Float32x3(vertices) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)?
+        else {
+            return None;
+        };
+        let VertexAttributeValues::Uint16x4(indices) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)?
+        else {
+            return None;
+        };
+        let torso = joints.get(self.parent).ok()?.affine().inverse();
+        let transforms = skin
+            .joints
+            .iter()
+            .map(|&id| joints.get(id).map(|t| torso * t.affine()))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        let rest =
+            |i: usize| (Vec3::from_array(vertices[i]) + Vec3::from_array(vertices[i + GRID])) * 0.5;
+        let point = |i: usize| transforms[indices[i][0] as usize].transform_point3(rest(i));
+        let width = |r| point(index(r, 0)).distance(point(index(r, COLUMNS)));
+        let pins = (0..=COLUMNS)
+            .map(|i| point(i).distance(rest(i) + PIVOT))
+            .fold(0., f32::max);
+        Some(serde_json::json!({
+            "layer":"high_back","style":self.style.name(),"solves":0,
+            "skin_joints":skin.joints.len(),"pin_error":pins,"mesh":format!("{:?}",handle.0.id()),
+            "anchor_width":width(0),"hem_width":width(ROWS),
+            "top_max_z":(0..=COLUMNS).map(|i|point(i).z).fold(f32::NEG_INFINITY,f32::max),
+            "hem":point(index(ROWS,COLUMNS/2)).to_array()
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::creatures::outfit::{outerwear::OuterwearCut, Equipment};
+
+    #[test]
+    fn high_back_drapes_pin_only_the_nape_and_release_the_hem() {
+        let mut count = 0;
+        for style in Style::ALL {
+            if !matches!(style.recipe().cut, OuterwearCut::Drape(_)) {
+                continue;
+            }
+            let mut equipment = Equipment::default();
+            equipment
+                .select(if count % 2 == 0 {
+                    "plate-mail"
+                } else {
+                    "hawaiian-shirt"
+                })
+                .unwrap();
+            equipment.select(style.name()).unwrap();
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                18,
+                Some(Variant {
+                    woman: count % 2 != 0,
+                    ..default()
+                }),
+            )
+            .equipped(equipment);
+            let (mut world, rig, _, meshes) = crate::creatures::rogue_tests::spawn_one(&look);
+            assert!(rig.cloaks.is_empty());
+            assert!(rig.cloth_contact_workloads().is_empty());
+            assert_eq!(rig.cloth_contact_fallbacks(), 0);
+            let body = rig.humanoid.unwrap();
+            let cape = rig.high_back.as_ref().unwrap();
+            assert_eq!(cape.style, style);
+            let turn = Quat::from_euler(EulerRot::XYZ, 0.31, 0., -0.24);
+            cape.pose(turn, |id, r| {
+                world.get_mut::<Transform>(id).unwrap().rotation = r
+            });
+            let skin = world.get::<SkinnedMesh>(cape.pivot).unwrap();
+            assert_eq!(skin.joints, cape.rows);
+            let bind = world
+                .resource::<Assets<SkinnedMeshInverseBindposes>>()
+                .get(&skin.inverse_bindposes)
+                .unwrap();
+            assert_eq!(bind.len(), ROWS);
+            let mesh = meshes
+                .get(&world.get::<Mesh3d>(cape.pivot).unwrap().0)
+                .unwrap();
+            assert!(!mesh.contains_attribute(crate::surface::REST_POSITION));
+            let VertexAttributeValues::Float32x3(vertices) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
+            else {
+                panic!()
+            };
+            let VertexAttributeValues::Uint16x4(indices) =
+                mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).unwrap()
+            else {
+                panic!()
+            };
+            let VertexAttributeValues::Float32x4(weights) =
+                mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).unwrap()
+            else {
+                panic!()
+            };
+            let rest = |i: usize| Vec3::from_array(vertices[i]);
+            let skinned = |i: usize| {
+                let j = indices[i][0] as usize;
+                assert_eq!(weights[i], [1., 0., 0., 0.]);
+                let local = world.get::<Transform>(skin.joints[j]).unwrap();
+                turn * local.transform_point(bind[j].transform_point3(rest(i)))
+            };
+            let centre = |i| (skinned(i) + skinned(i + GRID)) * 0.5;
+            let at = |i| centre(i) + PIVOT;
+            for (col, side) in [(0, -1.), (COLUMNS, 1.)] {
+                assert!(at(col).distance(clasp(body, side)) < 0.012);
+            }
+            assert!((0..=COLUMNS).all(|i| at(i).z < -0.1 && at(i).x.abs() < 0.135));
+            let tip = index(ROWS, COLUMNS / 2);
+            assert!(centre(tip).distance(rest(tip)) > 0.025);
+            for row in 0..=ROWS {
+                let t = row.saturating_sub(1) as f32 / (ROWS - 1) as f32;
+                let expected =
+                    turn * row_swing(&SurfaceBinding::single(t * t * (3. - 2. * t)), turn);
+                for col in 0..=COLUMNS {
+                    let i = index(row, col);
+                    assert!(
+                        centre(i).distance(expected * ((rest(i) + rest(i + GRID)) * 0.5)) < 1e-6
+                    );
+                    assert!((skinned(i).distance(skinned(i + GRID)) - THICKNESS).abs() < 1e-6);
+                }
+            }
+            count += 1;
+        }
+        assert_eq!(count, 9);
     }
 }

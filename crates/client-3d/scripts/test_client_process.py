@@ -1688,6 +1688,9 @@ class Native3DProcesses(ProcessTestCase):
             self.assertEqual(contact["solver_fallbacks"], 0, shot["name"])
             panel, = contact["layers"]
             self.assertEqual(panel["layer"], "high_back")
+            self.assertEqual(panel.get("skin_joints"), 20)
+            self.assertLess(panel["pin_error"], 0.0001)
+            self.assertEqual(panel["mesh"], report["captures"][0]["actors"][0]["cloth_contact"]["layers"][0]["mesh"])
             self.assertEqual(panel["style"], equipment[-1])
             self.assertEqual(panel["solves"], 0)
             self.assertLess(panel["top_max_z"], -0.1)

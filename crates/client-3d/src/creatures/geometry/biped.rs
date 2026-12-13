@@ -2615,14 +2615,16 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
         });
         if let (Some(style), Some(pattern)) = (figure.look.equipment.outerwear(), cut) {
             if !kit.study_hand_contacts {
-                let recipe = super::cloak::Recipe::high_back(
+                let panel = super::cloak::high_back::Panel::new(
                     body,
                     style,
                     pattern,
                     figure.outerwear_support(),
                     matches!(outfit.head, super::outfit::Headwear::Hood { .. }),
                 );
-                kit.cloak(torso, recipe);
+                let skin = panel.spawn(kit.commands, kit.library, kit.meshes, torso, kit.ghost);
+                kit.rig.drapes.push((skin.pivot, Drape::Cloak));
+                kit.rig.high_back = Some(Box::new(skin));
                 return;
             }
         }
