@@ -1616,14 +1616,40 @@ impl Service {
             self.announce_waiting();
             return Step::Blocked;
         }
-        self.admit_ai(next);
-        match self.engine.next_intention_actor() {
-            Some(next) => self.execute_queued_intention(next),
-            None => Step::Blocked,
+        self.execute_ai_turn(next)
+    }
+
+    /// An AI turn admits and executes its decision as one record and one
+    /// update. A failure leaves nothing queued, so autonomy pauses.
+    fn execute_ai_turn(&mut self, next: ActorId) -> Step {
+        let before_states = match self.semantic_states() {
+            Ok(states) => states,
+            Err(error) => {
+                self.save_warning = Some(error.to_string());
+                return Step::Blocked;
+            }
+        };
+        match self.engine.advance_ai(next) {
+            Ok(result) => self.publish_execution(next, &before_states, &result),
+            Err(error) => {
+                self.autonomous_enabled = false;
+                for client in self.controllers.values().copied().collect::<Vec<_>>() {
+                    self.send(
+                        client,
+                        ServerMessage::Error {
+                            scope: self.error_scope(client),
+                            request_id: None,
+                            code: error.code,
+                            message: "Autonomous action failed; simulation paused.".into(),
+                        },
+                    );
+                }
+                Step::Blocked
+            }
         }
     }
 
-    /// All due work uses this path, including an AI decision just admitted above.
+    /// All queued work uses this path; AI turns queue nothing between steps.
     fn execute_queued_intention(&mut self, next: ActorId) -> Step {
         let allowed = match self.engine.next_intention_origin() {
             Some(
@@ -1667,32 +1693,7 @@ impl Service {
                 .map(|result| (before_states, result))
         }) {
             Ok((before_states, Some(result))) => {
-                // Account committed movement before output can disconnect its owner.
-                let travel = self.commit_travel_progress(next, &result);
-                let pickup = result
-                    .pickup_landing
-                    .and_then(|_| self.pickup_attempt(next));
-                let published = self
-                    .action_result_update(&before_states, &result)
-                    .map_err(|error| {
-                        self.save_warning = Some(error.to_string());
-                    })
-                    .is_ok();
-                if let Some(outcome) = travel {
-                    self.finish_travel_execution(next, outcome);
-                }
-                // Let Travel's ordinary pause/hazard policy run before a new
-                // paid action. Arrival is not a pause: the final cell qualifies.
-                if let Some(pickup) = pickup.filter(|_| {
-                    published
-                        && (travel.is_none()
-                            || self.travel_status.get(&next).is_some_and(|status| {
-                                matches!(status.phase, TravelPhase::Active | TravelPhase::Arrived)
-                            }))
-                }) {
-                    self.admit_landing_pickup(pickup, &result);
-                }
-                return Step::Progress;
+                return self.publish_execution(next, &before_states, &result)
             }
             Ok((_, None)) => {}
             // An execution error leaves its admission queued. Save-worker polling
@@ -1701,6 +1702,40 @@ impl Service {
         }
         self.announce_waiting();
         Step::Blocked
+    }
+
+    fn publish_execution(
+        &mut self,
+        next: ActorId,
+        before_states: &SemanticStates,
+        result: &crate::CommandResult,
+    ) -> Step {
+        // Account committed movement before output can disconnect its owner.
+        let travel = self.commit_travel_progress(next, result);
+        let pickup = result
+            .pickup_landing
+            .and_then(|_| self.pickup_attempt(next));
+        let published = self
+            .action_result_update(before_states, result)
+            .map_err(|error| {
+                self.save_warning = Some(error.to_string());
+            })
+            .is_ok();
+        if let Some(outcome) = travel {
+            self.finish_travel_execution(next, outcome);
+        }
+        // Let Travel's ordinary pause/hazard policy run before a new
+        // paid action. Arrival is not a pause: the final cell qualifies.
+        if let Some(pickup) = pickup.filter(|_| {
+            published
+                && (travel.is_none()
+                    || self.travel_status.get(&next).is_some_and(|status| {
+                        matches!(status.phase, TravelPhase::Active | TravelPhase::Arrived)
+                    }))
+        }) {
+            self.admit_landing_pickup(pickup, result);
+        }
+        Step::Progress
     }
 
     fn report_execution_failure(&mut self, actor: ActorId, failure: Failure) {
@@ -1963,36 +1998,6 @@ impl Service {
         match phase {
             Some(phase) => self.stop_travel(actor, phase),
             None => self.travel_update(actor, None),
-        }
-    }
-
-    fn admit_ai(&mut self, actor: ActorId) {
-        let before_states = match self.semantic_states() {
-            Ok(states) => states,
-            Err(error) => {
-                self.save_warning = Some(error.to_string());
-                return;
-            }
-        };
-        let result = self.engine.admit_ai(actor);
-        match result {
-            Ok(result) => {
-                let _ = self.action_result_update(&before_states, &result);
-            }
-            Err(error) => {
-                self.autonomous_enabled = false;
-                for client in self.controllers.values().copied().collect::<Vec<_>>() {
-                    self.send(
-                        client,
-                        ServerMessage::Error {
-                            scope: self.error_scope(client),
-                            request_id: None,
-                            code: error.code,
-                            message: "Autonomous action failed; simulation paused.".into(),
-                        },
-                    );
-                }
-            }
         }
     }
 

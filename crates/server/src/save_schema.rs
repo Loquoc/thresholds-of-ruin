@@ -641,7 +641,8 @@ pub(crate) enum ClientSource {
 
 /// A journal record's reference to another entry. Inside a reference scope
 /// (see `entry_ids::with_references`), an entry up to 64 records back is
-/// stored as `"^N"`; any other is stored as its full ID.
+/// stored as `"^N"`, and the record itself (an AI turn's own admission) as
+/// `"^0"`; any other is stored as its full ID.
 pub(crate) mod entry_ref {
     use super::*;
     pub(crate) fn serialize<S: serde::Serializer>(
@@ -663,7 +664,7 @@ pub(crate) mod entry_ref {
         offset
             .parse::<u64>()
             .ok()
-            .filter(|_| !offset.starts_with('0') && !offset.starts_with('+'))
+            .filter(|_| (offset == "0" || !offset.starts_with('0')) && !offset.starts_with('+'))
             .and_then(crate::entry_ids::referenced_id)
             .ok_or_else(|| serde::de::Error::custom("invalid entry reference"))
     }

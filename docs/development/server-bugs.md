@@ -72,8 +72,8 @@ reason, but History omits it, including after a source-free restart.
 Commit the verified stop without creating or charging a move. Live status
 and History read the same reason. Both recovery modes retain it for the
 character, including after control changes, without disclosing it to other
-characters or spectators. This uses save format 97 and the existing wire
-message.
+characters or spectators. The fix added archive version 97 and uses the
+existing wire message.
 
 ### Visible melee interruptions do not explain why the attack failed
 

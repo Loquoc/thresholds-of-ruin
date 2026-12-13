@@ -209,8 +209,9 @@ def assert_walkthrough_history_anchor(test, frame, saved, *, require_visible_end
             test.assertNotEqual(str(entry["actor"]), endpoint["actor"])
             test.assertIn(entry["audience"], ("private", "actor"))
             test.assertEqual(entry["author"], {"component": "scheduler", "type": "backend"})
-            test.assertIn(entry["content"]["type"],
-                          ("autonomous_intention_admitted", "intention_started"))
+            test.assertIn(entry["content"]["type"], ("intention_started", "intention_failed"))
+            test.assertEqual(entry["content"]["admission"], entry["id"],
+                             "an AI turn is one self-admitted record")
 
 
 def seal_walkthrough_transport(budget, client, manifest_path, *, closed_processes=()):
@@ -643,12 +644,13 @@ class WalkthroughTransportTests(unittest.TestCase):
         hidden_tail = deepcopy(saved)
         hidden_tail["records"].append({"entry": {"id": "hidden-later", "actor": 2,
             "audience": "actor", "author": {"component": "scheduler", "type": "backend"},
-            "content": {"type": "intention_started"}}})
+            "content": {"type": "intention_started", "admission": "hidden-later"}}})
         hidden_tail["anchor"]["entry_id"] = "hidden-later"
         assert_walkthrough_history_anchor(self, frame, hidden_tail)
         assert_walkthrough_history_anchor(self, frame, hidden_tail, require_visible_endpoint=True)
         for change in ({"actor": 1}, {"audience": "public"},
-                       {"author": {"type": "human"}}, {"content": {"type": "intention_admitted"}}):
+                       {"author": {"type": "human"}}, {"content": {"type": "intention_admitted"}},
+                       {"content": {"type": "intention_started", "admission": "visible-two"}}):
             malformed = deepcopy(hidden_tail)
             malformed["records"][-1]["entry"].update(change)
             with self.subTest(change=change), self.assertRaises(AssertionError):

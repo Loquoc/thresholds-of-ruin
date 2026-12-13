@@ -128,6 +128,10 @@ class CheckpointPayload(unittest.TestCase):
         self.assertEqual(record["receipt"]["command"]["target"], entry_id(keys, 2))
         self.assertEqual(record["text"], "^2", "only reference fields expand")
         self.assertEqual(record["other"]["admission"], "kept-full-id")
+        turn = {"content": {"type": "intention_started", "admission": "^0"}}
+        expand_entry_references(turn, keys, 5)
+        self.assertEqual(turn["content"]["admission"], entry_id(keys, 5),
+                         "an AI turn names itself")
         for bad in ("^6", "^65"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 expand_entry_references({"admission": bad}, keys, 5)

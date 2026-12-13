@@ -279,7 +279,8 @@ def entry_id(keys, position):
 
 
 # Stored references to an entry up to this many records back are written as
-# "^N" (N records before the referring record) rather than the full ID.
+# "^N" (N records before the referring record) rather than the full ID. An AI
+# turn is its own admission and refers to itself as "^0".
 ENTRY_REFERENCE_WINDOW = 64
 ENTRY_REFERENCE_FIELDS = frozenset({"admission", "journey", "boundary", "id", "target"})
 
@@ -289,7 +290,8 @@ def expand_entry_references(value, keys, position):
     if isinstance(value, dict):
         for key, child in value.items():
             if (key in ENTRY_REFERENCE_FIELDS and isinstance(child, str) and child.startswith("^")
-                    and child[1:].isdigit() and not child[1:].startswith("0")):
+                    and child[1:].isdigit()
+                    and (child[1:] == "0" or not child[1:].startswith("0"))):
                 offset = int(child[1:])
                 if offset > min(position, ENTRY_REFERENCE_WINDOW):
                     raise ValueError("entry reference outside its window")

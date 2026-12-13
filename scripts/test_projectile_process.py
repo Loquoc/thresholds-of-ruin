@@ -353,11 +353,11 @@ class ProjectileProcesses(ProcessTestCase):
                 before = self.request(witness, {"type": "snapshot"})
                 with closing(sqlite3.connect(self.save)) as db:
                     entries = [record["entry"] for record in read_records(db)]
-                admissions = {e["id"] for e in entries if int(e["actor"] or 0) == 3
-                              and e["content"]["type"] == "autonomous_intention_admitted"}
+                # An AI turn is one record that names itself as its admission.
                 after_shot = [e["content"]["action"] for e in entries
-                              if e["tick"] >= released and e["content"]["type"] == "intention_started"
-                              and e["content"]["admission"] in admissions]
+                              if int(e["actor"] or 0) == 3 and e["tick"] >= released
+                              and e["content"]["type"] == "intention_started"
+                              and e["content"]["admission"] == e["id"]]
                 witness.stop()
                 player.stop()
                 server.stop()

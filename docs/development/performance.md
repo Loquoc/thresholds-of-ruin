@@ -2713,10 +2713,135 @@ and free inline. Both crates are MIT licensed, which the dependency policy
 allows. Results measured from `active_mob_bench` from here on include the
 allocator, so compare them only with other measurements that do.
 
+### AI admission and region plan reuse, December 12, 2026
+
+The 12-move real-server callgrind run was repeated on `main` `52133ed`, which
+includes the allocator and background reclamation. `Service::step` was 4.85B
+instructions for 2,312 executed intentions and 2,300 AI admissions. The largest
+parts were AI choice (0.59B), awareness reconciliation (0.59B) and the
+per-client action updates after both of each AI turn's commits (0.64B).
+
+Admitting the AI intentions was 0.35B, about 7% of the step:
+
+| Part | Instructions | Notes |
+| --- | ---: | --- |
+| Admission commit | 0.20B | Region preload planning 0.07B, journal admission 0.03B and map disclosure 0.02B. |
+| Client update | 0.09B | Rebuilds each attached observer's semantic view after the commit. |
+| Entry identity | 0.03B | |
+| Candidate capture | 0.02B | |
+
+An admission changes only the intention queue, yet it repeated the region
+planning of the commit before it. Every commit asks for the same few horizon
+plans: one per reference point at each radius, and the loaded set's one-hop
+preload. A plan depends only on the region catalog, which never changes once
+built, and on its roots, hop count and active set. The engine now keeps up to
+256 walked plans by those inputs and returns a kept plan, with its work counts,
+for equal inputs. Tests compare every kept plan with a fresh walk, including
+inputs that differ only in hops or the active set, and check that the memo
+starts over when full.
+
+On the same 12 moves `Service::step` fell from 4.85B to 4.68B (−3.5%).
+Admission fell from 0.35B to 0.30B, preload planning from 0.14B to 0.05B and
+horizon planning from 0.08B to 0.02B; plan walks themselves fell from 0.18B
+to almost nothing. Four balanced rounds of the `r20-ai100-s64` benchmark
+against `52133ed` gave:
+
+| Metric | p50 | p95 |
+| --- | ---: | ---: |
+| Workload | −3.3% | −3.1% |
+| Player cycle | −4.6% | −2.3% |
+| AI command | −3.8% | −3.5% |
+
+Every gameplay and work count matched. The benchmark doesn't start the
+preloader, so its gain is horizon planning alone.
+
+Most of the rest of admission is a second commit for each AI turn: one admits
+the decision and one executes it, each with its own journal entry, rewind
+boundary and client update. Merging them would change the journal format, so it
+needs the maintainer's decision. The maintainer approved that change, described
+[next](#one-record-per-ai-turn-december-13-2026).
+
+### One record per AI turn, December 13, 2026
+
+Save format 98 journals each AI turn as one record. The engine admits the AI's
+decision and executes it in the same candidate. It commits one start or failure
+record that names itself as its admission, stored as `"^0"`. Replay and
+checkpoint recovery admit the decision again before executing it. No AI
+decision is queued between steps any more, so a turn that fails is discarded
+whole. The session then pauses autonomy instead of retrying the same queued
+choice. Human, travel and pickup admissions keep their separate records.
+
+On the 12 real moves, `Service::step` fell from 4.68B to 4.36B instructions
+(−6.9%), and the per-client updates after each commit from 0.64B to 0.55B. Four
+balanced rounds of the `r20-ai100-s64` benchmark against `2e852ea` gave:
+
+| Metric | p50 | p95 |
+| --- | ---: | ---: |
+| Workload | −9.4% | −11.7% |
+| Player cycle | −10.9% | −8.1% |
+| AI command | −10.7% | −8.9% |
+
+Every gameplay count matched. The changed counts are the expected ones:
+
+| Count | Before | After |
+| --- | ---: | ---: |
+| Journal records | 25,464 | 12,764 |
+| Journal bytes | 11.6 MB | 8.0 MB |
+| Game clones | 63,716 | 38,304 |
+| Map disclosure examinations | 66,664 | 53,964 |
+| Records replayed on recovery | 888 | 476 |
+
+Recovery of the benchmark save took 438 ms instead of 557 ms in the compared
+run.
+
+### Parallel per-observer reads, December 12, 2026
+
+With diagnostic spans, one `r20-ai100-s64` run at `c6ab99d` took 6.9 s. The
+per-actor read loops were awareness reconciliation (375 ms over 13,252 calls,
+about 28 µs each), preparation availability checks (546 ms over 301,509 owner
+checks, about 1.8 µs each), control contacts (161 ms) and affected-observer
+checks (82 ms).
+
+A prototype ran awareness reconciliation's read-only part on worker threads.
+Before the sequential pass, it found every due observer's subjects (its scene
+and the actors it classifies) together. The pass then used each result only
+while the world's perception snapshot, the light emitters and every actor's
+visibility and perception revisions were unchanged, and no earlier observer
+had woken. Contests, random draws and actor writes stayed in their original
+order. Work counts made ahead were set aside and added back when a result was
+used. `Game` is already `Send` and `Sync`, and the scene cache is behind a
+mutex. The workspace forbids `unsafe` code, so a persistent pool over borrowed
+game state needs a library; the prototype used `rayon`.
+
+The prototype was exact on the benchmark: every count matched, and all 84,799
+results computed ahead, in 3,719 batches of about 23 observers, were used.
+It was slower, though. Computed one by one inside the same code, the batches
+took 286 ms, about 77 µs each, and the workload only 0.8% longer than without
+the prototype. With 2, 3 or 4 worker threads, the batches took 391–483 ms, and
+four balanced rounds with 4 threads put the workload p50 8.2% higher.
+
+The batches are too small for the cost of waking threads in this 4-core
+container. Batches arrive about 1.8 ms apart, so the workers are asleep when
+each one starts. In a synthetic test of 23 tasks of 3.4 µs each, a batch took
+78 µs on one thread and 110–143 µs through `rayon`. Workers that spin instead
+of sleeping finished 23 tasks of 1.8 µs in 12 µs instead of 40 µs. Spinning would
+save at most about 3% of this workload, while keeping three more cores busy
+throughout simulation. Preparation availability checks have the same shape,
+with smaller tasks.
+
+Parallel per-observer reads are therefore not adopted. They would be worth
+another look only if several phases' reads could be found ahead in one batch,
+or on a host whose thread wakes are much cheaper. The prototype patch is kept
+outside Git.
+
 ### Not yet investigated
 
-These follow-ups remain open after the December 12 work. None has a measurement
-or prototype yet.
+These follow-ups remain open after the December 12 and 13 work. None has a
+measurement or prototype yet. AI admission is broken down
+[above](#ai-admission-and-region-plan-reuse-december-12-2026) and now shares
+[one record](#one-record-per-ai-turn-december-13-2026) with its execution.
+Parallel per-observer reads were
+[prototyped and not adopted](#parallel-per-observer-reads-december-12-2026).
 
 - **Speculative AI choices.** Choose the next few AI actions on other threads
   against the current state, and keep a choice only if the actions committed in
@@ -2726,14 +2851,8 @@ or prototype yet.
   state can be read safely from several threads, whether work counters and
   random draws stay identical for saves and replays, whether a kept choice
   matches the sequential one exactly, and what 4 shared cores actually gain.
-- **Parallel per-observer checks.** Awareness, attack awareness, reach and
-  affected-observer checks read per observer. Any random draws would still
-  have to be made one by one in their original order, and each chunk is only
-  50–200 µs, so this needs a persistent thread pool.
 - **Parallel regions.** Unlinked regions rarely interact, but running them in
   parallel would mean redesigning the game state's single time order.
-- **AI admission.** Admitting the 2,300 AI intentions in the 12-move server run
-  cost 0.40B. It's measured but not yet broken down.
 
 The allocator change is measured and adopted above.
 

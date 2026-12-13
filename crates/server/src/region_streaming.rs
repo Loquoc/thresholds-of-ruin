@@ -408,6 +408,33 @@ impl RegionCatalog {
     }
 }
 
+/// An authored catalog of 5×5×2 regions with the given outgoing links.
+#[cfg(test)]
+pub(crate) fn linked_catalog_for_tests(links: &[(u64, &[u64])]) -> RegionCatalog {
+    let regions = links
+        .iter()
+        .map(|(id, outgoing)| {
+            let metadata = RegionMetadata {
+                bounds: Extent::new(5, 5, 2).expect("fixture extent"),
+                anchors: BTreeMap::new(),
+                stair_anchors: BTreeSet::new(),
+                zone: None,
+                themes: BTreeSet::new(),
+                outgoing: outgoing.iter().copied().map(RegionId).collect(),
+            };
+            (RegionId(*id), metadata)
+        })
+        .collect();
+    RegionCatalog {
+        regions,
+        families: BTreeMap::new(),
+        family_themes: BTreeMap::new(),
+        seed: 0,
+        links: BTreeMap::new(),
+        family_shadows: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod budget_tests {
     use super::*;

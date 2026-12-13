@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 97;
+pub(crate) const ARCHIVE_VERSION: u32 = 98;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -1623,7 +1623,7 @@ impl Record {
         let Some((admission, intention)) = self.resolution() else {
             return false;
         };
-        let Some((original, work)) = admitted.entry.content.admission() else {
+        let Some((original, work)) = admitted.entry.admission() else {
             return false;
         };
         let original_action = match work {
@@ -1842,15 +1842,6 @@ impl Record {
                     && self.retrievals.is_empty()
             }
             (JournalContent::AutomaticPickupAdmitted { .. }, Some(_)) => false,
-            (JournalContent::AutonomousIntentionAdmitted { intention }, None) => {
-                intention.0 != 0
-                    && self.entry.audience == Audience::Private
-                    && self.entry.author
-                        == Author::Backend {
-                            component: "scheduler".into(),
-                        }
-            }
-            (JournalContent::AutonomousIntentionAdmitted { .. }, Some(_)) => false,
             (JournalContent::IntentionAdmitted { .. }, None) => false,
             (_, Some(receipt)) => !matches!(receipt.command, Command::AdmitIntention { .. }),
             (_, None) => true,
@@ -3395,6 +3386,18 @@ impl Engine {
                         )
                         .map(|result| result.entry)
                 }
+            } else if record.entry.ai_turn().is_some() {
+                if !record.valid_resolution(&record) || record.entry.content.is_host_rollback() {
+                    return Err(invalid_archive());
+                }
+                engine
+                    .execute_ai_turn(
+                        record.entry.actor,
+                        Some(record.entry.id.clone()),
+                        None,
+                        matches!(record.entry.content, JournalContent::IntentionFailed { .. }),
+                    )
+                    .map(|result| result.entry)
             } else if record.resolution().is_some() {
                 let (source, _) = record.resolution().expect("checked resolution");
                 let index = engine
@@ -3464,13 +3467,6 @@ impl Engine {
                         },
                         Some(record.entry.id.clone()),
                     )
-                    .map(|result| result.entry)
-            } else if matches!(
-                record.entry.content,
-                JournalContent::AutonomousIntentionAdmitted { .. }
-            ) {
-                engine
-                    .admit_ai_inner(record.entry.actor, Some(record.entry.id.clone()), None)
                     .map(|result| result.entry)
             } else if let Some(bytes) = record.attachment.clone() {
                 let receipt = record.receipt.as_ref().ok_or_else(invalid_archive)?;
@@ -3758,11 +3754,10 @@ impl Engine {
         Some((ActorId(actor.0), action))
     }
 
-    /// Convenience driver: admit a decision, then execute it through the queue.
-    /// Session journals admission and execution as separate boundaries.
+    /// One AI turn: the actor's decision is admitted and executed in one
+    /// candidate and journaled as one record, its own admission.
     pub fn advance_ai(&mut self, actor: ActorId) -> Result<CommandResult, Failure> {
-        self.ensure_ai_admission(actor, None)?;
-        self.execute_intention(None)?.ok_or_else(invalid_archive)
+        self.execute_ai_turn(actor, None, None, false)
     }
 
     pub fn advance_ai_profiled(
@@ -3770,10 +3765,7 @@ impl Engine {
         actor: ActorId,
     ) -> Result<(CommandResult, CommandProfile), Failure> {
         let mut profile = CommandProfile::default();
-        self.ensure_ai_admission(actor, Some(&mut profile))?;
-        let result = self
-            .execute_intention_profiled(None, Some(&mut profile), false)?
-            .ok_or_else(invalid_archive)?;
+        let result = self.execute_ai_turn(actor, None, Some(&mut profile), false)?;
         Ok((result, profile))
     }
 

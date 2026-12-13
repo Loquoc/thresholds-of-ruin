@@ -90,11 +90,17 @@ destination. The queue stores requested work, not a paid frozen preparation.
 Action-duration rate, preparation timing and costs are captured when execution
 starts, not when the request arrived.
 
-Autonomous admission stores `AiDecision` and does no observation, path search or
-random choice. Those occur at execution against current state. Admission itself
-is a candidate journal mutation and must pass persistence admission before
-publication. Its receipt proves acceptance, not completion. An uncertain retry
-keeps the original command identity rather than manufacturing new queued work.
+Human admission is a candidate journal mutation and must pass persistence
+admission before publication. Its receipt proves acceptance, not completion. An
+uncertain retry keeps the original command identity rather than manufacturing new
+queued work.
+
+An AI turn admits `AiDecision` and executes it in one candidate. Admission does no
+observation, path search or random choice; those occur when the same candidate
+executes the decision against current state. Since archive v98 the turn commits
+one journal record, its start or failure, which names itself as its admission.
+It passes persistence admission like any other candidate. A rejected turn leaves
+nothing queued, so the next turn admits again with the same intention identity.
 
 Source: [intention.rs](../../crates/simulation/src/intention.rs),
 `admit_action_intention`, `admit_ai_intention`;
@@ -109,7 +115,9 @@ headroom and arena execution policy. Then:
 1. Execute the selected queued intention, if any.
 2. Otherwise find the next actor; announce waiting if none exists.
 3. If that actor has a journey, run its next travel step.
-4. Otherwise admit and execute an eligible AI decision, or announce waiting.
+4. Otherwise run an eligible AI turn, which admits and executes its decision as
+   one record, or announce waiting. A failed AI turn leaves nothing queued and
+   pauses autonomy.
 
 Human-origin work needs a controller while its actor is alive. Autonomous work
 needs autonomy enabled and a driver: a living controlled actor in adventures,
@@ -512,6 +520,7 @@ Source: [sequence_execution.rs](../../crates/simulation/src/sequence_execution.r
 | Ordinary queued work becomes unavailable | No substitute target/action. Queue retirement and failed-intention journal commit if save admission succeeds; failed continuation can discard retained preparation. | Terminal intention status, not another admission or an invisible retry loop. |
 | A human action reaches a rollback-safe simulation invariant failure | The host discards the candidate and commits a failed intention against the original world. The record identifies the selected admission and whether this was its initial action or a continuation. | The controller can choose another action after the failure commits. |
 | Simulation capacity is exhausted | The host discards the candidate, including RNG and effects. | The action stays queued. The controller receives the capacity error. |
+| An AI turn fails before commit | The host discards the whole turn, its admission included. Nothing is queued. | Autonomy pauses. Each controller receives "Autonomous action failed; simulation paused." |
 | Region settlement, projection validation or storage admission fails before publication | Candidate, knowledge, history append and staged input generations do not publish. | Error/waiting or save warning according to the failing path. |
 | Background save fails after acceptance | Accepted gameplay remains; pending save work is retained and save gate blocks later mutations. | Warning and explicit save/retry; acceptance was not durability. |
 | Causal projection/serialization/output admission fails after commit | No gameplay rollback. | Affected stream disconnects; healthy peers continue; reconnect/resynchronize. |

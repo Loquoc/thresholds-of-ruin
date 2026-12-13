@@ -1571,6 +1571,66 @@ fn pointer_mut<'v>(value: &'v mut serde_json::Value, path: &str) -> &'v mut serd
 }
 
 #[test]
+fn an_ai_turn_stores_its_own_admission_as_offset_zero() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/tests/dungeon-loop");
+    let scenario = crate::scenario_package::load(&source, 42, None, false).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ai-turn.db");
+    let mut engine = Engine::open(&path, scenario.clone()).unwrap();
+    wait(&mut engine, "w0");
+    if engine.next_intention_actor().is_some() {
+        engine.execute_next_intention().unwrap().unwrap();
+    }
+    let actor = engine.next_actor().unwrap();
+    assert!(engine.is_ai(actor));
+    let turn = engine.advance_ai(actor).unwrap().entry;
+    let ids = record_ids(&engine);
+    engine.flush().unwrap();
+    drop(engine);
+
+    let sequence: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT max(sequence) FROM journal", [], |row| row.get(0))
+        .unwrap();
+    let record = stored_record(&path, sequence as u64);
+    let mut found = Vec::new();
+    strings(&record, "", &mut found);
+    let (reference, _) = found
+        .iter()
+        .find(|(path, _)| path.ends_with("/content/admission"))
+        .unwrap_or_else(|| panic!("the turn names its admission: {record}"));
+    assert_eq!(
+        pointer_mut(&mut record.clone(), reference),
+        "^0",
+        "{record}"
+    );
+    assert!(
+        found.iter().all(|(_, text)| *text != turn.id.0),
+        "the record's own ID is never stored: {record}"
+    );
+    let reopened = Engine::open(&path, scenario.clone()).unwrap();
+    assert_eq!(record_ids(&reopened), ids);
+    drop(reopened);
+
+    // "^1" names the previous record, which admitted nothing for this turn.
+    let original = std::fs::read(&path).unwrap();
+    for replacement in ["^1", "^00"] {
+        std::fs::write(&path, &original).unwrap();
+        let mut damaged = record.clone();
+        *pointer_mut(&mut damaged, reference) = replacement.into();
+        replace_stored_record(&path, sequence as u64, &damaged);
+        let error = Engine::open(&path, scenario.clone())
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            tor_protocol::ErrorCode::InvalidArchive,
+            "{replacement}"
+        );
+    }
+}
+
+#[test]
 fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("refs.db");
@@ -1635,7 +1695,8 @@ fn stored_records_refer_to_recent_entries_by_offset_and_reject_full_ids() {
             serde_json::Value::String(full),
             "a full ID where an offset applies",
         ),
-        ("^0".into(), "offset zero"),
+        ("^0".into(), "a rewind to its own record"),
+        ("^00".into(), "a padded self-reference"),
         ("^03".into(), "a leading zero"),
         ("^+1".into(), "a sign"),
         ("^3".into(), "before the first record"),

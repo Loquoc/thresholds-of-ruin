@@ -257,8 +257,9 @@ medusa confused at about half Rogue's rate.
 Open engine defect: a held adventurer's AI basic-melee plan against an adjacent
 flytrap fails execution with `InvalidPlan` when the flytrap's Clutch resolves
 first, and the rollback makes the same choice repeat. The arena behavior above
-keeps flytrap encounters measurable; the AI admission/execution ordering needs
-its own fix.
+keeps flytrap encounters measurable; AI turn execution needs its own fix. Since
+archive v98 the failed turn discards its admission and pauses autonomy rather
+than retrying the same queued choice.
 
 ## Layer 2: run-shape targets
 

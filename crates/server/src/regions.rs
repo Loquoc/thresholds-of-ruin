@@ -289,6 +289,8 @@ pub(crate) struct Regions {
     index: crate::scenario_package::PackageIndex,
     seed: u64,
     catalog: RegionCatalog,
+    /// Plans already walked over `catalog`, which never changes.
+    plans: crate::plan_memo::PlanMemo,
     /// Precomputed overlap lookup for regions that are the same place on several planes.
     overlaps: Arc<OverlapIndex>,
     streaming: Streaming,
@@ -378,6 +380,7 @@ impl Regions {
         );
         Ok(Self {
             catalog: RegionCatalog::from_package_seed(&package, seed)?,
+            plans: crate::plan_memo::PlanMemo::default(),
             overlaps: Arc::new(overlaps),
             index: package.index(seed)?,
             package,
@@ -495,15 +498,15 @@ impl Regions {
             .loaded_regions()
             .filter(|r| self.catalog.region(*r).is_some())
             .collect();
-        let Ok(plan) = self.catalog.plan(&loaded, 1, &loaded) else {
+        let Ok(plan) = self.plans.plan(&self.catalog, &loaded, 1, &loaded) else {
             return work;
         };
         work.regions_expanded = plan.expanded_regions;
         work.links_examined = plan.examined_links;
-        let base_activate = plan.activate;
+        let base_activate = &plan.activate;
         let mut overlap_extra = BTreeSet::new();
         if !self.overlaps.is_empty() {
-            for &region in &base_activate {
+            for &region in base_activate {
                 self.overlaps.for_each_partner(region, |partner| {
                     if !loaded.contains(&partner) && !base_activate.contains(&partner) {
                         overlap_extra.insert(partner);
@@ -550,8 +553,11 @@ impl Regions {
     pub(crate) fn palette(&self, package: &Package, region: RegionId) -> BTreeSet<String> {
         let roots = BTreeSet::from([region]);
         let hops = self.streaming.load_radius as usize + 1;
-        let near = match self.catalog.plan(&roots, hops, &BTreeSet::new()) {
-            Ok(plan) => plan.required,
+        let near = match self
+            .plans
+            .plan(&self.catalog, &roots, hops, &BTreeSet::new())
+        {
+            Ok(plan) => plan.required.clone(),
             Err(_) => roots,
         };
         let themes: BTreeSet<String> = near
@@ -582,19 +588,24 @@ impl Regions {
         for root in game.region_roots() {
             let roots = BTreeSet::from([root.region]);
             let none = BTreeSet::new();
-            let mut within = |hops: usize| match self.catalog.plan(&roots, hops, &none) {
+            let mut within = |hops: usize, into: &mut BTreeSet<RegionId>| match self.plans.plan(
+                &self.catalog,
+                &roots,
+                hops,
+                &none,
+            ) {
                 Ok(plan) => {
                     work.horizon_regions_expanded += plan.expanded_regions;
                     work.horizon_links_examined += plan.examined_links;
-                    plan.required
+                    into.extend(plan.required.iter().copied());
                 }
-                Err(_) => roots.clone(),
+                Err(_) => into.extend(roots.iter().copied()),
             };
             let hops = |radius: Option<u32>, default: u32| radius.unwrap_or(default) as usize;
             let active = hops(root.active_radius, self.streaming.active_radius);
             let loaded = hops(root.load_radius, self.streaming.load_radius).max(active);
-            t.active.extend(within(active));
-            t.loaded.extend(within(loaded));
+            within(active, &mut t.active);
+            within(loaded, &mut t.loaded);
         }
         self.overlaps.expand(&mut t.active);
         self.overlaps.expand(&mut t.loaded);

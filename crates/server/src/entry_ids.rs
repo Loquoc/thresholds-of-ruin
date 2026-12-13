@@ -87,21 +87,23 @@ pub(crate) fn with_references<R>(keys: &EntryKeys, position: u64, f: impl FnOnce
 }
 
 /// How many records before the record being stored `id` names, if within the
-/// window of a reference scope.
+/// window of a reference scope. Offset 0 is the record itself: an AI turn
+/// names itself as its own admission.
 pub(crate) fn reference_offset(id: &EntryId) -> Option<u64> {
     REFERENCE_SCOPE.with(|scope| {
         let scope = scope.borrow();
         let (keys, position) = scope.as_ref()?;
-        (1..=REFERENCE_WINDOW.min(*position)).find(|offset| keys.id(position - offset) == *id)
+        (0..=REFERENCE_WINDOW.min(*position)).find(|offset| keys.id(position - offset) == *id)
     })
 }
 
-/// The ID `offset` records before the record being decoded, if in scope.
+/// The ID `offset` records before the record being decoded (0: the record
+/// itself), if in scope.
 pub(crate) fn referenced_id(offset: u64) -> Option<EntryId> {
     REFERENCE_SCOPE.with(|scope| {
         let scope = scope.borrow();
         let (keys, position) = scope.as_ref()?;
-        (1..=REFERENCE_WINDOW.min(*position))
+        (0..=REFERENCE_WINDOW.min(*position))
             .contains(&offset)
             .then(|| keys.id(position - offset))
     })
@@ -174,13 +176,10 @@ mod tests {
             assert_eq!(reference_offset(&keys.id(69)), Some(1));
             assert_eq!(reference_offset(&keys.id(6)), Some(64));
             assert_eq!(reference_offset(&keys.id(5)), None, "outside the window");
-            assert_eq!(
-                reference_offset(&keys.id(70)),
-                None,
-                "not before the record"
-            );
+            assert_eq!(reference_offset(&keys.id(70)), Some(0), "the record itself");
+            assert_eq!(reference_offset(&keys.id(71)), None, "not after the record");
             assert_eq!(referenced_id(64), Some(keys.id(6)));
-            assert_eq!(referenced_id(0), None);
+            assert_eq!(referenced_id(0), Some(keys.id(70)));
             assert_eq!(referenced_id(65), None);
             with_references(&keys, 2, || assert_eq!(referenced_id(3), None));
             assert_eq!(

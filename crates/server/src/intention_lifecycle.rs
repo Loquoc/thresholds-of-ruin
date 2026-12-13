@@ -155,7 +155,6 @@ impl EffectScope {
                 ..
             }
             | JournalContent::IntentionAdmitted { .. }
-            | JournalContent::AutonomousIntentionAdmitted { .. }
             | JournalContent::TravelIntentionAdmitted { .. }
             | JournalContent::TravelStopped { .. }
             | JournalContent::AutomaticPickupAdmitted { .. }
@@ -406,9 +405,16 @@ impl<'a> JournalLifecycle<'a> {
                 return Err(invalid_archive());
             }
         }
+        // An AI turn is its own admission: it queues its decision, then the
+        // start or failure below resolves it.
+        if let Some(intention) = entry.ai_turn() {
+            if self.roots.insert(intention, record).is_some() {
+                return Err(invalid_archive());
+            }
+            self.transition(intention, Phase::InitialQueued)?;
+        }
         match &entry.content {
             JournalContent::IntentionAdmitted { intention, .. }
-            | JournalContent::AutonomousIntentionAdmitted { intention }
             | JournalContent::TravelIntentionAdmitted { intention, .. }
             | JournalContent::AutomaticPickupAdmitted { intention, .. } => {
                 if self.roots.insert(*intention, record).is_some() {
@@ -641,7 +647,6 @@ impl<'a> JournalLifecycle<'a> {
                 && queued.state == queued_phase
                 && root
                     .entry
-                    .content
                     .admission()
                     .is_some_and(|(_, work)| work.matches_intention(queued))
         }) {

@@ -276,15 +276,6 @@ fn replay_private_boundary(game: &mut Game, record: &Record) -> Result<(), Failu
                 _ => return Err(invalid_archive()),
             }
         }
-        JournalContent::AutonomousIntentionAdmitted { intention } => {
-            if game
-                .admit_ai_intention(SimActor(record.entry.actor.0))
-                .map_err(|_| invalid_archive())?
-                != *intention
-            {
-                return Err(invalid_archive());
-            }
-        }
         JournalContent::IntentionChanged {
             intention,
             change:
@@ -314,6 +305,15 @@ fn replay_private_boundary(game: &mut Game, record: &Record) -> Result<(), Failu
         }
         JournalContent::IntentionFailed { intention, .. }
         | JournalContent::IntentionContinuationFailed { intention, .. } => {
+            // A failed AI turn admitted its decision in the same record.
+            if record.entry.ai_turn().is_some()
+                && game
+                    .admit_ai_intention(SimActor(record.entry.actor.0))
+                    .map_err(|_| invalid_archive())?
+                    != *intention
+            {
+                return Err(invalid_archive());
+            }
             let Some(tor_simulation::CandidateStep::Settled(execution)) =
                 game.replay_failed_intention_for_host()
             else {
@@ -569,7 +569,6 @@ fn index_journal(archive: &Archive) -> Result<JournalIndex<'_>, Failure> {
                 || !matches!(
                     record.entry.content,
                     JournalContent::Annotation { .. }
-                        | JournalContent::AutonomousIntentionAdmitted { .. }
                         | JournalContent::TravelIntentionAdmitted { .. }
                         | JournalContent::TravelStopped { .. }
                         | JournalContent::AutomaticPickupAdmitted { .. }

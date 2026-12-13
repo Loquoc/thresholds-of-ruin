@@ -1196,7 +1196,6 @@ pub fn disclose_entry(
     let content = match &entry.content {
         JournalContent::RogueQuit { .. }
         | JournalContent::IntentionAdmitted { .. }
-        | JournalContent::AutonomousIntentionAdmitted { .. }
         | JournalContent::TravelIntentionAdmitted { .. }
         | JournalContent::TravelStopped { .. }
         | JournalContent::AutomaticPickupAdmitted { .. }

@@ -28,7 +28,7 @@ pub(super) fn valid_pickup_link<'a>(
         && root(*intention).is_some_and(|root| {
             &root.entry.branch == branch
                 && matches!(
-                    root.entry.content.admission(),
+                    root.entry.admission(),
                     Some((
                         _,
                         crate::journal::AdmittedWork::Human(_)
@@ -471,75 +471,26 @@ pub(super) fn valid_travel_link(
 }
 
 impl Engine {
-    /// A convenience-driver retry resumes the admitted decision, without a new ID.
-    pub(super) fn ensure_ai_admission(
+    /// One AI turn: admit the actor's decision and execute it in a single
+    /// candidate, committed as one record that is its own admission.
+    pub(super) fn execute_ai_turn(
         &mut self,
         actor: ActorId,
+        recorded_id: Option<EntryId>,
         profile: Option<&mut CommandProfile>,
-    ) -> Result<(), Failure> {
+        replaying_failure: bool,
+    ) -> Result<CommandResult, Failure> {
         if !self.is_ai(actor)
             || self.next_actor() != Some(actor)
-            || self
-                .next_intention_actor()
-                .is_some_and(|selected| selected != actor)
+            || self.next_intention_actor().is_some()
         {
             return Err(Failure::new(
                 ErrorCode::InvalidAction,
                 "Scenario AI is not ready",
             ));
         }
-        match self.game.pending_intention(SimActor(actor.0)) {
-            Some(queued)
-                if queued.origin == tor_simulation::IntentionOrigin::Autonomous
-                    && queued.work == tor_simulation::IntentionWork::AiDecision
-                    && queued.state == tor_simulation::IntentionState::Queued =>
-            {
-                Ok(())
-            }
-            Some(_) => Err(Failure::new(
-                ErrorCode::InvalidAction,
-                "Scenario AI queue is unavailable",
-            )),
-            None => self.admit_ai_inner(actor, None, profile).map(|_| ()),
-        }
-    }
-
-    /// Admission queues a decision without observation, route search or RNG work.
-    pub(crate) fn admit_ai(&mut self, actor: ActorId) -> Result<CommandResult, Failure> {
-        self.admit_ai_inner(actor, None, None)
-    }
-
-    pub(super) fn admit_ai_inner(
-        &mut self,
-        actor: ActorId,
-        recorded_id: Option<EntryId>,
-        mut profile: Option<&mut CommandProfile>,
-    ) -> Result<CommandResult, Failure> {
-        if !self.is_ai(actor) || self.next_actor() != Some(actor) {
-            return Err(Failure::new(
-                ErrorCode::InvalidAction,
-                "Scenario AI is not ready",
-            ));
-        }
-        let mut candidate = self.capture_command_candidate(profile.as_deref_mut());
-        let intention = candidate
-            .game
-            .admit_ai_intention(SimActor(actor.0))
-            .map_err(|_| Failure::new(ErrorCode::InvalidAction, "Scenario AI has no queue slot"))?;
-        let entry = JournalEntry {
-            intention_suspensions: Vec::new(),
-            intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
-            branch: candidate.branch().clone(),
-            actor,
-            tick: self.game.tick(),
-            author: Author::Backend {
-                component: "scheduler".into(),
-            },
-            audience: Audience::Private,
-            content: JournalContent::AutonomousIntentionAdmitted { intention },
-        };
-        self.commit_candidate(candidate, entry, None, profile)
+        self.try_execute_intention(recorded_id, profile, replaying_failure, Some(actor))?
+            .ok_or_else(invalid_archive)
     }
 
     pub(crate) fn admit_travel(
@@ -651,7 +602,6 @@ impl Engine {
         let root = &self.archive.records[source].entry;
         if root.actor != actor
             || !root
-                .content
                 .admission()
                 .is_some_and(|(_, work)| work.matches_intention(queued))
         {
@@ -1397,7 +1347,7 @@ impl Engine {
         replaying_failure: bool,
     ) -> Result<Option<CommandResult>, Failure> {
         let live = recorded_id.is_none();
-        match self.try_execute_intention(recorded_id, profile, replaying_failure) {
+        match self.try_execute_intention(recorded_id, profile, replaying_failure, None) {
             Err(error)
                 if live
                     && error.rollback_error.is_some()
@@ -1468,13 +1418,26 @@ impl Engine {
         Ok(result)
     }
 
+    /// Execute the selected queued intention, or with `ai_turn`, first admit
+    /// that AI actor's decision in the same candidate.
     fn try_execute_intention(
         &mut self,
         recorded_id: Option<EntryId>,
         mut profile: Option<&mut CommandProfile>,
         replaying_failure: bool,
+        ai_turn: Option<ActorId>,
     ) -> Result<Option<CommandResult>, Failure> {
         let mut candidate = self.capture_command_candidate(profile.as_deref_mut());
+        let turn = ai_turn
+            .map(|actor| {
+                candidate
+                    .game
+                    .admit_ai_intention(SimActor(actor.0))
+                    .map_err(|_| {
+                        Failure::new(ErrorCode::InvalidAction, "Scenario AI has no queue slot")
+                    })
+            })
+            .transpose()?;
         let started = Instant::now();
         let execution = if replaying_failure {
             candidate.game.replay_failed_intention_for_host()
@@ -1497,21 +1460,37 @@ impl Engine {
         };
         let actor = ActorId(execution.intention.actor.0);
         let intention = execution.intention.id;
-        let source = self
-            .history_index
-            .intention_admission(intention)
-            .ok_or_else(invalid_archive)?;
-        let admitted = &self.archive.records[source].entry;
-        let Some((admitted_id, admitted_work)) = admitted.content.admission() else {
-            return Err(invalid_archive());
+        let id = recorded_id.clone().unwrap_or_else(|| self.next_entry_id());
+        let (admission, admitted_work) = match turn {
+            // The turn's record is its own admission.
+            Some(turn) => {
+                let work = crate::journal::AdmittedWork::AutonomousDecision;
+                if turn != intention
+                    || ai_turn != Some(actor)
+                    || !work.matches_intention(&execution.intention)
+                {
+                    return Err(invalid_archive());
+                }
+                (id.clone(), work)
+            }
+            None => {
+                let source = self
+                    .history_index
+                    .intention_admission(intention)
+                    .ok_or_else(invalid_archive)?;
+                let admitted = &self.archive.records[source].entry;
+                let Some((admitted_id, admitted_work)) = admitted.admission() else {
+                    return Err(invalid_archive());
+                };
+                if admitted.actor != actor
+                    || admitted_id != intention
+                    || !admitted_work.matches_intention(&execution.intention)
+                {
+                    return Err(invalid_archive());
+                }
+                (admitted.id.clone(), admitted_work)
+            }
         };
-        if admitted.actor != actor
-            || admitted_id != intention
-            || !admitted_work.matches_intention(&execution.intention)
-        {
-            return Err(invalid_archive());
-        }
-        let admission = admitted.id.clone();
         let continuation = matches!(
             execution.intention.work,
             tor_simulation::IntentionWork::ResumePreparation { .. }
@@ -1617,7 +1596,7 @@ impl Engine {
         let entry = JournalEntry {
             intention_suspensions: Vec::new(),
             intention_ends: Vec::new(),
-            id: recorded_id.unwrap_or_else(|| self.next_entry_id()),
+            id,
             branch: candidate.branch().clone(),
             actor,
             tick: self.game.tick(),

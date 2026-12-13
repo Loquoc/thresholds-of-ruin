@@ -341,7 +341,7 @@ class IntentionProcesses(ProcessTestCase):
         self.assertDisclosedStateEqual(recovered["state"], first["state"])
         self.assertIsNone(self.act(resumed, {"type": "wait"})["error"])
 
-    def test_autonomous_journal_uses_private_admission_and_backend_execution_without_rpc(self):
+    def test_autonomous_turn_is_one_self_admitted_backend_record_without_rpc(self):
         server = self.server(scenario="dungeon-loop")
         player, _ = self.client()
         watcher, initial = self.client(SPECTATOR_TOKEN, actor=2)
@@ -358,23 +358,25 @@ class IntentionProcesses(ProcessTestCase):
         self.assertIsNone(self.request(player, {"type": "save"})["error"])
         with sqlite3.connect(self.save) as db:
             records = read_records(db)
-        admissions = [record for record in records
-            if record["entry"]["content"]["type"] == "autonomous_intention_admitted"]
-        self.assertGreater(len(admissions), 0)
-        for admission in admissions:
-            entry = admission["entry"]
-            self.assertIsNone(admission.get("receipt"))
+        scheduled = [record for record in records
+            if record["entry"]["content"].get("admission") == record["entry"]["id"]]
+        self.assertGreater(len(scheduled), 0)
+        self.assertEqual([record for record in records if record["entry"]["actor"] == 2],
+                         scheduled, "no separate AI admission records")
+        for turn in scheduled:
+            entry = turn["entry"]
+            self.assertIsNone(turn.get("receipt"))
             self.assertEqual(entry["actor"], 2)
-            self.assertEqual(entry["audience"], "private")
             self.assertEqual(entry["author"], {"type": "backend", "component": "scheduler"})
-            executions = [record for record in records
+            self.assertEqual(entry["audience"], "actor")
+            self.assertEqual(entry["content"]["type"], "intention_started")
+            # One record admits and executes the decision: it is its own admission.
+            self.assertEqual(entry["content"]["admission"], entry["id"])
+            references = [record for record in records
                 if record["entry"]["content"].get("admission") == entry["id"]]
-            self.assertEqual(len(executions), 1)
-            self.assertIsNone(executions[0].get("receipt"))
-            self.assertEqual(executions[0]["entry"]["content"]["type"], "intention_started")
-            self.assertEqual(executions[0]["entry"]["content"]["intention"],
-                             entry["content"]["intention"])
-            self.assertNotIn(entry["id"], [visible["id"] for visible in boundary["history"]])
+            self.assertEqual(references, [turn])
+        intentions = [turn["entry"]["content"]["intention"] for turn in scheduled]
+        self.assertEqual(len(set(intentions)), len(intentions))
         server.stop(); player.stop(); watcher.stop()
         self.server(scenario="dungeon-loop")
         _, recovered = self.client(SPECTATOR_TOKEN, actor=2)
