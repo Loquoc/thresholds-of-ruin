@@ -1,9 +1,6 @@
 //! The parts of a render profile that only the experimental Android client
 //! has: a smaller drawing surface, thread pinning and touch as a pointer.
-use super::{
-    pointer::{self, Native},
-    RenderProfile, ScaleGovernor,
-};
+use super::{pointer::Native, RenderProfile, ScaleGovernor};
 use bevy::{prelude::*, window::PrimaryWindow};
 
 /// Runs after `Last`. The window system restores the screen's size during
@@ -12,7 +9,6 @@ use bevy::{prelude::*, window::PrimaryWindow};
 struct AfterLast;
 
 pub(super) fn build(app: &mut App, profile: &RenderProfile) {
-    pointer::install(app);
     // Review scenes fit hair inside the frame by default; this hardware cannot.
     if !app
         .world()

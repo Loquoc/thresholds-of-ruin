@@ -201,6 +201,8 @@ pub(crate) fn spawn(commands: &mut Commands, drawing: &Drawing) {
     commands
         .spawn((
             PickerRoot,
+            // Own pointer hits between the choices, above the HUD.
+            ControlState::Idle,
             crate::chrome::BlockWorld,
             FocusPolicy::Block,
             GlobalZIndex(90),
@@ -463,7 +465,11 @@ mod tests {
         app.update();
         let roots = app
             .world_mut()
-            .query_filtered::<Entity, (With<PickerRoot>, With<crate::chrome::BlockWorld>)>()
+            .query_filtered::<Entity, (
+                With<PickerRoot>,
+                With<crate::chrome::BlockWorld>,
+                With<ControlState>,
+            )>()
             .iter(app.world())
             .count();
         assert_eq!(roots, 1, "popup consumes pointer input");

@@ -32,16 +32,28 @@ fn touch(
     mut rig: Option<ResMut<crate::CameraRig>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut state: Local<MultiTouch>,
+    drag: Option<ResMut<crate::drag::DragState>>,
 ) {
+    if state.held.is_none() && state.pinch_distance.is_none() && !touches.any_just_pressed() {
+        return;
+    }
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
     let mut pressed = touches.iter();
-    if let (Some(first), Some(second)) = (pressed.next(), pressed.next()) {
-        // Cancel any single-finger click when a second finger lands.
-        if state.held.take().is_some() {
-            mouse.release(MouseButton::Left);
+    let pair = (pressed.next(), pressed.next());
+    // A release confirms a drop or aimed action. Losing the gesture to
+    // the OS or to a pinch must discard it without producing that edge.
+    if let Some(id) = state.held {
+        if pair.1.is_some() || touches.just_canceled(id) {
+            state.held = None;
+            mouse.reset(MouseButton::Left);
+            if let Some(mut drag) = drag {
+                *drag = default();
+            }
         }
+    }
+    if let (Some(first), Some(second)) = pair {
         let a = first.position();
         let b = second.position();
         let dist = a.distance(b);
@@ -112,6 +124,62 @@ mod tests {
             RelativeCursorPosition, UiStack, UiSystems, UiTargetCamera,
         },
     };
+
+    #[test]
+    fn desktop_profile_routes_touch_only_events_to_the_primary_pointer() {
+        let mut app = App::new();
+        app.add_plugins((
+            InputPlugin,
+            super::super::plugin(super::super::RenderProfile::full()),
+        ));
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.world_mut().write_message(TouchInput {
+            window,
+            phase: TouchPhase::Started,
+            position: Vec2::splat(80.),
+            id: 1,
+            force: None,
+        });
+        app.update();
+        assert!(app
+            .world()
+            .resource::<ButtonInput<MouseButton>>()
+            .just_pressed(MouseButton::Left));
+    }
+
+    #[test]
+    fn canceled_touches_and_pinches_never_confirm_a_drop_or_aim() {
+        for (id, phase) in [(1, TouchPhase::Canceled), (2, TouchPhase::Started)] {
+            let mut app = App::new();
+            app.add_plugins(InputPlugin);
+            install(&mut app);
+            let window = app
+                .world_mut()
+                .spawn((Window::default(), PrimaryWindow))
+                .id();
+            let event = |id, phase| TouchInput {
+                window,
+                phase,
+                position: Vec2::splat(80.),
+                id,
+                force: None,
+            };
+            app.world_mut().write_message(event(1, TouchPhase::Started));
+            app.update();
+            assert!(app
+                .world()
+                .resource::<ButtonInput<MouseButton>>()
+                .pressed(MouseButton::Left));
+            app.world_mut().write_message(event(id, phase));
+            app.update();
+            let mouse = app.world().resource::<ButtonInput<MouseButton>>();
+            assert!(!mouse.pressed(MouseButton::Left));
+            assert!(!mouse.just_released(MouseButton::Left));
+        }
+    }
 
     #[test]
     fn tablet_taps_reach_ui_focus_in_the_current_frame_at_actual_surface_scale() {

@@ -24,7 +24,6 @@ use std::time::Instant;
 #[cfg(target_os = "android")]
 mod android;
 mod baked;
-#[cfg(any(target_os = "android", test))]
 mod pointer;
 #[cfg(test)]
 mod tests;
@@ -409,6 +408,7 @@ impl Plugin for ProfilePlugin {
         }
         #[cfg(target_os = "android")]
         android::build(app, &profile);
+        pointer::install(app);
         #[cfg(not(target_os = "android"))]
         if profile.scale < 1.0 {
             warn!("A render scale below one is applied on Android only so far");
