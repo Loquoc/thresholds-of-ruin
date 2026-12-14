@@ -1,4 +1,5 @@
 //! Interactive inventory presentation. Browsing stays local; item actions reuse the pack plan.
+use crate::chrome::ControlState;
 use crate::{
     chrome,
     interact::{self, Panel, PanelButton},
@@ -16,12 +17,16 @@ use tor_protocol::{ActorId, BranchId, ItemClass, ItemTarget, StreamContext};
 pub(crate) struct Framing<'w, 's> {
     panel: Res<'w, Panel>,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
-    root:
-        Query<'w, 's, (&'static ComputedNode, &'static GlobalTransform), With<interact::PanelRoot>>,
+    root: Query<
+        'w,
+        's,
+        (&'static ComputedNode, &'static UiGlobalTransform),
+        With<interact::PanelRoot>,
+    >,
     character: Query<
         'w,
         's,
-        (&'static ComputedNode, &'static GlobalTransform),
+        (&'static ComputedNode, &'static UiGlobalTransform),
         With<crate::character::Root>,
     >,
 }
@@ -48,7 +53,7 @@ impl Framing<'_, '_> {
         if node.size().x == 0. {
             return 0.54;
         }
-        let left = transform.translation().x - node.size().x * 0.5;
+        let left = transform.translation.x - node.size().x * 0.5;
         (1. - left / window.physical_width() as f32).clamp(0., 0.95)
     }
 }
@@ -131,7 +136,7 @@ pub(crate) fn controls(
     mut dock: Option<ResMut<crate::dock::DockState>>,
     touch: Option<Res<crate::hud::TouchControls>>,
     mut tap: Local<DoubleTap>,
-    mut buttons: Query<(&Interaction, &Control, &mut BackgroundColor)>,
+    mut buttons: Query<(&ControlState, &Control, &mut BackgroundColor)>,
 ) {
     if !panel.open || game.screen.is_some() {
         return;
@@ -153,14 +158,14 @@ pub(crate) fn controls(
             Control::Search => panel.search_focused,
             _ => false,
         };
-        color.0 = if *interaction == Interaction::None && !active {
+        color.0 = if *interaction == ControlState::Idle && !active {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
 
         // Desktop instant hover inspection + Right-Click quick equip/use!
-        if *interaction == Interaction::Hovered {
+        if *interaction == ControlState::Hovered {
             if let Control::Select(target) = control {
                 if touch.is_none() && panel.browser.selected() != Some(*target) {
                     if let Some(view) = &game.view {
@@ -195,7 +200,7 @@ pub(crate) fn controls(
             }
             continue;
         }
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match control {
@@ -363,7 +368,7 @@ fn quick_use_item(
 }
 
 pub(crate) fn typing(
-    mut events: EventReader<KeyboardInput>,
+    mut events: MessageReader<KeyboardInput>,
     keys: Res<ButtonInput<KeyCode>>,
     game: Res<Game>,
     mut panel: ResMut<Panel>,
@@ -436,7 +441,7 @@ pub(crate) fn typing(
 
 pub(crate) fn control(ui: &mut ChildSpawnerCommands, label: &str, action: Control, active: bool) {
     ui.spawn((
-        Button,
+        ControlState::default(),
         action,
         Node {
             padding: UiRect::axes(Val::Px(12.), Val::Px(6.)),
@@ -445,7 +450,7 @@ pub(crate) fn control(ui: &mut ChildSpawnerCommands, label: &str, action: Contro
             ..default()
         },
         BackgroundColor(if active { chrome::HOT } else { chrome::BUTTON }),
-        BorderColor(chrome::GOLD),
+        BorderColor::all(chrome::GOLD),
     ))
     .with_child((Text::new(label), chrome::text(18., chrome::INK)));
 }
@@ -472,7 +477,7 @@ pub(crate) fn tile(
     selected: bool,
 ) {
     ui.spawn((
-        Button,
+        ControlState::default(),
         Control::Select(id),
         crate::drag::Draggable {
             source: crate::drag::DragSource::PackItem(id),
@@ -480,6 +485,7 @@ pub(crate) fn tile(
             model: icon.1,
         },
         Node {
+            border_radius: BorderRadius::all(Val::Px(3.)),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -494,14 +500,13 @@ pub(crate) fn tile(
         } else {
             chrome::BUTTON
         }),
-        BorderColor(if selected {
+        BorderColor::all(if selected {
             Color::srgb(0.95, 0.78, 0.35)
         } else if equipped {
             Color::srgb(0.45, 0.85, 0.74)
         } else {
             chrome::GOLD
         }),
-        BorderRadius::all(Val::Px(3.)),
     ))
     .with_children(|tile| {
         tile.spawn((
@@ -636,10 +641,7 @@ pub(crate) fn draw(
     ui.spawn((
         Scroll,
         chrome::ScrollArea,
-        ScrollPosition {
-            offset_y: panel.scroll,
-            ..default()
-        },
+        ScrollPosition(Vec2::new(0., panel.scroll)),
         Node {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.,
@@ -720,15 +722,14 @@ pub(crate) fn draw(
                 })
             });
         body.spawn((
-            chrome::frame(),
-            Node {
+            chrome::frame(Node {
                 flex_direction: FlexDirection::Row,
                 padding: UiRect::all(Val::Px(12.)),
                 border: UiRect::all(Val::Px(1.)),
                 column_gap: Val::Px(10.),
                 flex_shrink: 0.,
                 ..default()
-            },
+            }),
         ))
         .with_children(|inspector| {
             inspector
@@ -830,7 +831,7 @@ pub(crate) fn draw(
                             {
                                 inspector
                                     .spawn((
-                                        BorderColor(chrome::GOLD),
+                                        BorderColor::all(chrome::GOLD),
                                         Node {
                                             flex_direction: FlexDirection::Column,
                                             flex_grow: 1.,
@@ -923,7 +924,7 @@ mod tests {
         app.world_mut().spawn((
             bevy::window::PrimaryWindow,
             Window {
-                resolution: bevy::window::WindowResolution::new(1600., 1000.)
+                resolution: bevy::window::WindowResolution::new(1600, 1000)
                     .with_scale_factor_override(1.),
                 ..default()
             },
@@ -934,7 +935,9 @@ mod tests {
                 size: Vec2::new(880., 800.),
                 ..default()
             },
-            GlobalTransform::from_translation(Vec3::new(1160., 400., 0.)),
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(
+                1160., 400.,
+            ))),
         ));
         app.world_mut().spawn((
             interact::PanelRoot,
@@ -942,7 +945,9 @@ mod tests {
                 size: Vec2::new(700., 800.),
                 ..default()
             },
-            GlobalTransform::from_translation(Vec3::new(1250., 400., 0.)),
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(
+                1250., 400.,
+            ))),
         ));
         app.update();
         assert!((app.world().resource::<Measured>().0 - 0.55).abs() < 1e-6);
@@ -1033,7 +1038,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Control::Filter(InventoryFilter::All),
-                Interaction::None,
+                ControlState::Idle,
                 BackgroundColor(chrome::BUTTON),
             ))
             .id();
@@ -1041,7 +1046,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Control::Search,
-                Interaction::None,
+                ControlState::Idle,
                 BackgroundColor(chrome::BUTTON),
             ))
             .id();
@@ -1049,7 +1054,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Control::Close,
-                Interaction::None,
+                ControlState::Idle,
                 BackgroundColor(chrome::BUTTON),
             ))
             .id();
@@ -1098,9 +1103,9 @@ mod tests {
             .init_resource::<crate::CameraRig>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<interact::Hover>()
-            .add_event::<KeyboardInput>()
-            .add_event::<bevy::input::mouse::MouseWheel>()
-            .add_event::<AppExit>()
+            .add_message::<KeyboardInput>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .add_message::<AppExit>()
             .add_systems(
                 Update,
                 (interact::keys, typing, crate::camera::input).chain(),
@@ -1133,7 +1138,7 @@ mod tests {
             }
         }
         app.world_mut()
-            .send_event(event(Key::Character("wq1".into())));
+            .write_message(event(Key::Character("wq1".into())));
         app.update();
         assert_eq!(app.world().resource::<Panel>().browser.query(), "wq1");
         assert_eq!(app.world().resource::<crate::CameraRig>().facing, 0);
@@ -1155,7 +1160,7 @@ mod tests {
             }
         }
         app.world_mut()
-            .send_event(event(Key::Character("f1w".into())));
+            .write_message(event(Key::Character("f1w".into())));
         app.update();
         let panel = app.world().resource::<Panel>();
         assert!(panel.search_focused);
@@ -1169,8 +1174,8 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyW);
         app.world_mut()
-            .send_event(event(Key::Character("w".into())));
-        app.world_mut().send_event(event(Key::Enter));
+            .write_message(event(Key::Character("w".into())));
+        app.world_mut().write_message(event(Key::Enter));
         app.update();
         assert!(!app.world().resource::<Panel>().search_focused);
         assert!(receiver.try_recv().is_err());

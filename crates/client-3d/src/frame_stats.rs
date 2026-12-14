@@ -4,7 +4,7 @@
 //! there), then times every frame for SECS and prints one JSON report of
 //! frame times, animation work, per-pass render times and what was drawn.
 use super::*;
-use bevy::render::{mesh::skinning::SkinnedMesh, view::VisibleEntities};
+use bevy::{camera::visibility::VisibleEntities, mesh::skinning::SkinnedMesh};
 
 pub(crate) mod pipeline;
 
@@ -40,7 +40,7 @@ pub(crate) struct FrameStats {
     hip_bound_reuse_frames: u64,
     cloak_wearer_frames: u64,
     cloak_fit_frames: u64,
-    cloak_reuse_frames: u64,
+    skinned_cloak_frames: u64,
 }
 
 impl FrameStats {
@@ -65,7 +65,7 @@ impl FrameStats {
             hip_bound_reuse_frames: 0,
             cloak_wearer_frames: 0,
             cloak_fit_frames: 0,
-            cloak_reuse_frames: 0,
+            skinned_cloak_frames: 0,
         }
     }
 }
@@ -124,7 +124,7 @@ pub(crate) struct Drawn<'w, 's> {
         's,
         (
             &'static DirectionalLight,
-            &'static bevy::pbr::CascadesVisibleEntities,
+            &'static bevy::camera::visibility::CascadesVisibleEntities,
         ),
     >,
     views: Query<
@@ -159,7 +159,10 @@ impl Drawn<'_, '_> {
         if views.next().is_some() {
             return None;
         }
-        let mut keys = self.keys.iter().filter(|(light, _)| light.shadows_enabled);
+        let mut keys = self
+            .keys
+            .iter()
+            .filter(|(light, _)| light.shadow_maps_enabled);
         let (_, visible) = keys.next()?;
         if keys.next().is_some() {
             return None;
@@ -253,7 +256,7 @@ pub(crate) fn frame_stats(
     timings: Timings,
     drawn: Drawn,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let Some(mut stats) = stats else {
         return;
@@ -303,7 +306,7 @@ pub(crate) fn frame_stats(
             stats.hip_bound_reuse_frames += motion.hip_bound_reuses as u64;
             stats.cloak_wearer_frames += motion.cloak_wearers as u64;
             stats.cloak_fit_frames += motion.cloak_fits as u64;
-            stats.cloak_reuse_frames += motion.cloak_reuses as u64;
+            stats.skinned_cloak_frames += motion.skinned_cloaks as u64;
         }
         return;
     }
@@ -339,7 +342,7 @@ pub(crate) fn frame_stats(
             "directional_casters": drawn.directional_casters(),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),
-            "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadows_enabled).count(),
+            "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadow_maps_enabled).count(),
             "posed_rigs": stats.rigs,
             "hip_wearer_frames": stats.hip_wearer_frames,
             "hip_fit_frames": stats.hip_fit_frames,
@@ -347,7 +350,7 @@ pub(crate) fn frame_stats(
             "hip_bound_reuse_frames": stats.hip_bound_reuse_frames,
             "cloak_wearer_frames": stats.cloak_wearer_frames,
             "cloak_fit_frames": stats.cloak_fit_frames,
-            "cloak_reuse_frames": stats.cloak_reuse_frames,
+            "skinned_cloak_frames": stats.skinned_cloak_frames,
             "motion_ms_per_frame": {
                 "pose": per_frame(stats.motion_ms)[0], "robes": per_frame(stats.motion_ms)[1],
                 "drapes": per_frame(stats.motion_ms)[2], "hair": per_frame(stats.motion_ms)[3],
@@ -397,8 +400,8 @@ mod tests {
 
     #[test]
     fn directional_stats_exclude_loose_meshes_and_unrelated_views() {
+        use bevy::camera::visibility::{CascadesVisibleEntities, VisibleMeshEntities};
         use bevy::ecs::system::RunSystemOnce;
-        use bevy::pbr::{CascadesVisibleEntities, VisibleMeshEntities};
         let mut world = World::new();
         let view = camera(&mut world, &[], true);
         let inactive = camera(&mut world, &[], false);
@@ -422,7 +425,7 @@ mod tests {
         let key = world
             .spawn((
                 DirectionalLight {
-                    shadows_enabled: true,
+                    shadow_maps_enabled: true,
                     ..default()
                 },
                 cascades,
@@ -433,7 +436,7 @@ mod tests {
         world
             .get_mut::<DirectionalLight>(key)
             .unwrap()
-            .shadows_enabled = false;
+            .shadow_maps_enabled = false;
         assert_eq!(world.run_system_once(read).unwrap(), None);
     }
 
@@ -510,13 +513,21 @@ mod tests {
             .id();
         let held_prop = world.spawn((Mesh3d::default(), ChildOf(loose_only))).id();
         let label = world.spawn(ChildOf(loose_only)).id();
-        let offscreen_part = world.spawn((Mesh3d::default(), ChildOf(offscreen))).id();
+        // This isolated App has no visibility plugin to register mesh requirements.
+        let offscreen_part = world
+            .spawn((
+                Mesh3d::default(),
+                ViewVisibility::HIDDEN,
+                ChildOf(offscreen),
+            ))
+            .id();
+        use bevy::camera::visibility::SetViewVisibility;
         // Global visibility can come from another camera or a shadow view.
         world
             .entity_mut(offscreen_part)
             .get_mut::<ViewVisibility>()
             .unwrap()
-            .set();
+            .set_visible();
         camera(
             world,
             &[part, other_part, b, loose, ring, prop, held_prop, label],
@@ -630,7 +641,7 @@ mod tests {
         use std::time::Duration;
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_event::<AppExit>()
+            .add_message::<AppExit>()
             .init_resource::<Game>()
             .init_resource::<bevy::diagnostic::DiagnosticsStore>()
             .insert_resource(FrameStats::new(100.0))
@@ -645,7 +656,7 @@ mod tests {
         let parent = app.world_mut().spawn_empty().id();
         let mut state = SystemState::<Commands>::new(app.world_mut());
         creatures::loading::request(
-            &mut state.get_mut(app.world_mut()),
+            &mut state.get_mut(app.world_mut()).unwrap(),
             &mut library,
             &mut meshes,
             parent,

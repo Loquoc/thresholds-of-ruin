@@ -10,21 +10,22 @@ use crate::{
 };
 use bevy::{
     app::ScheduleRunnerPlugin,
+    asset::RenderAssetUsages,
+    camera::RenderTarget,
     ecs::schedule::ScheduleLabel,
     prelude::*,
     render::{
-        camera::RenderTarget,
         mesh::RenderMesh,
-        render_asset::{RenderAssetUsages, RenderAssets},
+        render_asset::RenderAssets,
         render_resource::{
             CachedPipelineState, Extent3d, PipelineCache, TextureDimension, TextureFormat,
             TextureUsages,
         },
         renderer::RenderAdapterInfo,
         view::screenshot::{Screenshot, ScreenshotCaptured},
-        Render, RenderApp, RenderSet,
+        Render, RenderApp, RenderSystems,
     },
-    time::TimeSystem,
+    time::TimeSystems,
     window::{ExitCondition, WindowResolution},
     winit::WinitPlugin,
 };
@@ -150,7 +151,7 @@ fn review_window(viewport: [u32; 2], offscreen: bool) -> WindowPlugin {
         WindowPlugin {
             primary_window: Some(Window {
                 title: "Procedural model script review".into(),
-                resolution: WindowResolution::new(viewport[0] as f32, viewport[1] as f32)
+                resolution: WindowResolution::new(viewport[0], viewport[1])
                     .with_scale_factor_override(1.0),
                 ..default()
             }),
@@ -206,11 +207,9 @@ fn run(path: &Path, output: &Path, offscreen: bool) -> Result<(), crate::Error> 
     } else {
         app.add_plugins(plugins);
     }
-    app.add_plugins(bevy::pbr::MaterialPlugin::<crate::cave::CaveMaterial>::default());
-    app.add_plugins(crate::surface::ModelMaterialPlugin);
-    bevy::asset::load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
+    app.add_plugins(crate::surface::ProceduralMaterialPlugin);
     app.insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
-        .insert_resource(AmbientLight {
+        .insert_resource(GlobalAmbientLight {
             color: Color::WHITE,
             brightness: 180.0,
             ..default()
@@ -231,7 +230,7 @@ fn run(path: &Path, output: &Path, offscreen: bool) -> Result<(), crate::Error> 
             error: None,
         })
         .add_systems(Startup, (crate::chrome::setup, setup).chain())
-        .add_systems(First, clock.after(TimeSystem))
+        .add_systems(First, clock.after(TimeSystems))
         .add_systems(
             Update,
             (
@@ -248,19 +247,19 @@ fn run(path: &Path, output: &Path, offscreen: bool) -> Result<(), crate::Error> 
         .add_systems(
             PostUpdate,
             ground_labels
-                .after(bevy::render::camera::CameraUpdateSystem)
-                .before(bevy::ui::UiSystem::Prepare),
+                .after(bevy::camera::CameraUpdateSystems)
+                .before(bevy::ui::UiSystems::Prepare),
         )
         .add_systems(
             PostUpdate,
             crate::scene::prefer_disclosed_weapon
-                .before(bevy::render::view::VisibilitySystems::VisibilityPropagate),
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         )
         .add_systems(Last, (track_drawn_meshes, capture).chain());
     configure_animation(&mut app);
     app.sub_app_mut(RenderApp)
         .insert_resource(readiness)
-        .add_systems(Render, renderer_ready.in_set(RenderSet::Cleanup));
+        .add_systems(Render, renderer_ready.in_set(RenderSystems::Cleanup));
     let exit = app.run();
     let mut final_manifest: Value =
         serde_json::from_slice(&std::fs::read(output.join("manifest.json"))?)?;
@@ -469,7 +468,7 @@ fn setup(
         commands.spawn((
             DirectionalLight {
                 illuminance: 8000.0,
-                shadows_enabled: true,
+                shadow_maps_enabled: true,
                 ..default()
             },
             Transform::from_xyz(3.0, 5.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -485,10 +484,7 @@ fn setup(
     commands.spawn((
         ReviewCamera,
         bevy::ui::IsDefaultUiCamera,
-        Camera {
-            target,
-            ..default()
-        },
+        target,
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
         Transform::from_xyz(0.0, 1.5, 4.0).looking_at(Vec3::Y * 0.5, Vec3::Y),
@@ -820,9 +816,9 @@ fn capture(
     mut camera: Query<(&mut Transform, &mut Projection), With<ReviewCamera>>,
     actors: Query<(&ActorState, &Anim, &Transform, &Rig, &Children), Without<ReviewCamera>>,
     joints: Query<&GlobalTransform>,
-    skins: Query<(&Mesh3d, &bevy::render::mesh::skinning::SkinnedMesh)>,
+    skins: Query<(&Mesh3d, &bevy::mesh::skinning::SkinnedMesh)>,
     meshes: Res<Assets<Mesh>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     if run.phase == Phase::Finished {
         return;
@@ -903,7 +899,7 @@ fn capture(
         "cloth_contact":cloth_contact_report(rig.cloth_contact_workloads(), rig.cloth_contact_fallbacks(),rig.cloth_contact_diagnostics(&meshes,&skins,&joints)),
         "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR].into_iter().filter_map(|joint| {
             let entity=rig.joint(joint)?;
-            let matrix=joints.get(entity).ok()?.compute_matrix().to_cols_array();
+            let matrix=joints.get(entity).ok()?.to_matrix().to_cols_array();
             Some((format!("{joint:?}"),json!(matrix)))
         }).collect::<serde_json::Map<String,Value>>()),
         "action":anim.action.map(|(a,t)|json!({"name":format!("{a:?}"),"phase":t}))
@@ -925,9 +921,9 @@ fn capture(
         None => Screenshot::primary_window(),
     };
     commands.spawn(screenshot).observe(
-        move |trigger: Trigger<ScreenshotCaptured>, mut run: ResMut<Run>| {
+        move |trigger: On<ScreenshotCaptured>, mut run: ResMut<Run>| {
             let result = (|| -> Result<Value, crate::Error> {
-                let image = trigger.event().0.clone().try_into_dynamic()?;
+                let image = trigger.event().image.clone().try_into_dynamic()?;
                 let temporary = output.join(format!("{}.pending.png", shot.name));
                 let path = output.join(format!("{}.png", shot.name));
                 image.save(&temporary)?;

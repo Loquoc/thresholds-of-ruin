@@ -1,6 +1,6 @@
 //! Mesh contracts for the visible eye and its attachment to the sculpted head.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::{BTreeMap, VecDeque};
 
 const IRIS: Vec3 = Vec3::new(0.12, 0.43, 0.69);
@@ -42,8 +42,8 @@ fn emit(parts: Parts) -> Vec<Triangle> {
     let mut meshes = Assets::<Mesh>::default();
     let model = parts.finish(&mut meshes, &materials);
     let mut result = Vec::new();
-    for (handle, material) in model.0 {
-        let mesh = meshes.get(&handle).unwrap();
+    for part in &model.parts {
+        let mesh = meshes.get(&part.mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -64,7 +64,7 @@ fn emit(parts: Parts) -> Vec<Triangle> {
             result.push(Triangle {
                 p,
                 color: Vec3::from_array(colors[tri[0]][..3].try_into().unwrap()),
-                glow: material.id() == glow,
+                glow: part.material.id() == glow,
             });
         }
     }

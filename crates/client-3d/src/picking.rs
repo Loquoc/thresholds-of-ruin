@@ -1,9 +1,9 @@
 //! Mouse selection in the same disclosed 3D cells that the scene renders.
 use crate::{ivec, stand};
 use bevy::{
-    math::bounding::{Aabb3d, RayCast3d},
+    camera::primitives::Aabb,
     prelude::*,
-    render::primitives::Aabb,
+    shape::{Aabb3d, RayCast3d},
 };
 use tor_client_3d_model::{known_cells, Focus, View};
 use tor_protocol::Position;
@@ -273,7 +273,10 @@ mod tests {
                 mesh.insert(LooseBounds);
             }
             let mut state = SystemState::<Models>::new(&mut world);
-            state.get(&world).select(ray, &view, IVec3::ZERO, true)
+            state
+                .get(&world)
+                .unwrap()
+                .select(ray, &view, IVec3::ZERO, true)
         };
         assert!(
             matches!(pick(false), Some(Focus::Cell(cell)) if cell == at),

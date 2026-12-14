@@ -875,7 +875,6 @@ fn build_cells(
                                     color: light_color,
                                     intensity: 6_000.0,
                                     range: 4.0,
-                                    shadows_enabled: false,
                                     ..default()
                                 },
                                 Transform::from_xyz(0.0, 1.7, 0.4),
@@ -911,7 +910,6 @@ fn build_cells(
                                 color: light_color,
                                 intensity: 3_500.0,
                                 range: 3.2,
-                                shadows_enabled: false,
                                 ..default()
                             },
                             Transform::from_xyz(0.0, 0.95, 0.45),
@@ -936,7 +934,6 @@ fn build_cells(
                                 color: light_color,
                                 intensity: 5_000.0,
                                 range: 3.5,
-                                shadows_enabled: false,
                                 ..default()
                             },
                             Transform::from_xyz(0.0, 0.25, 0.05),
@@ -1024,7 +1021,6 @@ fn rebuild_chunks(
                             intensity: 9_000.0,
                             range: 4.5,
                             radius: 0.15,
-                            shadows_enabled: false,
                             ..default()
                         },
                         Transform::from_translation(at),
@@ -1290,9 +1286,9 @@ fn build_actors(
             .spawn((
                 Label,
                 Text::new(name.clone()),
-                TextLayout::new_with_no_wrap(),
+                TextLayout::no_wrap(),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(label_color(actor.hostile)),
@@ -2113,7 +2109,7 @@ pub(super) fn studio_lights_with_cascades(commands: &mut Commands, num_cascades:
             DirectionalLight {
                 color,
                 illuminance: lux,
-                shadows_enabled: shadows,
+                shadow_maps_enabled: shadows,
                 ..default()
             },
             Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
@@ -2122,7 +2118,7 @@ pub(super) fn studio_lights_with_cascades(commands: &mut Commands, num_cascades:
             // Spend shadow resolution on the playable room and cast, rather
             // than the engine's 150-unit outdoor default range.
             light.insert(
-                bevy::pbr::CascadeShadowConfigBuilder {
+                bevy::light::CascadeShadowConfigBuilder {
                     num_cascades,
                     first_cascade_far_bound: 12.0,
                     maximum_distance: 48.0,
@@ -2372,7 +2368,7 @@ mod residency_tests {
             mut generics,
             mut bodies,
             mut actor_states,
-        ) = state.get_mut(world);
+        ) = state.get_mut(world).unwrap();
         align(&mut commands, &mut game, view);
         generics.set_palette(&view.palette_creatures);
         build_actors(

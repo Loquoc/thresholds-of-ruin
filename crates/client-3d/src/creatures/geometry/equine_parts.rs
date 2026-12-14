@@ -42,7 +42,7 @@ pub(super) fn hoof(b: &mut Builder, color: Vec3) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use std::collections::BTreeMap;
 
     fn emitted() -> Vec<([Vec3; 3], [Vec3; 3])> {

@@ -1,13 +1,11 @@
 //! A live equipment portrait reuses the displayed actor's existing rig and meshes.
+use crate::chrome::ControlState;
 use crate::{chrome, interact::Panel, ActorBody, Game, HostileRing};
 use bevy::{
+    asset::RenderAssetUsages,
+    camera::{primitives::Aabb, visibility::RenderLayers},
     prelude::*,
-    render::{
-        primitives::Aabb,
-        render_asset::RenderAssetUsages,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
-        view::RenderLayers,
-    },
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -112,11 +110,11 @@ pub(crate) fn setup(
         PortraitCamera,
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
+        bevy::camera::Hdr,
+        bevy::camera::RenderTarget::Image(image.clone().into()),
         Camera {
             order: -1,
             is_active: false,
-            hdr: true,
-            target: image.clone().into(),
             clear_color: Color::srgb(0.018, 0.021, 0.025).into(),
             ..default()
         },
@@ -125,7 +123,7 @@ pub(crate) fn setup(
             aspect_ratio: 2. / 3.,
             ..default()
         }),
-        bevy::core_pipeline::tonemapping::Tonemapping::TonyMcMapface,
+        bevy::render::view::Tonemapping::TonyMcMapface,
         RenderLayers::layer(LAYER),
         Transform::default(),
     ));
@@ -133,11 +131,10 @@ pub(crate) fn setup(
         .spawn((
             Root,
             chrome::BlockWorld,
-            Interaction::default(),
-            chrome::frame(),
+            ControlState::default(),
             GlobalZIndex(4),
             Visibility::Hidden,
-            Node {
+            chrome::frame(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(16.),
                 top: Val::Px(16.),
@@ -149,7 +146,7 @@ pub(crate) fn setup(
                 row_gap: Val::Px(8.),
                 overflow: Overflow::clip(),
                 ..default()
-            },
+            }),
         ))
         .with_children(|ui| {
             ui.spawn((
@@ -207,10 +204,10 @@ pub(crate) fn setup(
                 ] {
                     buttons
                         .spawn((
-                            Button,
+                            ControlState::default(),
                             control,
                             BackgroundColor(chrome::BUTTON),
-                            BorderColor(chrome::GOLD),
+                            BorderColor::all(chrome::GOLD),
                             Node {
                                 padding: UiRect::axes(Val::Px(10.), Val::Px(6.)),
                                 border: UiRect::all(Val::Px(1.)),
@@ -238,7 +235,7 @@ pub(crate) fn controls(
     mut panel: ResMut<Panel>,
     keys: Res<ButtonInput<KeyCode>>,
     mut portrait: ResMut<Portrait>,
-    mut buttons: Query<(&Interaction, &Control, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Control, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     if !wanted(&game, &panel) {
         return;
@@ -262,12 +259,12 @@ pub(crate) fn controls(
         }
     }
     for (interaction, control, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
-        if *interaction == Interaction::Pressed {
+        if *interaction == ControlState::Pressed {
             action = Some(*control);
             if !character {
                 panel.search_focused = false;
@@ -333,7 +330,7 @@ mod tests {
         app.world_mut().resource_mut::<Panel>().search_focused = true;
         app.world_mut().spawn((
             Control::Front,
-            Interaction::Pressed,
+            ControlState::Pressed,
             BackgroundColor(chrome::BUTTON),
         ));
         app.update();
@@ -372,8 +369,8 @@ mod tests {
             let high = low + size;
             for yaw in [0.35, 3.] {
                 let camera = pose(base, size.y, yaw, 0.6, Some((low, high)));
-                let matrix =
-                    Mat4::perspective_rh(FOV, 0.6, 0.1, 1000.) * camera.compute_matrix().inverse();
+                let matrix = bevy::math::proj::perspective(FOV, 0.6, 0.1, 1000.)
+                    * camera.to_matrix().inverse();
                 for x in [low.x, high.x] {
                     for y in [low.y, high.y] {
                         for z in [low.z, high.z] {
@@ -415,7 +412,7 @@ mod tests {
         let mut app = App::new();
         let owner = app.world_mut().spawn_empty().id();
         let outside = app.world_mut().spawn_empty().id();
-        let mesh: Handle<Mesh> = bevy::asset::weak_handle!("68a6b921-7843-4b25-a0df-5beaaeb1b399");
+        let mesh: Handle<Mesh> = bevy::asset::uuid_handle!("68a6b921-7843-4b25-a0df-5beaaeb1b399");
         let first = app
             .world_mut()
             .spawn((Mesh3d(mesh.clone()), ChildOf(owner)))
@@ -567,7 +564,7 @@ mod tests {
         assert_eq!(app.world().resource::<Portrait>().turn, turn);
         app.world_mut().spawn((
             Control::Front,
-            Interaction::Pressed,
+            ControlState::Pressed,
             BackgroundColor(chrome::BUTTON),
         ));
         app.update();
@@ -802,7 +799,7 @@ pub(crate) fn update(
     if portrait.active {
         let size = texture_size(size);
         if size != portrait.size {
-            if let Some(image) = images.get_mut(&portrait.image) {
+            if let Some(mut image) = images.get_mut(&portrait.image) {
                 image.resize(Extent3d {
                     width: size.x,
                     height: size.y,

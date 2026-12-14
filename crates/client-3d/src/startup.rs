@@ -271,12 +271,12 @@ impl Presented {
 pub(crate) struct PresentationPlugin;
 impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
-        use bevy::render::{Render, RenderApp, RenderSet};
+        use bevy::render::{Render, RenderApp, RenderSystems};
         let presented = Presented::default();
         app.insert_resource(presented.clone());
         app.sub_app_mut(RenderApp)
             .insert_resource(presented)
-            .add_systems(Render, record_frame.in_set(RenderSet::Cleanup));
+            .add_systems(Render, record_frame.in_set(RenderSystems::Cleanup));
     }
 }
 fn record_frame(frame: Res<Presented>) {
@@ -351,7 +351,7 @@ pub(crate) fn tick(
     frames: Res<Presented>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     pending: Query<(), With<creatures::loading::PendingModel>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     if splash.cancelled() {
         exit.write(AppExit::Success);

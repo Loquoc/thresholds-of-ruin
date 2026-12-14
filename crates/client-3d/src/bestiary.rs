@@ -10,14 +10,12 @@ use crate::{
     Diagnostics, FOG,
 };
 use bevy::{
-    asset::load_internal_asset,
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
-    pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    camera::primitives::Aabb,
+    pbr::{DistanceFog, FogFalloff},
+    post_process::bloom::Bloom,
     prelude::*,
-    render::{
-        primitives::Aabb,
-        view::screenshot::{save_to_disk, Screenshot},
-    },
+    render::view::screenshot::{save_to_disk, Screenshot},
+    render::view::Tonemapping,
     window::WindowResolution,
 };
 use std::collections::{HashMap, HashSet};
@@ -323,17 +321,16 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
     app.add_plugins(crate::graphics::plugins().set(WindowPlugin {
         primary_window: Some(Window {
             title: "Thresholds of Ruin \u{2014} bestiary".into(),
-            resolution: WindowResolution::new(1600., 1000.),
+            resolution: WindowResolution::new(1600, 1000),
             ..default()
         }),
         ..default()
     }))
     .add_plugins(crate::review_clock::ReviewClockPlugin)
     .add_plugins(crate::startup::PresentationPlugin)
-    .add_plugins(MaterialPlugin::<CaveMaterial>::default())
-    .add_plugins(crate::surface::ModelMaterialPlugin)
+    .add_plugins(crate::surface::ProceduralMaterialPlugin)
     .insert_resource(ClearColor(FOG))
-    .insert_resource(AmbientLight {
+    .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.5, 0.6, 0.85),
         brightness: 110.0,
         ..default()
@@ -379,13 +376,11 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
             .before(crate::surface::upgrade_model_materials),
     )
     .add_systems(Last, crate::props::maintain_cache);
-    load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
     app.add_plugins(crate::render_profile::plugin(profile));
-    if app.world().resource::<Diagnostics>().lineups {
-        prepare_first_shadows(&mut app);
-        if std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1") {
-            timing::install(&mut app);
-        }
+    if app.world().resource::<Diagnostics>().lineups
+        && std::env::var("TOR_LINEUP_TIMING").as_deref() == Ok("1")
+    {
+        timing::install(&mut app);
     }
     let exit = app.run();
     if let Some(worker) = worker {
@@ -395,29 +390,6 @@ pub fn run(diagnostics: Diagnostics) -> Result<(), crate::Error> {
         return Err("Bestiary exited with an error".into());
     }
     Ok(())
-}
-
-/// Bevy 0.16 checks shadow pipeline keys in PrepareAssets, before new light
-/// views exist. Refresh keys when the views are added so the first pose
-/// already has shadows and the next pose need not wait for their shaders.
-fn prepare_first_shadows(app: &mut App) {
-    use bevy::{
-        ecs::schedule::common_conditions::any_match_filter,
-        pbr::{
-            check_views_lights_need_specialization, prepare_lights, specialize_shadows, ShadowView,
-        },
-        render::{Render, RenderApp, RenderSet},
-    };
-    app.sub_app_mut(RenderApp).add_systems(
-        Render,
-        check_views_lights_need_specialization
-            .in_set(RenderSet::ManageViews)
-            .after(prepare_lights)
-            .before(specialize_shadows::<StandardMaterial>)
-            .before(specialize_shadows::<crate::surface::ModelMaterial>)
-            .before(specialize_shadows::<CaveMaterial>)
-            .run_if(any_match_filter::<Added<ShadowView>>),
-    );
 }
 
 fn spot(row: usize, i: usize) -> Vec3 {
@@ -689,7 +661,7 @@ fn setup(
                 Caption(home + Vec3::new(0.0, 0.0, 0.7), name.to_string(), row),
                 Text::new(*name),
                 TextFont {
-                    font_size: 13.0,
+                    font_size: bevy::text::FontSize::Px(13.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -700,26 +672,13 @@ fn setup(
             ));
         }
     }
-    for x in [1.0, 7.0, 13.0] {
-        for z in [1.8, 6.0, 10.5, 15.0] {
-            commands.spawn((
-                PointLight {
-                    color: Color::srgb(1.0, 0.75, 0.48),
-                    intensity: 45_000.0,
-                    range: 12.0,
-                    shadows_enabled: z < 2.0,
-                    ..default()
-                },
-                Transform::from_xyz(x, 2.2, z),
-            ));
-        }
-    }
+    stage_lights(&mut commands, diagnostics.lineups);
     commands.spawn((
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
+        bevy::camera::Hdr,
         Camera {
             is_active: !diagnostics.lineups,
-            hdr: true,
             ..default()
         },
         Tonemapping::TonyMcMapface,
@@ -745,6 +704,26 @@ fn setup(
     }
 }
 
+/// Keep the warm fill for every camera. The directional key already casts
+/// shadows across the lineup. Three more shadowed point lights would render
+/// the same actors into eighteen cube faces every frame.
+fn stage_lights(commands: &mut Commands, lineup: bool) {
+    for x in [1.0, 7.0, 13.0] {
+        for z in [1.8, 6.0, 10.5, 15.0] {
+            commands.spawn((
+                PointLight {
+                    color: Color::srgb(1.0, 0.75, 0.48),
+                    intensity: 45_000.0,
+                    range: 12.0,
+                    shadow_maps_enabled: !lineup && z < 2.0,
+                    ..default()
+                },
+                Transform::from_xyz(x, 2.2, z),
+            ));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn direct(
     mut commands: Commands,
@@ -755,7 +734,7 @@ fn direct(
     diagnostics: Res<Diagnostics>,
     mut actors: Query<(&Pacer, &mut Anim, &mut Transform, &mut Visibility)>,
     pending: Query<(), With<Screenshot>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     if diagnostics.lineups {
         return;
@@ -1133,7 +1112,7 @@ fn lineup(
     children: Query<&Children>,
     parts: Query<(&GlobalTransform, &Aabb)>,
     pending: Query<(), With<Screenshot>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     mut cave_materials: ResMut<Assets<CaveMaterial>>,
 ) {
     if !diagnostics.lineups {

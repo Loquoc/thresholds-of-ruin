@@ -721,7 +721,7 @@ fn native_helm_rim(b: &mut Builder, shell: &Builder) {
 #[cfg(test)]
 mod wearer_hair_tests {
     use super::*;
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     fn hair_faces(
         model: CreatureModel,
@@ -780,7 +780,7 @@ mod wearer_hair_tests {
         let pigment = Color::srgb(r, g, b).to_linear();
         let pigment = Vec3::new(pigment.red, pigment.green, pigment.blue);
         let part = head.finish(&mut meshes, &materials);
-        let mesh = meshes.get(&part.0[0].0).unwrap();
+        let mesh = meshes.get(&part.parts[0].mesh).unwrap();
         let Some(VertexAttributeValues::Float32x4(paint)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
         else {
             panic!("head mesh must retain painted vertices");
@@ -1034,7 +1034,7 @@ mod study_hood_tests {
         let base_model = base.finish(&mut meshes, &materials);
         let bound_model = bound.finish(&mut meshes, &materials);
         fn colors(mesh: &Mesh) -> &[[f32; 4]] {
-            use bevy::render::mesh::VertexAttributeValues;
+            use bevy::mesh::VertexAttributeValues;
             let Some(VertexAttributeValues::Float32x4(paint)) =
                 mesh.attribute(Mesh::ATTRIBUTE_COLOR)
             else {
@@ -1042,8 +1042,8 @@ mod study_hood_tests {
             };
             paint
         }
-        let base_paint = colors(meshes.get(&base_model.0[0].0).unwrap());
-        let bound_paint = colors(meshes.get(&bound_model.0[0].0).unwrap());
+        let base_paint = colors(meshes.get(&base_model.parts[0].mesh).unwrap());
+        let bound_paint = colors(meshes.get(&bound_model.parts[0].mesh).unwrap());
         assert_ne!(
             base_paint, bound_paint,
             "the fitted binding still colors the cloth"
@@ -1052,7 +1052,7 @@ mod study_hood_tests {
 
     #[test]
     fn equipped_hood_locks_emerge_below_the_outer_brow() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         let mut look = Look::with_choice(
             CreatureModel::RedMage,
             22,
@@ -1082,7 +1082,7 @@ mod study_hood_tests {
         let mut materials = Assets::<StandardMaterial>::default();
         let materials = crate::props::PropMaterials::new(&mut materials);
         let head = head.finish(&mut meshes, &materials);
-        let mesh = meshes.get(&head.0[0].0).unwrap();
+        let mesh = meshes.get(&head.parts[0].mesh).unwrap();
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -1147,9 +1147,9 @@ mod earring_tests {
             &crate::props::PropMaterials::new(&mut materials),
         );
         model
-            .0
+            .parts
             .iter()
-            .map(|(mesh, _)| meshes.get(mesh).unwrap().indices().unwrap().len())
+            .map(|part| meshes.get(&part.mesh).unwrap().indices().unwrap().len())
             .sum()
     }
 

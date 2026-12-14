@@ -1,6 +1,6 @@
 //! Standing attachment regression against emitted meshes, not fitter samples.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::HashSet;
 
 fn mesh_triangles(mesh: &Mesh, frame: Affine3A) -> Vec<[Vec3; 3]> {
@@ -121,7 +121,7 @@ fn check_native_orc_loincloth(mode: ClothCheck) {
                 .iter()
                 .find(|(key, _)| key.ends_with("/loincloth"))
                 .expect("native Orc cached loincloth");
-            let loin_ids: HashSet<_> = loin.1 .0.iter().map(|(h, _)| h.id()).collect();
+            let loin_ids: HashSet<_> = loin.1.parts.iter().map(|part| part.mesh.id()).collect();
             let drape = rig
                 .drapes
                 .iter()
@@ -156,11 +156,11 @@ fn check_native_orc_loincloth(mode: ClothCheck) {
                 );
                 let material = &loin
                     .1
-                     .0
+                    .parts
                     .iter()
-                    .find(|(h, _)| h.id() == handle.0.id())
+                    .find(|part| part.mesh.id() == handle.0.id())
                     .unwrap()
-                    .1;
+                    .material;
                 if material == library.materials.metal() {
                     ring.extend(triangles);
                 } else {
@@ -217,7 +217,10 @@ fn check_native_orc_loincloth(mode: ClothCheck) {
                             continue;
                         };
                         let Some((key, _)) = models.iter().find(|(_, model)| {
-                            model.0.iter().any(|(h, _)| h.id() == handle.0.id())
+                            model
+                                .parts
+                                .iter()
+                                .any(|part| part.mesh.id() == handle.0.id())
                         }) else {
                             continue;
                         };
@@ -351,10 +354,12 @@ fn check_native_orc_loincloth(mode: ClothCheck) {
                     let Some(handle) = world.get::<Mesh3d>(child) else {
                         continue;
                     };
-                    let Some((key, _)) = models
-                        .iter()
-                        .find(|(_, model)| model.0.iter().any(|(h, _)| h.id() == handle.0.id()))
-                    else {
+                    let Some((key, _)) = models.iter().find(|(_, model)| {
+                        model
+                            .parts
+                            .iter()
+                            .any(|part| part.mesh.id() == handle.0.id())
+                    }) else {
                         continue;
                     };
                     let part = key.rsplit('/').next().unwrap();
@@ -558,15 +563,15 @@ fn assert_folded_cloth(
 ) {
     let (original, original_meshes) = finish_parts(original_cloth(look));
     let reference: Vec<_> = original
-        .0
+        .parts
         .iter()
-        .flat_map(|(h, _)| colored_triangles(original_meshes.get(h).unwrap()))
+        .flat_map(|part| colored_triangles(original_meshes.get(&part.mesh).unwrap()))
         .collect();
     let fitted: Vec<_> = actual
-        .0
+        .parts
         .iter()
-        .filter(|(_, m)| m != library.materials.metal())
-        .flat_map(|(h, _)| colored_triangles(meshes.get(h).unwrap()))
+        .filter(|part| &part.material != library.materials.metal())
+        .flat_map(|part| colored_triangles(meshes.get(&part.mesh).unwrap()))
         .collect();
     let pigments: HashSet<_> = reference.iter().map(|(_, c)| *c).collect();
     assert_eq!(
@@ -663,7 +668,10 @@ fn assert_rigid_ring(actual: &[[Vec3; 3]]) {
     let mut p = Parts::default();
     p.metal.torus(Vec3::ZERO, Vec3::Z, 0.035, 0.01, 14, 4, GILT);
     let (reference, meshes) = finish_parts(p);
-    let expected = mesh_triangles(meshes.get(&reference.0[0].0).unwrap(), Affine3A::IDENTITY);
+    let expected = mesh_triangles(
+        meshes.get(&reference.parts[0].mesh).unwrap(),
+        Affine3A::IDENTITY,
+    );
     assert_eq!(actual.len(), expected.len(), "unchanged ring tessellation");
     // Sorted all-pairs distances are independent of translation, tilt, vertex
     // order and winding. They detect both tube and major-radius deformation.
@@ -703,9 +711,9 @@ fn assert_original_belt(look: &Look, world: &World, rig: &Rig, meshes: &Assets<M
     let (expected, expected_meshes) = finish_parts(p);
     let expected_frame = Affine3A::from_scale(storybook_part(Plan::Biped, J::Hips));
     let expected: Vec<_> = expected
-        .0
+        .parts
         .iter()
-        .flat_map(|(h, _)| mesh_triangles(expected_meshes.get(h).unwrap(), expected_frame))
+        .flat_map(|part| mesh_triangles(expected_meshes.get(&part.mesh).unwrap(), expected_frame))
         .collect();
     let hips = rig.joint(J::Hips).unwrap();
     let inverse = frame(world, hips).inverse();
@@ -788,11 +796,16 @@ fn native_orc_warm_loincloth_reuses_shared_meshes_without_mutation() {
         .iter()
         .find(|(key, _)| key.ends_with("/loincloth"))
         .unwrap();
-    let handles: HashSet<_> = model.0.iter().map(|(h, _)| h.id()).collect();
+    let handles: HashSet<_> = model.parts.iter().map(|part| part.mesh.id()).collect();
     let snapshot: Vec<_> = model
-        .0
+        .parts
         .iter()
-        .map(|(h, _)| (h.clone(), format!("{:?}", meshes.get(h).unwrap())))
+        .map(|part| {
+            (
+                part.mesh.clone(),
+                format!("{:?}", meshes.get(&part.mesh).unwrap()),
+            )
+        })
         .collect();
     let count = meshes.len();
     let parent = world.spawn(Transform::default()).id();
@@ -885,16 +898,16 @@ fn native_troll_apron_clears_actual_lower_garments() {
                 };
                 let Some((key, model)) = models
                     .iter()
-                    .find(|(_, m)| m.0.iter().any(|(h, _)| h.id() == handle.0.id()))
+                    .find(|(_, m)| m.parts.iter().any(|part| part.mesh.id() == handle.0.id()))
                 else {
                     continue;
                 };
                 let material = &model
-                    .0
+                    .parts
                     .iter()
-                    .find(|(h, _)| h.id() == handle.0.id())
+                    .find(|part| part.mesh.id() == handle.0.id())
                     .unwrap()
-                    .1;
+                    .material;
                 let part = key.rsplit('/').next().unwrap();
                 let triangles = mesh_triangles(
                     meshes.get(&handle.0).unwrap(),
@@ -972,16 +985,16 @@ fn fitted_troll_apron_keeps_lower_layer_clearance_during_motion() {
                     };
                     let Some((key, model)) = models
                         .iter()
-                        .find(|(_, m)| m.0.iter().any(|(h, _)| h.id() == handle.0.id()))
+                        .find(|(_, m)| m.parts.iter().any(|part| part.mesh.id() == handle.0.id()))
                     else {
                         continue;
                     };
                     let material = &model
-                        .0
+                        .parts
                         .iter()
-                        .find(|(h, _)| h.id() == handle.0.id())
+                        .find(|part| part.mesh.id() == handle.0.id())
                         .unwrap()
-                        .1;
+                        .material;
                     let part = key.rsplit('/').next().unwrap();
                     let entry = (child, handle.0.clone());
                     if part == "rags" && *material == library.materials.satin() {

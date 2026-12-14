@@ -70,3 +70,13 @@ pub(crate) fn input(command: Cmd) -> tor_client_3d_model::Input {
         command,
     }
 }
+
+/// Count actual asset publications, independent of the map's internal cache.
+pub(crate) fn image_modifications(app: &mut App, image: &Handle<Image>) -> usize {
+    use bevy::asset::AssetEvent;
+    app.world_mut()
+        .resource_mut::<Messages<AssetEvent<Image>>>()
+        .drain()
+        .filter(|event| matches!(event, AssetEvent::Modified { id } if *id == image.id()))
+        .count()
+}

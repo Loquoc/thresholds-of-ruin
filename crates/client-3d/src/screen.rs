@@ -2,6 +2,7 @@
 //! shared command language; the remembered places, which can be renamed; and
 //! the read-only detection charts; the retained history; and a note to
 //! annotate the current state.
+use crate::chrome::ControlState;
 use crate::{net::Cmd, Game, Net};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
@@ -44,8 +45,8 @@ pub(crate) fn setup(mut commands: Commands) {
         .spawn((
             ScreenRoot,
             crate::chrome::BlockWorld,
-            Interaction::default(),
-            Node {
+            ControlState::default(),
+            crate::chrome::frame(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(12.0),
                 right: Val::Percent(12.0),
@@ -55,8 +56,7 @@ pub(crate) fn setup(mut commands: Commands) {
                 border: UiRect::all(Val::Px(1.0)),
                 overflow: Overflow::clip(),
                 ..default()
-            },
-            crate::chrome::frame(),
+            }),
             GlobalZIndex(5),
             Visibility::Hidden,
         ))
@@ -64,8 +64,8 @@ pub(crate) fn setup(mut commands: Commands) {
             ScreenText,
             Text::new(""),
             TextFont {
-                font: crate::chrome::FONT,
-                font_size: 15.0,
+                font: crate::chrome::FONT.into(),
+                font_size: bevy::text::FontSize::Px(15.0),
                 ..default()
             },
             TextColor(crate::chrome::INK),
@@ -102,7 +102,7 @@ pub(crate) fn toggle(net: &Net, game: &mut Game, screen: Screen) {
 /// Typed characters edit the line; Enter sends it. On the places list a
 /// number key picks the place to rename.
 pub(crate) fn typing(
-    mut input: EventReader<KeyboardInput>,
+    mut input: MessageReader<KeyboardInput>,
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut section: Local<usize>,
@@ -427,13 +427,13 @@ mod tests {
                 view: Some(view),
                 ..Default::default()
             })
-            .add_event::<KeyboardInput>()
+            .add_message::<KeyboardInput>()
             .add_systems(Update, typing);
         (app, commands)
     }
 
     fn press(app: &mut App, key: Key) {
-        app.world_mut().send_event(self::key(key));
+        app.world_mut().write_message(self::key(key));
         app.update();
     }
 
@@ -554,8 +554,8 @@ mod tests {
         assert_eq!(app.world().resource::<Game>().typed.len(), 4078);
         press(&mut app, Key::Backspace);
         // Audience changes and submit may arrive in one frame.
-        app.world_mut().send_event(key(Key::Tab));
-        app.world_mut().send_event(key(Key::Enter));
+        app.world_mut().write_message(key(Key::Tab));
+        app.world_mut().write_message(key(Key::Enter));
         app.update();
         assert!(matches!(commands.try_recv().unwrap().command,
             Cmd::Note { snapshot, text, private: false }

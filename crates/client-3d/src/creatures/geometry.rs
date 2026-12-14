@@ -243,11 +243,10 @@ mod art_contract_tests {
                             &crate::props::PropMaterials::new(&mut materials),
                         );
                         let mut minimum = f32::INFINITY;
-                        for (handle, _) in &model.0 {
-                            let mesh = meshes.get(handle).unwrap();
-                            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(
-                                positions,
-                            )) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                        for part in &model.parts {
+                            let mesh = meshes.get(&part.mesh).unwrap();
+                            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+                                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                             else {
                                 panic!("plate positions")
                             };
@@ -295,9 +294,9 @@ mod art_contract_tests {
         // Orthographic rays through the hardware's local face. Ignore
         // projected edge-on triangles; visible metal must bound real openings.
         let metal_at = |point: Vec2| {
-            model.0.iter().any(|(handle, _)| {
-                let mesh = meshes.get(handle).unwrap();
-                let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+            model.parts.iter().any(|part| {
+                let mesh = meshes.get(&part.mesh).unwrap();
+                let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                 else {
                     panic!("buckle positions")
@@ -365,9 +364,9 @@ mod art_contract_tests {
             &crate::props::PropMaterials::new(&mut materials),
         );
         let mut triangles = Vec::new();
-        for (handle, _) in model.0 {
-            let mesh = meshes.get(&handle).unwrap();
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+        for part in &model.parts {
+            let mesh = meshes.get(&part.mesh).unwrap();
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
                 panic!("strap positions")
@@ -490,9 +489,9 @@ mod art_contract_tests {
         let mut vertices = BTreeMap::new();
         let mut edges = BTreeMap::<[usize; 2], usize>::new();
         let mut faces = 0;
-        for (handle, _) in model.0 {
-            let mesh = meshes.get(&handle).unwrap();
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+        for part in &model.parts {
+            let mesh = meshes.get(&part.mesh).unwrap();
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
                 panic!("strap positions")
@@ -608,7 +607,7 @@ mod art_contract_tests {
 
     #[test]
     fn art_contract_adult_brows_stay_seated_on_the_resolved_forehead() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         for model in [
             CreatureModel::Human,
             CreatureModel::Nymph,
@@ -634,8 +633,8 @@ mod art_contract_tests {
                 let mut meshes = Assets::<Mesh>::default();
                 let model_mesh = parts.finish(&mut meshes, &materials);
                 let mut samples = 0;
-                for (handle, _) in &model_mesh.0 {
-                    let mesh = meshes.get(handle).unwrap();
+                for part in &model_mesh.parts {
+                    let mesh = meshes.get(&part.mesh).unwrap();
                     let Some(VertexAttributeValues::Float32x3(points)) =
                         mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                     else {
@@ -673,7 +672,7 @@ mod art_contract_tests {
 
     #[test]
     fn art_contract_adult_eye_openings_are_almonds_with_contained_irises() {
-        use bevy::render::mesh::VertexAttributeValues;
+        use bevy::mesh::VertexAttributeValues;
         let look = Look::with_choice(
             CreatureModel::Human,
             42,
@@ -705,8 +704,8 @@ mod art_contract_tests {
         };
         let triangles = |pigment: Vec3| {
             let mut result = Vec::new();
-            for (handle, _) in &model.0 {
-                let mesh = meshes.get(handle).unwrap();
+            for part in &model.parts {
+                let mesh = meshes.get(&part.mesh).unwrap();
                 let Some(VertexAttributeValues::Float32x3(points)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                 else {
@@ -905,6 +904,8 @@ struct Kit<'a, 'w, 's> {
     hair_key: String,
     /// Every part is drawn translucent (a phantom).
     ghost: bool,
+    /// Resolve once so joint profiling and the independent hair rig agree.
+    loose_hair: bool,
     /// Only wraparound equipment capes need hand contacts beyond legacy hair profiles.
     study_hand_contacts: bool,
     /// Only a dependent study mantle needs the actual head at its collar.
@@ -913,6 +914,20 @@ struct Kit<'a, 'w, 's> {
 
 impl Kit<'_, '_, '_> {
     fn cloak(&mut self, parent: Entity, recipe: super::cloak::Recipe) -> Entity {
+        if recipe.free_sheet() {
+            let skin = super::cloak::skin_free_sheet(
+                self.commands,
+                self.library,
+                self.meshes,
+                parent,
+                &recipe,
+                self.ghost,
+            );
+            let entity = skin.pivot;
+            self.rig.drapes.push((entity, Drape::Cloak));
+            self.rig.high_back = Some(Box::new(skin));
+            return entity;
+        }
         let cloak = super::cloak::spawn(
             self.commands,
             self.library,
@@ -972,22 +987,34 @@ impl Kit<'_, '_, '_> {
             .spawn((Transform::from_translation(at), Visibility::default()))
             .id();
         let proportion = storybook_part(self.rig.plan, j);
-        let path = match j {
-            J::ArmL | J::ArmR if self.rig.plan == Plan::Biped => Some(vec![j]),
-            J::ForeL if self.rig.plan == Plan::Biped => Some(vec![J::ArmL, j]),
-            J::ForeR if self.rig.plan == Plan::Biped => Some(vec![J::ArmR, j]),
-            _ => None,
-        };
-        if let Some(path) = path {
-            self.rig
-                .visual_contacts
-                .push(super::visual_contact::Part::from_model(
-                    path,
-                    &model,
-                    self.meshes,
-                    proportion,
-                    self.study_hand_contacts,
-                ));
+        // A high-back panel uses its own joints. Skip mesh extraction and
+        // the six height slices per arm segment unless something touches it.
+        if self.loose_hair || self.study_hand_contacts {
+            let path = match j {
+                J::ArmL | J::ArmR => Some(vec![j]),
+                J::ForeL => Some(vec![J::ArmL, j]),
+                J::ForeR => Some(vec![J::ArmR, j]),
+                _ => None,
+            };
+            if let Some(path) = path {
+                self.rig
+                    .visual_contacts
+                    .push(super::visual_contact::Part::from_model(
+                        path,
+                        &model,
+                        self.meshes,
+                        proportion,
+                        self.study_hand_contacts,
+                    ));
+            }
+        } else if self.rig.plan == Plan::Biped
+            && matches!(j, J::ArmL | J::ArmR | J::ForeL | J::ForeR)
+        {
+            // A later wearer with loose hair can reuse this rigid part after
+            // extraction. Keep its source available without profiling it now.
+            for part in &model.parts {
+                super::retained_mesh(self.meshes, &part.mesh);
+            }
         }
         if !self.rig.aprons.is_empty() {
             let path = match j {
@@ -1022,7 +1049,7 @@ impl Kit<'_, '_, '_> {
                 ));
         }
 
-        if model.1.is_empty() {
+        if model.soft.is_empty() {
             self.commands
                 .entity(e)
                 .with_children(|p| model.attach_scaled(p, proportion));
@@ -1113,11 +1140,15 @@ impl Kit<'_, '_, '_> {
         let mut model = self.part_prepared(&format!("template/{part}"), build, |mesh| {
             mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
         });
-        for (handle, _) in &mut model.0 {
-            let mut private = self.meshes.get(&*handle).expect("garment template").clone();
+        for part in &mut model.parts {
+            let mut private = self
+                .meshes
+                .get(&part.mesh)
+                .expect("garment template")
+                .clone();
             private.asset_usage |= RenderAssetUsages::RENDER_WORLD;
             capture_rest_positions(&mut private);
-            *handle = self.meshes.add(private);
+            part.mesh = self.meshes.add(private);
         }
         model
     }
@@ -1140,12 +1171,12 @@ impl Kit<'_, '_, '_> {
             .spawn((Transform::IDENTITY, Visibility::default()))
             .id();
         self.commands.entity(entity).with_children(|p| {
-            for (mesh, material) in &model.0 {
+            for part in &model.parts {
                 p.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
+                    Mesh3d(part.mesh.clone()),
+                    MeshMaterial3d(part.material.clone()),
                     Transform::from_scale(proportion),
-                    bevy::render::primitives::Aabb {
+                    bevy::camera::primitives::Aabb {
                         center: bevy::math::Vec3A::new(0.0, -0.3, 0.0),
                         half_extents: bevy::math::Vec3A::splat(2.0),
                     },
@@ -1154,9 +1185,9 @@ impl Kit<'_, '_, '_> {
             }
         });
         self.commands.entity(parent).add_child(entity);
-        for (mesh, _) in &model.0 {
+        for part in &model.parts {
             self.rig.hip_garments.push(
-                super::skirt_motion::Panel::new(entity, mesh.clone(), proportion, self.meshes)
+                super::skirt_motion::Panel::new(entity, part.mesh.clone(), proportion, self.meshes)
                     .with_belt_anchor(follow_belt)
                     .with_front_swing(kind, swing_ease),
             );
@@ -1372,6 +1403,7 @@ pub(super) fn spawn_with_mount(
         head_recipe,
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
+        loose_hair: loose_fall(look),
         study_hand_contacts: mount != CloakMount::HighBack
             && look.plan == Plan::Biped
             && look.equipment.outerwear().is_some_and(|kind| {
@@ -1436,7 +1468,6 @@ pub(super) fn spawn_with_mount(
                     color,
                     intensity,
                     range: 5.0,
-                    shadows_enabled: false,
                     ..default()
                 },
                 Transform::from_translation(at),
@@ -1475,7 +1506,9 @@ pub(super) fn spawn_with_mount(
                     pending.extend(children.iter());
                 }
                 if world.get::<Mesh3d>(entity).is_some() {
-                    world.entity_mut(entity).insert(bevy::pbr::NotShadowCaster);
+                    world
+                        .entity_mut(entity)
+                        .insert(bevy::light::NotShadowCaster);
                 }
             }
         });
@@ -1486,8 +1519,58 @@ pub(super) fn spawn_with_mount(
 #[cfg(test)]
 mod mantle_head_contact_tests {
     use super::*;
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     use std::sync::Arc;
+
+    #[test]
+    fn arm_profiles_follow_moving_hair_and_wrapped_cloth() {
+        use super::super::rogue_tests::{spawn_one, spawn_wrapped};
+
+        let mut equipment = Equipment::default();
+        equipment.select("ornamental-cope").unwrap();
+        for (hair, moving) in [(1, false), (0, true)] {
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                17,
+                Some(Variant {
+                    woman: true,
+                    hair,
+                    ..default()
+                }),
+            )
+            .equipped(equipment);
+            let (world, rig, _, meshes) = spawn_one(&look);
+            assert!(rig.high_back.is_some());
+            assert_eq!(rig.hair.is_some(), moving);
+            assert_eq!(rig.visual_contacts.len(), if moving { 4 } else { 0 });
+            assert!(rig
+                .visual_contacts
+                .iter()
+                .all(|part| part.retained_triangle_count() == 0));
+
+            // Arm sources can be shared across haircuts after render extraction.
+            for arm in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+                let joint = rig.joint(arm).unwrap();
+                let parts = test_support::joint_meshes(&world, &rig, &meshes, joint);
+                assert!(!parts.is_empty());
+                assert!(parts.iter().all(|part| part
+                    .mesh
+                    .asset_usage
+                    .contains(bevy::asset::RenderAssetUsages::MAIN_WORLD)));
+            }
+
+            // Use the study mantle for the wraparound contact path. The cope
+            // attaches to high-back pins and has no wraparound collar.
+            let mut mantle = Equipment::default();
+            mantle.select("hooded-cloak").unwrap();
+            let (_, wrapped, _, _) = spawn_wrapped(&look.equipped(mantle));
+            assert_eq!(wrapped.visual_contacts.len(), 6);
+            assert!(wrapped
+                .visual_contacts
+                .iter()
+                .all(|part| part.retained_triangle_count() > 0));
+        }
+    }
 
     #[test]
     fn only_dependent_study_mantles_retain_head_geometry() {
@@ -1513,7 +1596,11 @@ mod mantle_head_contact_tests {
                 .all(|part| part.retained_triangle_count() > 0));
             assert_eq!(
                 rig.visual_contacts.len(),
-                native.visual_contacts.len() + if study { 2 } else { 0 },
+                if study {
+                    6
+                } else {
+                    4 * usize::from(rig.hair.is_some())
+                },
                 "head support must not enter arm/hand or legacy hair contacts: {name}"
             );
         }

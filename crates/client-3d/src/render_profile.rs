@@ -12,13 +12,11 @@
 //! five seconds.
 use crate::cave::CaveMaterial;
 use bevy::{
-    core_pipeline::{
-        bloom::Bloom,
-        fxaa::Fxaa,
-        prepass::{DepthPrepass, NormalPrepass},
-    },
-    ecs::schedule::{ExecutorKind, ScheduleLabel},
+    anti_alias::fxaa::Fxaa,
+    core_pipeline::prepass::{DepthPrepass, NormalPrepass},
+    ecs::schedule::{ScheduleLabel, SingleThreadedExecutor},
     pbr::ScreenSpaceAmbientOcclusion,
+    post_process::bloom::Bloom,
     prelude::*,
 };
 use std::time::Instant;
@@ -26,6 +24,7 @@ use std::time::Instant;
 #[cfg(target_os = "android")]
 mod android;
 mod baked;
+mod pointer;
 #[cfg(test)]
 mod tests;
 
@@ -371,15 +370,15 @@ impl Plugin for ProfilePlugin {
                 Last.intern(),
             ] {
                 app.edit_schedule(schedule, |schedule| {
-                    schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+                    schedule.set_executor(SingleThreadedExecutor::new());
                 });
             }
             if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
                 render.edit_schedule(bevy::render::Render, |schedule| {
-                    schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+                    schedule.set_executor(SingleThreadedExecutor::new());
                 });
                 render.edit_schedule(ExtractSchedule, |schedule| {
-                    schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+                    schedule.set_executor(SingleThreadedExecutor::new());
                 });
             }
         }
@@ -390,7 +389,12 @@ impl Plugin for ProfilePlugin {
             app.add_systems(Last, cameras);
         }
         if !profile.shadows {
-            app.add_systems(Last, lights);
+            // Bevy binds at least one depth cube and one directional layer,
+            // even with no casters. Keep valid bindings without reserving
+            // full-resolution textures that the shaders will never sample.
+            app.insert_resource(bevy::light::PointLightShadowMap { size: 4 })
+                .insert_resource(bevy::light::DirectionalLightShadowMap { size: 4 })
+                .add_systems(Last, lights);
         }
         if profile.rock_switches() != Vec2::ZERO {
             app.add_systems(Last, rock);
@@ -409,6 +413,7 @@ impl Plugin for ProfilePlugin {
         }
         #[cfg(target_os = "android")]
         android::build(app, &profile);
+        pointer::install(app);
         #[cfg(not(target_os = "android"))]
         if profile.scale < 1.0 {
             warn!("A render scale below one is applied on Android only so far");
@@ -439,23 +444,26 @@ fn cameras(
 
 /// Keeps every light from casting shadows.
 fn lights(
-    mut points: Query<&mut PointLight>,
-    mut suns: Query<&mut DirectionalLight>,
-    mut spots: Query<&mut SpotLight>,
+    mut points: Query<&mut PointLight, Changed<PointLight>>,
+    mut suns: Query<&mut DirectionalLight, Changed<DirectionalLight>>,
+    mut spots: Query<&mut SpotLight, Changed<SpotLight>>,
 ) {
     for mut light in &mut points {
-        if light.shadows_enabled {
-            light.shadows_enabled = false;
+        if light.shadow_maps_enabled || light.contact_shadows_enabled {
+            light.shadow_maps_enabled = false;
+            light.contact_shadows_enabled = false;
         }
     }
     for mut light in &mut suns {
-        if light.shadows_enabled {
-            light.shadows_enabled = false;
+        if light.shadow_maps_enabled || light.contact_shadows_enabled {
+            light.shadow_maps_enabled = false;
+            light.contact_shadows_enabled = false;
         }
     }
     for mut light in &mut spots {
-        if light.shadows_enabled {
-            light.shadows_enabled = false;
+        if light.shadow_maps_enabled || light.contact_shadows_enabled {
+            light.shadow_maps_enabled = false;
+            light.contact_shadows_enabled = false;
         }
     }
 }
@@ -490,7 +498,7 @@ fn rock(
         .map(|(id, _)| id)
         .collect();
     for id in stale {
-        if let Some(material) = materials.get_mut(id) {
+        if let Some(mut material) = materials.get_mut(id) {
             material.extension.params.light.y = switches.x;
             material.extension.params.light.z = switches.y;
             let (lattice, sums) = textures.clone().unzip();

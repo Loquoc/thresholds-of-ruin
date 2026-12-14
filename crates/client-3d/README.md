@@ -1,6 +1,6 @@
 # tor-client-3d (prototype)
 
-A Bevy 0.16 client that draws the character's disclosed knowledge of the dungeon
+A Bevy 0.20.1 client that draws the character's disclosed knowledge of the dungeon
 with procedural scenery, creatures, and items. Its gameplay scope remains the
 prototype's exploration, combat, and basic item interactions. It has its own
 workspace, lockfile, tests, and verification gate.
@@ -282,15 +282,19 @@ and stops it on exit. Other options:
   delays. The probes run only for frame statistics and TOR_LINEUP_TIMING=1.
   `hip_fit_frames` counts scheduled fits across `hip_wearer_frames` actor
   samples. The drapes timer includes the hip panel deformation work.
-  Both profiles stagger distant resting NPCs across three frames with a
-  100 ms refresh deadline. Joints still move every frame. The player, nearby
-  figures, portraits, moving actors and dependent robe or apron layers keep
-  full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
+  Beyond six body heights, both profiles stagger idle NPC hip panel
+  fits across three frames with a 100 ms refresh deadline. Joints still
+  move every frame. The player, nearby figures, portraits, moving actors
+  and dependent robe or apron layers keep full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
   `asset_work` totals extracted mesh and image counts and raw vertex, index
   and image bytes over its reported frames. Divide by those frames for means.
   The data excludes padding and does not measure actual bus traffic.
-  `allocator_ms` brackets Bevy's mesh allocation and upload system within
-  `assets`. It includes scheduling gaps and can overlap other asset work.
+  `in_place_meshes` counts the subset of extracted meshes that rewrote
+  their resident vertices. `reused_index_bytes` counts the corresponding
+  index bytes already on the GPU, included in the raw `index_bytes` total.
+  `allocator_ms` brackets both in-place updates and Bevy's mesh allocation
+  and upload system within `assets`. It includes scheduling gaps and can
+  overlap other asset work.
   `frustum_creatures` reports the minimum/maximum distinct actors with generated
   body geometry in the sole active 3D camera over all timed frames. It excludes
   held props, decorations and deliberately oversized hair/cloth culling bounds.
@@ -305,6 +309,8 @@ and stops it on exit. Other options:
   go to the wearers that have waited longest, sooner the nearer they are to the
   camera. Beyond six body heights (minimum six world units), other characters
   keep scalp pins and body-aware lock motion but skip per-face correction.
+  Between solves at the same reduced detail level, locks reuse their
+  last uploaded mesh until any vertex moves more than 0.003 world units.
   Beyond ten body heights (minimum ten units), motion keeps swept contact
   and up to four relaxation passes per lock instead of 48.
   At most one distant fit starts per frame, chosen by wait and proximity.
@@ -381,7 +387,7 @@ An unknown name, setting or value stops the client with an error.
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
-| `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every cloak every frame. A positive interval gives one wearer a turn every N frames. |
+| `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
 Live play and the bestiary use three cascades by default. To isolate the
@@ -389,6 +395,11 @@ shadow change compare `full,cascades=2` with `full` at the same camera distance.
 Desktop bestiary and lineup runs honor `TOR_RENDER_PROFILE` for lighting,
 shadows, material detail and scheduling. The desktop window stays at native
 resolution even under `low`. Use the same profile when comparing captures.
+The lineup uses the directional key for shadows and retains the warm point
+lights as fill. When shadows are off, the renderer binds 4×4 placeholder
+maps for the unused cube faces and directional layer. With shadows enabled
+the profile preserves the configured map sizes. Lineup timing reports
+`shadow_map_sizes` as the point and directional widths in pixels.
 
 The startup bake reuses adjacent planes of the four-octave noise field.
 An independent reference checks every quantized value and slope byte.
@@ -403,7 +414,11 @@ Detailed models sample grain and weave at each vertex's original position,
 interpolated across the visible surface. The pattern follows moving parts,
 including skinned meshes. CPU-deformed hair and garments retain a three-float
 position per vertex (12 bytes on either profile). Rigid and skinned parts reuse
-their existing positions. Detail fades between 0.4 and 1 noise cell per pixel
+their existing positions. Deformed surfaces with unchanged indices, layout
+and vertex count can update their resident GPU vertex range directly.
+The renderer checks the current allocation on every update. New geometry,
+changes in topology and frames with an upload limit use Bevy's allocator.
+Detail fades between 0.4 and 1 noise cell per pixel
 to reduce shimmer. The diffuse profile skips this shader work.
 
 Live rigs use `lod=on` by default. The generation worker clusters vertices of
@@ -425,8 +440,14 @@ replacements. `resident_bytes` counts each live reduced asset once across rigs,
 including offscreen rigs. These are mesh counts before clipping and exclude
 additional depth and shadow submissions.
 
+Free-hanging cloaks and high-back panels use the same GPU skinning path.
+The top two rows stay pinned while the hem follows the swing of the pivot.
+Each wearer has independent joints. The cloth mesh stays immutable.
+Cloaks that need torso contact or inter-layer correction retain CPU fitting.
+The scheduling options below apply only to these CPU fits.
+
 In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
-than ten body heights from the camera (at least ten world units). It skips
+than six body heights from the camera (at least six world units). It skips
 at most two consecutive frames and fits again once 100 ms has elapsed.
 The player's cloak, nearby actors, movement, actions and reactions keep
 full-rate fitting. All poses and drape joints still advance every frame.
@@ -437,9 +458,16 @@ weighted by frames since the last scheduled fit. The other goes to the
 remaining wearer who waited longest. Hidden rigs consume no slots.
 Use `low,cloaks=priority` to compare smoother motion against the low default.
 
-The frame report totals wearer-frames in `cloak_wearer_frames` and those
-scheduled for fitting in `cloak_fit_frames`. A scheduled fit may reuse a
-cached result. Use `full,cloaks=0` as the full-rate reference.
+The frame report totals all cloak wearer-frames in `cloak_wearer_frames`.
+It counts those animated by joints in `skinned_cloak_frames` and those
+scheduled for CPU fitting in `cloak_fit_frames`. Use `full,cloaks=0` as the
+full-rate reference. The former `cloak_reuse_frames` counter tracked idle
+CPU reuse for free sheets, which now follow every pose on the GPU.
+
+For meshes that still deform on the CPU, the renderer checks the vertex
+layout, indices and resident buffer range before streaming new vertex data
+in place. Other changes use Bevy's normal mesh allocation path. The
+`asset_work` report counts `in_place_meshes` and `reused_index_bytes`.
 
 `TOR_RENDER_REPORT=5` logs a `render-report` line every five seconds with the
 frame rate, mean and slowest frame, time spent in the game's own update, the
@@ -567,8 +595,8 @@ Arrows, numpad or vi keys (`hjklyubn`) move relative to the camera. Combine
 two arrows for a diagonal or hold to repeat. F2/F3 turn the camera in
 45-degree steps. The mouse wheel zooms. Space waits, and PageUp/PageDown
 or `<`/`>` climb and descend. F7 requests a return to your home plane when
-available. M opens the map and journal, I opens the pack, and A opens the
-usable items filter. F6 or Ctrl+Tab takes control. Esc closes the pack or
+available. Tab toggles the overlay map. M opens the map and journal,
+I opens the pack, and A opens the usable items filter. F6 or Ctrl+Tab takes control. Esc closes the pack or
 quits. Stepping into a hostile creature attacks it, as in the ASCII client.
 
 Creature names share screen space. If names overlap, the hovered cell takes
@@ -647,7 +675,7 @@ Objects:
   The wheel scrolls inventory under the pointer without zooming the world.
   While the pack is open, number keys follow its action order through filters.
   Closing it returns the number keys to the world hotbar.
-- F6 opens Equipment. Its slots come from the server's disclosed anatomy, with
+- I opens the pack and paperdoll. Its slots come from the server's disclosed anatomy, with
   repeated slot kinds kept separate. Select carried gear to compare remembered
   properties with an equipped item; click a matching slot to choose the comparison.
   Unknown bonuses stay unknown. Remove and Equip use the same item actions as the
@@ -661,8 +689,9 @@ Objects:
   exploration camera. It follows the live model, including its loading stand-in,
   and closes with Equipment. Narrow windows keep equipment usable and hide the
   preview when there is insufficient room.
-  Tab switches Inventory/Equipment while the panel is open; outside the panel it
-  retains actor-control transfer. Switching pages clears search and resets scrolling.
+  The panel hides the overlay map without resetting its visibility preference.
+  In the open world, Tab toggles the overlay map and Ctrl+Tab takes control.
+  Switching pages clears search and resets scrolling.
 - A device zapped along a direction waits for one: the next movement key aims
   it, relative to the camera like a step, and Esc stops aiming. A device aimed
   at yourself is zapped at once. A device that allows either offers Zap, which
@@ -714,7 +743,7 @@ Objects:
   and browsing never takes game time.
 - M or the menu's Map entry opens a combined map and journal. The large north-up
   map fits the disclosed current-level terrain: bright cells are visible, dim
-  cells remembered, and dark areas unexplored. N separately shows or hides the
+  cells remembered, and dark areas unexplored. Tab separately shows or hides the
   see-through overlay map over the world.
   Places, History, Write note and Report tabs share this screen; Page Up / Down and the
   mouse wheel scroll the journal. Narrow windows stack the two panes.
@@ -1135,7 +1164,7 @@ richer resource presentation and pause/accessibility settings remain unfinished.
 - An intervening wall shows a solid cross section near the floor. Turning the
   camera restores the full wall when it clears the sightline. The character's
   current view determines which cells can open the cutaway.
-- Overlay map: N shows or hides a see-through map of the character's level
+- Overlay map: Tab shows or hides a see-through map of the character's level
   centred on the screen, turning with the camera so the camera's heading is
   always up (an N marker on the rim points north). It shows seen and (dimmer)
   remembered floor and walls, doors, stairs up and down, items, creatures

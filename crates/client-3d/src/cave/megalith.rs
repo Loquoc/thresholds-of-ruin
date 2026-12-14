@@ -402,7 +402,9 @@ mod flag_tests {
                 false,
             );
             mesh.positions
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|tri| {
                     (0..3).filter_map(move |i| {
                         let (a, b) = (tri[i], tri[(i + 1) % 3]);
@@ -453,7 +455,9 @@ mod flag_tests {
                     return false;
                 }
                 mesh.positions
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .filter(|tri| {
                         tri.contains(&p) && tri.iter().filter(|q| q[1] > p[1] + 0.018).count() == 2
                     })

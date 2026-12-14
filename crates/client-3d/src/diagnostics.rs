@@ -1,5 +1,6 @@
 //! Capture evidence after GPU readback, without an alternate input driver.
 use super::*;
+use crate::chrome::ControlState;
 use bevy::render::view::screenshot::ScreenshotCaptured;
 
 #[cfg(test)]
@@ -9,7 +10,7 @@ type ConfirmationButton = (
     Entity,
     &'static crate::progression::Control,
     &'static ComputedNode,
-    &'static GlobalTransform,
+    &'static UiGlobalTransform,
     Option<&'static bevy::ui::CalculatedClip>,
     &'static InheritedVisibility,
 );
@@ -35,7 +36,7 @@ pub(super) struct RenderEvidence<'w, 's> {
         's,
         (
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
         With<Label>,
@@ -54,13 +55,14 @@ pub(super) struct RenderEvidence<'w, 's> {
     hover: Option<Res<'w, interact::Hover>>,
     panel: Option<Res<'w, interact::Panel>>,
     minimap: Query<'w, 's, &'static Visibility, With<minimap::MiniMapFrame>>,
+    hud_menu: Query<'w, 's, &'static InheritedVisibility, With<crate::hud::MenuList>>,
     hud_buttons: Query<
         'w,
         's,
         (
             &'static crate::hud::Action,
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
     >,
@@ -71,9 +73,9 @@ pub(super) struct RenderEvidence<'w, 's> {
         (
             &'static crate::inventory::Control,
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
-            &'static Interaction,
+            &'static ControlState,
         ),
     >,
     panel_buttons: Query<
@@ -82,12 +84,12 @@ pub(super) struct RenderEvidence<'w, 's> {
         (
             &'static interact::PanelButton,
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
     >,
     panel_scroll:
-        Query<'w, 's, (&'static ComputedNode, &'static GlobalTransform), With<inventory::Scroll>>,
+        Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<inventory::Scroll>>,
     portrait: Option<Res<'w, crate::portrait::Portrait>>,
     progression: Option<Res<'w, crate::progression::State>>,
     confirmation_buttons: Query<'w, 's, ConfirmationButton>,
@@ -95,7 +97,7 @@ pub(super) struct RenderEvidence<'w, 's> {
     character_sheet: Query<
         'w,
         's,
-        (&'static ComputedNode, &'static GlobalTransform),
+        (&'static ComputedNode, &'static UiGlobalTransform),
         With<crate::character::Root>,
     >,
     map_route: Option<Res<'w, crate::map_journal::route::State>>,
@@ -105,7 +107,7 @@ pub(super) struct RenderEvidence<'w, 's> {
         's,
         (
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
         With<crate::map_journal::Picture>,
@@ -113,7 +115,7 @@ pub(super) struct RenderEvidence<'w, 's> {
     portrait_picture: Query<
         'w,
         's,
-        (&'static ComputedNode, &'static GlobalTransform),
+        (&'static ComputedNode, &'static UiGlobalTransform),
         With<crate::portrait::Picture>,
     >,
 }
@@ -122,7 +124,7 @@ pub(super) fn capture(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut diagnostics: ResMut<Diagnostics>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     keys: Res<ButtonInput<KeyCode>>,
     evidence: RenderEvidence,
 ) {
@@ -141,6 +143,7 @@ pub(super) fn capture(
         hover,
         panel,
         minimap,
+        hud_menu,
         hud_buttons,
         mouse,
         inventory_controls,
@@ -223,7 +226,7 @@ pub(super) fn capture(
                 .ok()
                 .and_then(|(node, frame, visible)| {
                     visible.get().then(|| {
-                        let center = frame.translation().truncate();
+                        let center = frame.translation;
                         let half = node.size() * 0.5;
                         [
                             center.x - half.x,
@@ -272,10 +275,10 @@ pub(super) fn capture(
             window.physical_height() as f32,
         )
     });
-    let bounds = |node: &ComputedNode, transform: &GlobalTransform| {
-        let center = transform.translation().truncate();
-        let min = (center - node.size() * 0.5) / window_size;
-        let max = (center + node.size() * 0.5) / window_size;
+    let bounds = |node: &ComputedNode, transform: &UiGlobalTransform| {
+        let rect = ui_bounds(node, transform);
+        let min = rect.min / window_size;
+        let max = rect.max / window_size;
         [min.x, min.y, max.x, max.y]
     };
     let report = serde_json::json!({
@@ -312,15 +315,15 @@ pub(super) fn capture(
             "shown":game.view.as_ref().map(|view|panel.browser.carried(view).map(|item|item.id).collect::<Vec<_>>()),
             "controls":inventory_controls.iter().filter(|(_,_,_,visible,_)|visible.get()).map(|(control,node,transform,_,interaction)|{
                 let size=window.single().map_or(Vec2::ONE,|w|Vec2::new(w.physical_width() as f32,w.physical_height() as f32));
-                let center=transform.translation();serde_json::json!({"control":format!("{control:?}"),"target":match control{crate::inventory::Control::Select(id)=>Some(*id),_=>None},"screen":[center.x/size.x,center.y/size.y],"size":node.size().to_array(),"hovered":*interaction==Interaction::Hovered})
+                let center=transform.translation;serde_json::json!({"control":format!("{control:?}"),"target":match control{crate::inventory::Control::Select(id)=>Some(*id),_=>None},"screen":[center.x/size.x,center.y/size.y],"size":node.size().to_array(),"hovered":*interaction==ControlState::Hovered})
             }).collect::<Vec<_>>()
         }))),
         "hud": game.as_ref().map(|game| serde_json::json!({
             "readiness": crate::hud::readiness(game),
             "health": game.view.as_ref().and_then(|view| view.hp),
-            "menu_open": hud_buttons.iter().any(|(action, _, _, visible)| !matches!(action, crate::hud::Action::Menu | crate::hud::Action::Press(_) | crate::hud::Action::Zoom(_)) && visible.get()),
+            "menu_open": hud_menu.iter().any(|visible| visible.get()),
             "buttons": hud_buttons.iter().map(|(action, node, transform, visible)| {
-                let center = transform.translation();
+                let center = transform.translation;
                 let size = window.single().map_or(Vec2::ONE, |w| Vec2::new(w.physical_width() as f32, w.physical_height() as f32));
                 serde_json::json!({ "action": format!("{action:?}"), "visible": visible.get(), "screen": [center.x / size.x, center.y / size.y], "size": node.size().to_array() })
             }).collect::<Vec<_>>()
@@ -330,17 +333,14 @@ pub(super) fn capture(
         "panel_item_targets": panel.as_ref().map(|panel|panel.actions.iter().map(|(_,action)|crate::inventory::item_target(*action)).collect::<Vec<_>>()),
         "advancement": game.as_ref().filter(|game| game.screen == Some(crate::screen::Screen::Advancement)).map(|game| serde_json::json!({
             "lines": game.advancement, "typed": game.typed,
-            "pane_bounds": character_sheet.single().ok().map(|(node, transform)| {
-                let size = window.single().map_or(Vec2::ONE, |window| Vec2::new(window.physical_width() as f32, window.physical_height() as f32));
-                let rect = Rect::from_center_size(transform.translation().truncate(), node.size());
-                [rect.min.x / size.x, rect.min.y / size.y, rect.max.x / size.x, rect.max.y / size.y]
-            }),
+            "pane_bounds": character_sheet.single().ok().map(|(node, transform)| bounds(node, transform)),
             "choices": progression.as_ref().map(|state| {
                 let mut choices = crate::progression::diagnostics(game, state);
                 choices["confirm_button"] = confirmation_buttons.iter().find(|(_, control, _, _, _, visible)| control.is_confirmation() && visible.get()).map_or(serde_json::Value::Null, |(entity, _, node, transform, clip, _)| {
-                    let bounds = Rect::from_center_size(transform.translation().truncate(), node.size());
-                    let size = window.single().map_or(Vec2::ONE, |window| Vec2::new(window.physical_width() as f32, window.physical_height() as f32));
-                    let clip = clip.map_or(Rect::from_corners(Vec2::ZERO, size), |clip| clip.clip);
+                    let bounds = ui_bounds(node, transform);
+                    let Some(clip) = ui_clip_bounds(clip, window_size) else {
+                        return serde_json::Value::Null;
+                    };
                     let label = control_text.iter().find_map(|(text, parent)| (parent.parent() == entity).then_some(text.0.as_str()));
                     serde_json::json!({"label":label,"bounds":[bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y],"clip":[clip.min.x,clip.min.y,clip.max.x,clip.max.y]})
                 });
@@ -414,8 +414,8 @@ pub(super) fn capture(
     });
     let mut save = save_to_disk(path.clone());
     commands.spawn(Screenshot::primary_window()).observe(
-        move |trigger: Trigger<ScreenshotCaptured>, mut diagnostics: ResMut<Diagnostics>| {
-            let luminance = scene_luminance(&trigger.event().0);
+        move |trigger: On<ScreenshotCaptured>, mut diagnostics: ResMut<Diagnostics>| {
+            let luminance = scene_luminance(&trigger.event().image);
             save(trigger);
             diagnostics.pending_shots = diagnostics.pending_shots.saturating_sub(1);
             if path.is_file() {
@@ -442,4 +442,52 @@ fn scene_luminance(image: &Image) -> Option<f32> {
         }
     }
     (count > 0).then(|| sum / count as f32)
+}
+
+/// Physical screen-space bounds, including scale and rotation of the node.
+fn ui_bounds(node: &ComputedNode, transform: &UiGlobalTransform) -> Rect {
+    Rect::from_center_size(transform.translation, transform.matrix2.abs() * node.size())
+}
+
+/// Clip the viewport as the UI renderer does before taking the diagnostic AABB.
+/// Intersecting bounding boxes first would overstate nested, rotated clips.
+fn ui_clip_bounds(clip: Option<&bevy::ui::CalculatedClip>, size: Vec2) -> Option<Rect> {
+    let viewport = [Vec2::ZERO, Vec2::X * size.x, size, Vec2::Y * size.y].map(|p| (p, ()));
+    let polygon = bevy::ui_render::clipping::clip_polygon(clip, &viewport, |_, _, _| ());
+    let bounds = polygon
+        .iter()
+        .fold(Rect::EMPTY, |rect, (p, _)| rect.union_point(*p));
+    (!bounds.is_empty()).then_some(bounds)
+}
+
+#[test]
+fn confirmation_clip_uses_transformed_ancestors_and_physical_viewport() {
+    use bevy::{math::Affine2, ui::CalculatedClip};
+    let viewport = Vec2::new(800., 600.);
+    assert_eq!(
+        ui_clip_bounds(None, viewport),
+        Some(Rect::from_corners(Vec2::ZERO, viewport))
+    );
+    assert_eq!(
+        ui_clip_bounds(Some(&CalculatedClip::FullyClipped), viewport),
+        None
+    );
+
+    let mut diamond = Affine2::from_mat2(Mat2::from_cols(Vec2::new(1., 1.), Vec2::new(-1., 1.)));
+    diamond.translation = Vec2::new(300., 200.);
+    let transform = UiGlobalTransform::from(diamond);
+    let node = ComputedNode {
+        size: Vec2::splat(100.),
+        ..default()
+    };
+    assert_eq!(
+        ui_bounds(&node, &transform),
+        Rect::new(200., 100., 400., 300.)
+    );
+    let clip = CalculatedClip::default()
+        .with_rect(node.border_box(), &transform)
+        .with_rect(Rect::new(0., 0., 800., 150.), &UiGlobalTransform::default());
+    let bounds = ui_clip_bounds(Some(&clip), viewport).unwrap();
+    assert!(bounds.min.distance(Vec2::new(250., 100.)) < 0.001);
+    assert!(bounds.max.distance(Vec2::new(350., 150.)) < 0.001);
 }

@@ -1,7 +1,7 @@
 //! Aquator's broad amphibian masses must be sculpted, not painted onto a barrel.
 use super::*;
 use crate::creatures::rogue_tests::spawn_one;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn direct_points(world: &World, meshes: &Assets<Mesh>, joint: Entity) -> Vec<Vec3> {
     let mut points = Vec::new();

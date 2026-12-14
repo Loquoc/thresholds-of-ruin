@@ -5,10 +5,10 @@
 //! Local body clearance deforms connected rows, without rigid panel seams.
 use super::anatomy::{BootShape, HumanoidBody, LimbShape, FOOT_SCALE, HIP_SCALE, LIMB_SCALE};
 use super::*;
-use bevy::render::{
+use bevy::{
+    asset::RenderAssetUsages,
+    camera::primitives::Aabb,
     mesh::{PrimitiveTopology, VertexAttributeValues},
-    primitives::Aabb,
-    render_asset::RenderAssetUsages,
 };
 
 const COLUMNS: usize = 48;
@@ -48,7 +48,7 @@ const POSE_JOINTS: [J; 9] = [
 #[cfg(test)]
 mod art_contract_tests {
     use super::*;
-    use bevy::render::mesh::Indices;
+    use bevy::mesh::Indices;
 
     #[test]
     fn modular_robe_waist_closes_to_torso_and_tracks_torso_only_motion() {
@@ -525,8 +525,12 @@ mod art_contract_tests {
             geometry::limb_form(body.thigh)
                 .mesh(&mut parts.matte, low, high, 0.007, &|_, _| Vec3::ONE);
             let model = parts.finish(&mut meshes, &materials);
-            assert_eq!(model.0.len(), 1, "build {build}: expected one thigh mesh");
-            let mesh = meshes.get(&model.0[0].0).unwrap();
+            assert_eq!(
+                model.parts.len(),
+                1,
+                "build {build}: expected one thigh mesh"
+            );
+            let mesh = meshes.get(&model.parts[0].mesh).unwrap();
             let VertexAttributeValues::Float32x3(positions) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {
@@ -912,6 +916,8 @@ struct RetainedSurface {
 /// An independently owned overlay mesh. Rest vertices never accumulate prior
 /// frame displacement and cached garment meshes are never changed in place.
 struct BoundOverlay {
+    /// Robe-only fit in panel space. The render mesh may have additional knee contact.
+    baseline: Vec<Vec3>,
     entity: Entity,
     mesh: Handle<Mesh>,
     rest: Vec<Vec3>,
@@ -955,10 +961,11 @@ pub(super) struct RobeRig {
 }
 
 impl RobeRig {
-    /// Republish immutable overlay rest against the current solved robe even
-    /// on a pose-cache hit, before a separate apron contact pass consumes it.
-    pub(super) fn publish_overlay_baselines(&self, meshes: &mut Assets<Mesh>) {
-        place_overlays(self, meshes);
+    pub(super) fn overlay_baseline(&self, mesh: &Handle<Mesh>) -> Option<&[Vec3]> {
+        self.overlays
+            .iter()
+            .find(|layer| layer.mesh == *mesh)
+            .map(|layer| layer.baseline.as_slice())
     }
 
     pub(super) fn map_mesh(&mut self, map: &mut impl FnMut(&Handle<Mesh>) -> Handle<Mesh>) {
@@ -1007,7 +1014,7 @@ impl RobeRig {
         meshes: &mut Assets<Mesh>,
     ) {
         assert_eq!(seam.len(), COLUMNS);
-        let Some(mesh) = meshes.get_mut(&self.mesh) else {
+        let Some(mut mesh) = meshes.get_mut(&self.mesh) else {
             return;
         };
         let start = BODY_VERTICES + self.trim.points.len();
@@ -1089,6 +1096,7 @@ impl RobeRig {
             .map(|t| [t[0], t[1], t[2]])
             .collect();
         self.overlays.push(BoundOverlay {
+            baseline: Vec::new(),
             entity,
             mesh,
             triangles,
@@ -1108,8 +1116,8 @@ impl RobeRig {
             self.points.copy_from_slice(self.candidate.as_ref());
             surface_normals(&self.points, &mut self.normals);
             place_trim(&mut self.trim, &self.points, &self.normals);
-            if let Some(mesh) = meshes.get_mut(&self.mesh) {
-                write_attributes(mesh, &self.points, &self.normals, &self.trim);
+            if let Some(mut mesh) = meshes.get_mut(&self.mesh) {
+                write_attributes(&mut mesh, &self.points, &self.normals, &self.trim);
             }
             place_waist(self, meshes);
             place_overlays(self, meshes);
@@ -1117,8 +1125,8 @@ impl RobeRig {
         }
         // The optional waist adds vertices after spawn. Capture only once the
         // final topology and neutral contact positions are available.
-        if let Some(mesh) = meshes.get_mut(&self.mesh) {
-            super::geometry::capture_rest_positions(mesh);
+        if let Some(mut mesh) = meshes.get_mut(&self.mesh) {
+            super::geometry::capture_rest_positions(&mut mesh);
         }
     }
 
@@ -2056,7 +2064,7 @@ fn place_waist(robe: &RobeRig, meshes: &mut Assets<Mesh>) {
     for normal in &mut normals {
         *normal = normal.normalize_or(Vec3::Y);
     }
-    let Some(mesh) = meshes.get_mut(&robe.mesh) else {
+    let Some(mut mesh) = meshes.get_mut(&robe.mesh) else {
         return;
     };
     if let Some(VertexAttributeValues::Float32x3(values)) =
@@ -2091,13 +2099,13 @@ fn robe_triangles(points: &[Vec3; GRID]) -> Vec<[Vec3; 3]> {
     triangles
 }
 
-fn place_overlays(robe: &RobeRig, meshes: &mut Assets<Mesh>) {
+fn place_overlays(robe: &mut RobeRig, meshes: &mut Assets<Mesh>) {
     if robe.overlays.is_empty() {
         return;
     }
     let triangles = robe_triangles(&robe.points);
     let envelope = RadialEnvelope::new(&triangles);
-    for overlay in &robe.overlays {
+    for overlay in &mut robe.overlays {
         let inverse = overlay.transform.inverse();
         let reference: Vec<_> = overlay
             .rest
@@ -2146,12 +2154,23 @@ fn place_overlays(robe: &RobeRig, meshes: &mut Assets<Mesh>) {
                 .fold(f32::INFINITY, f32::min);
             shift = shift.max(required - nearest);
         }
-        let posed: Vec<_> = reference
-            .iter()
-            .map(|&point| inverse.transform_point3(point + front * shift).to_array())
+        let baseline: Vec<_> = reference
+            .into_iter()
+            .map(|point| inverse.transform_point3(point + front * shift))
             .collect();
-        if let Some(mesh) = meshes.get_mut(&overlay.mesh) {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, posed);
+        if baseline == overlay.baseline {
+            continue;
+        }
+        if let Some(mut mesh) = meshes.get_mut(&overlay.mesh) {
+            overlay.baseline = baseline;
+            mesh.insert_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                overlay
+                    .baseline
+                    .iter()
+                    .map(|p| p.to_array())
+                    .collect::<Vec<_>>(),
+            );
             mesh.compute_smooth_normals();
         }
     }
@@ -2670,8 +2689,8 @@ pub(super) fn spawn(
             p.matte.tri([Vec3::ZERO, Vec3::X, Vec3::Y], Vec3::ONE);
             p
         })
-        .0[0]
-        .1
+        .parts[0]
+        .material
         .clone();
     let shapes = [body.thigh, body.shin];
     let belt = belt_radii(body, WAIST_TOP);
@@ -2948,8 +2967,8 @@ pub(super) fn place(
     robe.dirty = true;
     surface_normals(&robe.points, &mut robe.normals);
     place_trim(&mut robe.trim, &robe.points, &robe.normals);
-    if let Some(mesh) = meshes.get_mut(&robe.mesh) {
-        write_attributes(mesh, &robe.points, &robe.normals, &robe.trim);
+    if let Some(mut mesh) = meshes.get_mut(&robe.mesh) {
+        write_attributes(&mut mesh, &robe.points, &robe.normals, &robe.trim);
         robe.last_rot = rotations;
         robe.last_off = offsets;
         robe.dirty = false;

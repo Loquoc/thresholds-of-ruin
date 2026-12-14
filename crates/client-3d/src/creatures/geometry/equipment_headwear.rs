@@ -1740,9 +1740,9 @@ mod tests {
                 &crate::props::PropMaterials::new(&mut materials),
             );
             let mut count = 0;
-            for (handle, _) in &model.0 {
-                let mesh = meshes.get(handle).unwrap();
-                let bevy::render::mesh::VertexAttributeValues::Float32x3(vertices) =
+            for part in &model.parts {
+                let mesh = meshes.get(&part.mesh).unwrap();
+                let bevy::mesh::VertexAttributeValues::Float32x3(vertices) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
                 else {
                     panic!("rim positions");

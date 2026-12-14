@@ -2,6 +2,33 @@ use super::*;
 use bevy::time::TimeUpdateStrategy;
 use std::time::Duration;
 
+#[test]
+fn lineup_keeps_the_stage_fill_and_uses_only_the_key_for_shadows() {
+    for lineup in [false, true] {
+        let mut world = World::new();
+        stage_lights(&mut world.commands(), lineup);
+        crate::scene::studio_lights_with_cascades(&mut world.commands(), 3);
+        world.flush();
+        let mut lamps = world.query::<&PointLight>();
+        assert_eq!(lamps.iter(&world).count(), 12);
+        assert_eq!(
+            lamps
+                .iter(&world)
+                .filter(|light| light.shadow_maps_enabled)
+                .count(),
+            if lineup { 0 } else { 3 }
+        );
+        assert_eq!(
+            world
+                .query::<&DirectionalLight>()
+                .iter(&world)
+                .filter(|light| light.shadow_maps_enabled)
+                .count(),
+            1
+        );
+    }
+}
+
 fn lineup_app() -> App {
     let mut app = lineup_resources();
     app.add_systems(Update, lineup);
@@ -13,7 +40,7 @@ fn lineup_resources() -> App {
     let mut materials = Assets::<StandardMaterial>::default();
     let library = PropLibrary::new(PropMaterials::new(&mut materials));
     app.add_plugins((MinimalPlugins, crate::review_clock::ReviewClockPlugin))
-        .add_event::<AppExit>()
+        .add_message::<AppExit>()
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(10)))
         .insert_resource(Diagnostics {
             lineups: true,

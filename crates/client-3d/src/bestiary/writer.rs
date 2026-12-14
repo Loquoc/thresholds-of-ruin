@@ -38,11 +38,11 @@ impl Writer {
     }
 }
 
-pub(super) fn save(path: PathBuf) -> impl FnMut(Trigger<ScreenshotCaptured>, Res<Writer>) {
+pub(super) fn save(path: PathBuf) -> impl FnMut(On<ScreenshotCaptured>, Res<Writer>) {
     move |trigger, writer| {
         if writer
             .0
-            .send((path.clone(), trigger.event().0.clone()))
+            .send((path.clone(), trigger.event().image.clone()))
             .is_err()
         {
             error!("Lineup writer stopped before {}", path.display());

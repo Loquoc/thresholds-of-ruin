@@ -3,6 +3,7 @@
 //! (1-0 MMO hotbar, RMB active slot, slim secondary bars, contextual 1-tap pills,
 //! and compact screen icons), top-right location/goal, and a top-left fading
 //! event feed that expands into a mini scrollable log on click.
+use crate::chrome::ControlState;
 use crate::{chrome, dock, interact, net::Cmd, screen, Game, Net};
 use bevy::{
     asset::RenderAssetUsages,
@@ -87,7 +88,11 @@ pub(crate) enum Field {
 }
 
 #[derive(Component)]
-pub(crate) struct ReadinessFrame;
+pub(crate) enum StatusFrame {
+    Readiness,
+    Prompt,
+    Location,
+}
 
 /// The dock and its contextual controls occlude world-space nameplates.
 #[derive(Component)]
@@ -95,14 +100,6 @@ pub(crate) struct DockFootprint;
 
 #[derive(Component)]
 pub(crate) struct LogFrame;
-
-/// The prompt line under the readiness badge; hidden while it has nothing to say.
-#[derive(Component)]
-pub(crate) struct PromptFrame;
-
-/// Top-right location/goal container.
-#[derive(Component)]
-pub(crate) struct LocationFrame;
 
 /// The folding settings/leave menu above the Menu button.
 #[derive(Component)]
@@ -229,13 +226,13 @@ fn resource_orb_pixels(pool: Option<&tor_client_3d_model::ResourcePool>) -> Vec<
 
 fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl Bundle {
     (
-        Button,
+        ControlState::default(),
         action,
         chrome::BlockWorld,
         BackgroundColor(chrome::BUTTON),
-        BorderColor(chrome::GOLD),
-        BorderRadius::all(Val::Px(3.0)),
+        BorderColor::all(chrome::GOLD),
         Node {
+            border_radius: BorderRadius::all(Val::Px(3.0)),
             padding: UiRect::axes(
                 Val::Px(if touch { 11.0 } else { 8.0 }),
                 Val::Px(if touch { 8.0 } else { 4.0 }),
@@ -249,7 +246,7 @@ fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl 
         children![(
             Text::new(label),
             chrome::text(if touch { 14.0 } else { 13.0 }, chrome::INK),
-            TextLayout::new_with_justify(JustifyText::Center),
+            TextLayout::justify(Justify::Center),
         )],
     )
 }
@@ -315,15 +312,14 @@ pub(crate) fn setup(
         ))
         .with_children(|root| {
             root.spawn((
-                ReadinessFrame,
+                StatusFrame::Readiness,
                 chrome::BlockWorld,
-                Interaction::default(),
-                chrome::frame(),
-                Node {
+                ControlState::default(),
+                chrome::frame(Node {
                     padding: UiRect::axes(Val::Px(18.0), Val::Px(5.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     ..default()
-                },
+                }),
             ))
             .with_child((
                 Field::Readiness,
@@ -331,11 +327,11 @@ pub(crate) fn setup(
                 chrome::text(14.0, chrome::INK),
             ));
             root.spawn((
-                PromptFrame,
+                StatusFrame::Prompt,
                 Visibility::Hidden,
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, LOG_BACKDROP)),
-                BorderRadius::all(Val::Px(3.0)),
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(3.0)),
                     max_width: Val::Percent(44.0),
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                     ..default()
@@ -345,7 +341,7 @@ pub(crate) fn setup(
                 Field::Message,
                 Text::new(""),
                 chrome::text(14.0, chrome::INK),
-                TextLayout::new_with_justify(JustifyText::Center),
+                TextLayout::justify(Justify::Center),
             ));
         });
 
@@ -353,12 +349,12 @@ pub(crate) fn setup(
     commands
         .spawn((
             LogFrame,
-            Button,
+            ControlState::default(),
             dock::DockButton::ToggleLog,
             Visibility::Hidden,
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, LOG_BACKDROP)),
-            BorderRadius::all(Val::Px(3.0)),
             Node {
+                border_radius: BorderRadius::all(Val::Px(3.0)),
                 position_type: PositionType::Absolute,
                 left: Val::Px(14.0),
                 top: Val::Px(12.0),
@@ -374,7 +370,7 @@ pub(crate) fn setup(
     // Top-right area / depth header & collapsible goal badge.
     commands
         .spawn((
-            LocationFrame,
+            StatusFrame::Location,
             Visibility::Hidden,
             FocusPolicy::Pass,
             Node {
@@ -392,9 +388,9 @@ pub(crate) fn setup(
             corner
                 .spawn((
                     BackgroundColor(Color::srgba(0.02, 0.02, 0.02, 0.65)),
-                    BorderColor(chrome::GOLD),
-                    BorderRadius::all(Val::Px(3.0)),
+                    BorderColor::all(chrome::GOLD),
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(3.0)),
                         padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
@@ -407,13 +403,13 @@ pub(crate) fn setup(
                 ));
             corner
                 .spawn((
-                    Button,
+                    ControlState::default(),
                     dock::DockButton::ToggleGoal,
                     chrome::BlockWorld,
                     BackgroundColor(Color::srgba(0.03, 0.025, 0.02, 0.72)),
-                    BorderColor(chrome::GOLD),
-                    BorderRadius::all(Val::Px(3.0)),
+                    BorderColor::all(chrome::GOLD),
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(3.0)),
                         padding: UiRect::axes(Val::Px(9.0), Val::Px(3.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
@@ -423,7 +419,7 @@ pub(crate) fn setup(
                     Field::Goal,
                     Text::new(""),
                     chrome::text(12.0, chrome::MUTED),
-                    TextLayout::new_with_justify(JustifyText::Right),
+                    TextLayout::justify(Justify::Right),
                 ));
         });
 
@@ -459,9 +455,8 @@ pub(crate) fn setup(
                 MenuList,
                 Visibility::Hidden,
                 chrome::BlockWorld,
-                Interaction::default(),
-                chrome::frame(),
-                Node {
+                ControlState::default(),
+                chrome::frame(Node {
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
                     padding: UiRect::all(Val::Px(8.0)),
@@ -469,7 +464,7 @@ pub(crate) fn setup(
                     row_gap: Val::Px(4.0),
                     min_width: Val::Px(200.0),
                     ..default()
-                },
+                }),
             ))
             .with_children(|list| {
                 list.spawn(action_button(
@@ -514,16 +509,15 @@ pub(crate) fn setup(
             root.spawn((
                 DockFootprint,
                 chrome::BlockWorld,
-                Interaction::default(),
-                chrome::frame(),
-                Node {
+                ControlState::default(),
+                chrome::frame(Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     column_gap: Val::Px(10.0),
                     ..default()
-                },
+                }),
             ))
             .with_children(|bar| {
                 // Left: Health Orb
@@ -542,7 +536,7 @@ pub(crate) fn setup(
                     Field::Health,
                     Text::new("— / —"),
                     chrome::text(14.0, Color::WHITE),
-                    TextLayout::new_with_justify(JustifyText::Center),
+                    TextLayout::justify(Justify::Center),
                 ));
 
                 // Center: Secondary resource bars + 1-0 Hotbar + RMB + Screen Icons
@@ -611,7 +605,7 @@ pub(crate) fn setup(
                     Field::Resource,
                     Text::new("—"),
                     chrome::text(13.0, Color::WHITE),
-                    TextLayout::new_with_justify(JustifyText::Center),
+                    TextLayout::justify(Justify::Center),
                 ));
             });
         });
@@ -625,30 +619,7 @@ pub(crate) fn update(
     mut hp_orb: ResMut<HealthOrb>,
     mut res_orb: ResMut<ResourceOrb>,
     mut images: ResMut<Assets<Image>>,
-    mut prompts: Query<
-        &mut Visibility,
-        (
-            With<PromptFrame>,
-            Without<ReadinessFrame>,
-            Without<LocationFrame>,
-        ),
-    >,
-    mut readiness_frames: Query<
-        &mut Visibility,
-        (
-            With<ReadinessFrame>,
-            Without<PromptFrame>,
-            Without<LocationFrame>,
-        ),
-    >,
-    mut location_frames: Query<
-        &mut Visibility,
-        (
-            With<LocationFrame>,
-            Without<PromptFrame>,
-            Without<ReadinessFrame>,
-        ),
-    >,
+    mut frames: Query<(&StatusFrame, &mut Visibility)>,
 ) {
     let dock_changed = dock.as_ref().is_some_and(|d| d.is_changed());
     if !game.is_changed() && !dock_changed {
@@ -656,7 +627,7 @@ pub(crate) fn update(
     }
     let hp = game.view.as_ref().and_then(|v| v.hp);
     if hp_orb.shown != hp {
-        if let Some(image) = images.get_mut(&hp_orb.image) {
+        if let Some(mut image) = images.get_mut(&hp_orb.image) {
             image.data = Some(health_orb_pixels(hp));
         }
         hp_orb.shown = hp;
@@ -664,24 +635,22 @@ pub(crate) fn update(
     let primary_res = game.view.as_ref().and_then(dock::primary_resource);
     let res_key = primary_res.map(|p| (p.id.clone(), p.balance, p.maximum));
     if res_orb.shown != res_key {
-        if let Some(image) = images.get_mut(&res_orb.image) {
+        if let Some(mut image) = images.get_mut(&res_orb.image) {
             image.data = Some(resource_orb_pixels(primary_res));
         }
         res_orb.shown = res_key;
     }
 
     let readiness_text = readiness(&game);
-    for mut vis in &mut readiness_frames {
-        vis.set_if_neq(if readiness_text.is_empty() {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
-    }
-
     let loc_text = location_label(&game);
-    for mut vis in &mut location_frames {
-        vis.set_if_neq(if loc_text.is_empty() {
+    let message = prompt(&game);
+    for (frame, mut visibility) in &mut frames {
+        let empty = match frame {
+            StatusFrame::Readiness => readiness_text.is_empty(),
+            StatusFrame::Location => loc_text.is_empty(),
+            StatusFrame::Prompt => message.is_empty(),
+        };
+        visibility.set_if_neq(if empty {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -722,17 +691,7 @@ pub(crate) fn update(
                     goal.to_owned()
                 }
             }
-            Field::Message => {
-                let value = prompt(&game);
-                for mut visibility in &mut prompts {
-                    visibility.set_if_neq(if value.is_empty() {
-                        Visibility::Hidden
-                    } else {
-                        Visibility::Inherited
-                    });
-                }
-                value
-            }
+            Field::Message => message.clone(),
             Field::Log => game
                 .log
                 .iter()
@@ -841,19 +800,19 @@ pub(crate) fn buttons(
     mut game: ResMut<Game>,
     mut panel: ResMut<interact::Panel>,
     mut menu: ResMut<Menu>,
-    mut buttons: Query<(&Interaction, &Action, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Action, &mut BackgroundColor), Changed<ControlState>>,
     mut lists: Query<&mut Visibility, With<MenuList>>,
     mut touch: Option<ResMut<TouchControls>>,
     mut rig: Option<ResMut<crate::CameraRig>>,
     mut session: Option<ResMut<crate::session::Session>>,
 ) {
     for (interaction, action, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match action {
@@ -1003,6 +962,29 @@ mod tests {
             *app.world().get::<Visibility>(root).unwrap(),
             Visibility::Inherited
         );
+    }
+
+    #[test]
+    fn status_frames_follow_their_own_content() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<Game>()
+            .add_systems(Startup, setup)
+            .add_systems(Update, update);
+        for status in ["", "Moving", ""] {
+            app.world_mut().resource_mut::<Game>().status = status.into();
+            app.update();
+            let mut frames = app.world_mut().query::<(&StatusFrame, &Visibility)>();
+            assert_eq!(frames.iter(app.world()).count(), 3);
+            for (frame, visibility) in frames.iter(app.world()) {
+                let visible = match frame {
+                    StatusFrame::Readiness => true,
+                    StatusFrame::Location => false,
+                    StatusFrame::Prompt => !status.is_empty(),
+                };
+                assert_eq!(*visibility != Visibility::Hidden, visible);
+            }
+        }
     }
 
     #[test]

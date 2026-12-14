@@ -4,9 +4,9 @@
 //! attached; the lower sides follow their respective thighs. Long skirts and
 //! robes can yield to the posed knees and ankles horizontally, maintaining
 //! the cut and attachment without lifting the hem.
-use super::animation::publication::{within_tolerance, DISTANT_TOLERANCE};
+use super::animation::publication::within_tolerance;
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 pub(super) struct Panel {
     entity: Entity,
@@ -86,6 +86,7 @@ impl Panel {
         legs: [Affine3A; 2],
         torso: Affine3A,
         frame: Affine3A,
+        tolerance: f32,
     ) -> bool {
         let Some([old_frame, left, right, anchor]) = self.last else {
             return false;
@@ -109,7 +110,7 @@ impl Panel {
         // Account for the moving drape node as well. Transform the error
         // back to scaled mesh space, with some room for floating point drift.
         let drift = displacement(old_frame, frame, self.published_radius);
-        (change + drift) * matrix_bound(frame.matrix3.inverse()) < DISTANT_TOLERANCE * 0.99
+        (change + drift) * matrix_bound(frame.matrix3.inverse()) < tolerance * 0.99
     }
 
     pub fn last_relief(&self) -> Option<ReliefLegs> {
@@ -134,11 +135,21 @@ impl Panel {
 }
 
 fn follow(point: Vec3, roots: [Vec3; 2], legs: [Affine3A; 2]) -> Vec3 {
-    let side = animation::ease((point.x + 0.04) / 0.08);
     let weight = animation::ease(-point.y / 0.08);
-    let left = legs[0].transform_point3(point - roots[0]);
-    let right = legs[1].transform_point3(point - roots[1]);
-    let mut moved = point.lerp(right.lerp(left, side), weight);
+    if weight == 0.0 {
+        return point;
+    }
+    // Only vertices in the narrow strip between the thighs need both legs.
+    let side = animation::ease((point.x + 0.04) / 0.08);
+    let posed = |i: usize| legs[i].transform_point3(point - roots[i]);
+    let thigh = if side == 0.0 {
+        posed(1)
+    } else if side == 1.0 {
+        posed(0)
+    } else {
+        posed(1).lerp(posed(0), side)
+    };
+    let mut moved = point.lerp(thigh, weight);
     // The thigh may lift the free hem, not drag the upper attachment through
     // the fixed belt. Retain horizontal clearance while easing vertical lift
     // in only below the attachment region. Downward drape remains free.
@@ -267,18 +278,19 @@ pub(super) fn place(
     relief: Option<ReliefLegs>,
     frame: impl Fn(Entity) -> Option<Affine3A>,
     meshes: &mut Assets<Mesh>,
-    distant_idle: bool,
+    tolerance: f32,
 ) -> Fit {
-    if distant_idle
+    if tolerance > 0.0
         && relief.is_none()
         && panels.iter().all(|panel| {
-            frame(panel.entity).is_some_and(|at| panel.can_reuse(roots, legs, torso_delta, at))
+            frame(panel.entity)
+                .is_some_and(|at| panel.can_reuse(roots, legs, torso_delta, at, tolerance))
         })
     {
         return Fit::Bounded;
     }
     let mut pending = Vec::new();
-    let mut publish = !distant_idle;
+    let mut publish = tolerance == 0.0;
     for panel in panels {
         let Some(transform) = frame(panel.entity) else {
             continue;
@@ -306,6 +318,10 @@ pub(super) fn place(
                 animation::ease((forward - 0.04) / 0.43)
             })
         });
+        let swing_weights = panel
+            .front_swing
+            .as_ref()
+            .filter(|_| left_swing != 0.0 || right_swing != 0.0);
         let points: Vec<_> = panel
             .rest
             .iter()
@@ -320,7 +336,7 @@ pub(super) fn place(
                 } else {
                     follow(rest, roots, legs)
                 };
-                if let Some(weights) = &panel.front_swing {
+                if let Some(weights) = swing_weights {
                     let side = animation::ease((rest.x + 0.04) / 0.08);
                     worn.z += weights[i] * (right_swing + (left_swing - right_swing) * side);
                 }
@@ -336,7 +352,7 @@ pub(super) fn place(
         if !publish
             && !meshes
                 .get(&panel.mesh)
-                .is_some_and(|mesh| within_tolerance(mesh, panel.scale, &points))
+                .is_some_and(|mesh| within_tolerance(mesh, panel.scale, &points, tolerance))
         {
             publish = true;
         }
@@ -346,7 +362,7 @@ pub(super) fn place(
         return Fit::Reused;
     }
     for (panel, key, relief, points) in pending {
-        let Some(mesh) = meshes.get_mut(&panel.mesh) else {
+        let Some(mut mesh) = meshes.get_mut(&panel.mesh) else {
             continue;
         };
         let rest = points
@@ -363,7 +379,7 @@ pub(super) fn place(
         } else {
             panel.published_radius = radius(&points, panel.scale);
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
-            mesh.compute_smooth_normals();
+            mesh.compute_area_weighted_normals();
         }
         panel.last = Some(key);
         panel.relief_last = relief;
@@ -522,6 +538,28 @@ mod tests {
     }
 
     #[test]
+    fn single_leg_shortcuts_match_the_continuous_blend_at_seams() {
+        let roots = [Vec3::X * 0.1, Vec3::NEG_X * 0.1];
+        let legs = [
+            Affine3A::from_rotation_translation(Quat::from_rotation_x(0.7), roots[0]),
+            Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.5), roots[1]),
+        ];
+        for x in [-0.2, -0.04, -0.039, 0., 0.039, 0.04, 0.2] {
+            for y in [0.03, 0., -0.04, -0.079, -0.08, -0.12, -0.5] {
+                let p = Vec3::new(x, y, 0.12);
+                let side = animation::ease((x + 0.04) / 0.08);
+                let left = legs[0].transform_point3(p - roots[0]);
+                let right = legs[1].transform_point3(p - roots[1]);
+                let mut expected = p.lerp(right.lerp(left, side), animation::ease(-y / 0.08));
+                if expected.y > y {
+                    expected.y = y + (expected.y - y) * animation::ease((-0.04 - y) / 0.08);
+                }
+                assert_eq!(follow(p, roots, legs), expected);
+            }
+        }
+    }
+
+    #[test]
     fn pinned_waist_and_same_side_layer_thickness_survive_motion() {
         let roots = [Vec3::new(0.1, -0.02, 0.0), Vec3::new(-0.1, -0.02, 0.0)];
         let legs = [
@@ -580,6 +618,20 @@ mod tests {
 
     #[test]
     fn idle_distance_budget_keeps_panels_together_and_rejoins_full_motion() {
+        check_idle_panels(34.);
+    }
+
+    #[test]
+    fn mid_range_idle_panels_reuse_meshes_and_rejoin_motion() {
+        check_idle_panels(14.);
+    }
+
+    #[test]
+    fn nearby_idle_panels_check_every_pose_and_reuse_only_tiny_changes() {
+        check_idle_panels(8.5);
+    }
+
+    fn check_idle_panels(distance: f32) {
         use crate::render_profile::RenderProfile;
         let setup = |pace| {
             let (mut app, root) = rogue_tests::animate_look(look(), 2, |_| Vec3::ZERO);
@@ -590,7 +642,10 @@ mod tests {
             });
             let world = app.world_mut();
             let camera = world
-                .spawn((Camera3d::default(), GlobalTransform::from_xyz(0., 0., 34.)))
+                .spawn((
+                    Camera3d::default(),
+                    GlobalTransform::from_xyz(0., 0., distance),
+                ))
                 .id();
             let label = world.spawn_empty().id();
             let ring = world.spawn_empty().id();
@@ -649,17 +704,23 @@ mod tests {
             let full = points(&reference, other);
             assert!(!shown.is_empty());
             assert_eq!(shown.len(), full.len());
+            let nearby = distance == 8.5;
+            if nearby {
+                assert_eq!(profile.hip_fits, 1, "nearby poses must never be skipped");
+            }
             bounded += profile.hip_bound_reuses;
             if profile.hip_bound_reuses > 0 {
                 assert_eq!(profile.hip_reuses, 1);
-                let world = paced.world();
-                let garments = &world.get::<Rig>(actor).unwrap().hip_garments;
+            }
+            if nearby || profile.hip_bound_reuses > 0 {
+                let garments = &paced.world().get::<Rig>(actor).unwrap().hip_garments;
                 let scales = garments
                     .iter()
                     .flat_map(|p| std::iter::repeat_n(p.scale, p.rest.len()));
+                let limit = if nearby { 0.0015 } else { 0.003 };
                 for ((a, b), scale) in shown.iter().zip(&full).zip(scales) {
                     assert!(
-                        ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length() <= 0.003
+                        ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length() <= limit
                     );
                 }
             }
@@ -700,7 +761,11 @@ mod tests {
         // The three-frame cadence alone skips at most 40 frames here.
         // Subpixel changes on a scheduled fit should also reuse the mesh.
         assert!(bounded > 0, "idle fits still evaluate every vertex");
-        assert!(skipped > 40, "only skipped {skipped} idle frames");
+        if distance == 8.5 {
+            assert!(skipped > 0, "no nearby reuse");
+        } else {
+            assert!(skipped > 40, "only skipped {skipped} idle frames");
+        }
         assert!(peak < 0.01, "idle panel drift {peak}");
     }
 
@@ -723,6 +788,37 @@ mod tests {
             }).expect("retained garment template");
             assert_eq!(template.asset_usage, RenderAssetUsages::MAIN_WORLD);
         }
+    }
+
+    #[test]
+    fn deformed_normals_follow_fine_hip_panels_and_seams() {
+        let (_, mut rig, _, mut meshes) = rogue_tests::spawn_one(&look());
+        let roots = [rig.rest[J::LegL as usize], rig.rest[J::LegR as usize]];
+        let moving = [
+            Affine3A::from_rotation_translation(Quat::from_rotation_x(0.6), roots[0]),
+            Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.4), roots[1]),
+        ];
+        place(
+            &mut rig.hip_garments,
+            roots,
+            moving,
+            Affine3A::IDENTITY,
+            None,
+            |_| Some(Affine3A::IDENTITY),
+            &mut meshes,
+            0.0,
+        );
+        super::super::animation::publication::assert_deformed_normals(
+            rig.hip_garments.iter().filter_map(|panel| {
+                let mesh = meshes.get(&panel.mesh).unwrap();
+                let points = positions(&meshes, &panel.mesh);
+                points
+                    .iter()
+                    .zip(&panel.rest)
+                    .any(|(p, r)| Vec3::from_array(*p).distance_squared(*r) >= 1e-14)
+                    .then_some(mesh)
+            }),
+        );
     }
 
     #[test]
@@ -816,7 +912,7 @@ mod tests {
             None,
             |_| Some(Affine3A::IDENTITY),
             &mut meshes,
-            false,
+            0.0,
         );
         assert!(rig
             .hip_garments
@@ -867,7 +963,7 @@ mod tests {
             None,
             |_| Some(Affine3A::IDENTITY),
             &mut meshes,
-            false,
+            0.0,
         );
         for panel in &rig.hip_garments {
             assert_eq!(positions(&meshes, &panel.mesh), before[&panel.mesh.id()]);

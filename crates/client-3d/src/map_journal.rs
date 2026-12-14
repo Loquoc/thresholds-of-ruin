@@ -1,4 +1,5 @@
 //! Combined map, known places and retained journal; backend facts stay authoritative.
+use crate::chrome::ControlState;
 use crate::{
     chrome,
     screen::{self, Screen},
@@ -60,7 +61,7 @@ fn text(parent: &mut ChildSpawnerCommands, value: impl Into<String>, size: f32) 
     parent.spawn((
         Text::new(value),
         chrome::text(size, chrome::INK),
-        TextLayout::new_with_linebreak(bevy::text::LineBreak::WordOrCharacter),
+        TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter),
         Node {
             width: Val::Percent(100.),
             flex_shrink: 0.,
@@ -71,10 +72,10 @@ fn text(parent: &mut ChildSpawnerCommands, value: impl Into<String>, size: f32) 
 fn button(parent: &mut ChildSpawnerCommands, label: impl Into<String>, action: Action) {
     parent
         .spawn((
-            Button,
+            ControlState::default(),
             action,
             BackgroundColor(chrome::BUTTON),
-            BorderColor(chrome::GOLD),
+            BorderColor::all(chrome::GOLD),
             Node {
                 padding: UiRect::axes(Val::Px(10.), Val::Px(7.)),
                 border: UiRect::all(Val::Px(1.)),
@@ -106,7 +107,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         fit: None,
         route_generation: 0,
     });
-    commands.spawn((Root,chrome::BlockWorld,Interaction::default(),chrome::frame(),GlobalZIndex(6),Visibility::Hidden,Node {position_type:PositionType::Absolute,left:Val::Px(16.),right:Val::Px(16.),top:Val::Px(16.),bottom:Val::Px(184.),padding:UiRect::all(Val::Px(16.)),border:UiRect::all(Val::Px(1.)),column_gap:Val::Px(18.),row_gap:Val::Px(12.),overflow:Overflow::clip(),..default()})).with_children(|root|{
+    commands.spawn((Root,chrome::BlockWorld,ControlState::default(),GlobalZIndex(6),Visibility::Hidden,chrome::frame(Node {position_type:PositionType::Absolute,left:Val::Px(16.),right:Val::Px(16.),top:Val::Px(16.),bottom:Val::Px(184.),padding:UiRect::all(Val::Px(16.)),border:UiRect::all(Val::Px(1.)),column_gap:Val::Px(18.),row_gap:Val::Px(12.),overflow:Overflow::clip(),..default()}))).with_children(|root|{
   root.spawn((MapPane,Node {width:Val::Percent(60.),height:Val::Percent(100.),min_width:Val::Px(0.),flex_direction:FlexDirection::Column,row_gap:Val::Px(8.),..default()})).with_children(|map|{
    text(map,"MAP · NORTH UP",25.);
    map.spawn(Node {flex_grow:1.,min_height:Val::Px(0.),width:Val::Percent(100.),align_items:AlignItems::Center,justify_content:JustifyContent::Center,overflow:Overflow::clip(),..default()}).with_child((Picture,ImageNode::new(image),Node {height:Val::Percent(100.),max_width:Val::Percent(100.),aspect_ratio:Some(1.),..default()}));
@@ -124,15 +125,15 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 pub(crate) fn buttons(
     net: Res<Net>,
     mut game: ResMut<Game>,
-    mut buttons: Query<(&Interaction, &Action, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &Action, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     for (interaction, action, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
-        if *interaction != Interaction::Pressed || !active(game.screen.as_ref()) {
+        if *interaction != ControlState::Pressed || !active(game.screen.as_ref()) {
             continue;
         }
         match action {
@@ -245,7 +246,7 @@ pub(crate) fn show(
             .as_ref()
             .and_then(|state| state.selected.as_ref())
             .map(|selection| selection.destination.position);
-        if let Some(image) = images.get_mut(&map.image) {
+        if let Some(mut image) = images.get_mut(&map.image) {
             let (data, fit) = game.view.as_ref().map_or_else(
                 || (raster::empty(), None),
                 |view| {
@@ -253,7 +254,10 @@ pub(crate) fn show(
                     (data, Some(fit))
                 },
             );
-            image.data = Some(data);
+            // A translated map can have the same pixels but different pick coordinates.
+            if image.data.as_ref() != Some(&data) {
+                image.data = Some(data);
+            }
             map.fit = fit;
         }
         map.serial = serial;
@@ -262,7 +266,7 @@ pub(crate) fn show(
     let now = (serial, game.screen.clone(), game.typed.clone());
     if stamp.as_ref().is_none_or(|old| old.1 != game.screen) {
         for mut scroll in &mut scrolls {
-            scroll.offset_y = 0.;
+            scroll.y = 0.;
         }
     }
     if stamp.as_ref() == Some(&now) {
@@ -304,7 +308,7 @@ pub(crate) fn show(
     }
 }
 pub(crate) fn keyboard(
-    mut events: EventReader<bevy::input::keyboard::KeyboardInput>,
+    mut events: MessageReader<bevy::input::keyboard::KeyboardInput>,
     game: Res<Game>,
     mut scrolls: Query<(&ComputedNode, &mut ScrollPosition), With<Scroll>>,
 ) {
@@ -321,7 +325,7 @@ pub(crate) fn keyboard(
         for (node, mut scroll) in &mut scrolls {
             let max = (node.content_size().y - node.size().y).max(0.) * node.inverse_scale_factor();
             let step = node.size().y * node.inverse_scale_factor() * 0.8;
-            scroll.offset_y = (scroll.offset_y + sign * step).clamp(0., max);
+            scroll.y = (scroll.y + sign * step).clamp(0., max);
         }
     }
 }
@@ -349,7 +353,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Action::Rename("missing".into()),
-                Interaction::Pressed,
+                ControlState::Pressed,
                 BackgroundColor(chrome::BUTTON),
             ))
             .id();
@@ -357,7 +361,7 @@ mod tests {
         assert_eq!(app.world().resource::<Game>().screen, Some(Screen::History));
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::Rename("opaque:1".into()), Interaction::Pressed));
+            .insert((Action::Rename("opaque:1".into()), ControlState::Pressed));
         app.update();
         assert_eq!(
             app.world().resource::<Game>().screen,
@@ -365,7 +369,7 @@ mod tests {
         );
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::Note, Interaction::Pressed));
+            .insert((Action::Note, ControlState::Pressed));
         app.update();
         assert_eq!(
             app.world().resource::<Game>().screen,
@@ -377,7 +381,7 @@ mod tests {
         );
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::Report, Interaction::Pressed));
+            .insert((Action::Report, ControlState::Pressed));
         app.update();
         assert_eq!(
             app.world().resource::<Game>().screen,
@@ -390,12 +394,12 @@ mod tests {
         app.world_mut().resource_mut::<Game>().typed = "keep my draft".into();
         app.world_mut()
             .entity_mut(button)
-            .insert(Interaction::Pressed);
+            .insert(ControlState::Pressed);
         app.update();
         assert_eq!(app.world().resource::<Game>().typed, "keep my draft");
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::Close, Interaction::Pressed));
+            .insert((Action::Close, ControlState::Pressed));
         app.update();
         assert!(app.world().resource::<Game>().screen.is_none());
         assert!(app.world().resource::<Game>().typed.is_empty());
@@ -403,10 +407,45 @@ mod tests {
         app.world_mut().resource_mut::<Game>().screen = None;
         app.world_mut()
             .entity_mut(button)
-            .insert((Action::History, Interaction::Pressed));
+            .insert((Action::History, ControlState::Pressed));
         app.update();
         assert_eq!(app.world().resource::<Game>().screen, None);
     }
+    #[test]
+    fn map_uploads_skip_identical_pixels_but_refresh_picking_and_clear_lost_views() {
+        use crate::test_support::image_modifications;
+        use bevy::asset::AssetPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(Game {
+                screen: Some(Screen::History),
+                view: Some(crate::test_support::view(1)),
+                ..default()
+            })
+            .add_systems(Startup, setup)
+            .add_systems(Update, show);
+        app.update();
+        let image = app.world().resource::<Map>().image.clone();
+        image_modifications(&mut app, &image);
+        // With no terrain the observer stays centred, but its world position changes.
+        {
+            let mut game = app.world_mut().resource_mut::<Game>();
+            game.view.as_mut().unwrap().feet.x = 42;
+            game.view_serial += 1;
+        }
+        app.update();
+        let fit = app.world().resource::<Map>().fit.unwrap();
+        assert_eq!(fit.pick([0.5, 0.5]), Some((42, 0)));
+        assert_eq!(image_modifications(&mut app, &image), 0);
+        app.world_mut().resource_mut::<Game>().view = None;
+        app.update();
+        assert!(app.world().resource::<Map>().fit.is_none());
+        assert_eq!(image_modifications(&mut app, &image), 1);
+        app.update();
+        assert_eq!(image_modifications(&mut app, &image), 0);
+    }
+
     #[test]
     fn map_is_allocated_once_and_redrawn_only_for_a_new_view() {
         let mut app = App::new();
@@ -467,7 +506,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Window {
-                    resolution: (1440_f32, 900_f32).into(),
+                    resolution: (1440, 900).into(),
                     ..default()
                 },
                 PrimaryWindow,
@@ -520,7 +559,7 @@ mod tests {
             screen: Some(Screen::History),
             ..default()
         })
-        .add_event::<KeyboardInput>()
+        .add_message::<KeyboardInput>()
         .add_systems(Update, keyboard);
         let scroll = app
             .world_mut()
@@ -544,29 +583,20 @@ mod tests {
             window: Entity::PLACEHOLDER,
         };
         for _ in 0..4 {
-            app.world_mut().send_event(event.clone());
+            app.world_mut().write_message(event.clone());
             app.update();
         }
-        assert_eq!(
-            app.world().get::<ScrollPosition>(scroll).unwrap().offset_y,
-            200.
-        );
+        assert_eq!(app.world().get::<ScrollPosition>(scroll).unwrap().y, 200.);
         app.world_mut().resource_mut::<Game>().typed = "draft".into();
         let mut up = event;
         up.logical_key = Key::PageUp;
-        app.world_mut().send_event(up.clone());
+        app.world_mut().write_message(up.clone());
         app.update();
-        assert_eq!(
-            app.world().get::<ScrollPosition>(scroll).unwrap().offset_y,
-            200.
-        );
+        assert_eq!(app.world().get::<ScrollPosition>(scroll).unwrap().y, 200.);
         app.world_mut().resource_mut::<Game>().typed.clear();
-        app.world_mut().send_event(up);
+        app.world_mut().write_message(up);
         app.update();
-        assert_eq!(
-            app.world().get::<ScrollPosition>(scroll).unwrap().offset_y,
-            120.
-        );
+        assert_eq!(app.world().get::<ScrollPosition>(scroll).unwrap().y, 120.);
     }
     #[test]
     fn static_journal_labels_are_supported_by_the_bundled_font() {

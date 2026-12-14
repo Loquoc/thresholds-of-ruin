@@ -1,16 +1,17 @@
 //! Publish evaluated poses without changing their values, clocks or ownership.
 //! Keep the whole Transform: composition owns scale, not the animation pose.
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
-use bevy::render::mesh::VertexAttributeValues;
 
 pub(in crate::creatures) const DISTANT_TOLERANCE: f32 = 0.003;
 
 // Compare against the last published vertices so small changes accumulate.
-// At ten body heights this is a small fraction of a pixel at normal zoom.
+// The caller supplies the maximum displacement in scaled mesh space.
 pub(in crate::creatures) fn within_tolerance(
     mesh: &Mesh,
     scale: Vec3,
     points: &[[f32; 3]],
+    tolerance: f32,
 ) -> bool {
     let Some(VertexAttributeValues::Float32x3(current)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
     else {
@@ -19,7 +20,7 @@ pub(in crate::creatures) fn within_tolerance(
     current.len() == points.len()
         && current.iter().zip(points).all(|(a, b)| {
             ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length_squared()
-                <= DISTANT_TOLERANCE.powi(2)
+                <= tolerance * tolerance
         })
 }
 
@@ -38,6 +39,59 @@ pub(in crate::creatures) fn rotation(transform: &mut Mut<Transform>, rotation: Q
         ..**transform
     };
     transform.set_if_neq(next);
+}
+
+/// Check the published shading against the oriented surface at each index.
+/// Coincident vertices on opposite sides of a crease must stay independent.
+#[cfg(test)]
+pub(in crate::creatures) fn assert_deformed_normals<'a>(meshes: impl Iterator<Item = &'a Mesh>) {
+    let mut tiny = 0;
+    let mut creases = 0;
+    for mesh in meshes {
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert_eq!(positions.len(), normals.len());
+        let mut areas = vec![Vec3::ZERO; positions.len()];
+        let mut small = vec![true; positions.len()];
+        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+        for &[a, b, c] in indices.as_chunks::<3>().0 {
+            let [x, y, z] = [a, b, c].map(|i| Vec3::from_array(positions[i]));
+            let face = (y - x).cross(z - x);
+            for (i, u, v) in [(a, y - x, z - x), (b, x - y, z - y), (c, x - z, y - z)] {
+                areas[i] += face;
+                // Bevy's angle weighting skips a corner below this threshold.
+                small[i] &= u.length_squared() * v.length_squared() <= f32::EPSILON;
+            }
+        }
+        let mut by_position = std::collections::HashMap::new();
+        for (i, area) in areas.into_iter().enumerate() {
+            let normal = Vec3::from_array(normals[i]);
+            assert!(normal.is_finite());
+            let Some(expected) = area.try_normalize() else {
+                continue;
+            };
+            tiny += usize::from(small[i]);
+            assert!(
+                normal.is_normalized(),
+                "vertex {i} has normal {normal:?}, tiny={}",
+                small[i]
+            );
+            assert!(normal.dot(expected) > 0.999, "wrong normal at {i}");
+            if let Some(other) = by_position.insert(positions[i].map(f32::to_bits), normal) {
+                creases += usize::from(normal.dot(other) < 0.95);
+            }
+        }
+    }
+    assert!(tiny > 0, "fixture must exercise fine triangles");
+    assert!(creases > 0, "fixture must exercise split normals");
 }
 
 #[cfg(test)]

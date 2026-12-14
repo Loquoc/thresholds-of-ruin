@@ -1099,11 +1099,12 @@ class Native3DProcesses(ProcessTestCase):
         ], executable=executable)
         initial = self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
         self.assertTrue("hud" in initial, "the live frame must present the action menu")
-        self.assertEqual(initial["hud"]["readiness"], "READY")
-        self.assertEqual({button["action"] for button in initial["hud"]["buttons"]},
-                         {"Menu", "Inventory", "Equipment", "Character", "Map", "Places", "Journal", "Screenshot", "Wait"})
-        self.assertFalse(initial["hud"]["menu_open"], "actions start folded away from the world")
-        self.assertEqual({button["action"] for button in initial["hud"]["buttons"] if button["visible"]}, {"Menu"})
+        self.assertTrue(initial["can_act"])
+        self.assertEqual(initial["hud"]["readiness"], "", "ready play leaves the banner clear")
+        dock = {"Menu", "Inventory", "Character", "Map", "Journal", "Charts", "Wait"}
+        self.assertEqual({button["action"] for button in initial["hud"]["buttons"]}, dock | {"Screenshot"})
+        self.assertFalse(initial["hud"]["menu_open"], "settings start folded away from the world")
+        self.assertEqual({button["action"] for button in initial["hud"]["buttons"] if button["visible"]}, dock)
         self.assertFalse(initial["minimap_open"], "the overlay map waits to be asked for")
 
         def visible(frame, action):
@@ -1130,7 +1131,7 @@ class Native3DProcesses(ProcessTestCase):
         menu = visible(initial, "Menu")
         unfolded = click(menu["screen"], lambda frame: frame["hud"]["menu_open"])
         self.assertEqual(unfolded["revision"], initial["revision"], "the menu must not click through into the world")
-        for action in ("Inventory", "Equipment", "Character", "Map", "Places", "Journal", "Screenshot", "Wait"):
+        for action in dock | {"Screenshot"}:
             visible(unfolded, action)
         pack = visible(unfolded, "Inventory")
         opened = click(pack["screen"], lambda frame: frame["panel_open"])
@@ -1142,9 +1143,10 @@ class Native3DProcesses(ProcessTestCase):
         closed = self.tap(window, native, "Escape", lambda frame: not frame["panel_open"])
         self.captured(window, lambda frame: "Left" not in frame["mouse"])
         unfolded = click(menu["screen"], lambda frame: frame["hud"]["menu_open"])
-        # The gap between two menu entries belongs to the framed menu, not the world.
-        first, second = visible(unfolded, "Inventory"), visible(unfolded, "Equipment")
-        gap = [(first["screen"][0] + second["screen"][0]) / 2, (first["screen"][1] + second["screen"][1]) / 2]
+        # The padding directly above Screenshot belongs to the settings frame.
+        first = visible(unfolded, "Screenshot")
+        height = struct.unpack(">I", Path(unfolded["png"]).read_bytes()[20:24])[0]
+        gap = [first["screen"][0], first["screen"][1] - (first["size"][1] / 2 + 3) / height]
         blank = click(gap, lambda frame: "Left" in frame["mouse"])
         self.assertEqual(blank["revision"], closed["revision"], "empty menu areas must also block world clicks")
         self.assertTrue(blank["hud"]["menu_open"])
@@ -1153,9 +1155,9 @@ class Native3DProcesses(ProcessTestCase):
         history = click(journal["screen"], lambda frame: frame["screen"] == "History")
         self.assertEqual(history["revision"], closed["revision"])
         self.tap(window, native, "Escape", lambda frame: frame["screen"] is None)
-        overlay = self.tap(window, native, "n", lambda frame: frame["minimap_open"])
+        overlay = self.tap(window, native, "Tab", lambda frame: frame["minimap_open"])
         self.assertEqual(overlay["revision"], history["revision"], "the overlay map is local presentation")
-        self.tap(window, native, "n", lambda frame: not frame["minimap_open"])
+        self.tap(window, native, "Tab", lambda frame: not frame["minimap_open"])
         self.assertIsNone(window.child.poll())
         native("Escape", True)
         self.assertEqual(window.child.wait(timeout=30), 0)
@@ -1952,6 +1954,11 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(report["over_30hz"], report["over_60hz"])
         self.assertLessEqual(report["over_60hz"], report["frames"])
         self.assertEqual(report["over_30hz"] > 0, report["max_ms"] > 1000 / 30)
+        uploads = report["asset_work"]
+        self.assertGreater(uploads["in_place_meshes"], 0, "the live crowd must reuse animated buffers")
+        self.assertLessEqual(uploads["in_place_meshes"], uploads["mesh_count"])
+        self.assertGreater(uploads["reused_index_bytes"], 0)
+        self.assertLessEqual(uploads["reused_index_bytes"], uploads["index_bytes"])
         stages = report["pipeline_ms"]
         self.assertLessEqual(stages["window_prepare"]["max_ms"], stages["views"]["max_ms"])
         self.assertEqual(set(stages), {
@@ -2029,9 +2036,10 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(report["cloak_wearer_frames"], 0)
         self.assertGreater(report["cloak_fit_frames"], 0)
         self.assertLessEqual(report["cloak_fit_frames"], report["cloak_wearer_frames"])
-        self.assertLessEqual(report["cloak_reuse_frames"], report["cloak_fit_frames"])
-        if check_shared and not os.environ.get("TOR_RENDER_PROFILE"):
-            self.assertGreater(report["cloak_reuse_frames"], 0)
+        self.assertEqual(report["skinned_cloak_frames"], 17 * report["frames"])
+        self.assertEqual(report["cloak_wearer_frames"], 18 * report["frames"])
+        self.assertLessEqual(report["cloak_fit_frames"] + report["skinned_cloak_frames"],
+                             report["cloak_wearer_frames"])
         self.assertGreater(report["frames"], 0)
         self.assertEqual(report["frustum_creatures"], {
             "min": 101, "max": 101, "sampled_frames": report["frames"], "unavailable_frames": 0,
@@ -2091,6 +2099,22 @@ class Native3DProcesses(ProcessTestCase):
                 native("Escape", False)
 
     @model_generation.local
+    def test_close_crowd_skips_unreachable_far_shadows(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",
+            "--save-root", self.directory / "close-saves", "--seed", "7", "--distance", "8.5", "--frame-stats", "2",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "full"})
+        report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=240)
+        self.assertEqual(window.child.wait(timeout=40), 0)
+        self.assertGreater(report["frustum_creatures"]["min"], 0)
+        self.assertEqual(report["skinned_cloak_frames"], 4 * report["frames"])
+        self.assertEqual(report["cloak_fit_frames"], report["frames"])
+        near, _, far = report["directional_casters"]
+        self.assertGreater(near, 0)
+        self.assertEqual(far, 0)
+
+    @model_generation.local
     def test_two_cascades_keep_the_whole_crowd(self):
         report = self.hundred_crowd_stats(profile="full,cascades=2")
         detail = report["mesh_detail"]
@@ -2118,14 +2142,12 @@ class Native3DProcesses(ProcessTestCase):
         frames = report["frames"]
         wearers = report["cloak_wearer_frames"]
         fits = report["cloak_fit_frames"]
-        # The fixture has 18 cloaked rigs. Measure at least a full rotation
-        # and allow one wearer of variation without accepting an empty crowd.
+        # Every vampire's free cloak follows every pose. Only the player's
+        # fitted ring mail needs a CPU solve, including under priority pacing.
         self.assertGreaterEqual(frames, 9)
-        self.assertAlmostEqual(wearers / frames, 18, delta=1)
-        # Two rotating fits each frame, plus the player if cloaked. Allow
-        # one slot pair of turnover across the entire measurement window.
-        self.assertGreaterEqual(fits, 2 * frames - 2)
-        self.assertLessEqual(fits, 3 * frames + 2)
+        self.assertEqual(wearers, 18 * frames)
+        self.assertEqual(report["skinned_cloak_frames"], 17 * frames)
+        self.assertEqual(fits, frames)
 
     @model_generation.local
     def test_scripted_action_boundaries_do_not_consume_a_step(self):
@@ -2366,6 +2388,8 @@ class Native3DProcesses(ProcessTestCase):
         samples = self._jump_preview("full")
         first = next(s for s in samples if s["family"] is not None)
         self.assertGreater(first["shadow_keys"], 0, "first pose must have shadow pipelines")
+        self.assertTrue(all(s["shadow_keys"] <= 3 for s in samples),
+                        "the three directional cascades should be the only lineup shadow views")
         self.assertGreater(first["model_materials"], 0, "first pose must use the final model shader")
 
     @model_generation.local
@@ -2373,6 +2397,7 @@ class Native3DProcesses(ProcessTestCase):
         samples = self._jump_preview("low")
         for sample in samples:
             self.assertEqual(sample["shadow_keys"], 0)
+            self.assertEqual(sample["shadow_map_sizes"], [4, 4])
         self.assertTrue(any(s["model_materials"] > 0 for s in samples))
 
     def _jump_preview(self, profile):
@@ -2824,6 +2849,29 @@ class Native3DProcesses(ProcessTestCase):
                                     stdout=output, stderr=subprocess.STDOUT, timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("live appearance is server-owned", log.read_text(encoding="utf-8"))
+
+    def test_tablet_cave_shader_lights_the_menagerie_floor(self):
+        from render_pixels import awareness_luminance, decode_png
+
+        self.server(scenario=CLIENT / "scenarios/menagerie")
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--capture", self.directory / "tablet-cave", "--capture-every", "0.4",
+        ], executable=executable, extra_env={
+            "TOR_3D_PROFILE_BUILD": "1",
+            "TOR_RENDER_PROFILE": "low,shadows=on",
+        }, capture_stderr=True)
+        frame = self.captured(window, lambda f: f["has_control"] and not f["busy"] and f["lit_cells"] > 0
+                              and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
+        self.assertGreater(frame["active_point_lights"], 0)
+        log = window.stderr_path.read_text(encoding="utf-8")
+        self.assertIn("baked=true diffuse=true", log)
+        output = log + window.stdout_path.read_text(encoding="utf-8")
+        errors = [line for line in output.splitlines() if "failed to process shader" in line]
+        self.assertEqual(errors, [])
+        observer = next(a for a in frame["actors"] if a["is_self"])
+        floor, _ = awareness_luminance(decode_png(Path(frame["png"]).read_bytes()), observer["screen"])
+        self.assertGreater(floor, 0)
 
     def test_dark_awareness_has_no_decorative_lights_and_a_dimmer_presented_scene(self):
         from render_pixels import awareness_luminance, decode_png

@@ -1,4 +1,5 @@
 //! Equipment presentation shares the inventory's selection and item action path.
+use crate::chrome::ControlState;
 use crate::{
     chrome,
     interact::{self, Panel},
@@ -139,7 +140,7 @@ pub(crate) fn draw_paperdoll(
                     .occupant(index)
                     .and_then(|id| view.inventory.iter().find(|item| item.id == id));
                 let mut cell = grid.spawn((
-                    Button,
+                    ControlState::default(),
                     Control::Socket(index),
                     crate::drag::DropZone::PaperdollSlot(index),
                     BackgroundColor(if comparison == Some(index) {
@@ -147,13 +148,13 @@ pub(crate) fn draw_paperdoll(
                     } else {
                         chrome::BUTTON
                     }),
-                    BorderColor(if occupant.is_some() {
+                    BorderColor::all(if occupant.is_some() {
                         Color::srgb(0.45, 0.85, 0.74)
                     } else {
                         chrome::GOLD
                     }),
-                    BorderRadius::all(Val::Px(3.0)),
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(3.0)),
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
                         min_height: Val::Px(tile_h),
@@ -190,14 +191,14 @@ pub(crate) fn draw_paperdoll(
                         tile.spawn((
                             EmptySocket,
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(11.0)),
                                 width: Val::Px(22.0),
                                 height: Val::Px(22.0),
                                 border: UiRect::all(Val::Px(1.0)),
                                 flex_shrink: 0.0,
                                 ..default()
                             },
-                            BorderColor(chrome::GOLD),
-                            BorderRadius::all(Val::Px(11.0)),
+                            BorderColor::all(chrome::GOLD),
                         ));
                     }
                     tile.spawn(Node {
@@ -242,99 +243,99 @@ fn card(
     panel: &Panel,
     actions: bool,
 ) {
-    ui.spawn((
-        chrome::frame(),
-        Node {
-            flex_direction: FlexDirection::Column,
-            flex_grow: 1.,
-            flex_basis: Val::Px(0.),
-            min_width: Val::Px(0.),
-            padding: UiRect::all(Val::Px(12.)),
-            border: UiRect::all(Val::Px(1.)),
-            row_gap: Val::Px(8.),
-            ..default()
-        },
-    ))
-    .with_children(|card| {
-        card.spawn((Text::new(title), chrome::text(17., chrome::GOLD)));
-        let item = target.and_then(|target| view.inventory.iter().find(|item| item.id == target));
-        if let Some(item) = item {
-            card.spawn(Node {
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(10.),
-                flex_shrink: 0.,
-                min_width: Val::Px(0.),
-                ..default()
-            })
-            .with_children(|header| {
-                header.spawn((
-                    chrome::icon(item.class, item.model),
-                    Node {
-                        width: Val::Px(48.),
-                        height: Val::Px(48.),
-                        flex_shrink: 0.,
-                        ..default()
-                    },
-                ));
-                header
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        flex_grow: 1.,
-                        min_width: Val::Px(0.),
-                        row_gap: Val::Px(4.),
-                        ..default()
-                    })
-                    .with_children(|names| {
-                        names.spawn((Text::new(&item.name), chrome::text(23., chrome::INK)));
-                        if let Some(slot) = &item.equipped {
-                            names.spawn((Text::new(slot), chrome::text(17., chrome::MUTED)));
-                        }
-                    });
-            });
-            if actions {
-                let mut buttons = inventory::item_actions(panel, Some(item.id));
-                if item.equipped.is_none()
-                    && item.can_equip
-                    && !view.equipment.has_free_slot(item.id)
-                {
-                    buttons.retain(|(_, action)| {
-                        !matches!(
-                            action,
-                            interact::PanelButton::Use(
-                                _,
-                                tor_client_common::items::ItemOperation::Equip
+    ui.spawn((chrome::frame(Node {
+        flex_direction: FlexDirection::Column,
+        flex_grow: 1.,
+        flex_basis: Val::Px(0.),
+        min_width: Val::Px(0.),
+        padding: UiRect::all(Val::Px(12.)),
+        border: UiRect::all(Val::Px(1.)),
+        row_gap: Val::Px(8.),
+        ..default()
+    }),))
+        .with_children(|card| {
+            card.spawn((Text::new(title), chrome::text(17., chrome::GOLD)));
+            let item =
+                target.and_then(|target| view.inventory.iter().find(|item| item.id == target));
+            if let Some(item) = item {
+                card.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(10.),
+                    flex_shrink: 0.,
+                    min_width: Val::Px(0.),
+                    ..default()
+                })
+                .with_children(|header| {
+                    header.spawn((
+                        chrome::icon(item.class, item.model),
+                        Node {
+                            width: Val::Px(48.),
+                            height: Val::Px(48.),
+                            flex_shrink: 0.,
+                            ..default()
+                        },
+                    ));
+                    header
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            flex_grow: 1.,
+                            min_width: Val::Px(0.),
+                            row_gap: Val::Px(4.),
+                            ..default()
+                        })
+                        .with_children(|names| {
+                            names.spawn((Text::new(&item.name), chrome::text(23., chrome::INK)));
+                            if let Some(slot) = &item.equipped {
+                                names.spawn((Text::new(slot), chrome::text(17., chrome::MUTED)));
+                            }
+                        });
+                });
+                if actions {
+                    let mut buttons = inventory::item_actions(panel, Some(item.id));
+                    if item.equipped.is_none()
+                        && item.can_equip
+                        && !view.equipment.has_free_slot(item.id)
+                    {
+                        buttons.retain(|(_, action)| {
+                            !matches!(
+                                action,
+                                interact::PanelButton::Use(
+                                    _,
+                                    tor_client_common::items::ItemOperation::Equip
+                                )
                             )
-                        )
-                    });
+                        });
+                        card.spawn((
+                            Text::new(
+                                "Remove an item from a matching slot before equipping this one.",
+                            ),
+                            chrome::text(17., chrome::GOLD),
+                        ));
+                    }
+                    interact::row(card, "", None, &buttons);
+                }
+                for fact in view.equipment.facts(item.id) {
+                    card.spawn((Text::new(fact), chrome::text(17., chrome::INK)));
+                }
+                if !item.description.is_empty() {
                     card.spawn((
-                        Text::new("Remove an item from a matching slot before equipping this one."),
-                        chrome::text(17., chrome::GOLD),
+                        Text::new(&item.description),
+                        chrome::text(17., chrome::MUTED),
                     ));
                 }
-                interact::row(card, "", None, &buttons);
-            }
-            for fact in view.equipment.facts(item.id) {
-                card.spawn((Text::new(fact), chrome::text(17., chrome::INK)));
-            }
-            if !item.description.is_empty() {
+            } else {
                 card.spawn((
-                    Text::new(&item.description),
-                    chrome::text(17., chrome::MUTED),
+                    Text::new(if actions {
+                        "Select a carried item to compare its remembered properties."
+                    } else if title == "NO COMPARISON" {
+                        "Select an item or a compatible equipment slot."
+                    } else {
+                        "Empty slot"
+                    }),
+                    chrome::text(18., chrome::MUTED),
                 ));
             }
-        } else {
-            card.spawn((
-                Text::new(if actions {
-                    "Select a carried item to compare its remembered properties."
-                } else if title == "NO COMPARISON" {
-                    "Select an item or a compatible equipment slot."
-                } else {
-                    "Empty slot"
-                }),
-                chrome::text(18., chrome::MUTED),
-            ));
-        }
-    });
+        });
 }
 
 pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
@@ -343,10 +344,7 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
     ui.spawn((
         inventory::Scroll,
         chrome::ScrollArea,
-        ScrollPosition {
-            offset_y: panel.scroll,
-            ..default()
-        },
+        ScrollPosition(Vec2::new(0., panel.scroll)),
         Node {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.,
@@ -392,14 +390,14 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
                     .and_then(|id| view.inventory.iter().find(|item| item.id == id));
                 slots
                     .spawn((
-                        Button,
+                        ControlState::default(),
                         Control::Socket(index),
                         BackgroundColor(if comparison == Some(index) {
                             chrome::HOT
                         } else {
                             chrome::BUTTON
                         }),
-                        BorderColor(chrome::GOLD),
+                        BorderColor::all(chrome::GOLD),
                         Node {
                             flex_direction: FlexDirection::Row,
                             align_items: AlignItems::Center,
@@ -426,14 +424,14 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
                             tile.spawn((
                                 EmptySocket,
                                 Node {
+                                    border_radius: BorderRadius::all(Val::Px(13.)),
                                     width: Val::Px(26.),
                                     height: Val::Px(26.),
                                     border: UiRect::all(Val::Px(1.)),
                                     flex_shrink: 0.,
                                     ..default()
                                 },
-                                BorderColor(chrome::GOLD),
-                                BorderRadius::all(Val::Px(13.)),
+                                BorderColor::all(chrome::GOLD),
                             ));
                         }
                         tile.spawn(Node {
@@ -689,7 +687,7 @@ mod tests {
             .add_systems(Update, inventory::controls);
         app.world_mut().spawn((
             Control::Socket(1),
-            Interaction::Pressed,
+            ControlState::Pressed,
             BackgroundColor(chrome::BUTTON),
         ));
         app.update();

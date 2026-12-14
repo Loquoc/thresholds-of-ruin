@@ -1,6 +1,5 @@
 //! Columns of known rock between the gameplay camera and the current disclosure.
 use super::*;
-use bevy::render::camera::CameraProjection;
 
 const WIDTH: i32 = 64;
 type Words = [UVec4; 32];
@@ -89,7 +88,7 @@ impl Cutaway {
         self.words.fill(UVec4::ZERO);
         std::mem::swap(&mut self.actors, &mut self.next_actors);
         if let Some(view) = &game.view {
-            let clip_from_world = clip.map(|p| p * eye.compute_matrix().inverse());
+            let clip_from_world = clip.map(|p| p * eye.to_matrix().inverse());
             let mut trace = |target: Vec3| {
                 if clip_from_world.is_some_and(|m| {
                     let p = m * target.extend(1.0);

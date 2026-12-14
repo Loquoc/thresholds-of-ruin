@@ -8,7 +8,7 @@ use crate::{
 };
 use bevy::{
     prelude::*,
-    render::{Extract, ExtractSchedule, Render, RenderApp, RenderSet},
+    render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems},
 };
 use std::time::Instant;
 
@@ -30,7 +30,7 @@ pub(super) fn install(app: &mut App) {
     app.sub_app_mut(RenderApp)
         .init_resource::<Sample>()
         .add_systems(ExtractSchedule, sample)
-        .add_systems(Render, report.in_set(RenderSet::Cleanup));
+        .add_systems(Render, report.in_set(RenderSystems::Cleanup));
 }
 
 fn sample(
@@ -68,6 +68,8 @@ fn report(
     mut sample: ResMut<Sample>,
     clock: Res<pipeline::RenderClock>,
     shadows: Res<bevy::pbr::LightKeyCache>,
+    point_map: Res<bevy::light::PointLightShadowMap>,
+    directional_map: Res<bevy::light::DirectionalLightShadowMap>,
 ) {
     let now = Instant::now();
     let gap = sample
@@ -78,6 +80,7 @@ fn report(
         "{}",
         serde_json::json!({
             "lead_yaw":sample.lead_yaw, "mesh_count":clock.mesh_count(), "mesh_bytes":clock.mesh_bytes(),
+            "shadow_map_sizes": [point_map.size, directional_map.size],
             "pipeline_ms":clock.frame_ms(),
             "motion_ms": {"pose":sample.motion_ms[0], "robe":sample.motion_ms[1],
                 "drapes":sample.motion_ms[2], "hair":sample.motion_ms[3]},

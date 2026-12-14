@@ -69,7 +69,7 @@ pub(super) fn sand_bank(x: f32, z: f32) -> f32 {
 }
 
 pub(super) fn forge_fold(x: f32, z: f32) -> f32 {
-    // Follow the cooling front in the iron/basalt material in cave.wgsl.
+    // Follow the cooling front in the iron/basalt material in cave.wesl.
     let bend = 1.1 + 0.55 * (0.7 * x + 0.8 * z).sin() + 0.32 * (0.44 * x - 0.88 * z).cos();
     let front = (2.15 * x - 1.39 * z + bend).sin();
     let crest = ((0.30 - front) / 1.30).clamp(0.0, 1.0);
@@ -111,7 +111,7 @@ pub(super) fn scree_lobe(x: f32, z: f32) -> f32 {
     0.39 * wedge * span - 0.074
 }
 
-// The cleaved quartz pockets in cave.wgsl use this same world-space outline.
+// The cleaved quartz pockets in cave.wesl use this same world-space outline.
 pub(super) fn geode_socket(x: f32, z: f32) -> f32 {
     let point = Vec2::new(x, z);
     let tile = (point * 0.5 + Vec2::splat(0.5)).floor();
@@ -131,7 +131,7 @@ pub(super) fn geode_socket(x: f32, z: f32) -> f32 {
     exposure * (-0.25 * inner + 0.077 * rim * (0.76 + 0.24 * k))
 }
 
-// World-space waterline shared with the sinter floor material in cave.wgsl.
+// World-space waterline shared with the sinter floor material in cave.wesl.
 pub(super) fn sinter_shelf(x: f32, z: f32) -> f32 {
     let level = 0.464
         + 0.14 * (1.3 * x + 0.75 * (1.43 * z).sin()).sin()
@@ -145,7 +145,7 @@ pub(super) fn sinter_shelf(x: f32, z: f32) -> f32 {
         return bank;
     }
     // Remnant cup rims break on one side where runoff spilled onto the shelf.
-    // cave.wgsl uses the same outlines to place the pale crust and damp hollow.
+    // cave.wesl uses the same outlines to place the pale crust and damp hollow.
     let pos = Vec2::new(x, z);
     let cell = (pos / 1.4).floor();
     let center = pos - (cell + Vec2::splat(0.5)) * 1.4;
@@ -167,7 +167,7 @@ pub(super) fn sinter_shelf(x: f32, z: f32) -> f32 {
     bank + dry * (0.118 * crest - 0.14 * hollow)
 }
 
-// The floor pigment follows this same winding strike in cave.wgsl.
+// The floor pigment follows this same winding strike in cave.wesl.
 pub(super) fn basalt_dike(cell: IVec3, x: f32, z: f32) -> f32 {
     interpolate(cell, x, z, |i, j| {
         if i == 0 || i == N || j == 0 || j == N {
@@ -261,7 +261,7 @@ pub(super) fn dressed_support(vertices: &[[f32; 3]], bed: Vec3, normal: Vec3) ->
 /// Signed distance to the outermost facet under a probe; an empty joint uses its bed.
 pub(super) fn facet_offset(vertices: &[[f32; 3]], bed: Vec3, normal: Vec3) -> f32 {
     let mut height = f32::NEG_INFINITY;
-    for tri in vertices.chunks_exact(3) {
+    for tri in vertices.as_chunks::<3>().0 {
         let a = Vec3::from_array(tri[0]);
         let ab = Vec3::from_array(tri[1]) - a;
         let ac = Vec3::from_array(tri[2]) - a;
@@ -285,10 +285,9 @@ pub(super) fn facet_offset(vertices: &[[f32; 3]], bed: Vec3, normal: Vec3) -> f3
 
 pub(super) fn roots(
     out: &mut Builder,
-    grid: &[[Vec3; (N + 1) as usize]; (N + 1) as usize],
+    grid: &FaceGrid,
     stones: std::ops::Range<usize>,
-    cell: IVec3,
-    direction: IVec3,
+    SurfaceFace { cell, direction }: SurfaceFace,
     share: f32,
     bed: CaveSurface,
     dim: Vec3,

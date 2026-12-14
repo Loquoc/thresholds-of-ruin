@@ -1,7 +1,7 @@
 //! Articulated flesh must cover terminal disks, while closed buried caps remain valid.
 use super::*;
 use crate::creatures::rogue_tests::spawn_one;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 #[derive(Clone, Copy)]
 struct Face {

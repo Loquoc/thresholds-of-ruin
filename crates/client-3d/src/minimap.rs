@@ -26,6 +26,7 @@ pub(crate) struct MiniMap {
     image: Handle<Image>,
     /// The view and camera heading last drawn.
     drawn: Option<(u64, f32)>,
+    overlay: Option<Overlay>,
     /// Whether the player has asked for the overlay.
     pub(crate) shown: bool,
 }
@@ -35,6 +36,7 @@ impl MiniMap {
         Self {
             image,
             drawn: None,
+            overlay: None,
             shown: false,
         }
     }
@@ -44,6 +46,7 @@ impl MiniMap {
     /// Redraws for the next game.
     pub(crate) fn forget(&mut self) {
         self.drawn = None;
+        self.overlay = None;
     }
 }
 
@@ -230,10 +233,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 .with_child((
                     NorthMark,
                     Text::new("N"),
-                    TextFont {
-                        font_size: 16.0,
-                        ..default()
-                    },
+                    TextFont::from_font_size(16.0),
                     TextColor(Color::srgba(0.92, 0.82, 0.6, 0.85)),
                     Node {
                         position_type: PositionType::Absolute,
@@ -315,128 +315,180 @@ pub(crate) fn draw(
     {
         return;
     }
-    map.drawn = Some(now);
     let yaw = rig.yaw;
-    let north_at = to_pixel(Vec2::new(0.0, -(REACH as f32) * 0.86), yaw) / SIZE as f32 * 100.0;
-    for mut node in &mut north {
-        node.left = Val::Percent(north_at.x);
-        node.top = Val::Percent(north_at.y);
+    // A fresh network view often changes only text, quantities or other
+    // facts absent from the map. Compare the resolved grid and ordered
+    // markers before either 512² raster pass or a mutable image borrow.
+    let overlay = Overlay::resolve(view, yaw);
+    if map.overlay.as_ref() == Some(&overlay) {
+        map.drawn = Some(now);
+        return;
     }
-    let Some(image) = images.get_mut(&map.image) else {
+    let Some(mut image) = images.get_mut(&map.image) else {
         return;
     };
     let Some(data) = image.data.as_mut() else {
         return;
     };
-    let feet = view.feet;
+    overlay.paint(data);
+    map.overlay = Some(overlay);
+    map.drawn = Some(now);
+    let north_at = to_pixel(Vec2::new(0.0, -(REACH as f32) * 0.86), yaw) / SIZE as f32 * 100.0;
+    for mut node in &mut north {
+        node.left = Val::Percent(north_at.x);
+        node.top = Val::Percent(north_at.y);
+    }
+}
 
-    // What lies in each column of the character's level; seen beats remembered.
-    let side = (REACH * 2 + 1) as usize;
-    let mut ground: Vec<Option<(Ground, bool, Option<crate::cave::CaveSurface>)>> =
-        vec![None; side * side];
-    let mut visible_surfaces: std::collections::HashMap<(i32, i32), crate::cave::CaveSurface> =
-        std::collections::HashMap::new();
-    for cell in &view.visible {
-        if (cell.position.z - feet.z).abs() <= 1 {
-            if let Some(atmo) = view.cell_atmosphere(cell) {
-                let surface = crate::cave::CaveStyle::from_atmosphere(Some(atmo)).surface;
-                visible_surfaces.insert((cell.position.x, cell.position.y), surface);
+#[derive(PartialEq)]
+struct Marker {
+    centre: Vec2,
+    radius: i32,
+    color: [f32; 3],
+}
+
+#[derive(PartialEq)]
+struct Overlay {
+    yaw: f32,
+    ground: Vec<Option<(Ground, bool, Option<crate::cave::CaveSurface>)>>,
+    markers: Vec<Marker>,
+}
+
+impl Overlay {
+    fn resolve(view: &tor_client_3d_model::View, yaw: f32) -> Self {
+        let feet = view.feet;
+
+        // What lies in each column of the character's level; seen beats remembered.
+        let side = (REACH * 2 + 1) as usize;
+        let mut ground = vec![None; side * side];
+        let mut visible_surfaces: std::collections::HashMap<(i32, i32), crate::cave::CaveSurface> =
+            std::collections::HashMap::new();
+        for cell in &view.visible {
+            if (cell.position.z - feet.z).abs() <= 1 {
+                if let Some(atmo) = view.cell_atmosphere(cell) {
+                    let surface = crate::cave::CaveStyle::from_atmosphere(Some(atmo)).surface;
+                    visible_surfaces.insert((cell.position.x, cell.position.y), surface);
+                }
             }
         }
-    }
-    for cell in view.terrain() {
-        let (dx, dy, dz) = (
-            cell.position.x - feet.x,
-            cell.position.y - feet.y,
-            cell.position.z - feet.z,
-        );
-        if dx.abs() > REACH || dy.abs() > REACH || !(-1..=1).contains(&dz) {
-            continue;
+        for cell in view.terrain() {
+            let (dx, dy, dz) = (
+                cell.position.x - feet.x,
+                cell.position.y - feet.y,
+                cell.position.z - feet.z,
+            );
+            if dx.abs() > REACH || dy.abs() > REACH || !(-1..=1).contains(&dz) {
+                continue;
+            }
+            let Some(kind) = terrain_kind(&cell, dz) else {
+                continue;
+            };
+            let surf = visible_surfaces
+                .get(&(cell.position.x, cell.position.y))
+                .copied();
+            let slot = &mut ground[(dy + REACH) as usize * side + (dx + REACH) as usize];
+            let entry = slot.get_or_insert((kind, cell.seen, surf));
+            if kind > entry.0 {
+                entry.0 = kind;
+            }
+            entry.1 |= cell.seen;
+            if entry.2.is_none() {
+                entry.2 = surf;
+            }
         }
-        let Some(kind) = terrain_kind(&cell, dz) else {
-            continue;
+
+        let mut markers = Vec::new();
+        let mut mark = |dx: i32, dy: i32, radius, color| {
+            let centre = to_pixel(Vec2::new(dx as f32, dy as f32), yaw);
+            if (centre - Vec2::splat(HALF)).length() <= HALF * 0.94 {
+                markers.push(Marker {
+                    centre,
+                    radius,
+                    color,
+                });
+            }
         };
-        let surf = visible_surfaces
-            .get(&(cell.position.x, cell.position.y))
-            .copied();
-        let slot = &mut ground[(dy + REACH) as usize * side + (dx + REACH) as usize];
-        let entry = slot.get_or_insert((kind, cell.seen, surf));
-        if kind > entry.0 {
-            entry.0 = kind;
+        for item in &view.items {
+            let (dx, dy) = (item.position.x - feet.x, item.position.y - feet.y);
+            if (item.position.z - feet.z).abs() <= 1 {
+                mark(dx, dy, 4, item_color(item.model));
+            }
         }
-        entry.1 |= cell.seen;
-        if entry.2.is_none() {
-            entry.2 = surf;
+        for actor in view.actors.iter().filter(|a| !a.is_self) {
+            let (dx, dy) = (actor.position.x - feet.x, actor.position.y - feet.y);
+            if (actor.position.z - feet.z).abs() <= 2 {
+                let color = if actor.hostile {
+                    [0.95, 0.28, 0.22]
+                } else {
+                    [0.85, 0.85, 0.78]
+                };
+                mark(dx, dy, 6, color);
+            }
+        }
+        Self {
+            yaw,
+            ground,
+            markers,
         }
     }
 
-    let mut canvas = Canvas(data);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let pixel = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-            let rim = (pixel - Vec2::splat(HALF)).length() / HALF;
-            if rim > 1.0 {
-                canvas.put(x, y, [0.0; 3], 0.0);
-                continue;
+    fn paint(&self, data: &mut [u8]) {
+        let yaw = self.yaw;
+        let ground = &self.ground;
+        let side = (REACH * 2 + 1) as usize;
+        let mut canvas = Canvas(data);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let pixel = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let rim = (pixel - Vec2::splat(HALF)).length() / HALF;
+                if rim > 1.0 {
+                    canvas.put(x, y, [0.0; 3], 0.0);
+                    continue;
+                }
+                let cells = to_cells(pixel, yaw);
+                let (cx, cy) = (cells.x.round() as i32, cells.y.round() as i32);
+                let found = (cx.abs() <= REACH && cy.abs() <= REACH)
+                    .then(|| ground[(cy + REACH) as usize * side + (cx + REACH) as usize])
+                    .flatten();
+                let Some((kind, seen, surf)) = found else {
+                    canvas.put(x, y, [0.0; 3], 0.0);
+                    continue;
+                };
+                // A darker hairline at cell edges keeps the grid legible.
+                let edge = (cells.x - cx as f32).abs().max((cells.y - cy as f32).abs()) > 0.42;
+                let shade = if edge { 0.7 } else { 1.0 } * if seen { 1.0 } else { 0.65 };
+                let fade = if rim > 0.9 { (1.0 - rim) / 0.1 } else { 1.0 };
+                let alpha = kind.opacity() * if seen { 1.0 } else { 0.6 } * fade;
+                canvas.put(x, y, kind.overlay_color(surf).map(|c| c * shade), alpha);
             }
-            let cells = to_cells(pixel, yaw);
-            let (cx, cy) = (cells.x.round() as i32, cells.y.round() as i32);
-            let found = (cx.abs() <= REACH && cy.abs() <= REACH)
-                .then(|| ground[(cy + REACH) as usize * side + (cx + REACH) as usize])
-                .flatten();
-            let Some((kind, seen, surf)) = found else {
-                canvas.put(x, y, [0.0; 3], 0.0);
-                continue;
-            };
-            // A darker hairline at cell edges keeps the grid legible.
-            let edge = (cells.x - cx as f32).abs().max((cells.y - cy as f32).abs()) > 0.42;
-            let shade = if edge { 0.7 } else { 1.0 } * if seen { 1.0 } else { 0.65 };
-            let fade = if rim > 0.9 { (1.0 - rim) / 0.1 } else { 1.0 };
-            let alpha = kind.opacity() * if seen { 1.0 } else { 0.6 } * fade;
-            canvas.put(x, y, kind.overlay_color(surf).map(|c| c * shade), alpha);
         }
-    }
 
-    // The camera's view, a soft wedge up the screen from the character.
-    let reach = CELL as f32 * 7.0;
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let d = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - Vec2::splat(HALF);
-            let length = d.length();
-            if length < 2.0 || length > reach {
-                continue;
-            }
-            let along = -d.y / length;
-            if along > 0.8 {
-                let fade = (1.0 - length / reach) * ((along - 0.8) / 0.2).min(1.0);
-                canvas.blend(x, y, [1.0, 0.95, 0.8], 0.35 * fade);
+        // The camera's view, a soft wedge up the screen from the character.
+        let reach = CELL as f32 * 7.0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let d = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - Vec2::splat(HALF);
+                let length = d.length();
+                if length < 2.0 || length > reach {
+                    continue;
+                }
+                let along = -d.y / length;
+                if along > 0.8 {
+                    let fade = (1.0 - length / reach) * ((along - 0.8) / 0.2).min(1.0);
+                    canvas.blend(x, y, [1.0, 0.95, 0.8], 0.35 * fade);
+                }
             }
         }
-    }
 
-    let marker = |dx: i32, dy: i32| to_pixel(Vec2::new(dx as f32, dy as f32), yaw);
-    for item in &view.items {
-        let (dx, dy) = (item.position.x - feet.x, item.position.y - feet.y);
-        if (item.position.z - feet.z).abs() <= 1 {
-            canvas.dot(marker(dx, dy), 4, item_color(item.model));
+        for marker in &self.markers {
+            canvas.dot(marker.centre, marker.radius, marker.color);
         }
+        canvas.dot(Vec2::splat(HALF), 6, [0.35, 0.95, 0.85]);
     }
-    for actor in view.actors.iter().filter(|a| !a.is_self) {
-        let (dx, dy) = (actor.position.x - feet.x, actor.position.y - feet.y);
-        if (actor.position.z - feet.z).abs() <= 2 {
-            let color = if actor.hostile {
-                [0.95, 0.28, 0.22]
-            } else {
-                [0.85, 0.85, 0.78]
-            };
-            canvas.dot(marker(dx, dy), 6, color);
-        }
-    }
-    canvas.dot(Vec2::splat(HALF), 6, [0.35, 0.95, 0.85]);
 }
 
 /// The overlay's pixels.
-struct Canvas<'a>(&'a mut Vec<u8>);
+struct Canvas<'a>(&'a mut [u8]);
 
 impl Canvas<'_> {
     fn put(&mut self, x: i32, y: i32, color: [f32; 3], alpha: f32) {
@@ -464,9 +516,6 @@ impl Canvas<'_> {
 
     /// A round, dark-ringed marker centred on a texture point.
     fn dot(&mut self, centre: Vec2, radius: i32, color: [f32; 3]) {
-        if (centre - Vec2::splat(HALF)).length() > HALF * 0.94 {
-            return;
-        }
         let (cx, cy) = (centre.x.floor() as i32, centre.y.floor() as i32);
         let r = radius as f32 + 0.5;
         for y in -radius - 1..=radius + 1 {
@@ -598,6 +647,16 @@ mod cosmetic_tests {
         assert!(!visible(&app), "the overlay waits to be asked for");
         press(&mut app, KeyCode::KeyN);
         app.update();
+        assert!(!visible(&app), "N is diagonal movement");
+        press(&mut app, KeyCode::ControlLeft);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Tab);
+        app.update();
+        assert!(!visible(&app), "Ctrl+Tab requests actor control");
+        assert!(!app.world().resource::<MiniMap>().shown);
+        press(&mut app, KeyCode::Tab);
+        app.update();
         assert!(visible(&app));
         // The inventory and full screens cover it without forgetting the choice.
         app.world_mut()
@@ -614,11 +673,11 @@ mod cosmetic_tests {
         app.world_mut().resource_mut::<Game>().screen = Some(crate::screen::Screen::History);
         app.update();
         assert!(!visible(&app));
-        press(&mut app, KeyCode::KeyN);
+        press(&mut app, KeyCode::Tab);
         app.update();
         assert!(
             app.world().resource::<MiniMap>().shown,
-            "N belongs to the open screen"
+            "Tab belongs to the open screen"
         );
         app.world_mut().resource_mut::<Game>().screen = None;
         app.world_mut()
@@ -626,22 +685,97 @@ mod cosmetic_tests {
             .reset_all();
         app.update();
         assert!(visible(&app));
-        // A typing field keeps N as text.
+        // A typing field owns Tab while it holds keyboard focus.
         app.world_mut()
             .resource_mut::<crate::interact::Panel>()
             .keyboard_captured = true;
-        press(&mut app, KeyCode::KeyN);
+        press(&mut app, KeyCode::Tab);
         app.update();
         assert!(app.world().resource::<MiniMap>().shown);
         app.world_mut()
             .resource_mut::<crate::interact::Panel>()
             .keyboard_captured = false;
-        press(&mut app, KeyCode::KeyN);
+        press(&mut app, KeyCode::Tab);
         app.update();
         assert!(!visible(&app));
         assert!(
             receiver.try_recv().is_err(),
             "the overlay is local presentation"
+        );
+    }
+
+    #[test]
+    fn map_uploads_follow_visible_markers_and_rotation() {
+        use crate::test_support::image_modifications;
+        use bevy::asset::AssetPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<CameraRig>()
+            .insert_resource(Game {
+                view: Some(crate::test_support::view(1)),
+                ..default()
+            })
+            .add_systems(Startup, setup)
+            .add_systems(Update, draw);
+        app.update();
+        let image = app.world().resource::<MiniMap>().image.clone();
+        let frame = app
+            .world_mut()
+            .query_filtered::<Entity, With<MiniMapFrame>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .entity_mut(frame)
+            .insert(Visibility::Inherited);
+        app.update();
+        assert_eq!(image_modifications(&mut app, &image), 1);
+
+        let mut view = crate::test_support::view(2);
+        view.items.push(tor_client_3d_model::GroundItem {
+            surface: tor_client_3d_model::ItemSurface::Neutral,
+            id: tor_protocol::ItemTarget::from_digest([2; 32]),
+            name: "potion".into(),
+            quantity: 1,
+            position: Position { x: 3, y: 0, z: 0 },
+            reachable: true,
+            model: ItemModel::Potion,
+            class: ItemClass::Potion,
+            description: String::new(),
+            corpse_seed: None,
+            corpse_model: tor_client_3d_model::CreatureModel::Placeholder,
+        });
+        {
+            let mut game = app.world_mut().resource_mut::<Game>();
+            game.view = Some(view);
+            game.view_serial += 1;
+        }
+        app.update();
+        assert_eq!(image_modifications(&mut app, &image), 1);
+        {
+            let mut game = app.world_mut().resource_mut::<Game>();
+            game.view.as_mut().unwrap().items[0].quantity += 1;
+            game.view_serial += 1;
+        }
+        app.update();
+        assert_eq!(
+            image_modifications(&mut app, &image),
+            0,
+            "quantity does not change the marker"
+        );
+        app.world_mut().resource_mut::<CameraRig>().yaw += std::f32::consts::FRAC_PI_2;
+        app.update();
+        assert_eq!(image_modifications(&mut app, &image), 1);
+        {
+            let mut game = app.world_mut().resource_mut::<Game>();
+            game.view.as_mut().unwrap().items.clear();
+            game.view_serial += 1;
+        }
+        app.update();
+        assert_eq!(
+            image_modifications(&mut app, &image),
+            1,
+            "removed marker must disappear"
         );
     }
 

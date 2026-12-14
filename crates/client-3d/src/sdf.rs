@@ -1269,7 +1269,7 @@ mod tests {
 #[test]
 fn painted_cut_edges_do_not_interpolate_between_skin_and_cloth() {
     use crate::props::{Parts, PropMaterials};
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     let mut form = Sculpt::default();
     form.add(Shape::Ellipsoid(Vec3::ZERO, Vec3::splat(0.1)), 0.0);
     let mut parts = Parts::default();
@@ -1284,7 +1284,7 @@ fn painted_cut_edges_do_not_interpolate_between_skin_and_cloth() {
     let mut meshes = Assets::<Mesh>::default();
     let mut materials = Assets::<StandardMaterial>::default();
     let model = parts.finish(&mut meshes, &PropMaterials::new(&mut materials));
-    let mesh = meshes.get(&model.0[0].0).unwrap();
+    let mesh = meshes.get(&model.parts[0].mesh).unwrap();
     let VertexAttributeValues::Float32x4(colors) = mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
     else {
         panic!("colors")
@@ -1304,7 +1304,7 @@ fn painted_cut_edges_do_not_interpolate_between_skin_and_cloth() {
 #[test]
 fn selected_coverage_regions_recombine_to_exact_original_surface() {
     use crate::props::{Parts, PropMaterials};
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     let mut form = Sculpt::default();
     form.add(
         Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.1, 0.12, 0.09)),
@@ -1336,7 +1336,7 @@ fn selected_coverage_regions_recombine_to_exact_original_surface() {
         let mut meshes = Assets::<Mesh>::default();
         let mut materials = Assets::<StandardMaterial>::default();
         let model = parts.finish(&mut meshes, &PropMaterials::new(&mut materials));
-        let mesh = meshes.get(&model.0[0].0).unwrap();
+        let mesh = meshes.get(&model.parts[0].mesh).unwrap();
         let VertexAttributeValues::Float32x3(points) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
         else {

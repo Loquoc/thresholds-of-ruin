@@ -8,7 +8,7 @@
 //! error is written to `error.txt` beside it, since Android discards stderr.
 #![cfg(target_os = "android")]
 
-use bevy::window::android_activity::AndroidApp;
+use bevy::android::android_activity::AndroidApp;
 
 /// Restricts the calling thread to the given cores.
 fn pin(cores: &[usize]) {
@@ -40,7 +40,7 @@ fn android_main(app: AndroidApp) {
         }
     }
     let private = app.internal_data_path();
-    let _ = bevy::window::ANDROID_APP.set(app);
+    let _ = bevy::android::ANDROID_APP.set(app);
     let _ = tor_client_3d::THREAD_PINNER.set(pin);
     let result = match (arguments.is_empty(), private) {
         (true, Some(private)) => standalone(&private),

@@ -22,7 +22,7 @@ fn stat(parent: &mut ChildSpawnerCommands, label: &str, value: String, detail: O
     parent
         .spawn((
             BackgroundColor(chrome::BUTTON),
-            BorderColor(chrome::GOLD),
+            BorderColor::all(chrome::GOLD),
             Node {
                 width: Val::Percent(48.),
                 flex_grow: 1.,

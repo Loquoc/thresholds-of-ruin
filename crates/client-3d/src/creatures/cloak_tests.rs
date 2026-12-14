@@ -1,6 +1,6 @@
 //! The emitted cloak is one piece of cloth, rather than disconnected flutes.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn cloak_meshes(world: &World, rig: &Rig) -> Vec<Handle<Mesh>> {

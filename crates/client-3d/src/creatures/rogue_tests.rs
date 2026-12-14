@@ -84,6 +84,76 @@ fn every_rogue_monster_is_drawn_with_its_own_recipe() {
     }
 }
 
+/// Evaluate the emitted skin in its parent's space, including the moving pivot.
+/// Use the actual joint palette and inverse bind poses rather than the garment recipe.
+pub(super) fn posed_cloak_vertices(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    rotation: Quat,
+) -> Vec<Vec3> {
+    use bevy::mesh::{
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+        VertexAttributeValues,
+    };
+    let cape = rig.high_back.as_ref().expect("skinned cloak");
+    let skin = world.get::<SkinnedMesh>(cape.pivot).unwrap();
+    let bind = world
+        .resource::<Assets<SkinnedMeshInverseBindposes>>()
+        .get(&skin.inverse_bindposes)
+        .unwrap();
+    assert_eq!(bind.len(), skin.joints.len());
+    let mut pivot = *world.get::<Transform>(cape.pivot).unwrap();
+    pivot.rotation = rotation;
+    let pivot = pivot.to_matrix();
+    let mut palette = Vec::with_capacity(skin.joints.len());
+    cape.pose(rotation, |joint, turn| {
+        let index = palette.len();
+        assert_eq!(skin.joints[index], joint);
+        assert_eq!(world.get::<ChildOf>(joint).unwrap().parent(), cape.pivot);
+        let mut local = *world.get::<Transform>(joint).unwrap();
+        local.rotation = turn;
+        palette.push(pivot * local.to_matrix() * bind[index]);
+    });
+    assert_eq!(palette.len(), skin.joints.len());
+    let mesh = meshes
+        .get(&world.get::<Mesh3d>(cape.pivot).unwrap().0)
+        .unwrap();
+    let points = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let Some(VertexAttributeValues::Uint16x4(indices)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+    else {
+        panic!("cloak skin joint indices")
+    };
+    let Some(VertexAttributeValues::Float32x4(weights)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+    else {
+        panic!("cloak skin weights")
+    };
+    assert_eq!(points.len(), indices.len());
+    assert_eq!(points.len(), weights.len());
+    points
+        .iter()
+        .zip(indices)
+        .zip(weights)
+        .map(|((&point, joints), weights)| {
+            assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            let point = Vec3::from_array(point);
+            joints
+                .iter()
+                .zip(weights)
+                .map(|(&joint, &weight)| {
+                    palette[usize::from(joint)].transform_point3(point) * weight
+                })
+                .sum()
+        })
+        .collect()
+}
+
 /// Spawn one creature into a fresh world, returning the world and its rig.
 pub(super) fn spawn_one(look: &Look) -> (World, Rig, PropLibrary, Assets<Mesh>) {
     spawn_mounted(look, geometry::CloakMount::HighBack)
@@ -101,6 +171,7 @@ fn spawn_mounted(
     let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
     let mut meshes = Assets::<Mesh>::default();
     let mut world = World::new();
+    world.init_resource::<bevy::transform::StaticTransformOptimizations>();
     let parent = world.spawn(Transform::default()).id();
     let mut queue = bevy::ecs::world::CommandQueue::default();
     let rig = geometry::spawn_with_mount(
@@ -278,7 +349,7 @@ fn rogue_rigs_carry_their_landmarks_and_finite_meshes() {
         }
         let mut vertices = 0;
         for (_, mesh) in meshes.iter() {
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
                 continue;
@@ -738,7 +809,7 @@ fn freezing_touch_releases_the_reaching_fan_into_each_fall() {
 
 #[test]
 fn dead_fliers_settle_on_their_body_not_a_wingtip() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     for model in [CreatureModel::Kestrel, CreatureModel::Bat] {
         for seed in [2.0, 7.0] {
@@ -1873,7 +1944,7 @@ pub(super) fn points_under(world: &World, meshes: &Assets<Mesh>, root: Entity) -
     let mut stack = vec![(root, Affine3A::IDENTITY)];
     while let Some((e, to_root)) = stack.pop() {
         if let Some(mesh) = world.get::<Mesh3d>(e).and_then(|m| meshes.get(&m.0)) {
-            if let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
+            if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             {
                 out.extend(
@@ -1992,7 +2063,7 @@ fn check_generated_composition(case: composition_cases::Case) {
         assert!(fall, "out of her helm, a sentinel lets her hair down");
     }
     for (_, mesh) in meshes.iter() {
-        if let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(ps)) =
+        if let Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         {
             assert!(ps.iter().flatten().all(|v| v.is_finite()));
@@ -2231,7 +2302,7 @@ fn assert_joint_pigment(look: &Look, joint: J, color: Vec3) {
     let mut colors = Vec::new();
     while let Some(entity) = stack.pop() {
         if let Some(mesh) = world.get::<Mesh3d>(entity).and_then(|m| meshes.get(&m.0)) {
-            if let Some(bevy::render::mesh::VertexAttributeValues::Float32x4(values)) =
+            if let Some(bevy::mesh::VertexAttributeValues::Float32x4(values)) =
                 mesh.attribute(Mesh::ATTRIBUTE_COLOR)
             {
                 colors.extend(values.iter().map(|c| Vec3::new(c[0], c[1], c[2])));
@@ -2811,7 +2882,7 @@ fn explicit_recipe_changes_do_not_alias_in_a_shared_model_cache() {
                     .attribute(Mesh::ATTRIBUTE_COLOR)
                     .unwrap()
                 {
-                    bevy::render::mesh::VertexAttributeValues::Float32x4(values) => values.clone(),
+                    bevy::mesh::VertexAttributeValues::Float32x4(values) => values.clone(),
                     _ => panic!("garment colors"),
                 }
             })
@@ -2871,7 +2942,7 @@ fn warm_spawn_does_not_publish_modifications_to_existing_meshes() {
     app.insert_resource(meshes);
     app.update();
     app.world_mut()
-        .resource_mut::<Events<AssetEvent<Mesh>>>()
+        .resource_mut::<Messages<AssetEvent<Mesh>>>()
         .clear();
     // Positive witness: the observer must detect a real mesh mutation.
     let handle = app
@@ -2880,7 +2951,7 @@ fn warm_spawn_does_not_publish_modifications_to_existing_meshes() {
         .add(Mesh::from(Cuboid::default()));
     app.update();
     app.world_mut()
-        .resource_mut::<Events<AssetEvent<Mesh>>>()
+        .resource_mut::<Messages<AssetEvent<Mesh>>>()
         .clear();
     app.world_mut()
         .resource_mut::<Assets<Mesh>>()
@@ -2890,7 +2961,7 @@ fn warm_spawn_does_not_publish_modifications_to_existing_meshes() {
     app.update();
     assert!(app
         .world_mut()
-        .resource_mut::<Events<AssetEvent<Mesh>>>()
+        .resource_mut::<Messages<AssetEvent<Mesh>>>()
         .drain()
         .any(|e| matches!(e, AssetEvent::Modified { id } if id == handle.id())));
     let parent = app.world_mut().spawn(Transform::default()).id();
@@ -2910,7 +2981,7 @@ fn warm_spawn_does_not_publish_modifications_to_existing_meshes() {
     app.update();
     let events: Vec<_> = app
         .world_mut()
-        .resource_mut::<Events<AssetEvent<Mesh>>>()
+        .resource_mut::<Messages<AssetEvent<Mesh>>>()
         .drain()
         .collect();
     assert!(
@@ -3012,7 +3083,7 @@ fn chest_pigment_points(
     color: Vec3,
     region: impl Fn(Vec3) -> bool,
 ) -> (usize, Vec<Vec3>) {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     let (world, rig, _, meshes) = spawn_one(look);
     let torso = rig.joint(J::Torso).unwrap();
     let scale = anatomy::storybook_part(Plan::Biped, J::Torso);
@@ -3236,7 +3307,7 @@ fn joint_surface_samples_in(
     joint: J,
     include_drapes: bool,
 ) -> Vec<(Vec3, Vec3)> {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     let mut samples = Vec::new();
     for child in world
         .get::<Children>(rig.joint(joint).unwrap())
@@ -3578,7 +3649,7 @@ fn wardrobe_lower_panels_follow_the_outfit_rather_than_the_native_costume() {
 
 #[test]
 fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     // Both roots are direct children of hips, but their mesh scales differ.
     // Keep only the shell's authored pigment range on the torso so belts,
@@ -3802,7 +3873,7 @@ fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
 
 #[test]
 fn outer_peplums_clear_the_tunic_mesh_in_the_shared_hips_frame() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     // Include the drape's own transform as well as its mesh children's
     // proportions: the two garments have different offsets and scales.
@@ -4168,7 +4239,7 @@ fn layered_skirts_preserve_their_relative_fit_while_swaying() {
 
 #[test]
 fn fitted_belt_front_clears_the_torso_through_a_jump() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     for model in [
         CreatureModel::Human,
         CreatureModel::Orc,
@@ -4342,8 +4413,18 @@ fn equipment_composes_visible_parts_without_replacing_the_gown_or_native_robe() 
     )
     .dressed(Wardrobe::RoyalPrincess);
     let worn = base.clone().equipped(equipment);
-    let (_, rig, _, _) = spawn_one(&worn);
-    assert_eq!(rig.cloaks.len(), 1);
+    let (world, rig, _, _) = spawn_one(&worn);
+    let cape = rig.high_back.as_ref().expect("equipped travel cloak");
+    assert!(world
+        .get::<bevy::mesh::skinning::SkinnedMesh>(cape.pivot)
+        .is_some());
+    assert_eq!(
+        rig.drapes
+            .iter()
+            .filter(|(_, kind)| *kind == Drape::Cloak)
+            .count(),
+        1
+    );
     assert!(!geometry::loose_fall(&worn));
     for joint in [J::Torso, J::Hips, J::ArmL] {
         assert!(
@@ -4588,7 +4669,7 @@ fn sylvan_duelist_generates_finite_layers_and_keeps_mage_identity() {
             assert!(rig.joint(J::HandR).is_some());
             // The female recipe uses detached arm drapes, not a cloak.
             // Male preview requests deliberately resolve to the cloaked Ranger.
-            assert_eq!(rig.cloaks.is_empty(), woman);
+            assert_eq!(rig.high_back.is_none(), woman);
             assert_eq!(look.style, base.style);
             assert_eq!(look.clone().dressed(Wardrobe::Native).key, base.key);
             assert!(meshes.len() > 5);
@@ -4619,7 +4700,7 @@ fn crossing_cords_preserve_their_authored_clearance_through_a_jump() {
 }
 
 fn check_fitted_waist_motion(cords: bool) {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     for model in [
         CreatureModel::Human,
         CreatureModel::Mage,
@@ -4760,12 +4841,12 @@ fn every_culling_sized_box_is_marked_loose_and_no_body_box_is() {
         let (mut world, rig, ..) = spawn_one(&look);
         let covered = match name {
             "hair" => rig.hair.is_some(),
-            "cloak" => !rig.cloaks.is_empty(),
+            "cloak" => rig.high_back.is_some(),
             _ => rig.robe.is_some(),
         };
         assert!(covered, "the {name} fixture must wear its drape");
         let mut boxes = world.query::<(
-            &bevy::render::primitives::Aabb,
+            &bevy::camera::primitives::Aabb,
             Has<crate::picking::LooseBounds>,
         )>();
         let (mut loose, mut tight) = (0, 0);
@@ -4895,7 +4976,7 @@ fn explicit_walking_carriage_retains_contact_across_outfits_and_turns() {
 
 #[test]
 fn ordinary_skirts_clear_the_pelvis_between_waist_and_thighs() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     for wardrobe in [Wardrobe::Courtier, Wardrobe::Tavern, Wardrobe::Juliet] {
         for woman in [false, true] {
             for build in 0..3 {
@@ -5415,7 +5496,7 @@ fn bare_toe_claws_are_attached_to_the_emitted_foot() {
 
 fn assert_native_claw_attachment(model: CreatureModel, joints: &[J]) {
     use bevy::math::Affine3A;
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     // Work on emitted triangles, including nested/scaled extremity mesh children.
     // Do not use the production surface query or its root placement recipe.
@@ -5748,7 +5829,7 @@ fn armored_wardrobe_keeps_low_shoes_separate_from_leg_armor() {
 
 #[test]
 fn sandal_bands_follow_actual_calf_and_leg_armor() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     let color = Vec3::new(0.03, 0.08, 0.7);
     let c = Color::srgb(color.x, color.y, color.z).to_linear();
     let tag = Vec3::new(c.red, c.green, c.blue).normalize();
@@ -5989,7 +6070,7 @@ fn calf_bindings_transfer_recolor_and_respect_footwear() {
 
 #[test]
 fn bare_feet_do_not_emit_boot_shafts_on_fitted_legs() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     let foot_color = Vec3::new(0.03, 0.08, 0.7);
     let linear = Color::srgb(foot_color.x, foot_color.y, foot_color.z).to_linear();
     let tag = Vec3::new(linear.red, linear.green, linear.blue).normalize();
@@ -6293,7 +6374,7 @@ fn xeroc_carries_projecting_jaws_into_an_interrupted_ambush_fall() {
 
 #[test]
 fn dragon_and_griffin_keep_distal_wings_on_their_own_sides_when_mantling() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     for (model, ability) in [
         (CreatureModel::Dragon, "rogue.breath_weapon"),
         (CreatureModel::Griffin, "rogue.fear"),
@@ -6650,7 +6731,7 @@ fn winged_beasts_release_breath_and_roar_into_their_falls() {
 
 #[test]
 fn medusa_front_serpents_turn_toward_their_gaze_target() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     let (mut app, root) = animate_look(Look::of(CreatureModel::Medusa, 42), 12, |_| Vec3::ZERO);
     let motion = Move::for_ability("rogue.confusing_gaze", None);
@@ -6972,7 +7053,7 @@ fn medusa_crown_releases_the_gaze_smoothly_when_death_interrupts_it() {
 
 #[test]
 fn emu_settles_its_head_and_body_on_the_ground() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     for seed in [2.0, 7.0] {
         let (mut app, root) = animate_look(Look::of(CreatureModel::Emu, 42), 2, |_| Vec3::ZERO);
@@ -7069,7 +7150,7 @@ fn fallen_winged_beasts_rest_their_heads_on_the_floor() {
 
 #[test]
 fn long_beast_tails_settle_without_piercing_the_floor() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     for model in [
         CreatureModel::Dragon,

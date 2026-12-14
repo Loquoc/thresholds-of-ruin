@@ -211,7 +211,7 @@ fn boots_pulled_on_over_bare_legs_keep_their_shafts() {
             let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
                 continue;
             };
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(ps)) =
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
                 continue;
@@ -418,12 +418,12 @@ fn garment_positions(parts: Parts) -> Vec<Vec3> {
         &crate::props::PropMaterials::new(&mut materials),
     );
     model
-        .0
+        .parts
         .iter()
-        .flat_map(|(handle, _)| {
-            let mesh = meshes.get(handle).unwrap();
+        .flat_map(|part| {
+            let mesh = meshes.get(&part.mesh).unwrap();
             match mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
-                bevy::render::mesh::VertexAttributeValues::Float32x3(positions) => positions
+                bevy::mesh::VertexAttributeValues::Float32x3(positions) => positions
                     .iter()
                     .copied()
                     .map(Vec3::from)
@@ -590,14 +590,14 @@ fn embroidered_skirts_use_narrow_threads_instead_of_coloring_whole_cloth_faces()
             &crate::props::PropMaterials::new(&mut materials),
         );
         let mut threads = 0;
-        for (handle, _) in &model.0 {
-            let mesh = meshes.get(handle).unwrap();
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(points)) =
+        for part in &model.parts {
+            let mesh = meshes.get(&part.mesh).unwrap();
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
                 panic!("positions")
             };
-            let Some(bevy::render::mesh::VertexAttributeValues::Float32x4(colors)) =
+            let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
                 mesh.attribute(Mesh::ATTRIBUTE_COLOR)
             else {
                 panic!("colors")
@@ -721,11 +721,11 @@ fn head_triangles(parts: Parts) -> Vec<[Vec3; 3]> {
         &crate::props::PropMaterials::new(&mut materials),
     );
     model
-        .0
+        .parts
         .iter()
-        .flat_map(|(handle, _)| {
-            let mesh = meshes.get(handle).unwrap();
-            let bevy::render::mesh::VertexAttributeValues::Float32x3(positions) =
+        .flat_map(|part| {
+            let mesh = meshes.get(&part.mesh).unwrap();
+            let bevy::mesh::VertexAttributeValues::Float32x3(positions) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {
                 panic!("positions")
@@ -1394,12 +1394,12 @@ fn embroidered_torsos_use_fine_threads_instead_of_mesh_sized_color_patches() {
                 let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
                     continue;
                 };
-                let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(points)) =
+                let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                 else {
                     panic!("positions")
                 };
-                let Some(bevy::render::mesh::VertexAttributeValues::Float32x4(colors)) =
+                let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
                     mesh.attribute(Mesh::ATTRIBUTE_COLOR)
                 else {
                     panic!("colors")
@@ -2103,7 +2103,7 @@ fn winged_helm_roof_seats_near_actual_uncovered_cranium() {
 
 #[test]
 fn goddess_skirt_layers_emit_a_supported_overlap_at_the_bodice_waist() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     for model in [
         CreatureModel::Human,
         CreatureModel::Orc,

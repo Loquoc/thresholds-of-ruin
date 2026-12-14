@@ -4,6 +4,7 @@
 //! Uses a 10px drag threshold so normal clicks/taps still select or inspect.
 //! On `--touch-controls`, the floating drag ghost is offset 48px upward above
 //! the fingertip so the item icon and target drop slot stay visible.
+use crate::chrome::ControlState;
 use crate::{chrome, dock, interact, net::Cmd, Game, Net};
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 use tor_client_3d_model::{HotbarEntry, ItemModel};
@@ -53,9 +54,9 @@ pub(crate) fn setup(mut commands: Commands) {
             GlobalZIndex(25),
             Visibility::Hidden,
             BackgroundColor(Color::srgba(0.08, 0.06, 0.04, 0.90)),
-            BorderColor(Color::srgb(0.95, 0.78, 0.34)),
-            BorderRadius::all(Val::Px(4.0)),
+            BorderColor::all(Color::srgb(0.95, 0.78, 0.34)),
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 position_type: PositionType::Absolute,
                 width: Val::Px(54.0),
                 height: Val::Px(54.0),
@@ -87,16 +88,16 @@ pub(crate) fn update(
     mut drag: ResMut<DragState>,
     touch: Option<Res<crate::hud::TouchControls>>,
     ui_pointer: chrome::UiPointer,
-    draggables: Query<(&Interaction, &Draggable)>,
+    draggables: Query<(&ControlState, &Draggable)>,
     drop_zones: Query<(
         &ComputedNode,
-        &GlobalTransform,
+        &UiGlobalTransform,
         &InheritedVisibility,
         &DropZone,
     )>,
     hotbar_slots: Query<(
         &ComputedNode,
-        &GlobalTransform,
+        &UiGlobalTransform,
         &InheritedVisibility,
         &dock::DockButton,
     )>,
@@ -112,7 +113,7 @@ pub(crate) fn update(
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(pos) = cursor {
             for (interaction, draggable) in &draggables {
-                if *interaction == Interaction::Pressed {
+                if *interaction == ControlState::Pressed {
                     drag.pending = Some((draggable.source, draggable.class, draggable.model, pos));
                     break;
                 }
@@ -165,7 +166,7 @@ pub(crate) fn update(
 
         // Check Hotbar 1-0 slots first.
         for (node, transform, visible, button) in &hotbar_slots {
-            if visible.get() && hit(node, transform, point) {
+            if visible.get() && chrome::hit(node, transform, point) {
                 if let dock::DockButton::HotbarSlot(slot_idx) = button {
                     let item = match source {
                         DragSource::PackItem(id) | DragSource::PaperdollItem { item: id, .. } => id,
@@ -179,7 +180,7 @@ pub(crate) fn update(
 
         // Check Paperdoll slots and Pack grid drop zones.
         for (node, transform, visible, zone) in &drop_zones {
-            if !visible.get() || !hit(node, transform, point) {
+            if !visible.get() || !chrome::hit(node, transform, point) {
                 continue;
             }
             match (source, *zone) {
@@ -244,9 +245,4 @@ pub(crate) fn equip_or_swap(
     } else {
         game.status = "No compatible equipment slot is available for that item.".into();
     }
-}
-
-fn hit(node: &ComputedNode, transform: &GlobalTransform, point: Vec2) -> bool {
-    node.size().min_element() > 0.0
-        && Rect::from_center_size(transform.translation().truncate(), node.size()).contains(point)
 }

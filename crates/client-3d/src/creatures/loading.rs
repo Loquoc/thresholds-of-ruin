@@ -2,11 +2,9 @@
 use super::*;
 use bevy::{
     asset::AssetId,
-    ecs::system::SystemState,
-    render::{
-        mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
-        primitives::Aabb,
-    },
+    camera::primitives::Aabb,
+    ecs::resource::IS_RESOURCE,
+    mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
     tasks::{AsyncComputeTaskPool, Task},
 };
 use std::collections::{HashMap, HashSet};
@@ -40,6 +38,16 @@ struct GenericTemplate {
     last_used: u64,
 }
 
+// Include even bare joints in immutable templates. Bevy stores resources as
+// entities too. Copying those would leave an orphan at every instantiation.
+fn rig_entities(world: &World) -> impl Iterator<Item = Entity> + '_ {
+    world
+        .archetypes()
+        .iter()
+        .filter(|archetype| !archetype.contains(IS_RESOURCE))
+        .flat_map(|archetype| archetype.entities().iter().map(|entity| entity.id()))
+}
+
 impl GenericTemplate {
     fn from_prepared(
         mut prepared: Prepared,
@@ -47,6 +55,23 @@ impl GenericTemplate {
         base_scale: f32,
         clock: u64,
     ) -> Self {
+        // A cache hit may have already moved its vertex data to the GPU.
+        // Count the worker's unique mesh payloads before import, excluding
+        // cached siblings that are not drawn by this template.
+        let drawn: HashSet<_> = prepared
+            .world
+            .query::<&Mesh3d>()
+            .iter(&prepared.world)
+            .map(|part| part.0.id())
+            .collect();
+        let payload_bytes = prepared
+            .meshes
+            .iter()
+            .filter(|(id, _)| drawn.contains(id))
+            .map(|(_, mesh)| {
+                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+            })
+            .sum();
         let meshes = world.resource_scope(|world, mut library: Mut<PropLibrary>| {
             library.import_prepared(
                 &mut world.resource_mut::<Assets<Mesh>>(),
@@ -55,8 +80,7 @@ impl GenericTemplate {
             )
         });
         let mut inverse_poses = HashMap::new();
-        let mut distinct_meshes: HashMap<AssetId<Mesh>, Handle<Mesh>> = HashMap::new();
-        let sources: Vec<_> = prepared.world.iter_entities().map(|e| e.id()).collect();
+        let sources: Vec<_> = rig_entities(&prepared.world).collect();
         for &source in &sources {
             if source == prepared.root {
                 continue;
@@ -81,9 +105,7 @@ impl GenericTemplate {
                 continue;
             }
             if let Some(mut mesh) = prepared.world.get_mut::<Mesh3d>(source) {
-                let mapped = meshes[&mesh.0.id()].clone();
-                distinct_meshes.insert(mapped.id(), mapped.clone());
-                mesh.0 = mapped;
+                mesh.0 = meshes[&mesh.0.id()].clone();
             }
             if let Some(mut skin) = prepared.world.get_mut::<SkinnedMesh>(source) {
                 let id = skin.inverse_bindposes.id();
@@ -96,14 +118,6 @@ impl GenericTemplate {
             // instances; individualized rigs restore dynamic cloth/hair solvers.
             rig.detach_mutable_mesh_solvers();
         }
-        let mesh_assets = world.resource::<Assets<Mesh>>();
-        let payload_bytes = distinct_meshes
-            .values()
-            .filter_map(|handle| mesh_assets.get(handle))
-            .map(|mesh| {
-                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
-            })
-            .sum();
         Self {
             world: prepared.world,
             root: prepared.root,
@@ -115,8 +129,7 @@ impl GenericTemplate {
 
     fn instantiate(&self, commands: &mut Commands, parent: Entity, target_scale: f32) -> Rig {
         let mut entities = HashMap::new();
-        for entity_ref in self.world.iter_entities() {
-            let source = entity_ref.id();
+        for source in rig_entities(&self.world) {
             let target = if source == self.root {
                 parent
             } else {
@@ -153,8 +166,8 @@ impl GenericTemplate {
             if let Some(material) = node.get::<MeshMaterial3d<StandardMaterial>>().cloned() {
                 cmd.insert(material);
             }
-            if node.contains::<bevy::pbr::NotShadowCaster>() {
-                cmd.insert(bevy::pbr::NotShadowCaster);
+            if node.contains::<bevy::light::NotShadowCaster>() {
+                cmd.insert(bevy::light::NotShadowCaster);
             }
             if let Some(soft) = node.get::<crate::props::SoftBone>().cloned() {
                 cmd.insert(soft);
@@ -410,7 +423,7 @@ impl Generator {
         self.maintenance.run_schedule(PreUpdate);
         self.maintenance.run_schedule(PostUpdate);
         self.maintenance
-            .resource_mut::<Events<bevy::asset::AssetEvent<Mesh>>>()
+            .resource_mut::<Messages<bevy::asset::AssetEvent<Mesh>>>()
             .clear();
         self.meshes = self
             .maintenance
@@ -423,15 +436,14 @@ impl Generator {
         let root = world
             .spawn((Transform::default(), Visibility::default()))
             .id();
-        let mut state = SystemState::<Commands>::new(&mut world);
         let rig = spawn(
-            &mut state.get_mut(&mut world),
+            &mut world.commands(),
             &mut self.library,
             &mut self.meshes,
             root,
             look,
         );
-        state.apply(&mut world);
+        world.flush();
         let mut used: HashSet<_> = world
             .query::<&Mesh3d>()
             .iter(&world)
@@ -468,7 +480,7 @@ impl Generator {
         // deformations, on the other hand, leave the worker exactly once.
         let cached: HashSet<_> = models
             .iter()
-            .flat_map(|(_, model)| model.0.iter().map(|(h, _)| h.id()))
+            .flat_map(|(_, model)| model.parts.iter().map(|part| part.mesh.id()))
             .collect();
         used.extend(cached.iter().copied());
         used.into_iter()
@@ -493,13 +505,11 @@ impl Prepared {
                 self.meshes,
             )
         });
-        let entities: HashMap<_, _> = self
-            .world
-            .iter_entities()
+        let entities: HashMap<_, _> = rig_entities(&self.world)
             .map(|source| {
                 (
-                    source.id(),
-                    if source.id() == self.root {
+                    source,
+                    if source == self.root {
                         parent
                     } else {
                         world.spawn_empty().id()
@@ -529,7 +539,7 @@ impl Prepared {
             transfer!(Transform);
             transfer!(Visibility);
             transfer!(MeshMaterial3d<StandardMaterial>);
-            transfer!(bevy::pbr::NotShadowCaster);
+            transfer!(bevy::light::NotShadowCaster);
             transfer!(crate::props::SoftBone);
             transfer!(Aabb);
             transfer!(crate::picking::LooseBounds);
@@ -685,8 +695,11 @@ pub(crate) fn poll(world: &mut World) {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut prepared = generator.prepare(&look);
                     if reduce {
-                        prepared.detail =
-                            detail::prepare(&prepared.world, &prepared.meshes, &prepared.models);
+                        prepared.detail = detail::prepare(
+                            &mut prepared.world,
+                            &prepared.meshes,
+                            &prepared.models,
+                        );
                     }
                     prepared
                 }))

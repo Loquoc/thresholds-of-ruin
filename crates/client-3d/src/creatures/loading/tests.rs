@@ -1,4 +1,6 @@
 use super::*;
+use bevy::ecs::{resource::IsResource, system::SystemState};
+use std::any::TypeId;
 use std::time::{Duration, Instant};
 
 fn world() -> World {
@@ -20,7 +22,7 @@ fn install_resources(world: &mut World) {
 fn request_in(world: &mut World, entity: Entity, look: &Look) {
     let mut state =
         SystemState::<(Commands, ResMut<PropLibrary>, ResMut<Assets<Mesh>>)>::new(world);
-    let (mut commands, mut library, mut meshes) = state.get_mut(world);
+    let (mut commands, mut library, mut meshes) = state.get_mut(world).unwrap();
     let rig = request(&mut commands, &mut library, &mut meshes, entity, look);
     commands.entity(entity).insert(rig);
     state.apply(world);
@@ -46,6 +48,27 @@ fn generator(world: &World) -> Generator {
 }
 
 #[test]
+fn stand_in_budget_survives_reuse_after_gpu_extraction() {
+    use bevy::asset::RenderAssetUsages;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Human, 17);
+    let first = GenericTemplate::from_prepared(generator.prepare(&look), &mut world, look.scale, 1);
+    let mut extracted = 0;
+    for (_, mesh) in world.resource_mut::<Assets<Mesh>>().iter_mut() {
+        if !mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD) {
+            mesh.take_gpu_data().unwrap();
+            extracted += 1;
+        }
+    }
+    assert!(extracted > 0);
+    let second =
+        GenericTemplate::from_prepared(generator.prepare(&look), &mut world, look.scale, 2);
+    assert!(first.payload_bytes > 0);
+    assert_eq!(first.payload_bytes, second.payload_bytes);
+}
+
+#[test]
 fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_bounds() {
     let mut world = world();
     let mut generator = generator(&world);
@@ -53,23 +76,19 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
         world.spawn_empty();
     }
     let mut prepared = generator.prepare(&Look::of(CreatureModel::Hobgoblin, 22));
-    prepared.detail = detail::prepare(&prepared.world, &prepared.meshes, &prepared.models);
+    prepared.detail = detail::prepare(&mut prepared.world, &prepared.meshes, &prepared.models);
     assert!(!prepared.detail.is_empty());
     let root = world.spawn_empty().id();
     let mut rig = prepared.install(&mut world, root);
     assert!(!rig.detail.distant());
     let before: Vec<_> = world
-        .iter_entities()
-        .filter_map(|node| {
-            Some((
-                node.id(),
-                node.get::<Mesh3d>()?.0.id(),
-                node.get::<Aabb>().copied(),
-            ))
-        })
+        .query::<(Entity, &Mesh3d, Option<&Aabb>)>()
+        .iter(&world)
+        .map(|(entity, mesh, bounds)| (entity, mesh.0.id(), bounds.copied()))
         .collect();
     let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
-    rig.detail.select(25., &mut state.get_mut(&mut world));
+    rig.detail
+        .select(25., &mut state.get_mut(&mut world).unwrap());
     let mut changed = 0;
     for &(entity, source, bounds) in &before {
         let node = world.entity(entity);
@@ -90,7 +109,8 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
         }
     }
     assert!(changed > 0);
-    rig.detail.select(150., &mut state.get_mut(&mut world));
+    rig.detail
+        .select(150., &mut state.get_mut(&mut world).unwrap());
     for (entity, source, _) in before {
         assert_eq!(world.get::<Mesh3d>(entity).unwrap().0.id(), source);
     }
@@ -98,7 +118,7 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
 
 #[test]
 fn worker_moves_private_vertex_buffers_and_keeps_cached_siblings() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
     fn positions(mesh: &Mesh) -> *const [f32; 3] {
         let Some(VertexAttributeValues::Float32x3(data)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -119,8 +139,8 @@ fn worker_moves_private_vertex_buffers_and_keeps_cached_siblings() {
             }
             parts
         });
-    assert_eq!(model.0.len(), 2);
-    let used = HashSet::from([private.id(), model.0[0].0.id()]);
+    assert_eq!(model.parts.len(), 2);
+    let used = HashSet::from([private.id(), model.parts[0].mesh.id()]);
     let models = generator.library.prepared_models(&used);
     let exported = generator.export_meshes(used, &models);
     assert_eq!(exported.len(), 3);
@@ -153,7 +173,7 @@ fn worker_collection_drains_asset_bookkeeping_and_preserves_cached_sources() {
     let obsolete_id = obsolete.id();
     drop(obsolete);
     generator.collect();
-    assert!(generator.meshes.contains(cached.0[0].0.id()));
+    assert!(generator.meshes.contains(cached.parts[0].mesh.id()));
     assert!(!generator.meshes.contains(obsolete_id));
     generator
         .maintenance
@@ -162,7 +182,7 @@ fn worker_collection_drains_asset_bookkeeping_and_preserves_cached_sources() {
     assert!(
         generator
             .maintenance
-            .resource::<Events<AssetEvent<Mesh>>>()
+            .resource::<Messages<AssetEvent<Mesh>>>()
             .is_empty(),
         "worker asset changes must already have been drained"
     );
@@ -174,7 +194,7 @@ fn worker_collection_drains_asset_bookkeeping_and_preserves_cached_sources() {
     assert!(
         !generator
             .maintenance
-            .resource::<Events<AssetEvent<Mesh>>>()
+            .resource::<Messages<AssetEvent<Mesh>>>()
             .is_empty(),
         "positive control must expose undrained asset changes"
     );
@@ -275,7 +295,10 @@ fn disappearance_and_replacement_discard_the_old_completion() {
             assert_eq!(world.get::<Rig>(entity).unwrap().plan, Plan::Bird);
         } else {
             assert_eq!(
-                world.entities().len(),
+                world
+                    .query_filtered::<Entity, Without<IsResource>>()
+                    .iter(&world)
+                    .count(),
                 0,
                 "abandoned geometry was installed"
             );
@@ -354,15 +377,21 @@ fn failed_generation_keeps_the_egg_and_does_not_poison_the_next_request() {
     assert_eq!(world.get::<Rig>(next).unwrap().plan, Plan::Bird);
 }
 
+// Component IDs are world-local and Bevy may strip diagnostic names.
 fn component_inventory(
     world: &World,
     entities: &[Entity],
-) -> std::collections::BTreeMap<String, usize> {
+) -> std::collections::BTreeMap<TypeId, usize> {
     let mut result = std::collections::BTreeMap::new();
     for &entity in entities {
-        for id in world.entity(entity).archetype().components() {
-            let name = world.components().get_info(id).unwrap().name().to_string();
-            *result.entry(name).or_default() += 1;
+        for &id in world.entity(entity).archetype().components() {
+            let ty = world
+                .components()
+                .get_info(id)
+                .unwrap()
+                .type_id()
+                .expect("rig components have static Rust types");
+            *result.entry(ty).or_default() += 1;
         }
     }
     result
@@ -371,6 +400,9 @@ fn component_inventory(
 #[test]
 fn transfer_preserves_every_generated_component_and_deformation_reference() {
     let mut world = world();
+    // Preallocate the only resource that a skinned rig may need to create.
+    // Every new entity after this must belong to the actual rig hierarchy.
+    world.init_resource::<Assets<SkinnedMeshInverseBindposes>>();
     // Occupy the target IDs so accidentally retaining scratch-world entity IDs
     // cannot pass by coincidence.
     for _ in 0..600 {
@@ -404,15 +436,23 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
         Look::of(CreatureModel::Snake, 3),
         Look::of(CreatureModel::Wisp, 3),
     ] {
-        let prepared = generator.prepare(&look);
-        let source_ids: Vec<_> = prepared.world.iter_entities().map(|e| e.id()).collect();
+        let mut prepared = generator.prepare(&look);
+        let source_ids: Vec<_> = prepared
+            .world
+            .query_filtered::<Entity, Without<IsResource>>()
+            .iter(&prepared.world)
+            .collect();
+        assert_eq!(
+            rig_entities(&prepared.world).collect::<HashSet<_>>(),
+            source_ids.iter().copied().collect::<HashSet<_>>(),
+        );
         let expected = component_inventory(&prepared.world, &source_ids);
         let source_rig = prepared.world.get::<Rig>(prepared.root).unwrap();
         witnessed[0] |= source_rig.hair.is_some();
         witnessed[4] |= !source_rig.aprons.is_empty();
         witnessed[1] |= source_rig.robe.is_some();
-        witnessed[2] |= !source_rig.cloaks.is_empty();
-        witnessed[3] |= expected.keys().any(|name| name.ends_with("PointLight"));
+        witnessed[2] |= source_rig.high_back.is_some();
+        witnessed[3] |= expected.contains_key(&TypeId::of::<PointLight>());
         let expected_meshes: Vec<_> = source_ids
             .iter()
             .filter_map(|id| prepared.world.get::<Mesh3d>(*id))
@@ -426,6 +466,7 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
                 (data.count_vertices(), data.indices().unwrap().len())
             })
             .collect();
+        let before = world.entities().count_spawned();
         let parent = world
             .spawn((Transform::default(), Visibility::default()))
             .id();
@@ -439,6 +480,12 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
             }
             next += 1;
         }
+        assert_eq!(
+            (world.entities().count_spawned() - before) as usize,
+            ids.len(),
+            "installation created an entity outside the rig: {}",
+            look.key
+        );
         assert_eq!(
             component_inventory(&world, &ids),
             expected,
@@ -493,15 +540,42 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
 
 #[test]
 fn high_back_skin_tracks_only_its_installed_wearer() {
-    let mut world = world();
-    let mut generator = generator(&world);
     let mut look = Look::of(CreatureModel::Human, 18);
     look.equipment.select("ornamental-cope").unwrap();
+    installed_cloak_skin(&look);
+}
+
+#[test]
+fn native_vampire_skin_tracks_only_its_installed_wearer() {
+    installed_cloak_skin(&Look::of(CreatureModel::Vampire, 17));
+}
+
+fn installed_cloak_skin(look: &Look) {
+    let mut world = world();
+    // Keep worker-local entity IDs distinct from every installed joint.
+    for _ in 0..600 {
+        world.spawn_empty();
+    }
+    let mut generator = generator(&world);
     let mut actors = Vec::new();
     for _ in 0..2 {
         let root = world.spawn_empty().id();
-        let rig = generator.prepare(&look).install(&mut world, root);
+        let rig = generator.prepare(look).install(&mut world, root);
         let cape = rig.high_back.as_ref().unwrap();
+        assert_eq!(
+            world.get::<ChildOf>(cape.pivot).unwrap().parent(),
+            rig.joint(J::Torso).unwrap()
+        );
+        let meshes = world.resource::<Assets<Mesh>>();
+        let pose = |rotation| {
+            crate::creatures::rogue_tests::posed_cloak_vertices(&world, &rig, meshes, rotation)
+        };
+        let rest = pose(Quat::IDENTITY);
+        let swing = pose(Quat::from_rotation_x(0.27));
+        assert!(
+            rest.iter().zip(swing).any(|(a, b)| a.distance(b) > 0.05),
+            "installed cloak must swing"
+        );
         let skin = world.get::<SkinnedMesh>(cape.pivot).unwrap();
         let mut driven = Vec::new();
         cape.pose(Quat::from_rotation_x(0.27), |entity, _| driven.push(entity));
@@ -513,6 +587,7 @@ fn high_back_skin_tracks_only_its_installed_wearer() {
         actors.push((root, driven));
         world.entity_mut(root).insert(rig);
     }
+    assert!(actors[0].1.iter().all(|joint| !actors[1].1.contains(joint)));
     world.despawn(actors[0].0);
     assert!(actors[0]
         .1
@@ -723,7 +798,7 @@ fn ghost_cloth_reuses_meshes_with_separate_loaded_animation_links() {
 #[test]
 fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
     use crate::lighting::{shade, Appearance, CorpseOpacity};
-    use bevy::pbr::NotShadowCaster;
+    use bevy::light::NotShadowCaster;
 
     let mut app = App::new();
     install_resources(app.world_mut());
@@ -743,17 +818,16 @@ fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
             }),
         );
         let spectral = model == CreatureModel::Ghost;
-        let prepared = generator.prepare(&look);
+        let mut prepared = generator.prepare(&look);
         let source_parts: Vec<_> = prepared
             .world
-            .iter_entities()
-            .filter(|part| part.contains::<Mesh3d>())
+            .query_filtered::<Has<NotShadowCaster>, With<Mesh3d>>()
+            .iter(&prepared.world)
             .collect();
         assert!(!source_parts.is_empty());
-        for part in &source_parts {
+        for excluded in source_parts {
             assert_eq!(
-                part.contains::<NotShadowCaster>(),
-                spectral,
+                excluded, spectral,
                 "{model:?}: prepared mesh must follow its own optical mode"
             );
         }
@@ -813,7 +887,8 @@ fn palette_idle_prewarm_populates_generic_standin_and_replaces_egg_on_request() 
             ResMut<Assets<Mesh>>,
             ResMut<GenericStandIns>,
         )>::new(&mut world);
-        let (mut commands, mut library, mut meshes, mut generics) = state.get_mut(&mut world);
+        let (mut commands, mut library, mut meshes, mut generics) =
+            state.get_mut(&mut world).unwrap();
         let rig = request_with_generics(
             &mut commands,
             &mut library,
@@ -841,6 +916,15 @@ fn palette_idle_prewarm_populates_generic_standin_and_replaces_egg_on_request() 
     assert!(
         world.get::<PendingModel>(parent).is_none(),
         "individualized model must finish and replace the generic stand-in"
+    );
+    world.despawn(parent);
+    assert_eq!(
+        world
+            .query_filtered::<Entity, Without<IsResource>>()
+            .iter(&world)
+            .count(),
+        0,
+        "stand-in or replacement left orphan entities behind"
     );
 }
 

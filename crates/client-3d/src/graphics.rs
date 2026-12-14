@@ -1,14 +1,14 @@
 //! Shared renderer setup for live play and the offline showcases.
 use bevy::{
+    anti_alias::fxaa::Fxaa,
     app::PluginGroupBuilder,
-    core_pipeline::fxaa::Fxaa,
     pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel},
     prelude::*,
     render::{
-        render_resource::Maintain,
+        render_resource::PollType,
         renderer::{RenderAdapterInfo, RenderDevice},
         settings::{Backends, Dx12Compiler, WgpuSettings},
-        Render, RenderApp, RenderPlugin, RenderSet,
+        Render, RenderApp, RenderPlugin, RenderSystems,
     },
 };
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ pub(super) fn painted_triangles(
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
 ) -> Mesh {
-    use bevy::render::{mesh::PrimitiveTopology, render_asset::RenderAssetUsages};
+    use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology};
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
@@ -67,8 +67,10 @@ pub(super) fn plugins() -> PluginGroupBuilder {
 struct SoftwareFramePacingPlugin;
 impl Plugin for SoftwareFramePacingPlugin {
     fn build(&self, app: &mut App) {
-        app.sub_app_mut(RenderApp)
-            .add_systems(Render, wait_for_software_frame.in_set(RenderSet::Cleanup));
+        app.sub_app_mut(RenderApp).add_systems(
+            Render,
+            wait_for_software_frame.in_set(RenderSystems::Cleanup),
+        );
     }
 }
 
@@ -78,7 +80,7 @@ fn needs_frame_wait(device_type: DeviceType, backend: Backend) -> bool {
 
 fn wait_for_software_frame(device: Res<RenderDevice>, adapter: Res<RenderAdapterInfo>) {
     if needs_frame_wait(adapter.device_type, adapter.backend) {
-        let _ = device.poll(Maintain::Wait);
+        let _ = device.poll(PollType::wait_indefinitely());
     }
 }
 
@@ -111,7 +113,6 @@ fn adjacent_shader_compiler(
     }
     // Compiler discovery must not depend on the launcher's working directory.
     // A distribution without the optional pair retains the built-in compiler.
-    settings.dx12_shader_compiler = Dx12Compiler::Fxc;
     // FXC compiles the shadowed PBR shader into code several times slower on
     // the GPU (a crowd's opaque pass took 10 ms rather than 2), so a pair
     // shipped beside the executable wins, then the newest installed Windows
@@ -126,12 +127,7 @@ fn adjacent_shader_compiler(
             &Path::new(&programs).join(r"Windows Kits\10\bin"),
         ));
     }
-    if let Some((compiler, validator)) = compiler_pair(&directories) {
-        settings.dx12_shader_compiler = Dx12Compiler::DynamicDxc {
-            dxc_path: compiler.to_string_lossy().into_owned(),
-            dxil_path: validator.to_string_lossy().into_owned(),
-        };
-    }
+    settings.dx12_shader_compiler = discover_dxc(&directories).unwrap_or(Dx12Compiler::Fxc);
     settings
 }
 
@@ -159,12 +155,14 @@ fn sdk_compiler_directories(bin: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The first directory holding both DXC libraries, as compiler and validator.
-fn compiler_pair(directories: &[PathBuf]) -> Option<(PathBuf, PathBuf)> {
+/// Require a complete SDK or packaged pair. wgpu takes only the compiler path.
+fn discover_dxc(directories: &[PathBuf]) -> Option<Dx12Compiler> {
     directories.iter().find_map(|directory| {
         let compiler = directory.join("dxcompiler.dll");
         let validator = directory.join("dxil.dll");
-        (compiler.is_file() && validator.is_file()).then_some((compiler, validator))
+        (compiler.is_file() && validator.is_file()).then(|| Dx12Compiler::DynamicDxc {
+            dxc_path: compiler.to_string_lossy().into_owned(),
+        })
     })
 }
 
@@ -183,6 +181,7 @@ pub(super) fn camera_antialiasing() -> impl Bundle {
             // Match the small gaps in our roughly human-scale procedural cast
             // rather than treating narrow garment layers as thick solids.
             constant_object_thickness: 0.12,
+            ..default()
         },
     )
 }
@@ -220,7 +219,7 @@ mod tests {
                 Backend::Gl,
                 Backend::Metal,
                 Backend::BrowserWebGpu,
-                Backend::Empty,
+                Backend::Noop,
             ] {
                 assert_eq!(
                     needs_frame_wait(device, backend),
@@ -270,9 +269,14 @@ mod tests {
             ["10.0.30000.0", "10.0.26100.0", "10.0.17134.0"].map(|v| bin.join(v).join("x64")),
             "unversioned tool directories are not SDK versions"
         );
-        let (compiler, validator) = compiler_pair(&directories).unwrap();
-        assert_eq!(compiler, bin.join("10.0.26100.0/x64/dxcompiler.dll"));
-        assert_eq!(validator, bin.join("10.0.26100.0/x64/dxil.dll"));
+        let selected = |directories: &[PathBuf]| match discover_dxc(directories) {
+            Some(Dx12Compiler::DynamicDxc { dxc_path }) => PathBuf::from(dxc_path),
+            other => panic!("unexpected DXC selection: {other:?}"),
+        };
+        assert_eq!(
+            selected(&directories),
+            bin.join("10.0.26100.0/x64/dxcompiler.dll")
+        );
         let beside = root.join("beside");
         std::fs::create_dir_all(&beside).unwrap();
         for file in ["dxcompiler.dll", "dxil.dll"] {
@@ -280,11 +284,8 @@ mod tests {
         }
         let mut preferred = vec![beside.clone()];
         preferred.extend(directories);
-        assert_eq!(
-            compiler_pair(&preferred).unwrap().0,
-            beside.join("dxcompiler.dll")
-        );
-        assert!(compiler_pair(&[root.join("missing")]).is_none());
+        assert_eq!(selected(&preferred), beside.join("dxcompiler.dll"));
+        assert!(discover_dxc(&[root.join("missing")]).is_none());
         assert!(sdk_compiler_directories(&root.join("missing")).is_empty());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -306,6 +307,10 @@ mod tests {
                 explicit,
             );
             assert_eq!(settings.backends, Some(expected));
+            assert!(!settings
+                .disabled_features
+                .unwrap_or_default()
+                .contains(bevy::render::settings::WgpuFeatures::INDIRECT_FIRST_INSTANCE));
         }
     }
 }

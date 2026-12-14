@@ -25,14 +25,17 @@ pub(super) fn update_mist_sky(
         if sky.is_none() {
             let image = texture.get_or_insert_with(|| images.add(crate::surface::grey_mist_sky()));
             commands.entity(entity).insert(Skybox {
-                image: image.clone(),
+                image: Some(image.clone()),
                 // Cubemap texels encode the intended mist at the reference
                 // camera exposure. Skybox brightness is measured in cd/m².
-                brightness: bevy::render::camera::Exposure::default().exposure().recip(),
+                brightness: bevy::camera::Exposure::default().exposure().recip(),
                 rotation: Quat::IDENTITY,
             });
         }
-    } else if sky.is_some_and(|sky| Some(&sky.image) == texture.as_ref()) {
+    } else if texture
+        .as_ref()
+        .is_some_and(|own| sky.and_then(|s| s.image.as_ref()) == Some(own))
+    {
         commands.entity(entity).remove::<Skybox>();
     }
 }
@@ -46,9 +49,9 @@ mod tests;
 pub(super) fn input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
-    motion_events: Option<Res<Events<MouseMotion>>>,
-    mut motion_cursor: Local<bevy::ecs::event::EventCursor<MouseMotion>>,
-    mut wheel: EventReader<MouseWheel>,
+    motion_events: Option<Res<Messages<MouseMotion>>>,
+    mut motion_cursor: Local<bevy::ecs::message::MessageCursor<MouseMotion>>,
+    mut wheel: MessageReader<MouseWheel>,
     time: Res<Time>,
     net: Res<Net>,
     mut game: ResMut<Game>,
@@ -346,12 +349,11 @@ pub(super) fn update_cave_params(
         (handle, haze)
     });
     for (handle, base_haze) in single.chain(mixed) {
-        let Some(material) = materials.get(handle) else {
+        let Some(mut material) = materials.get_mut(handle) else {
             continue;
         };
         let surface_haze = base_haze.max(obs_haze);
-        // In Bevy 0.16, even an unchanged get_mut emits AssetEvent::Modified,
-        // causing the renderer to recreate this material's GPU bind group.
+        // Read through AssetMut first. Only a mutable dereference queues a GPU update.
         let params = &material.extension.params;
         if params.player == player
             && params.camera == camera
@@ -363,15 +365,14 @@ pub(super) fn update_cave_params(
         {
             continue;
         }
-        if let Some(material) = materials.get_mut(handle) {
-            material.extension.params.player = player;
-            material.extension.params.camera = camera;
-            material.extension.params.wall_a.w = surface_haze;
-            material.extension.params.floor_a.w = obs_rough_delta;
-            if let Some((origin, words)) = cut {
-                material.extension.params.cut_origin = origin;
-                material.extension.params.cut_columns = *words;
-            }
+        let params = &mut material.extension.params;
+        params.player = player;
+        params.camera = camera;
+        params.wall_a.w = surface_haze;
+        params.floor_a.w = obs_rough_delta;
+        if let Some((origin, words)) = cut {
+            params.cut_origin = origin;
+            params.cut_columns = *words;
         }
     }
 }
@@ -434,7 +435,7 @@ pub(super) struct NameplateUi<'w, 's> {
         's,
         (
             &'static ComputedNode,
-            &'static GlobalTransform,
+            &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
         With<crate::hud::DockFootprint>,
@@ -534,9 +535,8 @@ pub(super) fn follow_actors(
     }
     let obstacles = ui.dock.iter().filter_map(|(node, frame, visible)| {
         let scale = node.inverse_scale_factor();
-        (visible.get() && node.size().min_element() > 0.0).then(|| {
-            Rect::from_center_size(frame.translation().truncate() * scale, node.size() * scale)
-        })
+        (visible.get() && node.size().min_element() > 0.0)
+            .then(|| Rect::from_center_size(frame.translation * scale, node.size() * scale))
     });
     layout.place(obstacles, |label, position| {
         if let Ok((mut node, mut visibility, _)) = labels.get_mut(label) {

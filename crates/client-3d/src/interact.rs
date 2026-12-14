@@ -3,6 +3,7 @@
 //!
 //! Every action is decided from the view the server sent, as the ASCII
 //! client decides it; the server stays the authority and explains refusals.
+use crate::chrome::ControlState;
 use crate::{
     net::{Cmd, View},
     props::{Accent, Model, PropLibrary},
@@ -211,6 +212,7 @@ pub fn setup(
         .spawn((
             Tooltip,
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Column,
                 max_width: Val::Px(320.0),
@@ -220,8 +222,7 @@ pub fn setup(
                 ..default()
             },
             BackgroundColor(STONE),
-            BorderColor(GOLD),
-            BorderRadius::all(Val::Px(4.0)),
+            BorderColor::all(GOLD),
             Visibility::Hidden,
             GlobalZIndex(10),
         ))
@@ -229,32 +230,17 @@ pub fn setup(
             tip.spawn((
                 TooltipLine::Title,
                 Text::new(""),
-                TextFont {
-                    font: crate::chrome::FONT,
-                    font_size: 16.0,
-                    ..default()
-                },
-                TextColor(INK),
+                crate::chrome::text(16.0, INK),
             ));
             tip.spawn((
                 TooltipLine::Hint,
                 Text::new(""),
-                TextFont {
-                    font: crate::chrome::FONT,
-                    font_size: 13.0,
-                    ..default()
-                },
-                TextColor(GOLD),
+                crate::chrome::text(13.0, GOLD),
             ));
             tip.spawn((
                 TooltipLine::Body,
                 Text::new(""),
-                TextFont {
-                    font: crate::chrome::FONT,
-                    font_size: 13.0,
-                    ..default()
-                },
-                TextColor(MUTED),
+                crate::chrome::text(13.0, MUTED),
             ));
         });
     commands.spawn((
@@ -262,8 +248,9 @@ pub fn setup(
         crate::chrome::BlockWorld,
         crate::chrome::FrameSkin,
         GlobalZIndex(5),
-        Interaction::default(),
+        ControlState::default(),
         Node {
+            border_radius: BorderRadius::all(Val::Px(6.0)),
             position_type: PositionType::Absolute,
             right: Val::Px(16.0),
             top: Val::Px(16.0),
@@ -278,8 +265,7 @@ pub fn setup(
             ..default()
         },
         BackgroundColor(STONE),
-        BorderColor(GOLD),
-        BorderRadius::all(Val::Px(6.0)),
+        BorderColor::all(GOLD),
         Visibility::Hidden,
     ));
 }
@@ -790,7 +776,7 @@ pub fn keys(
     mut game: ResMut<Game>,
     mut panel: ResMut<Panel>,
     mut dock: Option<ResMut<crate::dock::DockState>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     picker: Option<Res<crate::pile_picker::PilePicker>>,
     session: Option<ResMut<crate::session::Session>>,
 ) {
@@ -1274,7 +1260,7 @@ pub fn panel(
     if panel.reset_scroll || panel.shown_projectile != game.projectile {
         panel.scroll = 0.0;
     } else if let Ok(scroll) = scroll.single() {
-        panel.scroll = scroll.offset_y;
+        panel.scroll = scroll.y;
     }
     panel.dirty = false;
     panel.reset_scroll = false;
@@ -1297,10 +1283,7 @@ pub fn panel(
             ui.spawn((
                 crate::chrome::ScrollArea,
                 crate::inventory::Scroll,
-                ScrollPosition {
-                    offset_y: panel.scroll,
-                    ..default()
-                },
+                ScrollPosition(Vec2::new(0., panel.scroll)),
                 Node {
                     flex_direction: FlexDirection::Column,
                     overflow: Overflow::scroll_y(),
@@ -1344,27 +1327,11 @@ pub(crate) fn draw_lines(ui: &mut ChildSpawnerCommands, lines: &[crate::pack::Li
 }
 
 fn heading(ui: &mut ChildSpawnerCommands, text: &str) {
-    ui.spawn((
-        Text::new(text),
-        TextFont {
-            font: crate::chrome::FONT,
-            font_size: 17.0,
-            ..default()
-        },
-        TextColor(GOLD),
-    ));
+    ui.spawn((Text::new(text), crate::chrome::text(17.0, GOLD)));
 }
 
 fn note(ui: &mut ChildSpawnerCommands, text: &str) {
-    ui.spawn((
-        Text::new(text),
-        TextFont {
-            font: crate::chrome::FONT,
-            font_size: 12.0,
-            ..default()
-        },
-        TextColor(MUTED),
-    ));
+    ui.spawn((Text::new(text), crate::chrome::text(12.0, MUTED)));
 }
 
 pub(crate) fn row(
@@ -1388,25 +1355,9 @@ pub(crate) fn row(
             ..default()
         })
         .with_children(|names| {
-            names.spawn((
-                Text::new(label),
-                TextFont {
-                    font: crate::chrome::FONT,
-                    font_size: 15.0,
-                    ..default()
-                },
-                TextColor(INK),
-            ));
+            names.spawn((Text::new(label), crate::chrome::text(15.0, INK)));
             if let Some(detail) = detail {
-                names.spawn((
-                    Text::new(detail),
-                    TextFont {
-                        font: crate::chrome::FONT,
-                        font_size: 12.0,
-                        ..default()
-                    },
-                    TextColor(MUTED),
-                ));
+                names.spawn((Text::new(detail), crate::chrome::text(12.0, MUTED)));
             }
         });
         line.spawn(Node {
@@ -1421,26 +1372,18 @@ pub(crate) fn row(
             for (text, action) in actions {
                 buttons
                     .spawn((
-                        Button,
+                        ControlState::default(),
                         *action,
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(3.0)),
                             padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
                             border: UiRect::all(Val::Px(1.0)),
                             ..default()
                         },
                         BackgroundColor(BUTTON),
-                        BorderColor(GOLD),
-                        BorderRadius::all(Val::Px(3.0)),
+                        BorderColor::all(GOLD),
                     ))
-                    .with_child((
-                        Text::new(text.as_str()),
-                        TextFont {
-                            font: crate::chrome::FONT,
-                            font_size: 13.0,
-                            ..default()
-                        },
-                        TextColor(INK),
-                    ));
+                    .with_child((Text::new(text.as_str()), crate::chrome::text(13.0, INK)));
             }
         });
     });
@@ -1450,16 +1393,16 @@ pub fn panel_buttons(
     net: Res<Net>,
     mut panel: ResMut<Panel>,
     mut game: ResMut<Game>,
-    mut buttons: Query<(&Interaction, &PanelButton, &mut BackgroundColor), Changed<Interaction>>,
+    mut buttons: Query<(&ControlState, &PanelButton, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     if !panel.open {
         return;
     }
     for (interaction, action, mut background) in &mut buttons {
         match interaction {
-            Interaction::Pressed => activate(*action, &net, &mut panel, &mut game),
-            Interaction::Hovered => background.0 = HOT,
-            Interaction::None => background.0 = BUTTON,
+            ControlState::Pressed => activate(*action, &net, &mut panel, &mut game),
+            ControlState::Hovered => background.0 = HOT,
+            ControlState::Idle => background.0 = BUTTON,
         }
     }
 }
@@ -1665,7 +1608,7 @@ mod pile_tests {
             .init_resource::<Panel>()
             .init_resource::<crate::dock::DockState>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .add_event::<AppExit>()
+            .add_message::<AppExit>()
             .add_systems(Update, keys);
         app.world_mut().resource_mut::<Game>().view = Some(view);
         app.world_mut()
@@ -1717,8 +1660,8 @@ mod pile_tests {
             .init_resource::<crate::CameraRig>()
             .init_resource::<crate::pile_picker::PilePicker>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .add_event::<bevy::input::mouse::MouseWheel>()
-            .add_event::<AppExit>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .add_message::<AppExit>()
             .add_systems(Update, (keys, crate::camera::input).chain());
         assert!(app
             .world_mut()

@@ -1,5 +1,46 @@
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
+
+#[test]
+fn cave_wesl_resolves_forward_prepass_and_tablet_modules() {
+    use bevy::shader::{Shader, ShaderImport};
+
+    // The WESL loader discovers these dependencies only if the entire source parses.
+    let shader = Shader::from_wesl(include_str!("../cave.wesl"), "cave.wesl");
+    for dependency in [
+        "bevy_pbr::prepass::io",
+        "bevy_pbr::render::pbr_prepass_functions",
+        "bevy_pbr::render::forward_io",
+        "bevy_pbr::render::pbr_functions",
+        "bevy_pbr::render::clustered_forward",
+        "bevy_pbr::render::shadows",
+    ] {
+        assert!(
+            shader
+                .imports
+                .contains(&ShaderImport::Custom(dependency.into())),
+            "{dependency}"
+        );
+    }
+}
+
+#[test]
+fn cave_shadow_preserves_prepass_bindings_and_depth_emulation() {
+    let defs = [
+        "PREPASS_PIPELINE".into(),
+        ShaderDefVal::UInt(
+            "MATERIAL_BIND_GROUP".into(),
+            bevy::pbr::MATERIAL_BIND_GROUP_INDEX as u32,
+        ),
+        "UNCLIPPED_DEPTH_ORTHO_EMULATION".into(),
+    ];
+    let fragment = shadow_fragment(&defs);
+    assert_eq!(fragment.shader, SHADER);
+    assert!(fragment.targets.is_empty());
+    let mut expected = defs.to_vec();
+    expected.push("CAVE_SHADOW_PASS".into());
+    assert_eq!(fragment.shader_defs, expected);
+}
 
 #[test]
 fn preview_rock_uses_the_live_palette_without_adding_haze_or_roughness() {
@@ -83,6 +124,70 @@ fn only_noise_and_lighting_specialize_the_general_cave_shader() {
     }
 }
 
+fn decode_terrain_normal([x, y]: [i16; 2]) -> Vec3 {
+    bevy::mesh::octahedral_decode_signed(
+        Vec2::new(f32::from(x), f32::from(y)) / f32::from(i16::MAX),
+    )
+}
+
+fn terrain_normals(mesh: &Mesh) -> impl Iterator<Item = Vec3> + '_ {
+    let Some(VertexAttributeValues::Snorm16x2(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+    else {
+        panic!("expected packed terrain normals");
+    };
+    normals.iter().copied().map(decode_terrain_normal)
+}
+
+#[test]
+fn packed_terrain_normals_preserve_smoothed_slants_and_upload_stride() {
+    use bevy::mesh::{MeshAttributeCompressionFlags, MeshVertexBufferLayouts};
+
+    for mixed in [false, true] {
+        let mut rock = if mixed {
+            Builder::mixed()
+        } else {
+            Builder::default()
+        };
+        // Only the origin is shared. The slope crosses into the negative-Z hemisphere.
+        let a = Vec3::new(1.0, 1.0, 0.0);
+        let b = Vec3::new(1.2, -0.3, 2.0);
+        rock.tri_colored([Vec3::ZERO, Vec3::X, Vec3::Y], [Vec3::ONE; 3]);
+        rock.tri_colored_mixed([Vec3::ZERO, a, b], [Vec3::ONE; 3], [[0.2, 0.4]; 3]);
+        let slope = a.cross(b).normalize();
+        let blend = (Vec3::Z + slope).normalize();
+        let weight = 0.62;
+        let expected = [
+            Vec3::Z.lerp(blend, weight).normalize(),
+            Vec3::Z,
+            Vec3::Z,
+            slope.lerp(blend, weight).normalize(),
+            slope,
+            slope,
+        ];
+        let mesh = rock.finish_smoothed(weight).unwrap();
+        let layout = mesh.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default());
+        assert!(layout
+            .0
+            .get_attribute_compression()
+            .contains(MeshAttributeCompressionFlags::COMPRESS_NORMAL));
+
+        // Read Bevy's actual interleaved upload. The normal follows the 12-byte position.
+        let bytes = mesh.create_packed_vertex_buffer_data();
+        assert_eq!(bytes.len(), expected.len() * 48);
+        for (vertex, normal) in bytes.as_chunks::<48>().0.iter().zip(expected) {
+            let packed = [
+                i16::from_ne_bytes([vertex[12], vertex[13]]),
+                i16::from_ne_bytes([vertex[14], vertex[15]]),
+            ];
+            let decoded = decode_terrain_normal(packed);
+            assert!(
+                decoded.distance(normal) < 1e-4,
+                "mixed={mixed} {decoded:?} vs {normal:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
     for mixed in [false, true] {
@@ -104,14 +209,11 @@ fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
             [Vec3::X, Vec3::ZERO, Vec3::Z],
             [Vec3::ONE, Vec3::Z, Vec3::Y],
         );
+        let expected_normals = rock.normals.clone();
         let corners = [
             (
                 Mesh::ATTRIBUTE_POSITION,
                 VertexAttributeValues::Float32x3(rock.positions.clone()),
-            ),
-            (
-                Mesh::ATTRIBUTE_NORMAL,
-                VertexAttributeValues::Float32x3(rock.normals.clone()),
             ),
             (
                 Mesh::ATTRIBUTE_COLOR,
@@ -131,9 +233,10 @@ fn cave_triangle_lists_preserve_corner_data_without_identity_indices() {
             ),
         ];
         let mesh = rock.finish().unwrap();
+        assert!(terrain_normals(&mesh).eq(expected_normals.into_iter().map(Vec3::from_array)));
         assert_eq!(
             mesh.primitive_topology(),
-            bevy::render::mesh::PrimitiveTopology::TriangleList
+            bevy::mesh::PrimitiveTopology::TriangleList
         );
         assert_eq!(mesh.count_vertices(), 6);
         for (attribute, expected) in corners {
@@ -509,8 +612,10 @@ fn moving_a_blocker_refreshes_the_other_side_of_the_chunk_seam() {
                 let mut grid = FaceGrid::default();
                 world.face_with_blocked(
                     &mut Builder::default(),
-                    cell,
-                    IVec3::Y,
+                    SurfaceFace {
+                        cell,
+                        direction: IVec3::Y,
+                    },
                     Vec3::ONE,
                     CaveStyle::default(),
                     true,
@@ -649,13 +754,9 @@ fn losing_sight_of_an_unlit_open_cell_rebuilds_adjacent_support_at_chunk_edge() 
     else {
         panic!("expected a coverage attribute");
     };
-    let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
-    else {
-        panic!("expected geometric normals");
-    };
     let top = colors
         .iter()
-        .zip(normals)
+        .zip(terrain_normals(&mesh))
         .filter(|(_, n)| n[1] > 0.9)
         .collect::<Vec<_>>();
     assert!(!top.is_empty());
@@ -2087,13 +2188,9 @@ fn unobserved_inferred_faces_tag_neutrally_and_suppress_reliefs() {
     let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
         panic!("expected UV_0 owner attribute");
     };
-    let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
-    else {
-        panic!("expected normals");
-    };
     let mut observed_top = 0usize;
     let mut inferred_sides = 0usize;
-    for (uv, n) in uvs.iter().zip(normals.iter()) {
+    for (uv, n) in uvs.iter().zip(terrain_normals(mesh)) {
         let tag_y = uv[1] - (uv[1] + 0.015625).floor();
         if n[1] > 0.9 {
             observed_top += 1;
@@ -2304,7 +2401,7 @@ fn biome_mix_three_tier_resolution_covers_heroes_hints_and_traits() {
 
 #[test]
 fn biome_mix_emits_mixed_bucket_with_interpolated_uv1_and_leaves_unmixed_untouched() {
-    use bevy::render::mesh::VertexAttributeValues;
+    use bevy::mesh::VertexAttributeValues;
 
     let mut cave = CaveWorld::default();
     let solid = |key| Solid {
@@ -2344,7 +2441,7 @@ fn biome_mix_emits_mixed_bucket_with_interpolated_uv1_and_leaves_unmixed_untouch
         .find(|(s, _)| *s == CaveSurface::Stone)
         .expect("pure stone mesh");
     // Unmixed meshes share the ATTRIBUTE_UV_1 layout with weight 0.0 so Bevy
-    // does not compile a second copy of cave.wgsl.
+    // does not compile a second copy of cave.wesl.
     let Some(VertexAttributeValues::Float32x2(stone_uv1)) =
         stone_mesh.attribute(Mesh::ATTRIBUTE_UV_1)
     else {
@@ -3022,9 +3119,11 @@ fn megalith_cutaway_caps_fill_the_stone_to_the_cell_boundary() {
         panic!("missing positions")
     };
     let caps: Vec<_> = points
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|t| t.iter().all(|p| (p[1] + 0.15).abs() < 0.00001))
-        .map(|t| [0, 1, 2].map(|i| Vec2::new(t[i][0], t[i][2])))
+        .map(|t| t.map(|p| Vec2::new(p[0], p[2])))
         .collect();
     let mut checked = 0;
     for &cell in &cells[..5] {
@@ -3171,8 +3270,10 @@ fn paving_breaks_at_the_buried_end_of_a_root() {
             &mut mesh,
             &grid,
             0..0,
-            IVec3::new(x, 0, 0),
-            IVec3::Y,
+            SurfaceFace {
+                cell: IVec3::new(x, 0, 0),
+                direction: IVec3::Y,
+            },
             0.5,
             CaveSurface::Stone,
             Vec3::ONE,
@@ -3309,8 +3410,10 @@ fn dilute_clay_roots_arch_out_of_both_surfaces() {
                 &mut mesh,
                 &grid,
                 0..0,
-                IVec3::new(x, 0, 4),
-                normal,
+                SurfaceFace {
+                    cell: IVec3::new(x, 0, 4),
+                    direction: normal,
+                },
                 share,
                 CaveSurface::Earth,
                 Vec3::ONE,
@@ -3353,8 +3456,10 @@ fn megalith_root_spines_follow_the_raised_stone_on_floors_and_walls() {
                     &mut out,
                     &grid,
                     0..6,
-                    IVec3::new(key, 0, 3),
-                    dir,
+                    SurfaceFace {
+                        cell: IVec3::new(key, 0, 3),
+                        direction: dir,
+                    },
                     0.64,
                     CaveSurface::Megalith,
                     Vec3::ONE,
@@ -3403,8 +3508,10 @@ fn stone_root_knees_have_visible_clearance_over_floor_and_wall() {
                 &mut mesh,
                 &grid,
                 0..0,
-                IVec3::new(x, 0, 4),
-                normal,
+                SurfaceFace {
+                    cell: IVec3::new(x, 0, 4),
+                    direction: normal,
+                },
                 0.64,
                 CaveSurface::Stone,
                 Vec3::ONE,
@@ -3495,8 +3602,10 @@ fn generated_calcite_footprint_intersects_its_sculpted_floor_triangles() {
     let mut floor = Builder::default();
     world.face_with_blocked(
         &mut floor,
-        cell,
-        IVec3::Y,
+        SurfaceFace {
+            cell,
+            direction: IVec3::Y,
+        },
         Vec3::ONE,
         style,
         false,
@@ -3505,9 +3614,11 @@ fn generated_calcite_footprint_intersects_its_sculpted_floor_triangles() {
     let height = |p: Vec3| {
         floor
             .positions
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .find_map(|tri| {
-                let [a, b, c] = std::array::from_fn(|i| Vec3::from_array(tri[i]));
+                let [a, b, c] = tri.map(Vec3::from_array);
                 let xz = |v: Vec3| Vec2::new(v.x, v.z);
                 let (ab, ac, ap) = (xz(b - a), xz(c - a), xz(p - a));
                 let det = ab.perp_dot(ac);

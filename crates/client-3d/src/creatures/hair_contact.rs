@@ -5,7 +5,7 @@ mod chain;
 use super::deformation::{ControlCurve, SupportSide, SurfaceBinding};
 #[cfg(test)]
 use bevy::asset::RenderAssetUsages;
-use bevy::render::{mesh::VertexAttributeValues, primitives::Aabb};
+use bevy::{camera::primitives::Aabb, mesh::VertexAttributeValues};
 
 /// Distant locks still follow the same contact-aware control chains.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -283,9 +283,9 @@ pub(super) fn spawn(
     );
     for (curve, source, material) in models.iter().enumerate().flat_map(|(curve, model)| {
         model
-            .0
+            .parts
             .iter()
-            .map(move |(source, material)| (curve, source, material))
+            .map(move |part| (curve, &part.mesh, &part.material))
     }) {
         // Never mutate the library mesh. Only deforming components need private
         // storage; fully attached components can stay shared under their joint.
@@ -443,20 +443,21 @@ impl HairSolve {
 /// Keep simulation advancing even when a distant lock can retain its mesh.
 /// A job can finish after the wearer approaches or enters the portrait.
 pub(super) fn apply(solved: HairSolve, meshes: &mut Assets<Mesh>, current: ContactDetail) -> u64 {
-    let distant = solved.detail == ContactDetail::Distant && current == ContactDetail::Distant;
+    let can_reuse = solved.detail == current && current != ContactDetail::Surface;
     let mut reused = 0;
     for (handle, points) in solved.writes {
-        if distant
+        if can_reuse
             && meshes.get(&handle).is_some_and(|mesh| {
-                super::animation::publication::within_tolerance(mesh, solved.scale, &points)
+                use super::animation::publication::{within_tolerance, DISTANT_TOLERANCE};
+                within_tolerance(mesh, solved.scale, &points, DISTANT_TOLERANCE)
             })
         {
             reused += 1;
             continue;
         }
-        if let Some(mesh) = meshes.get_mut(&handle) {
+        if let Some(mut mesh) = meshes.get_mut(&handle) {
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
-            mesh.compute_smooth_normals();
+            mesh.compute_area_weighted_normals();
         }
     }
     reused
@@ -851,7 +852,34 @@ mod tests {
     }
 
     #[test]
+    fn deformed_normals_follow_fine_locks_and_caps() {
+        let (_, mut rig, _, mut meshes) =
+            super::super::rogue_tests::spawn_one(&long_haired_woman());
+        let hair = rig.hair.as_mut().unwrap();
+        let frame = hair.rest_frame.unwrap() * Affine3A::from_rotation_x(0.2);
+        let solved = solve(hair, frame, 0.06, false, ContactDetail::Surface).unwrap();
+        let handles: Vec<_> = solved
+            .writes
+            .iter()
+            .map(|(handle, _)| handle.clone())
+            .collect();
+        assert_eq!(apply(solved, &mut meshes, ContactDetail::Surface), 0);
+        super::super::animation::publication::assert_deformed_normals(
+            handles.iter().map(|handle| meshes.get(handle).unwrap()),
+        );
+    }
+
+    #[test]
+    fn mid_range_hair_avoids_uploads_until_a_lock_visibly_moves() {
+        check_accumulated_motion(ContactDetail::Chains);
+    }
+
+    #[test]
     fn distant_locks_accumulate_small_changes_against_each_published_mesh() {
+        check_accumulated_motion(ContactDetail::Distant);
+    }
+
+    fn check_accumulated_motion(detail: ContactDetail) {
         let (_, mut rig, _, mut meshes) =
             super::super::rogue_tests::spawn_one(&long_haired_woman());
         let hair = rig.hair.as_mut().unwrap();
@@ -860,7 +888,7 @@ mod tests {
         let frame = hair.rest_frame.unwrap();
         for (step, displacement) in [0.002, 0.004].into_iter().enumerate() {
             let pose = frame * Affine3A::from_rotation_x(0.1 + step as f32 * 0.1);
-            let mut solved = solve(hair, pose, 0.06, false, ContactDetail::Distant).unwrap();
+            let mut solved = solve(hair, pose, 0.06, false, detail).unwrap();
             for (i, (_, points)) in solved.writes.iter_mut().enumerate() {
                 points.clone_from(&initial[i]);
                 // A single moving vertex must suffice to publish this lock.
@@ -868,7 +896,7 @@ mod tests {
                 points[0][0] += offset / hair.scale.x;
             }
             let expected = solved.writes[0].1.clone();
-            let reused = apply(solved, &mut meshes, ContactDetail::Distant);
+            let reused = apply(solved, &mut meshes, detail);
             assert_eq!(reused as usize, initial.len() - step);
             let actual = positions(hair, &meshes);
             assert!(

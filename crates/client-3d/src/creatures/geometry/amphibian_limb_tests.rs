@@ -3,7 +3,7 @@
 //! they do not prescribe the generator's profile rings or exact bone vectors.
 use super::*;
 use crate::creatures::rogue_tests::spawn_one;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 const CHAINS: [(J, J, J, f32); 4] = [
     (J::FL, J::FLs, J::HoofFL, 1.0),

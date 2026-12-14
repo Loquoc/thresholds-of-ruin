@@ -142,7 +142,6 @@ pub fn bolt(
                 color: accent.light(),
                 intensity: 12_000.0,
                 range: 4.0,
-                shadows_enabled: false,
                 ..default()
             });
         });
@@ -782,18 +781,18 @@ mod authoritative_tests {
 
     #[test]
     fn cached_projectile_meshes_keep_bounds_after_cpu_extraction() {
-        use bevy::render::primitives::Aabb;
+        use bevy::camera::primitives::Aabb;
         let mut materials = Assets::<StandardMaterial>::default();
         let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
         let mut meshes = Assets::<Mesh>::default();
         let first = library.item(tor_client_3d_model::ItemModel::Arrow, &mut meshes);
-        assert!(!first.0.is_empty());
-        for (handle, _) in &first.0 {
-            assert!(meshes.remove(handle).is_some());
+        assert!(!first.parts.is_empty());
+        for part in &first.parts {
+            assert!(meshes.remove(&part.mesh).is_some());
         }
         // RENDER_WORLD-only CPU geometry has gone, but cached GPU handles remain reusable.
         let late = library.item(tor_client_3d_model::ItemModel::Arrow, &mut meshes);
-        assert_eq!(first.0.len(), late.0.len());
+        assert_eq!(first.parts.len(), late.parts.len());
         let mut world = World::new();
         world
             .commands()
@@ -804,7 +803,7 @@ mod authoritative_tests {
             .query_filtered::<Option<&Aabb>, With<Mesh3d>>()
             .iter(&world)
             .collect();
-        assert_eq!(drawn.len(), first.0.len());
+        assert_eq!(drawn.len(), first.parts.len());
         assert!(drawn
             .iter()
             .all(|bounds| bounds.is_some_and(|b| b.center.is_finite()

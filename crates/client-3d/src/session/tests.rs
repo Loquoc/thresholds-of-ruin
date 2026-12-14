@@ -17,8 +17,8 @@ fn shipped() -> PathBuf {
 fn app(save_root: PathBuf) -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .add_event::<AppExit>()
-        .add_event::<KeyboardInput>()
+        .add_message::<AppExit>()
+        .add_message::<KeyboardInput>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Presented>()
         .init_resource::<Assets<Mesh>>()
@@ -58,8 +58,8 @@ fn press(app: &mut App, control: Control) {
     let world = app.world_mut();
     let net = Net(world.resource::<Net>().0.clone());
     world.resource_scope(|world, mut session: Mut<Session>| {
-        let mut state = bevy::ecs::system::SystemState::<EventWriter<AppExit>>::new(world);
-        let mut exit = state.get_mut(world);
+        let mut state = bevy::ecs::system::SystemState::<MessageWriter<AppExit>>::new(world);
+        let mut exit = state.get_mut(world).unwrap();
         act(&mut session, &net, control, &mut exit);
     });
     app.update();
@@ -98,12 +98,44 @@ fn leftovers(app: &mut App) -> BTreeSet<Entity> {
         }
     };
     let all: Vec<Entity> = world
-        .query_filtered::<Entity, Without<Persistent>>()
+        .query_filtered::<Entity, (Without<Persistent>, Without<IsResource>)>()
         .iter(world)
         .collect();
     all.into_iter()
         .filter(|entity| !in_overlay(world, *entity))
         .collect()
+}
+
+#[test]
+fn session_cleanup_distinguishes_resources_from_game_entities() {
+    #[derive(Resource)]
+    struct LateResource;
+
+    let mut app = app(scratch());
+    let world = app.world_mut();
+    assert_eq!(
+        world
+            .query_filtered::<Entity, (With<Persistent>, With<bevy::ecs::resource::IsResource>)>()
+            .iter(world)
+            .count(),
+        0,
+        "startup resources do not need scene markers"
+    );
+    world.insert_resource(LateResource);
+    let resource = world
+        .query_filtered::<Entity, With<LateResource>>()
+        .single(world)
+        .unwrap();
+    world.entity_mut(resource).insert(Transform::default());
+    let root = world.spawn(Transform::default()).id();
+    let child = world.spawn(ChildOf(root)).id();
+    let unrelated = world.spawn_empty().id();
+    reset(world);
+    assert!(world.contains_resource::<LateResource>());
+    assert!(world.get_entity(root).is_err());
+    assert!(world.get_entity(child).is_err());
+    // Keep finding accidental leaks, even those without a Transform.
+    assert_eq!(leftovers(&mut app), BTreeSet::from([unrelated]));
 }
 
 #[test]
@@ -173,6 +205,51 @@ fn the_title_precedes_the_menu_and_waits_for_presented_frames() {
     }
     assert_eq!(stage(&app), "title", "no frames presented, no menu");
     until(&mut app, "the menu", |app| stage(app) == "menu");
+}
+
+#[test]
+fn window_close_finishes_shutdown_in_the_exit_frame() {
+    use bevy::window::{PrimaryWindow, WindowCloseRequested, WindowPlugin};
+    let mut app = App::new();
+    let (net, commands) = crate::net::test_channel();
+    // Register the client first so this doesn't depend on plugin insertion order.
+    crate::install_shutdown(&mut app);
+    app.insert_resource(net)
+        .add_plugins(WindowPlugin::default());
+    let world = app.world_mut();
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    world.write_message(WindowCloseRequested { window });
+    app.update();
+    assert!(app.should_exit().is_none());
+    assert!(!commands.is_closed());
+    app.update();
+    assert_eq!(app.should_exit(), Some(AppExit::Success));
+    assert!(
+        commands.is_closed(),
+        "the runner will not execute another update"
+    );
+}
+
+#[test]
+fn exit_reports_failure_from_an_in_flight_menu_save() {
+    let mut app = App::new();
+    let mut session = Session::new(shipped(), scratch());
+    let (tx, rx) = mpsc::channel();
+    session.stage = Stage::Closing {
+        job: Mutex::new(rx),
+        then: Then::Menu,
+        error: None,
+    };
+    tx.send(Err("simulated save failure".into())).unwrap();
+    app.insert_resource(session)
+        .insert_resource(crate::net::test_channel().0);
+    crate::install_shutdown(&mut app);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    assert!(app.should_exit().is_some_and(|exit| exit.is_error()));
 }
 
 #[test]
@@ -253,14 +330,15 @@ fn a_new_game_loads_in_named_steps_then_saves_and_returns_cleanly() {
     until(&mut app, "play again", |app| stage(app) == "playing");
     press(&mut app, Control::SaveAndQuit);
     until(&mut app, "the exit", |app| {
-        !app.world().resource::<Events<AppExit>>().is_empty()
+        !app.world().resource::<Messages<AppExit>>().is_empty()
     });
     assert_eq!(app.world().resource::<Session>().games, 2);
+    assert!(app.world_mut().resource_mut::<Session>().shutdown().is_ok());
 }
 
 /// Android delivers its back key with no physical key code, only `BrowserBack`.
 fn press_back(app: &mut App) {
-    app.world_mut().send_event(KeyboardInput {
+    app.world_mut().write_message(KeyboardInput {
         key_code: KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified),
         logical_key: Key::BrowserBack,
         state: ButtonState::Pressed,
@@ -280,11 +358,11 @@ fn the_android_back_key_asks_before_leaving_and_quits_from_the_menu() {
     assert_eq!(stage(&app), "confirm", "back while playing asks first");
     press_back(&mut app);
     assert_eq!(stage(&app), "playing", "back again keeps playing");
-    assert!(app.world().resource::<Events<AppExit>>().is_empty());
+    assert!(app.world().resource::<Messages<AppExit>>().is_empty());
     app.world_mut().resource_mut::<Session>().stage = Stage::Menu;
     press_back(&mut app);
     assert!(
-        !app.world().resource::<Events<AppExit>>().is_empty(),
+        !app.world().resource::<Messages<AppExit>>().is_empty(),
         "back on the menu leaves the app"
     );
 }

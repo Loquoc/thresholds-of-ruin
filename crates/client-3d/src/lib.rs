@@ -62,16 +62,17 @@ mod playback;
 mod scene;
 mod screen;
 mod settings;
+mod shadow_slices;
 use camera::{follow_actors, input, rig_camera, torch_flicker, update_cave_params};
 use scene::{animate_props, react, receive, stand, studio_lights, tend_the_dead};
 
 use bevy::{
-    asset::load_internal_asset,
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
     input::mouse::{MouseMotion, MouseWheel},
-    pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    pbr::{DistanceFog, FogFalloff},
+    post_process::bloom::Bloom,
     prelude::*,
     render::view::screenshot::{save_to_disk, Screenshot},
+    render::view::Tonemapping,
     window::WindowResolution,
 };
 use cave::{CaveExtension, CaveMaterial, CaveWorld, Solid};
@@ -409,7 +410,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     app.add_plugins(graphics::plugins().set(WindowPlugin {
         primary_window: Some(Window {
             title: "Thresholds of Ruin — 3D prototype".into(),
-            resolution: WindowResolution::new(1440., 900.),
+            resolution: WindowResolution::new(1440, 900),
             // The standalone title is drawn in this window, so it shows at once.
             visible: shown_at_once,
             focused: shown_at_once,
@@ -424,11 +425,10 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         ..default()
     }))
     .add_plugins(startup::PresentationPlugin)
-    .add_plugins(MaterialPlugin::<CaveMaterial>::default())
-    .add_plugins(surface::ModelMaterialPlugin)
+    .add_plugins(surface::ProceduralMaterialPlugin)
     .add_systems(Update, camera::update_mist_sky)
     .insert_resource(ClearColor(FOG))
-    .insert_resource(AmbientLight {
+    .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.5, 0.6, 0.85),
         brightness: 190.0,
         ..default()
@@ -484,9 +484,10 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_systems(
         PreUpdate,
         (
-            playtest_capture::keyboard.after(bevy::input::InputSystem),
+            chrome::controls::update.after(bevy::ui::UiSystems::Focus),
+            playtest_capture::keyboard.after(bevy::input::InputSystems),
             hud::touch_keys
-                .after(bevy::input::InputSystem)
+                .after(bevy::input::InputSystems)
                 .run_if(resource_exists::<hud::TouchControls>),
         ),
     )
@@ -602,25 +603,31 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     )
     .add_systems(
         PostUpdate,
+        shadow_slices::trim
+            .after(bevy::light::SimulationLightSystems::CheckLightVisibility)
+            .before(bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
+    )
+    .add_systems(
+        PostUpdate,
         frame_stats::frame_stats
-            .after(bevy::render::view::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
+            .after(bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
             .run_if(|diagnostics: Res<Diagnostics>| diagnostics.frame_stats.is_some()),
     )
     .add_systems(
         PostUpdate,
         scene::prefer_disclosed_weapon
-            .before(bevy::render::view::VisibilitySystems::VisibilityPropagate),
+            .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
     )
     // Capture the transforms and propagated UI visibility of the frame that
     // the renderer is about to extract, including a menu folded this update.
-    .add_systems(Last, (capture, props::maintain_cache, shutdown_on_exit));
+    .add_systems(Last, (capture, props::maintain_cache));
+    install_shutdown(&mut app);
     // Timing frames also attributes the animation work in them.
     if app.world().resource::<Diagnostics>().frame_stats.is_some() {
         app.insert_resource(creatures::MotionProfile::default());
         frame_stats::pipeline::install(&mut app);
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
-    load_internal_asset!(app, cave::SHADER, "cave.wgsl", Shader::from_wgsl);
     app.add_plugins(render_profile::plugin(render_profile));
     // Both decide which HUD buttons exist, so they precede its setup.
     if touch_controls {
@@ -632,15 +639,8 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     }
     let exit = app.run();
     let network_result = network.lock().unwrap().shutdown();
-    // A game still running when the window closed without the menu.
-    let hosted_result = app
-        .world_mut()
-        .get_resource_mut::<session::Session>()
-        .map_or(Ok(()), |mut session| session.shutdown());
-
     let server_result = server.as_mut().map_or(Ok(()), launch::OwnedChild::stop);
     network_result?;
-    hosted_result?;
     server_result?;
     if exit.is_success() {
         Ok(())
@@ -1239,10 +1239,7 @@ fn setup(
         Camera3d::default(),
         IsDefaultUiCamera,
         crate::graphics::camera_antialiasing(),
-        Camera {
-            hdr: true,
-            ..default()
-        },
+        bevy::camera::Hdr,
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
         DistanceFog {
@@ -1261,7 +1258,7 @@ fn setup(
             color: Color::srgb(1.0, 0.72, 0.42),
             intensity: 260_000.0,
             range: 16.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         },
         Transform::from_xyz(0.0, 1.5, 0.0),
@@ -1303,8 +1300,8 @@ fn boredom(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    mut motion: EventReader<MouseMotion>,
-    mut wheel: EventReader<MouseWheel>,
+    mut motion: MessageReader<MouseMotion>,
+    mut wheel: MessageReader<MouseWheel>,
     mut bored: ResMut<creatures::Boredom>,
 ) {
     let moved = motion.read().any(|m| m.delta.length_squared() > 0.5);
@@ -1332,12 +1329,29 @@ const COMPASS: [Direction; 8] = [
     Direction::NorthWest,
 ];
 
-fn shutdown_on_exit(mut exits: EventReader<AppExit>, net: Res<Net>) {
-    if exits.read().next().is_none() {
-        return;
-    }
-    if let Err(error) = net.0.lock().unwrap().shutdown() {
-        eprintln!("Could not save and close the connection: {error}");
+fn install_shutdown(app: &mut App) {
+    // Both native window close and diagnostic capture can request exit in Last.
+    // App::run moves the world into the runner; there is no session to query afterward.
+    app.add_systems(
+        Last,
+        shutdown_on_exit
+            .after(bevy::window::ExitSystems)
+            .after(capture)
+            .run_if(on_message::<AppExit>),
+    );
+}
+
+fn shutdown_on_exit(
+    net: Res<Net>,
+    session: Option<ResMut<session::Session>>,
+    mut exits: MessageWriter<AppExit>,
+) {
+    // Finish the connection's durable close before stopping its server.
+    let saved = net.0.lock().unwrap().shutdown();
+    let stopped = session.map_or(Ok(()), |mut session| session.shutdown());
+    if let Err(error) = saved.and(stopped) {
+        eprintln!("Could not save and close the game: {error}");
+        exits.write(AppExit::error());
     }
 }
 

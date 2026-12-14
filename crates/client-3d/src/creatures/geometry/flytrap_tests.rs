@@ -1,7 +1,7 @@
 //! The trap and leaf masses carry the plant's silhouette; its base stays rooted.
 use super::*;
 use crate::creatures::rogue_tests::{animate_look, spawn_one};
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn direct_points(
     world: &World,

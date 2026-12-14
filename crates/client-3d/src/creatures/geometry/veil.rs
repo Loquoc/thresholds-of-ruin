@@ -2,7 +2,7 @@
 //! One shared sampled sheet supplies cloth, scalloped edging and its ornaments.
 use super::*;
 use crate::creatures::outfit::Veil;
-use bevy::render::mesh::{
+use bevy::mesh::{
     skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
     VertexAttributeValues,
 };
@@ -50,14 +50,15 @@ pub(super) fn spawn(kit: &mut Kit, head: Entity, torso: Entity, body: HumanoidBo
             .collect(),
     });
     let layers: Vec<_> = model
-        .0
+        .parts
         .into_iter()
-        .zip(model.2)
-        .map(|((mesh, material), bounds)| {
-            let mut entity =
-                kit.commands
-                    .spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
-            if let Some(bounds) = bounds {
+        .map(|part| {
+            let mut entity = kit.commands.spawn((
+                Mesh3d(part.mesh),
+                MeshMaterial3d(part.material),
+                Transform::IDENTITY,
+            ));
+            if let Some(bounds) = part.bounds {
                 entity.insert(bounds);
             }
             let e = entity.id();
@@ -334,10 +335,7 @@ mod tests {
                 world.get::<ChildOf>(parent.parent()).unwrap().parent(),
                 torso
             );
-            let torso_frame = world
-                .get::<Transform>(skin.joints[0])
-                .unwrap()
-                .compute_matrix();
+            let torso_frame = world.get::<Transform>(skin.joints[0]).unwrap().to_matrix();
             let head_frame = Mat4::from_rotation_translation(head_turn, body.head);
             let Some(VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -428,7 +426,7 @@ mod tests {
         let frame = |world: &World, mut entity: Entity| {
             let mut matrix = Mat4::IDENTITY;
             while entity != root {
-                matrix = world.get::<Transform>(entity).unwrap().compute_matrix() * matrix;
+                matrix = world.get::<Transform>(entity).unwrap().to_matrix() * matrix;
                 entity = world.get::<ChildOf>(entity).unwrap().parent();
             }
             matrix

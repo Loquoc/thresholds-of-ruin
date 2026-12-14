@@ -4,32 +4,31 @@
 //! or tangent attributes and encode per-part tint in vertex colours. A
 //! [`SurfaceRecipe`] pairs standard Bevy PBR parameters with a [`SurfaceKind`]
 //! and micro-detail settings so [`ModelExtension`] can synthesize seamless
-//! rest-space normal, roughness, and rim detail in `model.wgsl`.
+//! rest-space normal, roughness, and rim detail in `model.wesl`.
 use bevy::{
-    asset::{load_internal_asset, weak_handle},
+    asset::{load_internal_asset, uuid_handle, RenderAssetUsages},
+    mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
         MaterialPlugin,
     },
     prelude::*,
-    render::{
-        mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
-        render_asset::RenderAssetUsages,
-        render_resource::{
-            AsBindGroup, Extent3d, FragmentState, RenderPipelineDescriptor, ShaderRef,
-            SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
-            TextureViewDimension, VertexFormat, VertexState,
-        },
+    render::render_resource::{
+        AsBindGroup, Extent3d, FragmentState, RenderPipelineDescriptor,
+        SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
+        TextureViewDimension, VertexFormat, VertexState,
     },
+    shader::ShaderRef,
 };
 use std::collections::HashMap;
 
 pub(crate) mod brocade;
+pub(crate) mod stream;
 mod uniform;
 pub use uniform::SurfaceParams;
 
-pub const SHADER: Handle<Shader> = weak_handle!("9f4c2e1b-7a3d-4e8c-b51a-6d2f8c4e9a12");
-const MODEL_VERTEX: Handle<Shader> = weak_handle!("46c6a358-e767-4510-bd70-090f566a3049");
+pub const SHADER: Handle<Shader> = uuid_handle!("9f4c2e1b-7a3d-4e8c-b51a-6d2f8c4e9a12");
+const MODEL_VERTEX: Handle<Shader> = uuid_handle!("46c6a358-e767-4510-bd70-090f566a3049");
 
 /// CPU-deformed surfaces retain the original sample point. Rigid and GPU-skinned
 /// meshes already have it in their ordinary position attribute.
@@ -41,7 +40,7 @@ pub(crate) const REST_POSITION: MeshVertexAttribute = MeshVertexAttribute::new(
 
 pub type ModelMaterial = ExtendedMaterial<StandardMaterial, ModelExtension>;
 
-/// Procedural surface archetype interpreted by `model.wgsl`.
+/// Procedural surface archetype interpreted by `model.wesl`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
 pub enum SurfaceKind {
@@ -438,25 +437,53 @@ impl MaterialExtension for ModelExtension {
     }
 }
 
-/// Registers the procedural model shader, `ModelMaterial` pipeline, and
-/// startup-baked cavern environment lighting.
-pub struct ModelMaterialPlugin;
+/// Shared by live play, gallery, bestiary and scripted review. Install both
+/// pipelines together so every camera sees the same procedural materials.
+pub(crate) struct ProceduralMaterialPlugin;
 
-impl Plugin for ModelMaterialPlugin {
+fn register_shaders(app: &mut App) {
+    load_internal_asset!(app, crate::cave::SHADER, "cave.wesl", Shader::from_wesl);
+    load_internal_asset!(app, SHADER, "model.wesl", Shader::from_wesl);
+    load_internal_asset!(app, MODEL_VERTEX, "model_vertex.wesl", Shader::from_wesl);
+}
+
+#[cfg(test)]
+#[test]
+fn embedded_material_shaders_resolve_engine_imports() {
+    let mut app = App::new();
+    app.init_resource::<Assets<Shader>>();
+    register_shaders(&mut app);
+    let shaders = app.world().resource::<Assets<Shader>>();
+    assert_eq!(shaders.len(), 3);
+    for id in [crate::cave::SHADER, SHADER, MODEL_VERTEX] {
+        let shader = shaders.get(&id).unwrap();
+        assert!(shader.path.ends_with(".wesl"));
+        assert!(
+            !shader.imports.is_empty(),
+            "no WESL imports for {}",
+            shader.path
+        );
+    }
+}
+
+impl Plugin for ProceduralMaterialPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, SHADER, "model.wgsl", Shader::from_wgsl);
-        load_internal_asset!(app, MODEL_VERTEX, "model_vertex.wgsl", Shader::from_wgsl);
-        app.add_plugins(MaterialPlugin::<ModelMaterial>::default())
-            .init_resource::<ModelSurfaceTable>()
-            .add_systems(
-                Update,
-                (
-                    attach_cavern_environment_light,
-                    sync_model_surface_table,
-                    upgrade_model_materials,
-                )
-                    .chain(),
-            );
+        register_shaders(app);
+        stream::install(app);
+        app.add_plugins((
+            MaterialPlugin::<crate::cave::CaveMaterial>::default(),
+            MaterialPlugin::<ModelMaterial>::default(),
+        ))
+        .init_resource::<ModelSurfaceTable>()
+        .add_systems(
+            Update,
+            (
+                attach_cavern_environment_light,
+                sync_model_surface_table,
+                upgrade_model_materials,
+            )
+                .chain(),
+        );
     }
 }
 
@@ -579,7 +606,9 @@ impl ModelSurfaceTable {
     ) -> Handle<ModelMaterial> {
         let material = recipe.to_model_material(noise, detail_enabled);
         if let Some(handle) = self.by_standard.get(&standard.id()) {
-            model_materials.insert(handle.id(), material);
+            model_materials
+                .insert(handle.id(), material)
+                .expect("cached strong handle keeps the material slot live");
             return handle.clone();
         }
         let handle = model_materials.add(material);
@@ -710,8 +739,9 @@ mod tests {
 
     fn detail_pipeline(
         cpu_deformed: bool,
+        compressed: bool,
     ) -> (MeshVertexBufferLayoutRef, VertexState, FragmentState) {
-        use bevy::render::mesh::{MeshVertexBufferLayouts, PrimitiveTopology};
+        use bevy::mesh::{MeshVertexBufferLayouts, PrimitiveTopology};
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::default(),
@@ -720,6 +750,12 @@ mod tests {
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]]);
         if cpu_deformed {
             mesh.insert_attribute(REST_POSITION, vec![[1.0, 0.0, 3.0]]);
+        }
+        if compressed {
+            mesh.compress_positions()
+                .unwrap()
+                .compress_normals()
+                .unwrap();
         }
         let layout = mesh.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default());
         let buffer = layout
@@ -730,23 +766,22 @@ mod tests {
             ])
             .unwrap();
         let vertex = VertexState {
-            shader: default(),
-            shader_defs: vec!["VERTEX_NORMALS".into()],
-            entry_point: "vertex".into(),
+            shader_defs: vec!["VERTEX_POSITIONS".into(), "VERTEX_NORMALS".into()],
+            entry_point: Some("vertex".into()),
             buffers: vec![buffer],
+            ..default()
         };
         let fragment = FragmentState {
             shader: SHADER,
-            shader_defs: vec![],
-            entry_point: "fragment".into(),
-            targets: vec![],
+            entry_point: Some("fragment".into()),
+            ..default()
         };
         (layout, vertex, fragment)
     }
 
     #[test]
     fn model_detail_keeps_low_shadow_and_prepass_stages_unchanged() {
-        let (layout, original, forward) = detail_pipeline(true);
+        let (layout, original, forward) = detail_pipeline(true, false);
         let mut vertex = original.clone();
         let mut fragment = forward.clone();
         let low = SurfaceRecipe::WOOL.to_model_material(None, false);
@@ -771,7 +806,7 @@ mod tests {
     fn detailed_models_only_bind_extra_positions_for_cpu_deformation() {
         let full = SurfaceRecipe::SKIN.to_model_material(None, true);
         for cpu_deformed in [false, true] {
-            let (layout, mut vertex, mut fragment) = detail_pipeline(cpu_deformed);
+            let (layout, mut vertex, mut fragment) = detail_pipeline(cpu_deformed, false);
             let original = vertex.clone();
             ModelDetailKey::from(&full.extension)
                 .specialize_forward(&mut vertex, Some(&mut fragment), &layout)
@@ -792,6 +827,34 @@ mod tests {
                 let rest = &buffer.attributes[2];
                 assert_eq!(rest.shader_location, 8);
                 assert_eq!(rest.offset, 24);
+                assert_eq!(rest.format, VertexFormat::Float32x3);
+            }
+        }
+    }
+
+    #[test]
+    fn packed_detail_preserves_the_engine_layout_and_optional_float_rest_attribute() {
+        let full = SurfaceRecipe::SKIN.to_model_material(None, true);
+        for cpu_deformed in [false, true] {
+            let (layout, mut vertex, mut fragment) = detail_pipeline(cpu_deformed, true);
+            vertex.shader_defs.extend([
+                "VERTEX_POSITIONS_COMPRESSED".into(),
+                "VERTEX_NORMALS_COMPRESSED".into(),
+            ]);
+            let packed = vertex.buffers[0].clone();
+            ModelDetailKey::from(&full.extension)
+                .specialize_forward(&mut vertex, Some(&mut fragment), &layout)
+                .unwrap();
+            let buffer = &vertex.buffers[0];
+            assert_eq!(buffer.array_stride, packed.array_stride);
+            assert_eq!(buffer.attributes[..2], packed.attributes);
+            assert_eq!(buffer.attributes[0].format, VertexFormat::Snorm16x4);
+            assert_eq!(buffer.attributes[1].format, VertexFormat::Snorm16x2);
+            assert_eq!(buffer.attributes.len(), 2 + usize::from(cpu_deformed));
+            if cpu_deformed {
+                let rest = &buffer.attributes[2];
+                assert_eq!(rest.shader_location, 8);
+                assert_eq!(rest.offset, 12);
                 assert_eq!(rest.format, VertexFormat::Float32x3);
             }
         }

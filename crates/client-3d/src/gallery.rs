@@ -1,8 +1,6 @@
 //! `--gallery`: every prop laid out on a stretch of cave floor, lit as in
 //! play, for reviewing the art without a server.
 
-/// Surfaces showcased side-by-side in the biome gallery row.
-pub const BIOME_SHOWCASE_SURFACES: &[crate::cave::CaveSurface] = &crate::cave::CaveSurface::ALL;
 use crate::{
     capture,
     cave::{CaveExtension, CaveMaterial, CaveParams, CaveWorld, Solid},
@@ -10,10 +8,10 @@ use crate::{
     Diagnostics, FOG,
 };
 use bevy::{
-    asset::load_internal_asset,
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
-    pbr::{DistanceFog, FogFalloff, MaterialPlugin},
+    pbr::{DistanceFog, FogFalloff},
+    post_process::bloom::Bloom,
     prelude::*,
+    render::view::Tonemapping,
     window::WindowResolution,
 };
 use std::collections::{HashMap, HashSet};
@@ -73,15 +71,14 @@ pub fn run(diagnostics: Diagnostics) {
     app.add_plugins(crate::graphics::plugins().set(WindowPlugin {
         primary_window: Some(Window {
             title: "Thresholds of Ruin — prop gallery".into(),
-            resolution: WindowResolution::new(1600., 1000.),
+            resolution: WindowResolution::new(1600, 1000),
             ..default()
         }),
         ..default()
     }))
-    .add_plugins(MaterialPlugin::<CaveMaterial>::default())
-    .add_plugins(crate::surface::ModelMaterialPlugin)
+    .add_plugins(crate::surface::ProceduralMaterialPlugin)
     .insert_resource(ClearColor(FOG))
-    .insert_resource(AmbientLight {
+    .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.5, 0.6, 0.85),
         brightness: 110.0,
         ..default()
@@ -101,7 +98,6 @@ pub fn run(diagnostics: Diagnostics) {
             .chain(),
     )
     .add_systems(Last, crate::props::maintain_cache);
-    load_internal_asset!(app, crate::cave::SHADER, "cave.wgsl", Shader::from_wgsl);
     app.run();
 }
 
@@ -227,7 +223,7 @@ fn setup(
             Caption(at + Vec3::new(0.0, 0.0, 0.42), name),
             Text::new(*name),
             TextFont {
-                font_size: 13.0,
+                font_size: bevy::text::FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -270,7 +266,7 @@ fn setup(
             Caption(at + Vec3::new(0.0, 0.0, 0.5), label),
             Text::new(label),
             TextFont {
-                font_size: 13.0,
+                font_size: bevy::text::FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -301,7 +297,7 @@ fn setup(
             Caption(at + Vec3::new(0.0, 0.0, 0.7), name),
             Text::new(item),
             TextFont {
-                font_size: 13.0,
+                font_size: bevy::text::FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -333,7 +329,7 @@ fn setup(
             Caption(at + Vec3::new(0.0, 0.0, 0.55), label),
             Text::new(label),
             TextFont {
-                font_size: 13.0,
+                font_size: bevy::text::FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.82, 0.74)),
@@ -348,10 +344,7 @@ fn setup(
     commands.spawn((
         Camera3d::default(),
         crate::graphics::camera_antialiasing(),
-        Camera {
-            hdr: true,
-            ..default()
-        },
+        bevy::camera::Hdr,
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
         DistanceFog {
@@ -371,7 +364,7 @@ fn setup(
                 color: Color::srgb(1.0, 0.75, 0.48),
                 intensity: 55_000.0,
                 range: 14.0,
-                shadows_enabled: true,
+                shadow_maps_enabled: true,
                 ..default()
             },
             Transform::from_xyz(x, 1.8, 2.6),

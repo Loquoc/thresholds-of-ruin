@@ -2,6 +2,7 @@
 //! active skill slot, slim secondary resource bars, active status & contextual
 //! 1-tap pills, inline projectile disambiguation popover, and client-sequenced
 //! swap / auto-ranged fire state.
+use crate::chrome::ControlState;
 use crate::{chrome, interact, net::Cmd, screen, Game, Net};
 use bevy::prelude::*;
 use tor_client_3d_model::{
@@ -123,7 +124,7 @@ pub(crate) fn resource_rgb(id: &str) -> [f64; 3] {
     }
 }
 
-/// Trigger a `HotbarEntry` (ability or carried item).
+/// On a `HotbarEntry` (ability or carried item).
 pub(crate) fn activate_entry(
     entry: &HotbarEntry,
     target_cell: Option<[i32; 3]>,
@@ -414,7 +415,7 @@ pub(crate) fn draw(
                                 ..default()
                             },
                             BackgroundColor(Color::srgba(0.05, 0.04, 0.04, 0.92)),
-                            BorderColor(chrome::GOLD),
+                            BorderColor::all(chrome::GOLD),
                         ))
                         .with_children(|bar| {
                             bar.spawn((
@@ -627,16 +628,15 @@ pub(crate) fn draw(
             commands.entity(container).with_children(|pop| {
                 pop.spawn((
                     chrome::BlockWorld,
-                    Interaction::default(),
-                    chrome::frame(),
-                    Node {
+                    ControlState::default(),
+                    chrome::frame(Node {
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(10.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         row_gap: Val::Px(5.0),
                         min_width: Val::Px(260.0),
                         ..default()
-                    },
+                    }),
                 ))
                 .with_children(|box_ui| {
                     box_ui.spawn((Text::new(&prompt.title), chrome::text(16.0, chrome::GOLD)));
@@ -670,16 +670,15 @@ pub(crate) fn draw(
                 commands.entity(container).with_children(|pop| {
                     pop.spawn((
                         chrome::BlockWorld,
-                        Interaction::default(),
-                        chrome::frame(),
-                        Node {
+                        ControlState::default(),
+                        chrome::frame(Node {
                             flex_direction: FlexDirection::Column,
                             padding: UiRect::all(Val::Px(10.0)),
                             border: UiRect::all(Val::Px(1.0)),
                             row_gap: Val::Px(5.0),
                             min_width: Val::Px(220.0),
                             ..default()
-                        },
+                        }),
                     ))
                     .with_children(|box_ui| {
                         box_ui.spawn((
@@ -725,10 +724,10 @@ pub(crate) fn buttons(
     mut dock: ResMut<DockState>,
     mut minimap: ResMut<crate::minimap::MiniMap>,
     mut loot_labels: ResMut<crate::loot_labels::LootLabels>,
-    mut query: Query<(&Interaction, &DockButton, &mut BackgroundColor), Changed<Interaction>>,
+    mut query: Query<(&ControlState, &DockButton, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     for (interaction, action, mut color) in &mut query {
-        if *interaction == Interaction::Hovered {
+        if *interaction == ControlState::Hovered {
             color.0 = chrome::HOT;
             // Right-clicking a hotbar slot binds it directly to RMB!
             if mouse.just_pressed(MouseButton::Right) {
@@ -740,7 +739,7 @@ pub(crate) fn buttons(
             }
             continue;
         }
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         match action.clone() {
@@ -880,7 +879,7 @@ fn spawn_hotbar_tile(
 ) {
     parent
         .spawn((
-            Button,
+            ControlState::default(),
             action,
             chrome::BlockWorld,
             BackgroundColor(if dimmed {
@@ -888,13 +887,13 @@ fn spawn_hotbar_tile(
             } else {
                 chrome::BUTTON
             }),
-            BorderColor(if highlight_border {
+            BorderColor::all(if highlight_border {
                 Color::srgb(0.95, 0.78, 0.34)
             } else {
                 chrome::GOLD
             }),
-            BorderRadius::all(Val::Px(3.0)),
             Node {
+                border_radius: BorderRadius::all(Val::Px(3.0)),
                 width: Val::Px(size),
                 height: Val::Px(size),
                 border: UiRect::all(Val::Px(if highlight_border { 2.0 } else { 1.0 })),
@@ -929,7 +928,7 @@ fn spawn_hotbar_tile(
                 tile.spawn((
                     Text::new(label),
                     chrome::text(12.0, if dimmed { chrome::MUTED } else { chrome::INK }),
-                    TextLayout::new_with_justify(JustifyText::Center),
+                    TextLayout::justify(Justify::Center),
                 ));
             }
             if let Some(qty) = qty {
@@ -950,13 +949,13 @@ fn spawn_hotbar_tile(
 fn spawn_pill(parent: &mut ChildSpawnerCommands, action: DockButton, label: &str, bg: Color) {
     parent
         .spawn((
-            Button,
+            ControlState::default(),
             action,
             chrome::BlockWorld,
             BackgroundColor(bg),
-            BorderColor(chrome::GOLD),
-            BorderRadius::all(Val::Px(4.0)),
+            BorderColor::all(chrome::GOLD),
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 min_height: Val::Px(32.0),
@@ -971,9 +970,9 @@ fn spawn_static_pill(parent: &mut ChildSpawnerCommands, label: &str, bg: Color) 
     parent
         .spawn((
             BackgroundColor(bg),
-            BorderColor(chrome::GOLD),
-            BorderRadius::all(Val::Px(4.0)),
+            BorderColor::all(chrome::GOLD),
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()

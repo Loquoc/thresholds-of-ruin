@@ -508,9 +508,9 @@ mod tests {
         );
         let mut volume = 0.0;
         let mut edges = std::collections::HashMap::new();
-        for (handle, _) in &model.0 {
-            let mesh = meshes.get(handle).unwrap();
-            let bevy::render::mesh::VertexAttributeValues::Float32x3(positions) =
+        for part in &model.parts {
+            let mesh = meshes.get(&part.mesh).unwrap();
+            let bevy::mesh::VertexAttributeValues::Float32x3(positions) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {
                 panic!("positions")

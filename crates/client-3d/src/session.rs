@@ -4,6 +4,7 @@
 //!
 //! The order is title → menu → loading → playing → saving → menu. Leaving a
 //! game returns the window to the state it had before the first game started.
+use crate::chrome::ControlState;
 use crate::{
     chrome,
     local_host::{self, SavedGame, ScenarioChoice},
@@ -12,6 +13,7 @@ use crate::{
     Game, Net,
 };
 use bevy::{
+    ecs::resource::IsResource,
     input::{
         keyboard::{Key, KeyboardInput},
         ButtonState,
@@ -324,8 +326,15 @@ impl Session {
         self.dirty = true;
     }
 
-    /// Stops a game still running when the window closes without the menu.
+    /// A native close can race the menu worker that owns the network and host.
     pub(crate) fn shutdown(&mut self) -> Result<(), String> {
+        if let Stage::Closing { job, .. } = &mut self.stage {
+            return job
+                .get_mut()
+                .unwrap()
+                .recv()
+                .unwrap_or_else(|_| Err("Saving stopped unexpectedly.".into()));
+        }
         self.host
             .take()
             .map_or(Ok(()), tor_server::in_process::Host::shutdown)
@@ -365,7 +374,7 @@ fn setup(mut commands: Commands) {
         .spawn((
             Overlay,
             chrome::BlockWorld,
-            Interaction::default(),
+            ControlState::default(),
             GlobalZIndex(50),
             BackgroundColor(BACKDROP),
             Node {
@@ -390,9 +399,13 @@ fn setup(mut commands: Commands) {
         ));
 }
 
-/// Everything that exists before the first game is kept when one is left.
+/// Keep startup scene entities across games. Bevy stores resources on
+/// separate entities with their own lifetime; they never need this marker.
 fn mark_persistent(world: &mut World) {
-    let entities: Vec<Entity> = world.iter_entities().map(|entity| entity.id()).collect();
+    let entities: Vec<Entity> = world
+        .query_filtered::<Entity, Without<IsResource>>()
+        .iter(world)
+        .collect();
     for entity in entities {
         world.entity_mut(entity).insert(Persistent);
     }
@@ -420,22 +433,22 @@ enum Control {
 fn controls(
     mut session: ResMut<Session>,
     net: Res<Net>,
-    mut pressed: Query<(&Interaction, &Control, &mut BackgroundColor), Changed<Interaction>>,
-    mut exit: EventWriter<AppExit>,
+    mut pressed: Query<(&ControlState, &Control, &mut BackgroundColor), Changed<ControlState>>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     for (interaction, control, mut color) in &mut pressed {
         color.0 = match interaction {
-            Interaction::None => chrome::BUTTON,
+            ControlState::Idle => chrome::BUTTON,
             _ => chrome::HOT,
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         act(&mut session, &net, control.clone(), &mut exit);
     }
 }
 
-fn act(session: &mut Session, net: &Net, control: Control, exit: &mut EventWriter<AppExit>) {
+fn act(session: &mut Session, net: &Net, control: Control, exit: &mut MessageWriter<AppExit>) {
     session.dirty = true;
     match control {
         Control::Tab(tab) => session.menu.tab = tab,
@@ -464,10 +477,10 @@ fn act(session: &mut Session, net: &Net, control: Control, exit: &mut EventWrite
 /// key ask before leaving a game, and leave the menu.
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    mut typed: EventReader<KeyboardInput>,
+    mut typed: MessageReader<KeyboardInput>,
     mut session: ResMut<Session>,
     net: Res<Net>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     // Android's back key has no physical key code, only its logical meaning.
     // Counting reads every event, so none is left over for the next frame.
@@ -548,7 +561,7 @@ fn drive(
     palette: Option<Res<crate::Palette>>,
     mut meshes: ResMut<Assets<Mesh>>,
     warm: Query<Entity, With<WarmUp>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let frame = frames.count();
     let session = &mut *session;
@@ -637,6 +650,8 @@ fn drive(
             session.reset = true;
             match (then, result) {
                 (Then::Quit, Ok(())) => {
+                    // The close result is already consumed before Last runs.
+                    session.stage = Stage::Menu;
                     exit.write(AppExit::Success);
                 }
                 (_, result) => session.return_to_menu(error.or_else(|| {
@@ -674,7 +689,12 @@ fn spawn_warm_up(commands: &mut Commands, palette: &crate::Palette, meshes: &mut
 fn reset(world: &mut World) {
     world.resource_mut::<Session>().reset = false;
     let doomed: Vec<Entity> = world
-        .query_filtered::<Entity, (With<Transform>, Without<Persistent>, Without<ChildOf>)>()
+        .query_filtered::<Entity, (
+            With<Transform>,
+            Without<Persistent>,
+            Without<ChildOf>,
+            Without<IsResource>,
+        )>()
         .iter(world)
         .collect();
     for entity in doomed {
@@ -813,7 +833,7 @@ fn line(parent: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32, c
     parent.spawn((
         Text::new(text),
         chrome::text(size, color),
-        TextLayout::new_with_justify(JustifyText::Center),
+        TextLayout::justify(Justify::Center),
     ));
 }
 
@@ -837,10 +857,10 @@ fn button(
 ) {
     parent
         .spawn((
-            Button,
+            ControlState::default(),
             control,
             BackgroundColor(chrome::BUTTON),
-            BorderColor(if selected { chrome::INK } else { chrome::GOLD }),
+            BorderColor::all(if selected { chrome::INK } else { chrome::GOLD }),
             Node {
                 min_width: Val::Px(width),
                 min_height: Val::Px(52.0),
@@ -854,7 +874,7 @@ fn button(
         .with_child((
             Text::new(label),
             chrome::text(19.0, if selected { Color::WHITE } else { chrome::INK }),
-            TextLayout::new_with_justify(JustifyText::Center),
+            TextLayout::justify(Justify::Center),
         ));
 }
 
@@ -991,30 +1011,27 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
 }
 
 fn confirm(body: &mut ChildSpawnerCommands) {
-    body.spawn((
-        chrome::frame(),
-        Node {
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: Val::Px(14.0),
-            padding: UiRect::all(Val::Px(28.0)),
-            border: UiRect::all(Val::Px(2.0)),
-            ..default()
-        },
-    ))
-    .with_children(|panel| {
-        line(panel, "Leave this game?", 26.0, chrome::INK);
-        line(panel, "Your game is saved either way.", 17.0, chrome::MUTED);
-        button(
-            panel,
-            Control::ReturnToMenu,
-            "Save and return to menu",
-            true,
-            320.0,
-        );
-        button(panel, Control::SaveAndQuit, "Save and quit", false, 320.0);
-        button(panel, Control::KeepPlaying, "Keep playing", false, 320.0);
-    });
+    body.spawn((chrome::frame(Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        row_gap: Val::Px(14.0),
+        padding: UiRect::all(Val::Px(28.0)),
+        border: UiRect::all(Val::Px(2.0)),
+        ..default()
+    }),))
+        .with_children(|panel| {
+            line(panel, "Leave this game?", 26.0, chrome::INK);
+            line(panel, "Your game is saved either way.", 17.0, chrome::MUTED);
+            button(
+                panel,
+                Control::ReturnToMenu,
+                "Save and return to menu",
+                true,
+                320.0,
+            );
+            button(panel, Control::SaveAndQuit, "Save and quit", false, 320.0);
+            button(panel, Control::KeepPlaying, "Keep playing", false, 320.0);
+        });
 }
 
 /// How long tests wait for the private server's background work.

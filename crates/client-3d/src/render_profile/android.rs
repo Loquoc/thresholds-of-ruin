@@ -1,11 +1,7 @@
 //! The parts of a render profile that only the experimental Android client
 //! has: a smaller drawing surface, thread pinning and touch as a pointer.
-use super::{RenderProfile, ScaleGovernor};
+use super::{pointer::Native, RenderProfile, ScaleGovernor};
 use bevy::{prelude::*, window::PrimaryWindow};
-
-/// The screen size and scale factor before the surface was shrunk.
-#[derive(Resource, Default)]
-struct Native(Option<(UVec2, f32)>);
 
 /// Runs after `Last`. The window system restores the screen's size during
 /// `Last`, so the smaller size set here is the one the renderer sees.
@@ -13,8 +9,6 @@ struct Native(Option<(UVec2, f32)>);
 struct AfterLast;
 
 pub(super) fn build(app: &mut App, profile: &RenderProfile) {
-    app.init_resource::<Native>()
-        .add_systems(PreUpdate, touch.after(bevy::input::InputSystem));
     // Review scenes fit hair inside the frame by default; this hardware cannot.
     if !app
         .world()
@@ -104,79 +98,6 @@ fn shrink(
             window.resolution.set_scale_factor_override(Some(wanted));
         }
         window.resolution.set_physical_resolution(small.x, small.y);
-    }
-}
-
-/// Multi-touch gesture & pointer bridge for tablet targets:
-/// - Two fingers: pinch-to-zoom and horizontal drag to orbit the camera.
-/// - One finger: acts as the left mouse button while down, keeping cursor
-///   position synced for tap, drag-and-drop, and touch drag-to-aim.
-#[derive(Default)]
-struct MultiTouch {
-    held: Option<u64>,
-    pinch_distance: Option<f32>,
-    orbit_center_x: Option<f32>,
-}
-
-fn touch(
-    touches: Res<Touches>,
-    profile: Res<RenderProfile>,
-    governor: Res<ScaleGovernor>,
-    mut mouse: ResMut<ButtonInput<MouseButton>>,
-    mut rig: Option<ResMut<crate::CameraRig>>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut state: Local<MultiTouch>,
-) {
-    let Ok(mut window) = windows.single_mut() else {
-        return;
-    };
-    let scale = governor.scale(&profile);
-    let pressed: Vec<_> = touches.iter().collect();
-    if pressed.len() >= 2 {
-        // Cancel any single-finger click when a second finger lands.
-        if state.held.take().is_some() {
-            mouse.release(MouseButton::Left);
-        }
-        let a = pressed[0].position();
-        let b = pressed[1].position();
-        let dist = a.distance(b);
-        let center_x = (a.x + b.x) * 0.5;
-        if let (Some(prev_dist), Some(rig)) = (state.pinch_distance, rig.as_deref_mut()) {
-            let delta = dist - prev_dist;
-            if delta.abs() > 1.5 {
-                rig.distance = (rig.distance - delta * 0.035).clamp(4.0, 32.0);
-            }
-        }
-        if let (Some(prev_x), Some(rig)) = (state.orbit_center_x, rig.as_deref_mut()) {
-            let dx = center_x - prev_x;
-            if dx.abs() > 36.0 {
-                rig.facing += if dx > 0.0 { 1 } else { -1 };
-                state.orbit_center_x = Some(center_x);
-            }
-        } else {
-            state.orbit_center_x = Some(center_x);
-        }
-        state.pinch_distance = Some(dist);
-        return;
-    }
-    state.pinch_distance = None;
-    state.orbit_center_x = None;
-
-    match state.held {
-        None => {
-            if let Some(finger) = touches.iter_just_pressed().next() {
-                state.held = Some(finger.id());
-                window.set_cursor_position(Some(finger.position() * scale));
-                mouse.press(MouseButton::Left);
-            }
-        }
-        Some(id) => match touches.get_pressed(id) {
-            Some(finger) => window.set_cursor_position(Some(finger.position() * scale)),
-            None => {
-                mouse.release(MouseButton::Left);
-                state.held = None;
-            }
-        },
     }
 }
 

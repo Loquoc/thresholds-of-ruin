@@ -1052,7 +1052,8 @@ mod tests {
 
     #[test]
     fn a_closed_inventory_cannot_dispatch_its_old_pressed_button() {
-        use bevy::prelude::{App, BackgroundColor, Button, Interaction, Update};
+        use crate::chrome::ControlState;
+        use bevy::prelude::{App, BackgroundColor, Update};
         for open in [true, false] {
             let (mut network, mut commands, events) = Network::channels();
             events.send(Event::Ready).unwrap();
@@ -1092,8 +1093,7 @@ mod tests {
                 .insert_resource(panel)
                 .add_systems(Update, crate::interact::panel_buttons);
             app.world_mut().spawn((
-                Button,
-                Interaction::Pressed,
+                ControlState::Pressed,
                 crate::interact::PanelButton::Drop(target),
                 BackgroundColor::default(),
             ));
@@ -1169,7 +1169,7 @@ mod tests {
             .init_resource::<crate::interact::Panel>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Time>()
-            .add_event::<bevy::input::mouse::MouseWheel>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
             .add_systems(Update, crate::camera::input);
         // A tap pressed and released within one slow frame still counts.
         {

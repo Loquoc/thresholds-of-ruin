@@ -1,5 +1,6 @@
 //! Optional, non-interactive labels for currently disclosed ground loot.
 //! Names and exact quantities come only from the observation, never the model.
+use crate::chrome::ControlState;
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 use std::collections::BTreeMap;
 use tor_client_3d_model::View;
@@ -234,6 +235,7 @@ pub(crate) fn spawn(commands: &mut Commands, labels: &[PlacedLabel]) {
             GroundLabel,
             GlobalZIndex(2),
             Node {
+                border_radius: BorderRadius::all(Val::Px(3.0)),
                 position_type: PositionType::Absolute,
                 left: Val::Px(label.left),
                 top: Val::Px(label.top),
@@ -244,18 +246,21 @@ pub(crate) fn spawn(commands: &mut Commands, labels: &[PlacedLabel]) {
                 ..default()
             },
             BackgroundColor(Color::srgba(0.055, 0.045, 0.035, 0.94)),
-            BorderColor(crate::chrome::GOLD),
-            BorderRadius::all(Val::Px(3.0)),
+            BorderColor::all(crate::chrome::GOLD),
         ));
         if let Some(pos) = label.position {
-            entity.insert((Button, GroundLootPill(pos), crate::chrome::BlockWorld));
+            entity.insert((
+                ControlState::default(),
+                GroundLootPill(pos),
+                crate::chrome::BlockWorld,
+            ));
         } else {
             entity.insert(FocusPolicy::Pass);
         }
         entity.with_child((
             Text::new(label.text.clone()),
             crate::chrome::text(14.0, crate::chrome::INK),
-            TextLayout::new_with_linebreak(bevy::text::LineBreak::NoWrap),
+            TextLayout::linebreak(bevy::text::LineBreak::NoWrap),
             FocusPolicy::Pass,
         ));
     }
@@ -268,14 +273,14 @@ pub(crate) fn clicks(
     mut game: ResMut<crate::Game>,
     mut pursuit: ResMut<crate::interact::Pursuit>,
     mut picker: Option<ResMut<crate::pile_picker::PilePicker>>,
-    mut pills: Query<(&Interaction, &GroundLootPill, &mut BackgroundColor), Changed<Interaction>>,
+    mut pills: Query<(&ControlState, &GroundLootPill, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     for (interaction, pill, mut bg) in &mut pills {
         bg.0 = match interaction {
-            Interaction::Hovered => crate::chrome::HOT,
+            ControlState::Hovered => crate::chrome::HOT,
             _ => Color::srgba(0.055, 0.045, 0.035, 0.94),
         };
-        if *interaction != Interaction::Pressed {
+        if *interaction != ControlState::Pressed {
             continue;
         }
         let Some(view) = game.view.clone() else {
@@ -402,8 +407,11 @@ mod tests {
 
     /// Real label system and camera projection, without a GPU or network.
     fn ready_scene() -> (App, Entity, Entity) {
-        use bevy::render::{camera::camera_system, camera::ManualTextureViews, primitives::Aabb};
         use bevy::window::{WindowCreated, WindowResized, WindowScaleFactorChanged};
+        use bevy::{
+            camera::primitives::Aabb,
+            render::{camera::camera_system, texture::ManualTextureViews},
+        };
         use tor_client_3d_model::{CreatureModel, GroundItem, ItemModel, ItemSurface};
         use tor_protocol::{CellView, ItemClass, ItemTarget};
         let mut app = App::new();
@@ -413,13 +421,13 @@ mod tests {
             .init_resource::<crate::interact::Panel>()
             .init_resource::<Assets<Image>>()
             .init_resource::<ManualTextureViews>()
-            .add_event::<WindowCreated>()
-            .add_event::<WindowResized>()
-            .add_event::<WindowScaleFactorChanged>()
-            .add_event::<AssetEvent<Image>>()
+            .add_message::<WindowCreated>()
+            .add_message::<WindowResized>()
+            .add_message::<WindowScaleFactorChanged>()
+            .add_message::<AssetEvent<Image>>()
             .add_systems(Update, (camera_system, show).chain());
         app.edit_schedule(Update, |schedule| {
-            schedule.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
         let window = app
             .world_mut()
@@ -427,7 +435,7 @@ mod tests {
                 PrimaryWindow,
                 Window {
                     focused: true,
-                    resolution: (800.0_f32, 600.0_f32).into(),
+                    resolution: (800, 600).into(),
                     ..default()
                 },
             ))
@@ -556,7 +564,7 @@ mod tests {
 
     #[test]
     fn prepared_labels_follow_camera_animation_disclosure_and_modal_changes() {
-        use bevy::render::primitives::Aabb;
+        use bevy::camera::primitives::Aabb;
         use tor_client_3d_model::Focus;
         let (mut app, camera, window) = ready_scene();
         app.update();
@@ -876,7 +884,7 @@ mod tests {
         let world = app.world_mut();
         let mut labels = world.query_filtered::<(
             &FocusPolicy,
-            Option<&Interaction>,
+            Option<&ControlState>,
             Option<&crate::chrome::BlockWorld>,
         ), With<GroundLabel>>();
         let (policy, interaction, block) = labels.single(world).unwrap();

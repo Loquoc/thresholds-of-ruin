@@ -215,8 +215,8 @@ pub(crate) fn capture(
     let entity = commands
         .spawn(Screenshot::primary_window())
         .observe(
-            move |trigger: Trigger<ScreenshotCaptured>, net: Res<Net>, mut game: ResMut<Game>| {
-                completed(&net, &mut game, serial, &trigger.event().0);
+            move |trigger: On<ScreenshotCaptured>, net: Res<Net>, mut game: ResMut<Game>| {
+                completed(&net, &mut game, serial, &trigger.event().image);
             },
         )
         .id();
@@ -378,7 +378,7 @@ mod tests {
     fn native_input_stage_starts_and_cancels_capture_before_gameplay_handlers() {
         use bevy::input::{
             keyboard::{Key, KeyboardInput},
-            ButtonState, InputPlugin, InputSystem,
+            ButtonState, InputPlugin, InputSystems,
         };
         #[derive(Resource, Default)]
         struct Escaped(bool);
@@ -388,7 +388,7 @@ mod tests {
             .insert_resource(net)
             .insert_resource(game)
             .init_resource::<Escaped>()
-            .add_systems(PreUpdate, keyboard.after(InputSystem))
+            .add_systems(PreUpdate, keyboard.after(InputSystems))
             .add_systems(
                 Update,
                 |keys: Res<ButtonInput<KeyCode>>, mut escaped: ResMut<Escaped>| {
@@ -396,7 +396,7 @@ mod tests {
                 },
             );
         for (code, logical) in [(KeyCode::F12, Key::F12), (KeyCode::Escape, Key::Escape)] {
-            app.world_mut().send_event(KeyboardInput {
+            app.world_mut().write_message(KeyboardInput {
                 key_code: code,
                 logical_key: logical,
                 state: ButtonState::Pressed,

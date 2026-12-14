@@ -1,6 +1,6 @@
 //! Neck/torso visibility at the real joint boundary, after child transforms.
 use super::*;
-use bevy::render::mesh::VertexAttributeValues;
+use bevy::mesh::VertexAttributeValues;
 
 fn frame(world: &World, entity: Entity) -> Affine3A {
     let local = world
@@ -99,7 +99,10 @@ fn equipped_breastplate_keeps_the_neck_root_behind_the_closed_bib() {
             Affine3A::from_mat4(Mat4::from_cols_array(&captured)) * frame(&world, entity).inverse();
         let eye = Vec3::new(0.0, 0.64, 1.16);
         let target = Vec3::new(0.0, 0.55, 0.06);
-        let view = Mat4::look_at_rh(eye, target, Vec3::Y);
+        let view = Transform::from_translation(eye)
+            .looking_at(target, Vec3::Y)
+            .to_matrix()
+            .inverse();
         let extent = 12.0_f32.to_radians().tan();
         joint_triangles(&world, &rig, &meshes, joint, reference)
             .into_iter()

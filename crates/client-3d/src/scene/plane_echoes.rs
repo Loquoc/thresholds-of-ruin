@@ -118,8 +118,8 @@ impl EchoScene {
                                     MeshMaterial3d(material.clone()),
                                     Transform::from_translation(shift + *lift),
                                     lighting::Appearance::Lit,
-                                    bevy::pbr::NotShadowCaster,
-                                    bevy::pbr::NotShadowReceiver,
+                                    bevy::light::NotShadowCaster,
+                                    bevy::light::NotShadowReceiver,
                                 ))
                                 .id(),
                         );

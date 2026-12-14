@@ -48,7 +48,7 @@ fn app() -> (App, tokio::sync::mpsc::Receiver<crate::net::Input>) {
             ..default()
         })
         .init_resource::<State>()
-        .add_event::<KeyboardInput>()
+        .add_message::<KeyboardInput>()
         .add_systems(Startup, crate::character::setup)
         .add_systems(
             Update,
@@ -65,7 +65,7 @@ fn app() -> (App, tokio::sync::mpsc::Receiver<crate::net::Input>) {
     (app, receiver)
 }
 fn press(app: &mut App, key: Key) {
-    app.world_mut().send_event(KeyboardInput {
+    app.world_mut().write_message(KeyboardInput {
         logical_key: key,
         key_code: KeyCode::Enter,
         state: ButtonState::Pressed,
@@ -247,7 +247,7 @@ fn stale_unowned_not_ready_closed_and_old_button_generations_cannot_confirm() {
         if rejected == 5 {
             let generation = app.world().resource::<State>().generation;
             app.world_mut().spawn((
-                Interaction::Pressed,
+                ControlState::Pressed,
                 Control {
                     generation: generation - 1,
                     action: super::Action::Confirm,
@@ -269,7 +269,7 @@ fn hover_exit_restores_the_card_color_without_erasing_keyboard_selection() {
     let card = app
         .world_mut()
         .spawn((
-            Interaction::Hovered,
+            ControlState::Hovered,
             Control {
                 generation,
                 action: super::Action::Details("balances"),
@@ -282,7 +282,7 @@ fn hover_exit_restores_the_card_color_without_erasing_keyboard_selection() {
         app.world().get::<BackgroundColor>(card).unwrap().0,
         chrome::HOT
     );
-    app.world_mut().entity_mut(card).insert(Interaction::None);
+    app.world_mut().entity_mut(card).insert(ControlState::Idle);
     app.update();
     assert_eq!(
         app.world().get::<BackgroundColor>(card).unwrap().0,
@@ -291,9 +291,9 @@ fn hover_exit_restores_the_card_color_without_erasing_keyboard_selection() {
     app.world_mut().entity_mut(card).insert(Row(0, generation));
     app.world_mut()
         .entity_mut(card)
-        .insert(Interaction::Hovered);
+        .insert(ControlState::Hovered);
     app.update();
-    app.world_mut().entity_mut(card).insert(Interaction::None);
+    app.world_mut().entity_mut(card).insert(ControlState::Idle);
     app.update();
     assert_eq!(
         app.world().get::<BackgroundColor>(card).unwrap().0,
@@ -325,7 +325,7 @@ fn keyboard_selection_scrolls_once_and_leaves_manual_scrolling_available() {
                 inverse_scale_factor: 1.,
                 ..default()
             },
-            GlobalTransform::from_translation(Vec3::new(200., 100., 0.)),
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(200., 100.))),
             ScrollPosition::default(),
         ))
         .id();
@@ -335,20 +335,14 @@ fn keyboard_selection_scrolls_once_and_leaves_manual_scrolling_available() {
             size: Vec2::new(200., 40.),
             ..default()
         },
-        GlobalTransform::from_translation(Vec3::new(200., 190., 0.)),
+        UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(200., 190.))),
     ));
     app.update();
-    assert_eq!(
-        app.world().get::<ScrollPosition>(area).unwrap().offset_y,
-        60.
-    );
-    app.world_mut()
-        .get_mut::<ScrollPosition>(area)
-        .unwrap()
-        .offset_y = 0.;
+    assert_eq!(app.world().get::<ScrollPosition>(area).unwrap().y, 60.);
+    app.world_mut().get_mut::<ScrollPosition>(area).unwrap().y = 0.;
     app.update();
     assert_eq!(
-        app.world().get::<ScrollPosition>(area).unwrap().offset_y,
+        app.world().get::<ScrollPosition>(area).unwrap().y,
         0.,
         "unchanged selection must not fight manual scrolling"
     );
@@ -448,7 +442,7 @@ fn pressed_cards_and_footer_dispatch_their_exact_disclosed_choices_once() {
             .iter(world)
             .find_map(|(entity, control)| predicate(control).then_some(entity))
             .unwrap();
-        world.entity_mut(entity).insert(Interaction::Pressed);
+        world.entity_mut(entity).insert(ControlState::Pressed);
         app.update();
     }
     let (mut app, mut receiver) = app();

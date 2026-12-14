@@ -26,52 +26,33 @@ tokio = { version = "1.53", features = ["macros", "rt", "net", "sync", "time"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
-# Bevy's derive macros resolve the crate from this table only; the per-target
-# tables below choose its features.
-bevy = { version = "0.16", default-features = false }
-wgpu-types = { version = "24", default-features = false }
+# The renderer uses the same procedural asset, UI and shader stack on
+# desktop and tablet. Keep platform integration in the target tables below.
+bevy = { version = "0.20.1", default-features = false, features = [
+    "std", "async_executor", "multi_threaded", "bevy_asset", "bevy_color",
+    "keyboard", "mouse", "touch",
+    "bevy_log", "bevy_input_focus", "bevy_window", "bevy_winit",
+    "bevy_render", "bevy_camera", "bevy_image", "bevy_mesh", "bevy_light",
+    "bevy_shader", "bevy_core_pipeline", "bevy_post_process", "bevy_anti_alias",
+    "bevy_pbr", "bevy_sprite", "bevy_sprite_render", "bevy_text", "bevy_ui",
+    "bevy_ui_render", "custom_cursor", "default_font", "png",
+    "tonemapping_luts", "zstd_rust",
+] }
+bytemuck = "1"
+wgpu-types = { version = "30", default-features = false }
 softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", "x11-dlopen"] }
 fontdue = { version = "=0.9.3", default-features = false, features = ["std", "simd"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+# Bevy enables Wayland alongside X11. Resolve libwayland at runtime so an
+# X11-only build host does not need Wayland headers or pkg-config files.
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland-dlopen"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-bevy = "0.16"
+bevy = { version = "0.20.1", default-features = false, features = ["x11", "wayland"] }
 
-# Experimental Android build: Bevy's defaults select GameActivity, which needs Java glue.
-# NativeActivity packages with cargo-apk alone. Audio, gamepads, glTF and scenes
-# are unused by this client and left out.
+# NativeActivity packages with cargo-apk without the GameActivity Java glue.
 [target.'cfg(target_os = "android")'.dependencies]
-bevy = { version = "0.16", default-features = false, features = [
-    "std",
-    "async_executor",
-    "android-native-activity",
-    "bevy_asset",
-    "bevy_color",
-    "bevy_core_pipeline",
-    "bevy_input_focus",
-    "bevy_log",
-    "bevy_mesh_picking_backend",
-    "bevy_pbr",
-    "bevy_picking",
-    "bevy_render",
-    "bevy_sprite",
-    "bevy_sprite_picking_backend",
-    "bevy_state",
-    "bevy_text",
-    "bevy_ui",
-    "bevy_ui_picking_backend",
-    "bevy_window",
-    "bevy_winit",
-    "custom_cursor",
-    "default_font",
-    "hdr",
-    "multi_threaded",
-    "png",
-    "smaa_luts",
-    "sysinfo_plugin",
-    "tonemapping_luts",
-] }
+bevy = { version = "0.20.1", default-features = false, features = ["android-native-activity"] }
 
 [profile.dev]
 opt-level = 3

@@ -1,5 +1,6 @@
 //! Local map selection and explicit, snapshot-bound travel confirmation.
 use super::{Map, Picture};
+use crate::chrome::ControlState;
 use crate::{chrome, screen::Screen, Game, Net};
 use bevy::{
     input::keyboard::{Key, KeyboardInput},
@@ -76,7 +77,7 @@ fn travel(net: &Net, game: &mut Game, state: &mut State, shown: &MapSelection) {
     }
 }
 pub(crate) fn keyboard(
-    mut events: EventReader<KeyboardInput>,
+    mut events: MessageReader<KeyboardInput>,
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut state: ResMut<State>,
@@ -120,28 +121,28 @@ pub(crate) fn buttons(
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut state: ResMut<State>,
-    buttons: Query<(&Interaction, &Travel), Changed<Interaction>>,
+    buttons: Query<(&ControlState, &Travel), Changed<ControlState>>,
 ) {
     for (interaction, target) in &buttons {
-        if *interaction == Interaction::Pressed {
+        if *interaction == ControlState::Pressed {
             travel(&net, &mut game, &mut state, &target.0);
         }
     }
 }
-pub(super) fn cursor_uv(
-    size: Vec2,
-    center: Vec2,
-    clip: Option<Rect>,
+fn cursor_uv(
+    node: &ComputedNode,
+    transform: &UiGlobalTransform,
+    clip: Option<&CalculatedClip>,
     cursor: Vec2,
 ) -> Option<Vec2> {
-    if size.min_element() <= 0.
-        || !cursor.is_finite()
-        || clip.is_some_and(|rect| !rect.contains(cursor))
+    if !cursor.is_finite()
+        || !chrome::hit(node, transform, cursor)
+        || clip.is_some_and(|clip| !clip.contains_point(cursor))
     {
         return None;
     }
-    let rect = Rect::from_center_size(center, size);
-    rect.contains(cursor).then(|| (cursor - rect.min) / size)
+    // Bevy normalizes about the node centre. The map origin is the top left.
+    Some(node.normalize_point(*transform, cursor)? + Vec2::splat(0.5))
 }
 pub(crate) fn pointer(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -152,7 +153,7 @@ pub(crate) fn pointer(
     pictures: Query<
         (
             &ComputedNode,
-            &GlobalTransform,
+            &UiGlobalTransform,
             &InheritedVisibility,
             Option<&CalculatedClip>,
         ),
@@ -180,12 +181,7 @@ pub(crate) fn pointer(
     if !visible.get() {
         return;
     }
-    let Some(uv) = cursor_uv(
-        node.size(),
-        transform.translation().truncate(),
-        clip.map(|clip| clip.clip),
-        cursor,
-    ) else {
+    let Some(uv) = cursor_uv(node, transform, clip, cursor) else {
         return;
     };
     let Some((x, y)) = map.fit.and_then(|fit| fit.pick(uv.to_array())) else {
@@ -251,10 +247,10 @@ pub(crate) fn draw(
                 .as_ref()
                 .is_some_and(|view| selection.command(view, ready(&game)).is_some());
             root.spawn((
-                Button,
+                ControlState::default(),
                 Travel(selection.clone()),
                 BackgroundColor(if can { chrome::HOT } else { chrome::BUTTON }),
-                BorderColor(chrome::GOLD),
+                BorderColor::all(chrome::GOLD),
                 Node {
                     width: Val::Percent(100.),
                     padding: UiRect::all(Val::Px(9.)),
@@ -327,12 +323,12 @@ mod tests {
                 ..default()
             })
             .init_resource::<State>()
-            .add_event::<KeyboardInput>()
+            .add_message::<KeyboardInput>()
             .add_systems(Update, (sync, keyboard, buttons).chain());
         (app, rx)
     }
     fn press(app: &mut App, key: Key, repeat: bool) {
-        app.world_mut().send_event(KeyboardInput {
+        app.world_mut().write_message(KeyboardInput {
             key_code: KeyCode::Enter,
             logical_key: key,
             state: ButtonState::Pressed,
@@ -368,13 +364,13 @@ mod tests {
         let current = app.world().resource::<State>().selected.clone().unwrap();
         let button = app
             .world_mut()
-            .spawn((Travel(old), Interaction::Pressed))
+            .spawn((Travel(old), ControlState::Pressed))
             .id();
         app.update();
         assert!(rx.try_recv().is_err());
         app.world_mut()
             .entity_mut(button)
-            .insert((Travel(current.clone()), Interaction::Pressed));
+            .insert((Travel(current.clone()), ControlState::Pressed));
         app.update();
         assert!(
             matches!(rx.try_recv().unwrap().command,crate::net::Cmd::Travel(key)if key==current.destination.key)
@@ -431,25 +427,74 @@ mod tests {
     }
     #[test]
     fn pointer_coordinates_respect_the_actual_picture_and_clip() {
-        let size = Vec2::new(200., 100.);
+        let node = ComputedNode {
+            size: Vec2::new(200., 100.),
+            ..default()
+        };
         let center = Vec2::new(300., 200.);
+        let transform = UiGlobalTransform::from_translation(center);
+        let clip = CalculatedClip::default().with_rect(
+            Rect::new(200., 150., 275., 200.),
+            &UiGlobalTransform::default(),
+        );
         assert_eq!(
-            cursor_uv(size, center, None, Vec2::new(250., 175.)),
+            cursor_uv(&node, &transform, None, Vec2::new(250., 175.)),
             Some(Vec2::splat(0.25))
         );
         assert_eq!(
+            cursor_uv(&node, &transform, Some(&clip), Vec2::new(280., 175.)),
+            None
+        );
+        assert_eq!(
+            cursor_uv(&node, &transform, None, Vec2::new(199., 175.)),
+            None
+        );
+        assert_eq!(
+            cursor_uv(&ComputedNode::default(), &transform, None, center),
+            None
+        );
+        assert_eq!(
+            cursor_uv(&node, &transform, None, Vec2::splat(f32::NAN)),
+            None
+        );
+    }
+
+    #[test]
+    fn rotated_picture_uses_local_uv_and_every_ancestor_clip() {
+        use bevy::math::Affine2;
+        let node = ComputedNode {
+            size: Vec2::new(200., 100.),
+            ..default()
+        };
+        let mut rotated = Affine2::from_mat2(Mat2::from_cols(Vec2::Y, -Vec2::X));
+        rotated.translation = Vec2::new(300., 200.);
+        let transform = UiGlobalTransform::from(rotated);
+        let clip = CalculatedClip::default()
+            .with_rect(Rect::new(-80., -40., 80., 40.), &transform)
+            .with_rect(
+                Rect::new(0., 0., 50., 50.),
+                &UiGlobalTransform::from_xy(300., 110.),
+            );
+        let inside = Vec2::new(325., 150.);
+        assert_eq!(
+            cursor_uv(&node, &transform, Some(&clip), inside),
+            Some(Vec2::splat(0.25))
+        );
+        for outside in [Vec2::new(325., 115.), Vec2::new(325., 175.)] {
+            assert!(cursor_uv(&node, &transform, None, outside).is_some());
+            assert_eq!(cursor_uv(&node, &transform, Some(&clip), outside), None);
+        }
+        assert_eq!(
             cursor_uv(
-                size,
-                center,
-                Some(Rect::new(200., 150., 275., 200.)),
-                Vec2::new(280., 175.)
+                &node,
+                &transform,
+                Some(&CalculatedClip::FullyClipped),
+                inside
             ),
             None
         );
-        assert_eq!(cursor_uv(size, center, None, Vec2::new(199., 175.)), None);
-        assert_eq!(cursor_uv(Vec2::ZERO, center, None, center), None);
-        assert_eq!(cursor_uv(size, center, None, Vec2::splat(f32::NAN)), None);
     }
+
     #[test]
     fn picture_press_selects_the_exact_cell_without_dispatching() {
         let (mut app, mut rx) = fixture();
@@ -471,7 +516,7 @@ mod tests {
         });
         let point = Vec2::from(fit.normalized(2, 0)) * 200.;
         let mut window = Window {
-            resolution: (200_f32, 200_f32).into(),
+            resolution: (200, 200).into(),
             ..default()
         };
         window.set_cursor_position(Some(point));
@@ -482,7 +527,7 @@ mod tests {
                 size: Vec2::splat(200.),
                 ..default()
             },
-            GlobalTransform::from_translation(Vec3::new(100., 100., 0.)),
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(100., 100.))),
             InheritedVisibility::VISIBLE,
         ));
         app.world_mut()

@@ -83,7 +83,7 @@ fn script_clock_holds_all_capture_phases_and_advances_once() {
         manifest: json!({}),
         error: None,
     });
-    app.add_systems(First, clock.after(TimeSystem));
+    app.add_systems(First, clock.after(TimeSystems));
     for phase in [Phase::Pose, Phase::Camera, Phase::Pending] {
         app.world_mut().resource_mut::<Run>().phase = phase;
         for _ in 0..5 {
@@ -156,7 +156,7 @@ fn director_timeout_records_failure_without_advancing_or_claiming_captures() {
     let output = std::env::temp_dir().join(format!("tor-review-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&output).unwrap();
     let mut app = App::new();
-    app.add_event::<AppExit>();
+    app.add_message::<AppExit>();
     app.insert_resource(Readiness::default());
     app.insert_resource(Run {
         offscreen: false,

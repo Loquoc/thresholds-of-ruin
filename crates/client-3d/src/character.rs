@@ -1,5 +1,6 @@
 //! Character sheet and free navigation of the shared owner's advancement pages.
 //! Display prose comes from the common reducer; it is never parsed into rules.
+use crate::chrome::ControlState;
 use crate::{chrome, net::Cmd, screen::Screen, Game, Net};
 use bevy::prelude::*;
 
@@ -24,10 +25,10 @@ pub(crate) enum Field {
     Prompt,
 }
 #[derive(Component, Clone, Copy)]
-pub(crate) struct Browse(&'static str);
-
-#[derive(Component)]
-pub(crate) struct ToggleCommand;
+pub(crate) enum Action {
+    Browse(&'static str),
+    ToggleCommand,
+}
 
 #[derive(Resource, Default)]
 pub(crate) struct CommandDrawer {
@@ -41,11 +42,10 @@ pub(crate) fn setup(mut commands: Commands) {
         .spawn((
             Root,
             chrome::BlockWorld,
-            Interaction::default(),
-            chrome::frame(),
+            ControlState::default(),
             GlobalZIndex(5),
             Visibility::Hidden,
-            Node {
+            chrome::frame(Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(16.),
                 width: Val::Percent(54.),
@@ -57,7 +57,7 @@ pub(crate) fn setup(mut commands: Commands) {
                 row_gap: Val::Px(10.),
                 overflow: Overflow::clip(),
                 ..default()
-            },
+            }),
         ))
         .with_children(|sheet| {
             sheet.spawn((
@@ -85,7 +85,7 @@ pub(crate) fn setup(mut commands: Commands) {
                 Field::Attributes,
                 Text::new(""),
                 chrome::text(17., chrome::INK),
-                BorderColor(chrome::GOLD),
+                BorderColor::all(chrome::GOLD),
                 Node {
                     width: Val::Percent(100.),
                     padding: UiRect::vertical(Val::Px(6.)),
@@ -143,10 +143,10 @@ pub(crate) fn setup(mut commands: Commands) {
                     button(row, "Page Up / Previous", "previous");
                     button(row, "Page Down / Next", "next");
                     row.spawn((
-                        Button,
-                        ToggleCommand,
+                        ControlState::default(),
+                        Action::ToggleCommand,
                         BackgroundColor(chrome::BUTTON),
-                        BorderColor(chrome::GOLD),
+                        BorderColor::all(chrome::GOLD),
                         Node {
                             padding: UiRect::axes(Val::Px(12.), Val::Px(7.)),
                             border: UiRect::all(Val::Px(1.)),
@@ -187,10 +187,10 @@ pub(crate) fn setup(mut commands: Commands) {
 
 fn button(row: &mut ChildSpawnerCommands, label: &str, command: &'static str) {
     row.spawn((
-        Button,
-        Browse(command),
+        ControlState::default(),
+        Action::Browse(command),
         BackgroundColor(chrome::BUTTON),
-        BorderColor(chrome::GOLD),
+        BorderColor::all(chrome::GOLD),
         Node {
             padding: UiRect::axes(Val::Px(12.), Val::Px(7.)),
             border: UiRect::all(Val::Px(1.)),
@@ -208,35 +208,27 @@ pub(crate) fn buttons(
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut drawer: Option<ResMut<CommandDrawer>>,
-    mut buttons: Query<
-        (&Interaction, &Browse, &mut BackgroundColor),
-        (Changed<Interaction>, Without<ToggleCommand>),
-    >,
-    mut toggles: Query<
-        (&Interaction, &mut BackgroundColor),
-        (With<ToggleCommand>, Changed<Interaction>, Without<Browse>),
-    >,
+    mut buttons: Query<(&ControlState, &Action, &mut BackgroundColor), Changed<ControlState>>,
 ) {
     for (interaction, action, mut color) in &mut buttons {
-        color.0 = if *interaction == Interaction::None {
+        color.0 = if *interaction == ControlState::Idle {
             chrome::BUTTON
         } else {
             chrome::HOT
         };
-        if *interaction == Interaction::Pressed && can_browse(&game) {
-            game.send(&net, Cmd::Advancement(action.0.into()));
+        if *interaction != ControlState::Pressed {
+            continue;
         }
-    }
-    for (interaction, mut color) in &mut toggles {
-        color.0 = if *interaction == Interaction::None {
-            chrome::BUTTON
-        } else {
-            chrome::HOT
-        };
-        if *interaction == Interaction::Pressed {
-            if let Some(drawer) = drawer.as_deref_mut() {
-                drawer.open = !drawer.open;
+        match *action {
+            Action::Browse(command) if can_browse(&game) => {
+                game.send(&net, Cmd::Advancement(command.into()));
             }
+            Action::ToggleCommand => {
+                if let Some(drawer) = drawer.as_deref_mut() {
+                    drawer.open = !drawer.open;
+                }
+            }
+            Action::Browse(_) => {}
         }
     }
 }
@@ -292,7 +284,7 @@ pub(crate) fn show(
     let page_changed = newly_open || shown.lines != game.advancement;
     if page_changed {
         for mut position in &mut scroll {
-            position.offset_y = 0.;
+            position.y = 0.;
         }
     }
     for (field, mut text, mut node) in &mut fields {
@@ -365,7 +357,7 @@ mod tests {
             .spawn((
                 bevy::window::PrimaryWindow,
                 Window {
-                    resolution: bevy::window::WindowResolution::new(1440., 900.)
+                    resolution: bevy::window::WindowResolution::new(1440, 900)
                         .with_scale_factor_override(1.),
                     ..default()
                 },
@@ -397,6 +389,37 @@ mod tests {
     }
 
     #[test]
+    fn drawer_toggles_once_per_press_without_sending_a_command() {
+        let (net, mut receiver) = crate::net::test_channel();
+        let mut app = App::new();
+        app.insert_resource(net)
+            .init_resource::<Game>()
+            .init_resource::<CommandDrawer>()
+            .add_systems(Update, buttons);
+        let button = app
+            .world_mut()
+            .spawn((
+                ControlState::Pressed,
+                Action::ToggleCommand,
+                BackgroundColor::default(),
+            ))
+            .id();
+        app.update();
+        app.update();
+        assert!(app.world().resource::<CommandDrawer>().open);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(ControlState::Idle);
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .insert(ControlState::Pressed);
+        app.update();
+        assert!(!app.world().resource::<CommandDrawer>().open);
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
     fn browsing_uses_shared_commands_and_preserves_drafts_and_hidden_screen() {
         let (net, mut receiver) = crate::net::test_channel();
         let mut view = crate::test_support::view(0);
@@ -411,20 +434,22 @@ mod tests {
         let button = app
             .world_mut()
             .spawn((
-                Interaction::Pressed,
-                Browse("talents"),
+                ControlState::Pressed,
+                Action::Browse("talents"),
                 BackgroundColor::default(),
             ))
             .id();
         app.update();
         assert!(receiver.try_recv().is_err());
-        app.world_mut().entity_mut(button).insert(Interaction::None);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(ControlState::Idle);
         app.update();
         app.world_mut().resource_mut::<Game>().screen = Some(Screen::Advancement);
         app.world_mut().resource_mut::<Game>().typed = "purchase 1 pool talent example".into();
         app.world_mut()
             .entity_mut(button)
-            .insert(Interaction::Pressed);
+            .insert(ControlState::Pressed);
         app.update();
         assert!(receiver.try_recv().is_err());
         assert_eq!(
@@ -439,11 +464,13 @@ mod tests {
             app.insert_resource(net);
             app.world_mut().resource_mut::<Game>().typed.clear();
             app.world_mut().resource_mut::<Game>().busy = false;
-            app.world_mut().entity_mut(button).insert(Interaction::None);
+            app.world_mut()
+                .entity_mut(button)
+                .insert(ControlState::Idle);
             app.update();
             app.world_mut()
                 .entity_mut(button)
-                .insert((Interaction::Pressed, Browse(command)));
+                .insert((ControlState::Pressed, Action::Browse(command)));
             app.update();
             assert!(
                 matches!(receiver.try_recv().unwrap().command, Cmd::Advancement(text) if text == command)
@@ -500,7 +527,14 @@ mod tests {
             world.get::<Root>(parent).is_some(),
             "command line must stay outside scroll areas"
         );
-        let mut commands: Vec<_> = world.query::<&Browse>().iter(world).map(|b| b.0).collect();
+        let mut commands: Vec<_> = world
+            .query::<&Action>()
+            .iter(world)
+            .filter_map(|action| match *action {
+                Action::Browse(command) => Some(command),
+                Action::ToggleCommand => None,
+            })
+            .collect();
         commands.sort_unstable();
         assert_eq!(
             commands,
@@ -525,7 +559,7 @@ mod tests {
             .query_filtered::<&mut ScrollPosition, With<PageScroll>>()
             .iter_mut(world)
         {
-            scroll.offset_y = 100.;
+            scroll.y = 100.;
         }
         {
             let mut game = world.resource_mut::<Game>();
@@ -540,7 +574,7 @@ mod tests {
                 .query_filtered::<&ScrollPosition, With<PageScroll>>()
                 .single(world)
                 .unwrap()
-                .offset_y,
+                .y,
             0.,
             "a new server page starts at its beginning"
         );
