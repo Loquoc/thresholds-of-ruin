@@ -441,6 +441,25 @@ as scenario setup, count as touched. Carried-hunger reconciliation now visits
 only touched actors. Debug builds compare it with a sweep of every actor, and
 every commit checks that the sweep finds nothing unsettled.
 
+**Transaction base.** A commit also keeps the committed game itself, with
+its storage shared, so a pass can read what changed actors and items were at
+the commit (`Game::transaction_base`, `Game::changed_places`). Scare-scroll
+contacts use it. After a commit they visit the touched actors, actors whose
+AI entry changed, and AI actors beside a cell where a ground scare lies now
+or lay at the commit, if an actor or ground item there changed. They sweep
+every actor before the first commit, or when the clock, geometry, frozen
+regions or faction hostility changed, since every contact reads those.
+Debug builds check after each candidate pass that a sweep of every actor
+changes nothing.
+
+**Commit-time questions.** Region residency planning reads reference points,
+pins and holds in every region, but almost never changes the regions. A
+command answers it through `read_set::revalidated`, which notes the question
+(`residency`) instead of recording a scan. The commit asks it again on the
+committed state and keeps the transaction only if the answer matches. A
+transaction that changes regions still writes the lifecycle, so it remains a
+barrier.
+
 **Audiences.** Perception crosses region borders. An observer near a border
 sees, hears and is lit from the next region. A change in region A can change
 an observer in region B, so "run the passes for the regions a commit wrote"

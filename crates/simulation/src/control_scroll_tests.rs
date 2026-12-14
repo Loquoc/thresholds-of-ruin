@@ -1293,3 +1293,68 @@ fn absent_ground_scare_still_rejects_unresolvable_recipient_body() {
     );
     assert_eq!(game, expected);
 }
+
+/// Settle contacts and commit, as a host does after each transaction.
+fn committed(mut game: Game) -> Game {
+    game.reconcile_control_contacts().unwrap();
+    game.commit_settled();
+    game
+}
+
+fn untouched(game: &Game, actor: ActorId) -> bool {
+    !game.touched_actors().unwrap().contains(&actor)
+}
+
+#[test]
+fn after_a_commit_a_beneficiary_arriving_on_a_scare_scares_its_untouched_neighbour() {
+    let mut game = game();
+    scare(&mut game);
+    game.teleport(ActorId(1), at(3)).unwrap();
+    game.teleport(ActorId(2), at(2)).unwrap();
+    let mut game = committed(game);
+    assert_eq!(game.actors[&ActorId(2)].control.scare_contacts.len(), 1);
+    assert_eq!(game.forced_flee_location(ActorId(2)), None);
+    // Move actor 1 alone: a teleport would also refresh actor 2's awareness.
+    let mut outcome = game.settled_actor_outcome(ActorId(1)).unwrap();
+    outcome.state.location = at(1);
+    game.apply_outcome(outcome).unwrap();
+    assert!(untouched(&game, ActorId(2)));
+    game.reconcile_control_contacts().unwrap();
+    assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
+}
+
+#[test]
+fn after_a_commit_removing_a_scare_clears_its_untouched_neighbours_receipt() {
+    let mut game = game();
+    let item = scare(&mut game);
+    game.teleport(ActorId(2), at(2)).unwrap();
+    let mut game = committed(game);
+    assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
+    assert_eq!(game.actors[&ActorId(2)].control.scare_contacts.len(), 1);
+    game.items.remove(&item).unwrap();
+    assert!(untouched(&game, ActorId(2)));
+    game.reconcile_control_contacts().unwrap();
+    assert!(game.actors[&ActorId(2)].control.scare_contacts.is_empty());
+    assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
+}
+
+#[test]
+fn after_a_commit_contacts_read_only_the_touched_actors_places() {
+    let mut game = game();
+    scare(&mut game);
+    let reconcile = |game: &mut Game| {
+        let recording = crate::read_set::Recording::start();
+        game.reconcile_control_contacts().unwrap();
+        recording.finish()
+    };
+    assert!(reconcile(&mut game).scanned(), "without a commit it sweeps");
+    let mut game = committed(game);
+    game.teleport(ActorId(2), at(3)).unwrap();
+    let reads = reconcile(&mut game);
+    assert!(!reads.scanned(), "{reads:?}");
+    assert_eq!(
+        reads.regions,
+        BTreeSet::from([tor_world::RegionId(1)]),
+        "{reads:?}"
+    );
+}

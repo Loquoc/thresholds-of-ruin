@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tor_simulation::{
-    read_set,
-    Game, RecordId, RecordStore, RegionRecord, RegionState, RegionTransition, TransitionReport,
+    read_set, Game, RecordId, RecordStore, RegionRecord, RegionState, RegionTransition,
+    TransitionReport,
 };
 use tor_world::{RegionId, Shared};
 

@@ -672,6 +672,14 @@ pub(crate) struct Lifecycle {
     directory: Shared<Directory>,
 }
 
+impl Lifecycle {
+    /// Whether the same regions are frozen, with the same stop times, so every
+    /// actor's clock and frozen state read the same.
+    pub(crate) fn same_time(&self, other: &Self) -> bool {
+        self.frozen == other.frozen && self.stamps == other.stamps
+    }
+}
+
 impl Default for Lifecycle {
     fn default() -> Self {
         Self {

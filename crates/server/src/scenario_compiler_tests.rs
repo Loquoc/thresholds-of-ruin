@@ -164,7 +164,12 @@ fn residency_planning_is_rechecked_at_commit_rather_than_read() {
         .expect("a recorded AI turn");
     assert!(reads.revalidated.contains(RESIDENCY), "{reads:?}");
     for site in reads.scans.keys() {
-        for planning in ["regions.rs", "settle_memo.rs", "streaming.rs:14", "theft.rs"] {
+        for planning in [
+            "regions.rs",
+            "settle_memo.rs",
+            "streaming.rs:14",
+            "theft.rs",
+        ] {
             assert!(!site.contains(planning), "planning scanned at {site}");
         }
     }

@@ -853,116 +853,225 @@ impl Game {
         }
         Ok(())
     }
+    /// Bring AI actors' scare contacts to their fixed point. After a commit,
+    /// only [candidates](Game::control_contact_candidates) are visited; a
+    /// settled game's other actors already agree with the scares beside them.
     pub(crate) fn reconcile_control_contacts(&mut self) -> Result<(), GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("control_contacts");
+        let Some(recipients) = self.control_contact_candidates() else {
+            return self.sweep_control_contacts();
+        };
+        for recipient in recipients {
+            self.reconcile_control_recipient(recipient)?;
+        }
+        #[cfg(debug_assertions)]
+        crate::read_set::unrecorded(|| {
+            crate::diagnostics::uncounted(|| {
+                let mut swept = self.clone();
+                let cursor = swept.actors.mutation_cursor();
+                swept
+                    .sweep_control_contacts()
+                    .expect("a sweep after the transaction's contacts succeeds");
+                assert_eq!(
+                    swept.actors.changed_since(&cursor),
+                    Some(Vec::new()),
+                    "scare contacts are settled outside the transaction's candidates"
+                );
+            });
+        });
+        Ok(())
+    }
+
+    /// AI actors whose scare contacts may differ from the last commit's
+    /// fixed point, in identity order: the actors the transaction touched,
+    /// actors whose AI entry changed, and every actor beside a cell where a
+    /// ground scare lies now or lay at the commit, if an actor or a ground
+    /// item there changed. A contact reads the recipient, the scares beside
+    /// it and who stands on them, so nothing else can move it.
+    ///
+    /// `None` when every actor must be visited: before the first commit, or
+    /// after the clock, geometry, frozen regions or faction hostility
+    /// changed, since every contact reads those.
+    fn control_contact_candidates(&self) -> Option<BTreeSet<ActorId>> {
+        let base = self.transaction_base()?;
+        if self.tick != base.tick
+            || !self.world.shares_storage(&base.world)
+            || !self.lifecycle.same_time(&base.lifecycle)
+            || (!self.combat.hostility.shares_storage(&base.combat.hostility)
+                && self.combat.hostility != base.combat.hostility)
+        {
+            return None;
+        }
+        let mut candidates = self.touched_actors()?;
+        candidates.extend(self.combat.ai.changed_keys(&base.combat.ai));
+        for place in self.changed_places()? {
+            if self.ground_scare_at(place) || base.ground_scare_at(place) {
+                candidates.extend(self.control_recipients_beside(place));
+            }
+        }
+        Some(candidates)
+    }
+
+    /// Whether a ground scare lies at `at`.
+    fn ground_scare_at(&self, at: Location) -> bool {
+        self.items
+            .at(ItemLocation::Ground(at))
+            .any(|id| self.items.get(&id).is_some_and(is_ground_scare))
+    }
+
+    /// AI actors with `place` among their [contact
+    /// cells](Game::control_contact_cells), or whose body no longer
+    /// resolves. A contact cell is at most two links from a body cell, and a
+    /// body reaches at most one link from its anchor, so only actors anchored
+    /// within three links of `place` are tried.
+    fn control_recipients_beside(&self, place: Location) -> Vec<ActorId> {
+        let mut reaching = BTreeSet::from([place.region]);
+        for _ in 0..3 {
+            let next: Vec<_> = self
+                .world
+                .loaded_regions()
+                .filter(|region| {
+                    !reaching.contains(region)
+                        && self
+                            .world
+                            .linked_regions(*region)
+                            .iter()
+                            .any(|to| reaching.contains(to))
+                })
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            reaching.extend(next);
+        }
+        reaching
+            .into_iter()
+            .flat_map(|region| self.actors.in_region(region).collect::<Vec<_>>())
+            .filter(|id| self.combat.ai.contains_key(id))
+            .filter(|id| {
+                self.control_contact_cells(*id)
+                    .map_or(true, |cells| cells.contains(&place))
+            })
+            .collect()
+    }
+
+    /// Every AI actor, in identity order: before the first commit, or after a
+    /// transaction that changed what every contact reads.
+    fn sweep_control_contacts(&mut self) -> Result<(), GameError> {
         // Loaded ground items are the only possible sources of these contacts.
         // A carried scare scroll is not a ground effect. This exact predicate
         // avoids a new index/invalidation contract and is stable on the absent
         // path, which only clears obsolete actor-owned contact receipts.
-        let has_ground_scare = self.items.values().any(|item| {
-            matches!(item.location, ItemLocation::Ground(_))
-                && item.spec.ground_scare.is_some()
-                && item.spec.drop_ward_ticks.is_none()
-        });
+        let has_ground_scare = self.items.values().any(is_ground_scare);
         if !has_ground_scare {
             return self.clear_absent_control_contacts();
         }
         let recipients: Vec<_> = self.actors.keys().copied().collect();
         for recipient in recipients {
-            if !self.alive(recipient)
-                || self.actor_frozen(recipient)
-                || !self.combat.ai.contains_key(&recipient)
-            {
-                continue;
-            }
-            if self.actors[&recipient].perception().readied_touch_ambush
-                && self.actors[&recipient].guise.appearance().is_some()
-            {
-                continue;
-            }
-            let actor = &self.actors[&recipient];
-            let cells = self
-                .body_cells(actor.location, actor.orientation, &actor.body)
-                .ok_or(GameError::InvalidLocation)?;
-            let mut contacts = BTreeMap::new();
-            for (cell, _) in cells {
-                for direction in Direction::HORIZONTAL {
-                    crate::diagnostics::control_contact_neighbor_probe();
-                    let next = if direction.components().is_some() {
-                        self.world.diagonal_reach(cell, direction, |_| true)
-                    } else {
-                        self.world.movement_neighbor(cell, direction)
-                    };
-                    let Some((at, _)) = next else {
-                        continue;
-                    };
-                    if !self.world.walkable(at) {
-                        continue;
-                    }
-                    let beneficiary =
-                        self.actors
-                            .at(&self.world, at)
-                            .keys()
-                            .copied()
-                            .find(|other| {
-                                *other != recipient
-                                    && self.alive(*other)
-                                    && self.hostile(recipient, *other)
-                            });
-                    for item in self.items.at(ItemLocation::Ground(at)) {
-                        if self.items[&item].spec.drop_ward_ticks.is_some() {
-                            continue;
-                        }
-                        if let Some(spec) = &self.items[&item].spec.ground_scare {
-                            contacts.insert(item, (beneficiary, at, spec.clone()));
-                        }
-                    }
-                }
-            }
-            let ids: Vec<_> = contacts.keys().copied().collect();
-            let eligible: Vec<_> = contacts
-                .iter()
-                .filter(|(_, (source, _, _))| source.is_some())
-                .map(|(id, _)| *id)
-                .collect();
-            // The bounded contact vector often remains identical. Compute the
-            // same ordered transition without dirtying actor indexes or taking
-            // a COW write guard unless authoritative control state changes.
-            let mut control = self.actors[&recipient].control.clone();
-            let entered = control.enter_scared(&ids, &eligible)?;
-            if control != self.actors[&recipient].control {
-                self.actors
-                    .get_mut(&recipient)
-                    .ok_or(GameError::UnknownActor)?
-                    .control = control;
-            }
-            if self.forced_flee_location(recipient).is_some() {
-                continue;
-            }
-            for item in entered {
-                let (source, location, payload) = &contacts[&item];
-                let Some(source) = source else {
+            self.reconcile_control_recipient(recipient)?;
+        }
+        Ok(())
+    }
+
+    /// The walkable cells a step from `recipient`'s body: where a ground scare
+    /// is in contact with it.
+    fn control_contact_cells(&self, recipient: ActorId) -> Result<Vec<Location>, GameError> {
+        let actor = self.actors.get(&recipient).ok_or(GameError::UnknownActor)?;
+        let cells = self
+            .body_cells(actor.location, actor.orientation, &actor.body)
+            .ok_or(GameError::InvalidLocation)?;
+        let mut contacts = Vec::new();
+        for (cell, _) in cells {
+            for direction in Direction::HORIZONTAL {
+                crate::diagnostics::control_contact_neighbor_probe();
+                let next = if direction.components().is_some() {
+                    self.world.diagonal_reach(cell, direction, |_| true)
+                } else {
+                    self.world.movement_neighbor(cell, direction)
+                };
+                let Some((at, _)) = next else {
                     continue;
                 };
-                if self.apply_control_condition(*source, recipient, payload)? {
-                    let mut outcome = self.actor_outcome(recipient)?;
-                    outcome.state.control.flee = self
-                        .owned_control_condition(recipient, &payload.condition)
-                        .map(|owned| FleeSource {
-                            owned,
-                            location: *location,
-                        });
-                    self.apply_outcome(outcome)?;
-                    if self.forced_flee_location(recipient).is_some() {
-                        if let Some(name) = self.sighted_actor_name(*source, recipient) {
-                            self.narrate_gameplay(
-                                *source,
-                                format!("The {name} recoils and flees."),
-                            );
-                        }
-                    }
-                    break;
+                if self.world.walkable(at) {
+                    contacts.push(at);
                 }
+            }
+        }
+        Ok(contacts)
+    }
+
+    fn reconcile_control_recipient(&mut self, recipient: ActorId) -> Result<(), GameError> {
+        if !self.actors.contains_key(&recipient)
+            || !self.alive(recipient)
+            || self.actor_frozen(recipient)
+            || !self.combat.ai.contains_key(&recipient)
+        {
+            return Ok(());
+        }
+        if self.actors[&recipient].perception().readied_touch_ambush
+            && self.actors[&recipient].guise.appearance().is_some()
+        {
+            return Ok(());
+        }
+        let mut contacts = BTreeMap::new();
+        for at in self.control_contact_cells(recipient)? {
+            let beneficiary = self
+                .actors
+                .at(&self.world, at)
+                .keys()
+                .copied()
+                .find(|other| {
+                    *other != recipient && self.alive(*other) && self.hostile(recipient, *other)
+                });
+            for item in self.items.at(ItemLocation::Ground(at)) {
+                if self.items[&item].spec.drop_ward_ticks.is_some() {
+                    continue;
+                }
+                if let Some(spec) = &self.items[&item].spec.ground_scare {
+                    contacts.insert(item, (beneficiary, at, spec.clone()));
+                }
+            }
+        }
+        let ids: Vec<_> = contacts.keys().copied().collect();
+        let eligible: Vec<_> = contacts
+            .iter()
+            .filter(|(_, (source, _, _))| source.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        // The bounded contact vector often remains identical. Compute the
+        // same ordered transition without dirtying actor indexes or taking
+        // a COW write guard unless authoritative control state changes.
+        let mut control = self.actors[&recipient].control.clone();
+        let entered = control.enter_scared(&ids, &eligible)?;
+        if control != self.actors[&recipient].control {
+            self.actors
+                .get_mut(&recipient)
+                .ok_or(GameError::UnknownActor)?
+                .control = control;
+        }
+        if self.forced_flee_location(recipient).is_some() {
+            return Ok(());
+        }
+        for item in entered {
+            let (source, location, payload) = &contacts[&item];
+            let Some(source) = source else {
+                continue;
+            };
+            if self.apply_control_condition(*source, recipient, payload)? {
+                let mut outcome = self.actor_outcome(recipient)?;
+                outcome.state.control.flee = self
+                    .owned_control_condition(recipient, &payload.condition)
+                    .map(|owned| FleeSource {
+                        owned,
+                        location: *location,
+                    });
+                self.apply_outcome(outcome)?;
+                if self.forced_flee_location(recipient).is_some() {
+                    if let Some(name) = self.sighted_actor_name(*source, recipient) {
+                        self.narrate_gameplay(*source, format!("The {name} recoils and flees."));
+                    }
+                }
+                break;
             }
         }
         Ok(())
@@ -1009,3 +1118,10 @@ impl Game {
 #[cfg(test)]
 #[path = "control_scroll_tests.rs"]
 mod tests;
+
+/// A ground item whose scare is active: not warded against being dropped.
+fn is_ground_scare(item: &crate::Item) -> bool {
+    matches!(item.location, ItemLocation::Ground(_))
+        && item.spec.ground_scare.is_some()
+        && item.spec.drop_ward_ticks.is_none()
+}
