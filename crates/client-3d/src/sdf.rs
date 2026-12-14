@@ -582,20 +582,28 @@ impl Sculpt {
             .iter()
             .map(|v| paint(v.position, v.normal))
             .collect();
+        // Adjacent faces share corner labels. Keep them local to this wearer
+        // because the cached surface may have a different outfit next time.
+        let coverage = coverage.map(|region| {
+            let labels: Vec<_> = surface
+                .vertices
+                .iter()
+                .map(|v| region(v.position))
+                .collect();
+            (region, labels)
+        });
         for indices in surface.triangles() {
             let tri = indices.map(|index| surface.vertices[index]);
-            if let Some(region) = coverage {
+            if let Some((region, labels)) = &coverage {
+                let corners = indices.map(|i| labels[i]);
                 let input = tri.map(|v| partition::Vertex {
                     position: v.position,
                     sample: v.position,
                     normal: v.normal,
                     shade: v.shade,
                 });
-                if let Some(pieces) = partition::split(input, region) {
+                if let Some(pieces) = partition::split(input, corners, *region, keep_region) {
                     for face in pieces {
-                        if keep_region.is_some_and(|keep| region(face[0].sample) != keep) {
-                            continue;
-                        }
                         b.tri_smooth_shaded(
                             face.map(|v| v.position),
                             face.map(|v| v.normal),
@@ -605,9 +613,7 @@ impl Sculpt {
                     }
                     continue;
                 }
-            }
-            if let (Some(region), Some(keep)) = (coverage, keep_region) {
-                if region(tri[0].position) != keep {
+                if keep_region.is_some_and(|keep| corners[0] != keep) {
                     continue;
                 }
             }
