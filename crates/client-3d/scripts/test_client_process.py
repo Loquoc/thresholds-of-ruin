@@ -1862,6 +1862,12 @@ class Native3DProcesses(ProcessTestCase):
                 if not actor["model_ready"] and actor["presented_plan"] == "Marker"}
         self.assertTrue(eggs, "actual GPU capture must contain disclosed actors presented as eggs")
         self.assertEqual(loading["failed_models"], 0)
+        first = loading
+        if not any(a["model_ready"] for a in first["actors"]):
+            first = self.captured(window, lambda f: any(a["model_ready"] for a in f["actors"]))
+        player = next(a for a in first["actors"] if a["is_self"])
+        self.assertTrue(player["model_ready"], "the player should load before the crowd")
+        self.assertNotEqual(player["presented_plan"], "Marker")
         native = self.native_keys(window)
         before = next(actor["world"] for actor in loading["actors"] if actor["is_self"])
         moved = self.tap(window, native, "Left", lambda frame: frame["world_feet"] != loading["world_feet"] and any(
