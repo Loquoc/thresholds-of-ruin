@@ -441,16 +441,17 @@ as scenario setup, count as touched. Carried-hunger reconciliation now visits
 only touched actors. Debug builds compare it with a sweep of every actor, and
 every commit checks that the sweep finds nothing unsettled.
 
-**Transaction base.** A commit also keeps the committed game itself, with
-its storage shared, so a pass can read what changed actors and items were at
-the commit (`Game::transaction_base`, `Game::changed_places`). Scare-scroll
-contacts use it. After a commit they visit the touched actors, actors whose
-AI entry changed, and AI actors beside a cell where a ground scare lies now
-or lay at the commit, if an actor or ground item there changed. They sweep
-every actor before the first commit, or when the clock, geometry, frozen
-regions or faction hostility changed, since every contact reads those.
-Debug builds check after each candidate pass that a sweep of every actor
-changes nothing.
+**Commit facts.** A commit also records the clock, weak identities of the
+geometry and faction-hostility tables, and the frozen regions. Weak
+identities keep nothing alive, so writes after a commit stay in place; a first
+version that kept the whole committed game made them copy shared tables. The
+item ledger records whether each changed item was an active ground scare, and
+configuring a new AI touches the actor. Scare-scroll contacts use these. After
+a commit they visit the touched actors, and AI actors beside a cell where an
+actor or ground item changed, if a ground scare lies there now or one left it.
+They sweep every actor before the first commit, or when any commit fact
+changed. Debug builds check after each candidate pass that a sweep of every
+actor changes nothing.
 
 **Commit-time questions.** Region residency planning reads reference points,
 pins and holds in every region, but almost never changes the regions. A

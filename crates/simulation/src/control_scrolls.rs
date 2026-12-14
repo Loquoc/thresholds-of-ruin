@@ -884,28 +884,30 @@ impl Game {
 
     /// AI actors whose scare contacts may differ from the last commit's
     /// fixed point, in identity order: the actors the transaction touched,
-    /// actors whose AI entry changed, and every actor beside a cell where a
-    /// ground scare lies now or lay at the commit, if an actor or a ground
-    /// item there changed. A contact reads the recipient, the scares beside
-    /// it and who stands on them, so nothing else can move it.
+    /// and every actor beside a cell where an actor or ground item changed,
+    /// if a ground scare lies there now or one left it. A contact reads the
+    /// recipient, the scares beside it and who stands on them, so nothing
+    /// else can move it. Becoming AI-controlled touches the actor.
     ///
     /// `None` when every actor must be visited: before the first commit, or
     /// after the clock, geometry, frozen regions or faction hostility
     /// changed, since every contact reads those.
     fn control_contact_candidates(&self) -> Option<BTreeSet<ActorId>> {
-        let base = self.transaction_base()?;
-        if self.tick != base.tick
-            || !self.world.shares_storage(&base.world)
-            || !self.lifecycle.same_time(&base.lifecycle)
-            || (!self.combat.hostility.shares_storage(&base.combat.hostility)
-                && self.combat.hostility != base.combat.hostility)
-        {
+        if !self.world_as_committed() {
             return None;
         }
         let mut candidates = self.touched_actors()?;
-        candidates.extend(self.combat.ai.changed_keys(&base.combat.ai));
+        let vacated: BTreeSet<Location> = self
+            .changed_items()?
+            .into_values()
+            .filter(|change| change.was_ground_scare)
+            .filter_map(|change| match change.before {
+                Some(ItemLocation::Ground(at)) => Some(at),
+                _ => None,
+            })
+            .collect();
         for place in self.changed_places()? {
-            if self.ground_scare_at(place) || base.ground_scare_at(place) {
+            if vacated.contains(&place) || self.ground_scare_at(place) {
                 candidates.extend(self.control_recipients_beside(place));
             }
         }
@@ -916,7 +918,7 @@ impl Game {
     fn ground_scare_at(&self, at: Location) -> bool {
         self.items
             .at(ItemLocation::Ground(at))
-            .any(|id| self.items.get(&id).is_some_and(is_ground_scare))
+            .any(|id| self.items.get(&id).is_some_and(crate::item_store::is_ground_scare))
     }
 
     /// AI actors with `place` among their [contact
@@ -962,7 +964,10 @@ impl Game {
         // A carried scare scroll is not a ground effect. This exact predicate
         // avoids a new index/invalidation contract and is stable on the absent
         // path, which only clears obsolete actor-owned contact receipts.
-        let has_ground_scare = self.items.values().any(is_ground_scare);
+        let has_ground_scare = self
+            .items
+            .values()
+            .any(crate::item_store::is_ground_scare);
         if !has_ground_scare {
             return self.clear_absent_control_contacts();
         }
@@ -1119,9 +1124,3 @@ impl Game {
 #[path = "control_scroll_tests.rs"]
 mod tests;
 
-/// A ground item whose scare is active: not warded against being dropped.
-fn is_ground_scare(item: &crate::Item) -> bool {
-    matches!(item.location, ItemLocation::Ground(_))
-        && item.spec.ground_scare.is_some()
-        && item.spec.drop_ward_ticks.is_none()
-}

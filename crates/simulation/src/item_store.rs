@@ -64,11 +64,21 @@ impl Locations {
 pub(crate) struct ItemMutation {
     pub(crate) before: Option<ItemLocation>,
     pub(crate) after: Option<ItemLocation>,
+    /// Whether the item was an active ground scare before the change.
+    pub(crate) was_ground_scare: bool,
 }
 impl MutationChange for ItemMutation {
+    /// The earliest state is the interval's start.
     fn append(&mut self, later: &Self) {
         self.after = later.after;
     }
+}
+
+/// A ground item whose scare is active: not warded against being dropped.
+pub(crate) fn is_ground_scare(item: &Item) -> bool {
+    matches!(item.location, ItemLocation::Ground(_))
+        && item.spec.ground_scare.is_some()
+        && item.spec.drop_ward_ticks.is_none()
 }
 
 #[derive(Clone, Default)]
@@ -184,6 +194,7 @@ impl ItemStore {
                 ItemMutation {
                     before: None,
                     after: Some(item.location),
+                    was_ground_scare: false,
                 },
                 true,
             );
@@ -346,6 +357,7 @@ impl ItemStore {
             ItemMutation {
                 before: previous.as_ref().map(|item| item.location),
                 after: Some(at),
+                was_ground_scare: previous.as_ref().is_some_and(is_ground_scare),
             },
             true,
         );
@@ -368,6 +380,7 @@ impl ItemStore {
             ItemMutation {
                 before: Some(item.location),
                 after: None,
+                was_ground_scare: is_ground_scare(&item),
             },
             false,
         );
@@ -390,6 +403,7 @@ impl ItemStore {
             had_fuel: item.fuel.is_some(),
             suspended_hunger: suspends_hunger(item),
             had_ward: item.ward.is_some(),
+            was_ground_scare: is_ground_scare(item),
             ward_count: &mut self.ward_count,
             hunger_items: &mut self.hunger_items,
             fuel: &mut self.fuel,
@@ -455,6 +469,7 @@ fn suspends_hunger(item: &Item) -> bool {
 struct ItemEdit<'a> {
     suspended_hunger: bool,
     had_ward: bool,
+    was_ground_scare: bool,
     ward_count: &'a mut usize,
     hunger_items: &'a mut Shared<BTreeSet<ItemId>>,
     mutations: &'a mut MutationLedger<ItemId, ItemMutation>,
@@ -473,6 +488,7 @@ impl Drop for ItemEdit<'_> {
             ItemMutation {
                 before: Some(self.before),
                 after: Some(self.item.location),
+                was_ground_scare: self.was_ground_scare,
             },
             true,
         );

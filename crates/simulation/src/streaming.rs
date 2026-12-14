@@ -672,11 +672,20 @@ pub(crate) struct Lifecycle {
     directory: Shared<Directory>,
 }
 
+/// Which regions are frozen and when each frozen actor stopped: what every
+/// actor's clock and frozen state read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TimeState {
+    frozen: BTreeSet<RegionId>,
+    stamps: BTreeMap<ActorId, u64>,
+}
+
 impl Lifecycle {
-    /// Whether the same regions are frozen, with the same stop times, so every
-    /// actor's clock and frozen state read the same.
-    pub(crate) fn same_time(&self, other: &Self) -> bool {
-        self.frozen == other.frozen && self.stamps == other.stamps
+    pub(crate) fn time_state(&self) -> TimeState {
+        TimeState {
+            frozen: self.frozen.clone(),
+            stamps: self.stamps.clone(),
+        }
     }
 }
 

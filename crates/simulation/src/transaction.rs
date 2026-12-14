@@ -1,23 +1,22 @@
 //! What has changed since the game was last committed.
 //!
 //! Every committed game is settled: no work is queued and every
-//! reconciliation is at its fixed point. A commit keeps the committed game,
-//! the transaction's base, and the actor and item mutation ledgers'
-//! positions, so a reconciliation pass in the next transaction needs to
-//! revisit only what was touched since. Reading that reads only its regions,
-//! where sweeping every actor would read the world. Changes made between
+//! reconciliation is at its fixed point. A commit records the actor and item
+//! mutation ledgers' positions and the few world-wide facts every pass reads,
+//! so a reconciliation pass in the next transaction needs to revisit only
+//! what was touched since. Reading that reads only its regions, where
+//! sweeping every actor would read the world. Changes made between
 //! transactions, such as scenario setup, count as touched by the next one.
-//! The mark is derived: never saved, compared or written. The base shares its
-//! storage with the committed game, so keeping it copies nothing.
+//! The mark is derived: never saved, compared or written. It holds no strong
+//! reference to game state, so in-place writes after a commit copy nothing.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use crate::actor_store::ActorMutation;
 use crate::item_store::ItemMutation;
 use crate::mutation::MutationCursor;
 use crate::{ActorId, Game, ItemId, ItemLocation};
-use tor_world::Location;
+use tor_world::{Location, SharedIdentity, World};
 
 /// The last commit, if the game has committed.
 #[derive(Clone, Default)]
@@ -27,8 +26,35 @@ pub(crate) struct TransactionStart(Option<Start>);
 struct Start {
     actors: MutationCursor<ActorId, ActorMutation>,
     items: MutationCursor<ItemId, ItemMutation>,
-    /// The committed game, with no start of its own.
-    base: Arc<Game>,
+    facts: CommitFacts,
+}
+
+/// World-wide state every reconciliation reads, as committed. Identities are
+/// weak, so they keep nothing alive and any replacement changes them.
+#[derive(Clone)]
+struct CommitFacts {
+    tick: u64,
+    world: SharedIdentity<World>,
+    hostility: SharedIdentity<std::collections::BTreeMap<String, BTreeSet<String>>>,
+    time: crate::streaming::TimeState,
+}
+
+impl CommitFacts {
+    fn of(game: &Game) -> Self {
+        Self {
+            tick: game.tick,
+            world: game.world.weak_identity(),
+            hostility: game.combat.hostility.weak_identity(),
+            time: game.lifecycle.time_state(),
+        }
+    }
+
+    fn hold(&self, game: &Game) -> bool {
+        self.tick == game.tick
+            && self.world.matches(&game.world)
+            && self.hostility.matches(&game.combat.hostility)
+            && self.time == game.lifecycle.time_state()
+    }
 }
 
 impl std::fmt::Debug for TransactionStart {
@@ -47,19 +73,28 @@ impl Game {
     /// this where they commit; see [`Game::debug_assert_settled`].
     pub fn commit_settled(&mut self) {
         self.debug_assert_settled();
-        let mut base = crate::diagnostics::uncounted(|| self.clone());
-        *base.transaction = TransactionStart(None);
         *self.transaction = TransactionStart(Some(Start {
             actors: self.actors.mutation_cursor(),
             items: self.items.mutation_cursor(),
-            base: Arc::new(base),
+            facts: CommitFacts::of(self),
         }));
     }
 
-    /// The game as last committed: the state this transaction started from.
-    /// `None` before the first commit.
-    pub(crate) fn transaction_base(&self) -> Option<&Game> {
-        self.transaction.0.as_ref().map(|start| &*start.base)
+    /// Whether the game has committed and the clock, geometry, faction
+    /// hostility and frozen regions are as committed. Every reconciliation
+    /// reads those, so a change to any is a reason to sweep.
+    pub(crate) fn world_as_committed(&self) -> bool {
+        self.transaction
+            .0
+            .as_ref()
+            .is_some_and(|start| start.facts.hold(self))
+    }
+
+    /// Every item changed, created or removed since the last commit. `None`
+    /// before the first commit, or when the ledger no longer reaches it.
+    pub(crate) fn changed_items(&self) -> Option<std::collections::BTreeMap<ItemId, ItemMutation>> {
+        let start = self.transaction.0.as_ref()?;
+        self.items.changes_since(&start.items)
     }
 
     /// The cells where a changed actor's body or a changed ground item stood

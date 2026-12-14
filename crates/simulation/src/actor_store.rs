@@ -833,6 +833,15 @@ impl ActorStore {
         old
     }
 
+    /// Record `id` as changed without changing its record, for state kept
+    /// beside it that passes read with it, such as AI control.
+    pub(crate) fn touch(&mut self, id: ActorId) {
+        if let Some(actor) = self.entries.get(&id) {
+            let before = Some(BodyPlacement::of(actor));
+            self.mutations.publish(id, ActorMutation { before }, true);
+        }
+    }
+
     pub fn remove(&mut self, id: &ActorId) -> Option<Actor> {
         let old =
             Self::owned_actor(Self::entries_for_write(&mut self.entries, id, false).remove(id)?);

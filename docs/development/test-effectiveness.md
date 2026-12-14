@@ -3104,3 +3104,22 @@ from those tests:
   birth itself does.
 
 Neither reached a published build, so neither is counted as an escaped defect.
+
+## Transaction base and in-place copy counts
+
+The first version of region-local scare contacts kept a copy of the committed
+game as the next transaction's base. The copy shared every table with the live
+game, so a write after a commit that had been in place now copied a chunk.
+Three ordered-strike tests that pin actor-table copies and per-rider publications
+caught it before any measurement:
+`ordered_strikes_fixed_actor_work_counts_do_not_scale_with_uninvolved_regions`,
+`ordered_strikes_maximum_plan_reuses_capture_and_never_clones_actor_tables_per_rider`
+and `ordered_strikes_scheduler_counts_sparse_work_at_two_and_256_actor_density`.
+This is one production defect (a performance contract), three distinct failing
+methods, caught during development but after it was pushed to the working
+branch. The commit now records only the clock and weak identities of the
+geometry and hostility tables, plus the frozen regions. The item ledger records
+whether an item was an active ground scare before each change. The three tests
+pass unchanged. The scare-contact tests fail when the pass ignores actors beside
+a changed scare or a scare that left a cell; that is mutation sensitivity, not
+a detected defect.
