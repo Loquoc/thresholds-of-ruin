@@ -928,12 +928,12 @@ pub fn keys(
         }
     }
 
-    let Some(view) = game.view.clone() else {
-        return;
-    };
     if ctrl {
         return;
     }
+    let Some(view) = &game.view else {
+        return;
+    };
 
     // ASCII `s`: Search ability directly on self.
     if !shift && keys.just_pressed(KeyCode::KeyS) {
@@ -953,14 +953,9 @@ pub fn keys(
                     dock,
                 );
             } else if let Some(own) = view.actors.iter().find(|a| a.is_self).map(|a| a.id) {
-                send(
-                    &net,
-                    &mut game,
-                    Cmd::Ability(
-                        search.id.clone(),
-                        tor_client_3d_model::AbilityTarget::Actor(own),
-                    ),
-                );
+                let target = tor_client_3d_model::AbilityTarget::Actor(own);
+                let command = Cmd::Ability(search.id.clone(), target);
+                send(&net, &mut game, command);
             }
         } else {
             game.status = "You do not have a Search ability here.".into();
@@ -987,13 +982,8 @@ pub fn keys(
                     dock,
                 );
             } else {
-                send(
-                    &net,
-                    &mut game,
-                    Cmd::Projectile(tor_client_3d_model::ProjectileStep::Start(
-                        ability.id.clone(),
-                    )),
-                );
+                let start = tor_client_3d_model::ProjectileStep::Start(ability.id.clone());
+                send(&net, &mut game, Cmd::Projectile(start));
             }
         } else {
             game.status = "You have no ranged firing ability.".into();
@@ -1028,13 +1018,8 @@ pub fn keys(
                     dock,
                 );
             } else {
-                send(
-                    &net,
-                    &mut game,
-                    Cmd::Projectile(tor_client_3d_model::ProjectileStep::Start(
-                        ability.id.clone(),
-                    )),
-                );
+                let start = tor_client_3d_model::ProjectileStep::Start(ability.id.clone());
+                send(&net, &mut game, Cmd::Projectile(start));
             }
         } else {
             game.status = "You have no throwing ability.".into();

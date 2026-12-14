@@ -33,7 +33,7 @@ pub(crate) struct DockState {
     pub goal_collapsed: bool,
     pub rmb_picker_open: bool,
     pub dirty: bool,
-    built_for: u64,
+    built_for: Option<u64>,
     built_projectile: Option<crate::net::ProjectilePrompt>,
     built_aiming: bool,
     built_loot_latched: bool,
@@ -52,7 +52,7 @@ impl DockState {
         self.goal_collapsed = false;
         self.rmb_picker_open = false;
         self.dirty = true;
-        self.built_for = u64::MAX;
+        self.built_for = None;
     }
 
     pub(crate) fn start_swap(
@@ -285,12 +285,15 @@ pub(crate) fn start_auto_ranged_fire(
 /// Reconcile hotbar auto-seeding, poll client-sequenced equipment swaps, and
 /// auto-advance silent projectile selection when unambiguous or remembered.
 pub(crate) fn reconcile(net: Res<Net>, mut game: ResMut<Game>, mut dock: ResMut<DockState>) {
-    if let Some(view) = game.view.clone() {
-        dock.hotbar.reconcile(&view);
+    if let Some(view) = &game.view {
+        // Only a new disclosure or a local edit can change the bindings.
+        if dock.dirty || dock.built_for != Some(game.view_serial) {
+            dock.hotbar.reconcile(view);
+        }
 
         // Poll client-sequenced equipment swap (Unequip -> Equip).
-        if let Some(pending) = dock.pending_swap.clone() {
-            match pending.poll(&view, game.view_serial) {
+        if let Some(pending) = &dock.pending_swap {
+            match pending.poll(view, game.view_serial) {
                 SwapStep::Waiting => {}
                 SwapStep::Send(cmd) => {
                     dock.pending_swap = None;
@@ -308,8 +311,10 @@ pub(crate) fn reconcile(net: Res<Net>, mut game: ResMut<Game>, mut dock: ResMut<
     if game.busy || game.fatal {
         return;
     }
-    let Some(prompt) = game.projectile.clone() else {
-        dock.pending_auto_fire = None;
+    let Some(prompt) = &game.projectile else {
+        if dock.pending_auto_fire.is_some() {
+            dock.pending_auto_fire = None;
+        }
         return;
     };
     let Some(ability_id) = dock.active_projectile_ability.clone() else {
@@ -370,7 +375,7 @@ pub(crate) fn draw(
     let aiming = game.aiming.is_some();
     let loot_latched = loot_labels.as_deref().is_some_and(|l| l.is_latched());
     let changed = dock.dirty
-        || dock.built_for != game.view_serial
+        || dock.built_for != Some(game.view_serial)
         || dock.built_projectile != game.projectile
         || dock.built_aiming != aiming
         || dock.built_loot_latched != loot_latched;
@@ -378,7 +383,7 @@ pub(crate) fn draw(
         return;
     }
     dock.dirty = false;
-    dock.built_for = game.view_serial;
+    dock.built_for = Some(game.view_serial);
     dock.built_projectile.clone_from(&game.projectile);
     dock.built_aiming = aiming;
     dock.built_loot_latched = loot_latched;
@@ -987,4 +992,28 @@ fn short_name(text: &str, max: usize) -> String {
         out.push('…');
     }
     out
+}
+
+#[test]
+fn idle_dock_stays_unchanged_until_a_new_view_or_an_edit() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (net, _sent) = crate::net::test_channel();
+    let mut world = World::new();
+    world.insert_resource(net);
+    world.init_resource::<DockState>();
+    world.init_resource::<Game>();
+    world.resource_mut::<Game>().view = Some(crate::test_support::view(0));
+    for expected in [true, false, true, false] {
+        world.clear_trackers();
+        world.run_system_once(reconcile).unwrap();
+        assert_eq!(world.is_resource_changed::<DockState>(), expected);
+        world.run_system_once(draw).unwrap();
+        if !expected {
+            world.resource_mut::<Game>().view_serial += 1;
+        }
+    }
+    world.resource_mut::<DockState>().dirty = true;
+    world.clear_trackers();
+    world.run_system_once(reconcile).unwrap();
+    assert!(world.is_resource_changed::<DockState>());
 }

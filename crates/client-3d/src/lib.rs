@@ -937,8 +937,6 @@ impl Game {
         let Some(view) = &self.view else {
             return false;
         };
-        let started_with = settings::in_view(view);
-        let hp = view.hp.map(|(hp, _)| hp);
         let shown = self
             .authority
             .shown
@@ -960,8 +958,8 @@ impl Game {
             }
             (Some(destination), _) => Some(settings::Journey {
                 destination,
-                started_with,
-                hp,
+                started_with: settings::in_view(view),
+                hp: view.hp.map(|(hp, _)| hp),
                 sent_at: self.view_serial,
                 resumed: 0,
             }),

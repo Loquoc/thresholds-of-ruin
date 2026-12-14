@@ -126,6 +126,8 @@ pub(super) struct Models<'w, 's> {
 
 impl Models<'_, '_> {
     fn target(&self, mut root: Entity, view: &View) -> Option<Focus> {
+        #[cfg(test)]
+        crate::loot_labels::work::add(|counts| counts.targets += 1);
         loop {
             if self.decorations.contains(root) {
                 return None;
@@ -169,11 +171,12 @@ impl Models<'_, '_> {
             if !visible.get() {
                 continue;
             }
-            let Some(target) = self.target(entity, view) else {
+            // Only a closer intersection needs a hierarchy walk and lookup.
+            let Some(distance) = model_distance(ray, bounds, transform) else {
                 continue;
             };
-            if let Some(distance) = model_distance(ray, bounds, transform) {
-                if nearest.is_none_or(|(_, old)| distance < old) {
+            if nearest.is_none_or(|(_, old)| distance < old) {
+                if let Some(target) = self.target(entity, view) {
                     nearest = Some((target, distance));
                 }
             }
@@ -240,6 +243,48 @@ mod tests {
         let view = crate::test_support::view(0);
         let ray = Ray3d::new(Vec3::new(3.0, 5.0, 0.0), Dir3::NEG_Y);
         assert!(floor_cell(ray, &view, IVec3::ZERO, true).is_none());
+    }
+
+    #[test]
+    fn misses_do_not_walk_model_hierarchies_and_unpickable_hits_do_not_occlude() {
+        use bevy::ecs::system::SystemState;
+        let mut world = World::new();
+        let at = Position { x: 5, y: 0, z: 0 };
+        let mut view = crate::test_support::view(0);
+        view.visible = vec![cell(at, true)];
+        let owner = world.spawn(Pick(Focus::Cell(at))).id();
+        for x in 0..64 {
+            world.spawn((
+                Mesh3d(Handle::default()),
+                Aabb {
+                    center: Vec3::ZERO.into(),
+                    half_extents: Vec3::splat(0.3).into(),
+                },
+                GlobalTransform::from_xyz(x as f32, 1., 0.),
+                InheritedVisibility::VISIBLE,
+                ChildOf(owner),
+            ));
+        }
+        world.spawn((
+            Mesh3d(Handle::default()),
+            Aabb {
+                center: Vec3::ZERO.into(),
+                half_extents: Vec3::splat(0.3).into(),
+            },
+            GlobalTransform::from_xyz(2., 4., 0.),
+            InheritedVisibility::VISIBLE,
+        ));
+        let mut state = SystemState::<Models>::new(&mut world);
+        let ray = Ray3d::new(Vec3::new(2., 10., 0.), Dir3::NEG_Y);
+        crate::loot_labels::work::take();
+        let hit = state
+            .get(&world)
+            .unwrap()
+            .select(ray, &view, IVec3::ZERO, true);
+        let work = crate::loot_labels::work::take();
+        assert!(matches!(hit, Some(Focus::Cell(cell)) if cell == at));
+        assert_eq!(work.meshes, 65);
+        assert_eq!(work.targets, 2);
     }
 
     #[test]
