@@ -365,6 +365,29 @@ journal contained exactly one admission and one start for that move.
 Under normal storage conditions all three original seed-4108 moves
 reached their expected next decision on the fixed server.
 
+### A queued purchase's resolution can precede its changed observation
+
+The [protocol](../reference/protocol.md) says changed observations precede
+their lifecycle updates. In two loaded full process runs on the structured
+identity branch, a vampire process test confirmed a first Warrior or Mage
+purchase while the player's purchase was still queued behind the vampire's
+turn. The player's client then received the purchase's `resolved` intention
+update and a readiness update granting admission, both marked
+`state_unchanged`, before a later update (revision 5, no event) that added
+the purchased ability to `own_stats`. The test's settle predicate accepted the
+first ready frame with no intentions and found the ability missing. Seen in
+`test_actual_warrior_and_mage_start_with_exact_vampire_owned_signature`
+(Mage, seed 42) and in
+`test_signature_miss_and_drain_keep_exact_deficit_and_injury_after_source_free_restart`
+(Warrior, seed 2). Each passed when rerun alone. Ninety-six repetitions of the
+same purchase path, four at a time, didn't reproduce it.
+
+The cause is not established. The last full process run without this failure
+predates the two phase-2 settlement commits as well as the identity change,
+and both actors in these tests keep setup identities. Open until a
+deterministic reproduction shows which commit introduced the late
+observation, or that the ordering was always possible.
+
 ## Investigated reports
 
 ### A held adventurer's melee failed after a flytrap Clutch

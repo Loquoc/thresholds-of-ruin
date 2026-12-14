@@ -554,7 +554,7 @@ fn torch_lethal_grip_removal_drops_remaining_inventory_once_and_preserves_torch(
     game.apply_outcome(injury).unwrap();
     assert_eq!(game.health(OWNER).unwrap().0, 1);
     let mut failed = game.clone();
-    failed.next_item_id = u64::MAX;
+    failed.leave_item_identities(0);
     let before = failed.clone();
     assert!(failed
         .act(

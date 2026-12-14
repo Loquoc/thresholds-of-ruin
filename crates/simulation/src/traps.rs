@@ -914,7 +914,7 @@ impl Game {
                         .trap_ammunition(&ammunition)
                         .ok_or(GameError::InvalidLocation)?
                         .clone();
-                    self.place_item_stack(self.next_item_id, at, None, 1, spec)?;
+                    self.spawn_item_stack(at, None, 1, spec)?;
                 }
             }
             TrapKind::PoisonDart {

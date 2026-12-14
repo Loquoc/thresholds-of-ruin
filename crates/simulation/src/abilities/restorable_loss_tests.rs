@@ -281,7 +281,7 @@ fn fatal_loss_uses_ordinary_death_credit_and_skips_later_restoration() {
 #[test]
 fn late_corpse_failure_rolls_back_loss_rng_publication_and_paid_preparation() {
     let (mut game, _) = fatal_sequence();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     game.actors.get_mut(&ActorId(2)).unwrap().ready_at = game.tick;
     let before = game.clone();
     assert_eq!(
@@ -630,7 +630,7 @@ fn item_game_from(creature: CreatureState, effects: Vec<Effect>) -> (crate::Game
     });
     let at = game.actors[&ActorId(1)].location;
     let item = game
-        .place_item_stack(game.next_item_id, at, Some(ActorId(1)), 1, potion)
+        .place_item_stack(game.next_setup_item_id(), at, Some(ActorId(1)), 1, potion)
         .unwrap();
     (game, item)
 }
@@ -722,7 +722,7 @@ fn late_item_failure_restores_consumed_item_rng_deficit_and_events_together() {
     )
     .unwrap();
     game.execute_next_intention().unwrap().outcome.unwrap();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     game.begin_survival_diagnostics(true);
     let before = game.clone();
     assert_eq!(
@@ -950,7 +950,7 @@ fn fatal_hit_die_drain_drops_inventory_attributes_owner_once_and_replays_sticky_
     let at = game.actors[&ActorId(2)].location;
     let carried = game
         .place_item_stack(
-            game.next_item_id,
+            game.next_setup_item_id(),
             at,
             Some(ActorId(2)),
             1,
@@ -1019,7 +1019,7 @@ fn fatal_hit_die_drain_drops_inventory_attributes_owner_once_and_replays_sticky_
 #[test]
 fn late_hit_die_fatal_failure_rolls_back_the_complete_paid_candidate() {
     let (mut game, _) = fatal_hit_die_sequence();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     game.actors.get_mut(&ActorId(2)).unwrap().ready_at = game.tick;
     let before = game.clone();
     assert_eq!(

@@ -138,7 +138,7 @@ fn fixture_with_roster(
         discovery,
     });
     let item = game
-        .place_item_stack(game.next_item_id, at, Some(actor), 1, item)
+        .place_item_stack(game.next_setup_item_id(), at, Some(actor), 1, item)
         .unwrap();
     (game, item, base)
 }

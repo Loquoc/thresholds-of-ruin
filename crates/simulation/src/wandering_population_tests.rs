@@ -194,12 +194,12 @@ fn configured_with_content(
 #[test]
 fn created_birth_is_adjacent_without_stock_and_has_distinct_origin() {
     let mut game = configured();
-    let before_items = game.next_item_id;
+    let before_items = game.item_ids.clone();
     let id = game.create_population_monster(ActorId(1)).unwrap().unwrap();
     let location = game.actors[&id].location;
     assert!((location.position.x - 1).abs() <= 1 && (location.position.y - 1).abs() <= 1);
     assert_ne!(location, at(1, 1));
-    assert_eq!(game.next_item_id, before_items);
+    assert_eq!(game.item_ids, before_items);
     let population = game
         .floor_activation
         .as_ref()
@@ -221,9 +221,9 @@ fn blocked_creation_allocates_nothing_and_winning_trial_rearms_without_debt() {
             }
         }
     }
-    let next = game.next_actor_id;
+    let next = game.actor_ids.clone();
     assert_eq!(game.create_population_monster(ActorId(1)).unwrap(), None);
-    assert_eq!(game.next_actor_id, next);
+    assert_eq!(game.actor_ids, next);
     // Excluding the only recipe is a bounded failed trial, not a debt.
     game.floor_activation
         .as_mut()
@@ -236,7 +236,7 @@ fn blocked_creation_allocates_nothing_and_winning_trial_rearms_without_debt() {
         .insert("ordinary".into());
     game.tick = game.next_wandering_event_tick().unwrap();
     game.settle_wandering_population().unwrap();
-    assert_eq!(game.next_actor_id, next);
+    assert_eq!(game.actor_ids, next);
     let remaining = game.next_wandering_event_tick().unwrap() - game.tick;
     assert!((6700..=7300).contains(&remaining));
     let rng = game.draws.clone();

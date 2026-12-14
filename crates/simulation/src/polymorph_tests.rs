@@ -180,7 +180,7 @@ fn ring(game: &mut Game, actor: ActorId, health: i64) -> crate::ItemId {
         potency_modifiers: vec![],
     });
     let item = game
-        .place_item_stack(game.next_item_id, at(1), Some(actor), 1, spec)
+        .place_item_stack(game.next_setup_item_id(), at(1), Some(actor), 1, spec)
         .unwrap();
     game.items.edit(item, |item| item.condition.cursed = true);
     game.equip_authored(actor, item, socket).unwrap();
@@ -217,7 +217,7 @@ fn removed_held_light_extinguishes_only_when_body_candidate_is_published() {
         potency_modifiers: vec![],
     });
     let item = game
-        .place_item_stack(game.next_item_id, at(1), Some(actor), 1, spec)
+        .place_item_stack(game.next_setup_item_id(), at(1), Some(actor), 1, spec)
         .unwrap();
     game.equip_authored(actor, item, socket).unwrap();
     game.set_item_light(item, true).unwrap();

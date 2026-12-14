@@ -31,14 +31,14 @@ impl ProjectileClaims {
             .try_fold(0u64, |sum, (_, count)| sum.checked_add(*count))
     }
 
-    pub(crate) fn valid(&self, quantity: u64, actor_limit: u64) -> bool {
+    pub(crate) fn valid(&self, quantity: u64, actors: &crate::identity::IdentitySpace) -> bool {
         let rows = &self.0 .0;
         !rows.is_empty()
             && rows.len() <= MAX_SHOOTERS
             && rows.windows(2).all(|r| r[0].0 < r[1].0)
             && rows
                 .iter()
-                .all(|(actor, count)| (1..actor_limit).contains(&actor.0) && *count > 0)
+                .all(|(actor, count)| actors.issued(actor.0) && *count > 0)
             && Self::total(rows).is_some_and(|total| total <= quantity)
     }
 

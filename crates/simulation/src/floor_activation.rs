@@ -1647,7 +1647,8 @@ impl Game {
             .plan
             .clone();
         let (profile, stage, choice) = plan.named_actor(profile_id, stage_id, content, depth)?;
-        let ordinal = candidate.next_actor_id;
+        // The identity this birth will receive, so its draws are its own.
+        let ordinal = candidate.birth_identity(at)?.0;
         let seed = stream(
             candidate.seed,
             "wizard-creature",
@@ -1712,10 +1713,7 @@ impl Game {
         actor: ActorId,
         item: Option<ItemId>,
     ) -> Result<(), GameError> {
-        if actor.0 == 0
-            || actor.0 >= self.next_actor_id
-            || item.is_some_and(|item| item.0 == 0 || item.0 >= self.next_item_id)
-        {
+        if !self.actor_issued(actor) || item.is_some_and(|item| !self.item_issued(item)) {
             return Err(invalid());
         }
         let plan = self.population_spawn_plan().ok_or_else(invalid)?;
@@ -2900,11 +2898,12 @@ impl Game {
         for decision in &record.decisions {
             for attempt in decision.result.attempts() {
                 if let PlacementDecision::Placed { entity, .. } = attempt {
-                    let valid = entity.actor_birth().is_none_or(|id| {
-                        id.0 > 0 && id.0 < self.next_actor_id && actors.insert(id)
-                    }) && entity
-                        .item_birth()
-                        .is_none_or(|id| id.0 > 0 && id.0 < self.next_item_id && items.insert(id));
+                    let valid = entity
+                        .actor_birth()
+                        .is_none_or(|id| self.actor_issued(id) && actors.insert(id))
+                        && entity
+                            .item_birth()
+                            .is_none_or(|id| self.item_issued(id) && items.insert(id));
                     if !valid {
                         return Err(invalid());
                     }
@@ -3107,8 +3106,8 @@ mod tests {
         game.configure_population(plan(vec![item_stage(1), later]))
             .unwrap();
         let before = (
-            game.next_actor_id,
-            game.next_item_id,
+            game.actor_ids.clone(),
+            game.item_ids.clone(),
             game.draws.clone(),
             game.tick,
         );
@@ -3117,8 +3116,8 @@ mod tests {
         game.register_activation_scope(prepared).unwrap();
         assert_eq!(
             (
-                game.next_actor_id,
-                game.next_item_id,
+                game.actor_ids.clone(),
+                game.item_ids.clone(),
                 game.draws.clone(),
                 game.tick
             ),
@@ -3159,7 +3158,8 @@ mod tests {
         let carried = game
             .spawn_item_stack(at(1, 1, 1), Some(owner), 1, marker())
             .unwrap();
-        let origin = ItemId(1);
+        // The population item was region 1's first runtime creation.
+        let origin = ItemId(runtime(1, 1));
         // Ordinary pickup requires occupying the ground stack's exact cell.
         game.act(owner, Action::Move(Direction::East)).unwrap();
         assert_eq!(game.actors[&owner].location, at(1, 2, 1));
@@ -3260,7 +3260,7 @@ mod tests {
         if let StageResult::Evaluated { attempts, .. } = &mut record.decisions[0].result {
             if let PlacementDecision::Placed { entity, .. } = &mut attempts[0] {
                 *entity = PopulationEntity::Item {
-                    id: ItemId(game.next_item_id),
+                    id: ItemId(game.item_ids.next(at(1, 2, 1).region).unwrap()),
                     quantity: 1,
                 };
             } else {
@@ -3454,11 +3454,12 @@ mod tests {
             ItemLocation::Ground(at(1, 6, 0)),
             "old loose item must finish tick T"
         );
-        let newborn = ActorId(4);
+        // The newest identity: births issue from their region's namespace.
+        let newborn = *game.actors.keys().max().unwrap();
         assert_eq!(game.actors[&newborn].active_since, tick);
         assert_eq!(game.actors[&newborn].ready_at, tick);
         assert!(game.actor_frozen(newborn));
-        let born_item = ItemId(2);
+        let born_item = *game.items.keys().max().unwrap();
         assert_eq!(
             game.items[&born_item].motion.velocity, [0; 3],
             "new item gets no retroactive birth-tick gravity"
@@ -3560,12 +3561,19 @@ mod tests {
                 ItemLocation::Ground(at(1, 10, 0)),
                 "terminal entry must finish the original loose item's tick T"
             );
-            let newborn = ActorId(4);
+            let newborn = *game.actors.keys().max().unwrap();
             assert_eq!(game.actors[&newborn].active_since, 64);
             assert_eq!(game.actors[&newborn].ready_at, 64);
+            // The newest item other than the remains: the population birth.
+            let born_item = game
+                .items
+                .iter()
+                .filter(|(_, item)| item.spec.class != crate::ItemClass::Corpse)
+                .map(|(id, _)| *id)
+                .max()
+                .unwrap();
             assert_eq!(
-                game.items[&ItemId(2)].motion.velocity,
-                [0; 3],
+                game.items[&born_item].motion.velocity, [0; 3],
                 "new population items receive no retroactive birth-tick gravity"
             );
             let corpse = game

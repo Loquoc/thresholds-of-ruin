@@ -496,7 +496,7 @@ fn nonvisual_projection_preserves_guise_invisibility_and_secret_authority() {
         assert_eq!(game.place_authored_door(77, door, false, 1).unwrap(), 77);
         game.conceal_door(door, Concealment { dc: 0 }).unwrap();
         assert!(
-            game.world.checkpoint_valid(game.next_door_id),
+            game.world.checkpoint_valid(&|door| game.door_issued(door)),
             "the authored door identity must be below the saved high-water mark"
         );
         assert_eq!(restore(&game), game, "valid concealed-door baseline");

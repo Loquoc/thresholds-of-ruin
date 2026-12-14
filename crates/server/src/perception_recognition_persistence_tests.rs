@@ -1,6 +1,7 @@
 //! Persistent observer receipts and the rolled disguise outlive source-free eviction.
 use super::*;
-const SUBJECT: u64 = 3;
+// The distant region's first birth.
+const SUBJECT: u64 = (DISTANT << 32) | (tor_simulation::identity::GENERATED + 1);
 
 fn setup(engine: &mut Engine) -> bool {
     teleport(engine, OWNER, 1, 4, 3);

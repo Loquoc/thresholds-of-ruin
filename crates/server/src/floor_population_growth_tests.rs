@@ -141,14 +141,12 @@ fn identity_exhaustion_engine() -> Engine {
     walk_to_port(&mut engine, 26, "down");
     // Reserve through the ordinary allocator interface. The first supply
     // allocates; the second reaches the operational identity bound.
-    engine.game.reserve_identities(1, u64::MAX - 1, 1);
+    engine.game.leave_item_identities(1);
     // This synthetic capacity reservation is fixture setup, not an unjournaled
     // gameplay transition. Retain the same reservation at setup boundaries so
     // strict replay of their private admissions remains an exact comparison.
     for boundary in &mut engine.boundaries {
-        Arc::make_mut(boundary)
-            .game
-            .reserve_identities(1, u64::MAX - 1, 1);
+        Arc::make_mut(boundary).game.leave_item_identities(1);
     }
     engine
 }

@@ -1,3 +1,8 @@
+use crate::identity::runtime;
+/// The population birth in region 1 and the stock it carries.
+const CARRIER: ActorId = ActorId(runtime(1, 1));
+const STOCK: ItemId = ItemId(runtime(1, 1));
+
 // Birth stock uses ordinary item authority and the enclosing entry transaction.
 fn carried_plan(chance: [u32; 2]) -> PopulationPlan {
     let actor = PreparedActor {
@@ -52,16 +57,16 @@ fn guaranteed_birth_stock_is_an_ordinary_owned_stack_before_publication() {
     let rng = game.draws.clone();
     game.activate_initial_floor().unwrap();
     assert_eq!(
-        game.items[&ItemId(1)].location,
-        ItemLocation::Carried(ActorId(2))
+        game.items[&STOCK].location,
+        ItemLocation::Carried(CARRIER)
     );
-    assert_eq!(game.items[&ItemId(1)].quantity, 3);
-    assert_eq!(*game.items[&ItemId(1)].spec, marker());
+    assert_eq!(game.items[&STOCK].quantity, 3);
+    assert_eq!(*game.items[&STOCK].spec, marker());
     let records = serde_json::to_value(game.activations_since(0).unwrap()).unwrap();
     assert_eq!(
         records[0]["decisions"][0]["result"]["attempts"][0]["entity"],
-        serde_json::json!({"kind": "actor", "id": 2, "carried_loot": {
-            "kind": "carried", "content": "marker", "quantity": 3, "item": 1
+        serde_json::json!({"kind": "actor", "id": CARRIER.0, "carried_loot": {
+            "kind": "carried", "content": "marker", "quantity": 3, "item": STOCK.0
         }})
     );
     assert_eq!(game.draws.clone(), rng);
@@ -78,8 +83,8 @@ fn guaranteed_birth_stock_is_an_ordinary_owned_stack_before_publication() {
 fn zero_chance_records_a_miss_without_allocating_an_item() {
     let mut game = carrier_game([0, 1]);
     game.activate_initial_floor().unwrap();
-    assert_eq!(game.next_item_id, 1);
-    assert_eq!(game.next_actor_id, 3);
+    assert_eq!(game.next_runtime_item_id(1), runtime(1, 1));
+    assert_eq!(game.next_runtime_actor_id(1), runtime(1, 2));
     let records = serde_json::to_value(game.activations_since(0).unwrap()).unwrap();
     assert_eq!(
         records[0]["decisions"][0]["result"]["attempts"][0]["entity"]["carried_loot"],
@@ -118,7 +123,7 @@ fn carried_stock_failure_rolls_back_earlier_ground_and_actor_births_for_initial_
         ))
         .unwrap();
         // Ground stock and the first actor's pack fit, the second pack does not.
-        game.next_item_id = u64::MAX - 2;
+        game.leave_item_identities(2);
         let before = game.clone();
         let result = if initial {
             game.activate_initial_floor()
@@ -138,7 +143,7 @@ fn carried_stock_actor_allocation_failure_and_policy_budget_refusal_are_atomic()
     for actor_exhaustion in [true, false] {
         let mut game = carrier_game([0, 1]);
         if actor_exhaustion {
-            game.next_actor_id = u64::MAX;
+            game.leave_actor_identities(0);
         } else {
             game.floor_activation.as_mut().unwrap().decision_count = MAX_RETAINED_DECISIONS - 2;
         }
@@ -163,7 +168,10 @@ fn placement_exhaustion_has_no_birth_stock_decision_or_allocation() {
     game.register_activation_scope(scope(1, vec![at(1, 0, 1)]))
         .unwrap();
     game.activate_initial_floor().unwrap();
-    assert_eq!((game.next_actor_id, game.next_item_id), (2, 1));
+    assert_eq!(
+        (game.next_runtime_actor_id(1), game.next_runtime_item_id(1)),
+        (runtime(1, 1), runtime(1, 1))
+    );
     assert_eq!(game.floor_activation.as_ref().unwrap().decision_count, 2);
     assert!(
         matches!(&game.activations_since(0).unwrap()[0].decisions[0].result,
@@ -338,14 +346,14 @@ fn nested_birth_receipts_bind_chance_content_quantity_and_item_bounds() {
         assert!(game.validate_activation_record(&altered).is_err());
     }
     let mut altered = encoded;
-    altered.pointer_mut(path).unwrap()["item"] = serde_json::json!(game.next_item_id);
+    altered.pointer_mut(path).unwrap()["item"] = serde_json::json!(game.next_runtime_item_id(1));
     let altered: FloorActivationRecord = serde_json::from_value(altered).unwrap();
     assert!(game
         .validate_activation_record_identity_bounds(&altered)
         .is_err());
     assert_eq!(
         game.activation_item_births_at(game.tick),
-        BTreeSet::from([ItemId(1)])
+        BTreeSet::from([STOCK])
     );
 }
 
@@ -358,15 +366,21 @@ fn carried_stock_survives_checkpoint_and_revisit_with_exact_ownership() {
     let snapshot = game.checkpoint(&mut shared);
     let mut restored = Game::restore_checkpoint(snapshot, &shared, game.content.clone()).unwrap();
     assert_eq!(restored, game);
-    restored.teleport(ActorId(1), at(2, 0, 1)).unwrap();
-    restored.teleport(ActorId(1), at(1, 0, 1)).unwrap();
+    let mut original = game.clone();
+    for state in [&mut restored, &mut original] {
+        state.teleport(ActorId(1), at(2, 0, 1)).unwrap();
+        state.teleport(ActorId(1), at(1, 0, 1)).unwrap();
+    }
     assert_eq!(&restored.activations_since(0).unwrap()[..1], first);
     assert_eq!(
-        restored.items[&ItemId(1)].location,
-        ItemLocation::Carried(ActorId(2))
+        restored.items[&STOCK].location,
+        ItemLocation::Carried(CARRIER)
     );
-    assert_eq!(restored.items[&ItemId(1)].quantity, 3);
-    assert_eq!(restored.next_item_id, 3);
+    assert_eq!(restored.items[&STOCK].quantity, 3);
+    // Region 1 issued only the carried stock; the revisit allocates the
+    // same identities as it does without the checkpoint.
+    assert_eq!(restored.next_runtime_item_id(1), runtime(1, 2));
+    assert_eq!(restored.item_ids, original.item_ids);
     assert!(restored.activation_state_valid());
 }
 
@@ -447,7 +461,7 @@ fn carried_stock_changes_cannot_perturb_actor_selection_placement_or_rules_draws
             game.actors.clone(),
             game.draws.clone(),
             game.tick,
-            game.next_actor_id,
+            game.next_runtime_actor_id(1),
         );
         assert_eq!(game.draws.clone(), rng);
         if let Some(reference) = &reference {
@@ -480,7 +494,7 @@ fn ordinary_death_drops_the_same_birth_stack_and_repeated_cleanup_never_restock(
     game.register_activation_scope(scope(1, vec![at(1, 2, 1)]))
         .unwrap();
     game.activate_initial_floor().unwrap();
-    let next_item = game.next_item_id;
+    let next_item = game.next_runtime_item_id(1);
     let damage = crate::damage::DamageSpec::new(
         vec![crate::damage::DamageComponent::fixed(
             crate::combat::DamageType::Vital,
@@ -490,21 +504,21 @@ fn ordinary_death_drops_the_same_birth_stack_and_repeated_cleanup_never_restock(
         None,
     )
     .unwrap();
-    game.apply_damage(ActorId(2), &damage).unwrap();
-    assert!(!game.alive(ActorId(2)));
+    game.apply_damage(CARRIER, &damage).unwrap();
+    assert!(!game.alive(CARRIER));
     assert_eq!(
-        game.items[&ItemId(1)].location,
+        game.items[&STOCK].location,
         ItemLocation::Ground(at(1, 2, 1))
     );
-    assert_eq!(game.items[&ItemId(1)].quantity, 3);
+    assert_eq!(game.items[&STOCK].quantity, 3);
     assert_eq!(
-        game.next_item_id,
+        game.next_runtime_item_id(1),
         next_item + 1,
         "only the ordinary corpse allocates at death"
     );
     let after = game.clone();
-    game.apply_damage(ActorId(2), &damage).unwrap();
-    assert_eq!(game.next_item_id, after.next_item_id);
+    game.apply_damage(CARRIER, &damage).unwrap();
+    assert_eq!(game.item_ids, after.item_ids);
     game.activate_initial_floor().unwrap();
     assert_eq!(game.items, after.items);
     assert!(game.activation_state_valid());
@@ -531,7 +545,7 @@ fn birth_item_aliases_other_floor_or_ground_origins_are_rejected() {
     else {
         panic!()
     };
-    *item = ItemId(1);
+    *item = STOCK;
     game.floor_activation = Some(state);
     assert!(!game.activation_state_valid());
 }
@@ -589,9 +603,9 @@ fn living_carrier_game(chance: [u32; 2], healing_stock: bool) -> Game {
 #[test]
 fn birth_stock_never_enables_care_gear_loot_or_identification_without_opt_in() {
     let mut game = living_carrier_game([1, 1], true);
-    assert!(game.actors[&ActorId(2)].knowledge.is_empty());
-    assert!(game.actors[&ActorId(2)].equipment.is_empty());
-    let maximum = game.health(ActorId(2)).unwrap().1;
+    assert!(game.actors[&CARRIER].knowledge.is_empty());
+    assert!(game.actors[&CARRIER].equipment.is_empty());
+    let maximum = game.health(CARRIER).unwrap().1;
     let damage = crate::damage::DamageSpec::new(
         vec![crate::damage::DamageComponent::fixed(
             crate::combat::DamageType::Vital,
@@ -601,14 +615,14 @@ fn birth_stock_never_enables_care_gear_loot_or_identification_without_opt_in() {
         None,
     )
     .unwrap();
-    game.apply_damage(ActorId(2), &damage).unwrap();
-    assert_eq!(game.choose_ai(ActorId(2)).unwrap().action, Action::Wait);
-    assert_eq!(game.items[&ItemId(1)].quantity, 3);
-    game.configure_ai(ActorId(2), crate::ai::AiProfile::general())
+    game.apply_damage(CARRIER, &damage).unwrap();
+    assert_eq!(game.choose_ai(CARRIER).unwrap().action, Action::Wait);
+    assert_eq!(game.items[&STOCK].quantity, 3);
+    game.configure_ai(CARRIER, crate::ai::AiProfile::general())
         .unwrap();
     assert_eq!(
-        game.choose_ai(ActorId(2)).unwrap().action,
-        Action::Drink { item: ItemId(1) }
+        game.choose_ai(CARRIER).unwrap().action,
+        Action::Drink { item: STOCK }
     );
 }
 
@@ -618,8 +632,8 @@ fn birth_stock_policy_cannot_change_actual_owned_health_records_or_build_seed() 
     let empty = living_carrier_game([0, 1], false);
     assert_eq!(carried.actors, empty.actors);
     assert_eq!(carried.draws.clone(), empty.draws.clone());
-    let carrier = carried.creature(ActorId(2)).unwrap();
-    let no_stock = empty.creature(ActorId(2)).unwrap();
+    let carrier = carried.creature(CARRIER).unwrap();
+    let no_stock = empty.creature(CARRIER).unwrap();
     assert_eq!(carrier.health(), no_stock.health());
     assert_eq!(carrier.build().ledger(), no_stock.build().ledger());
 }
@@ -666,7 +680,10 @@ fn maximum_birth_stock_pools_and_attempt_receipts_fit_the_unchanged_checkpoint_e
     ))
     .unwrap();
     game.activate_initial_floor().unwrap();
-    assert_eq!(game.next_item_id, u64::from(MAX_ATTEMPTS) + 1);
+    assert_eq!(
+        game.next_runtime_item_id(1),
+        runtime(1, u64::from(MAX_ATTEMPTS) + 1)
+    );
     assert_eq!(
         game.floor_activation.as_ref().unwrap().decision_count,
         1 + 2 * usize::from(MAX_ATTEMPTS)
@@ -748,7 +765,8 @@ fn skipped_actor_attempt_does_not_renumber_later_birth_stock_decisions() {
         }
     ));
     assert_eq!(
-        game.next_item_id, 1,
+        game.next_runtime_item_id(1),
+        runtime(1, 1),
         "attempt zero would carry; the first successful birth is attempt one and misses"
     );
     assert_eq!(game.floor_activation.as_ref().unwrap().decision_count, 4);
@@ -803,11 +821,11 @@ fn retired_and_consumed_nested_origin_remains_valid_without_live_ownership() {
         assert!(game.preparation(owner).is_none());
     }
     let mut game = living_carrier_game([1, 1], true);
-    let owner = ActorId(2);
+    let owner = CARRIER;
     // This lifecycle fixture controls the carrier directly, rather than asking
     // its deliberately disabled transfer/care tactics to choose these actions.
     game.combat.ai.remove(&owner);
-    let origin = ItemId(1);
+    let origin = STOCK;
     let records = game.activations_since(0).unwrap();
     let spec = (*game.items[&origin].spec).clone();
     let location = game.actors[&owner].location;
@@ -819,7 +837,7 @@ fn retired_and_consumed_nested_origin_remains_valid_without_live_ownership() {
             quantity: Some(1),
         },
     );
-    let split = ItemId(2);
+    let split = ItemId(runtime(1, 2));
     assert_eq!(game.items[&origin].quantity, 2);
     assert_eq!(game.items[&split].location, ItemLocation::Ground(location));
     perform(

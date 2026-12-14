@@ -367,7 +367,7 @@ fn artifact_allocation_exhaustion_rolls_back_population_and_nested_stock() {
     walk_to_port(&mut engine, 25, "down");
     // Both floor-item births and the actor's carried stack fit; the Amulet
     // allocation is the fourth birth and fails after the complete population.
-    engine.game.reserve_identities(1, u64::MAX - 3, 1);
+    engine.game.leave_item_identities(3);
     let admission = admit(&mut engine, "artifact-capacity", Direction::Down);
     let before = engine.diagnostic_copy();
     for _ in 0..2 {

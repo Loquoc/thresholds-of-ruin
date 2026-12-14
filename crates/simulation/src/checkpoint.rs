@@ -149,10 +149,11 @@ pub struct Snapshot {
     tick: u64,
     actors: usize,
     items: usize,
-    next_actor_id: u64,
-    next_item_id: u64,
-    next_door_id: u64,
-    next_hold_id: u64,
+    /// Identity counters: each used namespace and its next sequence number.
+    actor_ids: BTreeMap<u32, u64>,
+    item_ids: BTreeMap<u32, u64>,
+    door_ids: BTreeMap<u32, u64>,
+    hold_ids: BTreeMap<u32, u64>,
     intentions: crate::intention::checkpoint::Snapshot,
     /// Region streaming state in [`SharedState`], omitted while empty so
     /// games that never stream save exactly as before.
@@ -818,10 +819,12 @@ pub struct RestoreContext<'a> {
     content: Arc<Content>,
     worlds: BTreeMap<usize, Shared<World>>,
     /// Structurally valid worlds (including loaded traps under pinned `content`)
-    /// mapped to their highest door identity, if any. Because `World::checkpoint_valid`
-    /// only varies with `next_door_id` via `door.id < next_door_id`, later boundaries
-    /// sharing the same immutable pool entry recheck that bound in O(1).
-    validated_worlds: BTreeMap<usize, Option<u64>>,
+    /// mapped to their highest door identity in each identity namespace.
+    /// `World::checkpoint_valid` varies with the game only through whether
+    /// each door was issued, and a namespace that issued its highest door
+    /// issued every lower one, so later boundaries sharing the same immutable
+    /// pool entry recheck only these.
+    validated_worlds: BTreeMap<usize, Vec<u64>>,
     #[cfg(test)]
     world_validations: usize,
     chart_history: crate::chart_history::RestoreCache,
@@ -962,18 +965,22 @@ impl<'a> RestoreContext<'a> {
     }
 
     fn world_checkpoint_valid(&mut self, index: usize, game: &Game) -> bool {
-        if let Some(&max_door_id) = self.validated_worlds.get(&index) {
-            return max_door_id.is_none_or(|max| max < game.next_door_id);
+        if let Some(highest) = self.validated_worlds.get(&index) {
+            return highest.iter().all(|door| game.door_issued(*door));
         }
         #[cfg(test)]
         {
             self.world_validations += 1;
         }
-        if !game.world.checkpoint_valid(game.next_door_id) || !game.loaded_traps_valid() {
+        if !game.world.checkpoint_valid(&|door| game.door_issued(door))
+            || !game.loaded_traps_valid()
+        {
             return false;
         }
-        self.validated_worlds
-            .insert(index, game.world.max_door_id());
+        self.validated_worlds.insert(
+            index,
+            crate::identity::highest_per_namespace(game.world.door_ids()),
+        );
         true
     }
 
@@ -1288,10 +1295,10 @@ impl Game {
             tick: self.tick,
             actors,
             items,
-            next_actor_id: self.next_actor_id,
-            next_item_id: self.next_item_id,
-            next_door_id: self.next_door_id,
-            next_hold_id: self.next_hold_id,
+            actor_ids: self.actor_ids.counters().clone(),
+            item_ids: self.item_ids.counters().clone(),
+            door_ids: self.door_ids.counters().clone(),
+            hold_ids: self.hold_ids.counters().clone(),
             intentions: shared.intentions.capture(&self.intentions),
             scenario_policy: (self.scenario_policy != Default::default())
                 .then(|| self.scenario_policy.clone()),
@@ -1470,10 +1477,10 @@ impl Game {
             tick: snapshot.tick,
             actors: context.actors(snapshot.actors, snapshot.items)?,
             items,
-            next_actor_id: snapshot.next_actor_id,
-            next_item_id: snapshot.next_item_id,
-            next_door_id: snapshot.next_door_id,
-            next_hold_id: snapshot.next_hold_id,
+            actor_ids: identities(snapshot.actor_ids)?,
+            item_ids: identities(snapshot.item_ids)?,
+            door_ids: identities(snapshot.door_ids)?,
+            hold_ids: identities(snapshot.hold_ids)?,
             intentions: context
                 .intentions
                 .restore(snapshot.intentions, &context.shared.intentions)
@@ -1554,8 +1561,7 @@ impl Game {
             return Err(PersistError::Physics);
         }
         if game.event_log.iter().any(|event| match event {
-            crate::combat::CombatEvent::EscapeResolved { actor, hold, intention, .. } => actor.0 == 0
-                || actor.0 >= game.next_actor_id || hold.0 == 0 || hold.0 >= game.next_hold_id
+            crate::combat::CombatEvent::EscapeResolved { actor, hold, intention, .. } => !game.actor_issued(*actor) || !game.hold_issued(*hold)
                 || intention.is_some_and(|id| !game.intention_issued(id)),
             crate::combat::CombatEvent::Resolved { outcome, strike, .. } => !outcome.valid()
                 || (outcome.target_rider_participated && !strike.is_some_and(|ordinal| usize::from(ordinal) < crate::limits::STRIKES))
@@ -1574,10 +1580,6 @@ impl Game {
             return Err(PersistError::RunState);
         }
         if (game.actors.is_empty() && !game.has_detached_actors())
-            || game.next_actor_id == 0
-            || game.next_item_id == 0
-            || game.next_door_id == 0
-            || game.next_hold_id == 0
             || game
                 .next_actor()
                 .is_some_and(|id| game.actors[&id].ready_at != game.tick)
@@ -1659,8 +1661,7 @@ impl Game {
             && actor.active_since <= self.actor_clock(id)
             && actor.motion.active_fall.is_none_or(|fall| {
                 actor.alive()
-                    && fall.owner.0 > 0
-                    && fall.owner.0 < self.next_actor_id
+                    && self.actor_issued(fall.owner)
                     && fall.episode < self.physics.next_fall_episode
                     && fall.started_at <= self.tick
             })
@@ -1681,7 +1682,7 @@ impl Game {
                     && self.plan_source_valid(&p.plan)
                     && p.progress
                         .hold_binding()
-                        .is_none_or(|binding| binding.id.0 < self.next_hold_id)
+                        .is_none_or(|binding| self.hold_issued(binding.id))
                     && p.schedule_valid(self.actor_clock(id), actor.ready_at)
                     && (!p.active
                         || actor.combat.as_ref().is_none_or(|combat| {
@@ -1689,7 +1690,7 @@ impl Game {
                                 .creature()
                                 .condition_pauses_preparation(&p.plan.work().action())
                         }))
-                    && p.plan.target().0 < self.next_actor_id
+                    && self.actor_issued(p.plan.target())
                     && (!(p.plan.ability_id().is_some()
                         || matches!(
                             p.plan,
@@ -1728,8 +1729,7 @@ impl Game {
                                         }
                                         _ => true,
                                     }
-                                    && plan.target().0 > 0
-                                    && plan.target().0 < self.next_actor_id;
+                                    && self.actor_issued(plan.target());
                                 let owned = preparation
                                     .intention
                                     .is_none_or(|latest| self.intention_issued(latest))
@@ -1786,7 +1786,7 @@ impl Game {
                 .ids()
                 .all(|trap| self.knows_concealed_feature(tor_world::ConcealedFeatureId::Trap(trap)))
             && self.magic_knowledge_valid(id)
-            && id.0 < self.next_actor_id
+            && self.actor_issued(id)
             && actor.recognized_abilities.len() <= crate::limits::CATALOG_ENTRIES
             && actor
                 .recognized_abilities
@@ -1857,7 +1857,7 @@ impl Game {
             return false;
         }
         id.0 != 0
-            && id.0 < self.next_item_id
+            && self.item_issued(id)
             && item.quantity != 0
             && item.holds_valid()
             && (item.spec.stackable || item.quantity == 1)
@@ -1867,11 +1867,11 @@ impl Game {
                 item.spec.class == crate::ItemClass::Corpse
                     && !item.spec.stackable
                     && corpse.actor.0 != 0
-                    && corpse.actor.0 < self.next_actor_id
+                    && self.actor_issued(corpse.actor)
             })
             && item.projectile_claims.as_ref().is_none_or(|claims| {
                 matches!(item.location, ItemLocation::Ground(_))
-                    && claims.valid(item.quantity, self.next_actor_id)
+                    && claims.valid(item.quantity, &self.actor_ids)
             })
             && item.spec.validate_rules(self.content.rules()).is_ok()
             && item.motion.valid()
@@ -3488,3 +3488,10 @@ pub(crate) mod explored_actor_maps {
 #[cfg(test)]
 #[path = "checkpoint_explored_map_tests.rs"]
 mod explored_map_tests;
+
+/// Saved identity counters, refused unless the allocator could have produced them.
+fn identities(
+    counters: BTreeMap<u32, u64>,
+) -> Result<crate::identity::IdentitySpace, PersistError> {
+    crate::identity::IdentitySpace::from_counters(counters).ok_or(PersistError::RunState)
+}

@@ -196,28 +196,15 @@ impl Package {
         &self,
         seed: u64,
     ) -> Result<RetrievalConfiguration<'_>, Failure> {
-        let (policy, item_floor) = if self.manifest.unique_retrieval.is_some() {
-            let index = self.index(seed)?;
-            let character = self
-                .manifest
-                .characters
-                .iter()
-                .find(|actor| actor.id == self.selected)
-                .ok_or_else(|| fail("Missing selected retrieval character"))?;
-            let floor = index
-                .ceilings
-                .1
-                .checked_add(character.loadout.len() as u64)
-                .ok_or_else(|| fail("Retrieval item identity floor overflow"))?;
-            (self.retrieval_policy(&index)?, floor)
+        let policy = if self.manifest.unique_retrieval.is_some() {
+            self.retrieval_policy(&self.index(seed)?)?
         } else {
-            (None, 1)
+            None
         };
         Ok(RetrievalConfiguration {
             package: self,
             seed,
             policy,
-            item_floor,
         })
     }
 }
@@ -226,7 +213,6 @@ pub(crate) struct RetrievalConfiguration<'a> {
     package: &'a Package,
     seed: u64,
     policy: Option<runtime::UniqueRetrievalPolicy>,
-    item_floor: u64,
 }
 
 impl RetrievalConfiguration<'_> {
@@ -256,7 +242,10 @@ impl RetrievalConfiguration<'_> {
         };
         match &entry.result {
             runtime::RetrievalResult::Created { item, at, .. } => {
-                item.0 >= self.item_floor && destination(*at)
+                // Created during play where it lands: never an authored,
+                // starting-kit or generated identity.
+                tor_simulation::identity::IdentitySpace::born_in(item.0, at.region)
+                    && destination(*at)
             }
             runtime::RetrievalResult::Relocated { from, at, .. } => {
                 destination(*at)

@@ -2,7 +2,8 @@
 
 **Status:** in progress. The maintainer authorized phases 1 to 5 on December
 13, 2026, for a target host with 4 cores. Keyed rules draws (phase 1) are
-implemented as save format 100. A release comparison against `dfe2eaf`
+implemented, followed by region-keyed identities; together they are save
+format 101. A release comparison of keyed draws against `dfe2eaf`
 found no cost beyond this container's noise of about 5%: combat commands were
 1% to 4% faster at the median, and a latency case was 4% slower, as were
 its wire-encoding and projection steps, which draws don't touch.
@@ -95,13 +96,16 @@ implemented. A per-draw key of tick, action ordinal and purpose was considered
 and rejected: it needs a purpose name at each site and adds nothing, because one
 owner's draws already commit in order. A region's stream is a region write, so
 two actions that place loose items in one region conflict as they should.
-Identity counters are unchanged for now. They are rare enough to treat as one
-conflict key in phase 3; assigning them at commit is left until a measurement
-shows they matter. If they do, generated content already has a range of
-identities per region, so runtime identities can follow the same rule: a
-range per region that creates them, behind one type that also answers whether
-an identity was issued. About 30 sites now compare an identity with the next
-counter value to answer that. Mutation stamps are
+Identities are keyed by the creating region (save format 101, see
+[structured identities](../architecture/simulation.md#structured-identities)):
+an identity is `(namespace << 32) | sequence`, namespace 0 is scenario setup and
+region `r` owns namespace `r`, so creating an entity is a write to that region
+alone. Content generated with a region takes the first 1024 sequences of its
+namespace, so building a region no longer reserves anything in another one.
+Random identities were considered and rejected: they need a global collision
+set, and "was this issued" becomes a set lookup instead of one comparison. One
+`IdentitySpace` type now answers whether an identity was issued, replacing about
+60 comparisons with a game-wide next value. Mutation stamps are
 process-local and never saved. They only need to stay distinct across threads.
 
 ## Evidence, December 13, 2026

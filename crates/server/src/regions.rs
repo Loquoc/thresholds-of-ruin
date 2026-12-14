@@ -327,9 +327,6 @@ pub(crate) struct PreloadWork {
 }
 
 impl Regions {
-    pub(crate) fn named_birth_floors(&self) -> Option<(u64, u64)> {
-        self.index.named_birth_floors(&self.package)
-    }
     pub(crate) fn item_discoveries(
         &self,
         game: &tor_simulation::Game,

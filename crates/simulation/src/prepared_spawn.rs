@@ -672,7 +672,7 @@ impl Game {
         build: Option<CreatureBuild>,
         carried: Option<(u64, &ItemSpec)>,
     ) -> Result<(ActorId, Option<ItemId>), GameError> {
-        let actor = self.spawn_actor(at, turn_ticks)?;
+        let actor = self.spawn_actor_in_region(at, turn_ticks)?;
         self.configure_prepared_actor_build(actor, definition, build)?;
         let item = carried
             .map(|(quantity, spec)| self.spawn_item_stack(at, Some(actor), quantity, spec.clone()))
@@ -692,7 +692,8 @@ impl Game {
         if definition.build.is_none() || definition.ai.is_some() {
             return Err(GameError::InvalidLocation);
         }
-        let seed = health_seed(self.seed, self.next_actor_id);
+        // Seeded by the identity the creature will receive, as validated.
+        let seed = health_seed(self.seed, self.birth_identity(at)?.0);
         let build = definition
             .instantiate_build(self.content.clone(), seed, DepthGrowth::Fixed {}, 1, &[])
             .map_err(GameError::from)?;
@@ -711,11 +712,7 @@ impl Game {
         actor: ActorId,
         health_seed: impl FnOnce(u64, u64) -> u64,
     ) -> Result<(), GameError> {
-        if actor.0 == 0
-            || actor.0 >= self.next_actor_id
-            || definition.build.is_none()
-            || definition.ai.is_some()
-        {
+        if !self.actor_issued(actor) || definition.build.is_none() || definition.ai.is_some() {
             return Err(GameError::InvalidLocation);
         }
         definition
@@ -756,7 +753,22 @@ impl Game {
         quantity: u64,
         spec: ItemSpec,
     ) -> Result<ItemId, GameError> {
-        let id = self.next_item_id;
+        let id = self.item_ids.next(at.region)?;
+        self.place_item_stack(id, at, owner, quantity, spec)
+    }
+
+    /// Like [`Game::spawn_item_stack`], but for scenario setup such as a
+    /// selected character's starting kit: the identity comes from the setup
+    /// namespace, right after the authored reservations, wherever the stack
+    /// is placed.
+    pub fn spawn_setup_item_stack(
+        &mut self,
+        at: Location,
+        owner: Option<ActorId>,
+        quantity: u64,
+        spec: ItemSpec,
+    ) -> Result<ItemId, GameError> {
+        let id = self.item_ids.next(crate::identity::SETUP)?;
         self.place_item_stack(id, at, owner, quantity, spec)
     }
 }

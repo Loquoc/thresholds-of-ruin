@@ -153,6 +153,11 @@ fn player_only_crossing_generated_caves_builds_each_when_needed_and_replays_exac
     assert_eq!(engine.region_counts().unwrap().unbuilt, 0);
 }
 
+/// A seed whose wandering NPC builds the far hall before the player arrives.
+/// The walk depends on the NPC's identity, which keys its draws and breaks
+/// scheduling ties, so this moved from 5 when identities became region-keyed.
+const NPC_BUILD_SEED: u64 = 4;
+
 #[test]
 fn wandering_npc_observation_builds_the_far_hall_before_player_entry_and_replays() {
     use tor_server::journal::{Event, JournalContent};
@@ -165,7 +170,8 @@ fn wandering_npc_observation_builds_the_far_hall_before_player_entry_and_replays
         ..SavePolicy::default()
     };
     let mut engine =
-        Engine::open_with_policy(&save, caves_at(&package, 5), policy.clone()).unwrap();
+        Engine::open_with_policy(&save, caves_at(&package, NPC_BUILD_SEED), policy.clone())
+            .unwrap();
     assert_eq!(engine.region_counts().unwrap().unbuilt, 2);
     let mut npc_builds = 0;
     let mut witnesses = std::collections::BTreeSet::new();

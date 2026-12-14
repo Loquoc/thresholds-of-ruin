@@ -1108,8 +1108,10 @@ fn required_population_enrolls_at_birth_without_retroactive_nutrition() {
     let protagonist = ActorId(1);
     let mut game = population_game(tor_simulation::nutrition::NutritionRequirement::Required);
     rest(&mut game, 350);
+    let before = game.known_actor_ids();
     game.teleport(protagonist, at(2, 3)).unwrap();
-    let newborn = ActorId(3);
+    // Born in region 2, so from that region's identity namespace.
+    let newborn = *game.known_actor_ids().difference(&before).next().unwrap();
     assert_eq!(game.tick(), 350);
     assert_eq!(
         nutrition(&game.creature(protagonist).unwrap()),
@@ -1196,14 +1198,16 @@ fn population_checkpoint_pool_preserves_complete_nutrition_recipes() {
     // enrolls at its own activation time using that boundary's exact recipe.
     for (index, game) in restored.iter_mut().enumerate() {
         rest(game, 350);
+        let before = game.known_actor_ids();
         game.teleport(ActorId(1), at(2, 3)).unwrap();
+        let newborn = *game.known_actor_ids().difference(&before).next().unwrap();
         assert_eq!(game.tick(), 350);
         let expected = if index == 1 {
             json!({"kind": "exempt"})
         } else {
             required(8, 0)
         };
-        assert_eq!(nutrition(&game.creature(ActorId(3)).unwrap()), expected);
+        assert_eq!(nutrition(&game.creature(newborn).unwrap()), expected);
         let checkpoint = edit_checkpoint(game, |_, _| {});
         assert_eq!(&*game, &checkpoint);
     }
@@ -1824,8 +1828,12 @@ fn assert_rolled_meal_late_failure_is_atomic(charge_regeneration: bool) {
         initial_rng,
         "earlier Eat resolved before later death cleanup"
     );
-    let next_item = snapshot["next_item_id"].clone();
-    snapshot["next_item_id"] = json!(u64::MAX);
+    let next_item = snapshot["item_ids"].clone();
+    // Exhaust every region's namespace: remains are issued where they fall.
+    snapshot["item_ids"] = (0..64u32)
+        .map(|namespace| (namespace.to_string(), json!(1u64 << 32)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
     let mut failed = restore(snapshot);
     let mut reopened = edit_checkpoint(&failed, |_, _| {});
     for state in [&mut failed, &mut reopened] {
@@ -1841,7 +1849,7 @@ fn assert_rolled_meal_late_failure_is_atomic(charge_regeneration: bool) {
         assert_eq!(quantity(state, actor, 10), Some(1));
         assert_eq!(draws(state), initial_rng);
         let mut retry = edit_checkpoint(state, |snapshot, _| {
-            snapshot["next_item_id"] = next_item.clone();
+            snapshot["item_ids"] = next_item.clone();
         });
         retry.control_arena(false, 0).unwrap();
         assert_eq!(

@@ -334,7 +334,7 @@ fn public_application_rolls_back_partial_effects_and_failed_death_after_settleme
     game.apply_condition(actor, &ConditionId::new("fear").unwrap(), actor, 1)
         .unwrap();
     game.tick += 2;
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     let lethal = Effect::Damage {
         damage: DamageExpr::Components {

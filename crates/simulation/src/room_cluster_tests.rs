@@ -112,8 +112,8 @@ fn room_cluster_miss_absence_and_protected_skips_are_distinct() {
             }
             _ => panic!("wrong cluster outcome"),
         }
-        assert_eq!(game.next_item_id, 1);
-        assert_eq!(game.next_actor_id, 2);
+        assert_eq!(game.next_runtime_item_id(1), runtime(1, 1));
+        assert_eq!(game.next_runtime_actor_id(1), runtime(1, 1));
         assert!(game.activation_state_valid());
     }
 }
@@ -179,7 +179,7 @@ fn room_cluster_preflights_mixed_decisions_and_identity_failure_atomically() {
         if budget_failure {
             game.floor_activation.as_mut().unwrap().decision_count = MAX_RETAINED_DECISIONS - 9;
         } else {
-            game.next_actor_id = u64::MAX;
+            game.leave_actor_identities(0);
         }
         let before = game.clone();
         assert_eq!(
@@ -263,7 +263,8 @@ fn room_cluster_only_uses_the_selected_room_and_whole_actor_footprints() {
     };
     assert_eq!(location.position.x, if *room == 1 { 2 } else { 4 });
     assert_eq!(
-        game.next_actor_id, 2,
+        game.next_runtime_actor_id(1),
+        runtime(1, 1),
         "cannot spill into an adjacent non-room floor cell"
     );
     assert!(game.activation_state_valid());
@@ -301,7 +302,7 @@ fn room_cluster_actor_band_uses_checked_effective_depth_and_item_band_real_depth
         .unwrap()
         .stages[0] = stage;
     game.activate_initial_floor().unwrap();
-    assert_eq!(game.next_actor_id, 5);
+    assert_eq!(game.next_runtime_actor_id(1), runtime(1, 4));
     assert!(game.activation_state_valid());
 }
 
@@ -450,7 +451,7 @@ fn appended_room_cluster_preserves_prior_stage_streams_and_npc_entry_never_activ
         .unwrap();
     unopened.teleport(npc, at(1, 2, 1)).unwrap();
     assert_eq!(unopened.activation_count(), 0);
-    assert_eq!(unopened.next_item_id, 1);
+    assert_eq!(unopened.next_runtime_item_id(1), runtime(1, 1));
 }
 
 #[test]
@@ -501,7 +502,7 @@ fn room_cluster_retains_birth_evidence_after_actor_death_and_rejects_duplicate_i
     else {
         panic!()
     };
-    *id = ActorId(2);
+    *id = CARRIER;
     assert!(game
         .validate_activation_record_identity_bounds(&duplicated)
         .is_err());
@@ -514,12 +515,12 @@ fn room_cluster_retains_birth_evidence_after_actor_death_and_rejects_duplicate_i
         None,
     )
     .unwrap();
-    game.apply_damage(ActorId(2), &damage).unwrap();
+    game.apply_damage(CARRIER, &damage).unwrap();
     // Private damage leaves publication to its caller; checkpoint a completed
     // participant boundary, just as the ordinary effect transaction does.
     game.seal_participant_events().unwrap();
     assert!(game.event_receipts_valid());
-    assert!(!game.alive(ActorId(2)));
+    assert!(!game.alive(CARRIER));
     game.validate_activation_record(&record).unwrap();
     game.validate_activation_record_identity_bounds(&record)
         .unwrap();

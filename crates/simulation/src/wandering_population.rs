@@ -599,8 +599,7 @@ impl Game {
                     })
             })
             && wandering.births.iter().all(|(id, birth)| {
-                id.0 > 0
-                    && id.0 < self.next_actor_id
+                self.actor_issued(*id)
                     && state.floors.contains_key(&birth.scope)
                     && !initial.contains(id)
             })

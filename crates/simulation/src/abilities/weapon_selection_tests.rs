@@ -2974,7 +2974,7 @@ fn projectile_ai_numeric_refusal_pays_wait_without_failed_capture_side_effects()
     let resources = game.creature(ActorId(1)).unwrap().costs().clone();
     let items = game.items.clone();
     let rng = game.draws.clone();
-    let next_item = game.next_item_id;
+    let next_item = game.item_ids.clone();
     let health = game.health(ActorId(2));
     let ready = game.actors[&ActorId(1)].ready_at;
     game.begin_survival_diagnostics(true);
@@ -2990,7 +2990,7 @@ fn projectile_ai_numeric_refusal_pays_wait_without_failed_capture_side_effects()
     assert_eq!(game.creature(ActorId(1)).unwrap().costs(), &resources);
     assert_eq!(game.items, items);
     assert_eq!(game.draws.clone(), rng);
-    assert_eq!(game.next_item_id, next_item);
+    assert_eq!(game.item_ids, next_item);
     assert_eq!(game.health(ActorId(2)), health);
     assert_eq!(
         game.equipment(ActorId(1)).unwrap()[&EquipmentSlotId(0)],
@@ -3495,7 +3495,7 @@ fn merged_equip_source_context_never_falls_back_and_retains_deleted_item_semanti
     let Plan::Equip { item, .. } = &mut forged else {
         panic!("Equip")
     };
-    *item = ItemId(game.next_item_id);
+    *item = ItemId(game.next_setup_item_id());
     assert!(!game.plan_source_valid_with_context(
         &forged,
         PlanSourceContext::Records {
@@ -5192,7 +5192,9 @@ fn homogeneous_melee_equip_reserves_one_reopens_and_keeps_remainder_and_knowledg
         )
         .unwrap();
         assert_eq!(restored.preparation(actor).unwrap().plan, plan);
-        let next = ItemId(restored.next_item_id);
+        let next = restored
+            .next_item_at(crate::ItemLocation::Carried(actor))
+            .unwrap();
         finish_fixture_preparation(&mut restored);
         assert_eq!(
             restored.equipment(actor).unwrap().get(&EquipmentSlotId(0)),
@@ -5229,7 +5231,7 @@ fn homogeneous_melee_equip_reserves_one_reopens_and_keeps_remainder_and_knowledg
 #[test]
 fn homogeneous_melee_equip_id_exhaustion_is_atomic_before_admission() {
     let (mut game, _, source) = homogeneous_melee_stack_fixture(3);
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     assert!(game
         .plan_work(
@@ -5327,7 +5329,9 @@ fn existing_valid_thrown_stack_equip_one_reserves_and_splits_without_consuming()
     assert!(game
         .prepare_owned_transfer(source, actor, ActorId(2), 3)
         .is_err());
-    let next = ItemId(game.next_item_id);
+    let next = game
+        .next_item_at(crate::ItemLocation::Carried(actor))
+        .unwrap();
     finish_fixture_preparation(&mut game);
     assert_eq!(
         game.equipment(actor).unwrap().get(&EquipmentSlotId(0)),
@@ -5355,7 +5359,7 @@ fn homogeneous_melee_equip_late_id_exhaustion_rolls_back_claims_items_and_events
         )
         .unwrap();
     start_plan(&mut game, &plan);
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     game.tick += game
         .preparation(actor)
         .unwrap()

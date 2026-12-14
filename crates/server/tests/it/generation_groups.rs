@@ -25,7 +25,7 @@ fn definitions(
             .collect(),
         42,
         // This helper describes the feature-free explicit-grid geometry fixture.
-        generation_recipe::FeatureBases { doors: 1, traps: 1 },
+        generation_recipe::FeatureBases { traps: 1 },
     )
     .unwrap()
     .regions

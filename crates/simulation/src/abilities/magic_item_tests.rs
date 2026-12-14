@@ -3473,7 +3473,7 @@ fn identify_at_charge_memory_capacity_reclaims_only_permanently_gone_devices() {
     let mut facts = vec![(dropped, 0), (archived, 2), (retired, 3)];
     // Fill with valid archived records from other retired IDs, not inventory.
     facts.extend((2_000..6_093).map(|id| (ItemId(id), 3)));
-    game.next_item_id = game.next_item_id.max(6_093);
+    game.item_ids.reserve(6_092).unwrap();
     seed_full_charge_ledger(&mut game, facts, dropped);
 
     execute(
@@ -3553,7 +3553,7 @@ fn identify_at_charge_memory_capacity_preserves_all_live_records() {
         assert!(game.items.insert(id, grounded.clone()).is_none());
         facts.push((id, 2));
     }
-    game.next_item_id = game.next_item_id.max(6_095);
+    game.item_ids.reserve(6_094).unwrap();
     seed_full_charge_ledger(&mut game, facts, remembered);
     let scroll = identify_scroll(&mut game, 12, ItemClass::Tool, 1);
     let choice = execute(&mut game, Action::Read { item: scroll });

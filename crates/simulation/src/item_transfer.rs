@@ -118,10 +118,10 @@ impl TransferBatch {
         &self.rows
     }
 
-    pub(crate) fn issued_operands(&self, next_actor: u64, next_item: u64) -> bool {
+    pub(crate) fn issued_operands(&self, game: &crate::Game) -> bool {
         self.rows.iter().all(|row| match row.target {
-            TransferTarget::Item(item) => item.0 < next_item,
-            TransferTarget::ApparentObject(actor) => actor.0 < next_actor,
+            TransferTarget::Item(item) => game.item_issued(item),
+            TransferTarget::ApparentObject(actor) => game.actor_issued(actor),
         })
     }
 }

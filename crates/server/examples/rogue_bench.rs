@@ -218,7 +218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 defs,
                 seed,
                 // The geometry-only workload has no authored/generated features.
-                generation_recipe::FeatureBases { doors: 1, traps: 1 },
+                generation_recipe::FeatureBases { traps: 1 },
             )?
             .regions;
             let elapsed = start.elapsed();

@@ -162,7 +162,9 @@ fn population_racial_growth_keeps_authored_class_rows_and_every_ordinal_seed() {
     for (depth, count) in [(25, 7), (26, 7), (27, 8), (275, 256)] {
         let (mut game, base) = configured(depth, 7, 1);
         game.activate_initial_floor().unwrap();
-        let creature = game.creature(ActorId(2)).unwrap();
+        // Region 1's first runtime birth.
+        let newborn = ActorId((1 << 32) | (tor_simulation::identity::GENERATED + 1));
+        let creature = game.creature(newborn).unwrap();
         let born = creature.build();
         assert_eq!(
             usize::try_from(born.ledger().total_hd().get()).unwrap(),

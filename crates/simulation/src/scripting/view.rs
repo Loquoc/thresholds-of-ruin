@@ -29,9 +29,10 @@ impl<'a> ScriptView<'a> {
     pub fn state(&self) -> &'a ScriptState {
         self.state
     }
-    /// The identity the next placed item will receive.
-    pub fn next_item(&self) -> ItemId {
-        ItemId(self.game.next_item_id)
+    /// The identity the next item placed in `region` will receive, unless
+    /// that region's identities are exhausted.
+    pub fn next_item(&self, region: tor_world::RegionId) -> Option<ItemId> {
+        self.game.item_ids.next(region).ok().map(ItemId)
     }
     pub fn actor_exists(&self, actor: ActorId) -> bool {
         self.game.actors.contains_key(&actor)

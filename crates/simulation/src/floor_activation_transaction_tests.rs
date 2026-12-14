@@ -31,7 +31,7 @@ fn teleport_population_identity_exhaustion_changes_nothing() {
         .unwrap();
     // The first placement can allocate; the second must fail. The public
     // relocation must not leave either the moved actor or that stock prefix.
-    game.next_item_id = u64::MAX - 1;
+    game.leave_item_identities(1);
     let before = game.clone();
 
     assert_eq!(
@@ -52,7 +52,7 @@ fn public_initial_population_identity_exhaustion_changes_nothing() {
     game.configure_population(plan(vec![stock])).unwrap();
     game.register_activation_scope(scope(1, vec![at(1, 2, 1), at(1, 3, 1)]))
         .unwrap();
-    game.next_item_id = u64::MAX - 1;
+    game.leave_item_identities(1);
     let before = game.clone();
 
     assert_eq!(

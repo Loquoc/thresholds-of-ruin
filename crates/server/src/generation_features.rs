@@ -5,12 +5,20 @@ use super::*;
 
 /// A region owns one full maximum-sized slot's worth of feature identities.
 pub const FEATURE_IDENTITY_STRIDE: u64 = 1024;
+const _: () = assert!(FEATURE_IDENTITY_STRIDE <= tor_simulation::identity::GENERATED);
 #[derive(Clone, Copy)]
 pub struct FeatureBases {
-    pub doors: u64,
     pub traps: u64,
 }
-fn identity(base: u64, region: u64, ordinal: usize) -> Result<u64, Failure> {
+/// A generated door takes its region's namespace.
+fn door_identity(region: u64, ordinal: usize) -> Result<u64, Failure> {
+    if ordinal as u64 >= FEATURE_IDENTITY_STRIDE {
+        return Err(fail("Generated feature capacity exceeded"));
+    }
+    tor_simulation::identity::IdentitySpace::generated(tor_world::RegionId(region), ordinal as u64)
+        .ok_or_else(|| fail("Generated feature identity overflow"))
+}
+fn trap_identity(base: u64, region: u64, ordinal: usize) -> Result<u64, Failure> {
     if ordinal as u64 >= FEATURE_IDENTITY_STRIDE {
         return Err(fail("Generated feature capacity exceeded"));
     }
@@ -177,7 +185,7 @@ impl Features<'_, '_> {
                 continue;
             }
             let ordinal = ordinals.entry(region).or_default();
-            let id = identity(self.bases.doors, region, *ordinal)?;
+            let id = door_identity(region, *ordinal)?;
             *ordinal += 1;
             definitions.get_mut(&region).expect("member").doors.push(
                 crate::scenario_package::Door {
@@ -383,7 +391,7 @@ impl Features<'_, '_> {
         for candidate in candidates.into_iter().take(count) {
             let (region, at) = self.to_local(candidate);
             let ordinal = ordinals.entry(region).or_default();
-            let id = identity(self.bases.traps, region, *ordinal)?;
+            let id = trap_identity(self.bases.traps, region, *ordinal)?;
             let trap_ordinal = *ordinal % landing_slots.max(1);
             *ordinal += 1;
             let mut family = stream(
@@ -454,10 +462,19 @@ mod tests {
     use super::*;
     #[test]
     fn feature_namespaces_are_checked_and_disjoint_per_region() {
-        assert_eq!(identity(50, 1, 0).unwrap(), 50);
-        assert_eq!(identity(50, 2, 0).unwrap(), 1074);
-        assert!(identity(1, 0, 0).is_err());
-        assert!(identity(1, 1, 1024).is_err());
-        assert!(identity(1, u64::MAX, 0).is_err());
+        assert_eq!(trap_identity(50, 1, 0).unwrap(), 50);
+        assert_eq!(trap_identity(50, 2, 0).unwrap(), 1074);
+        assert!(trap_identity(1, 0, 0).is_err());
+        assert!(trap_identity(1, 1, 1024).is_err());
+        assert!(trap_identity(1, u64::MAX, 0).is_err());
+    }
+
+    #[test]
+    fn generated_doors_take_their_regions_namespace() {
+        assert_eq!(door_identity(1, 0).unwrap(), (1 << 32) | 1);
+        assert_eq!(door_identity(2, 1023).unwrap(), (2 << 32) | 1024);
+        assert!(door_identity(0, 0).is_err());
+        assert!(door_identity(1, 1024).is_err());
+        assert!(door_identity(1 << 32, 0).is_err());
     }
 }

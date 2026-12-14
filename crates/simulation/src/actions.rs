@@ -704,9 +704,9 @@ impl Game {
 
     fn validate_action_actor(&self, id: ActorId) -> Result<&crate::Actor, GameError> {
         let actor = self.actors.get(&id).ok_or(GameError::UnknownActor)?;
-        self.next_item_id
-            .checked_add(self.actors.len() as u64)
-            .ok_or(GameError::IdentityExhausted)?;
+        // An action can leave remains where it happens; refuse it up front
+        // once that region can issue no more items.
+        self.item_ids.next(actor.location.region)?;
         if actor.combat.as_ref().is_some_and(|c| c.hp() == 0) {
             return Err(GameError::UnknownActor);
         }

@@ -17,9 +17,17 @@ from unittest.mock import Mock, patch
 from process_harness import (
     OutputQueue, Process, ProcessTestCase, ProcessTestDirectory, Transcript, binaries, inspect_save, save_at,
     ascii_stats_viewport_text, headless_fight_completion, settle_rogue_action, hit_die_counts, non_graphical,
-    read_capture,
+    read_capture, spawned_actor,
 )
 from headless_frames import HeadlessFrames
+
+
+class SpawnedIdentity(unittest.TestCase):
+    def test_spawns_during_play_take_their_regions_runtime_identities(self):
+        # Region in the high 32 bits; 1024 generated sequences precede play.
+        self.assertEqual(spawned_actor(1), 4294968321)
+        self.assertEqual(spawned_actor(1, 2), 4294968322)
+        self.assertEqual(spawned_actor(3), 3 * 2**32 + 1025)
 
 
 class NativeDisplayRequirement(unittest.TestCase):

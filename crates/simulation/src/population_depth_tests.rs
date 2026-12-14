@@ -130,7 +130,7 @@ fn weighted_depth_gap_receipt_survives_revisit_and_checkpoint_without_rng_or_sto
     restored.teleport(ActorId(1), at(1, 0, 1)).unwrap();
     restored.teleport(ActorId(1), at(2, 0, 1)).unwrap();
     assert_eq!(restored.activations_since(0).unwrap(), records);
-    assert_eq!(restored.next_item_id, game.next_item_id);
+    assert_eq!(restored.item_ids, game.item_ids);
     assert_eq!(restored.draws.clone(), rng);
 }
 

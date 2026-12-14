@@ -1204,7 +1204,7 @@ fn phase5_lethal_equipped_purchase_preview_rejects_corpse_identity_exhaustion() 
     let (game, proposal) = lethal_equipped_purchase();
     let mut shared = tor_simulation::checkpoint::SharedState::default();
     let mut snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
-    snapshot["next_item_id"] = json!(u64::MAX);
+    snapshot["item_ids"]["1"] = json!(1u64 << 32);
     let mut game = Game::restore_checkpoint(
         serde_json::from_value(snapshot).unwrap(),
         &shared,

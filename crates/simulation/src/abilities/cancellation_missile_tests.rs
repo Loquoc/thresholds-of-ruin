@@ -462,7 +462,7 @@ fn cancellation_of_tagged_health_uses_ordinary_death_and_atomic_cleanup() {
         .items
         .iter()
         .any(|(_, item)| item.spec.class == crate::ItemClass::Corpse));
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     assert_eq!(
         game.apply_effects(ActorId(2), &[Effect::CancelSpecials]),

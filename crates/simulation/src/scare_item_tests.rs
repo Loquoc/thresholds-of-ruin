@@ -108,7 +108,7 @@ fn cursed_scare_pickup_crumbles_requested_quantity_without_transfer_or_id_alloca
     game.items
         .edit(source, |item| item.condition.cursed = true)
         .unwrap();
-    let next = game.next_item_id;
+    let next = game.item_ids.clone();
     let before = game.clone();
     let plan = game.prepare_transfer(owner, source, Some(2), true).unwrap();
     assert_eq!(game, before);
@@ -122,7 +122,7 @@ fn cursed_scare_pickup_crumbles_requested_quantity_without_transfer_or_id_alloca
     game.apply_prepared_transfer(&plan).unwrap();
     assert_eq!(game.items[&source].quantity, 1);
     assert_eq!(game.items.at(ItemLocation::Carried(owner)).count(), 0);
-    assert_eq!(game.next_item_id, next);
+    assert_eq!(game.item_ids, next);
     let final_unit = game.prepare_transfer(owner, source, None, true).unwrap();
     game.apply_prepared_transfer(&final_unit).unwrap();
     assert!(!game.items.contains_key(&source));
@@ -288,9 +288,9 @@ fn cursed_scare_crumble_does_not_require_a_fresh_identity() {
     game.items
         .edit(source, |item| item.condition.cursed = true)
         .unwrap();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let plan = game.prepare_transfer(owner, source, Some(1), true).unwrap();
     game.apply_prepared_transfer(&plan).unwrap();
     assert_eq!(game.items[&source].quantity, 2);
-    assert_eq!(game.next_item_id, u64::MAX);
+    assert_eq!(game.next_runtime_item_id(1), u64::MAX);
 }

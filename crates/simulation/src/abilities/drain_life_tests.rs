@@ -487,7 +487,7 @@ fn drain_life_snapshots_denominator_before_death_and_rolls_back_late_cleanup_fai
         .items
         .iter()
         .any(|(_, item)| item.spec.class == crate::ItemClass::Corpse));
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     // The successful control above is an actual paid device completion. This
     // failure isolates the direct effect transaction after staged life loss;

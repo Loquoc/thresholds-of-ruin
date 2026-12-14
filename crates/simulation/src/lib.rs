@@ -57,6 +57,7 @@
 #[path = "../test_support/checkpoint_json.rs"]
 mod checkpoint_fixture;
 mod draws;
+pub mod identity;
 pub use draws::DrawOwner;
 
 mod item_identity;
@@ -789,10 +790,11 @@ pub struct Game {
     /// Actor-local clocks and the derived absolute deadline index avoid global timer walks.
     actors: actor_store::ActorStore,
     items: item_store::ItemStore,
-    next_actor_id: u64,
-    next_item_id: u64,
-    next_door_id: u64,
-    next_hold_id: u64,
+    /// Identity counters, one namespace per creating region; see [`identity`].
+    actor_ids: identity::IdentitySpace,
+    item_ids: identity::IdentitySpace,
+    door_ids: identity::IdentitySpace,
+    hold_ids: identity::IdentitySpace,
     intentions: Shared<intention::IntentionQueue>,
     /// Region streaming state; empty unless regions were frozen or detached.
     lifecycle: streaming::Lifecycle,
@@ -851,10 +853,10 @@ impl Clone for Game {
             tick: self.tick,
             actors: self.actors.clone(),
             items: self.items.clone(),
-            next_actor_id: self.next_actor_id,
-            next_item_id: self.next_item_id,
-            next_door_id: self.next_door_id,
-            next_hold_id: self.next_hold_id,
+            actor_ids: self.actor_ids.clone(),
+            item_ids: self.item_ids.clone(),
+            door_ids: self.door_ids.clone(),
+            hold_ids: self.hold_ids.clone(),
             intentions: self.intentions.clone(),
             lifecycle: self.lifecycle.clone(),
             scenario_policy: self.scenario_policy.clone(),
@@ -907,10 +909,91 @@ impl Game {
     /// an older game. Existing entities keep their identity; newly created
     /// entities and work must not reuse identities from the abandoned branch.
     pub fn continue_identities(&mut self, later: &Game) {
-        self.reserve_identities(later.next_actor_id, later.next_item_id, later.next_door_id);
-        self.next_hold_id = self.next_hold_id.max(later.next_hold_id);
+        self.actor_ids.continue_from(&later.actor_ids);
+        self.item_ids.continue_from(&later.item_ids);
+        self.door_ids.continue_from(&later.door_ids);
+        self.hold_ids.continue_from(&later.hold_ids);
         self.continue_record_ids(later);
         self.continue_intention_ids(later);
+    }
+
+    /// The region whose namespace a new item at `location` is issued from:
+    /// its cell's, or its carrier's.
+    pub(crate) fn item_creation_region(
+        &self,
+        location: ItemLocation,
+    ) -> Result<RegionId, GameError> {
+        match location {
+            ItemLocation::Ground(at) => Ok(at.region),
+            ItemLocation::Carried(actor) => self
+                .known_actor_region(actor)
+                .ok_or(GameError::UnknownActor),
+        }
+    }
+    /// The identity the next item created at `location` receives.
+    pub(crate) fn next_item_at(&self, location: ItemLocation) -> Result<ItemId, GameError> {
+        let region = self.item_creation_region(location)?;
+        self.item_ids.next(region).map(ItemId)
+    }
+
+    /// Leave only `remaining` item identities in every loaded region, for
+    /// capacity tests.
+    pub fn leave_item_identities(&mut self, remaining: u64) {
+        let regions: Vec<_> = self.world.loaded_regions().collect();
+        for region in regions {
+            self.item_ids.leave(region, remaining);
+        }
+    }
+    /// Leave only `remaining` actor identities in every loaded region.
+    pub fn leave_actor_identities(&mut self, remaining: u64) {
+        let regions: Vec<_> = self.world.loaded_regions().collect();
+        for region in regions {
+            self.actor_ids.leave(region, remaining);
+        }
+    }
+    /// The next identity of each kind in the setup namespace: the small
+    /// numbers scenario setup and host placement allocate.
+    #[cfg(test)]
+    pub(crate) fn next_setup_item_id(&self) -> u64 {
+        self.item_ids.next(identity::SETUP).unwrap_or(u64::MAX)
+    }
+    #[cfg(test)]
+    pub(crate) fn next_setup_actor_id(&self) -> u64 {
+        self.actor_ids.next(identity::SETUP).unwrap_or(u64::MAX)
+    }
+    #[cfg(test)]
+    pub(crate) fn next_setup_door_id(&self) -> u64 {
+        self.door_ids.next(identity::SETUP).unwrap_or(u64::MAX)
+    }
+    /// The next identity of each kind created during play in `region`.
+    #[cfg(test)]
+    pub(crate) fn next_runtime_item_id(&self, region: u64) -> u64 {
+        self.item_ids.next(RegionId(region)).unwrap_or(u64::MAX)
+    }
+    #[cfg(test)]
+    pub(crate) fn next_runtime_actor_id(&self, region: u64) -> u64 {
+        self.actor_ids.next(RegionId(region)).unwrap_or(u64::MAX)
+    }
+    /// Exhaust item identities in every loaded region, for exhaustion tests.
+    #[cfg(test)]
+    pub(crate) fn exhaust_item_identities(&mut self) {
+        self.leave_item_identities(0);
+    }
+    /// Whether `id` was ever issued to an actor, alive, dead or removed.
+    pub fn actor_issued(&self, id: ActorId) -> bool {
+        self.actor_ids.issued(id.0)
+    }
+    /// Whether `id` was ever issued to an item.
+    pub fn item_issued(&self, id: ItemId) -> bool {
+        self.item_ids.issued(id.0)
+    }
+    /// Whether `id` was ever issued to a door.
+    pub fn door_issued(&self, id: u64) -> bool {
+        self.door_ids.issued(id)
+    }
+    /// Whether `id` was ever issued to a hold.
+    pub fn hold_issued(&self, id: linked_hold::HoldId) -> bool {
+        self.hold_ids.issued(id.0)
     }
 
     pub fn spawn_authored_actor(
@@ -919,18 +1002,10 @@ impl Game {
         at: Location,
         ticks: NonZeroU64,
     ) -> Result<ActorId, GameError> {
-        if id == 0 || id == u64::MAX || self.actors.contains_key(&ActorId(id)) {
+        if !identity::IdentitySpace::representable(id) || self.actors.contains_key(&ActorId(id)) {
             return Err(GameError::IdentityExhausted);
         }
-        let next = self.next_actor_id;
-        self.next_actor_id = id;
-        let result = self.spawn_actor(at, ticks);
-        self.next_actor_id = if result.is_ok() {
-            self.next_actor_id.max(next)
-        } else {
-            next
-        };
-        result
+        self.insert_actor(ActorId(id), at, ticks)
     }
     pub fn place_authored_item(
         &mut self,
@@ -940,20 +1015,13 @@ impl Game {
         name: String,
         owner: Option<ActorId>,
     ) -> Result<ItemId, GameError> {
-        if id == 0 || id == u64::MAX || self.items.contains_key(&ItemId(id)) {
+        if !identity::IdentitySpace::representable(id) || self.items.contains_key(&ItemId(id)) {
             return Err(GameError::IdentityExhausted);
         }
         if owner.is_some_and(|a| !self.actors.contains_key(&a)) {
             return Err(GameError::UnknownActor);
         }
-        let next = self.next_item_id;
-        self.next_item_id = id;
-        let result = self.place_item(at, identity, name);
-        self.next_item_id = if result.is_ok() {
-            self.next_item_id.max(next)
-        } else {
-            next
-        };
+        let result = self.insert_item(ItemId(id), at, identity, name);
         if let (Ok(item), Some(actor)) = (&result, owner) {
             self.items
                 .edit(*item, |item| item.location = ItemLocation::Carried(actor))
@@ -968,18 +1036,10 @@ impl Game {
         open: bool,
         height: u8,
     ) -> Result<u64, GameError> {
-        if id == 0 || id == u64::MAX || self.world.door_location(id).is_some() {
+        if !identity::IdentitySpace::representable(id) || self.world.door_location(id).is_some() {
             return Err(GameError::IdentityExhausted);
         }
-        let next = self.next_door_id;
-        self.next_door_id = id;
-        let result = self.place_door(at, open, height);
-        self.next_door_id = if result.is_ok() {
-            self.next_door_id.max(next)
-        } else {
-            next
-        };
-        result
+        self.insert_door(id, at, open, height)
     }
     /// Add immutable concealment to an already placed physical door.
     pub fn conceal_door(
@@ -1039,10 +1099,10 @@ impl Game {
             tick: 0,
             actors: actor_store::ActorStore::default(),
             items: item_store::ItemStore::default(),
-            next_actor_id: 1,
-            next_item_id: 1,
-            next_door_id: 1,
-            next_hold_id: 1,
+            actor_ids: Default::default(),
+            item_ids: Default::default(),
+            door_ids: Default::default(),
+            hold_ids: Default::default(),
             intentions: Shared::default(),
             lifecycle: streaming::Lifecycle::default(),
             scenario_policy: floor_activation::ScenarioPolicy::default(),
@@ -1081,11 +1141,47 @@ impl Game {
         if self.occupied(location) {
             return Err(GameError::Occupied);
         }
-        let next = self
-            .next_actor_id
-            .checked_add(1)
-            .ok_or(GameError::IdentityExhausted)?;
-        let id = ActorId(self.next_actor_id);
+        let id = ActorId(self.actor_ids.next(identity::SETUP)?);
+        self.insert_actor(id, location, turn_ticks)
+    }
+
+    /// Spawn an actor during play, with an identity from the namespace of
+    /// the region it appears in. [`Game::spawn_actor`] is for scenario setup.
+    pub fn spawn_actor_in_region(
+        &mut self,
+        location: Location,
+        turn_ticks: NonZeroU64,
+    ) -> Result<ActorId, GameError> {
+        let id = self.birth_identity(location)?;
+        self.insert_actor(id, location, turn_ticks)
+    }
+
+    /// The identity an actor born at `location` receives, once the location
+    /// is checked: a bad location is reported as such, not as exhaustion.
+    pub(crate) fn birth_identity(&self, location: Location) -> Result<ActorId, GameError> {
+        if !self.world.walkable(location) {
+            return Err(GameError::InvalidLocation);
+        }
+        if self.occupied(location) {
+            return Err(GameError::Occupied);
+        }
+        self.actor_ids.next(location.region).map(ActorId)
+    }
+
+    /// Spawn an actor with identity `id`, which is then issued.
+    fn insert_actor(
+        &mut self,
+        id: ActorId,
+        location: Location,
+        turn_ticks: NonZeroU64,
+    ) -> Result<ActorId, GameError> {
+        if !self.world.walkable(location) {
+            return Err(GameError::InvalidLocation);
+        }
+        if self.occupied(location) {
+            return Err(GameError::Occupied);
+        }
+        self.actor_ids.reserve(id.0)?;
         self.actors.insert(
             id,
             Actor {
@@ -1124,7 +1220,6 @@ impl Game {
                 substance: Default::default(),
             },
         );
-        self.next_actor_id = next;
         self.sync_actor_lifecycle(id)?;
         Ok(id)
     }
@@ -1139,11 +1234,38 @@ impl Game {
         if !self.world.walkable(location) {
             return Err(GameError::InvalidLocation);
         }
-        let next = self
-            .next_item_id
-            .checked_add(1)
-            .ok_or(GameError::IdentityExhausted)?;
-        let id = ItemId(self.next_item_id);
+        let id = ItemId(self.item_ids.next(identity::SETUP)?);
+        self.insert_item(id, location, identity, name)
+    }
+
+    /// Place an ordinary item during play, with an identity from the
+    /// namespace of the region it appears in. [`Game::place_item`] is for
+    /// scenario setup.
+    pub fn place_item_in_region(
+        &mut self,
+        location: Location,
+        identity: ItemIdentity,
+        name: String,
+    ) -> Result<ItemId, GameError> {
+        if !self.world.walkable(location) {
+            return Err(GameError::InvalidLocation);
+        }
+        let id = ItemId(self.item_ids.next(location.region)?);
+        self.insert_item(id, location, identity, name)
+    }
+
+    /// Place an ordinary item with identity `id`, which is then issued.
+    fn insert_item(
+        &mut self,
+        id: ItemId,
+        location: Location,
+        identity: ItemIdentity,
+        name: String,
+    ) -> Result<ItemId, GameError> {
+        if !self.world.walkable(location) {
+            return Err(GameError::InvalidLocation);
+        }
+        self.item_ids.reserve(id.0)?;
         self.items.insert(
             id,
             Item {
@@ -1162,7 +1284,6 @@ impl Game {
                 location: ItemLocation::Ground(location),
             },
         );
-        self.next_item_id = next;
         Ok(id)
     }
 
@@ -1184,14 +1305,21 @@ impl Game {
         open: bool,
         height: u8,
     ) -> Result<u64, GameError> {
+        let id = self.door_ids.next(identity::SETUP)?;
+        self.insert_door(id, location, open, height)
+    }
+
+    /// Author a door with identity `id`, which is then issued.
+    fn insert_door(
+        &mut self,
+        id: u64,
+        location: Location,
+        open: bool,
+        height: u8,
+    ) -> Result<u64, GameError> {
         if !open && self.door_obstructed(location, height) {
             return Err(GameError::InvalidLocation);
         }
-        let next = self
-            .next_door_id
-            .checked_add(1)
-            .ok_or(GameError::IdentityExhausted)?;
-        let id = self.next_door_id;
         let affected = self.hold_geometry_candidates((0..i32::from(height)).filter_map(|offset| {
             location.position.z.checked_add(offset).map(|z| Location {
                 position: Position {
@@ -1206,7 +1334,7 @@ impl Game {
                 .world
                 .place_door(location, id, open, height)
                 .map_err(|_| GameError::InvalidLocation)?;
-            candidate.next_door_id = next;
+            candidate.door_ids.reserve(id)?;
             candidate.reconcile_holds_for_actors(affected)?;
             Ok(id)
         })

@@ -364,6 +364,7 @@ impl ActorStore {
         self.entries.keys()
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
     }

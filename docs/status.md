@@ -22,10 +22,13 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **94**, save format **100**, scenario format **38**,
+**Current formats:** protocol **94**, save format **101**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 100 keys
-rules randomness by owner: each actor, region and the world draws from its own
+Unsupported identities are rejected rather than migrated. Save format 101 keys
+rules randomness by owner and allocates actor, item, door and hold identities
+from the creating region (see
+[structured identities](architecture/simulation.md#structured-identities)).
+For randomness, each actor, region and the world draws from its own
 stream derived from the game seed, so one actor's rolls no longer depend on
 how many other actors rolled first. The same seed therefore produces different
 rolls than in format 99. Finish existing format-99 games with the

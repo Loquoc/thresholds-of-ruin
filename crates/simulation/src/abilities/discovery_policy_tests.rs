@@ -184,7 +184,7 @@ fn frozen_item_plans_cannot_smuggle_unsupported_discernible_policy() {
         assert!(spec.valid(), "valid positive item fixture for kind {kind}");
         let item = game
             .place_item_stack(
-                game.next_item_id,
+                game.next_setup_item_id(),
                 game.actors[&actor].location,
                 Some(actor),
                 1,

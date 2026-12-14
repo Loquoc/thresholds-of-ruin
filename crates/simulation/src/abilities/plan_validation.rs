@@ -450,7 +450,7 @@ impl Game {
                 && match &ray.supplies {
                     crate::supplies::SupplySelection::Carried => true,
                     crate::supplies::SupplySelection::Explicit { items } => {
-                        items.iter().all(|row| row.item.0 < self.next_item_id)
+                        items.iter().all(|row| self.item_issued(row.item))
                     }
                 };
         }
@@ -461,7 +461,7 @@ impl Game {
             return match &plan.supplies {
                 crate::supplies::SupplySelection::Carried => true,
                 crate::supplies::SupplySelection::Explicit { items } => {
-                    items.iter().all(|row| row.item.0 < self.next_item_id)
+                    items.iter().all(|row| self.item_issued(row.item))
                 }
             };
         }
@@ -475,7 +475,7 @@ impl Game {
         }
         if ability
             .initial_hold
-            .is_some_and(|hold| hold.0 >= self.next_hold_id)
+            .is_some_and(|hold| !self.hold_issued(hold))
         {
             return false;
         }
@@ -487,7 +487,7 @@ impl Game {
         if let crate::supplies::SupplySelection::Explicit { items } = &ability.supplies {
             // Historical sources may be deleted after Spend, but their IDs must
             // still have been issued. No live source lookup or payment history.
-            if items.iter().any(|row| row.item.0 >= self.next_item_id) {
+            if items.iter().any(|row| !self.item_issued(row.item)) {
                 return false;
             }
         }
@@ -529,7 +529,7 @@ impl Game {
                             })
                     })
             }
-            Some(StrikeOrigin::Weapon { item: ItemId(item) }) => *item < self.next_item_id,
+            Some(StrikeOrigin::Weapon { item }) => self.item_issued(*item),
             Some(StrikeOrigin::Ability { .. }) => true,
             None => false,
         }

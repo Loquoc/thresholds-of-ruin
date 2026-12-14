@@ -70,7 +70,7 @@ fn room_gold_has_distinct_once_only_chance_placement_and_absent_outcomes() {
         assert_eq!(outcomes.len(), rooms.len());
         if let Some(outcome) = outcomes.first() {
             match (&outcome.result, chance, blocked) {
-                (RoomResult::ChanceMiss, [0, 1], _) => assert_eq!(game.next_item_id, 1),
+                (RoomResult::ChanceMiss, [0, 1], _) => assert_eq!(game.next_runtime_item_id(1), runtime(1, 1)),
                 (
                     RoomResult::Attempt {
                         decision:
@@ -81,7 +81,7 @@ fn room_gold_has_distinct_once_only_chance_placement_and_absent_outcomes() {
                     },
                     _,
                     true,
-                ) => assert_eq!(game.next_item_id, 1),
+                ) => assert_eq!(game.next_runtime_item_id(1), runtime(1, 1)),
                 (
                     RoomResult::Attempt {
                         decision:
@@ -215,11 +215,11 @@ fn room_gold_deep_quantities_and_receipts_survive_consumption_and_restore() {
             .insert(prepared.scope.clone(), Shared::new(prepared));
         game.activate_initial_floor().unwrap();
         let record = game.activations_since(0).unwrap().remove(0);
-        let amount = game.items[&ItemId(1)].quantity;
+        let amount = game.items[&STOCK].quantity;
         let range = quantity.resolve(Some(u32::MAX)).unwrap();
         assert!((range.minimum..=range.maximum).contains(&amount));
         game.items
-            .edit(ItemId(1), |item| item.quantity = 1)
+            .edit(STOCK, |item| item.quantity = 1)
             .unwrap();
         game.validate_activation_record(&record).unwrap();
         let mut forged = record.clone();
@@ -313,7 +313,7 @@ fn contextual_birth_purse_is_finite_at_birth_and_drops_without_resampling() {
         prepared.depth = depth;
         game.register_activation_scope(prepared).unwrap();
         game.activate_initial_floor().unwrap();
-        let amount = game.items[&ItemId(1)].quantity;
+        let amount = game.items[&STOCK].quantity;
         assert!((2..=51 + 10 * u64::from(depth)).contains(&amount));
         let birth = game.activations_since(0).unwrap().remove(0);
         let damage = crate::damage::DamageSpec::new(
@@ -325,16 +325,16 @@ fn contextual_birth_purse_is_finite_at_birth_and_drops_without_resampling() {
             None,
         )
         .unwrap();
-        game.apply_damage(ActorId(2), &damage).unwrap();
+        game.apply_damage(CARRIER, &damage).unwrap();
         // Complete the private damage fixture's outer publication before
         // measuring an already-committed floor activation's idempotence.
         game.seal_participant_events().unwrap();
         assert!(game.event_receipts_valid());
         assert_eq!(
-            game.items[&ItemId(1)].location,
+            game.items[&STOCK].location,
             ItemLocation::Ground(at(1, 2, 1))
         );
-        assert_eq!(game.items[&ItemId(1)].quantity, amount);
+        assert_eq!(game.items[&STOCK].quantity, amount);
         game.validate_activation_record(&birth).unwrap();
         let before = game.clone();
         game.activate_initial_floor().unwrap();

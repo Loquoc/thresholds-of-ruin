@@ -182,16 +182,16 @@ impl Game {
         Ok(Plan::Escape(tor_world::Shared::new(plan)))
     }
     pub(crate) fn escape_plan_source_valid(&self, plan: &EscapePlan) -> bool {
-        plan.hold.0 < self.next_hold_id
-            && plan.actor.0 < self.next_actor_id
-            && plan.holder.0 < self.next_actor_id
+        self.hold_issued(plan.hold)
+            && self.actor_issued(plan.actor)
+            && self.actor_issued(plan.holder)
             && self
                 .linked_hold(plan.actor, plan.hold)
                 .is_none_or(|link| link.holder == plan.holder && link.policy == plan.policy)
             && plan
                 .tokens
                 .iter()
-                .all(|claim| claim.reservation.source.0 < self.next_actor_id)
+                .all(|claim| self.actor_issued(claim.reservation.source))
     }
     pub(crate) fn escape_plan_available(&self, plan: &EscapePlan) -> bool {
         !self.actor_frozen(plan.actor)
@@ -648,7 +648,8 @@ mod tests {
         )
         .is_err());
         let mut forged = (*plan).clone();
-        forged.hold = HoldId(game.next_hold_id);
+        let region = game.known_actor_region(forged.holder).unwrap();
+        forged.hold = HoldId(game.hold_ids.next(region).unwrap());
         assert!(!game.escape_plan_source_valid(&forged));
         let event = serde_json::json!({"EscapeResolved":{"actor":1,"hold":first.0,"success":true}});
         assert!(serde_json::from_value::<crate::combat::CombatEvent>(event).is_err());

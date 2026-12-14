@@ -78,6 +78,40 @@ continue one stream rather than repeating a roll. `scripts/rules_draws.py` is an
 independent oracle for process tests. Script runtime randomness is separate and
 not yet keyed.
 
+### Structured identities
+
+Actor, item, door and hold identities are `(namespace << 32) | sequence`, and
+sequence 0 is never issued. Namespace 0 belongs to scenario setup: authored
+identities, setup placement (`spawn_actor`, `place_item`, `place_door`) and a
+selected character's starting kit. Region `r` owns namespace `r`. Each kind
+keeps one counter per namespace (`identity::IdentitySpace`), so creating an
+entity in one region never moves another region's counter. An identity was
+issued exactly when its sequence is below its namespace's counter; validation
+asks that question instead of comparing with one game-wide next value.
+
+The first 1024 sequences of a region's namespace belong to content generated
+with the region: generated actors, items and doors take them in order. They
+count as issued before the region is built, so unbuilt regions need no
+reservations. Creation during play starts after them, in the region where the
+new entity starts: a birth's region, a dying actor's region for its remains,
+the source or destination for a split stack, the holder's region for a hold,
+and the target cell's region for trap ammunition, wizard spawns and placement,
+and script `ctx:place_item`.
+An audit can therefore check a recorded population birth, named spawn or
+retrieval item by its identity and placement alone: it must be in the
+placement region's namespace and after the generated block.
+
+The scheduler still breaks readiness ties by actor identity. Setup actors
+therefore come first, then each region's actors in creation order, lowest
+region first. Creation in one region never reorders another region's actors.
+
+Packages author identities only in the setup namespace, below 2^32, so one
+ceiling per kind reserves them all. Regions numbered 2^32 or above have no
+namespace and cannot create entities. Saves store each kind's counters for the
+namespaces that have moved; rewind keeps the highest counter of each namespace
+from the abandoned future. Script identities are strings such as `actor:12`, so
+they keep all 64 bits.
+
 ## Actions and atomicity
 
 Human, autonomous and travel requests admit bounded intentions to a simulation-owned

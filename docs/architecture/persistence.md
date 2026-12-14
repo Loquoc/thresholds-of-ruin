@@ -257,9 +257,10 @@ Recovery also compares immutable population profiles, selected-character policy,
 seed and prepared scope geometry against pinned compiled package inputs. Original
 scope geometry is checked independently of later mutable terrain changes and
 reused across retained boundary validation. Every historical population origin
-must be above the package's authored identity reservations, including omitted
-character presets, and outside the selected starting kit's item range. These
-compiler-derived lower bounds complement the retained allocation high-water
+must be in its placement region's
+[identity namespace](simulation.md#structured-identities), after the region's
+generated block, so it can't alias an authored, starting-kit or generated
+identity. This structural check complements the retained allocation high-water
 marks without requiring a historical entity to remain alive or owned.
 The audit also rejects population identities that alias explicit actor/item
 births in retained wizard results, including across abandoned branches. Transfer
@@ -420,7 +421,8 @@ This preserves historical changes and deletions rather than merging knowledge
 from different rewind boundaries. Item specs, quantities, character identity
 knowledge, and allocation counters are included. Rewind restores entity state
 while retaining the highest actor, item, door, record and intention counters
-from the abandoned future. Existing entities keep their identities; new entities
+from the abandoned future; actor, item, door and hold counters are kept per
+[identity namespace](simulation.md#structured-identities). Existing entities keep their identities; new entities
 and work cannot reuse them. Checkpoints preserve these counters through restart.
 World geometry is shared independently of door state, so opening
 a door does not duplicate the entire dungeon. Runtime control leases, client-held map memory and active travel

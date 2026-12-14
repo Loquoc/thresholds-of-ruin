@@ -25,13 +25,15 @@ impl Engine {
 }
 
 const OWNER: u64 = 1;
-const DETECTOR: u64 = 2;
-const PHANTOM: u64 = 3;
-const XEROC: u64 = 4;
-const VICTIM: u64 = 5;
+// Creatures born in region one take that region's identities.
+const DETECTOR: u64 = (1 << 32) | (tor_simulation::identity::GENERATED + 1);
+const PHANTOM: u64 = DETECTOR + 1;
 // Immediate neighbors remain loaded even with zero radii. This member is beyond
 // both the local sight closure and the ordinary neighbor pins of region one.
 const DISTANT: u64 = 5;
+// Creatures born in the distant region take that region's identities.
+const XEROC: u64 = (DISTANT << 32) | (tor_simulation::identity::GENERATED + 1);
+const VICTIM: u64 = XEROC + 1;
 
 fn scenario() -> Scenario {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue-exploration");

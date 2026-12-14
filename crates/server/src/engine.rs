@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 100;
+pub(crate) const ARCHIVE_VERSION: u32 = 101;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -6552,8 +6552,9 @@ impl Candidate {
         {
             return Err(invalid());
         }
+        // Created during play, so it takes the region's identities.
         self.game
-            .place_item(adapt::location(*position), identity, name.into())
+            .place_item_in_region(adapt::location(*position), identity, name.into())
             .map_err(|_| invalid())
     }
 
@@ -6909,9 +6910,10 @@ impl Candidate {
                 turn_ticks,
             } => {
                 let duration = NonZeroU64::new(*turn_ticks).ok_or_else(invalid)?;
+                // Created during play, so it takes the region's identities.
                 let actor = self
                     .game
-                    .spawn_actor(adapt::location(*position), duration)
+                    .spawn_actor_in_region(adapt::location(*position), duration)
                     .map_err(|_| invalid())?;
 
                 WizardResult::ActorSpawned {

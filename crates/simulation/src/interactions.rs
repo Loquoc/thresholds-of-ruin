@@ -983,9 +983,8 @@ impl Game {
                 .set_equipment_in_context(sources, context)
                 .map_err(GameError::Creature)?;
             if change.died {
-                self.next_item_id
-                    .checked_add(1)
-                    .ok_or(GameError::IdentityExhausted)?;
+                // The actor's remains are the next item where it stands.
+                self.next_item_at(ItemLocation::Carried(actor))?;
             }
         }
         outcome.state.equipment = equipment;
@@ -1116,9 +1115,7 @@ impl Game {
                     // The captured target/occupant profiles prove the capacity
                     // of ONE unit without weakening persisted equipment shape.
                     self.capture_carried_weapon_allocation(actor, item, slot)?;
-                    self.next_item_id
-                        .checked_add(1)
-                        .ok_or(GameError::IdentityExhausted)?;
+                    self.next_item_at(ItemLocation::Carried(actor))?;
                 }
                 // Quickdraw is canonical zero-time work. Do not scale or bound
                 // the unused ordinary equip duration before applying that trait.

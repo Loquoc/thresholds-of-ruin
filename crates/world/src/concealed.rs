@@ -720,11 +720,11 @@ mod tests {
             if open {
                 world.open_trapdoor(from).unwrap();
             }
-            assert!(world.checkpoint_valid(1));
+            assert!(world.checkpoint_valid(&|id| id < 1));
             let encoded = serde_json::to_value(&world).unwrap();
             let decoded: World = serde_json::from_value(encoded.clone()).unwrap();
             assert_eq!(decoded, world);
-            assert!(decoded.checkpoint_valid(1));
+            assert!(decoded.checkpoint_valid(&|id| id < 1));
             let mut invalid = encoded;
             let destination = &mut invalid["traps"][0][4]["kind"]["destination"];
             assert_eq!(
@@ -775,7 +775,7 @@ mod tests {
         assert_eq!(world.physics_neighbor(to, Direction::Up), Some((from, 0)));
         assert!(!world.is_stair(from, Direction::Down));
         assert!(!world.is_stair(to, Direction::Up));
-        assert!(world.checkpoint_valid(1));
+        assert!(world.checkpoint_valid(&|id| id < 1));
         assert!(world.historical_checkpoint_valid());
         let original = world.clone();
         let source = world.detach_region(from.region).unwrap();
@@ -784,7 +784,7 @@ mod tests {
         world.attach_region(target).unwrap();
         world.attach_region(source).unwrap();
         assert_eq!(world, original);
-        assert!(world.checkpoint_valid(1));
+        assert!(world.checkpoint_valid(&|id| id < 1));
         assert!(world.historical_checkpoint_valid());
     }
     #[test]

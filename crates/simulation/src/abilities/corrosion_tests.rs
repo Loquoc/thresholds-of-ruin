@@ -382,7 +382,7 @@ fn corrosion_owned_plan_amount_and_item_state_are_strict() {
 #[test]
 fn later_lifecycle_failure_rolls_back_corrosion_sheet_rng_and_paid_action() {
     let mut game = fixture_with_tail(Some(armor()), 1, true);
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     let rng = game.draws.clone();
     let hold = game.preparation(ActorId(1)).unwrap().hold.unwrap();
@@ -405,7 +405,7 @@ fn later_lifecycle_failure_rolls_back_corrosion_sheet_rng_and_paid_action() {
     assert_eq!(game, before);
     assert_eq!(game.draws.clone(), rng);
     let mut legal = before;
-    legal.next_item_id = 22;
+    legal.item_ids = crate::identity::IdentitySpace::from_counters([(0, 22)].into()).unwrap();
     legal
         .with_recovery_transition(true, |candidate| {
             candidate.tick = 10;

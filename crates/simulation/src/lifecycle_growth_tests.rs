@@ -394,7 +394,7 @@ fn late_corpse_allocation_failure_rolls_back_fatal_damage_and_xp() {
         .unwrap();
     game.configure_rogue_accounting(ActorId(1), crate::run_policy::test_dungeon_span())
         .unwrap();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     assert_eq!(
         game.apply(fatal(ActorId(1), ActorId(2))),
@@ -597,7 +597,7 @@ fn disabled_corpses_leave_no_body_item_but_still_kill_and_award() {
         corpses: false,
         ..Default::default()
     });
-    let next = game.next_item_id;
+    let next = game.item_ids.clone();
     let before = game
         .creature(ActorId(1))
         .unwrap()
@@ -609,7 +609,7 @@ fn disabled_corpses_leave_no_body_item_but_still_kill_and_award() {
         .items
         .iter()
         .all(|(_, item)| item.spec.class != crate::ItemClass::Corpse));
-    assert_eq!(game.next_item_id, next, "no item identity is allocated");
+    assert_eq!(game.item_ids, next, "no item identity is allocated");
     assert!(
         game.creature(ActorId(1))
             .unwrap()

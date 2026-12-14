@@ -1204,7 +1204,7 @@ fn reject_unissued_paid_source(offset: u64) {
     let mut shared = tor_simulation::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
     let mut value = serde_json::to_value((snapshot, shared)).unwrap();
-    let next = value[0]["next_item_id"].as_u64().unwrap();
+    let next = value[0]["item_ids"]["0"].as_u64().unwrap();
     let actors = value[0]["actors"].as_u64().unwrap() as usize;
     crate::checkpoint_fixture::actor_mut(&mut value[1], actors, &actor.0.to_string())["pending"]
         ["plan"]["supplies"]["items"][0]["item"] = json!(next + offset);

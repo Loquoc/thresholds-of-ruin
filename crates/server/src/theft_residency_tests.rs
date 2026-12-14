@@ -3,11 +3,12 @@
 use super::*;
 use tor_simulation::{content_ids::AbilityId, RegionState, RegionTransition};
 
-const SENTINEL: u64 = 2;
-const THIEF: u64 = 3;
-const BLOCKER: u64 = 4;
 // Beyond both sight-activated regions and their ordinary neighbor load pins.
 const DISTANT_MEMBER: u64 = 5;
+// Wizard spawns take the identities of the regions they appear in.
+const SENTINEL: u64 = (DISTANT_MEMBER << 32) | (tor_simulation::identity::GENERATED + 1);
+const THIEF: u64 = (1 << 32) | (tor_simulation::identity::GENERATED + 1);
+const BLOCKER: u64 = THIEF + 1;
 
 fn scenario() -> Scenario {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue-exploration");

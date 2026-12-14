@@ -332,7 +332,10 @@ mod tests {
                 // Reusing the reserved fresh ID without advancing the allocator
                 // must still be detected by the exact destination witness.
                 let forged = game.items[&ItemId(10)].clone();
-                game.items.insert(ItemId(game.next_item_id), forged);
+                let fresh = game
+                    .next_item_at(ItemLocation::Carried(ActorId(1)))
+                    .unwrap();
+                game.items.insert(fresh, forged);
             }
             let before = game.clone();
             assert_eq!(

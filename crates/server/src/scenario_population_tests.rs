@@ -956,6 +956,10 @@ fn omitted_character_namespace_is_reserved_before_dynamic_population() {
 }
 
 fn item_reservation_package(item_id: u64) -> Package {
+    try_item_reservation_package(item_id).unwrap()
+}
+
+fn try_item_reservation_package(item_id: u64) -> Result<Package, Failure> {
     let package = changed(&fixture(), |value| {
         value["characters"][0]["loadout"] = json!([
             {"archetype":"marker","quantity":1},
@@ -981,7 +985,6 @@ fn item_reservation_package(item_id: u64) -> Package {
         &package.rules_source,
         package.scripts.clone(),
     )
-    .unwrap()
 }
 
 #[test]
@@ -996,16 +999,38 @@ fn population_item_floor_includes_authored_reservations_and_selected_kit() {
     };
     let runtime::PlacementDecision::Placed {
         entity: runtime::PopulationEntity::Item { id, .. },
+        location,
         ..
     } = &attempts[0]
     else {
         panic!("fixture must place a population item");
     };
     assert_eq!(
-        id.0, 103,
-        "population starts immediately after both kit rows"
+        id.0,
+        (location.region.0 << 32) | (tor_simulation::identity::GENERATED + 1),
+        "population takes its region's first runtime identity"
     );
-    for reserved in [0, 100, 101, 102] {
+    let region = location.region;
+    // Authored items and the selected kit stay in the setup namespace; the
+    // region's generated block and other regions are never population origins.
+    let generated = tor_simulation::identity::IdentitySpace::generated(region, 0).unwrap();
+    let elsewhere = id.0 + (1 << 32);
+    let first_open = id.0 + 1;
+    {
+        let runtime::StageResult::Evaluated { attempts, .. } = &mut record.decisions[0].result
+        else {
+            unreachable!();
+        };
+        let runtime::PlacementDecision::Placed { entity, .. } = &mut attempts[0] else {
+            unreachable!();
+        };
+        *entity = runtime::PopulationEntity::Item {
+            id: tor_simulation::ItemId(first_open),
+            quantity: 1,
+        };
+        assert!(configuration.valid_record(&record));
+    }
+    for reserved in [0, 100, 101, 102, 103, generated, elsewhere] {
         let runtime::StageResult::Evaluated { attempts, .. } = &mut record.decisions[0].result
         else {
             unreachable!();
@@ -1019,18 +1044,15 @@ fn population_item_floor_includes_authored_reservations_and_selected_kit() {
         };
         assert!(
             !configuration.valid_record(&record),
-            "authored or selected-kit identity {reserved} is not a population origin"
+            "authored, kit, generated or foreign identity {reserved} is not a population origin"
         );
     }
 }
 
 #[test]
 fn carried_stock_nested_birth_rejects_authored_and_selected_kit_identity_aliases() {
-    let package = item_reservation_package(100);
-    let game = package.build(42, false).unwrap();
-    let mut record = game.activations_since(0).unwrap().remove(0);
-    let configuration = package.population_configuration(42).unwrap();
-    for item in [103, 0, 100, 101, 102] {
+    use tor_simulation::identity::IdentitySpace;
+    fn place(record: &mut runtime::FloorActivationRecord, new: runtime::PopulationEntity) {
         let runtime::StageResult::Evaluated { attempts, .. } = &mut record.decisions[0].result
         else {
             unreachable!()
@@ -1038,41 +1060,73 @@ fn carried_stock_nested_birth_rejects_authored_and_selected_kit_identity_aliases
         let runtime::PlacementDecision::Placed { entity, .. } = &mut attempts[0] else {
             unreachable!()
         };
-        *entity = runtime::PopulationEntity::Actor {
-            id: tor_simulation::ActorId(configuration.actor_floor),
-            carried_loot: Some(runtime::CarriedLootDecision::Carried {
-                content: "marker".into(),
-                quantity: 1,
-                item: tor_simulation::ItemId(item),
-            }),
-        };
+        *entity = new;
+    }
+    let package = item_reservation_package(100);
+    let game = package.build(42, false).unwrap();
+    let mut record = game.activations_since(0).unwrap().remove(0);
+    let configuration = package.population_configuration(42).unwrap();
+    let runtime::StageResult::Evaluated { attempts, .. } = &record.decisions[0].result else {
+        unreachable!()
+    };
+    let runtime::PlacementDecision::Placed { location, .. } = &attempts[0] else {
+        unreachable!()
+    };
+    let region = location.region;
+    let born = (region.0 << tor_simulation::identity::SEQUENCE_BITS)
+        | (tor_simulation::identity::GENERATED + 1);
+    let generated = IdentitySpace::generated(region, 0).unwrap();
+    for (item, valid) in [
+        (born + 1, true),
+        (0, false),
+        (100, false),
+        (101, false),
+        (102, false),
+        (103, false),
+        (generated, false),
+    ] {
+        place(
+            &mut record,
+            runtime::PopulationEntity::Actor {
+                id: tor_simulation::ActorId(born),
+                carried_loot: Some(runtime::CarriedLootDecision::Carried {
+                    content: "marker".into(),
+                    quantity: 1,
+                    item: tor_simulation::ItemId(item),
+                }),
+            },
+        );
         assert_eq!(
             configuration.valid_record(&record),
-            item == 103,
-            "nested item {item} must obey the same historical reservation floor"
+            valid,
+            "nested item {item} must be born where its carrier is placed"
         );
     }
-    let runtime::StageResult::Evaluated { attempts, .. } = &mut record.decisions[0].result else {
-        unreachable!()
-    };
-    let runtime::PlacementDecision::Placed { entity, .. } = &mut attempts[0] else {
-        unreachable!()
-    };
-    *entity = runtime::PopulationEntity::Actor {
-        id: tor_simulation::ActorId(configuration.actor_floor - 1),
-        carried_loot: None,
-    };
-    assert!(
-        !configuration.valid_record(&record),
-        "ordinary actor floor remains enforced"
-    );
+    for actor in [1, generated] {
+        place(
+            &mut record,
+            runtime::PopulationEntity::Actor {
+                id: tor_simulation::ActorId(actor),
+                carried_loot: None,
+            },
+        );
+        assert!(
+            !configuration.valid_record(&record),
+            "actor {actor} is not born in the placement region"
+        );
+    }
 }
 
 #[test]
-fn population_item_floor_overflow_rejects_recovery_configuration() {
-    let package = item_reservation_package(u64::MAX - 1);
-    assert_eq!(package.index(42).unwrap().ceilings.1, u64::MAX);
-    assert!(package.population_configuration(42).is_err());
+fn authored_identities_must_stay_in_the_setup_namespace() {
+    let last = (1 << tor_simulation::identity::SEQUENCE_BITS) - 1;
+    let package = item_reservation_package(last);
+    package.check().unwrap();
+    assert_eq!(package.index(42).unwrap().ceilings.1, last + 1);
+    assert!(package.population_configuration(42).is_ok());
+    assert!(try_item_reservation_package(last + 1)
+        .and_then(|package| package.check())
+        .is_err());
 }
 
 #[test]

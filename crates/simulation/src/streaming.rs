@@ -1951,21 +1951,24 @@ impl Game {
                     || self.world.trap_location(*trap).is_some()
                     || directory.traps.contains_key(trap)
             });
-        let next = |ids: &mut dyn Iterator<Item = u64>, current: u64| {
-            ids.max().map_or(Some(current), |max| {
-                max.checked_add(1).map(|n| n.max(current))
-            })
-        };
-        let (Some(next_actor), Some(next_item), Some(next_door)) = (
-            next(
-                &mut identities.actors.iter().map(|a| a.0),
-                self.next_actor_id,
-            ),
-            next(&mut identities.items.iter().map(|i| i.0), self.next_item_id),
-            next(&mut identities.doors.iter().copied(), self.next_door_id),
-        ) else {
-            return Err(GameError::IdentityExhausted);
-        };
+        // Reserve in a copy, so nothing is reserved unless every identity is.
+        let (mut actors, mut items, mut doors) = (
+            self.actor_ids.clone(),
+            self.item_ids.clone(),
+            self.door_ids.clone(),
+        );
+        identities
+            .actors
+            .iter()
+            .try_for_each(|id| actors.reserve(id.0))?;
+        identities
+            .items
+            .iter()
+            .try_for_each(|id| items.reserve(id.0))?;
+        identities
+            .doors
+            .iter()
+            .try_for_each(|id| doors.reserve(*id))?;
         if taken {
             return Err(GameError::IdentityExhausted);
         }
@@ -1976,8 +1979,7 @@ impl Game {
         self.world = Shared::new(world);
         self.lifecycle.directory.insert(id, identities);
         self.lifecycle.unbuilt.insert(id);
-        (self.next_actor_id, self.next_item_id, self.next_door_id) =
-            (next_actor, next_item, next_door);
+        (self.actor_ids, self.item_ids, self.door_ids) = (actors, items, doors);
         Ok(())
     }
 
@@ -2056,10 +2058,8 @@ impl Game {
                 {
                     return Err(invalid);
                 }
-                if let Some(maximum) = wanted.doors.iter().next_back() {
-                    next.next_door_id = next
-                        .next_door_id
-                        .max(maximum.checked_add(1).ok_or(invalid)?);
+                for door in &wanted.doors {
+                    next.door_ids.reserve(*door).map_err(|_| invalid)?;
                 }
                 next.lifecycle.directory.remove_region(region);
                 next.lifecycle.directory.insert(region, wanted.clone());
@@ -2102,13 +2102,27 @@ impl Game {
             .map_err(|_| TransitionError::InvalidRecord(region))
     }
 
-    /// Allocate new actor, item and door identities from at least these, so
-    /// they never collide with identities a region source authored for
-    /// regions the game hasn't declared yet.
-    pub fn reserve_identities(&mut self, actors: u64, items: u64, doors: u64) {
-        self.next_actor_id = self.next_actor_id.max(actors);
-        self.next_item_id = self.next_item_id.max(items);
-        self.next_door_id = self.next_door_id.max(doors);
+    /// Issue every actor, item and door identity below these ceilings in
+    /// each ceiling's namespace, so new identities never collide with ones a
+    /// region source authored for regions the game hasn't declared yet. A
+    /// ceiling of 1 or less reserves nothing.
+    pub fn reserve_identities(
+        &mut self,
+        actors: u64,
+        items: u64,
+        doors: u64,
+    ) -> Result<(), GameError> {
+        let below = |ceiling: u64| ceiling.checked_sub(1).filter(|id| *id > 0);
+        let (mut actor_ids, mut item_ids, mut door_ids) = (
+            self.actor_ids.clone(),
+            self.item_ids.clone(),
+            self.door_ids.clone(),
+        );
+        below(actors).map_or(Ok(()), |id| actor_ids.reserve(id))?;
+        below(items).map_or(Ok(()), |id| item_ids.reserve(id))?;
+        below(doors).map_or(Ok(()), |id| door_ids.reserve(id))?;
+        (self.actor_ids, self.item_ids, self.door_ids) = (actor_ids, item_ids, door_ids);
+        Ok(())
     }
 
     /// Turn a loaded region of this game into a starting record for
@@ -2437,7 +2451,7 @@ impl Game {
                     .all(|map| map.checkpoint_valid(&self.world))
                 || !record.actors.values().all(|actor| {
                     actor.motion.active_fall.is_none_or(|fall| {
-                        fall.owner.0 < self.next_actor_id
+                        self.actor_issued(fall.owner)
                             && fall.episode < self.physics.next_fall_episode
                             && episodes.insert(fall.episode)
                     })
@@ -2494,14 +2508,15 @@ impl Game {
             && l.directory
                 .actors
                 .keys()
-                .all(|id| !self.actors.contains_key(id) && id.0 > 0 && id.0 < self.next_actor_id)
+                .all(|id| !self.actors.contains_key(id) && self.actor_issued(*id))
             && l.directory
                 .items
                 .keys()
-                .all(|id| !self.items.contains_key(id) && id.0 > 0 && id.0 < self.next_item_id)
-            && l.directory.doors.keys().all(|door| {
-                self.world.door_location(*door).is_none() && *door > 0 && *door < self.next_door_id
-            })
+                .all(|id| !self.items.contains_key(id) && self.item_issued(*id))
+            && l.directory
+                .doors
+                .keys()
+                .all(|door| self.world.door_location(*door).is_none() && self.door_issued(*door))
             && self.world.detached_regions().eq(l
                 .detached
                 .keys()
