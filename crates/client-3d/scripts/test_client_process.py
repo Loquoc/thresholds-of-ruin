@@ -2044,6 +2044,8 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(uploads["allocator_ms"]["max_ms"], report["pipeline_ms"]["assets"]["max_ms"])
         if check_shared:
             lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
+            skipped = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_mesh_reuse skipped_bytes=")]
+            self.assertGreater(sum(skipped), 0, "live rigs must share previously reduced mesh sources")
             reused = [line for line in lines if line.startswith("3d_sdf_reuse ")]
             self.assertTrue(any("projected=false" in line for line in reused),
                             "share unpainted surface nets across character appearances")

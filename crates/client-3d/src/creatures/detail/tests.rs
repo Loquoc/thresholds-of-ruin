@@ -84,8 +84,9 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
             vec![Candidate {
                 source: full.id(),
                 nodes: vec![id],
-                reduced,
+                geometry: Geometry::New(Box::new(reduced)),
             }],
+            &mut Sources::default(),
             &[(id, id)].into(),
             &[(full.id(), full.clone())].into(),
         );

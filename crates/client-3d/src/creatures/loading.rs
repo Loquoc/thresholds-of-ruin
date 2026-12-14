@@ -324,6 +324,7 @@ impl ModelLoading {
 
 struct Generator {
     library: PropLibrary,
+    sources: detail::Sources,
     meshes: Assets<Mesh>,
     maintenance: World,
 }
@@ -409,6 +410,7 @@ impl Generator {
             .expect("worker meshes");
         Self {
             library: PropLibrary::worker(materials),
+            sources: default(),
             meshes,
             maintenance: std::mem::take(app.world_mut()),
         }
@@ -431,7 +433,12 @@ impl Generator {
             .expect("collected worker meshes");
     }
 
+    #[cfg(test)]
     fn prepare(&mut self, look: &Look) -> Prepared {
+        self.prepare_with_detail(look, false)
+    }
+
+    fn prepare_with_detail(&mut self, look: &Look, reduce: bool) -> Prepared {
         let mut world = World::new();
         let root = world
             .spawn((Transform::default(), Visibility::default()))
@@ -459,9 +466,14 @@ impl Generator {
         );
         world.entity_mut(root).insert(rig);
         let models = self.library.prepared_models(&used);
-        let meshes = self.export_meshes(used, &models);
+        let detail = if reduce {
+            detail::prepare(&mut world, &self.meshes, &mut self.sources, &models)
+        } else {
+            Vec::new()
+        };
+        let meshes = self.export_meshes(used, &models, &detail);
         let prepared = Prepared {
-            detail: Vec::new(),
+            detail,
             world,
             root,
             meshes,
@@ -475,6 +487,7 @@ impl Generator {
         &mut self,
         mut used: HashSet<AssetId<Mesh>>,
         models: &[(String, crate::props::Model)],
+        detail: &[detail::Candidate],
     ) -> Vec<(AssetId<Mesh>, Mesh)> {
         // A cached model must travel with all of its sibling meshes. Private
         // deformations, on the other hand, leave the worker exactly once.
@@ -483,6 +496,20 @@ impl Generator {
             .flat_map(|(_, model)| model.parts.iter().map(|part| part.mesh.id()))
             .collect();
         used.extend(cached.iter().copied());
+        // A shared pair keeps the render library's model live, so import
+        // can resolve the original by key even if its last wearer leaves.
+        let mut reused_bytes = 0;
+        for id in detail.iter().filter_map(detail::Candidate::shared_source) {
+            used.remove(&id);
+            if crate::props::profile_builds() {
+                let mesh = self.meshes.get(id).expect("shared source");
+                reused_bytes += mesh.get_vertex_buffer_size()
+                    + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+            }
+        }
+        if reused_bytes > 0 {
+            eprintln!("3d_mesh_reuse skipped_bytes={reused_bytes}");
+        }
         used.into_iter()
             .map(|id| {
                 let mesh = if cached.contains(&id) {
@@ -497,7 +524,12 @@ impl Generator {
 }
 
 impl Prepared {
-    fn install(mut self, world: &mut World, parent: Entity) -> Rig {
+    fn install(
+        mut self,
+        world: &mut World,
+        parent: Entity,
+        detail_sources: &mut detail::Sources,
+    ) -> Rig {
         let meshes = world.resource_scope(|world, mut library: Mut<PropLibrary>| {
             library.import_prepared(
                 &mut world.resource_mut::<Assets<Mesh>>(),
@@ -580,7 +612,8 @@ impl Prepared {
             .take::<Rig>()
             .expect("prepared rig");
         rig.map_render_references(map, |h| meshes[&h.id()].clone());
-        rig.detail.install(world, self.detail, &entities, &meshes);
+        rig.detail
+            .install(world, self.detail, detail_sources, &entities, &meshes);
         rig
     }
 }
@@ -605,7 +638,9 @@ pub(crate) fn poll(world: &mut World) {
                         match finished.result {
                             Ok(prepared) => {
                                 installed_live = true;
-                                let rig = prepared.install(world, entity);
+                                let generator =
+                                    loading.generator.as_mut().expect("completed worker");
+                                let rig = prepared.install(world, entity, &mut generator.sources);
                                 let hand = rig.joint(J::HandR);
                                 world.entity_mut(egg).despawn();
                                 world
@@ -694,15 +729,7 @@ pub(crate) fn poll(world: &mut World) {
             loading.task = Some(pool.spawn(async move {
                 let mut generator = generator.unwrap_or_else(|| Generator::new(materials));
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut prepared = generator.prepare(&look);
-                    if reduce {
-                        prepared.detail = detail::prepare(
-                            &mut prepared.world,
-                            &prepared.meshes,
-                            &prepared.models,
-                        );
-                    }
-                    prepared
+                    generator.prepare_with_detail(&look, reduce)
                 }))
                 .map_err(|panic| {
                     panic

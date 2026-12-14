@@ -114,13 +114,38 @@ fn simplify(mesh: &Mesh) -> Option<Reduced> {
 pub(super) struct Candidate {
     source: AssetId<Mesh>,
     nodes: Vec<Entity>,
-    reduced: Reduced,
+    geometry: Geometry,
 }
+
+enum Geometry {
+    New(Box<Reduced>),
+    Shared(Arc<Pair>),
+}
+
+impl Candidate {
+    pub(super) fn shared_source(&self) -> Option<AssetId<Mesh>> {
+        matches!(self.geometry, Geometry::Shared(_)).then_some(self.source)
+    }
+
+    fn full_triangles(&self) -> usize {
+        match &self.geometry {
+            Geometry::New(reduced) => reduced.full_triangles,
+            Geometry::Shared(pair) => pair.full_triangles,
+        }
+    }
+}
+
+/// Indexed by generational IDs in one worker's asset collection. The worker
+/// cannot keep a retired rig alive. Only a job actually using a pair pins
+/// its full and reduced handles through installation.
+#[derive(Default)]
+pub(super) struct Sources(HashMap<AssetId<Mesh>, Weak<Pair>>);
 
 /// Run inside the existing generation job, before renderer extraction.
 pub(super) fn prepare(
     world: &mut World,
-    payloads: &[(AssetId<Mesh>, Mesh)],
+    meshes: &Assets<Mesh>,
+    sources: &mut Sources,
     models: &[(String, crate::props::Model)],
 ) -> Vec<Candidate> {
     let cached: HashSet<_> = models
@@ -140,17 +165,24 @@ pub(super) fn prepare(
             nodes.entry(mesh.0.id()).or_default().push(entity);
         }
     }
-    let mut candidates: Vec<_> = payloads
-        .iter()
-        .filter_map(|(id, mesh)| {
+    sources
+        .0
+        .retain(|id, pair| pair.strong_count() > 0 && meshes.contains(*id));
+    let mut candidates: Vec<_> = nodes
+        .into_iter()
+        .filter_map(|(source, nodes)| {
+            let geometry = match sources.0.get(&source).and_then(Weak::upgrade) {
+                Some(pair) => Geometry::Shared(pair),
+                None => Geometry::New(Box::new(simplify(meshes.get(source)?)?)),
+            };
             Some(Candidate {
-                source: *id,
-                nodes: nodes.remove(id)?,
-                reduced: simplify(mesh)?,
+                source,
+                nodes,
+                geometry,
             })
         })
         .collect();
-    candidates.sort_unstable_by_key(|c| std::cmp::Reverse(c.reduced.full_triangles));
+    candidates.sort_unstable_by_key(|c| std::cmp::Reverse(c.full_triangles()));
     candidates
 }
 
@@ -178,6 +210,7 @@ impl Levels {
         &mut self,
         world: &mut World,
         candidates: Vec<Candidate>,
+        sources: &mut Sources,
         entities: &std::collections::HashMap<Entity, Entity>,
         meshes: &std::collections::HashMap<AssetId<Mesh>, Handle<Mesh>>,
     ) {
@@ -198,27 +231,36 @@ impl Levels {
             for Candidate {
                 source,
                 nodes,
-                reduced,
+                geometry,
             } in candidates
             {
                 let full = &meshes[&source];
-                let pair = if let Some(pair) = registry.0.get(&full.id()).and_then(Weak::upgrade) {
-                    pair
-                } else {
-                    if reduced.bytes > remaining {
-                        continue;
+                let pair = match geometry {
+                    Geometry::Shared(pair) => {
+                        debug_assert_eq!(pair.full.id(), full.id());
+                        pair
                     }
-                    remaining -= reduced.bytes;
-                    let pair = Arc::new(Pair {
-                        full: full.clone(),
-                        far: world.resource_mut::<Assets<Mesh>>().add(reduced.mesh),
-                        full_triangles: reduced.full_triangles,
-                        triangles: reduced.triangles,
-                        bytes: reduced.bytes,
-                    });
-                    registry.0.insert(full.id(), Arc::downgrade(&pair));
-                    pair
+                    Geometry::New(reduced) => {
+                        if let Some(pair) = registry.0.get(&full.id()).and_then(Weak::upgrade) {
+                            pair
+                        } else {
+                            if reduced.bytes > remaining {
+                                continue;
+                            }
+                            remaining -= reduced.bytes;
+                            let pair = Arc::new(Pair {
+                                full: full.clone(),
+                                far: world.resource_mut::<Assets<Mesh>>().add(reduced.mesh),
+                                full_triangles: reduced.full_triangles,
+                                triangles: reduced.triangles,
+                                bytes: reduced.bytes,
+                            });
+                            registry.0.insert(full.id(), Arc::downgrade(&pair));
+                            pair
+                        }
+                    }
                 };
+                sources.0.insert(source, Arc::downgrade(&pair));
                 self.parts.extend(
                     nodes
                         .into_iter()
