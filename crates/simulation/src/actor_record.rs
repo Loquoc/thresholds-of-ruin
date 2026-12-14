@@ -264,25 +264,25 @@ impl ActorRecord {
             asset: self.asset.clone(),
             substance: Default::default(),
         };
-        if state.birth_gender.is_some_and(|gender| {
-            !state.combat.as_ref().is_some_and(|combat| {
-                combat
-                    .creature()
-                    .build()
-                    .birth_gender_choices()
-                    .is_some_and(|choices| choices.as_slice().contains(&gender))
-            })
-        }) || state.form_gender.is_some_and(|gender| {
-            !state.combat.as_ref().is_some_and(|combat| {
-                let build = combat.creature().build();
-                build.has_replacement_body()
-                    && build
-                        .species()
-                        .gender_choices
-                        .as_ref()
-                        .is_some_and(|choices| choices.as_slice().contains(&gender))
-            })
-        }) || state.natural_rest.is_some_and(|rest| !rest.valid())
+        let build = state
+            .combat
+            .as_ref()
+            .map(|combat| combat.creature().build());
+        // The stored catalog, not today's scenario source, determines whether
+        // each body had to choose a variant. Never reroll while restoring.
+        let valid_gender =
+            |value, choices: Option<&crate::creatures::GenderChoices>| match (value, choices) {
+                (None, None) => true,
+                (Some(gender), Some(choices)) => choices.as_slice().contains(&gender),
+                _ => false,
+            };
+        if !valid_gender(
+            state.birth_gender,
+            build.and_then(|build| build.birth_gender_choices()),
+        ) || !valid_gender(
+            state.form_gender,
+            build.and_then(|build| build.form_gender_choices()),
+        ) || state.natural_rest.is_some_and(|rest| !rest.valid())
             || !crate::hallucination_clock::valid_for(&state)
             || !state.readied_ambush.valid_for(&state)
             || !state.awareness.valid_for(&state)

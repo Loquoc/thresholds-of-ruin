@@ -412,6 +412,14 @@ impl CreatureBuild {
             .gender_choices
             .as_ref()
     }
+    /// Only an active replacement body owns an independent form choice.
+    pub(crate) fn form_gender_choices(&self) -> Option<&GenderChoices> {
+        if self.has_replacement_body() {
+            self.species().gender_choices.as_ref()
+        } else {
+            None
+        }
+    }
     pub fn initial_attributes(&self) -> Attributes {
         self.initial_attributes
     }

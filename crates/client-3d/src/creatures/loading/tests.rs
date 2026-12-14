@@ -712,6 +712,44 @@ fn a_model_finishing_after_death_keeps_death_state_and_registers_no_live_hand() 
 }
 
 #[test]
+fn the_player_is_built_before_other_pending_live_models() {
+    let mut world = world();
+    let mut ids = [world.spawn_empty().id(), world.spawn_empty().id()];
+    ids.sort_by_key(|id| id.to_bits());
+    let [other, player] = ids;
+    let look = Look::of(CreatureModel::Human, 17);
+    for root in ids {
+        request_in(&mut world, root, &look);
+        world.entity_mut(root).insert(crate::ActorBody {
+            appearance_seed: None,
+            appearance_key: String::new(),
+            model: CreatureModel::Human,
+            wearing: default(),
+            hostile: false,
+            goal: Vec3::ZERO,
+            walk: default(),
+            own: root == player,
+            label: Entity::PLACEHOLDER,
+            ring: Entity::PLACEHOLDER,
+            name: String::new(),
+            height: 1.8,
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while world.get::<PendingModel>(player).is_some() {
+        poll(&mut world);
+        assert!(
+            world.get::<PendingModel>(other).is_some(),
+            "NPC finished before player"
+        );
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(world.get::<Rig>(player).unwrap().plan, Plan::Biped);
+    finish(&mut world);
+}
+
+#[test]
 fn a_ready_model_replaces_its_egg_on_the_next_poll_while_others_are_queued() {
     let mut world = world();
     let first = world.spawn_empty().id();

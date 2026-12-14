@@ -1167,6 +1167,42 @@ fn nested_contact_teleport_owns_the_return_anchor_and_never_replays_selection() 
 }
 
 #[test]
+fn restored_gender_must_match_each_saved_body_rule() {
+    use crate::{actor_record::ActorRecord, checkpoint::PersistError};
+
+    for authored_choices in [false, true] {
+        let (mut game, actor, _, weak, _) = fixture_with_gender(2, authored_choices);
+        game.polymorph_creature(actor, weak).unwrap();
+        let record = serde_json::to_value(ActorRecord::capture(&game.actors[&actor])).unwrap();
+        let restore = |value| {
+            serde_json::from_value::<ActorRecord>(value)
+                .unwrap()
+                .restore(actor, game.content().clone(), &BTreeMap::new())
+        };
+        assert!(restore(record.clone()).is_ok());
+        for field in ["birth_gender", "form_gender"] {
+            let mut changed = record.clone();
+            let removed = changed.as_object_mut().unwrap().remove(field);
+            if authored_choices {
+                assert!(removed.is_some(), "{field} must be in the writer's record");
+                assert!(
+                    matches!(restore(changed), Err(PersistError::ActorState { actor: id }) if id == actor),
+                    "accepted an omitted {field} with authored choices"
+                );
+            } else {
+                assert!(removed.is_none(), "{field} is absent without a body rule");
+                assert!(restore(changed.clone()).is_ok());
+                changed[field] = serde_json::json!("neither");
+                assert!(matches!(
+                    restore(changed),
+                    Err(PersistError::ActorState { actor: id }) if id == actor
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn creature_birth_gender_survives_form_changes_and_corpse_captures_active_gender() {
     let (mut game, actor, base, weak, strong) = fixture_with_gender(2, true);
     let identity = game.actors[&actor].combat.as_ref().unwrap().identity();

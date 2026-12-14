@@ -295,13 +295,18 @@ pub fn animate(
         let target_speed = (travel_speed / 4.0).min(1.0);
         anim.speed += (target_speed - anim.speed) * (1.0 - (-elapsed * 10.0).exp());
         let moving = travel_speed > 0.04;
+        // Foot support, stride, facing and the visible pose must sample the same phase.
+        if let Some((m, t)) = anim.action {
+            let t = t + elapsed / m.duration();
+            anim.action = (t < 1.0).then_some((m, t));
+        }
         // The attack has already landed. If the Hobgoblin moves during
         // the final support fade, start world footing there and carry it
         // forward instead of rebuilding it when the action clock expires.
         let walking_out_of_strike = rig.style == Style::Hobgoblin
             && (moving || anim.contacts.rig.is_some())
             && anim.action.is_some_and(|(action, phase)| {
-                action == Move::Strike && phase + elapsed / action.duration() >= ACTION_SUPPORT_OUT
+                action == Move::Strike && phase >= ACTION_SUPPORT_OUT
             });
         // Fliers never touch the floor; a rooted plant never steps.
         let supported = matches!(
@@ -368,10 +373,6 @@ pub fn animate(
             }
         }
         anim.time += elapsed;
-        if let Some((m, t)) = anim.action {
-            let t = t + elapsed / m.duration();
-            anim.action = (t < 1.0).then_some((m, t));
-        }
         anim.hurt = anim.hurt.map(|t| t + elapsed).filter(|t| *t < 0.4);
         anim.dodge = anim.dodge.map(|t| t + elapsed).filter(|t| *t < 0.45);
         let death_motion = anim.death_motion;

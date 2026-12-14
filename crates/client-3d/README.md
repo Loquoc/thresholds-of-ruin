@@ -22,7 +22,10 @@ variant can pause that frame while compilation completes.
 On CPU Direct3D 12 adapters, rendering waits for each submitted frame to finish
 before queuing another, bounding the software GPU's outstanding resources while
 retaining the same models, materials, shadows, and resolution.
-Other platforms retain Bevy's renderer defaults. The standard `WGPU_BACKEND`
+The default Windows DX12 path keeps GPU mesh preprocessing and uses direct
+draws. This avoids costly indirect draw preparation for the shadow views.
+Set `WGPU_BACKEND=dx12` to compare Bevy's default feature selection on the
+same backend. Other platforms retain Bevy's renderer defaults. The standard `WGPU_BACKEND`
 environment variable can select another backend explicitly. Capture diagnostics
 identify the actual adapter, backend and driver; verification receipts also
 record renderer and compiler configuration without session credentials.
@@ -178,13 +181,15 @@ and stops it on exit. Other options:
   renderer completions and three consecutive updates within 1/30 second,
   or after twelve completions on a slow device. The pose and lineup then
   advance together by at most 1/30 second per update. A stall
-  stretches the preview so a character cannot miss a jump cue. Explicit
+  stretches the preview so a character cannot miss a jump cue. Interactive
+  jumps average the last four bounded steps to smooth short and long frame
+  pairs. Captures retain individual steps and their readback barriers. Explicit
   review steps and software rendering keep their existing clocks.
   Each capture holds its pose during GPU readback. A bounded background
   worker writes lineup PNGs and finishes before the process exits.
   Set TOR_LINEUP_TIMING=1 to log one 3d_lineup_frame JSON record per render
   with the renderer completion gap in ms (null on the first frame), animation
-  step, pause flag and each actor's jump phase (null outside a jump). This
+  step, real update interval (`real_step_ms`), pause flag and each actor's jump phase (null outside a jump). This
   measures the renderer schedule, not the operating system's display queue.
   Automatic wardrobe cycling follows that same presented lineup clock, so slow
   model rebuilds and readbacks do not skip through outfits between captures.
