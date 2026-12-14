@@ -6,6 +6,7 @@
 
 mod contact_field;
 mod differential;
+mod nets;
 mod packet;
 mod partition;
 mod refinement;
@@ -15,20 +16,6 @@ use bevy::prelude::*;
 pub(crate) use contact_field::ContactField;
 pub(crate) use surface::SurfaceCache;
 use surface::{Surface, SurfaceVertex};
-
-// Reject uniform cells before materializing their eight corner distances.
-// NaN must remain non-uniform, exactly as all(> 0) || all(<= 0).
-#[inline]
-fn uniform_cell(mut value: impl FnMut(usize) -> f32) -> bool {
-    let first = value(0);
-    if first > 0.0 {
-        (1..8).all(|i| value(i) > 0.0)
-    } else if first <= 0.0 {
-        (1..8).all(|i| value(i) <= 0.0)
-    } else {
-        false
-    }
-}
 
 /// One primitive of a sculpt.
 #[derive(Clone, Copy)]
@@ -675,13 +662,7 @@ impl Sculpt {
         // One vertex per cell the surface passes through, at the mean of its
         // edge crossings.
         let cells = (nx - 1, ny - 1, nz - 1);
-        let cell = |i: usize, j: usize, k: usize| (k * cells.1 + j) * cells.0 + i;
-        // Empty cells carry only an index. Positions and their geometric
-        // attributes live once in a dense surface list, shared by every face.
-        // A surface-net vertex normally belongs to several triangles; repeating
-        // six normal samples and three occlusion samples for each corner
-        // repeats identical distance work during first-use construction.
-        let mut grid_vertex = vec![usize::MAX; cells.0 * cells.1 * cells.2];
+        let mut layers = nets::Layers::new(cells.0, cells.1);
         let mut vertex: Vec<SurfaceVertex> = Vec::new();
         // Profiling-only substage clocks. They do not alter sampling, painting
         // order or geometry, and their overhead belongs to instrumented runs.
@@ -722,15 +703,12 @@ impl Sculpt {
         // Empty cells do not read the clock; their scan intervals accumulate
         // at the next active cell (or once at loop end).
         let mut surface_clock = profile_started.map(|_| std::time::Instant::now());
+        let mut topology = nets::Topology::new(cells.0, cells.1);
+        layers.load(&field, 0);
         for k in 0..cells.2 {
+            layers.load(&field, k + 1);
             for j in 0..cells.1 {
-                for i in 0..cells.0 {
-                    if uniform_cell(|corner| {
-                        let (a, b2, c) = CORNERS[corner];
-                        field[index(i + a, j + b2, k + c)]
-                    }) {
-                        continue;
-                    }
+                for i in layers.active(j) {
                     let d = CORNERS.map(|(a, b2, c)| field[index(i + a, j + b2, k + c)]);
                     checkpoint(&mut surface_clock, &mut surface_cost[4]);
                     let mut sum = Vec3::ZERO;
@@ -776,7 +754,7 @@ impl Sculpt {
                     checkpoint(&mut surface_clock, &mut surface_cost[2]);
                     let shade = self.occlusion(position, normal, &steps.1);
                     checkpoint(&mut surface_clock, &mut surface_cost[3]);
-                    grid_vertex[cell(i, j, k)] = vertex.len();
+                    topology.record([i, j, k], vertex.len(), &d);
                     vertex.push(SurfaceVertex {
                         position,
                         normal,
@@ -793,63 +771,7 @@ impl Sculpt {
             let ms = surface_cost.map(|time| time.as_secs_f64() * 1000.0);
             eprintln!("3d_sdf_surface vertices={} crossing_ms={:.3} nearby_projection_ms={:.3} normal_ms={:.3} occlusion_ms={:.3} scan_ms={:.3} append_ms={:.3} cells={}", vertex.len(), ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], cells.0 * cells.1 * cells.2);
         }
-        // A quad across every grid edge that crosses the surface, joining the
-        // four cells around it.
-        let mut faces = Vec::new();
-        let mut quad = |cs: [(usize, usize, usize); 4], flip: bool| {
-            let indices = cs.map(|(i, j, k)| grid_vertex[cell(i, j, k)]);
-            if indices.contains(&usize::MAX) {
-                return;
-            }
-            let mut indices = indices;
-            if flip {
-                indices.reverse();
-            }
-            faces.extend([
-                [indices[0], indices[1], indices[2]],
-                [indices[0], indices[2], indices[3]],
-            ]);
-        };
-        for k in 1..cells.2 {
-            for j in 1..cells.1 {
-                for i in 0..cells.0 {
-                    // Edge along x from (i, j, k).
-                    let (a, c) = (field[index(i, j, k)], field[index(i + 1, j, k)]);
-                    if (a > 0.0) != (c > 0.0) {
-                        quad(
-                            [(i, j - 1, k - 1), (i, j, k - 1), (i, j, k), (i, j - 1, k)],
-                            a > 0.0,
-                        );
-                    }
-                }
-            }
-        }
-        for k in 1..cells.2 {
-            for j in 0..cells.1 {
-                for i in 1..cells.0 {
-                    let (a, c) = (field[index(i, j, k)], field[index(i, j + 1, k)]);
-                    if (a > 0.0) != (c > 0.0) {
-                        quad(
-                            [(i - 1, j, k - 1), (i - 1, j, k), (i, j, k), (i, j, k - 1)],
-                            a > 0.0,
-                        );
-                    }
-                }
-            }
-        }
-        for k in 0..cells.2 {
-            for j in 1..cells.1 {
-                for i in 1..cells.0 {
-                    let (a, c) = (field[index(i, j, k)], field[index(i, j, k + 1)]);
-                    if (a > 0.0) != (c > 0.0) {
-                        quad(
-                            [(i - 1, j - 1, k), (i, j - 1, k), (i, j, k), (i - 1, j, k)],
-                            a > 0.0,
-                        );
-                    }
-                }
-            }
-        }
+        let mut faces = topology.finish();
         if sampling.placement != VertexPlacement::Average {
             let mut points: Vec<_> = vertex.iter().map(|v| v.position).collect();
             let all: Vec<_> = (0..self.steps.len()).collect();
@@ -980,27 +902,6 @@ impl Sculpt {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn lazy_uniform_classification_matches_original_for_all_sign_classes() {
-        // Every combination of positive, negative, zero and unordered corners.
-        // A second pass uses infinities, negative zero and a distinct NaN payload.
-        for values in [
-            [1.0, -1.0, 0.0, f32::NAN],
-            [
-                f32::INFINITY,
-                f32::NEG_INFINITY,
-                -0.0,
-                f32::from_bits(0xffc0_0123),
-            ],
-        ] {
-            for bits in 0u32..65_536 {
-                let d: [f32; 8] = std::array::from_fn(|i| values[((bits >> (2 * i)) & 3) as usize]);
-                let expected = d.iter().all(|v| *v > 0.0) || d.iter().all(|v| *v <= 0.0);
-                assert_eq!(uniform_cell(|i| d[i]), expected, "{d:?}");
-            }
-        }
-    }
 
     #[test]
     fn rounded_ring_fields_preserve_extents_and_conservative_bounds() {
