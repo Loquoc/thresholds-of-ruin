@@ -3080,6 +3080,14 @@ stale tests, one root cause, not production defects:
   three theft arms pass). Developer-console spawns in the intention process
   tests now use their region's identity through a shared harness helper.
 
+Two vampire process tests also failed intermittently under full-suite load
+after a purchase. The test driver, not the server, was at fault: its settle
+helper read a settled frame while the purchase's announced picture was still
+on its way. It now waits for that picture, a unit test of the helper fails
+without the change, and a Service test pins the server's order. This is a
+harness defect, one root cause, two failing methods; it isn't caused by the
+identity change, only exposed by timing.
+
 A first version keyed region `r` as namespace `r - 1` and kept generated content
 on numeric ranges. Rogue server tests showed it could not work: an open dungeon
 family numbers regions past 2^21, and its generated door identities exceeded
