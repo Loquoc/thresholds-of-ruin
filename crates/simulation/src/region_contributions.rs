@@ -13,8 +13,8 @@ enum Owner {
     Actor(ActorId),
     Item(ItemId),
 }
-#[derive(Clone, Default)]
-#[cfg_attr(test, derive(Debug, PartialEq))]
+#[derive(Clone, Default, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 struct Row {
     source: Option<RegionId>,
     has_reach: bool,
@@ -126,15 +126,45 @@ impl RegionContributions {
         }
         self.rows.insert(owner, Shared::new(row));
     }
-    fn refresh(&mut self, game: &Game, owner: Owner) {
-        self.remove(owner);
+    /// Recompute `owner`'s row. An unchanged row leaves the index, and the
+    /// storage it shares with earlier snapshots, untouched. Only an actor
+    /// whose own record `changed` can have new sight geometry, so only its
+    /// computed geometry is cleared.
+    fn refresh(&mut self, game: &Game, owner: Owner, changed: bool) {
         let row = match owner {
             Owner::Actor(id) => game.actor_region_contribution(id),
             Owner::Item(id) => game.item_region_contribution(id),
         };
+        if row.as_ref() == self.rows.get(&owner).map(|row| &**row) {
+            if let (Owner::Actor(id), true, Some(source)) =
+                (owner, changed, row.as_ref().and_then(|row| row.source))
+            {
+                self.forget_geometry(source, id);
+            }
+            return;
+        }
+        self.remove(owner);
         if let Some(row) = row {
             self.insert(owner, row);
         }
+    }
+    /// Clear `actor`'s computed sight geometry in its source bucket, if any
+    /// was computed, so the next active walk recomputes it.
+    fn forget_geometry(&mut self, source: RegionId, actor: ActorId) {
+        let computed = self
+            .buckets
+            .get(&source)
+            .and_then(|edges| edges.geometry.get(&actor))
+            .is_some_and(|geometry| geometry.get().is_some());
+        if computed {
+            let edges = self.buckets.get_mut(&source).expect("owned source region");
+            edges.geometry.insert(actor, ActorGeometry::default());
+        }
+    }
+    /// Whether both indexes are one unchanged copy.
+    #[cfg(test)]
+    pub(crate) fn shares_storage(&self, other: &Self) -> bool {
+        self.rows.shares_storage(&other.rows) && self.buckets.shares_storage(&other.buckets)
     }
     pub(crate) fn coverage(
         &self,
@@ -357,10 +387,13 @@ impl Game {
             RegionContributions::default()
         };
         let mut dirty = BTreeSet::new();
+        // Owners whose own record changed, as opposed to their dependents.
+        let mut changed = BTreeSet::new();
         if reusable {
             let frame = frame.as_ref().expect("certified mutation frame");
             for &id in &frame.actors {
                 dirty.insert(Owner::Actor(id));
+                changed.insert(Owner::Actor(id));
                 if let Some(users) = index.actor_users.get(&id) {
                     dirty.extend(users.iter().copied());
                 }
@@ -389,14 +422,14 @@ impl Game {
             dirty = self.contribution_owners();
         }
         for owner in dirty {
-            index.refresh(self, owner);
+            index.refresh(self, owner, changed.contains(&owner));
         }
         #[cfg(test)]
         if reusable {
             let cold = crate::diagnostics::uncounted(|| {
                 let mut cold = RegionContributions::default();
                 for owner in self.contribution_owners() {
-                    cold.refresh(self, owner);
+                    cold.refresh(self, owner, true);
                 }
                 cold
             });
@@ -566,6 +599,48 @@ mod tests {
         assert!(!retained.rows[&Owner::Actor(owner)]
             .loaded
             .contains(&RegionId(3)));
+    }
+    #[test]
+    fn an_unchanged_row_keeps_the_index_storage_shared() {
+        let (mut game, owner, _) = fixture();
+        let before = game.region_contributions();
+        let rebuilds = crate::diagnostics::work_counts().region_contribution_actor_rebuilds;
+        game.actors.get_mut(&owner).unwrap().location = at(1, 3);
+        let after = game.region_contributions();
+        assert!(
+            crate::diagnostics::work_counts().region_contribution_actor_rebuilds > rebuilds,
+            "positive: the moved actor's row is recomputed"
+        );
+        assert_eq!(
+            after.rows[&Owner::Actor(owner)],
+            before.rows[&Owner::Actor(owner)]
+        );
+        assert!(
+            after.rows.shares_storage(&before.rows)
+                && after.buckets.shares_storage(&before.buckets),
+            "first-red: an equal row must not copy the index"
+        );
+    }
+    #[test]
+    fn a_moved_actor_with_an_unchanged_row_gets_fresh_sight_geometry() {
+        let (mut game, owner, _) = fixture();
+        let wanted = frontier();
+        let near = game.settle_region_transition_indexed(&wanted);
+        assert!(!near.active.contains(&RegionId(2)));
+        let before = game.region_contributions();
+        // Three steps from the exit to region 2, still inside region 1.
+        game.actors.get_mut(&owner).unwrap().location = at(1, 9);
+        let after = game.region_contributions();
+        assert_eq!(
+            after.rows[&Owner::Actor(owner)],
+            before.rows[&Owner::Actor(owner)]
+        );
+        let indexed = game.settle_region_transition_indexed(&wanted);
+        assert!(
+            indexed.active.contains(&RegionId(2)),
+            "first-red: the walk must not reuse the actor's earlier geometry"
+        );
+        assert_eq!(indexed, game.settle_region_transition_cold(&wanted));
     }
     #[test]
     fn contribution_claimed_item_follows_carrier_without_item_mutation() {

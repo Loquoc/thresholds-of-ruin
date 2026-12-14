@@ -33,14 +33,23 @@ struct Links {
 /// holds and moves this anchor forward, so each check reads only the changes
 /// since the previous one rather than everything since the last settlement.
 #[derive(Clone, Default)]
-pub(crate) struct SettleMemo(CacheCell<Option<(EntityMutationIdentity, Shared<SettleRecord>)>>);
+pub(crate) struct SettleMemo(CacheCell<Option<(Proven, Shared<SettleRecord>)>>);
+
+/// The latest state a settlement is proven for: its mutation identity and
+/// the contribution index read there. Reading the same edges is an
+/// equality, so a later index proven to read as this one reads as the
+/// index the settlement was computed from.
+#[derive(Clone)]
+pub(crate) struct Proven {
+    pub(crate) identity: EntityMutationIdentity,
+    pub(crate) index: RegionContributions,
+}
 
 struct SettleRecord {
     proposed: RegionTransition,
     /// Every optional-preparation answer the settlement asked for.
     policy: BTreeMap<RegionId, bool>,
     points: RegionTransition,
-    index: RegionContributions,
     /// Hold owners whose books were read, and the peers they named.
     holds: BTreeSet<ActorId>,
     activation: Option<ActivationClosureWitness>,
@@ -109,7 +118,11 @@ impl Game {
             })
         {
             crate::diagnostics::region_settle_reuse();
-            *self.lifecycle.settled.0.lock() = Some((now, record.clone()));
+            let proven = Proven {
+                identity: now,
+                index,
+            };
+            *self.lifecycle.settled.0.lock() = Some((proven, record.clone()));
             #[cfg(debug_assertions)]
             {
                 let fresh = crate::diagnostics::uncounted(|| {
@@ -140,13 +153,16 @@ impl Game {
             .chain(cache.hold_owners.values().flatten())
             .copied()
             .collect();
+        let proven = Proven {
+            identity: self.mutation_identity(),
+            index: cache.contributions.take().expect("indexed settlement"),
+        };
         *self.lifecycle.settled.0.lock() = Some((
-            self.mutation_identity(),
+            proven,
             Shared::new(SettleRecord {
                 proposed: proposed.clone(),
                 policy: policy.into_inner(),
                 points: cache.points.take().unwrap_or_default(),
-                index: cache.contributions.take().expect("indexed settlement"),
                 holds,
                 activation: self.activation_closure_witness(),
                 ordinary,
@@ -173,12 +189,12 @@ impl Game {
     ///   they read clocks, plans and other actors' bodies.
     fn settle_reads_as(
         &self,
-        anchor: &EntityMutationIdentity,
+        anchor: &Proven,
         record: &SettleRecord,
         index: &RegionContributions,
         can_prepare: &dyn Fn(RegionId) -> bool,
     ) -> Option<EntityMutationIdentity> {
-        let frame = self.mutation_frame_since(anchor)?;
+        let frame = self.mutation_frame_since(&anchor.identity)?;
         // Linked regions and overlaps read the world and are not recomputed.
         // Every other global fact is read only through what is recomputed or
         // compared below: the contribution index rebuilds on any global
@@ -204,7 +220,7 @@ impl Game {
         }) {
             return None;
         }
-        (index.reads_as(&record.index, self, &record.settled)
+        (index.reads_as(&anchor.index, self, &record.settled)
             && self.point_requirements(can_prepare) == record.points
             && self.supplemental_loaded(&record.ordinary) == record.supplemental)
             .then_some(frame.to)
