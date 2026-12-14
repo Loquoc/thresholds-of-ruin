@@ -1,7 +1,7 @@
 //! Render profiles: how much the client spends drawing each frame.
 //!
 //! A profile is chosen once at start-up. `full`, the desktop default, keeps
-//! every effect and draws exactly as the client did before profiles existed;
+//! every effect and shares baked noise between rock and model materials;
 //! `low` is for hardware a long way below a desktop GPU, and is what the
 //! experimental Android client uses. Each setting can also be changed alone,
 //! which is how a saving is tried before a profile adopts it.
@@ -96,14 +96,14 @@ pub(crate) struct RenderProfile {
 }
 
 impl RenderProfile {
-    /// Every effect, and the rock as it was first written.
+    /// Full lighting and effects with precomputed surface noise.
     pub(crate) const fn full() -> Self {
         Self {
             lod: true,
             pace_hips: true,
             scale: 1.0,
             adaptive_scale: false,
-            rock_noise: RockNoise::Hashed,
+            rock_noise: RockNoise::Baked,
             rock_lighting: RockLighting::Full,
             ambient_occlusion: true,
             bloom: true,
@@ -324,13 +324,16 @@ impl Baked {
     }
 
     pub(crate) fn sums(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
-        let (_, sums) = self.0.get_or_insert_with(|| {
+        self.textures(images).1.clone()
+    }
+
+    fn textures(&mut self, images: &mut Assets<Image>) -> &(Handle<Image>, Handle<Image>) {
+        self.0.get_or_insert_with(|| {
             (
                 images.add(baked::lattice_image()),
                 images.add(baked::sums_image()),
             )
-        });
-        sums.clone()
+        })
     }
 }
 
@@ -477,17 +480,7 @@ fn rock(
     mut materials: ResMut<Assets<CaveMaterial>>,
 ) {
     let switches = profile.rock_switches();
-    let textures = (profile.rock_noise == RockNoise::Baked).then(|| {
-        baked
-            .0
-            .get_or_insert_with(|| {
-                (
-                    images.add(baked::lattice_image()),
-                    images.add(baked::sums_image()),
-                )
-            })
-            .clone()
-    });
+    let textures = (profile.rock_noise == RockNoise::Baked).then(|| baked.textures(&mut images));
     let stale: Vec<_> = materials
         .iter()
         .filter(|(_, material)| {
@@ -501,7 +494,7 @@ fn rock(
         if let Some(mut material) = materials.get_mut(id) {
             material.extension.params.light.y = switches.x;
             material.extension.params.light.z = switches.y;
-            let (lattice, sums) = textures.clone().unzip();
+            let (lattice, sums) = textures.cloned().unzip();
             material.extension.lattice = lattice;
             material.extension.sums = sums;
         }

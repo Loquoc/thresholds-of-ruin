@@ -338,6 +338,12 @@ pub(crate) fn frame_stats(
             },
             "mesh_entities": drawn.meshes.iter().count(),
             "cave_materials": timings.cave_materials.as_deref().map(Assets::len),
+            "baked_cave_materials": timings.cave_materials.as_deref().map(|materials| {
+                materials.iter().filter(|(_, material)| {
+                    let surface = &material.extension;
+                    surface.params.light.y == 1.0 && surface.lattice.is_some() && surface.sums.is_some()
+                }).count()
+            }),
             "mesh_detail": drawn.mesh_detail(),
             "directional_casters": drawn.directional_casters(),
             "skinned_meshes": drawn.skinned.iter().count(),

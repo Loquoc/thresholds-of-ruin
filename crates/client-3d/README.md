@@ -376,7 +376,7 @@ machinery for one.
 
 | Profile | Used by | What it does |
 | --- | --- | --- |
-| `full` | Desktop, by default | Every effect, with staggered cloak fitting on distant idle NPCs in play |
+| `full` | Desktop, by default | Every effect, baked surface noise and staggered cloak fitting on distant idle NPCs in play |
 | `low` | The [experimental Android client](android/README.md) | Half-size picture that shrinks further under load, baked rock noise, matte rock lighting, no ambient occlusion, bloom or shadows, serial scheduling, paced cloak fitting |
 
 Developers can pick a profile and override single settings with
@@ -425,6 +425,13 @@ The renderer checks the current allocation on every update. New geometry,
 changes in topology and frames with an upload limit use Bevy's allocator.
 Detail fades between 0.4 and 1 noise cell per pixel
 to reduce shimmer. The diffuse profile skips this shader work.
+
+Both profiles share a baked noise volume between cave and model materials.
+The two textures use about 8 MiB of texel data. The noise repeats every
+16 noise units, giving smoother strata and straighter floor cracks. To compare
+the per-pixel version at full lighting, set `TOR_RENDER_PROFILE=full,noise=hashed`.
+The `baked_cave_materials` frame statistic counts materials with both textures
+bound and baked sampling enabled.
 
 Live rigs use `lod=on` by default. The generation worker clusters vertices of
 large, opaque rigid body meshes on a 0.026-unit grid. Each part keeps its

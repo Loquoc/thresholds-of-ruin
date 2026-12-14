@@ -2,7 +2,7 @@ use super::*;
 use bevy::ecs::system::RunSystemOnce;
 
 #[test]
-fn full_keeps_every_effect_and_the_original_rock() {
+fn full_keeps_every_effect_and_uses_baked_noise() {
     assert_eq!(
         RenderProfile::full(),
         RenderProfile {
@@ -10,7 +10,7 @@ fn full_keeps_every_effect_and_the_original_rock() {
             pace_hips: true,
             scale: 1.0,
             adaptive_scale: false,
-            rock_noise: RockNoise::Hashed,
+            rock_noise: RockNoise::Baked,
             rock_lighting: RockLighting::Full,
             ambient_occlusion: true,
             bloom: true,
@@ -22,7 +22,7 @@ fn full_keeps_every_effect_and_the_original_rock() {
             pin_threads: false,
         }
     );
-    assert_eq!(RenderProfile::full().rock_switches(), Vec2::ZERO);
+    assert_eq!(RenderProfile::full().rock_switches(), Vec2::X);
 }
 
 #[test]
@@ -129,7 +129,8 @@ fn unknown_or_malformed_choices_are_rejected() {
 
 #[test]
 fn rock_switches_follow_noise_and_lighting_separately() {
-    let full = RenderProfile::full();
+    let full = RenderProfile::parse(false, "full,noise=hashed").unwrap();
+    assert_eq!(full.rock_switches(), Vec2::ZERO);
     assert_eq!(
         RenderProfile {
             rock_noise: RockNoise::Baked,
@@ -338,6 +339,9 @@ fn baked_rock_receives_both_textures_and_its_switches() {
     let sums = extension.sums.clone().expect("sums texture");
     assert_eq!(world.resource::<Assets<Image>>().len(), 2);
 
+    // Model surfaces use the same volume as rock, including on desktop.
+    assert_eq!(world.resource::<Baked>().cached_sums(), Some(&sums));
+
     // A material added later shares the same textures.
     let later = world.resource_mut::<Assets<CaveMaterial>>().add(material());
     world.run_system_once(rock).unwrap();
@@ -351,6 +355,7 @@ fn baked_rock_receives_both_textures_and_its_switches() {
 #[test]
 fn hashed_diffuse_rock_gets_its_switch_and_no_textures() {
     let (world, handle) = rock_world(RenderProfile {
+        rock_noise: RockNoise::Hashed,
         rock_lighting: RockLighting::Diffuse,
         ..RenderProfile::full()
     });
