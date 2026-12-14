@@ -689,6 +689,51 @@ fn repeated_preparation_reuses_sources_but_keeps_deforming_meshes_private() {
 }
 
 #[test]
+fn live_long_hair_shares_draws_without_merging_rigid_caps() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::with_choice(
+        CreatureModel::Human,
+        7,
+        Some(Variant {
+            woman: true,
+            bust_lean: 1,
+            ..default()
+        }),
+    )
+    .dressed(Wardrobe::Leotard);
+    let root = world.spawn_empty().id();
+    let rig = generator
+        .prepare(&look)
+        .install(&mut world, root, &mut generator.sources);
+    let hair = rig.hair.as_ref().unwrap();
+    let locks = hair_contact::source_meshes(hair);
+    let draws = world.get::<Children>(hair.entity).unwrap().len();
+    assert!(locks.len() > 4, "need a long-haired fixture");
+    assert!(
+        draws < locks.len() / 2,
+        "{draws} draws for {} locks",
+        locks.len()
+    );
+    let meshes = world.resource::<Assets<Mesh>>();
+    let mut rigid = 0;
+    let mut vertices = 0;
+    for child in world.get::<Children>(hair.entity).unwrap().iter() {
+        let handle = &world.get::<Mesh3d>(child).unwrap().0;
+        rigid += usize::from(locks.contains(&handle.id()));
+        vertices += meshes.get(handle).unwrap().count_vertices();
+    }
+    assert!(rigid > 0);
+    assert_eq!(
+        vertices,
+        locks
+            .iter()
+            .map(|&id| meshes.get(id).unwrap().count_vertices())
+            .sum::<usize>()
+    );
+}
+
+#[test]
 fn bridal_veil_reuses_meshes_but_binds_each_loaded_wearer() {
     use std::collections::HashSet;
 

@@ -443,7 +443,7 @@ impl Generator {
         let root = world
             .spawn((Transform::default(), Visibility::default()))
             .id();
-        let rig = spawn(
+        let mut rig = spawn(
             &mut world.commands(),
             &mut self.library,
             &mut self.meshes,
@@ -451,12 +451,14 @@ impl Generator {
             look,
         );
         world.flush();
+        if let Some(hair) = &mut rig.hair {
+            hair.batch(&mut world, &mut self.meshes);
+        }
         let mut used: HashSet<_> = world
             .query::<&Mesh3d>()
             .iter(&world)
             .map(|mesh| mesh.0.id())
             .collect();
-        let mut rig = rig;
         rig.map_render_references(
             |e| e,
             |h| {

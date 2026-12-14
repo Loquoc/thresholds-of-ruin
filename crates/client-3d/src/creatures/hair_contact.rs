@@ -1,6 +1,7 @@
 //! Loose hair shares cached source geometry, but each wearer owns contact deformation.
 //! Coordinates are explicit: hair mesh -> posed head/drape -> torso -> support.
 use super::*;
+mod batch;
 mod chain;
 use super::deformation::{ControlCurve, SupportSide, SurfaceBinding};
 #[cfg(test)]
@@ -471,18 +472,44 @@ impl HairSolve {
 pub(super) fn apply(solved: HairSolve, meshes: &mut Assets<Mesh>, current: ContactDetail) -> u64 {
     let can_reuse = solved.detail == current && current != ContactDetail::Surface;
     let mut reused = 0;
-    for (handle, points) in solved.writes {
-        if can_reuse
-            && meshes.get(&handle).is_some_and(|mesh| {
-                use super::animation::publication::{within_tolerance, DISTANT_TOLERANCE};
-                within_tolerance(mesh, solved.scale, &points, DISTANT_TOLERANCE)
-            })
-        {
-            reused += 1;
+    // A live batch stores locks in solver order. Compare each lock with
+    // its own last published slice, then recompute shading once per batch.
+    for batch in solved.writes.chunk_by(|a, b| a.0 == b.0) {
+        let Some(mut mesh) = meshes.get_mut(&batch[0].0) else {
             continue;
+        };
+        let mut offset = 0;
+        let mut changed = false;
+        for (_, points) in batch {
+            let range = offset..offset + points.len();
+            offset = range.end;
+            if can_reuse {
+                use super::animation::publication::{points_within_tolerance, DISTANT_TOLERANCE};
+                let current = mesh
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                    .unwrap()
+                    .as_float3()
+                    .unwrap();
+                if points_within_tolerance(
+                    &current[range.clone()],
+                    solved.scale,
+                    points,
+                    DISTANT_TOLERANCE,
+                ) {
+                    reused += 1;
+                    continue;
+                }
+            }
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+            else {
+                unreachable!("hair vertex positions")
+            };
+            positions[range].copy_from_slice(points);
+            changed = true;
         }
-        if let Some(mut mesh) = meshes.get_mut(&handle) {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
+        debug_assert_eq!(offset, mesh.count_vertices());
+        if changed {
             mesh.compute_area_weighted_normals();
         }
     }
@@ -847,7 +874,7 @@ pub(super) fn authored_points(hair: &HairRig) -> Vec<Vec3> {
 mod tests {
     use super::*;
 
-    fn long_haired_woman() -> Look {
+    pub(super) fn long_haired_woman() -> Look {
         Look::with_choice(
             CreatureModel::Human,
             7,
