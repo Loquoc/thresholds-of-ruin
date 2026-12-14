@@ -147,6 +147,29 @@ pub(super) struct HairState {
     fitted_rest: Vec<Vec<Vec3>>,
 }
 impl HairState {
+    /// Hair stays attached to the head between fits. Limit only the extra
+    /// drape deformation during slow idle poses. Compare to the last solve
+    /// so small movements accumulate and a sudden head toss breaks the hold.
+    pub(super) fn defer_idle(&self, frame: Affine3A, detail: ContactDetail, wait: f32) -> bool {
+        let interval = match detail {
+            ContactDetail::Surface => return false,
+            ContactDetail::Chains => 1.0 / 8.0,
+            ContactDetail::Distant => 1.0 / 5.0,
+        };
+        let Some((last, previous)) = self.last_frame else {
+            return false;
+        };
+        // At most 4 mm of translation and about one degree of rotation.
+        previous == detail
+            && wait < interval
+            && last.translation.distance_squared(frame.translation) < 0.004_f32.powi(2)
+            && (0..3).all(|axis| {
+                let old = last.matrix3.col(axis);
+                old.distance_squared(frame.matrix3.col(axis))
+                    < 0.02_f32.powi(2) * old.length_squared()
+            })
+    }
+
     pub(super) fn reset_presentation(&mut self) {
         self.last_frame = None;
         self.settled = false;
@@ -157,7 +180,9 @@ impl HairState {
 
     pub(super) fn set_contacts(&mut self, contacts: Vec<super::visual_contact::Cylinder>) {
         if self.support.set_pose(contacts) {
-            self.last_frame = None;
+            // Refit on the next solve while retaining the last head pose
+            // for the background scheduler.
+            self.settled = false;
         }
     }
 }
@@ -936,6 +961,74 @@ mod tests {
             }
             assert_eq!(apply(solved, &mut meshes, current), 0);
             assert!(positions(hair, &meshes) == expected);
+        }
+    }
+
+    #[test]
+    fn idle_pacing_yields_to_motion_detail_changes_and_resets() {
+        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_one(&long_haired_woman());
+        let hair = rig.hair.as_mut().unwrap();
+        let frame = hair.rest_frame.unwrap();
+        let detail = ContactDetail::Chains;
+        assert!(!hair.defer_idle(frame, detail, 0.01));
+        solve(hair, frame, 0.02, false, detail).unwrap();
+        assert!(hair.defer_idle(frame, detail, 0.01));
+        assert!(!hair.defer_idle(frame, detail, 0.125));
+        assert!(!hair.defer_idle(frame, ContactDetail::Distant, 0.01));
+        assert!(!hair.defer_idle(frame, ContactDetail::Surface, 0.01));
+        assert!(!hair.defer_idle(frame * Affine3A::from_rotation_y(0.05), detail, 0.01));
+        let mut shifted = frame;
+        shifted.translation.x += 0.01;
+        assert!(!hair.defer_idle(shifted, detail, 0.01));
+        hair.reset_presentation();
+        assert!(!hair.defer_idle(frame, detail, 0.01));
+    }
+
+    #[test]
+    fn held_idle_locks_track_every_frame_of_a_slow_head_turn() {
+        for detail in [ContactDetail::Chains, ContactDetail::Distant] {
+            let look = long_haired_woman();
+            let (_, mut a, _, mut exact_meshes) = super::super::rogue_tests::spawn_one(&look);
+            let (_, mut b, _, mut held_meshes) = super::super::rogue_tests::spawn_one(&look);
+            let exact = a.hair.as_mut().unwrap();
+            let held = b.hair.as_mut().unwrap();
+            let rest = exact.rest_frame.unwrap();
+            let dt = 0.025;
+            let mut skipped = 0;
+            let mut worst = 0.0_f32;
+            for i in 1..=20 {
+                let t = i as f32 * dt;
+                let yaw = 0.3 * (0.37 * t).sin() + 0.2 * (0.13 * t).sin();
+                let frame = rest
+                    * Affine3A::from_rotation_y(yaw)
+                    * Affine3A::from_rotation_x(0.012 * (1.3 * t).sin());
+                apply(
+                    solve(exact, frame, dt, false, detail).unwrap(),
+                    &mut exact_meshes,
+                    detail,
+                );
+                held.wait += dt;
+                if held.defer_idle(frame, detail, held.wait) {
+                    skipped += 1;
+                } else {
+                    let step = held.wait;
+                    apply(
+                        solve(held, frame, step, false, detail).unwrap(),
+                        &mut held_meshes,
+                        detail,
+                    );
+                    held.wait = 0.0;
+                }
+                let reference = positions(exact, &exact_meshes);
+                let actual = positions(held, &held_meshes);
+                for (a, b) in reference.iter().flatten().zip(actual.iter().flatten()) {
+                    let offset = (Vec3::from_array(*a) - Vec3::from_array(*b)) * held.scale;
+                    worst = worst.max(offset.length());
+                }
+            }
+            eprintln!("{detail:?} held {skipped}/20 frames, max drift {worst}");
+            assert!(skipped >= 10, "{detail:?} skipped {skipped}");
+            assert!(worst < 0.009, "{detail:?} drift {worst}");
         }
     }
 

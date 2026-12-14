@@ -103,6 +103,7 @@ pub(crate) struct MotionProfile {
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
+    pub hair_idle_deferrals: u64,
     pub hair_mesh_reuses: u64,
     pub cloak_fits: usize,
     pub skinned_cloaks: usize,
@@ -405,8 +406,7 @@ pub fn animate(
             Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
             _ => ContactDetail::Surface,
         };
-        let idle = (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty())
-            && !placed
+        let idle = !placed
             && !moving
             && delta.y.abs() <= 0.001
             && turn.abs() < 0.01
@@ -420,12 +420,14 @@ pub fn animate(
             && anim.rest > 0.99
             && (fun == 0.0 || antic(&anim).0 == 0.0);
 
-        let eligible = idle && detail != ContactDetail::Surface;
+        let idle_outfit = idle && (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty());
+        let eligible = idle_outfit && detail != ContactDetail::Surface;
         // Check every pose between three and six body heights. Limit
         // corrections to half the distant error and never pace the player,
         // portrait, active movements or outfits with dependent layers.
-        let nearby =
-            idle && !eligible && body.is_some_and(|b| !b.own && distance > 3.0 * b.height.max(1.0));
+        let nearby = idle_outfit
+            && !eligible
+            && body.is_some_and(|b| !b.own && distance > 3.0 * b.height.max(1.0));
 
         // Schedule the whole outfit together. Overlays with a dependent
         // contact solve must always receive this frame's baseline.
@@ -502,7 +504,13 @@ pub fn animate(
             },
         );
         if let Some(frame) = hair {
-            wearers.push((rig, frame, distance, detail));
+            wearers.push(HairWearer {
+                rig,
+                frame,
+                distance,
+                detail,
+                idle,
+            });
         }
     }
     if let Some(pacing) = scheduling.cloaks.as_deref_mut() {
@@ -524,10 +532,18 @@ enum HairWork {
     Defer,
 }
 
+struct HairWearer<'a> {
+    rig: Mut<'a, Rig>,
+    frame: Affine3A,
+    distance: f32,
+    detail: ContactDetail,
+    idle: bool,
+}
+
 /// Background hair: write the solves that have finished, then send the
 /// wearers that waited longest to the free workers (see `hair_budget`).
 fn solve_hair(
-    mut wearers: Vec<(Mut<Rig>, Affine3A, f32, ContactDetail)>,
+    mut wearers: Vec<HairWearer<'_>>,
     mut busy: usize,
     dt: f32,
     meshes: &mut Assets<Mesh>,
@@ -539,37 +555,58 @@ fn solve_hair(
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let waiting: Vec<_> = wearers
         .iter_mut()
-        .map(|(rig, _, distance, detail)| {
-            let hair = rig.hair.as_mut().expect("only wearers of hair wait");
-            if let Some(Some(solved)) = hair.receive(false) {
-                if let Some(profile) = profile.as_deref_mut() {
-                    profile.hair_chain_solves += u64::from(solved.detail != ContactDetail::Surface);
-                    profile.hair_distant_solves +=
-                        u64::from(solved.detail == ContactDetail::Distant);
-                    for (total, stage) in profile.hair_phases.iter_mut().zip(solved.stages()) {
-                        *total += stage;
+        .map(
+            |HairWearer {
+                 rig,
+                 frame,
+                 distance,
+                 detail,
+                 idle,
+             }| {
+                let hair = rig.hair.as_mut().expect("only wearers of hair wait");
+                if let Some(Some(solved)) = hair.receive(false) {
+                    if let Some(profile) = profile.as_deref_mut() {
+                        profile.hair_chain_solves +=
+                            u64::from(solved.detail != ContactDetail::Surface);
+                        profile.hair_distant_solves +=
+                            u64::from(solved.detail == ContactDetail::Distant);
+                        for (total, stage) in profile.hair_phases.iter_mut().zip(solved.stages()) {
+                            *total += stage;
+                        }
+                    }
+                    let reused = super::hair_contact::apply(solved, meshes, *detail);
+                    if let Some(profile) = profile.as_deref_mut() {
+                        profile.hair_mesh_reuses += reused;
                     }
                 }
-                let reused = super::hair_contact::apply(solved, meshes, *detail);
-                if let Some(profile) = profile.as_deref_mut() {
-                    profile.hair_mesh_reuses += reused;
+                hair.wait += dt;
+                let wait = if hair.is_away() {
+                    busy += 1;
+                    0.0
+                } else if *idle && hair.defer_idle(*frame, *detail, hair.wait) {
+                    if let Some(profile) = profile.as_deref_mut() {
+                        profile.hair_idle_deferrals += 1;
+                    }
+                    // Keep elapsed time for the next solve and its priority.
+                    0.0
+                } else {
+                    hair.wait
+                };
+                super::hair_budget::Waiting {
+                    wait,
+                    distance: *distance,
+                    distant: *detail != ContactDetail::Surface,
                 }
-            }
-            hair.wait += dt;
-            busy += usize::from(hair.is_away());
-            let wait = if hair.is_away() { 0.0 } else { hair.wait };
-            super::hair_budget::Waiting {
-                wait,
-                distance: *distance,
-                distant: *detail != ContactDetail::Surface,
-            }
-        })
+            },
+        )
         .collect();
     let workers =
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default).thread_num();
     let timing = profile.is_some();
     for index in super::hair_budget::choose(&waiting, workers.saturating_sub(busy)) {
-        let (rig, frame, _, detail) = &mut wearers[index];
+        let HairWearer {
+            rig, frame, detail, ..
+        } = &mut wearers[index];
         let hair = rig.hair.as_mut().expect("chosen wearers have hair");
         // A solve covers all the motion since the last one; the chain's
         // recovery is exponential in time, so it catches up.
@@ -5866,6 +5903,7 @@ mod profile_tests {
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,
+                hair_idle_deferrals: 1,
                 hair_mesh_reuses: 1,
                 cloak_fits: 1,
                 skinned_cloaks: 1,

@@ -2119,6 +2119,8 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(report["frustum_creatures"]["min"], 0)
         self.assertEqual(report["skinned_cloak_frames"], 4 * report["frames"])
         self.assertEqual(report["cloak_fit_frames"], report["frames"])
+        self.assertGreater(report["hair_idle_deferrals"], 0)
+        self.assertGreater(report["hair_chain_solves"], 0)
         near, _, far = report["directional_casters"]
         self.assertGreater(near, 0)
         self.assertEqual(far, 0)
