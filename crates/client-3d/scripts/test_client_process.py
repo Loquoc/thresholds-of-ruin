@@ -2435,6 +2435,14 @@ class Native3DProcesses(ProcessTestCase):
                 stages = row["pipeline_ms"]
                 self.assertLessEqual(stages["window_prepare"], stages["views"])
             self.assert_jump_progress(samples)
+            # A single outlier may change only one of four bounded intervals.
+            # Check what reaches the pose clock, independent of renderer speed.
+            steps = [s["step_ms"] for s in actors[moving:]]
+            self.assertGreater(len(steps), 4)
+            raw = [min(s["real_step_ms"], 1000 / 30) for s in actors[moving:]]
+            for i in range(3, len(steps)):
+                self.assertAlmostEqual(steps[i], sum(raw[i - 3:i + 1]) / 4, delta=0.001)
+            self.assertLessEqual(max(abs(a - b) for a, b in zip(steps, steps[1:])), 33.334 / 4)
         return samples
 
     @staticmethod

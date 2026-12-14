@@ -15,6 +15,7 @@ use std::time::Instant;
 #[derive(Resource, Default)]
 struct Sample {
     previous: Option<Instant>,
+    real_step_ms: f64,
     step_ms: f64,
     held: bool,
     lead_yaw: Option<f32>,
@@ -33,8 +34,10 @@ pub(super) fn install(app: &mut App) {
         .add_systems(Render, report.in_set(RenderSystems::Cleanup));
 }
 
+type Clocks<'w> = (Res<'w, Time<Virtual>>, Res<'w, Time<Real>>);
+
 fn sample(
-    time: Extract<Res<Time<Virtual>>>,
+    clocks: Extract<Clocks>,
     lineup: Extract<Res<Lineup>>,
     actors: Extract<Query<(&Anim, &Rig)>>,
     joints: Extract<Query<&Transform>>,
@@ -42,6 +45,7 @@ fn sample(
     models: Extract<Query<&MeshMaterial3d<crate::surface::ModelMaterial>>>,
     mut sample: ResMut<Sample>,
 ) {
+    let (time, real) = &*clocks;
     sample.family = lineup.shown;
     sample.motion_ms = motion.phases.map(|d| d.as_secs_f64() * 1000.0);
     sample.lead_yaw = lineup
@@ -52,6 +56,7 @@ fn sample(
         .map(|t| t.rotation.to_euler(EulerRot::YXZ).0);
     sample.model_materials = models.iter().len();
     sample.held = time.is_paused();
+    sample.real_step_ms = real.delta().as_secs_f64() * 1000.0;
     sample.step_ms = time.delta().as_secs_f64() * 1000.0;
     sample.phases.clear();
     for actor in &lineup.group {
@@ -86,6 +91,7 @@ fn report(
                 "drapes":sample.motion_ms[2], "hair":sample.motion_ms[3]},
             "model_materials":sample.model_materials, "shadow_keys":shadows.len(),
             "type":"3d_lineup_frame", "family":sample.family, "gap_ms":gap,
+            "real_step_ms":sample.real_step_ms,
             "step_ms":sample.step_ms, "held":sample.held, "phases":sample.phases,
         })
     );
