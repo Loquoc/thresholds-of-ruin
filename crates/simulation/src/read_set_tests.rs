@@ -220,3 +220,22 @@ fn a_clock_advance_reads_every_region() {
     });
     assert_eq!(reads.scans.get(CLOCK_ADVANCE), Some(&1), "{reads:?}");
 }
+
+#[test]
+fn a_revalidated_question_is_noted_rather_than_read() {
+    let (game, actors) = corridor(&[(1, 2), (3, 4)]);
+    let reads = record(|| {
+        let everyone = crate::read_set::revalidated(crate::read_set::RESIDENCY, || {
+            game.actors.keys().count()
+        });
+        assert_eq!(everyone, 2);
+        // Recording resumes after the question.
+        let _ = game.actors.get(&actors[1]);
+    });
+    assert_eq!(reads.regions, regions(&[3]));
+    assert!(!reads.scanned(), "{reads:?}");
+    assert_eq!(
+        reads.revalidated,
+        std::collections::BTreeSet::from([crate::read_set::RESIDENCY])
+    );
+}

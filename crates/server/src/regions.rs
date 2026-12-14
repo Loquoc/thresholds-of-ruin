@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tor_simulation::{
+    read_set,
     Game, RecordId, RecordStore, RegionRecord, RegionState, RegionTransition, TransitionReport,
 };
 use tor_world::{RegionId, Shared};
@@ -694,17 +695,25 @@ impl Regions {
         profile: bool,
     ) -> Result<TransitionWork, Failure> {
         let mut work = TransitionWork::default();
-        let mut t = self.horizon(game, &mut work);
-        let known: Vec<_> = extra
-            .into_iter()
-            .filter(|r| game.region_state(*r).is_some() || self.catalog.region(*r).is_some())
-            .collect();
-        t.active.extend(known.iter().copied());
-        t.loaded.extend(known);
-        let (settled, pins) = game.settle_counted_from_source(&t, self);
-        work.pinned_actors = pins.actors;
-        work.reach_lookups = pins.reaches;
-        if game.regions_are(&settled) {
+        // Residency planning reads reference points, pins and holds in every
+        // region, but almost never changes the regions. The commit asks it
+        // again on the committed state; a transition that changes regions
+        // writes them, which every other transition reads.
+        let (t, settled, unchanged) = read_set::revalidated(read_set::RESIDENCY, || {
+            let mut t = self.horizon(game, &mut work);
+            let known: Vec<_> = extra
+                .into_iter()
+                .filter(|r| game.region_state(*r).is_some() || self.catalog.region(*r).is_some())
+                .collect();
+            t.active.extend(known.iter().copied());
+            t.loaded.extend(known);
+            let (settled, pins) = game.settle_counted_from_source(&t, self);
+            work.pinned_actors = pins.actors;
+            work.reach_lookups = pins.reaches;
+            let unchanged = game.regions_are(&settled);
+            (t, settled, unchanged)
+        });
+        if unchanged {
             return Ok(work);
         }
         // Something changes: keep the game as it was, so callers can tell
