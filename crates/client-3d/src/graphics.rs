@@ -191,6 +191,13 @@ fn platform_settings(mut settings: WgpuSettings, windows: bool, explicit: bool) 
     // override and its normal platform defaults elsewhere.
     if windows && !explicit {
         settings.backends = Some(Backends::DX12);
+        // On DX12 the indirect path spends more time preparing per-view
+        // draws than it saves in the crowd. Keep GPU mesh preprocessing
+        // and issue direct draws. An explicit backend retains Bevy defaults.
+        settings
+            .disabled_features
+            .get_or_insert_default()
+            .insert(bevy::render::settings::WgpuFeatures::INDIRECT_FIRST_INSTANCE);
     }
     settings
 }
@@ -307,10 +314,13 @@ mod tests {
                 explicit,
             );
             assert_eq!(settings.backends, Some(expected));
-            assert!(!settings
-                .disabled_features
-                .unwrap_or_default()
-                .contains(bevy::render::settings::WgpuFeatures::INDIRECT_FIRST_INSTANCE));
+            assert_eq!(
+                settings
+                    .disabled_features
+                    .unwrap_or_default()
+                    .contains(bevy::render::settings::WgpuFeatures::INDIRECT_FIRST_INSTANCE),
+                windows && !explicit,
+            );
         }
     }
 }

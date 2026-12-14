@@ -663,10 +663,11 @@ pub(crate) fn poll(world: &mut World) {
     if loading.task.is_none() {
         // Live visible actors always take strict priority over idle pre-warming.
         let next_live = world
-            .query::<(Entity, &PendingModel)>()
+            .query::<(Entity, &PendingModel, Option<&crate::ActorBody>)>()
             .iter(world)
-            .min_by_key(|(e, _)| e.to_bits())
-            .map(|(e, p)| {
+            // Build the camera subject first, even when a crowd spawned before it.
+            .min_by_key(|(e, _, body)| (!body.is_some_and(|b| b.own), e.to_bits()))
+            .map(|(e, p, _)| {
                 (
                     Job::Live {
                         entity: e,

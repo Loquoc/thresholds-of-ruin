@@ -20,6 +20,7 @@ use bevy::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod cadence;
 #[cfg(test)]
 mod tests;
 mod timing;
@@ -1019,8 +1020,8 @@ fn prepare_lineup_view(
     mut state: ResMut<Lineup>,
     real: Res<Time<Real>>,
     mut camera: Single<&mut Camera, With<Camera3d>>,
-    mut clock: ResMut<Time<Virtual>>,
-    mut time: ResMut<Time>,
+    (mut clock, mut time): (ResMut<Time<Virtual>>, ResMut<Time>),
+    mut cadence: Local<cadence::Cadence>,
 ) {
     if !diagnostics.lineups {
         return;
@@ -1028,6 +1029,10 @@ fn prepare_lineup_view(
     let completed = frames.count();
     if camera.is_active {
         if !state.jump_start.warming(completed, real.delta_secs()) {
+            if state.bounded_jump && diagnostics.capture.is_none() {
+                cadence.advance(&mut clock);
+                *time = clock.as_generic();
+            }
             return;
         }
     } else if crate::startup::ready_for_scene(frames) {
